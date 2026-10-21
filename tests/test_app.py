@@ -458,3 +458,42 @@ def test_a_median_is_not_mapped(app):
     app.multiselect(key="places:measures").set_value(["median_power_kw"]).run()
     assert not app.exception and map_of(app) is None
     assert any("cannot show the median" in i.value for i in app.info)
+
+
+def test_no_folder_starts_empty_and_offers_the_import(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.delenv("YAMLBOARD_REPORTS", raising=False)
+    monkeypatch.setenv("YAMLBOARD_IMPORT", "1")
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception
+    assert "Import a folder of reports to start." in [i.value for i in at.sidebar.info]
+    assert not at.title  # no report shown
+
+
+def test_a_board_started_on_a_folder_offers_no_import(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(EXAMPLES))
+    monkeypatch.delenv("YAMLBOARD_IMPORT", raising=False)
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception and at.title
+    assert "Import another folder" not in [e.label for e in at.sidebar.expander]
+
+
+def test_an_imported_folder_replaces_the_previous_one(monkeypatch, tmp_path):
+    import shutil
+
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard.board import IMPORTED
+
+    monkeypatch.delenv("YAMLBOARD_REPORTS", raising=False)
+    monkeypatch.setenv("YAMLBOARD_IMPORT", "1")
+    copy = tmp_path / "copy"
+    shutil.copytree(EXAMPLES, copy)
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.session_state[IMPORTED] = str(copy)  # what import_folder leaves once the upload is written
+    at.session_state["report"] = "sales"
+    at.run()
+    assert not at.exception and at.title[0].value == "Sales"

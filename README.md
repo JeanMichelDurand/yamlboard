@@ -9,8 +9,8 @@ Declare a SQL report in a YAML file; get a chart and a table you can filter and 
 on the fields the report allows, and nothing else.
 
 **[Try yamlboard lite in your browser](https://jeanmicheldurand.github.io/yamlboard/)** (nothing to install, your
-file stays on your machine) · **[Releases](https://github.com/JeanMichelDurand/yamlboard/releases)** (wheel and
-source, notes per version)
+file stays on your machine) · **[Releases](https://github.com/JeanMichelDurand/yamlboard/releases)** (wheel,
+source and standalone executables, notes per version)
 
 ```bash
 uv sync                                  # from a clone; or see Install
@@ -39,6 +39,21 @@ pip install "yamlboard[postgres,ssh] @ git+https://github.com/JeanMichelDurand/y
 
 Extras: `postgres` (psycopg, for PostgreSQL datasources), `ssh` (paramiko, for `yamlboard fetch`). DuckDB and
 Streamlit (1.45 or later) come with the base package.
+
+**No Python?** From the release after 1.1.0, each release also carries one standalone executable per system, with
+the extras built in (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
+
+| System | File |
+|---|---|
+| Linux x86-64 (glibc 2.35 or later) | `yamlboard-linux-x86_64` |
+| Windows x86-64 | `yamlboard-windows-x86_64.exe` |
+| macOS Apple silicon | `yamlboard-macos-arm64` |
+
+It takes the same commands (`yamlboard-linux-x86_64 run examples/reports`). On Linux and macOS, `chmod +x` it first.
+The files are not signed: Windows SmartScreen asks to confirm (More info → Run anyway), Smart App Control (Windows
+11) or an IT policy blocks the executable outright (install the wheel instead), and macOS blocks a
+downloaded one until `xattr -d com.apple.quarantine yamlboard-macos-arm64`. The first start unpacks it into a
+temporary folder and takes a few seconds.
 
 ## A report
 
@@ -321,6 +336,16 @@ in the YAML. A measure is named `<aggregation>_<name>`, e.g. `sum_amount`.
 
 `yamlboard run` shows the reports. The chart and the rows get the room:
 
+- **Import a folder**: started without a folder (`yamlboard run`, or the executable double-clicked), the board
+  opens empty and asks for one in the sidebar; with reports shown, *Import another folder*
+  replaces them. The browser uploads the folder (its YAML files, `datasources.yml`, `dashboards/` and anything else
+  in it) into a temporary folder of the machine running yamlboard, for this session only: it is deleted on the next
+  import or when yamlboard stops, with any dashboard saved into it. An imported folder runs its SQL on this machine,
+  so that board listens on `localhost` only (`--server.address` overrides it, with a warning), and a board started on
+  a folder, the one you serve to others, never offers the import. `--datasources` applies to the folder `yamlboard
+  run` names, not to an imported one, and a relative path in `datasources.yml` is still read from where yamlboard
+  was started.
+
 - **Title line**: the report's name, then its icons: *Filters* (with the number active; the active filters
   are listed under the title), *About this report*, *Save this view* and *Open a saved view* (below).
 - **Controls**, on one line: **View**: *Chart*, *Map* (a report with a `map` section) and *Detail* (*Pivot* too in advanced mode). Pick several to stack them, in that order: a
@@ -484,7 +509,8 @@ Not handled yet: every report is visible to everyone who can open the app, so pu
 ```bash
 yamlboard validate reports/                     # exit 1 if a file does not load
 yamlboard sql reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
-yamlboard run reports/ [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+yamlboard run [reports/] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+                                                # no folder: start empty, import one from the sidebar
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
 yamlboard lite site/                            # write yamlboard lite, a static site (see below)
 yamlboard fetch vm1 vm2 --path /var/log/app --pattern 'app.log*' --last 2h   # see "Production logs"
@@ -673,8 +699,13 @@ CI (`tests`) runs the lint and the tests on Python 3.10 and 3.13 for every push 
 
 **A release**: set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, commit
 on `main`, then push a tag `v<version>`. The `release` workflow checks the tag against the version, builds the wheel
-and the sdist and makes the [GitHub release](https://github.com/JeanMichelDurand/yamlboard/releases) with notes
-from the merged pull requests.
+and the sdist, builds the executables on a Linux, a Windows and a macOS runner and starts each on the examples,
+then makes the [GitHub release](https://github.com/JeanMichelDurand/yamlboard/releases) with notes from the merged
+pull requests. What goes into an executable is in `packaging/yamlboard.spec`; to build one here:
+
+```bash
+uv run --with pyinstaller==6.22.3 --extra postgres --extra ssh pyinstaller packaging/yamlboard.spec   # dist/yamlboard
+```
 
 ## License
 

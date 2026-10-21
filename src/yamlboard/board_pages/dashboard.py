@@ -29,6 +29,9 @@ UPLOADED = "\0opened"  # the option of a dashboard opened from the reader's disk
 WORKERS = 4  # the cells' queries running at once; a DuckDB file's still run one at a time (engine.run)
 
 ws = workspace()
+if dashboards_dir() is None:
+    st.info("No folder of reports yet: import one on the Reports page.", icon=":material/folder_open:")
+    st.stop()
 found, errors = dashboards.load_dir(dashboards_dir())
 by_label = {d.label: d for d in found}
 state = st.session_state
