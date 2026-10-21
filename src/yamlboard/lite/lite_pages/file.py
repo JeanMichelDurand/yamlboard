@@ -63,7 +63,10 @@ pattern = st.text_input(
 )
 if known and known.note:
     st.caption(known.note)
-st.caption("A line that does not match is left out: a multi-line entry keeps its first line only.")
+multiline = st.toggle(
+    "Stack traces", key="log_multiline",
+    help="A line that does not match continues the entry above it: kept in a `trace` column instead of left out. "
+         "Off, a multi-line entry keeps its first line only.")
 
 try:
     names = [n for n in files.groups(pattern) if n]
@@ -88,7 +91,11 @@ with st.container(border=True):  # one row per group: stlite's st.data_editor ne
             fmt_text = row.text_input("Time format", value=default.format or "", key=f"log_fmt:{preset}:{pattern}:{n}",
                                       placeholder="ISO 8601", label_visibility="collapsed")
         columns[n] = files.Column(n, FieldType(ftype), fmt_text.strip() or None)
-sql = files.log_sql(path, pattern, columns)
+try:
+    sql = files.log_sql(path, pattern, columns, multiline)
+except ValueError as e:
+    st.error(str(e), icon=":material/error:")
+    st.stop()
 
 try:
     counts = (await lite_state.cached(files.match_sql(path, pattern))).iloc[0]  # noqa: F704, PLE1142

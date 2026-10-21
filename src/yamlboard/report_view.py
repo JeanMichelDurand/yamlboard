@@ -15,11 +15,9 @@ import pandas as pd
 import streamlit as st
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
-from yamlboard import board, charts, export, maps, settings, times
+from yamlboard import charts, export, maps, settings, times
 from yamlboard import query as q
-from yamlboard.board import db_error, fetch, resolved_columns, shown_errors
 from yamlboard.charts import measure_label
-from yamlboard.engine import DB_ERRORS, dialect_of, engine_for
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -34,6 +32,7 @@ from yamlboard.schema import (
 )
 from yamlboard.settings import NUMBER_STYLES
 from yamlboard.sort_table import NumberFormat, sort_table
+from yamlboard.source import Source
 
 PAGE_SIZES = settings.PAGE_SIZES
 DEFAULT_PAGE_SIZE = 50
@@ -45,6 +44,9 @@ BASIC_VIEWS = ("Chart", "Map", "Detail")  # the pivot and the SQL need the advan
 # value for the session, so a report left and opened again is as it was, and an export holds them all.
 URL = {"bind": "query-params"}
 REFRESH_EVERY = [None, 30, 60, 300, 900]  # seconds; None: off
+# An Excel download built on every run, not on click (``Source.deferred_downloads``): 0.26 s at 5,000 rows and
+# 1.2 s at 20,000 on CPython (export.render, 2026-10-21), more on Pyodide. CSV and JSON take 0.07 s at 20,000.
+EAGER_XLSX_ROWS = 5000
 
 
 def refresh_label(every: int | None) -> str:
@@ -102,12 +104,17 @@ def key_class(key: str) -> str:
 # --- report and parameters ---------------------------------------------------
 
 
-def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool,
+def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
          defaults: Mapping[str, Any] | None = None) -> None:
-    """``report`` on the database at ``url``; ``reports``: those an opened view may name. Its parameters go in
-    the sidebar, the rest in the main area. ``defaults``: parameter values over the report's own (the dev app's,
-    tested on its Query page); one that does not fit its parameter is ignored."""
+    """``report`` on the database at ``url``, its queries run by ``source``; ``reports``: those an opened view
+    may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
+    report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored."""
     rid = report.id
+    fetch, shown_errors = source.fetch, source.shown_errors
+
+    def data(build: Callable[[], Any]) -> Any:
+        """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""
+        return build if source.deferred_downloads else build()
 
     def default_of(p: Parameter) -> Any:
         try:
@@ -199,12 +206,12 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         with tools.popover(":material/info:", help="About this report", type="tertiary"):
             st.html(report.readme)
     # Save this view to a file, open one again. Built on click, so the file holds the view as it is then (a sort
-    # changed in the detail's fragment too). Streamlit builds it on a thread with no script context, where
-    # st.session_state is empty: read the session's own state, captured here.
+    # changed in the detail's fragment too); in lite, as the page last drew it. Streamlit builds it on a thread
+    # with no script context, where st.session_state is empty: read the session's own state, captured here.
     session = get_script_run_ctx().session_state
     tools.download_button(
         ":material/bookmark:",
-        lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid)),
+        data(lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
         f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
         type="tertiary", help="Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
         "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened.",
@@ -224,17 +231,17 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
         st.stop()
 
-    dialect = dialect_of(engine_for(url))
+    dialect = source.dialect(url)
     fields = report.field_map
 
 
     try:
-        cmap = resolved_columns(url, report.model_dump_json(), params)
+        cmap = source.resolved_columns(url, report.model_dump_json(), params)
     except q.ColumnMismatch as e:
         st.error(str(e), icon=":material/error:")
         st.stop()
-    except DB_ERRORS as e:
-        db_error(e)
+    except source.errors as e:
+        source.error(e)
         st.stop()
 
 
@@ -448,11 +455,11 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         chosen = pick_measures()
 
     every = None
-    if advanced:  # for a log still being pulled (fetch --follow), or a table still being written
+    if advanced and source.refresh:  # for a log still being pulled (fetch --follow), or a table still being written
         every = top.selectbox("Auto-refresh", REFRESH_EVERY, format_func=refresh_label, key=f"{rid}:refresh_every",
                               width=130, help="Run the queries again on a timer, not from the cache", **KEEP)
         top.button(":material/refresh:", help="Run the queries again now, not from the cache", key=f"{rid}:refresh",
-                   on_click=board.refresh, type="tertiary")
+                   on_click=source.refresh, type="tertiary")
 
     if not modes:
         st.info("Pick a view. Pick several to stack them.", icon=":material/view_agenda:")
@@ -487,8 +494,12 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         base = report.filename or report.id
         with icons.popover("Download", icon=":material/download:", type="tertiary"):
             for fmt in export.formats(report.formats):
-                # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second.
-                st.download_button(export.LABELS[fmt], lambda fmt=fmt: export.render(df, fmt, sheet=name),
+                # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second. Where
+                # the source cannot (lite), every run builds each file: no Excel past EAGER_XLSX_ROWS.
+                if fmt == "XLSX" and not source.deferred_downloads and len(df) > EAGER_XLSX_ROWS:
+                    st.caption(f"Excel: up to {EAGER_XLSX_ROWS:,} rows here; take the CSV.")
+                    continue
+                st.download_button(export.LABELS[fmt], data(lambda fmt=fmt: export.render(df, fmt, sheet=name)),
                                    f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
                                    key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
         if view:  # rerun the whole page, from the detail's fragment too
@@ -899,4 +910,5 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
             map_view()
     if "Detail" in modes:
         detail_view()
-    board.auto_refresh(f"{rid}:page_run", every)
+    if source.auto_refresh:
+        source.auto_refresh(f"{rid}:page_run", every)

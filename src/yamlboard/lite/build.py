@@ -12,10 +12,10 @@ import shutil
 from pathlib import Path
 
 STLITE = "1.9.2"  # Streamlit 1.62 on Pyodide 0.29 (Python 3.13)
-REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz"]  # pandas comes with stlite's Streamlit
+REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"]  # pandas comes with stlite's Streamlit
 PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
-SERVER_ONLY = {"app.py", "board.py", "cli.py", "dev.py", "dev_state.py", "logs.py", "report_view.py"}
+SERVER_ONLY = {"app.py", "board.py", "cli.py", "dev.py", "dev_state.py", "logs.py"}
 
 
 def streamlit_config() -> dict[str, str]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from yamlboard import report_view
+from yamlboard import board, report_view
 from yamlboard.board import reports_dir, workspace
 from yamlboard.schema import Report
 
@@ -28,4 +28,4 @@ with st.sidebar:
     advanced = st.toggle("Advanced mode", key="advanced",
                          help="Adds the pivot view and the SQL of each result.")
 
-report_view.show(report, ws.url(report), ws.reports, advanced)
+report_view.show(report, ws.url(report), ws.reports, advanced, board.SOURCE)

@@ -12,7 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 from yamlboard import files, ui
-from yamlboard.lite import duck
+from yamlboard.lite import duck, report_source
 from yamlboard.lite import state as lite_state
 
 DUCKDB = "duckdb"
@@ -25,6 +25,7 @@ state = st.session_state
 
 with st.spinner("Starting DuckDB…"):
     engine_version = await duck.connect()  # noqa: F704, PLE1142 — stlite runs the script in an event loop
+report_source.enable_components()
 
 
 def is_duckdb(name: str, data: bytes) -> bool:
@@ -75,7 +76,7 @@ async def open_source(name: str, data: bytes, fmt: str) -> None:
         if staged:
             await duck.unregister(staged)
     await close_previous()
-    state.results, state.preview, state.view_check = {}, None, None
+    state.results, state.preview = {}, None
     try:
         path = await duck.register(name, data)
         if database:

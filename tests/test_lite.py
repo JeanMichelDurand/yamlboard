@@ -146,3 +146,139 @@ def test_negative_binds_are_not_comments():
     assert duck.sql_value(-5) == "(-5)" and duck.sql_value(-0.5) == "(-0.5)"
     assert duck.sql_value(Decimal("-1.5")) == "(-1.5)" and duck.sql_value(float("-inf")) == "CAST('-inf' AS DOUBLE)"
     assert duckdb.sql(duck.inline("SELECT 10 -:n + 1", {"n": -5})).fetchone()[0] == 16   # not `10 --5 + 1`
+
+
+# --- the board's report page on DuckDB-WASM (report_source) ---------------------
+
+
+class _State(dict):
+    """``st.session_state`` as the pages read it: keys and attributes."""
+
+    __getattr__ = dict.__getitem__
+    __setattr__ = dict.__setitem__
+
+
+class _Rerun(Exception):
+    pass
+
+
+@pytest.fixture
+def lite(monkeypatch):
+    """report_source on Python's DuckDB, with a session of its own; ``runs`` counts the statements run."""
+    import streamlit as st
+
+    from yamlboard.lite import report_source
+
+    state = _State(results={})
+    monkeypatch.setattr(st, "session_state", state)
+    runs = []
+    monkeypatch.setattr(report_source, "_wait", lambda sql: runs.append(sql) or _browser_like(sql))
+
+    def rerun(scope="app"):
+        assert scope == "app"  # a fragment's run too must rerun the page, which settles first
+        raise _Rerun
+
+    monkeypatch.setattr(st, "rerun", rerun)
+    return report_source, state, runs
+
+
+def test_fetch_waits_and_keeps(lite):
+    report_source, _, runs = lite
+    source = report_source.make(lambda sql: sql.replace("'app.log'", "'/data/app.log'"), wait=lambda: True)
+    sql = "SELECT :n + 1 AS x, 'app.log' AS f"
+    df = source.fetch("duckdb", sql, {"n": 41})
+    assert df.to_dict("records") == [{"x": 42, "f": "/data/app.log"}]
+    assert source.fetch("duckdb", sql, {"n": 41}) is df and len(runs) == 1  # from the session's results
+    source.fetch("duckdb", sql, {"n": 1})
+    assert len(runs) == 2  # other binds, another statement
+
+
+def test_fetch_errors_are_query_errors(lite, monkeypatch):
+    report_source, state, _ = lite
+    source = report_source.make(lambda sql: sql, wait=lambda: True)
+    with pytest.raises(report_source.QueryError, match="no value for :n"):
+        source.fetch("duckdb", "SELECT :n", {})
+
+    def refused(sql):
+        raise RuntimeError("Error: Binder Error: no column x")
+
+    monkeypatch.setattr(report_source, "_wait", refused)
+    with pytest.raises(report_source.QueryError, match="^Binder Error: no column x$"):
+        source.fetch("duckdb", "SELECT x", {})
+    assert state.results == {}  # tried again on the next run
+
+    shown = []
+    monkeypatch.setattr(report_source, "error", shown.append)
+    source = report_source.make(lambda sql: sql, wait=lambda: True)
+    with source.shown_errors():
+        source.fetch("duckdb", "SELECT x", {})
+    assert [str(e) for e in shown] == ["Binder Error: no column x"]
+
+
+def test_resolved_columns_from_a_probe(lite):
+    from yamlboard.schema import parse_report
+
+    report_source, _, _ = lite
+    report = parse_report("id: t\ntitle: T\ndatasource: x\nsql: SELECT * FROM (VALUES (1, 'a')) v(N, name)\n"
+                          "fields:\n  - {name: n, type: integer}\n  - {name: name, type: string}\n", "report")
+    source = report_source.make(lambda sql: sql, wait=lambda: True)
+    assert source.resolved_columns("duckdb", report.model_dump_json(), {}) == {"n": "N", "name": "name"}
+    assert source.dialect("duckdb").name == "duckdb" and source.refresh is None and source.auto_refresh is None
+
+
+def test_without_jspi_the_page_reruns_once_per_statement(lite, monkeypatch):
+    import asyncio
+
+    report_source, state, runs = lite
+
+    async def query(sql, binds=None):
+        if "boom" in sql:
+            raise RuntimeError("Error: Parser Error: boom")
+        return _browser_like(sql)
+
+    monkeypatch.setattr(duck, "query", query)
+    source = report_source.make(lambda sql: sql, wait=lambda: False)
+    with pytest.raises(_Rerun):
+        source.fetch("duckdb", "SELECT :n AS x", {"n": 7})
+    assert state[report_source.WANTED] == "SELECT 7 AS x"
+    asyncio.run(report_source.settle())  # the page, before it draws again
+    assert report_source.WANTED not in state
+    assert source.fetch("duckdb", "SELECT :n AS x", {"n": 7})["x"].tolist() == [7] and runs == []
+
+    with pytest.raises(_Rerun):
+        source.fetch("duckdb", "SELECT boom", {})
+    asyncio.run(report_source.settle())
+    with pytest.raises(report_source.QueryError, match="^Parser Error: boom$"):
+        source.fetch("duckdb", "SELECT boom", {})  # shown once
+    with pytest.raises(_Rerun):
+        source.fetch("duckdb", "SELECT boom", {})  # and run again on the next run
+
+
+def test_kept_results_are_bounded(lite):
+    from yamlboard.lite import state as lite_state
+
+    _, state, _ = lite
+    for i in range(lite_state.MAX_RESULTS + 5):
+        lite_state.keep(f"q{i}", i)
+    assert lite_state.stored("q5") == 5  # now the most recent
+    lite_state.keep("one more", 0)
+    assert len(state.results) == lite_state.MAX_RESULTS and "q5" in state.results and "q6" not in state.results
+
+
+def test_enable_components_points_runtime_at_stlite_s_functions(monkeypatch):
+    from streamlit import runtime
+    from streamlit.runtime import Runtime
+
+    from yamlboard.lite import report_source
+
+    report_source.enable_components()  # Streamlit's own Runtime has them: left alone
+    assert Runtime.exists is not runtime.exists
+    monkeypatch.delattr(Runtime, "exists")
+    monkeypatch.delattr(Runtime, "instance")
+    monkeypatch.setattr(runtime, "exists", lambda: True, raising=False)
+    monkeypatch.setattr(runtime, "get_instance", lambda: "live", raising=False)
+    report_source.enable_components()
+    try:
+        assert Runtime.exists() is True and Runtime.instance() == "live"
+    finally:
+        del Runtime.exists, Runtime.instance  # monkeypatch puts Streamlit's back

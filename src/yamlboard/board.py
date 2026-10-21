@@ -5,8 +5,8 @@ from __future__ import annotations
 import functools
 import os
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +14,9 @@ import pandas as pd
 import streamlit as st
 
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, engine_for, error_text, run
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
 from yamlboard.schema import Report
+from yamlboard.source import Source
 
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
@@ -124,12 +125,10 @@ def db_error(e: Exception) -> None:
              + (f"\n\nRun `{run_id}` in the log." if run_id else ""), icon=":material/error:")
 
 
-@contextmanager
-def shown_errors() -> Iterator[None]:
+SOURCE = Source(fetch, resolved_columns, lambda url: dialect_of(engine_for(url)), DB_ERRORS, db_error, refresh,
+                auto_refresh)
+
+
+def shown_errors() -> AbstractContextManager[None]:
     """A refused request or a failed query, shown in place of the result."""
-    try:
-        yield
-    except q.NotAllowed as e:
-        st.error(str(e), icon=":material/block:")
-    except DB_ERRORS as e:
-        db_error(e)
+    return SOURCE.shown_errors()

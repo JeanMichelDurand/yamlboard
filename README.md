@@ -615,12 +615,18 @@ The `lite` workflow publishes it on GitHub Pages at each push to `main`:
 will not run it from `file://`).
 
 It has the same *File*, *Query* and *Report* tabs, on CSV, JSON, Parquet, logs and DuckDB database files (a
-*Schema* tab then lists their tables). What differs:
+*Schema* tab then lists their tables). The *Report* tab shows the report as the board does, under its YAML: chart,
+pivot, map, detail with its sort and search, filters, full screen, downloads, saved views. What differs:
 
 - **No database server.** A browser cannot open a PostgreSQL connection; a DuckDB file is opened read-only.
 - **A copy, not a path.** The page reads its own copy of the file, so *Draft the YAML* asks for the file's path
   on your machine and writes that into the report; the *Report* tab maps it back to the copy to run the view.
   No glob over several files: one file at a time.
+- **Report tab.** The fields table is read-only (edit `result_columns` in the YAML; *Update the YAML* still writes
+  the map and the view). No auto-refresh or refresh button: the file does not change once opened, and each result
+  is kept for the session. A view's downloads are built as the page draws, not on click: Excel up to 5,000 rows.
+- **Browsers.** The report waits for each query inside Python, which takes JSPI (Chrome, Edge). Elsewhere the page
+  draws again once per new query: the same report, more slowly.
 - **Memory.** The tab holds the file several times over (up to 1 GB per file is accepted); a log of a few
   hundred MB is the practical limit.
 - **Versions.** Streamlit 1.62 and DuckDB 1.4 (DuckDB-WASM 1.32), pinned in `lite/build.py`; first load fetches
