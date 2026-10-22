@@ -456,6 +456,20 @@ pivot. A dashboard is a JSON file in the reports directory's `dashboards/` (and 
 | `cells[].report` | The report's `id`; taken from the view file when the cell names one |
 | `cells[].title` | The chart's title (default: the report's) |
 | `cells[].width` | How many grid columns the chart takes (default 1); a cell that no longer fits its row starts the next one |
+| `cells[].height` | The chart's height in pixels, 150 to 1200 (default `grid.height`) |
+| `settings` | The dashboard's settings, for every chart: `period` (a period ending now, `last_7_days`…, or `custom` with `start` and `end`, `YYYY-MM-DD`), `grain` (`day`…`year`, on the chart's date fields that offer it), `chart`, `hide_partial`, `trim_empty`. None set: each chart's view decides |
+| `cells[].settings` | The chart's own settings, same keys, over the dashboard's |
+| `variables` | Filters on the whole dashboard, `[{"field": "region", "values": ["North"]}]`: each chart whose report filters on the field is filtered on it, in place of its own filter on that field; no values, no filter |
+
+**On the page.** Above the grid, the dashboard's *Period* and *Grain* ("Each chart's own" leaves them to the
+views) and one filter per variable; on each chart, its own settings (:material/tune:: period, grain, chart, hide
+partial periods, trim empty periods), over the dashboard's, and *Back to the dashboard's*. What a chart cannot take
+(a period its report's rules refuse, a grain its field does not offer, a variable on a field it has not) is left
+out, and a *not applied* badge says what. *Edit layout* moves (arrows), sizes (width, height) and removes the
+charts (*Put back* returns one), sets the charts per row and the default height, and picks the variables'
+fields. The page keeps all of it per dashboard while the session lasts, starts over when the file changes, and
+:material/restart_alt: goes back to the file. :material/download: saves the dashboard as the page shows it: put
+the file in `dashboards/`, in place of the old one, to make it everyone's.
 
 A cell's view is checked as an opened view is: what the report no longer allows is skipped, and a badge on the
 cell lists it. A cell that cannot be drawn (no such report, a missing view file) says why, and the others are
