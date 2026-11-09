@@ -472,6 +472,37 @@ class MapDef(_Model):
         return v
 
 
+class GraphDef(_Model):
+    """The edges of the Graph view: each row links its ``source`` node to its ``target`` node, and the rows of one
+    pair are one edge, weighed by the measure picked. ``source_kind`` and ``target_kind``: fields whose value colours
+    a node (by the field's ``colors``, else the palette); ``label``: a field an edge of a single row shows.
+    ``direction``: ``LR`` (left to right, the default) or ``TB`` (top to bottom). ``wrap``: the steps a line holds
+    before the next one starts under it (beside it, top to bottom), for a long chain; ``auto``: as many as fill the
+    card best; none: one line. The reader can change it in the view."""
+
+    source: str
+    target: str
+    source_kind: str | None = None
+    target_kind: str | None = None
+    label: str | None = None
+    direction: str = "LR"
+    wrap: int | str | None = None
+
+    @field_validator("wrap")
+    @classmethod
+    def _wrap(cls, v: int | str | None) -> int | str | None:
+        if v is not None and v != "auto" and (isinstance(v, str) or v < 2):
+            raise ValueError(f"wrap: auto or a number of steps from 2, not {v!r}")
+        return v
+
+    @field_validator("direction")
+    @classmethod
+    def _direction(cls, v: str) -> str:
+        if v not in ("LR", "TB"):
+            raise ValueError(f"direction: LR or TB, not {v!r}")
+        return v
+
+
 @dataclass(frozen=True)
 class Series:
     """A measure in a chart of several: its own chart (column, line or area; None: the chart's) and its axis."""
@@ -529,6 +560,7 @@ class Report(_Model):
     fields: tuple[FieldDef, ...] = F(validation_alias=AliasChoices("result_columns", "fields"))
     view: View = View()
     map: MapDef | None = None  # the fields that place a row on a map: the Map view
+    graph: GraphDef | None = None  # the fields that link two nodes: the Graph view
     rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"))  # parsed, not enforced yet
     formats: tuple[str, ...] = ()
     readme: str = ""
@@ -591,6 +623,11 @@ class Report(_Model):
                     problems.append(f"map.{role}: {name!r} is not a number field")
             if self.map.label and self.map.label not in fields:
                 problems.append(f"map.label: {self.map.label!r} is not a field")
+        if self.graph:
+            for role in ("source", "target", "source_kind", "target_kind", "label"):
+                name = getattr(self.graph, role)
+                if name and name not in fields:
+                    problems.append(f"graph.{role}: {name!r} is not a field")
 
         if not problems:  # the filter checks read the fields: only once they are sound
             from yamlboard.query import Filter, NotAllowed, _check_filter  # query imports this module

@@ -203,6 +203,29 @@ over reruns with the same query. The browser needs the internet (the library and
 OpenStreetMap's own tiles are for light use (its tile usage policy): a board many people read sets its own `tiles`.
 `examples/reports/places.yml` fakes 20,000 sites around eight cities.
 
+### Graphs
+
+A `graph` section names the fields that link two nodes and offers the **Graph** view (the board opens on it when
+the view has no row group), laid out by Graphviz in the browser (Streamlit's own, nothing to install):
+
+```yaml
+graph:
+  source: input        # the node a row starts from
+  target: formula      # the node it goes to
+  source_kind: input_kind   # optional: a value colours the node (the field's colors, else the palette)
+  target_kind: formula_kind
+  label: expression    # optional: what an edge of a single row reads
+  direction: LR        # LR (default) or TB
+  wrap: auto           # optional: a new line every N steps (7), or auto, for a long chain
+```
+
+The database groups the rows by pair of nodes: one edge each, weighed by the measure picked (its width grows with it,
+on a log scale, and it reads it), the heaviest 1,000 at most. With `wrap`, a node's step is its place on the longest
+path from a source; a line holds `wrap` steps, the next one starts under it (beside it, top to bottom), and the link
+that crosses lines curves back. `auto` picks the line length that draws the graph largest in the card, one line when
+it fits; the reader changes it in the card's *Steps per line*. A lineage or a dependency graph is a SQL that returns one row per link, often a
+`union all` of one select per kind of link. Filters apply.
+
 ### Legacy keys
 
 Files written with the older French key names load unchanged:
@@ -347,7 +370,8 @@ in the YAML. A measure is named `<aggregation>_<name>`, e.g. `sum_amount`.
   was started.
 
 - **Title line**: the report's name, then its icons: *Filters* (with the number active; the active filters
-  are listed under the title), *About this report*, *Save this view* and *Open a saved view* (below).
+  are listed under the title), *About this report*, *Save this view*, *Back to the report's defaults* and *Open a
+  saved view* (below).
 - **Controls**, on one line: **View**: *Chart*, *Map* (a report with a `map` section) and *Detail* (*Pivot* too in advanced mode). Pick several to stack them, in that order: a
   chart with its rows below.
 - **Parameters** (sidebar): a range is a **period ending now** (*Last hour*, *Last day*, *Last 7 days*,
@@ -419,11 +443,19 @@ in the YAML. A measure is named `<aggregation>_<name>`, e.g. `sum_amount`.
   (`?report=Sales&sales:chart=Donut&sales:row=Region`: the labels shown, and `?report=audit - Cost` for a report in a folder), so a bookmark or a shared link reopens them. The rest
   stays out of the URL, which browsers and proxies limit in length.
 - **Saved views** (title line): *Save this view* writes the report's choices to a JSON file (views, chart,
-  groups, measures, grains, partial periods hidden, colours, the chart's format, filters, period, detail columns and their order, sort, page size); *Open a
+  groups, measures, grains, partial periods hidden, colours, the chart's format, filters, period, detail columns and their order, sort, page size,
+  the graph's steps per line and number format); *Open a
   saved view* applies one and opens its report, so you can come back to a view later or hand it to someone.
   A period is saved by name, so *Last 7 days* ends when the view is opened; custom dates and other parameters
   are not saved. An opened view is checked against the report as it is now: what it no longer allows is
   skipped, and listed. Each report keeps its choices for the session when you switch to another and back.
+- **Kept in the browser**: the board also writes a saved view's choices of every report opened, and the report
+  shown, to the browser's local storage, so the next visit opens each report as it was left (a notice says so).
+  A report the page address sets a choice of (or a dashboard's chart opened) takes none of its stored choices, so a
+  shared link opens as shared; a link that names only the report keeps them. *Back to the
+  report's defaults* (title line) drops the report's choices: its view as its YAML sets it. Kept per browser and
+  per folder of reports, on the reader's machine only; clearing the site's data forgets them. The board only:
+  not the dev app, nor lite.
 
 ## Dashboards
 
@@ -460,14 +492,16 @@ pivot. A dashboard is a JSON file in the reports directory's `dashboards/` (and 
 | `settings` | The dashboard's settings, for every chart: `period` (a period ending now, `last_7_days`…, or `custom` with `start` and `end`, `YYYY-MM-DD`), `grain` (`day`…`year`, on the chart's date fields that offer it), `chart`, `hide_partial`, `trim_empty`. None set: each chart's view decides |
 | `cells[].settings` | The chart's own settings, same keys, over the dashboard's |
 | `variables` | Filters on the whole dashboard, `[{"field": "region", "values": ["North"]}]`: each chart whose report filters on the field is filtered on it, in place of its own filter on that field; no values, no filter |
+| `colors` | A value's colour on every chart of the dashboard, by field: `{"region": {"North": "#d00000"}}`. Without one, a value takes the first chart's colour for it (in grid order, from its view), else the first report's `colors` on the field, on every chart split by the field or with it as slices. A chart with one series keeps its own |
 
 **On the page.** Above the grid, the dashboard's *Period* and *Grain* ("Each chart's own" leaves them to the
 views) and one filter per variable; on each chart, its own settings (:material/tune:: period, grain, chart, hide
 partial periods, trim empty periods), over the dashboard's, and *Back to the dashboard's*. What a chart cannot take
 (a period its report's rules refuse, a grain its field does not offer, a variable on a field it has not) is left
 out, and a *not applied* badge says what. *Edit layout* moves (arrows), sizes (width, height) and removes the
-charts (*Put back* returns one), sets the charts per row and the default height, and picks the variables'
-fields. The page keeps all of it per dashboard while the session lasts, starts over when the file changes, and
+charts (*Put back* returns one), sets the charts per row and the default height, picks the variables'
+fields, and gives a value its colour on every chart (:material/palette:: a field, one of its values, a quick
+colour or any; *Reset colours* goes back to the charts' own). The page keeps all of it per dashboard while the session lasts, starts over when the file changes, and
 :material/restart_alt: goes back to the file. :material/download: saves the dashboard as the page shows it: put
 the file in `dashboards/`, in place of the old one, to make it everyone's.
 

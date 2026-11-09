@@ -1,6 +1,7 @@
 """A user's board settings as a JSON file, to come back to a view: each report's views, chart, grouping, measures,
 grains, partial periods hidden or not, colours, the chart's format (empty cells and their trim, each measure's chart and axis, the
-axes), filters, period and detail options (columns in their order, sort, page size).
+axes), filters, period, detail options (columns in their order, sort, page size) and the graph's (steps per line,
+number format).
 
 Settings live in Streamlit's session state under ``{report_id}:…`` keys; ``export`` reads them and ``restore``
 turns a file back into those keys. A file is checked against the reports as they are now: a value a report no
@@ -18,6 +19,7 @@ from enum import Enum
 from typing import Any
 
 from yamlboard import times
+from yamlboard.graphs import ONE_LINE
 from yamlboard.query import OPS as QUERY_OPS
 from yamlboard.query import Filter, Measure, _check_filter, check_rules, coerce_value, view_measures
 from yamlboard.schema import (
@@ -40,7 +42,7 @@ from yamlboard.schema import (
 
 VERSION = 1
 MODES = ("basic", "advanced")
-VIEWS = ("Chart", "Map", "Pivot", "Detail")  # Map: a report with a map section
+VIEWS = ("Chart", "Map", "Graph", "Pivot", "Detail")  # Map, Graph: a report with a map, a graph section
 PAGE_SIZES = (1, 5, 10, 50, 200)
 # How a number reads, by its look: the thousands separator, the decimal point. The space is a narrow no-break one,
 # so a number never wraps.
@@ -105,6 +107,8 @@ def export(state: Mapping[str, Any], reports: Mapping[str, Report], current: str
         for name, key in (("chart", "chart"), ("row", "row"), ("column", "col"), ("measures", "measures"),
                           ("page_size", "page_size"), ("columns", "detail_cols"),
                           ("decimals", "decimals"), ("number_style", "number_style"),
+                          ("graph_decimals", "graph_decimals"), ("graph_number_style", "graph_number_style"),
+                          ("graph_wrap", "graph_wrap"),
                           ("hide_partial", "hide_partial"), ("empty", "empty"), ("trim_empty", "trim_empty")):
             if f"{rid}:{key}" in state:
                 v = state[f"{rid}:{key}"]
@@ -355,7 +359,7 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
             skipped.append(f"{rid}: {name} {s.get(name)!r} is not allowed")
 
     for mode, views in _items(s, "views", skipped, rid):
-        allowed = VIEWS if mode == "advanced" else ("Chart", "Map", "Detail")
+        allowed = VIEWS if mode == "advanced" else ("Chart", "Map", "Graph", "Detail")
         keep("views", f"mode:{mode}", mode in MODES and isinstance(views, list)
              and set(views) <= set(allowed), [v for v in VIEWS if v in (views or [])])
     if "chart" in s:
@@ -422,6 +426,17 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
         keep("decimals", "decimals", isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= MAX_DECIMALS, d)
     if "number_style" in s:
         keep("number_style", "number_style", s["number_style"] in NUMBER_STYLES, s["number_style"])
+    if "graph_decimals" in s:
+        d = s["graph_decimals"]
+        keep("graph_decimals", "graph_decimals",
+             isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= MAX_DECIMALS, d)
+    if "graph_number_style" in s:
+        keep("graph_number_style", "graph_number_style", s["graph_number_style"] in NUMBER_STYLES,
+             s["graph_number_style"])
+    if "graph_wrap" in s:  # steps per line: auto, one line (0; none in a file written before) or a number from 2
+        w = s["graph_wrap"]
+        keep("graph_wrap", "graph_wrap", r.graph is not None and (w is None or w == "auto" or (
+            isinstance(w, int) and not isinstance(w, bool) and (w == ONE_LINE or w >= 2))), ONE_LINE if w is None else w)
     colors: dict[str, dict[str, str]] = {}
     for f, values in _items(s, "colors", skipped, rid):
         if (f not in fields and f not in (SERIES, MEASURE)) or not isinstance(values, dict):

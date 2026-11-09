@@ -13,6 +13,7 @@ measure: the chart leaves a gap there and a line breaks, unless the chart's form
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -74,6 +75,11 @@ ADDITIVE = (Aggregation.COUNT, Aggregation.COUNT_DISTINCT, Aggregation.SUM)
 # Display units: what an axis's values are divided by, and the text after them.
 UNITS = {Units.THOUSANDS: (1_000, " k"), Units.MILLIONS: (1_000_000, " M"), Units.BILLIONS: (1_000_000_000, " bn")}
 
+
+def swatch(hex_color: str) -> str:
+    """A pill's label: a square of the colour, as an inline SVG image (a pill shows images like icons)."""
+    svg = f"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' rx='3' fill='{hex_color}'/></svg>"
+    return f"![{hex_color}](data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()})"
 
 def measure_label(report: Report, m: q.Measure) -> str:
     if m.field == "*":

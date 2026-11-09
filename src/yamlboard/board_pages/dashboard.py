@@ -1,8 +1,8 @@
 """The Dashboards page: a grid of charts, each a report seen through a saved view (see ``dashboards.py``).
 
 Above the grid, the dashboard's settings (period, grain) and variables, for every chart; on each chart, its own
-(:material/tune:), over the dashboard's. *Edit layout* moves, sizes and removes the charts, sets the grid, and picks
-the variables; the save icon writes the dashboard as the page shows it. The page keeps them per dashboard file, and
+(:material/tune:), over the dashboard's. *Edit layout* moves, sizes and removes the charts, sets the grid, picks
+the variables, and gives a value its colour on every chart (:material/palette:); the save icon writes the dashboard as the page shows it. The page keeps them per dashboard file, and
 starts over when the file changes or with *Reset*.
 
 The grid is drawn whole first, each cell's title and a slot of the chart's height; the cells' queries then run
@@ -140,6 +140,7 @@ def init() -> None:
     state.setdefault(P + "dates", d.settings.dates or (today - timedelta(days=30), today))
     state.setdefault(P + "grain", d.settings.grain or UNSET)
     state.setdefault(P + "vars", [v.field for v in d.variables])
+    state.setdefault(P + "colors", {f: dict(c) for f, c in d.colors.items()})
     for v in d.variables:
         state.setdefault(P + f"var:{v.field}", list(v.values))
     for c in d.cells:
@@ -197,7 +198,12 @@ def as_shown() -> str:
     """The dashboard as the page shows it, to save."""
     cells = [replace(c, settings=own(c)) for c in layout()]
     return settings.dumps(dashboards.dump(dashboard, cells, state[P + "columns"], state[P + "height"], shared(),
-                                          variables()))
+                                          variables(), state[P + "colors"]))
+
+
+def palette() -> dict[str, dict[str, str]]:
+    """Each value's colour on every chart: the dashboard's, else the first chart's that sets one (grid order)."""
+    return dashboards.palette([(c, r) for c in layout() if (r := cell_report(c)) is not None], state[P + "colors"])
 
 
 if dashboard:
@@ -315,6 +321,7 @@ if editing:
     grid.multiselect("Dashboard filters", list(dict.fromkeys([*fields, *state[P + "vars"]])), key=P + "vars", format_func=lambda f: fields.get(f, f),
                      width=360, **KEEP, help="A filter above the grid for each field picked, on every chart whose "
                      "report has it.")
+    colours = grid.popover(":material/palette:", help="A value's colour on every chart", type="tertiary")
     removed = [k for k in by_key if k not in {k for k, _, _ in state[P + "layout"]}]
     if removed:
         grid.selectbox("Put back", [UNSET, *removed], key=P + "put_back", width=220, on_change=lambda: put_back(),
@@ -350,7 +357,8 @@ def open_in_board(report: Report, keys: dict) -> None:
     """The cell's view on the Reports page, as an opened view: chart, grouping, filters, colours, period."""
     state.update(keys)
     state["report"] = report.id
-    st.switch_page(REPORT_PAGE)
+    # The Reports page's own URL: without query_params, switch_page clears them all, and raises on the bound `dashboard`
+    st.switch_page(REPORT_PAGE, query_params={"report": report.id})
 
 
 @dataclass(frozen=True)
@@ -426,7 +434,7 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
         st.markdown(f"**{title_of(cell)}**")
         st.warning(cell.error or f"No report {cell.report!r}.", icon=":material/warning:")
         return None
-    plan = dashboards.plan(cell, report, own(cell).over(shared()), variables())
+    plan = dashboards.plan(cell, report, own(cell).over(shared()), variables(), hues)
     try:
         params = q.coerce_parameters(report, plan.raw_params)
     except q.InvalidParameters as e:
@@ -484,17 +492,18 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         return df, spans
 
 
-def draw(p: Pending, future: Future) -> None:
-    """The cell's chart in its slot, or the error its query met."""
+def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
+    """The cell's chart in its slot, or the error its query met; the field it colours by and its values, when
+    the dashboard can colour them (not a single series)."""
     report, plan = p.report, p.plan
     try:
         df, spans = future.result()
     except q.ColumnMismatch as e:
         st.error(str(e), icon=":material/error:")
-        return
+        return None
     except DB_ERRORS as e:
         db_error(e)
-        return
+        return None
     rows, columns = plan.groups()
     if len(df) > q.MAX_GROUPS:
         st.caption(f":material/warning: The first {q.MAX_GROUPS:,} groups only: pick a coarser grain.")
@@ -503,13 +512,13 @@ def draw(p: Pending, future: Future) -> None:
     if not rows:
         if columns:
             st.info("This view has no row group: no chart.", icon=":material/bar_chart:")
-            return
+            return None
         tiles = st.container(horizontal=True)
         for m in plan.shown:
             value = df[m.alias].iloc[0] if len(df) else None
             tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else f"{value:,}",
                          height=p.height)
-        return
+        return None
     x, color = rows[0], columns[0] if columns else None
     span = q.timeframe(report, x.field, p.params, plan.filters) if x.grain else None
     filled = charts.fill(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain, plan.fmt.empty,
@@ -520,14 +529,50 @@ def draw(p: Pending, future: Future) -> None:
         for g, data in spans.items():
             keep &= q.complete_periods(df[g.field], report, g.field, g.grain, p.params, plan.filters, spans=data)
         df = df[keep]
-    dim, _ = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
+    dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
     chart = charts.build(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                          color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt)
     st.altair_chart(chart.properties(height=p.height))
+    return (dim, values) if dim else None
+
+
+def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> None:
+    """Change a value's colour on every chart: a field the charts colour by, one of its values, its colour."""
+    mine: dict[str, dict[str, str]] = state[P + "colors"]
+    hues = palette()
+    choices = dashboards.colourable(seen, hues)
+    titles = {charts.MEASURE: "Measure", **titles}
+    if not choices:
+        st.caption("No chart is split by a field: no value to colour.")
+        return
+    field = st.selectbox("Field", list(choices), key=P + "color_field", format_func=lambda f: titles.get(f, f))
+    values = choices[field]
+    value_key = P + f"color_value:{field}"
+    if state.get(value_key) not in values:
+        state.pop(value_key, None)
+    target = st.selectbox(titles.get(field, field), values, key=value_key)
+    hue = hues.get(field, {}).get(target) or charts.PALETTE[values.index(target) % len(charts.PALETTE)]
+
+    def store(widget: str) -> None:
+        if state[widget]:  # a pill clicked off is None
+            mine.setdefault(field, {})[target] = state[widget]
+
+    # Keyed on the colour shown too: a reset shows its colour, not the last one picked.
+    picker = P + f"color:{field}:{target}:{hue}"
+    st.pills("Quick colours", charts.QUICK_COLORS, format_func=charts.swatch, key=picker + ":quick", on_change=store,
+             args=(picker + ":quick",))
+    st.color_picker("Any colour", hue, key=picker, on_change=store, args=(picker,),
+                    help="Pick, then click the swatch again to apply it.")
+    if mine:
+        st.caption("Set on the dashboard: " + "; ".join(f"{titles.get(f, f)}: {', '.join(c)}" for f, c in mine.items()))
+        st.button("Reset colours", icon=":material/format_color_reset:", key=P + "color_reset", type="tertiary",
+                  on_click=lambda: state[P + "colors"].clear(),
+                  help="Back to the charts' own colours: each value takes the first chart's that sets one.")
 
 
 pending: list[Pending] = []
+hues = palette()
 shown = layout()
 columns = state[P + "columns"]
 place = 0
@@ -547,10 +592,16 @@ gone = threading.Event()
 try:
     ctx = get_script_run_ctx()
     futures = {pool.submit(result, p, ctx, gone): p for p in pending}
+    seen: dict[str, dict[str, None]] = {}  # the values each field colours on the charts drawn
     for future in as_completed(futures):
         p = futures[future]
         with p.slot.container(), shown_errors():
-            draw(p, future)
+            if (legend := draw(p, future)) is not None:
+                seen.setdefault(legend[0], {}).update(dict.fromkeys(legend[1]))
 finally:
     gone.set()
     pool.shutdown(wait=False, cancel_futures=True)
+if editing:  # filled last: it offers the values the charts show
+    titles = {f.name: f.title for c in shown if (r := cell_report(c)) is not None for f in r.fields}
+    with colours, shown_errors():
+        colour_picker(seen, titles)

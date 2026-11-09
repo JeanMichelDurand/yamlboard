@@ -362,3 +362,89 @@ def test_back_to_the_dashboard_drops_the_chart_own_file_settings(board, tmp_path
     d = dashboards.load_dir(tmp_path / "r" / "dashboards")[0][0]
     board.button(key=f"dash:{d.label}:{d.sig}:c0:clear").click().run()
     assert not board.exception and any("(month)" in c.value for c in board.caption)
+
+
+# --- colours ---------------------------------------------------------------------
+
+def test_colours_are_read_from_the_file():
+    d = dashboards.load(doc(colors={"region": {"North": "#D00", "South": "#00cc00"}, "product": {}}))
+    assert d.colors == {"region": {"North": "#dd0000", "South": "#00cc00"}}
+
+
+@pytest.mark.parametrize(("colors", "message"), [
+    ({"region": "red"}, "a mapping of fields"),
+    ({"region": {"North": "red"}}, "not a #rrggbb"),
+    ({"*": {"*": "#d00000"}}, "one series"),
+])
+def test_what_is_not_a_colour(colors, message):
+    with pytest.raises(DashboardError, match=message):
+        dashboards.load(doc(colors=colors))
+
+
+def test_a_value_has_one_colour_on_every_chart(reports):
+    r = reports["sales"]
+    red = Cell("sales", view={"column": "region", "colors": {"region": {"North": "#d00000"}}})
+    blue = Cell("sales", view={"column": "region", "colors": {"region": {"North": "#0000dd", "South": "#00cc00"}}})
+    plain = Cell("sales", view={"chart": "pie", "row": "region"})
+    hues = dashboards.palette([(red, r), (blue, r), (plain, r)])
+    assert hues["region"] == {"North": "#d00000", "South": "#00cc00"}          # the first chart's wins
+    assert dashboards.plan(plain, r, colors=hues).colors["region"] == hues["region"]
+    assert dashboards.plan(blue, r, colors=hues).colors["region"]["North"] == "#d00000"
+    own = dashboards.palette([(red, r)], {"region": {"North": "#123456"}})    # the dashboard's over the views'
+    p = dashboards.plan(red, r, colors=own)
+    assert p.colors["region"]["North"] == "#123456" and p.keys["sales:colors"] == p.colors
+
+
+def test_a_report_colours_are_the_dashboard_ones_unless_a_view_sets_one(reports):
+    ash = reports["ash-activity"]
+    field = next(f for f in ash.fields if f.colors)
+    hues = dashboards.palette([(Cell("ash-activity"), ash)])
+    assert hues[field.name] == field.colors
+
+
+def test_the_dashboard_colours_are_saved():
+    d = dashboards.load(doc())
+    out = dashboards.dump(d, d.cells, 2, 320, Settings(), [], {"region": {"North": "#d00000"}, "product": {}})
+    assert out["colors"] == {"region": {"North": "#d00000"}}
+    assert dashboards.load(settings.dumps(out)).colors == {"region": {"North": "#d00000"}}
+    assert "colors" not in dashboards.dump(d, d.cells, 2, 320, Settings(), [])
+
+
+def test_the_page_colours_a_value_on_every_chart(board, tmp_path, monkeypatch):
+    import shutil
+
+    shutil.copytree(EXAMPLES, tmp_path / "r")
+    (tmp_path / "r" / "dashboards" / "overview.json").write_text(doc(cells=[
+        {"view": "views/sales-by-region.json"}, {"report": "sales", "view": {"chart": "pie", "row": "region"}}]))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path / "r"))
+    board.run()
+
+    def north() -> list[str]:
+        out = []
+        for c in charts_of(board):
+            scale = json.loads(c.proto.spec)["encoding"]["color"]["scale"]
+            out.append(scale["range"][scale["domain"].index("North")])
+        return out
+
+    assert north() == ["#d00000", "#d00000"]                                   # the first view's, on the pie too
+    d = dashboards.load_dir(tmp_path / "r" / "dashboards")[0][0]
+    prefix = f"dash:{d.label}:{d.sig}:"
+    board.toggle(key=prefix + "edit").set_value(True).run()
+    board.selectbox(key=prefix + "color_field").set_value("region").run()
+    board.selectbox(key=prefix + "color_value:region").set_value("North").run()
+    board.color_picker(key=prefix + "color:region:North:#d00000").pick("#123456").run()
+    assert not board.exception and north() == ["#123456", "#123456"]
+    assert board.session_state[prefix + "colors"] == {"region": {"North": "#123456"}}  # saved with the dashboard
+    board.button(key=prefix + "color_reset").click().run()
+    assert north() == ["#d00000", "#d00000"]
+
+
+def test_the_values_to_colour_do_not_depend_on_which_chart_finished_first():
+    one = dashboards.colourable({"region": dict.fromkeys(["South", "North"])}, {"region": {"East": "#d00000"}})
+    other = dashboards.colourable({"region": dict.fromkeys(["North", "South"])}, {"region": {"East": "#d00000"}})
+    assert one == other == {"region": ["East", "North", "South"]}
+
+
+def test_a_field_with_no_value_is_not_offered_for_colouring():
+    assert dashboards.colourable({"region": {}}, {}) == {}          # a chart split by region, filtered down to no row
+    assert dashboards.colourable({"region": {}}, {"kind": {"a": "#d00000"}}) == {"kind": ["a"]}
