@@ -9,7 +9,7 @@ An app whose log directory is not writable does not start: ``check_dir`` raises 
 A record logged inside ``context(...)`` carries its fields between the logger's name and the message, as
 ``[key=value ...]``, values percent-encoded (``FIELDS`` sets the order): who reads (the ID token's ``sub``, ``tid``
 on Microsoft Entra ID, the email only when the provider vouches for it), which report and which view. A record
-logged outside any context carries none, as before 1.4. ``read`` parses the files back: ``yamlboard log``.
+logged outside any context carries none, as before 1.3. ``read`` parses the files back: ``yamlboard log``.
 """
 
 from __future__ import annotations
@@ -176,7 +176,7 @@ def setup(filename: str = "yamlboard.log", stderr: bool = True) -> logging.Logge
 
 # --- reading the log back: ``yamlboard log`` -------------------------------------------------------------------
 
-# A record's head: its time in UTC with an offset (1.4 on), or asctime's local time (``2026-12-01 09:00:01,000``).
+# A record's head: its time in UTC with an offset (1.3 on), or asctime's local time (``2026-12-01 09:00:01,000``).
 _HEAD = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[.,]\d{3}(?:Z|[+-]\d{2}:\d{2})?) (?P<level>[A-Z]+) "
                    + re.escape(LOGGER) + r"(?: \[(?P<context>[^\]]*)\])? (?P<message>.*)$")
 _RUN = re.compile(r"^run (?P<id>[0-9a-f-]{36})(?P<rest>.*)$")
@@ -202,7 +202,7 @@ class Run:
 
 
 def _when(text: str) -> datetime:
-    """A record's time in UTC. One without an offset is asctime's, before 1.4: the local time of the machine that
+    """A record's time in UTC. One without an offset is asctime's, before 1.3: the local time of the machine that
     wrote it, taken as this machine's."""
     at = datetime.fromisoformat(text.replace(",", ".").replace("Z", "+00:00"))
     return (at if at.tzinfo else at.astimezone()).astimezone(timezone.utc)
