@@ -381,3 +381,15 @@ def test_a_pack_runs_on_its_own_data(pack, monkeypatch):
     cols = [d[0] for d in con.execute(f"select * from ({report.sql}) limit 0").description]
     assert {f.name for f in report.fields} <= set(cols)
     assert con.execute(f"select count(*) from ({report.sql})").fetchone()[0] > 1000
+
+
+def test_the_search_console_file_is_published_byte_for_byte(tmp_path):
+    """static/ holds files served as they are at the site root: Google checks this one's 53 bytes, no newline."""
+    root = Path(__file__).resolve().parent.parent
+    token = root / "static" / "googlead260c1202b382e2.html"
+    assert token.read_bytes() == b"google-site-verification: googlead260c1202b382e2.html"
+    assert "cp static/* site/" in (root / ".github" / "workflows" / "lite.yml").read_text(encoding="utf-8")
+    build.build(tmp_path, "https://example.org/yamlboard/")   # the build leaves a file at the root alone
+    shutil.copy(token, tmp_path)
+    build.build(tmp_path, "https://example.org/yamlboard/")
+    assert (tmp_path / token.name).read_bytes() == token.read_bytes()
