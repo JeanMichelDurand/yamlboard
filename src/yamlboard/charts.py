@@ -358,23 +358,37 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
     return channel(f"{x}:{'O' if field.type.temporal else 'N'}", title=field.title)
 
 
+LEGEND_WIDTH = 640  # pixels a legend may take on the Reports page: the chart's width on a laptop, less its margins
+LABEL_PX = 8  # one character of a legend label, with room to spare (Vega draws 10 px text, measured wider in Chromium)
+SWATCH_PX = 36  # a legend entry's symbol and its gap, as Vega lays it out
+
+
+def fit_legend(labels: Sequence[str], width: int = LEGEND_WIDTH) -> alt.Legend:
+    """A legend above the chart that wraps into rows to fit ``width`` pixels, as many entries a row as the longest
+    label allows (one when it is wider), where Vega's one row runs past the chart and is cut. A label past a third of
+    the width is shortened with an ellipsis (the tooltip has it whole)."""
+    longest = min(max((len(str(v)) for v in labels), default=1) * LABEL_PX, width / 3)
+    columns = max(1, int(width // (longest + SWATCH_PX)))
+    return alt.Legend(orient="top", title=None, columns=columns, labelLimit=int(longest) + 12)
+
+
 def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
           color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
           colors: Mapping[str, str] | None = None, selectable: bool = False,
-          fmt: ChartFormat | None = None) -> alt.Chart | alt.LayerChart:
+          fmt: ChartFormat | None = None, legend_width: int = LEGEND_WIDTH) -> alt.Chart | alt.LayerChart:
     """``kind`` of ``measure`` by field ``x``, split by field ``color`` (ignored by a one-dimension chart).
 
     ``x_grain`` and ``color_grain``: the grain each date field is grouped by, for its labels. ``colors``: the
     user's colour of each value of the coloured field (see ``legend``), over the report's own. ``selectable``:
     a click on a mark or on the legend is reported (see ``selections`` and ``picked``). Several measures are
     drawn unsplit, each a series (a pie draws its first). ``fmt``: empty cells, each measure's chart and axis,
-    each axis's format.
+    each axis's format. ``legend_width``: the pixels the legend may take (see ``fit_legend``).
     """
     measures = _measures(measure)
     fmt = fmt or ChartFormat()
     if several(kind, measures):
-        return _combo(df, kind, report, x, measures, x_grain, colors, selectable, fmt)
-    chart = _build(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt)
+        return _combo(df, kind, report, x, measures, x_grain, colors, selectable, fmt, legend_width)
+    chart = _build(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt, legend_width)
     if not selectable:
         return chart
     params = [alt.selection_point(name=name, fields=fields, bind="legend") if name == LEGEND
@@ -385,7 +399,7 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
 
 def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure, color: str | None,
            x_grain: Grain | None, color_grain: Grain | None, colors: Mapping[str, str] | None,
-           fmt: ChartFormat) -> alt.Chart:
+           fmt: ChartFormat, legend_width: int = LEGEND_WIDTH) -> alt.Chart:
     fields = report.field_map
     y = measure.alias
     y_title = measure_label(report, measure)
@@ -407,7 +421,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
 
     tooltip = [alt.Tooltip(c, title=fields[c].title if c in fields else y_title) for c in df.columns]
     base = alt.Chart(data)
-    top_legend = alt.Legend(orient="top", title=None)
+    top_legend = fit_legend(values, legend_width)
     scale = alt.Scale(domain=values, range=[hues[v] for v in values])
     if kind.one_dimension:  # a slice's measure with its share of the whole
         arc = base.mark_arc(innerRadius=70) if kind is ChartType.DONUT else base.mark_arc()
@@ -446,7 +460,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
 
 def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: list[q.Measure],
            x_grain: Grain | None, colors: Mapping[str, str] | None, selectable: bool,
-           fmt: ChartFormat) -> alt.LayerChart:
+           fmt: ChartFormat, legend_width: int = LEGEND_WIDTH) -> alt.LayerChart:
     """Several measures over ``x``, each a series in one legend: one layer per mark and axis. The measures on the
     secondary axis get their own scale, on the other side; columns of several measures stand side by side, or
     stacked in a stacked chart."""
@@ -476,7 +490,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     x_type = category.shorthand.rsplit(":", 1)[1]
     columns = [names[a] for a, mk in drawn.items() if mk in (ChartType.COLUMN, ChartType.BAR)]
     side_by_side = len(columns) > 1 and not kind.stacked
-    color = alt.Color(f"{MEASURE}:N", title=None, legend=alt.Legend(orient="top", title=None),
+    color = alt.Color(f"{MEASURE}:N", title=None, legend=fit_legend(list(names.values()), legend_width),
                       scale=alt.Scale(domain=list(names.values()), range=list(hues.values())))
     tooltip = [alt.Tooltip(f"{x}:{x_type}", title=fields[x].title),
                alt.Tooltip(f"{MEASURE}:N", title="Measure"), alt.Tooltip(f"{VALUE}:Q", title="Value")]
