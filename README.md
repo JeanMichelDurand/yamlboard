@@ -1097,7 +1097,8 @@ uvx ruff@0.16.10 check src tests packaging examples        # the lint CI runs (s
 ```
 
 CI (`tests`) runs on every push and pull request: the lint; the tests on Python 3.10 and 3.13 with DuckDB 1.x, and
-on Python 3.13 with DuckDB 2.x (DuckDB 2 needs Python 3.11 or later); the `db` tests on PostgreSQL 17 and MariaDB
+on Python 3.13 with DuckDB 2.x (DuckDB 2 needs Python 3.11 or later); the tests on Python 3.10 with every
+dependency at the lowest version `pyproject.toml` allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreSQL 17 and MariaDB
 11.4 as service containers, and on Oracle Free 23 in a job of its own. Snowflake has no container: the `nightly`
 workflow runs its tests once a day on the account in the repository secret `YAMLBOARD_TEST_SNOWFLAKE_URL`, and
 passes without testing anything while that secret is not set (forks, or before it is added). The tests drop and
