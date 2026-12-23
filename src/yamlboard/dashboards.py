@@ -40,7 +40,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -408,6 +408,9 @@ def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[
         if f.type.temporal and len(values) != 2:
             unapplied.append(f"filter on {v.field}: a date field takes two days, from and to")
             continue
+        if f.type.temporal and None not in values and values[0] > values[1]:
+            unapplied.append(f"filter on {v.field}: the first day is after the last")
+            continue
         kept = [x for x in keys.get(f"{rid}:filters", settings.view_filters(report)) if x.field != v.field]
         keys[f"{rid}:filters"] = [*kept, q.Filter(v.field, "between" if f.type.temporal else "in", values)]
 
@@ -555,16 +558,26 @@ _OP_WORDS = {"not_in": "not", "contains": "contains", "not_contains": "does not 
 MAX_FILTER_VALUES = 4  # a filter on a long list reads "A, B, C, D +7"
 
 
+def _bound(v: Any) -> str:
+    """A filter's value as a caption says it: a day or a time in ISO, a midnight without its time."""
+    if isinstance(v, datetime):
+        return v.date().isoformat() if v.time() == time(0) else v.isoformat(sep=" ", timespec="minutes")
+    return v.isoformat() if isinstance(v, date) else str(v)
+
+
 def filter_text(f: q.Filter, report: Report) -> str:
     """One filter as a cell's caption says it: ``Region: North, South``, ``Amount: 10 to 50``, ``City is empty``."""
     title = report.field_map[f.field].title if f.field in report.field_map else f.field
-    values = [str(v) for v in f.values]
     if f.op == "is_null":
         return f"{title} is empty"
     if f.op == "not_null":
         return f"{title} is not empty"
-    if f.op in ("between", "not_between") and len(values) == 2:
-        return f"{title}{' not' if f.op == 'not_between' else ''}: {values[0]} to {values[1]}"
+    if f.op in ("between", "not_between") and len(f.values) == 2:
+        lo, hi = f.values
+        span = (f"{_bound(lo)} to {_bound(hi)}" if lo is not None and hi is not None else
+                f"from {_bound(lo)}" if lo is not None else f"up to {_bound(hi)}")
+        return f"{title}{' not' if f.op == 'not_between' else ''}: {span}"
+    values = [_bound(v) for v in f.values]
     shown = ", ".join(values[:MAX_FILTER_VALUES]) + (f" +{len(values) - MAX_FILTER_VALUES}" if len(values) > MAX_FILTER_VALUES else "")
     word = _OP_WORDS.get(f.op)
     return f"{title}: {shown}" if word is None else f"{title} {word} {shown}"

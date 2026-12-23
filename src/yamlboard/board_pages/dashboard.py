@@ -155,8 +155,16 @@ def is_date(name: str) -> bool:
 
 def days_of(values: Sequence[Any]) -> tuple[date, ...]:
     """A date variable's days as a file writes them (ISO text) or the picker holds them; none unless two."""
-    days = tuple(times.parse_date(v) if isinstance(v, str) else v for v in values)
-    return days if len(days) == 2 else ()
+    days = []
+    for v in values:
+        if v is None:  # an open end is no picker's
+            return ()
+        try:
+            days.append(times.parse_date(v) if isinstance(v, str) and times.is_day(v) else
+                        times.parse_timestamp(v).date() if isinstance(v, str) else v)
+        except ValueError:  # not a day: the variable is not filtered, as one with a single day is
+            return ()
+    return tuple(days) if len(days) == 2 else ()
 
 
 def init() -> None:
@@ -326,7 +334,7 @@ for name in state[P + "vars"]:
     with shown_errors():
         if is_date(name):
             state.setdefault(P + f"var:{name}", ())
-            bar.date_input(fields.get(name, name) + " (UTC)", value=(), key=P + f"var:{name}", width=240, **KEEP,
+            bar.date_input(fields.get(name, name) + " (UTC)", key=P + f"var:{name}", width=240, **KEEP,
                            help="One date picker for every chart whose report has this field, from the first day "
                                 "to the last, in place of its own filter on it. Empty: not filtered.")
         else:
@@ -414,6 +422,7 @@ class Pending:
     height: int
     dashboard: str  # its label, for the run log
     width: int = charts.LEGEND_WIDTH  # pixels its legend may take (see ``charts.fit_legend``)
+    key: int = 0  # the cell's, which names its map across reruns
 
 
 def tune(cell: Cell, report: Report, plan: Plan) -> None:
@@ -434,11 +443,11 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
             state[k + "grain"] = UNSET
         st.selectbox("Grain", [UNSET, *grains], key=k + "grain", **KEEP,
                      format_func=lambda g: grain_name(g, "The dashboard's"))
-    st.selectbox("Chart", [UNSET, *ChartType], key=k + "chart", format_func=chart_name, **KEEP)
-    st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
-              help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
-    st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
-              help="The time axis runs from the first period with data to the last.")
+    if plan.mode != "Map":  # a map has no chart type, nor periods to trim
+        st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
+                  help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
+        st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
+                  help="The time axis runs from the first period with data to the last.")
 
     def clear() -> None:  # not popped: the page would put the file's own settings back
         for name in ("period", "grain", "chart"):
@@ -513,7 +522,7 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
     slot = st.empty()
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
-    return Pending(slot, report, plan, params, ws.url(report), cell.height, dashboard.label, cell_px)
+    return Pending(slot, report, plan, params, ws.url(report), cell.height, dashboard.label, cell_px, cell.key)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -540,6 +549,8 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
 
 def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.DataFrame, dict]:
     """A map cell's places (``q.map_cells`` on the grid ``q.map_levels`` picks), and what draws them."""
+    if not p.plan.measures:
+        return pd.DataFrame(), {"map": None, "measure": None}
     m = p.plan.measures[0]
     if m.aggregation not in q.MAP_AGGREGATIONS:
         return pd.DataFrame(), {"map": None, "measure": m}
@@ -554,6 +565,9 @@ def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.D
 
 def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
     report, m = p.report, info["measure"]
+    if m is None:
+        st.info("Pick a measure.", icon=":material/functions:")
+        return
     label = measure_label(report, m)
     if info["map"] is None:
         st.info(f"A map cannot show the {label[:1].lower() + label[1:]}: pick a count, a sum, an average, a min or "
@@ -563,7 +577,7 @@ def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
         st.warning(f"More than {q.MAX_CELLS:,} cells: showing {q.MAX_CELLS:,}. Add a filter.", icon=":material/warning:")
     cells = cells.head(q.MAX_CELLS)
     measure = maps.map_measure(m.field, m.aggregation, label)
-    maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:{report.id}:{id(p)}:map",
+    maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:c{p.key}:map",
                    color=report.view.color or charts.PALETTE[0], signature=info["signature"], height=p.height)
 
 

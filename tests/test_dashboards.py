@@ -504,6 +504,11 @@ def test_a_filter_is_said_as_the_cell_shows_it(reports):
     assert f(q.Filter("region", "contains", ("N",)), r) == "Region contains N"
     assert f(q.Filter("region", "in", tuple("ABCDEFG")), r) == "Region: A, B, C, D +3"
     assert f(q.Filter("nowhere", "in", ("x",)), r) == "nowhere: x"
+    assert f(q.Filter("amount", "between", (10, None)), r) == "Amount: from 10"
+    assert f(q.Filter("amount", "between", (None, 50)), r) == "Amount: up to 50"
+    from datetime import datetime
+    assert f(q.Filter("order_date", "between", (date(2026, 1, 1), datetime(2026, 2, 1, 13, 30))), r) == \
+        "Order date: 2026-01-01 to 2026-02-01 13:30"
 
 
 def test_a_cell_says_its_own_filters(tmp_path, monkeypatch):
@@ -539,6 +544,8 @@ def test_a_variable_on_a_date_field_filters_each_chart_between_its_days(reports)
     one = dashboards.plan(Cell("sales"), r, variables=[Variable("order_date", ("2026-01-01",))])
     assert one.unapplied == ["filter on order_date: a date field takes two days, from and to"]
     assert not any(f.field == "order_date" for f in one.filters)
+    back = dashboards.plan(Cell("sales"), r, variables=[Variable("order_date", ("2026-03-31", "2026-01-01"))])
+    assert back.unapplied == ["filter on order_date: the first day is after the last"]
 
 
 def test_the_page_filters_every_cell_on_a_date_variable(tmp_path, monkeypatch):
@@ -565,3 +572,28 @@ def test_the_page_filters_every_cell_on_a_date_variable(tmp_path, monkeypatch):
     picker.set_value((date(2026, 3, 1), date(2026, 3, 31))).run()
     assert not at.exception
     assert sum("Order date: 2026-03-01 to 2026-03-31" in c.value for c in at.caption) == 2
+
+
+def test_a_date_variable_written_as_timestamps_or_badly_does_not_stop_the_page(tmp_path, monkeypatch):
+    import shutil
+
+    from streamlit.testing.v1 import AppTest
+
+    reports_dir = tmp_path / "reports"
+    shutil.copytree(EXAMPLES, reports_dir)
+    for name, values in (("a", ["2026-01-01T00:00:00Z", "2026-03-31T00:00:00Z"]), ("b", ["2026-01-01", "soon"]),
+                         ("c", [None, "2026-03-31"])):
+        (reports_dir / "dashboards" / f"{name}.json").write_text(json.dumps({
+            "yamlboard_dashboard": 1, "name": name, "grid": {"columns": 1, "height": 300},
+            "variables": [{"field": "order_date", "values": values}], "cells": [{"report": "sales"}]}), encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(reports_dir))
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.run()
+    at.switch_page("board_pages/dashboard.py")
+    at.run()                                                                   # "a" opens first
+    assert at.title[0].value == "a" and not at.exception
+    assert any("Order date: 2026-01-01 to 2026-03-31" in c.value for c in at.caption)
+    for name in ("b", "c"):
+        picker = next(s for s in at.sidebar.selectbox if s.label == "Dashboard")
+        picker.select(next(o for o in picker.options if o.endswith(name))).run()
+        assert at.title[0].value == name and not at.exception, name
