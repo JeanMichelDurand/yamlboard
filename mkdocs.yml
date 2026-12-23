@@ -77,4 +77,10 @@ nav:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md
       - Python library: reference/library.md
+  - Compared with:
+      - Overview: compare/index.md
+      - Metabase: compare/metabase.md
+      - Evidence: compare/evidence.md
+      - Redash: compare/redash.md
+      - Streamlit: compare/streamlit.md
   - Development: development.md

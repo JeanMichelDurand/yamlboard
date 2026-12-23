@@ -11,6 +11,8 @@ what readers may do with it; yamlboard gives them a chart, a pivot and a table t
 fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite: CSV,
 Parquet, JSON and log files included.
 
+![A YAML report goes in, a dashboard comes out: the dev app edits a report, the board draws it, a JSON file lays out a dashboard](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/demo.gif)
+
 ![A yamlboard report: a weekly line chart of sales split by region, with its filters, grouping and measures](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/report.png)
 
 **[Try yamlboard lite in your browser](https://jeanmicheldurand.github.io/yamlboard/)** (nothing to install, your
@@ -95,6 +97,7 @@ From a clone, `uv sync` then `uv run yamlboard run examples/reports` shows the e
   [reports in CI](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/ci/),
   [scheduled exports](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/export/),
   [the run log and `yamlboard log`](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/run-log/).
+- [yamlboard compared with Metabase, Evidence, Redash and Streamlit](https://jeanmicheldurand.github.io/yamlboard/docs/compare/).
 - Reference: [every key of a report file](https://jeanmicheldurand.github.io/yamlboard/docs/reference/report-yaml/),
   [the command line](https://jeanmicheldurand.github.io/yamlboard/docs/reference/cli/).
 
