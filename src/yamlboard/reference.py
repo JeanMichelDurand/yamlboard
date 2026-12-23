@@ -46,6 +46,7 @@ ENUMS: tuple[tuple[type[Enum], str, str], ...] = (
     (schema.Aggregation, "Aggregations", "aggregations"),
     (schema.ChartType, "Charts", "charts"),
     (schema.Rule, "Rules", "rule-values"),
+    (schema.MapMode, "Map modes", "map-modes"),
     (schema.Empty, "Empty cells", "empty-cells"),
     (schema.AxisSide, "Axis sides", "axis-sides"),
     (schema.Units, "Units", "units"),

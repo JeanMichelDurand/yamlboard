@@ -63,8 +63,9 @@ map:
 
 `mode` says what a circle is:
 
-- `points`: each row is a point, at its own place. A sum sizes the points by the row's value; an average, min or max
-  sizes and colours them; with a row count they are all alike, and a count of a field greys the rows without it.
+- `points`: each row is a point, at its own place. A sum sizes the points by the row's value (orange below zero); an
+  average, min or max sizes and colours them; with a row count they are all alike, and a count of a field greys the
+  rows without it.
 - `aggregate`: the database groups the rows into the cells of a grid (at most 50,000 cells) and the browser gathers
   them into clusters by zoom. A count or a sum sizes the circles, an average, min or max colours them.
 - `auto`, the default: `points` when nearly every row has a place of its own (at least 9 distinct places for 10 rows),

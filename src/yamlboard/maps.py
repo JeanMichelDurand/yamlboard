@@ -51,7 +51,8 @@ function loadMaplibre(base) {
   return window.__ybMaplibre
 }
 
-const maps = new WeakMap()  // parentElement -> { map, signature, data }
+const maps = new WeakMap()  // parentElement -> { map, box, signature, data, popup, placed: it has shown rows }
+const FIT = { padding: 40, maxZoom: 13 }
 
 // A feature's measure, for a cell as for a cluster (whose parts its cells added up).
 function valueExpr(kind) {
@@ -124,15 +125,15 @@ function pointsGeojson(d) {
 }
 
 // Points mode's colour and radius: a count of rows has nothing to tell two rows apart, a field's count greys the rows
-// without it, a sum sizes (area), others do both.
+// without it, a sum sizes (area; below zero, in a colour of its own), others do both.
 function pointsPaint(d) {
   const has = ["has", "v"], v = ["get", "v"]
   if (d.kind === "count") return { color: d.color, radius: 5 }
   if (d.kind === "count_field") return { color: ["case", has, d.color, "#999999"], radius: ["case", has, 5, 3] }
   if (d.kind === "sum") {
-    const top = d.cells.s.reduce((a, b) => Math.max(a, b ?? 0), 0) || 1
-    return { color: d.color,
-             radius: ["case", has, ["interpolate", ["linear"], ["sqrt", ["max", v, 0]], 0, 3, Math.sqrt(top), 16], 3] }
+    const top = d.cells.s.reduce((a, b) => Math.max(a, Math.abs(b ?? 0)), 0) || 1
+    return { color: ["case", ["!", has], "#999999", ["<", v, 0], d.negative, d.color],
+             radius: ["case", has, ["interpolate", ["linear"], ["sqrt", ["abs", v]], 0, 3, Math.sqrt(top), 16], 3] }
   }
   return { color: ["case", has, ["interpolate", ["linear"], v, d.range[0], d.ramp[0], d.range[1], d.ramp[1]], "#999999"],
            radius: ["case", has, ["interpolate", ["linear"], v, d.range[0], 3, d.range[1], 12], 3] }
@@ -141,7 +142,7 @@ function pointsPaint(d) {
 // The values the reader looks for on top: high, or low for a min. Those without one at the bottom.
 function pointsOrder(d) {
   const v = ["get", "v"]
-  return ["case", ["has", "v"], d.kind === "min" ? ["-", 0, v] : v, -1e300]
+  return ["case", ["has", "v"], d.kind === "min" ? ["-", 0, v] : d.kind === "sum" ? ["abs", v] : v, -1e300]
 }
 
 function sourceData(d) { return d.points ? pointsGeojson(d) : geojson(d.cells) }
@@ -171,14 +172,29 @@ function addLayers(map, d) {
     "circle-color": cellsColor(d), "circle-opacity": 0.75, "circle-stroke-color": "#ffffff", "circle-stroke-width": 1,
     "circle-radius": ["interpolate", ["linear"], ["sqrt", ["max", size, 0]], 0, 4, 1, 6],
   } })
-  rescale(map, d, size)
-  map.on("moveend", () => rescale(map, d, size))
-  map.on("sourcedata", (e) => { if (e.sourceId === "cells" && e.isSourceLoaded) rescale(map, d, size) })
+  rescale(map, d)
+}
+
+// New data on the same map, which keeps the reader's zoom and place: the layers are drawn again only when they differ.
+function update(map, before, d) {
+  if (before.kind !== d.kind || before.points !== d.points || before.color !== d.color) {
+    map.removeLayer("points")
+    map.removeSource("cells")
+    addLayers(map, d)
+    return
+  }
+  map.getSource("cells").setData(sourceData(d))
+  if (d.points) {
+    const { color, radius } = pointsPaint(d)
+    map.setPaintProperty("points", "circle-color", color)
+    map.setPaintProperty("points", "circle-radius", radius)
+  } else map.setPaintProperty("points", "circle-color", cellsColor(d))
 }
 
 // Circles from 5 to 30 px, the largest one in view the largest: the scale follows the zoom.
-function rescale(map, d, size) {
-  if (!map.getLayer("points")) return
+function rescale(map, d) {
+  if (d.points || !map.getLayer("points")) return
+  const size = d.additive ? valueExpr(d.kind) : ["get", "n"]
   let top = 0
   for (const f of map.queryRenderedFeatures({ layers: ["points"] })) {
     const p = f.properties
@@ -228,16 +244,14 @@ export default function (component) {
     let state = maps.get(parentElement)
     if (state && state.box !== box) { state.map.remove(); state = null }  // drawn again from scratch
     if (state && state.signature === signature) return
-    if (state && state.map.getSource("cells") && state.tiles === data.tiles && state.kind === data.kind
-        && state.points === data.points && state.color === data.color) {
-      state.map.getSource("cells").setData(sourceData(data))  // new filters: same map, new cells, new scale
-      if (data.points) {
-        const { color, radius } = pointsPaint(data)
-        state.map.setPaintProperty("points", "circle-color", color)
-        state.map.setPaintProperty("points", "circle-radius", radius)
-      } else state.map.setPaintProperty("points", "circle-color", cellsColor(data))
+    if (state && state.data.tiles === data.tiles) {
+      const before = state.data
       state.signature = signature
-      state.data = data
+      state.data = data  // still loading: drawn on load
+      state.popup.remove()
+      if (state.map.getSource("cells")) update(state.map, before, data)
+      if (!state.placed && data.cells.lat.length) state.map.fitBounds(data.bounds, { ...FIT, animate: false })
+      state.placed ||= data.cells.lat.length > 0
       return
     }
     if (state) state.map.remove()
@@ -246,16 +260,17 @@ export default function (component) {
       style: { version: 8, sources: { tiles: { type: "raster", tiles: [data.tiles], tileSize: 256,
                                                 attribution: data.attribution } },
                layers: [{ id: "tiles", type: "raster", source: "tiles" }] },
-      bounds: data.bounds, fitBoundsOptions: { padding: 40, maxZoom: 13 }, attributionControl: { compact: true },
+      bounds: data.bounds, fitBoundsOptions: FIT, attributionControl: { compact: true },
       renderWorldCopies: false,  // one world, not three side by side on a wide box zoomed out
     })
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right")
     map.addControl(new maplibregl.ScaleControl(), "bottom-left")
-    state = { map, box, signature, data, tiles: data.tiles, kind: data.kind, points: data.points,
-              color: data.color }
+    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10 })
+    state = { map, box, signature, data, popup, placed: data.cells.lat.length > 0 }
     maps.set(parentElement, state)
     map.on("load", () => addLayers(map, state.data))
-    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10 })
+    map.on("moveend", () => rescale(map, state.data))
+    map.on("sourcedata", (e) => { if (e.sourceId === "cells" && e.isSourceLoaded) rescale(map, state.data) })
     map.on("mousemove", "points", (e) => {
       map.getCanvas().style.cursor = "pointer"
       const f = e.features[0]
@@ -274,6 +289,7 @@ export default function (component) {
 
 ADDITIVE = (Aggregation.COUNT, Aggregation.SUM)
 RAMP = ("#c6dbef", "#08306b")  # a colour scale's low and high ends
+NEGATIVE = "#e8590c"  # a point's sum below zero
 POINTS_RAMP = ("#fd8d3c", "#7f0000")  # for points, a few pixels wide: the blues' low end is lost on the tiles' water
 
 
@@ -326,7 +342,7 @@ def payload(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, rows_label: 
     return {"cells": data, "kind": measure.kind, "additive": measure.additive, "measure_label": measure.label,
             "rows_label": rows_label, "color": color, "ramp": list(POINTS_RAMP if points else RAMP), "range": values, "bounds": bounds,
             "tiles": spec.tiles, "attribution": spec.attribution, "maplibre": MAPLIBRE, "signature": signature,
-            "points": points, "value_label": value_label or measure.label}
+            "points": points, "negative": NEGATIVE, "value_label": value_label or measure.label}
 
 
 def value_range(cells: pd.DataFrame, measure: MapMeasure) -> list[float]:

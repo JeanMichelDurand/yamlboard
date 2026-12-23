@@ -49,7 +49,7 @@ def follow_view(report: Report) -> None:
 def map_section(r: Report, slot: Any | None) -> dict[str, str] | None:
     """The ``map`` section the page applies: the YAML's, with the fields picked here; None for no map. ``slot``:
     where the pickers go; None reads what they kept (full screen hides them)."""
-    yaml_map = r.map.model_dump(exclude_defaults=True) if r.map else None
+    yaml_map = r.map.model_dump(mode="json", exclude_defaults=True) if r.map else None
     numbers = [f.name for f in r.fields if f.type.numeric]
     sig = hash(str(yaml_map))  # a map edited in the YAML: the pickers open on it
     roles = {"lat": ("Latitude", numbers), "lon": ("Longitude", numbers), "label": ("Label", [f.name for f in r.fields])}
@@ -103,7 +103,7 @@ def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None]
 
     rid = report.id
     follow_view(report)
-    yaml_map = report.map.model_dump(exclude_defaults=True) if report.map else None
+    yaml_map = report.map.model_dump(mode="json", exclude_defaults=True) if report.map else None
     if focus:
         placed = map_section(report, None)
     else:

@@ -26,6 +26,7 @@ from yamlboard.schema import (
     Empty,
     FieldDef,
     FieldType,
+    MapMode,
     Parameter,
     Report,
     Units,
@@ -818,7 +819,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                                       "yb_min": "min", "yb_max": "max", "yb_label": "label"})
         with st.container(border=True):
             card_header(f"{label} by place", subtitle, shown, "map", st, view="Map")
-            if report.map.mode == "points" and int(levels["yb_rows"] or 0) > q.MAX_CELLS:
+            if report.map.mode is MapMode.POINTS and int(levels["yb_rows"] or 0) > q.MAX_CELLS:
                 st.caption(f"Too many rows to draw each ({q.MAX_CELLS:,} at most): gathered by place. Add a filter.")
             if truncated:
                 st.warning(f"More than {q.MAX_CELLS:,} cells even on a {size:g}° grid: showing {q.MAX_CELLS:,}. "
@@ -834,6 +835,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             if points:
                 sized = ("" if measure.kind == "count" else f", grey without a {value_label}"
                          if measure.kind == "count_field" else f", sized by its {value_label}"
+                         + (" (orange: below zero)" if (pd.to_numeric(cells["yb_s"]) < 0).any() else "")
                          if measure.additive else f", sized and coloured by its {value_label} "
                          "(light: low, dark: high; grey: none)")
                 st.caption(f"Each row is a point{sized}.")

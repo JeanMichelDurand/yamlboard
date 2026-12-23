@@ -6,7 +6,7 @@ from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import engine_for, run
 from yamlboard.schema import Aggregation as A
-from yamlboard.schema import ReportError, parse_report
+from yamlboard.schema import MapMode, ReportError, parse_report
 
 DUCK, PG = DIALECTS["duckdb"], DIALECTS["postgresql"]
 
@@ -121,7 +121,7 @@ def test_the_earthquake_example_offers_measures_and_groups_beyond_a_few():
 
 
 def _with_mode(report, mode):
-    return report.model_copy(update={"map": report.map.model_copy(update={"mode": mode})})
+    return report.model_copy(update={"map": report.map.model_copy(update={"mode": MapMode(mode)})})
 
 
 @pytest.mark.parametrize("mode, rows, distinct, points", [
@@ -192,3 +192,9 @@ def test_points_held_as_text_are_placed_as_numbers():
     data = maps.payload(points, spec, maps.map_measure("x", A.MAX, "Max of x"), "Rows", "#2a78d6", "s", points=True)
     assert data["bounds"] == [[2.0, 9.5], [10.0, 48.85]]
     assert data["cells"]["lat"] == [48.85, 9.5] and data["cells"]["mx"] == [5.0, None]
+
+
+def test_the_mode_reads_in_any_case_and_dumps_as_text():
+    spec = parse_report(MAP_YAML + "map: {lat: lat, lon: lon, mode: Points}").map
+    assert spec.mode is MapMode.POINTS
+    assert spec.model_dump(mode="json", exclude_defaults=True) == {"lat": "lat", "lon": "lon", "mode": "points"}

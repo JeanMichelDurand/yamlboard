@@ -27,7 +27,18 @@ import pandas as pd
 
 from yamlboard import times
 from yamlboard.dialects import Dialect
-from yamlboard.schema import _BIND, _LITERALS, READER_PREFIX, Aggregation, FieldDef, FieldType, Grain, Report, Rule
+from yamlboard.schema import (
+    _BIND,
+    _LITERALS,
+    READER_PREFIX,
+    Aggregation,
+    FieldDef,
+    FieldType,
+    Grain,
+    MapMode,
+    Report,
+    Rule,
+)
 
 MAX_GROUPS = 10_000
 MAX_PAGE = 10_000
@@ -675,9 +686,9 @@ def map_points_fit(report: Report, levels: Mapping[str, Any]) -> bool:
     """Whether the map draws each row (``map_points``) rather than cells, by its ``mode`` and ``map_levels``' row."""
     _map_fields(report)
     rows, places = int(levels.get("yb_rows") or 0), int(levels.get("yb_0") or 0)
-    if report.map.mode == "aggregate" or not 0 < rows <= MAX_CELLS:
+    if report.map.mode is MapMode.AGGREGATE or not 0 < rows <= MAX_CELLS:
         return False
-    return report.map.mode == "points" or places >= NEAR_UNIQUE * rows
+    return report.map.mode is MapMode.POINTS or places >= NEAR_UNIQUE * rows
 
 
 def map_grid(levels: Mapping[str, Any]) -> float:
