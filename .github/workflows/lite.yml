@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install .
-      - run: yamlboard lite site
+      - run: yamlboard lite site --url https://jeanmicheldurand.github.io/yamlboard/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

@@ -1,6 +1,7 @@
 name: release
 
-# A pushed tag is not a GitHub release: this makes one, with the wheel and the sdist attached.
+# A pushed tag is not a GitHub release: this makes one, with the wheel, the sdist and one standalone executable per
+# system attached (no Python needed to run it).
 on:
   push:
     tags: ["v*"]
@@ -10,14 +11,12 @@ on:
         description: "Existing tag to release, e.g. v0.1.0"
         required: true
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
-  release:
+  version:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write           # create the release and upload its files
-    env:
-      TAG: ${{ inputs.tag || github.ref_name }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,16 +28,101 @@ jobs:
         run: |
           version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           test "v$version" = "$TAG" || { echo "tag $TAG, but pyproject.toml says $version"; exit 1; }
-      - run: python -m pip install build && python -m build
-      - name: the GitHub release, kept if it exists (a run by hand to publish an older tag on PyPI)
+
+  # PyInstaller does not cross-build: one runner per system. packaging/yamlboard.spec says what goes in.
+  executable:
+    needs: version
+    strategy:
+      fail-fast: false              # one OS's failed build must not cancel the others
+      matrix:
+        include:
+          - os: ubuntu-22.04          # oldest glibc still hosted: the binary runs on newer distributions
+            asset: yamlboard-linux-x86_64
+          - os: windows-latest
+            asset: yamlboard-windows-x86_64.exe
+          - os: macos-latest
+            asset: yamlboard-macos-arm64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - id: spec
+        name: a tag older than the executables has no spec
         run: |
-          gh release view "$TAG" > /dev/null 2>&1 \
-            || gh release create "$TAG" dist/* --title "yamlboard ${TAG#v}" --generate-notes --verify-tag
+          if [ -f packaging/yamlboard.spec ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::$TAG has no packaging/yamlboard.spec: no executable"; fi
+      - if: steps.spec.outputs.present
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # No pytest here: the tests run on Linux (ci.yml), and 8 of them assume POSIX paths, line ends and SSH config
+      # (seen on Windows 11, 2026-10-21). The smoke test below is what checks the executable.
+      - if: steps.spec.outputs.present
+        run: python -m pip install ".[postgres,ssh]" pyinstaller==6.22.3
+      - if: steps.spec.outputs.present
+        run: pyinstaller --noconfirm packaging/yamlboard.spec
+      - name: smoke test the executable, outside the repository and its Python
+        if: steps.spec.outputs.present
+        run: |
+          exe="$PWD/$(ls dist/yamlboard*)"
+          reports="$PWD/examples/reports"
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          "$exe" validate "$reports"
+          "$exe" sql "$reports/sales.yml" -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
+          "$exe" lite site && test -s site/index.html
+          "$exe" run "$reports" --server.headless=true --server.port=8599 > run.log 2>&1 &
+          for _ in $(seq 90); do curl -sf localhost:8599/_stcore/health > /dev/null && break; sleep 1; done
+          curl -sf localhost:8599/_stcore/health || { cat run.log; exit 1; }
+          curl -sf localhost:8599/ | grep -q "<title>"     # the frontend, served from the bundled files
+          kill $! || true
+      - if: steps.spec.outputs.present
+        run: mv dist/yamlboard* "dist/${{ matrix.asset }}"
+      - if: steps.spec.outputs.present
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+
+  release:
+    needs: [version, executable]
+    # A failed executable leaves only its file out: the wheel, the sdist and PyPI do not wait on PyInstaller.
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write           # create the release and upload its files
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build && python -m build
+      - uses: actions/download-artifact@v8
+        with:
+          path: bin
+          merge-multiple: true
+      - name: the GitHub release; one that exists (a run by hand) is kept and only gets the executables
+        run: |
+          shopt -s nullglob
+          bin=(bin/*)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            [ ${#bin[@]} -eq 0 ] || gh release upload "$TAG" "${bin[@]}" --clobber
+          else
+            gh release create "$TAG" dist/* "${bin[@]}" --title "yamlboard ${TAG#v}" --generate-notes --verify-tag
+          fi
 
   # Trusted publishing, no token: on pypi.org, a (pending) publisher for project yamlboard with this repository,
   # workflow release.yml (the file name, not the workflow's name) and environment pypi.
   pypi:
     needs: release                # the version check passed
+    if: ${{ !cancelled() && needs.release.result == 'success' }}  # else a failed executable, two jobs up, skips it
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -48,7 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ env.TAG }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"

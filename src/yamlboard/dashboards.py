@@ -12,7 +12,19 @@
       ]
     }
 
-The cells fill the grid row by row, ``width`` grid columns each (default 1). A cell's ``view`` is a saved view
+A dashboard's ``settings`` apply to every chart, a cell's own ``settings`` to its chart, over the dashboard's:
+``period`` (a period ending now, or ``custom`` with ``start`` and ``end`` dates), ``grain`` (of the chart's date
+fields), ``chart``, ``hide_partial`` and ``trim_empty``. ``variables`` are filters on the whole dashboard, one per
+field, ``{"field": "region", "values": ["North"]}``: each chart whose report has the field is filtered on it, in
+place of its own filters on that field; no values, no filter. The board shows them all above the grid and on each
+chart, where readers change them, and saves the dashboard as it shows it.
+
+A value has one colour on the whole dashboard: the dashboard's ``colors``, ``{"region": {"North": "#d00000"}}``,
+else the first chart's view (in grid order) that colours it, else the first report's ``colors`` on the field;
+every chart split by the field, or with it as slices, takes it. The colour of a chart with one series stays its own.
+
+The cells fill the grid row by row, ``width`` grid columns each (default 1), ``height`` pixels high (default the
+grid's). A cell's ``view`` is a saved view
 file (the board's :material/bookmark:), by its path from the dashboard's directory, or one report's part of
 such a file, written in the cell next to its ``report``; no view is the report's own. Only the chart is shown:
 the view's chart, grouping, measures, grains, colours, the chart's format, filters and period. The view is checked as an opened view
@@ -24,15 +36,17 @@ open one from the reader's disk, and write one from saved view files.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from yamlboard import charts, settings, times
 from yamlboard import query as q
-from yamlboard.schema import ChartFormat, ChartType, Grain, Report
+from yamlboard.schema import ChartFormat, ChartType, Grain, Report, color_hex, value_key
 
 VERSION = 1
 MAX_COLUMNS = 6
@@ -43,6 +57,116 @@ HEIGHTS = (150, 1200)  # the chart's height in pixels, bounds included
 
 class DashboardError(ValueError):
     """Not a dashboard file."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """What a reader sets on the whole dashboard or on one chart; None: not set, the next one down applies (the
+    chart's over the dashboard's over the view's)."""
+
+    period: str | None = None  # a times.PERIODS name, or settings.CUSTOM with ``dates``
+    dates: tuple[date, date] | None = None
+    grain: Grain | None = None
+    chart: ChartType | None = None
+    hide_partial: bool | None = None
+    trim_empty: bool | None = None
+
+    def over(self, other: Settings) -> Settings:
+        """These settings, and ``other``'s where these are not set."""
+        mine = {k: v for k, v in self.to_dict(typed=True).items() if v is not None}
+        if "period" in mine:
+            mine["dates"] = self.dates
+        return replace(other, **mine)
+
+    def to_dict(self, typed: bool = False) -> dict[str, Any]:
+        """The settings set, as the file writes them (``typed``: as the class holds them, ``dates`` left out)."""
+        out: dict[str, Any] = {}
+        for k in ("period", "grain", "chart", "hide_partial", "trim_empty"):
+            v = getattr(self, k)
+            if k == "period" and v == settings.CUSTOM and not self.dates and not typed:
+                continue  # a range being picked: no period of its own yet
+            if v is not None:
+                out[k] = v if typed or not hasattr(v, "value") else v.value
+        if not typed and self.period == settings.CUSTOM and self.dates:
+            out["start"], out["end"] = (d.isoformat() for d in self.dates)
+        return out
+
+
+def read_settings(raw: Any) -> Settings:
+    """``settings`` as a file writes them; DashboardError when one is not a setting."""
+    if raw is None:
+        return Settings()
+    if not isinstance(raw, dict):
+        raise DashboardError(f"settings {raw!r} is not a mapping")
+    unknown = set(raw) - {"period", "start", "end", "grain", "chart", "hide_partial", "trim_empty"}
+    if unknown:
+        raise DashboardError(f"unknown settings: {', '.join(sorted(unknown))}")
+    period, dates = raw.get("period"), None
+    if period is not None and period != settings.CUSTOM and period not in times.PERIODS:
+        raise DashboardError(f"period {period!r} is none of {', '.join([*times.PERIODS, settings.CUSTOM])}")
+    if period == settings.CUSTOM:
+        try:
+            dates = date.fromisoformat(raw["start"]), date.fromisoformat(raw["end"])
+        except (KeyError, TypeError, ValueError):
+            raise DashboardError("a custom period takes a start and an end date, YYYY-MM-DD") from None
+        if dates[0] > dates[1]:
+            raise DashboardError(f"the custom period starts after it ends: {dates[0]} to {dates[1]}")
+
+    def enum(name: str, kind: type) -> Any:
+        v = raw.get(name)
+        try:
+            return None if v is None else kind(v)
+        except ValueError:
+            raise DashboardError(f"{name} {v!r} is none of {', '.join(k.value for k in kind)}") from None
+
+    def flag(name: str) -> bool | None:
+        v = raw.get(name)
+        if v is not None and not isinstance(v, bool):
+            raise DashboardError(f"{name} must be true or false, not {v!r}")
+        return v
+
+    return Settings(period, dates, enum("grain", Grain), enum("chart", ChartType), flag("hide_partial"),
+                    flag("trim_empty"))
+
+
+@dataclass(frozen=True)
+class Variable:
+    """A filter on the whole dashboard: ``field`` in ``values`` (none: not filtered)."""
+
+    field: str
+    values: tuple[Any, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"field": self.field, "values": [settings._value(v) for v in self.values]}
+
+
+def _variables(raw: Any) -> list[Variable]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise DashboardError(f"variables {raw!r} is not a list")
+    out: list[Variable] = []
+    for v in raw:
+        if not isinstance(v, dict) or not isinstance(v.get("field"), str) or not isinstance(v.get("values", []), list):
+            raise DashboardError(f"variable {v!r}: a field name and a list of values")
+        if any(x.field == v["field"] for x in out):
+            raise DashboardError(f"two variables on {v['field']!r}")
+        out.append(Variable(v["field"], tuple(v.get("values", []))))
+    return out
+
+
+def read_colors(raw: Any) -> dict[str, dict[str, str]]:
+    """``colors`` as a file writes them, ``{field: {value: "#rrggbb"}}``; DashboardError when one is not."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not all(isinstance(v, dict) for v in raw.values()):
+        raise DashboardError(f"colors {raw!r}: a mapping of fields to 'value: \"#rrggbb\"' pairs")
+    if charts.SERIES in raw:
+        raise DashboardError("colors: the colour of a chart with one series is the chart's, not the dashboard's")
+    try:
+        return {f: {value_key(v): color_hex(c) for v, c in values.items()} for f, values in raw.items() if values}
+    except ValueError as e:
+        raise DashboardError(f"colors: {e}") from None
 
 
 @dataclass(frozen=True)
@@ -57,6 +181,10 @@ class Cell:
     width: int = 1
     view: Mapping[str, Any] = field(default_factory=dict)
     error: str | None = None
+    height: int | None = None  # pixels; None: the grid's
+    settings: Settings = field(default_factory=Settings)
+    key: int = 0  # its place in the file, which names its state on the page whatever its place on the grid
+    raw: Any = field(default_factory=dict)  # as the file writes it, to save it back
 
 
 @dataclass(frozen=True)
@@ -67,6 +195,10 @@ class Dashboard:
     height: int = DEFAULT_HEIGHT
     description: str = ""
     folder: str = ""
+    settings: Settings = field(default_factory=Settings)
+    variables: list[Variable] = field(default_factory=list)
+    colors: dict[str, dict[str, str]] = field(default_factory=dict)  # a value's colour on every chart, by field
+    sig: str = ""  # a digest of the file: the page's state of a dashboard starts over when its file changes
 
     @property
     def label(self) -> str:
@@ -102,24 +234,28 @@ def _view_file(path: str, base: Path | None) -> tuple[str | None, dict[str, Any]
     return rid, view if isinstance(view, dict) else {}
 
 
-def _cell(raw: Any, columns: int, base: Path | None) -> Cell:
+def _cell(raw: Any, columns: int, base: Path | None, key: int = 0) -> Cell:
     if not isinstance(raw, dict):
-        return Cell(None, error=f"not a cell: {raw!r}")
+        return Cell(None, error=f"not a cell: {raw!r}", key=key, raw=raw)
     title = raw.get("title") if isinstance(raw.get("title"), str) else None
     width = raw.get("width", 1)
     width = min(max(width, 1), columns) if isinstance(width, int) and not isinstance(width, bool) else 1
+    height = raw.get("height")
+    height = min(max(height, HEIGHTS[0]), HEIGHTS[1]) if isinstance(height, int) and not isinstance(height, bool) else None
     rid, view = raw.get("report"), raw.get("view") or {}
+    shape = {"width": width, "height": height, "key": key, "raw": raw}
     try:
+        own = read_settings(raw.get("settings"))
         if isinstance(view, str):
             from_file, view = _view_file(view, base)
             rid = rid or from_file
         elif not isinstance(view, dict):
             raise DashboardError(f"view {view!r} is neither a file nor a view")
     except DashboardError as e:
-        return Cell(rid if isinstance(rid, str) else None, title, width, error=str(e))
+        return Cell(rid if isinstance(rid, str) else None, title, error=str(e), **shape)
     if not isinstance(rid, str):
-        return Cell(None, title, width, error="no report")
-    return Cell(rid, title, width, view)
+        return Cell(None, title, error="no report", **shape)
+    return Cell(rid, title, view=view, settings=own, **shape)
 
 
 def load(text: str | bytes, base: Path | None = None, name: str = "", folder: str = "") -> Dashboard:
@@ -141,9 +277,43 @@ def load(text: str | bytes, base: Path | None = None, name: str = "", folder: st
         raise DashboardError("no cells: a dashboard lists its charts in `cells`")
     return Dashboard(
         name=doc["name"] if isinstance(doc.get("name"), str) and doc["name"].strip() else name or "Dashboard",
-        cells=[_cell(c, columns, base) for c in cells], columns=columns, height=height,
+        cells=[_cell(c, columns, base, i) for i, c in enumerate(cells)], columns=columns, height=height,
         description=doc.get("description") if isinstance(doc.get("description"), str) else "", folder=folder,
+        settings=read_settings(doc.get("settings")), variables=_variables(doc.get("variables")),
+        colors=read_colors(doc.get("colors")),
+        sig=hashlib.sha1(text if isinstance(text, bytes) else text.encode()).hexdigest()[:12],
     )
+
+
+def dump(d: Dashboard, cells: Sequence[Cell], columns: int, height: int, shared: Settings,
+         variables: Sequence[Variable], colors: Mapping[str, Mapping[str, str]] | None = None) -> dict[str, Any]:
+    """The dashboard as the page shows it: ``cells`` in their order, sizes and settings, the grid, the dashboard's
+    settings, variables and colours. Each cell keeps what its file says of it (its view file, its title)."""
+    out: list[dict[str, Any]] = []
+    for c in cells:
+        if c.error:  # saved as the file has it: the page changes nothing of a cell it cannot draw
+            out.append(c.raw)
+            continue
+        raw = {k: v for k, v in c.raw.items() if k not in ("width", "height", "settings")}
+        if c.width != 1:
+            raw["width"] = c.width
+        if c.height is not None and c.height != height:
+            raw["height"] = c.height
+        if own := c.settings.to_dict():
+            raw["settings"] = own
+        out.append(raw)
+    doc: dict[str, Any] = {"yamlboard_dashboard": VERSION, "name": d.name}
+    if d.description:
+        doc["description"] = d.description
+    doc["grid"] = {"columns": columns, "height": height}
+    if s := shared.to_dict():
+        doc["settings"] = s
+    if variables:
+        doc["variables"] = [v.to_dict() for v in variables]
+    if colors := {f: dict(c) for f, c in (colors or {}).items() if c}:
+        doc["colors"] = colors
+    doc["cells"] = out
+    return doc
 
 
 def load_dir(directory: str | Path) -> tuple[list[Dashboard], dict[str, str]]:
@@ -203,6 +373,8 @@ class Plan:
     skipped: list[str]
     period: str = ""  # the first range's period, as a caption says it
     fmt: ChartFormat = field(default_factory=ChartFormat)
+    hide_partial: bool = False
+    unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
 
     @property
     def shown(self) -> list[q.Measure]:
@@ -215,13 +387,84 @@ class Plan:
         return rows, columns
 
 
-def plan(cell: Cell, report: Report) -> Plan:
-    """The chart a cell shows: its view's settings over the report's own, as the Reports page opens them."""
-    rid = report.id
-    keys, skipped = settings.restore(json.dumps({"yamlboard_settings": settings.VERSION, "reports": {rid: cell.view}},
-                                                default=str), {rid: report})
+def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[Variable],
+                      unapplied: list[str]) -> None:
+    """Each variable with values in place of the view's filters on its field, where the report can filter on it."""
+    rid, fields = report.id, report.field_map
+    for v in variables:
+        if not v.values:
+            continue
+        f = fields.get(v.field)
+        if f is None or not f.filterable:
+            unapplied.append(f"filter on {v.field}: the report has no such filter")
+            continue
+        try:
+            values = tuple(None if x is None else settings._typed(f, x) for x in v.values)
+        except ValueError as e:
+            unapplied.append(f"filter on {v.field}: {e}")
+            continue
+        kept = [x for x in keys.get(f"{rid}:filters", settings.view_filters(report)) if x.field != v.field]
+        keys[f"{rid}:filters"] = [*kept, q.Filter(v.field, "in", values)]
+
+
+def _restored(cell: Cell, report: Report) -> tuple[dict[str, Any], list[str]]:
+    """The cell's view as session-state keys, checked as an opened view is, and what was skipped."""
+    keys, skipped = settings.restore(json.dumps({"yamlboard_settings": settings.VERSION,
+                                                 "reports": {report.id: cell.view}}, default=str), {report.id: report})
     keys.pop("report", None)
+    return keys, skipped
+
+
+def palette(charts_of: Sequence[tuple[Cell, Report]],
+            own: Mapping[str, Mapping[str, str]] | None = None) -> dict[str, dict[str, str]]:
+    """Each value's colour on the dashboard, by field: ``own`` (the dashboard's), else the first of ``charts_of``
+    (its cells in grid order) whose view colours it, else the first report's ``colors`` on the field."""
+    views: dict[str, dict[str, str]] = {}
+    presets: dict[str, dict[str, str]] = {}
+    for cell, report in charts_of:
+        keys, _ = _restored(cell, report)
+        for f, values in keys.get(f"{report.id}:colors", {}).items():
+            if f != charts.SERIES:
+                views[f] = {**values, **views.get(f, {})}
+        for f in report.fields:
+            if f.colors:
+                presets[f.name] = {**f.colors, **presets.get(f.name, {})}
+    return {f: {**presets.get(f, {}), **views.get(f, {}), **(own or {}).get(f, {})}
+            for f in dict.fromkeys([*presets, *views, *(own or {})])}
+
+
+def colourable(seen: Mapping[str, Mapping[str, Any]], coloured: Mapping[str, Mapping[str, str]]) -> dict[str, list[str]]:
+    """The values to offer for colouring, by field: those the charts show (``seen``) and those with a colour, even if
+    no chart shows them now. Sorted, as the charts finish in any order; a field with no value (a chart left empty) is
+    left out."""
+    fields: dict[str, set[str]] = {f: set(values) for f, values in seen.items()}
+    for f, values in coloured.items():
+        fields.setdefault(f, set()).update(values)
+    return {f: sorted(fields[f]) for f in sorted(fields) if fields[f]}
+
+
+def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Sequence[Variable] = (),
+         colors: Mapping[str, Mapping[str, str]] | None = None) -> Plan:
+    """The chart a cell shows: ``over`` (the chart's settings over the dashboard's), ``variables`` and ``colors``
+    (the dashboard's ``palette``) over its view's settings over the report's own, as the Reports page opens them.
+    What of ``over`` and ``variables`` the report cannot take (a period its rules refuse, a grain its field does
+    not offer) is left out, and said in ``unapplied``."""
+    rid = report.id
+    over = over or Settings()
+    keys, skipped = _restored(cell, report)
     view = report.view
+    unapplied: list[str] = []
+    if over.chart is not None:
+        keys[f"{rid}:chart"] = over.chart
+    if over.hide_partial is not None:
+        keys[f"{rid}:hide_partial"] = over.hide_partial
+    if over.trim_empty is not None:
+        keys[f"{rid}:trim_empty"] = over.trim_empty
+    _variable_filters(keys, report, variables, unapplied)
+    mine = keys.get(f"{rid}:colors", {})
+    shared = {f: c for f, c in (colors or {}).items() if f in report.field_map or f == charts.MEASURE}
+    if shared:  # the Reports page opens on them too
+        keys[f"{rid}:colors"] = {f: {**mine.get(f, {}), **shared.get(f, {})} for f in dict.fromkeys([*mine, *shared])}
 
     def setting(name: str, default: Any) -> Any:
         return keys.get(f"{rid}:{name}", default)
@@ -234,13 +477,28 @@ def plan(cell: Cell, report: Report) -> Plan:
         days = settings.day_range(report, rg)
         offered = settings.periods(report, rg)
         name = setting(f"period:{rg.start}", settings.default_period(report, rg, offered))
-        if name == settings.CUSTOM:  # its dates are not saved: the period the report opens on
+        dates = None
+        if over.period == settings.CUSTOM and over.dates:
+            if problems := q.check_rules(report, dict(zip((rg.start, rg.end), over.dates, strict=True))):
+                unapplied.append(f"dates {over.dates[0]} to {over.dates[1]}: {'; '.join(problems)}")
+            else:
+                name, dates = settings.CUSTOM, over.dates
+        elif over.period in offered:
+            name = over.period
+        elif over.period not in (None, settings.CUSTOM):
+            unapplied.append(f"period {times.PERIODS[over.period][0]}: the report does not allow it")
+        if name == settings.CUSTOM and dates is None:  # its dates are not saved: the period the report opens on
             name = settings.default_period(report, rg, offered)
-        if name == settings.CUSTOM:
+        if dates is not None:
+            bounds = dates
+            keys[f"{rid}:range:{rg.start}"] = dates  # the Reports page opens on them
+            period = period or f"{dates[0]} to {dates[1]}"
+        elif name == settings.CUSTOM:
             bounds = settings.default_range(report, params[rg.start])
         else:
             bounds = times.period_bounds(name, days)
             period = period or times.PERIODS[name][0]
+        keys[f"{rid}:period:{rg.start}"] = name
         raw[rg.start], raw[rg.end] = bounds
         in_range |= {rg.start, rg.end}
     for p in report.parameters:
@@ -256,10 +514,18 @@ def plan(cell: Cell, report: Report) -> Plan:
     if column == row:
         column = None
     filters = setting("filters", settings.view_filters(report))
-    grains = {f: setting(f"grain:{f}", None) for f in (row, column) if f and report.field_map[f].grains}
+    dated = [f for f in (row, column) if f and report.field_map[f].grains]
+    if over.grain is not None:
+        for f in dated:
+            if over.grain in report.field_map[f].grains:
+                keys[f"{rid}:grain:{f}"] = over.grain
+            else:
+                unapplied.append(f"grain {over.grain.value} on {report.field_map[f].title}: not offered")
+    grains = {f: setting(f"grain:{f}", None) for f in dated}
     fmt, problems = settings.format_of(keys, report)
     return Plan(raw, filters, kind, row, column, measures, grains, setting("colors", {}), keys,
-                skipped + [f"{rid}: {p}" for p in problems], period, fmt)
+                skipped + [f"{rid}: {p}" for p in problems], period, fmt, bool(setting("hide_partial", view.hide_partial)),
+                unapplied)
 
 
 def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:

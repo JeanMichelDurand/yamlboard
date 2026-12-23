@@ -1,6 +1,6 @@
 """Files as a source: CSV, JSON and Parquet read by DuckDB, and log files cut into columns by a regular expression.
 
-A file source is plain DuckDB SQL on an in-memory database: ``read_csv_auto``, ``read_json_auto`` or
+A file source is plain DuckDB SQL on an in-memory database: ``read_csv``, ``read_json_auto`` or
 ``read_parquet`` on the file, or, for a log, each line matched against a pattern whose named groups become
 columns. The SQL holds the file's absolute path (a glob such as ``/var/log/app/*.log`` reads every match), so
 a report drafted from it runs on the board too, on a ``duckdb:///:memory:`` datasource, while the file stays
@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import glob
 import gzip
+import math
 import re
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -93,9 +95,149 @@ def literal(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def reader(path: str, fmt: Format) -> str:
-    """The table function reading ``path``: one row per record, or per line (``line``) for a log."""
+# What ``sniff_csv`` finds that ``read_csv`` takes back as an option: its column, the option, and how it is written.
+_SNIFFED = (("Delimiter", "delim", "text"), ("Quote", "quote", "text"), ("Escape", "escape", "text"),
+            ("Comment", "comment", "text"), ("SkipRows", "skip", "int"), ("HasHeader", "header", "bool"),
+            ("DateFormat", "dateformat", "text"), ("TimestampFormat", "timestampformat", "text"))
+_EMPTY = "(empty)"  # sniff_csv's word for "none": no quote, no escape, no comment
+
+
+def sniff_sql(path: str, given: Mapping[str, str] | None = None) -> str:
+    """The statement that reads a CSV file's dialect (``csv_options`` takes its one row), ``given`` options aside
+    (an encoding, a decimal separator). A glob is sniffed on its first file, as ``read_csv`` does: run it on
+    ``_matches(path)[0]``, ``sniff_csv`` refuses several files."""
+    found = _matches(path)
+    first = found[0] if found else path
+    args = "".join(f", {k} = {_option(v)}" for k, v in (given or {}).items())
+    numeric = ", ".join(literal(t) for t in sorted(_NUMERIC))
+    numbers = (f"(SELECT count(*) FROM (SELECT unnest(Columns) AS c) WHERE c.type IN ({numeric})"
+               " OR c.type LIKE 'DECIMAL%') AS Numbers")  # a number: lite carries no list of structs, only text
+    return f"SELECT {', '.join(c for c, _, _ in _SNIFFED)}, {numbers} FROM sniff_csv({literal(first)}{args})"
+
+
+# Tried in turn when a CSV file is not UTF-8. cp1252 is Windows' Western encoding (Excel's "CSV" in France): it
+# has the € and the œ. DuckDB reads it through its ``encodings`` extension, downloaded on first use: offline, or
+# where there is none, latin-1, built in, reads any byte, a € shown wrong.
+ENCODINGS = ("cp1252", "latin-1")
+
+
+def _not_utf8(error: Exception) -> bool:
+    return "not utf-8" in str(error).lower()
+
+
+def _numbers(row: Mapping) -> int:
+    """How many columns of a ``sniff_sql`` row DuckDB reads as numbers (a float in lite)."""
+    return int(row.get("Numbers") or 0)
+
+
+_NUMERIC = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
+            "UBIGINT", "UHUGEINT", "FLOAT", "DOUBLE"}
+
+
+def dialect(path: str) -> Generator[str, Mapping, dict[str, str | int | bool]]:
+    """The steps that find a CSV file's ``read_csv`` options: yields each statement to run, is sent its row back
+    (or thrown its error), and returns the options. ``drive`` runs it; lite, whose DuckDB is awaited, its own loop.
+
+    - The encoding: UTF-8, else each of ``ENCODINGS`` while DuckDB says the file is not UTF-8.
+    - The decimal separator: a file not delimited by commas is sniffed again with a decimal comma, kept where it
+      reads more columns as numbers (a French export: 60 of 238 text columns become numbers, 0.34 s once when the
+      file opens, 0.006 s more a read; measured 2026-12-23 on 241 columns × 2,430 lines). A ``1.5`` would stay
+      text under a decimal comma: the count decides, not the delimiter alone.
+    """
+    given: dict[str, str] = {}
+    for encoding in (None, *ENCODINGS):
+        given = {"encoding": encoding} if encoding else {}
+        try:
+            row = yield sniff_sql(path, given)
+            break
+        except Exception as e:  # the next encoding; the last one's error, or another, is raised
+            if encoding == ENCODINGS[-1] or (encoding is None and not _not_utf8(e)):
+                raise
+    options = given | csv_options(row)
+    if options.get("delim", ",") == ",":
+        return options
+    comma = given | {"delim": str(options["delim"]), "decimal_separator": ","}
+    try:
+        other = yield sniff_sql(path, comma)
+    except Exception:  # noqa: BLE001 — the first sniff stands
+        return options
+    return comma | csv_options(other) if _numbers(other) > _numbers(row) else options
+
+
+def drive(steps: Generator[str, Mapping, dict], run: Callable[[str], Mapping]) -> dict:
+    """Run ``dialect``'s statements with ``run`` (one statement, its one row as a mapping) and return its options."""
+    try:
+        sql = next(steps)
+        while True:
+            try:
+                row = run(sql)
+            except Exception as e:  # noqa: BLE001 — handed to the steps, which raise it back when it ends them
+                sql = steps.throw(e)
+            else:
+                sql = steps.send(row)
+    except StopIteration as done:
+        return done.value
+
+
+def csv_note(csv: Mapping[str, str | int | bool] | None) -> str:
+    """What a reader is told of how a CSV file is read, when it is not the usual: an encoding, a decimal comma."""
+    notes = []
+    if csv and csv.get("encoding"):
+        notes.append(f"not UTF-8, read as {csv['encoding']}"
+                     + ("; a € or œ may show wrong" if csv["encoding"] == "latin-1" else ""))
+    if csv and csv.get("decimal_separator") == ",":
+        notes.append("decimal comma: 1,5 is read as 1.5")
+    return "".join(f". {n[0].upper()}{n[1:]}" for n in notes) + ("." if notes else "")
+
+
+def unpinned(csv: Mapping[str, str | int | bool] | None) -> dict[str, str | int | bool] | None:
+    """What stays of ``csv`` when its pinned dialect does not read the file: what it was sniffed with, the
+    encoding, and a decimal comma with its delimiter (left to DuckDB, a comma could be taken for both);
+    ``read_csv`` finds the rest. None without them."""
+    csv = csv or {}
+    kept = ("encoding", "delim", "decimal_separator") if csv.get("decimal_separator") else ("encoding",)
+    return {k: csv[k] for k in kept if k in csv} or None
+
+
+def csv_options(row: dict) -> dict[str, str | int | bool]:
+    """The ``read_csv`` options of a ``sniff_sql`` row: the dialect, pinned, so that no query sniffs it again.
+
+    Measured on a 4 MB file of 241 columns and 2,430 lines (DuckDB 1.5.6): ``read_csv_auto`` takes 0.37 s a
+    statement (0.65 s with ``;`` and text columns), nearly all of it finding the dialect; with it given, 0.09 s,
+    the column types still detected on every read, the same as before. A report on the file runs several
+    statements a view (its columns, the chart, the row count, a page of rows, a filter's values).
+    """
+    out: dict[str, str | int | bool] = {}
+    for column, option, kind in _SNIFFED:
+        value = row.get(column)
+        if value is None or (isinstance(value, float) and math.isnan(value)):  # none (NaN: it came through pandas)
+            continue
+        if kind == "int":
+            if int(value):
+                out[option] = int(value)
+        elif kind == "bool":
+            out[option] = bool(value)
+        else:
+            out[option] = "" if value == _EMPTY else str(value)
+    if not out.get("comment"):
+        out.pop("comment", None)
+    return out
+
+
+def _option(value: str | int | bool) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value) if isinstance(value, int) else literal(value)
+
+
+def reader(path: str, fmt: Format, csv: dict[str, str | int | bool] | None = None) -> str:
+    """The table function reading ``path``: one row per record, or per line (``line``) for a log.
+
+    ``csv``: a CSV file's options (``csv_options``); without them DuckDB sniffs the file on every statement.
+    """
     p = literal(path)
+    if fmt is Format.CSV and csv:
+        return f"read_csv({p}, {', '.join(f'{k} = {_option(v)}' for k, v in csv.items())})"
     if fmt is Format.CSV:
         return f"read_csv_auto({p})"
     if fmt is Format.JSON:
@@ -108,9 +250,9 @@ def reader(path: str, fmt: Format) -> str:
             "escape = '', auto_detect = false)")
 
 
-def select_sql(path: str, fmt: Format) -> str:
+def select_sql(path: str, fmt: Format, csv: dict[str, str | int | bool] | None = None) -> str:
     """A starting query on a structured file."""
-    return f"SELECT *\nFROM {reader(path, fmt)}"
+    return f"SELECT *\nFROM {reader(path, fmt, csv)}"
 
 
 def head(path: str, n: int = HEAD_LINES) -> list[str]:

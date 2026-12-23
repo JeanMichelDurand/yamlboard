@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from yamlboard import dashboards, settings
-from yamlboard.dashboards import Cell, DashboardError
+from yamlboard.dashboards import Cell, DashboardError, Settings, Variable
 from yamlboard.engine import Workspace
 from yamlboard.schema import ChartType, Grain
 
@@ -204,3 +205,246 @@ def test_no_dashboard_says_how_to_make_one(board, monkeypatch, tmp_path):
     board.run()
     assert not board.exception
     assert board.info[0].value.startswith("No dashboard")
+
+
+# --- settings, variables, sizes ------------------------------------------------
+
+
+
+def test_settings_and_variables_are_read_from_the_file():
+    d = dashboards.load(doc(
+        settings={"period": "custom", "start": "2026-01-01", "end": "2026-03-31", "grain": "week"},
+        variables=[{"field": "region", "values": ["North"]}],
+        cells=[{"report": "sales", "height": 500, "settings": {"chart": "line", "hide_partial": True}},
+               {"report": "sales", "height": 9999}]))
+    assert d.settings == Settings("custom", (date(2026, 1, 1), date(2026, 3, 31)), Grain.WEEK)
+    assert d.variables == [Variable("region", ("North",))]
+    first, second = d.cells
+    assert first.height == 500 and first.settings == Settings(chart=ChartType.LINE, hide_partial=True)
+    assert second.height == dashboards.HEIGHTS[1] and second.key == 1             # clamped, its place kept
+    assert d.sig and d.sig != dashboards.load(doc()).sig                           # a changed file starts over
+
+
+@pytest.mark.parametrize("over, message", [
+    ({"settings": {"period": "fortnight"}}, "period"),
+    ({"settings": {"period": "custom", "start": "2026-02-01"}}, "start and an end"),
+    ({"settings": {"period": "custom", "start": "2026-02-01", "end": "2026-01-01"}}, "starts after"),
+    ({"settings": {"grain": "decade"}}, "grain"),
+    ({"settings": {"hide_partial": "yes"}}, "true or false"),
+    ({"settings": {"colour": "red"}}, "unknown settings"),
+    ({"variables": [{"values": ["x"]}]}, "a field name"),
+    ({"variables": [{"field": "region"}, {"field": "region"}]}, "two variables"),
+])
+def test_what_is_not_a_setting(over, message):
+    with pytest.raises(DashboardError, match=message):
+        dashboards.load(doc(**over))
+
+
+def test_a_bad_cell_setting_is_an_error_in_its_cell():
+    cell = dashboards.load(doc(cells=[{"report": "sales", "settings": {"chart": "radar"}}])).cells[0]
+    assert "chart" in cell.error
+
+
+def test_the_chart_settings_win_over_the_dashboard_ones():
+    shared = Settings("last_month", grain=Grain.WEEK, hide_partial=True)
+    mine = Settings(grain=Grain.DAY, chart=ChartType.LINE)
+    assert mine.over(shared) == Settings("last_month", None, Grain.DAY, ChartType.LINE, True)
+    custom = Settings("custom", (date(2026, 1, 1), date(2026, 1, 9))).over(shared)
+    assert custom.period == "custom" and custom.dates == (date(2026, 1, 1), date(2026, 1, 9))
+
+
+def test_the_plan_takes_the_settings_over_the_view(reports):
+    cell = dashboards.load_dir(DASHBOARDS)[0][0].cells[0]                      # monthly, last year, stacked
+    p = dashboards.plan(cell, reports["sales"], Settings("last_3_months", grain=Grain.WEEK, chart=ChartType.LINE,
+                                                         hide_partial=True))
+    assert (p.kind, p.grains, p.period, p.hide_partial) == (ChartType.LINE, {"order_date": Grain.WEEK},
+                                                            "Last 3 months", True)
+    assert p.keys["sales:period:start"] == "last_3_months" and p.unapplied == []
+
+
+def test_custom_dates_and_what_the_report_cannot_take(reports):
+    r = reports["sales"]
+    p = dashboards.plan(Cell("sales", view={"row": "order_date"}), r,
+                        Settings("custom", (date(2026, 1, 1), date(2026, 2, 1))))
+    assert (p.raw_params["start"], p.raw_params["end"]) == (date(2026, 1, 1), date(2026, 2, 1))
+    assert p.period == "2026-01-01 to 2026-02-01" and p.keys["sales:range:start"] == (date(2026, 1, 1), date(2026, 2, 1))
+    hour = dashboards.plan(Cell("sales", view={"row": "order_date"}), r, Settings("last_hour", grain=Grain.MINUTE))
+    assert len(hour.unapplied) == 2                                           # a date range, a date field: no hour
+    assert hour.period != "Last hour" and hour.grains["order_date"] is None
+
+
+def test_a_variable_replaces_the_view_filter_on_its_field(reports):
+    r = reports["sales"]
+    view = {"filters": [{"field": "region", "op": "in", "values": ["South"]},
+                        {"field": "channel", "op": "in", "values": ["Web"]}]}
+    p = dashboards.plan(Cell("sales", view=view), r, variables=[Variable("region", ("North", "East")),
+                                                                Variable("product", ()), Variable("nope", ("x",))])
+    assert {(f.field, f.values) for f in p.filters} == {("channel", ("Web",)), ("region", ("North", "East"))}
+    assert p.unapplied == ["filter on nope: the report has no such filter"]   # no values: no filter, nothing said
+
+
+def test_the_dashboard_is_saved_as_shown(tmp_path):
+    (tmp_path / "views").mkdir()
+    (tmp_path / "views" / "v.json").write_text((DASHBOARDS / "views" / "sales-by-region.json").read_text())
+    d = dashboards.load(doc(grid={"columns": 3, "height": 300}, cells=[
+        {"view": "views/v.json", "title": "From a file"}, {"report": "sales", "width": 2}]), base=tmp_path)
+    a, b = d.cells
+    out = dashboards.dump(d, [replace(b, width=1), replace(a, width=3, height=600, settings=Settings(grain=Grain.DAY))],
+                          2, 320, Settings("last_month"), [Variable("region", (date(2026, 1, 1),))])
+    assert out["grid"] == {"columns": 2, "height": 320} and out["settings"] == {"period": "last_month"}
+    assert out["variables"] == [{"field": "region", "values": ["2026-01-01"]}]
+    assert out["cells"] == [{"report": "sales"},
+                            {"view": "views/v.json", "title": "From a file", "width": 3, "height": 600,
+                             "settings": {"grain": "day"}}]
+    again = dashboards.load(settings.dumps(out), base=tmp_path)
+    assert [c.title for c in again.cells] == [None, "From a file"] and again.cells[1].view["row"] == "order_date"
+
+
+def overview_prefix() -> str:
+    d = dashboards.load_dir(DASHBOARDS)[0][0]
+    return f"dash:{d.label}:{d.sig}:"
+
+
+def test_the_page_offers_the_dashboard_settings_and_applies_them(board):
+    board.run()
+    assert not board.exception
+    board.selectbox(key=overview_prefix() + "grain").set_value(Grain.WEEK).run()
+    assert not board.exception and not board.error
+    titles = [json.loads(c.proto.spec) for c in charts_of(board)]
+    assert len(titles) == 3
+    assert any("(week)" in c.value for c in board.caption)
+
+
+def test_the_page_edits_the_layout(board):
+    board.run()
+    prefix = overview_prefix()
+    board.toggle(key=prefix + "edit").set_value(True).run()
+    assert not board.exception
+    order = [k for k, _, _ in board.session_state[prefix + "layout"]]
+    board.button(key=prefix + f"c{order[0]}:right").click().run()
+    assert [k for k, _, _ in board.session_state[prefix + "layout"]][:2] == [order[1], order[0]]
+    board.selectbox(key=prefix + f"c{order[2]}:height").set_value(600).run()
+    assert board.session_state[prefix + "layout"][2][2] == 600
+    assert 600 in [json.loads(c.proto.spec)["height"] for c in charts_of(board)]
+    board.button(key=prefix + f"c{order[2]}:remove").click().run()
+    assert len(charts_of(board)) == 2
+    board.button(key=prefix + "reset").click().run()
+    assert len(charts_of(board)) == 3 and not board.exception
+
+
+def test_a_custom_period_being_picked_is_not_saved():
+    assert Settings("custom").to_dict() == {}
+    assert dashboards.read_settings(Settings("custom", (date(2026, 1, 1), date(2026, 1, 2))).to_dict()).dates
+
+
+def test_a_cell_the_page_cannot_draw_is_saved_as_the_file_has_it():
+    d = dashboards.load(doc(cells=["oops", {"report": "sales", "settings": {"period": "bogus"}}, {"report": "sales"}]))
+    out = dashboards.dump(d, d.cells, 2, 320, Settings(), [])
+    assert out["cells"] == ["oops", {"report": "sales", "settings": {"period": "bogus"}}, {"report": "sales"}]
+
+
+def test_custom_dates_the_report_rules_refuse_are_not_applied(reports):
+    r = reports["sales"]                                                       # max_days 366
+    p = dashboards.plan(Cell("sales"), r, Settings("custom", (date(2020, 1, 1), date(2026, 1, 1))))
+    assert p.raw_params["start"] != date(2020, 1, 1) and p.unapplied[0].startswith("dates 2020-01-01")
+
+
+def test_back_to_the_dashboard_drops_the_chart_own_file_settings(board, tmp_path, monkeypatch):
+    import shutil
+
+    shutil.copytree(EXAMPLES, tmp_path / "r")
+    (tmp_path / "r" / "dashboards" / "overview.json").write_text(doc(
+        settings={"grain": "month"}, cells=[{"report": "sales", "view": {"row": "order_date"},
+                                             "settings": {"grain": "week", "chart": "line"}}]))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path / "r"))
+    board.run()
+    assert any("(week)" in c.value for c in board.caption)
+    d = dashboards.load_dir(tmp_path / "r" / "dashboards")[0][0]
+    board.button(key=f"dash:{d.label}:{d.sig}:c0:clear").click().run()
+    assert not board.exception and any("(month)" in c.value for c in board.caption)
+
+
+# --- colours ---------------------------------------------------------------------
+
+def test_colours_are_read_from_the_file():
+    d = dashboards.load(doc(colors={"region": {"North": "#D00", "South": "#00cc00"}, "product": {}}))
+    assert d.colors == {"region": {"North": "#dd0000", "South": "#00cc00"}}
+
+
+@pytest.mark.parametrize(("colors", "message"), [
+    ({"region": "red"}, "a mapping of fields"),
+    ({"region": {"North": "red"}}, "not a #rrggbb"),
+    ({"*": {"*": "#d00000"}}, "one series"),
+])
+def test_what_is_not_a_colour(colors, message):
+    with pytest.raises(DashboardError, match=message):
+        dashboards.load(doc(colors=colors))
+
+
+def test_a_value_has_one_colour_on_every_chart(reports):
+    r = reports["sales"]
+    red = Cell("sales", view={"column": "region", "colors": {"region": {"North": "#d00000"}}})
+    blue = Cell("sales", view={"column": "region", "colors": {"region": {"North": "#0000dd", "South": "#00cc00"}}})
+    plain = Cell("sales", view={"chart": "pie", "row": "region"})
+    hues = dashboards.palette([(red, r), (blue, r), (plain, r)])
+    assert hues["region"] == {"North": "#d00000", "South": "#00cc00"}          # the first chart's wins
+    assert dashboards.plan(plain, r, colors=hues).colors["region"] == hues["region"]
+    assert dashboards.plan(blue, r, colors=hues).colors["region"]["North"] == "#d00000"
+    own = dashboards.palette([(red, r)], {"region": {"North": "#123456"}})    # the dashboard's over the views'
+    p = dashboards.plan(red, r, colors=own)
+    assert p.colors["region"]["North"] == "#123456" and p.keys["sales:colors"] == p.colors
+
+
+def test_a_report_colours_are_the_dashboard_ones_unless_a_view_sets_one(reports):
+    ash = reports["ash-activity"]
+    field = next(f for f in ash.fields if f.colors)
+    hues = dashboards.palette([(Cell("ash-activity"), ash)])
+    assert hues[field.name] == field.colors
+
+
+def test_the_dashboard_colours_are_saved():
+    d = dashboards.load(doc())
+    out = dashboards.dump(d, d.cells, 2, 320, Settings(), [], {"region": {"North": "#d00000"}, "product": {}})
+    assert out["colors"] == {"region": {"North": "#d00000"}}
+    assert dashboards.load(settings.dumps(out)).colors == {"region": {"North": "#d00000"}}
+    assert "colors" not in dashboards.dump(d, d.cells, 2, 320, Settings(), [])
+
+
+def test_the_page_colours_a_value_on_every_chart(board, tmp_path, monkeypatch):
+    import shutil
+
+    shutil.copytree(EXAMPLES, tmp_path / "r")
+    (tmp_path / "r" / "dashboards" / "overview.json").write_text(doc(cells=[
+        {"view": "views/sales-by-region.json"}, {"report": "sales", "view": {"chart": "pie", "row": "region"}}]))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path / "r"))
+    board.run()
+
+    def north() -> list[str]:
+        out = []
+        for c in charts_of(board):
+            scale = json.loads(c.proto.spec)["encoding"]["color"]["scale"]
+            out.append(scale["range"][scale["domain"].index("North")])
+        return out
+
+    assert north() == ["#d00000", "#d00000"]                                   # the first view's, on the pie too
+    d = dashboards.load_dir(tmp_path / "r" / "dashboards")[0][0]
+    prefix = f"dash:{d.label}:{d.sig}:"
+    board.toggle(key=prefix + "edit").set_value(True).run()
+    board.selectbox(key=prefix + "color_field").set_value("region").run()
+    board.selectbox(key=prefix + "color_value:region").set_value("North").run()
+    board.color_picker(key=prefix + "color:region:North:#d00000").pick("#123456").run()
+    assert not board.exception and north() == ["#123456", "#123456"]
+    assert board.session_state[prefix + "colors"] == {"region": {"North": "#123456"}}  # saved with the dashboard
+    board.button(key=prefix + "color_reset").click().run()
+    assert north() == ["#d00000", "#d00000"]
+
+
+def test_the_values_to_colour_do_not_depend_on_which_chart_finished_first():
+    one = dashboards.colourable({"region": dict.fromkeys(["South", "North"])}, {"region": {"East": "#d00000"}})
+    other = dashboards.colourable({"region": dict.fromkeys(["North", "South"])}, {"region": {"East": "#d00000"}})
+    assert one == other == {"region": ["East", "North", "South"]}
+
+
+def test_a_field_with_no_value_is_not_offered_for_colouring():
+    assert dashboards.colourable({"region": {}}, {}) == {}          # a chart split by region, filtered down to no row
+    assert dashboards.colourable({"region": {}}, {"kind": {"a": "#d00000"}}) == {"kind": ["a"]}

@@ -21,7 +21,7 @@ if src is None:
 sql = st.text_area(
     "SQL", value=state.dev_sql, height=220, key=f"sql_editor:{state.sql_version}",
     placeholder="SELECT * FROM main.my_table" if src["kind"] == "duckdb" else
-    f"SELECT * FROM {files.reader(src['path'], src['format'])}",
+    f"SELECT * FROM {files.reader(src['path'], src['format'], src.get('csv'))}",
     help="DuckDB SQL. `:name` binds a parameter, as in a report. An opened file is read from "
          f"`{duck.DATA_DIR}/<its name>`.",
 )

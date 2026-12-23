@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import json
 import shutil
+from html import escape
 from pathlib import Path
 
 STLITE = "1.9.2"  # Streamlit 1.62 on Pyodide 0.29 (Python 3.13)
-REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz"]  # pandas comes with stlite's Streamlit
+REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"]  # pandas comes with stlite's Streamlit
 PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
-SERVER_ONLY = {"app.py", "board.py", "cli.py", "dev.py", "dev_state.py", "logs.py", "report_view.py"}
+SERVER_ONLY = {"__main__.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py", "logs.py"}
 
 
 def streamlit_config() -> dict[str, str]:
@@ -34,14 +35,37 @@ INDEX = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-  <title>yamlboard lite</title>
-  <meta name="description" content="Open a CSV, JSON, Parquet, log or DuckDB file in the browser, query it with
-    DuckDB and draft a yamlboard report. Nothing leaves the browser.">
+  <title>{title}</title>
+  <meta name="description" content="{description}">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{title}">
+  <meta property="og:description" content="{description}">
+  <meta property="og:image" content="{image}">
+  <meta name="twitter:card" content="summary_large_image">{located}
   <link rel="icon" href="app/assets/yamlboard.png">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@{stlite}/build/stlite.css">
+  <script type="application/ld+json">{ld}</script>
 </head>
 <body>
-  <div id="root"></div>
+  <!-- What the page says to a crawler or a link preview that does not run JavaScript: stlite replaces it as it
+       starts, before its own loading screen. -->
+  <div id="root">
+    <main style="font-family: system-ui, sans-serif; max-width: 42rem; margin: 4rem auto; padding: 0 1rem;
+                 color: #1f2937; line-height: 1.5">
+      <h1>yamlboard lite</h1>
+      <p>This page runs Python, Streamlit and DuckDB in your browser tab: it needs JavaScript and a recent browser.
+        The first visit downloads them, then they are cached.</p>
+      <p>{description}</p>
+      <ul>
+        <li>Query a CSV, Parquet or JSON file, or a DuckDB database, with SQL: DuckDB-WASM runs it here.</li>
+        <li>Cut a log file into columns with a regular expression (Apache, Nginx, syslog, Python, Logback).</li>
+        <li>Chart, pivot, filter and sort the result, then draft a <a href="{repo}">yamlboard</a> report: a SQL
+          query in YAML that says, per column, what its readers may filter, group and aggregate.</li>
+      </ul>
+      <p>Open source (MIT): <a href="{repo}">source, documentation and releases on GitHub</a>,
+        <a href="https://pypi.org/project/yamlboard/">pip install yamlboard</a>.</p>
+    </main>
+  </div>
   <script type="module">
     import {{ mount }} from "https://cdn.jsdelivr.net/npm/@stlite/browser@{stlite}/build/stlite.js";
     const files = {files};
@@ -58,6 +82,45 @@ INDEX = """<!doctype html>
 """
 
 
+REPO = "https://github.com/JeanMichelDurand/yamlboard"
+TITLE = "yamlboard lite: query CSV, Parquet, JSON and log files with SQL in your browser"
+DESCRIPTION = ("Open a CSV, Parquet, JSON, log or DuckDB file in your browser and query it with SQL (DuckDB-WASM): "
+               "chart, pivot and filter it, then draft a yamlboard report. Free, open source, nothing to install, "
+               "your file never leaves the browser.")
+IMAGE = "https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/report.png"
+
+
+def _ld(url: str | None) -> str:
+    """The page as a schema.org ``WebApplication``, for search engines. ``</`` escaped: it sits in a script tag."""
+    data = {"@context": "https://schema.org", "@type": "WebApplication", "name": "yamlboard lite",
+            "description": DESCRIPTION, "applicationCategory": "BusinessApplication", "operatingSystem": "Any",
+            "browserRequirements": "A recent Chrome, Edge, Firefox or Safari", "isAccessibleForFree": True,
+            "license": "https://opensource.org/licenses/MIT", "codeRepository": REPO, "image": IMAGE,
+            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}} | ({"url": url} if url else {})
+    return json.dumps(data).replace("</", "<\\/")
+
+
+def _crawl_files(out: Path, url: str) -> None:
+    """``sitemap.xml`` (to submit in a search console) and ``llms.txt`` (a summary for AI assistants, llmstxt.org).
+
+    No ``robots.txt``: crawlers read it at the host's root only, and a project site (``user.github.io/repo/``) is not.
+    """
+    (out / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"  <url><loc>{escape(url)}</loc></url>\n</urlset>\n", encoding="utf-8")
+    (out / "llms.txt").write_text(
+        f"# yamlboard\n\n> SQL reports declared in YAML, served as a self-service Streamlit dashboard: a query, and per "
+        "column what readers may filter, group and aggregate. Python, MIT, on DuckDB and PostgreSQL; CSV, Parquet, "
+        "JSON and log files too.\n\n"
+        f"yamlboard lite ({url}) runs its file side in the browser: open a file, query it with SQL on DuckDB-WASM, "
+        "chart it, draft a report.\n\n"
+        f"## Docs\n\n- [README]({REPO}#readme): reports, filters, time grains, datasources, the board, dashboards, "
+        "the dev app, the command line\n"
+        f"- [AGENTS.md]({REPO}/blob/main/AGENTS.md): how the code is laid out and the rules for changing it\n"
+        f"- [Releases]({REPO}/releases): wheel, sdist and standalone executables\n"
+        "- [PyPI](https://pypi.org/project/yamlboard/): `pip install yamlboard`\n", encoding="utf-8")
+
+
 def sources() -> dict[str, Path]:
     """Each file of the page, by its path in the app: the entry script, its pages, the package, the icons."""
     lite = PACKAGE / "lite"
@@ -69,8 +132,14 @@ def sources() -> dict[str, Path]:
     return out
 
 
-def build(out_dir: str | Path) -> Path:
-    """Write the site into ``out_dir`` (its ``app/`` is replaced); the path of its ``index.html``."""
+def build(out_dir: str | Path, url: str | None = None) -> Path:
+    """Write the site into ``out_dir`` (its ``app/`` is replaced); the path of its ``index.html``.
+
+    ``url``: where the site is published (``https://host/path/``). With it, the page names itself canonical, and
+    ``sitemap.xml`` and ``llms.txt`` are written for search engines and AI assistants.
+    """
+    if url and not url.endswith("/"):
+        url += "/"
     out = Path(out_dir)
     app = out / "app"
     if app.exists():
@@ -81,6 +150,12 @@ def build(out_dir: str | Path) -> Path:
         shutil.copyfile(src, app / rel)
     (out / ".nojekyll").touch()  # GitHub Pages: serve the files as they are
     index = out / "index.html"
+    located = (f'\n  <link rel="canonical" href="{escape(url)}">\n  <meta property="og:url" content="{escape(url)}">'
+               if url else "")
     index.write_text(INDEX.format(stlite=STLITE, files=json.dumps(sorted(files)), config=json.dumps(streamlit_config()),
-                                  requirements=json.dumps(REQUIREMENTS)), encoding="utf-8")
+                                  requirements=json.dumps(REQUIREMENTS), title=escape(TITLE),
+                                  description=escape(DESCRIPTION), image=IMAGE, repo=REPO, located=located,
+                                  ld=_ld(url)), encoding="utf-8")
+    if url:
+        _crawl_files(out, url)
     return index

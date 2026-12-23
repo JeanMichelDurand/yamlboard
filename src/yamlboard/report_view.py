@@ -6,7 +6,6 @@ readers will see it.
 
 from __future__ import annotations
 
-import base64
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -15,11 +14,9 @@ import pandas as pd
 import streamlit as st
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
-from yamlboard import board, charts, export, maps, settings, times
+from yamlboard import charts, export, graphs, local_settings, maps, settings, times
 from yamlboard import query as q
-from yamlboard.board import db_error, fetch, resolved_columns, shown_errors
 from yamlboard.charts import measure_label
-from yamlboard.engine import DB_ERRORS, dialect_of, engine_for
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -34,17 +31,22 @@ from yamlboard.schema import (
 )
 from yamlboard.settings import NUMBER_STYLES
 from yamlboard.sort_table import NumberFormat, sort_table
+from yamlboard.source import Source
 
 PAGE_SIZES = settings.PAGE_SIZES
 DEFAULT_PAGE_SIZE = 50
 VIEWS = settings.VIEWS
 CUSTOM = settings.CUSTOM  # a range entered as two dates
 MAX_SEGMENTS = 4  # more grains than this: a dropdown
-BASIC_VIEWS = ("Chart", "Map", "Detail")  # the pivot and the SQL need the advanced mode; Map, a map section
+BASIC_VIEWS = ("Chart", "Map", "Graph", "Detail")  # the pivot and the SQL need the advanced mode; Map, Graph: their sections
 # The view's main choices go in the page address, so a link reopens them; every report-scoped widget keeps its
 # value for the session, so a report left and opened again is as it was, and an export holds them all.
 URL = {"bind": "query-params"}
 REFRESH_EVERY = [None, 30, 60, 300, 900]  # seconds; None: off
+# An Excel download built on every run, not on click (``Source.deferred_downloads``). Its time goes with the cells,
+# not the rows (export.to_xlsx on CPython, 2026-12-23): 0.24 s for 5,000 rows of 4 columns (20,000 cells), 0.35 s
+# for 200 rows of 241 columns, 4.8 s for 2,430 rows of 241; more on Pyodide. CSV and JSON take 0.07 s at 20,000 rows.
+EAGER_XLSX_CELLS = 20_000
 
 
 def refresh_label(every: int | None) -> str:
@@ -91,7 +93,7 @@ FOCUS_HEIGHT = "calc(100vh - 13rem)"  # the card's chart, map or table in full s
 FOCUS_TABLE_HEIGHT = "calc(100vh - 17rem)"  # the table's pager stays in sight below it
 # A chart's height is in pixels: Streamlit's height="stretch" leaves it 0 high in a container set to the window's.
 FOCUS_CHART_HEIGHT = 680
-FOCUS_NAMES = {"Chart": "the chart", "Map": "the map", "Detail": "the rows"}
+FOCUS_NAMES = {"Chart": "the chart", "Map": "the map", "Graph": "the graph", "Detail": "the rows"}
 
 
 def key_class(key: str) -> str:
@@ -102,12 +104,17 @@ def key_class(key: str) -> str:
 # --- report and parameters ---------------------------------------------------
 
 
-def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool,
+def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
          defaults: Mapping[str, Any] | None = None) -> None:
-    """``report`` on the database at ``url``; ``reports``: those an opened view may name. Its parameters go in
-    the sidebar, the rest in the main area. ``defaults``: parameter values over the report's own (the dev app's,
-    tested on its Query page); one that does not fit its parameter is ignored."""
+    """``report`` on the database at ``url``, its queries run by ``source``; ``reports``: those an opened view
+    may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
+    report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored."""
     rid = report.id
+    fetch, shown_errors = source.fetch, source.shown_errors
+
+    def data(build: Callable[[], Any]) -> Any:
+        """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""
+        return build if source.deferred_downloads else build()
 
     def default_of(p: Parameter) -> Any:
         try:
@@ -199,16 +206,18 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         with tools.popover(":material/info:", help="About this report", type="tertiary"):
             st.html(report.readme)
     # Save this view to a file, open one again. Built on click, so the file holds the view as it is then (a sort
-    # changed in the detail's fragment too). Streamlit builds it on a thread with no script context, where
-    # st.session_state is empty: read the session's own state, captured here.
+    # changed in the detail's fragment too); in lite, as the page last drew it. Streamlit builds it on a thread
+    # with no script context, where st.session_state is empty: read the session's own state, captured here.
     session = get_script_run_ctx().session_state
     tools.download_button(
         ":material/bookmark:",
-        lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid)),
+        data(lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
         f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
         type="tertiary", help="Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
         "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened.",
     )
+    tools.button(":material/restart_alt:", key=f"yb:defaults:{rid}", on_click=local_settings.forget, args=(rid,),
+                 type="tertiary", help="Back to the report's defaults: its view as its YAML sets it")
     with tools.popover(":material/folder_open:", help="Open a saved view", type="tertiary"):
         st.file_uploader("Open a saved view", type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
                          on_change=import_settings)
@@ -224,17 +233,17 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
         st.stop()
 
-    dialect = dialect_of(engine_for(url))
+    dialect = source.dialect(url)
     fields = report.field_map
 
 
     try:
-        cmap = resolved_columns(url, report.model_dump_json(), params)
+        cmap = source.resolved_columns(url, report.model_dump_json(), params)
     except q.ColumnMismatch as e:
         st.error(str(e), icon=":material/error:")
         st.stop()
-    except DB_ERRORS as e:
-        db_error(e)
+    except source.errors as e:
+        source.error(e)
         st.stop()
 
 
@@ -364,10 +373,12 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
     top = st.container(horizontal=True, vertical_alignment="bottom", key=f"{rid}:controls")
-    offered = [v for v in (VIEWS if advanced else BASIC_VIEWS) if v != "Map" or report.map]
+    offered = [v for v in (VIEWS if advanced else BASIC_VIEWS)
+               if (v != "Map" or report.map) and (v != "Graph" or report.graph)]
     picked = top.segmented_control(  # one key per mode: the basic one has no pivot to keep
         "View", offered, selection_mode="multi",
-        default=["Map"] if report.map and not view.rows else ["Pivot"] if advanced and not view.rows else ["Chart"],
+        default=["Graph"] if report.graph and not view.rows else ["Map"] if report.map and not view.rows
+        else ["Pivot"] if advanced and not view.rows else ["Chart"],
         key=f"{rid}:mode:{'advanced' if advanced else 'basic'}", help="Pick several to stack them, top to bottom.", **KEEP,
     )
     modes = [v for v in VIEWS if v in picked]
@@ -378,7 +389,7 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
             format_func=lambda c: CHART_NAMES.get(c, c.value.capitalize()),  # a selectbox shows no icon markup
         )
     aggregated = "Chart" in modes or "Pivot" in modes
-    mapped = "Map" in modes
+    mapped = "Map" in modes or "Graph" in modes
 
     def pick_measures() -> list[q.Measure]:
         return [measures[a] for a in top.multiselect(
@@ -448,11 +459,11 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         chosen = pick_measures()
 
     every = None
-    if advanced:  # for a log still being pulled (fetch --follow), or a table still being written
+    if advanced and source.refresh:  # for a log still being pulled (fetch --follow), or a table still being written
         every = top.selectbox("Auto-refresh", REFRESH_EVERY, format_func=refresh_label, key=f"{rid}:refresh_every",
                               width=130, help="Run the queries again on a timer, not from the cache", **KEEP)
         top.button(":material/refresh:", help="Run the queries again now, not from the cache", key=f"{rid}:refresh",
-                   on_click=board.refresh, type="tertiary")
+                   on_click=source.refresh, type="tertiary")
 
     if not modes:
         st.info("Pick a view. Pick several to stack them.", icon=":material/view_agenda:")
@@ -487,8 +498,12 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         base = report.filename or report.id
         with icons.popover("Download", icon=":material/download:", type="tertiary"):
             for fmt in export.formats(report.formats):
-                # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second.
-                st.download_button(export.LABELS[fmt], lambda fmt=fmt: export.render(df, fmt, sheet=name),
+                # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second. Where
+                # the source cannot (lite), every run builds each file: no Excel past EAGER_XLSX_CELLS.
+                if fmt == "XLSX" and not source.deferred_downloads and df.size > EAGER_XLSX_CELLS:
+                    st.caption(f"Excel: up to {EAGER_XLSX_CELLS:,} cells here (rows × columns); take the CSV.")
+                    continue
+                st.download_button(export.LABELS[fmt], data(lambda fmt=fmt: export.render(df, fmt, sheet=name)),
                                    f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
                                    key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
         if view:  # rerun the whole page, from the detail's fragment too
@@ -509,12 +524,6 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
             st.caption(f"Binds: {stmt.binds}")
             if run_id := df.attrs.get("run_id"):
                 st.caption(f"Run `{run_id}` in the log (an earlier run when the result came from the cache).")
-
-
-    def swatch(hex_color: str) -> str:
-        """A pill's label: a square of the colour, as an inline SVG image (a pill shows images like icons)."""
-        svg = f"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' rx='3' fill='{hex_color}'/></svg>"
-        return f"![{hex_color}](data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()})"
 
 
     def color_picker(dim: str | None, values: list[str]) -> None:
@@ -538,7 +547,7 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 
         # Keyed on the colour shown too: a reset or an opened view shows its colour, not the last one picked.
         picker = f"{rid}:color:{key}:{target}:{hues[target]}"
-        st.pills("Quick colours", charts.QUICK_COLORS, format_func=swatch, key=picker + ":quick",
+        st.pills("Quick colours", charts.QUICK_COLORS, format_func=charts.swatch, key=picker + ":quick",
                  on_change=store, args=(picker + ":quick", target))
         st.color_picker("Any colour", hues[target], key=picker, on_change=store, args=(picker, target),
                         help="Pick, then click the swatch again to apply it.")
@@ -763,6 +772,66 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
             show_sql(stmt, shown)
 
 
+    def graph_view() -> None:
+        """The rows as edges between nodes: the database groups them by pair, Graphviz lays them out."""
+        if not chosen:
+            st.info("Pick a measure.", icon=":material/functions:")
+            return
+        m = chosen[0]
+        label = measure_label(report, m)
+        g = report.graph
+        stmt = q.graph_edges(report, dialect, params, filters, m, columns_map=cmap)
+        with st.spinner("Running query…"):
+            edges = fetch(url, stmt.sql, stmt.binds)
+        truncated = len(edges) > q.MAX_EDGES
+        edges = edges.head(q.MAX_EDGES)
+        nodes = len(set(edges["yb_source"].astype(str)) | set(edges["yb_target"].astype(str))) if len(edges) else 0
+        subtitle = f"{nodes:,} nodes, {len(edges):,} links" + (f" · {len(filters)} filters" if filters else "")
+        shown = edges.rename(columns={"yb_source": fields[g.source].title, "yb_target": fields[g.target].title,
+                                      "yb_n": "rows", "yb_m": label, "yb_source_kind": "source kind",
+                                      "yb_target_kind": "target kind", "yb_label": "label"})
+        # Auto, one line, or a number of steps a line holds; the YAML's choice first.
+        yaml_wrap = g.wrap or graphs.ONE_LINE
+        wraps: list[int | str] = ["auto", graphs.ONE_LINE, *range(2, max(nodes, 2) + 1)]
+        if yaml_wrap not in wraps:
+            wraps.append(yaml_wrap)
+        if st.session_state.get(f"{rid}:graph_wrap", yaml_wrap) not in wraps:  # a filter left fewer steps
+            st.session_state.pop(f"{rid}:graph_wrap")
+
+        def graph_tools(slot: Any) -> pd.DataFrame:  # its own keys: the Detail view, shown under it, has its format
+            with slot.popover(":material/wrap_text:", help="Steps per line, for a long chain", type="tertiary"):
+                st.selectbox("Steps per line", wraps, index=wraps.index(yaml_wrap), key=f"{rid}:graph_wrap", width=160,
+                             format_func=lambda w: "Auto" if w == "auto" else "One line" if w == graphs.ONE_LINE else str(w),
+                             help="Auto: the line length that draws the graph largest in the card", **KEEP)
+            with slot.popover(":material/decimal_increase:", help="Number format", type="tertiary"):
+                st.selectbox("Separators", list(NUMBER_STYLES), key=f"{rid}:graph_number_style", width=160, **KEEP)
+                st.number_input("Decimals", 0, MAX_DECIMALS, NumberFormat.decimals, key=f"{rid}:graph_decimals",
+                                width=160, help="None on a whole number", **KEEP)
+            return shown
+
+        with st.container(border=True):
+            card_header(f"{label} by link", subtitle, shown, "graph", st, graph_tools, view="Graph")
+            number = NumberFormat(st.session_state.get(f"{rid}:graph_decimals", NumberFormat.decimals),
+                                  st.session_state.get(f"{rid}:graph_number_style", NumberFormat.style))
+            g = g.model_copy(update={"wrap": st.session_state.get(f"{rid}:graph_wrap", yaml_wrap) or None})
+            if truncated:
+                st.warning(f"More than {q.MAX_EDGES:,} links: showing the {q.MAX_EDGES:,} heaviest. Add a filter.",
+                           icon=":material/warning:")
+            if not len(edges):
+                st.info("No link in the result.", icon=":material/hub:")
+                return
+            colors = {**(fields[g.target_kind].colors if g.target_kind else {}),
+                      **(fields[g.source_kind].colors if g.source_kind else {})}
+            kinds = graphs.kind_colors(edges, colors, charts.PALETTE)
+            weighted = not (m.field == "*" and (pd.to_numeric(edges["yb_n"]) == 1).all())
+            st.graphviz_chart(graphs.dot(edges, g, kinds, weighted, number), width="stretch",
+                              height=FOCUS_CHART_HEIGHT if focus else graphs.HEIGHT)
+            legend = graphs.legend_html(kinds)
+            st.caption((legend + " · " if legend else "") + f"Each link reads its {label[:1].lower() + label[1:]}; "
+                       "the thicker, the more.", unsafe_allow_html=True)
+            show_sql(stmt, shown)
+
+
     def turn_page(step: int) -> None:
         st.session_state[f"{rid}:page"] = st.session_state.get(f"{rid}:page", 1) + step
 
@@ -897,6 +966,10 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
     if "Map" in modes:
         with shown_errors():
             map_view()
+    if "Graph" in modes:
+        with shown_errors():
+            graph_view()
     if "Detail" in modes:
         detail_view()
-    board.auto_refresh(f"{rid}:page_run", every)
+    if source.auto_refresh:
+        source.auto_refresh(f"{rid}:page_run", every)

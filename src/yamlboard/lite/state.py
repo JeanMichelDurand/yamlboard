@@ -19,7 +19,7 @@ def init() -> None:
     defaults = {
         "source": None, "open_error": None, "results": {},
         "dev_sql": "", "sql_version": 0, "bind_types": {}, "tested_params": {}, "preview": None,
-        "yaml_text": "", "yaml_version": 0, "view_check": None,
+        "yaml_text": "", "yaml_version": 0,
     }
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -35,7 +35,6 @@ def set_sql(sql: str, bind_types: Mapping[str, FieldType] | None = None) -> None
 def set_yaml(yaml_text: str) -> None:
     st.session_state.yaml_text = yaml_text
     st.session_state.yaml_version += 1
-    st.session_state.view_check = None
 
 
 def preview_sql(sql: str, limit: int) -> str:
@@ -70,14 +69,33 @@ def page(name: str) -> str:
     return f"lite_pages/{name}.py"
 
 
+MAX_RESULTS = 48  # a report's page asks for a dozen; the Query page's results come on top
+
+
+def stored(sql: str) -> object | None:
+    """The kept result of ``sql``, if any; it becomes the most recent."""
+    results: dict = st.session_state.results
+    if sql in results:
+        results[sql] = results.pop(sql)
+    return results.get(sql)
+
+
+def keep(sql: str, result: object) -> None:
+    """Keep ``result`` for the session: the files never change once opened, so it stays right. The least recent
+    go past ``MAX_RESULTS``."""
+    results: dict = st.session_state.results
+    results[sql] = result
+    while len(results) > MAX_RESULTS:
+        results.pop(next(iter(results)))
+
+
 async def cached(sql: str) -> object:
-    """``duck.query(sql)``, kept for the session: stlite cannot cache an async function with ``st.cache_data``.
-    The files never change once opened, so a result stays right; the oldest go past 32."""
+    """``duck.query(sql)``, kept for the session (``keep``): stlite cannot cache an async function with
+    ``st.cache_data``."""
     from yamlboard.lite import duck
 
-    results: dict = st.session_state.results
-    if sql not in results:
-        results[sql] = await duck.query(sql)
-        while len(results) > 32:
-            results.pop(next(iter(results)))
-    return results[sql]
+    result = stored(sql)
+    if result is None or isinstance(result, Exception):  # a report's failed statement (report_source): run again
+        result = await duck.query(sql)
+        keep(sql, result)
+    return result

@@ -19,6 +19,7 @@ import pandas as pd
 import yaml
 from sqlalchemy import Engine
 
+from yamlboard.charts import PALETTE
 from yamlboard.engine import dialect_of, run
 from yamlboard.query import Statement
 from yamlboard.schema import FieldType, sql_binds
@@ -163,7 +164,13 @@ def infer_type(values: pd.Series) -> FieldType:
 DATE_GRAINS = ["day", "week", "month", "quarter", "year"]
 TIMESTAMP_GRAINS = ["minute", "hour", "day", "week", "month", "quarter", "year"]
 NUMBER_MEASURES = ["sum", "avg", "min", "max", "median"]
-_ID = re.compile(r"(^|_)id$", re.IGNORECASE)
+# A number named by one of these words is an identifier: ``id``, ``customer_id``, ``customerId``, ``Identifiant``.
+_ID_WORDS = {"id", "identifiant", "identifier", "uuid", "guid"}
+
+
+def _is_identifier(name: str) -> bool:
+    words = re.split(r"[^0-9A-Za-z]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name))
+    return any(w.lower() in _ID_WORDS for w in words)
 
 
 def _label(name: str) -> str:
@@ -175,14 +182,15 @@ def draft_field(name: str, ftype: FieldType) -> dict[str, Any]:
     """What a field of this type usually allows.
 
     Text and booleans filter and group; dates filter and group by grain; numbers filter and aggregate.
-    An integer named ``id`` or ``*_id`` is an identifier: it filters and counts distinct, never sums.
+    A number named as an identifier (``id``, ``customer_id``, ``customerId``, ``Identifiant``, ``uuid``…) filters
+    and counts distinct, never sums.
     """
     field: dict[str, Any] = {"name": name, "type": ftype.value, "label": _label(name), "filterable": True}
     if ftype is FieldType.DATE:
         field |= {"groupable_rows": True, "grains": DATE_GRAINS}
     elif ftype is FieldType.TIMESTAMP:
         field |= {"groupable_rows": True, "grains": TIMESTAMP_GRAINS}
-    elif ftype.numeric and _ID.search(name):
+    elif ftype.numeric and _is_identifier(name):
         field["measures"] = ["count_distinct"]
     elif ftype.numeric:
         field["measures"] = NUMBER_MEASURES
@@ -206,8 +214,9 @@ def draft_report(
     """A report definition for ``sql``, one field per column of its ``result`` (a preview).
 
     Every ``:name`` of the SQL becomes a required parameter, typed by ``params`` (string otherwise).
-    The view opens on the first date over time, else the first text field, measured by the sum of the
-    first number, else a row count. Columns named as a latitude and a longitude make a ``map`` (see ``draft_map``).
+    The view opens on the first date over time, split by the first text field with at most one value per
+    palette colour in the preview (none fits: no split), else on the first text field, measured by the sum of
+    the first number, else a row count. Columns named as a latitude and a longitude make a ``map`` (see ``draft_map``).
     """
     params = dict(params or {})
     fields = [draft_field(str(c), infer_type(result[c])) for c in result.columns]
@@ -235,8 +244,11 @@ def draft_report(
     view: dict[str, Any] = {}
     if temporal:
         view |= {"rows": [temporal["name"]], "grains": {temporal["name"]: "month"}}
-        if text:
-            view["columns"] = [text["name"]]
+        columns = {str(c): result[c] for c in result.columns}
+        split = next((f for f in fields if f.get("groupable")   # as text: a list cell (an array) is unhashable
+                      and 0 < columns[f["name"]].dropna().astype(str).nunique() <= len(PALETTE)), None)
+        if split:
+            view["columns"] = [split["name"]]
     elif text:
         view["rows"] = [text["name"]]
     view["measures"] = [{"field": number["name"], "aggregation": "sum"} if number else {"field": "*"}]
@@ -264,7 +276,11 @@ def draft_map(fields: list[Mapping[str, Any]]) -> dict[str, str] | None:
 
 
 class _Dumper(yaml.SafeDumper):
-    """Block style for multi-line text (the SQL), flow style for short lists (``[day, week]``)."""
+    """Block style for multi-line text (the SQL), flow style for short lists (``[day, week]``), and every value
+    written out: fields drafted alike share one list, which would come out as ``&id001`` and ``*id001``."""
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
 
 
 def _str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:

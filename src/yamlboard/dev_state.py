@@ -49,15 +49,43 @@ def open_file(path: str, fmt: str = "auto") -> None:
     try:
         full = files.resolve(path)
         kind = files.guess_format(full) if fmt == "auto" else files.Format(fmt)
-        if kind is not files.Format.LOG:  # read the header now: a bad file fails here, not on every page
+        # A CSV file's dialect, found once: every statement would sniff it again. Pinned only if it reads the
+        # file; else its encoding and decimal separator stay, DuckDB finding the rest.
+        csv = sniffed(full) if kind is files.Format.CSV else None
+        pinned = bool(csv) and _reads(full, kind, csv)
+        if not pinned:
+            csv = files.unpinned(csv)
+        if kind is not files.Format.LOG and not pinned:  # read the header now: a bad file fails here, not on every page
             with engine_for(files.MEMORY_URL).connect() as con:
-                con.execute(sql_text(f"DESCRIBE {files.select_sql(full, kind)}"))
+                con.execute(sql_text(f"DESCRIBE {files.select_sql(full, kind, csv)}"))
     except Exception as e:  # noqa: BLE001 — a missing file, a bad format: shown to the developer
         st.session_state.conn_error = error_text(e)
         return
     st.session_state.url, st.session_state.conn_error = files.MEMORY_URL, None
-    st.session_state.file = {"path": full, "format": kind}
+    st.session_state.file = {"path": full, "format": kind, "csv": csv}
     st.session_state.preview = None
+
+
+def sniffed(path: str) -> dict | None:
+    """A CSV file's ``read_csv`` options (``files.dialect``); None where DuckDB cannot sniff it alone, and the
+    file is read as before, sniffed on every statement."""
+    def one_row(sql: str) -> dict:
+        with engine_for(files.MEMORY_URL).connect() as con:  # one a statement: a failed sniff leaves nothing behind
+            return dict(con.execute(sql_text(sql)).mappings().one())
+
+    try:
+        return files.drive(files.dialect(path), one_row)
+    except Exception:  # noqa: BLE001 — whatever stops it, the plain read decides and reports its own error
+        return None
+
+
+def _reads(path: str, kind: files.Format, csv: dict) -> bool:
+    try:
+        with engine_for(files.MEMORY_URL).connect() as con:
+            con.execute(sql_text(f"DESCRIBE {files.select_sql(path, kind, csv)}"))
+    except Exception:  # noqa: BLE001 — the plain read below decides, and reports its own error
+        return False
+    return True
 
 
 def masked(url: str) -> str:

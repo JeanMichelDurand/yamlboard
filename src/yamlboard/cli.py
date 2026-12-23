@@ -74,6 +74,22 @@ def _call(cmd: list[str], env: dict[str, str]) -> int:
     return 128 - code if code < 0 else code  # killed by signal N: the shell's 128 + N
 
 
+# A standalone executable (PyInstaller, packaging/yamlboard.spec): sys.executable is yamlboard itself, with no
+# ``-m``. It runs Streamlit when called with the hidden first argument STREAMLIT (main).
+FROZEN = getattr(sys, "frozen", False)
+STREAMLIT = "streamlit"
+
+
+def _streamlit_cmd() -> list[str]:
+    return [sys.executable, STREAMLIT] if FROZEN else [sys.executable, "-m", "streamlit"]
+
+
+def _run_streamlit(argv: list[str]) -> int:
+    from streamlit.web import cli as stcli
+
+    return stcli.main(args=argv, prog_name="streamlit")
+
+
 def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | None, log_name: str) -> int:
     """Start ``app`` once its log directory is writable; exit code 2 without starting it otherwise."""
     script = Path(__file__).with_name(app)
@@ -85,7 +101,11 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
     env["YAMLBOARD_LOG_DIR"] = str(d)
     for name, value in THEME.items():  # a default: a STREAMLIT_THEME_* variable or a --theme.* option wins
         env.setdefault(name, value)
-    return _call([sys.executable, "-m", "streamlit", "run", str(script), *extra], env=env)
+    if FROZEN:
+        # Streamlit takes a package outside site-packages for a source checkout and serves its frontend
+        # from a dev server on port 3000 instead of its bundled files.
+        env.setdefault("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", "false")
+    return _call([*_streamlit_cmd(), "run", str(script), *extra], env=env)
 
 
 def _clock_and_cache(env: dict[str, str], args: argparse.Namespace) -> None:
@@ -95,8 +115,29 @@ def _clock_and_cache(env: dict[str, str], args: argparse.Namespace) -> None:
         env[times.TODAY_VAR] = args.today
 
 
+def _option_value_back(argv: list[str], args: argparse.Namespace, extra: list[str]) -> None:
+    """``run --server.port 8600``: argparse knows no Streamlit option, so it takes 8600 for the optional folder. A
+    "folder" right after such an option is its value: given back to it, and no folder is named."""
+    if args.reports is None:
+        return
+    i = argv.index(args.reports)
+    before = argv[i - 1] if i else ""
+    if before.startswith("--") and "=" not in before and before in extra:
+        extra.insert(extra.index(before) + 1, args.reports)
+        args.reports = None
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
-    env = dict(os.environ, YAMLBOARD_REPORTS=str(Path(args.reports).resolve()))
+    env = dict(os.environ)
+    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR):  # set from the arguments only, whatever the shell says
+        env.pop(name, None)
+    if args.reports:
+        env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
+    else:
+        # No folder named: the board starts empty and imports one. An imported folder's reports run their SQL here
+        # and its datasources.yml reads this machine's files and ${VAR}: on this machine only, as `dev`.
+        env[IMPORT_VAR] = "1"
+        _loopback_or_warn(env, extra, "the board started without a folder")
     _clock_and_cache(env, args)
     if args.datasources:
         env["YAMLBOARD_DATASOURCES"] = str(Path(args.datasources).resolve())
@@ -117,6 +158,7 @@ def _seconds(text: str) -> int:
 
 
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
+IMPORT_VAR = "YAMLBOARD_IMPORT"  # set: the board offers to import a folder (board.import_folder)
 
 
 def _address(env: dict[str, str], extra: list[str]) -> str | None:
@@ -129,17 +171,21 @@ def _address(env: dict[str, str], extra: list[str]) -> str | None:
     return env.get("STREAMLIT_SERVER_ADDRESS")
 
 
-def _dev(args: argparse.Namespace, extra: list[str]) -> int:
-    """The dev app runs any SQL typed in, opens any file of this machine and reads ``${VAR}`` in a typed URL: it
-    listens on this machine only, unless told otherwise."""
-    env = dict(os.environ)
+def _loopback_or_warn(env: dict[str, str], extra: list[str], what: str) -> None:
+    """Listen on this machine only, unless told otherwise; then warn: whoever reaches it runs SQL."""
     address = _address(env, extra)
     if address is None:
         env["STREAMLIT_SERVER_ADDRESS"] = "localhost"
     elif address not in LOOPBACK:
-        print(f"yamlboard: warning: the dev app listens on {address}. Whoever reaches it runs SQL, reads this "
-              "machine's files and its environment variables (${VAR} in a URL): keep it on localhost.",
-              file=sys.stderr)
+        print(f"yamlboard: warning: {what} listens on {address}. Whoever reaches it runs SQL, reads this "
+              "machine's files and its environment variables (${VAR}): keep it on localhost.", file=sys.stderr)
+
+
+def _dev(args: argparse.Namespace, extra: list[str]) -> int:
+    """The dev app runs any SQL typed in, opens any file of this machine and reads ``${VAR}`` in a typed URL: it
+    listens on this machine only, unless told otherwise."""
+    env = dict(os.environ)
+    _loopback_or_warn(env, extra, "the dev app")
     _clock_and_cache(env, args)
     if args.url:
         env["YAMLBOARD_DEV_URL"] = args.url
@@ -153,7 +199,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
 def _lite(args: argparse.Namespace) -> int:
     from yamlboard.lite.build import build
 
-    index = build(args.out)
+    index = build(args.out, args.url)
     print(f"wrote {index}; serve its directory (python -m http.server -d {args.out}) or publish it on GitHub Pages")
     return 0
 
@@ -256,6 +302,11 @@ def _cases(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if FROZEN and argv[:1] == [STREAMLIT]:  # the executable calling itself back (_streamlit_cmd)
+        return _run_streamlit(argv[1:])
+    if FROZEN and not argv:  # double-clicked: the board, empty, in the browser; a folder is imported from it
+        argv = ["run"]
     parser = argparse.ArgumentParser(prog="yamlboard", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -269,7 +320,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dialect", choices=sorted(DIALECTS), default="duckdb")
 
     p = sub.add_parser("run", help="open the reports in the Streamlit app (extra args go to streamlit)")
-    p.add_argument("reports", help="directory of report YAML files")
+    p.add_argument("reports", nargs="?", help="directory of report YAML files (none: start empty and import a "
+                   "folder from the sidebar)")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
     p.add_argument("--log-dir", help=LOG_HELP)
     p.add_argument("--cache-ttl", type=_seconds, metavar="SECONDS",
@@ -290,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("lite", help="write yamlboard lite, the dev app's file side as a static site run in the browser")
     p.add_argument("out", help="directory to write the site into (its app/ is replaced)")
+    p.add_argument("--url", help="where the site is published (https://host/path/): adds a canonical link, sitemap.xml "
+                                 "and llms.txt for search engines and AI assistants")
 
     p = sub.add_parser("fetch", help="pull a time window of a rotated log set from VMs over SSH into a case (24 h max)")
     p.add_argument("hosts", nargs="*", metavar="HOST", help="[user@]host[:port], or an alias of ~/.ssh/config")
@@ -324,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in cases.purge():
         print(f"yamlboard: deleted the expired case {name}", file=sys.stderr)
     if args.command == "run":
+        _option_value_back(argv, args, extra)
         return _run(args, extra)
     if args.command == "dev":
         return _dev(args, extra)

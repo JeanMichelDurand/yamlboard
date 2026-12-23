@@ -29,7 +29,8 @@ DUCKDB_WASM = "1.32.0"  # its engine is DuckDB 1.4.3
 DATA_DIR = "/data"  # where opened files live, for DuckDB and for Python (files.head)
 STAGING_DIR = "/staging"  # an uploaded file until it is known to open: the open source keeps its path meanwhile
 
-# Loads DuckDB-WASM in stlite's worker; DuckDB starts its own worker. ``run`` returns column arrays.
+# Loads DuckDB-WASM in stlite's worker; DuckDB starts its own worker. ``run`` returns column arrays, a NULL as
+# ``undefined``: Pyodide turns JS ``null`` into ``jsnull``, not None.
 BOOT_JS = """return (async (version) => {
   const duckdb = await import(`https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@${version}/+esm`);
   const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
@@ -42,7 +43,7 @@ BOOT_JS = """return (async (version) => {
     db, conn,
     async run(sql) {
       const t = await conn.query(sql);
-      return {names: t.schema.fields.map(f => f.name), cols: t.schema.fields.map((f, i) => Array.from(t.getChildAt(i)))};
+      return {names: t.schema.fields.map(f => f.name), cols: t.schema.fields.map((f, i) => Array.from(t.getChildAt(i), (v) => v ?? undefined))};
     },
   };
   return await db.getVersion();

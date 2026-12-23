@@ -5,8 +5,8 @@ from __future__ import annotations
 import functools
 import os
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -14,19 +14,30 @@ import pandas as pd
 import streamlit as st
 
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, engine_for, error_text, run
+from yamlboard import uploads
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
 from yamlboard.schema import Report
+from yamlboard.source import Source
 
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
 
-def reports_dir() -> Path:
-    """Read on every run, not once: ``yamlboard run`` sets it, and the tests change it."""
-    return Path(os.environ.get("YAMLBOARD_REPORTS", "reports"))
+IMPORTED = "yb:imported"  # the folder imported in this session (import_folder): it replaces `yamlboard run`'s
+IMPORTS = "yb:imports"  # a counter moved on by each import, so the uploader starts empty again
 
 
-def dashboards_dir() -> Path:
-    return reports_dir() / "dashboards"
+def reports_dir() -> Path | None:
+    """The folder imported in this session, else the one ``yamlboard run`` names; None: none yet, the board starts
+    empty. Read on every run, not once: an import changes it, and so do the tests."""
+    if st.session_state.get(IMPORTED) and can_import():
+        return Path(st.session_state[IMPORTED])
+    env = os.environ.get("YAMLBOARD_REPORTS")
+    return Path(env) if env else None
+
+
+def dashboards_dir() -> Path | None:
+    folder = reports_dir()
+    return None if folder is None else folder / "dashboards"
 
 
 @st.cache_resource(ttl=60)
@@ -35,7 +46,52 @@ def _workspace(reports: str, datasources: str | None) -> Workspace:
 
 
 def workspace() -> Workspace:
-    return _workspace(str(reports_dir()), os.environ.get("YAMLBOARD_DATASOURCES"))
+    folder = reports_dir()
+    if folder is None:
+        return Workspace({}, {})
+    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
+    datasources = None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES")
+    return _workspace(str(folder), datasources)
+
+
+def can_import() -> bool:
+    """``yamlboard run`` named no folder: the board imports one. That board listens on this machine only, since an
+    imported folder runs its SQL here; a board started on a folder, served to others, never offers it."""
+    return os.environ.get("YAMLBOARD_IMPORT") == "1"
+
+
+# The previous folder's choices: a report id, a dashboard label, a dashboard opened or made from it.
+FOLDER_STATE = ("report", "dashboard", "dashboard_opened", "dashboard_json")
+
+
+def import_folder() -> None:
+    """Import a folder of reports from the reader's disk: its YAML files, its ``datasources.yml``, its
+    ``dashboards/`` and any data file in it are copied for this session, replacing the folder shown until then.
+    Nothing when ``can_import`` says no."""
+    if not can_import():
+        return
+    files = st.file_uploader(
+        "Import a folder of reports", accept_multiple_files="directory",
+        key=f"yb:folder{st.session_state.get(IMPORTS, 0)}",
+        help="The reports' YAML files, with their datasources.yml and dashboards/, as in `yamlboard run FOLDER`. "
+             "They are copied into a temporary folder of the machine running yamlboard, deleted when it stops: "
+             "a dashboard saved there goes with it. A datasources.yml path is read from where yamlboard was started.")
+    if not files:
+        return
+    try:
+        folder = uploads.write((f.name, f.getvalue()) for f in files)
+    except uploads.UploadError as e:
+        st.error(str(e), icon=":material/error:")
+        return
+    previous = st.session_state.get(IMPORTED)
+    st.session_state[IMPORTED] = str(folder)
+    st.session_state[IMPORTS] = st.session_state.get(IMPORTS, 0) + 1
+    for key in FOLDER_STATE:
+        st.session_state.pop(key, None)
+        st.query_params.pop(key, None)
+    if previous:
+        uploads.remove(previous)
+    st.rerun()
 
 
 CACHE_TTL = 600  # seconds a query result is reused, unless --cache-ttl says otherwise
@@ -124,12 +180,10 @@ def db_error(e: Exception) -> None:
              + (f"\n\nRun `{run_id}` in the log." if run_id else ""), icon=":material/error:")
 
 
-@contextmanager
-def shown_errors() -> Iterator[None]:
+SOURCE = Source(fetch, resolved_columns, lambda url: dialect_of(engine_for(url)), DB_ERRORS, db_error, refresh,
+                auto_refresh)
+
+
+def shown_errors() -> AbstractContextManager[None]:
     """A refused request or a failed query, shown in place of the result."""
-    try:
-        yield
-    except q.NotAllowed as e:
-        st.error(str(e), icon=":material/block:")
-    except DB_ERRORS as e:
-        db_error(e)
+    return SOURCE.shown_errors()

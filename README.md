@@ -2,15 +2,20 @@
 
 [![tests](https://github.com/JeanMichelDurand/yamlboard/actions/workflows/ci.yml/badge.svg)](https://github.com/JeanMichelDurand/yamlboard/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/JeanMichelDurand/yamlboard)](https://github.com/JeanMichelDurand/yamlboard/releases/latest)
+[![PyPI](https://img.shields.io/pypi/v/yamlboard)](https://pypi.org/project/yamlboard/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/JeanMichelDurand/yamlboard/blob/main/pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/JeanMichelDurand/yamlboard/blob/main/LICENSE)
 
-Declare a SQL report in a YAML file; get a chart and a table you can filter and aggregate,
-on the fields the report allows, and nothing else.
+**SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
+what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
+fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB and PostgreSQL: CSV, Parquet, JSON
+and log files included.
+
+![A yamlboard report: a weekly line chart of sales split by region, with its filters, grouping and measures](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/report.png)
 
 **[Try yamlboard lite in your browser](https://jeanmicheldurand.github.io/yamlboard/)** (nothing to install, your
-file stays on your machine) · **[Releases](https://github.com/JeanMichelDurand/yamlboard/releases)** (wheel and
-source, notes per version)
+file stays on your machine) · **[Releases](https://github.com/JeanMichelDurand/yamlboard/releases)** (wheel,
+source and standalone executables, notes per version)
 
 ```bash
 uv sync                                  # from a clone; or see Install
@@ -29,16 +34,31 @@ uv run yamlboard dev --url data/w.duckdb # browse a database, test a query, draf
 
 ## Install
 
-Python 3.10 or later. yamlboard is not on PyPI: install it from a
-[release](https://github.com/JeanMichelDurand/yamlboard/releases/latest) or from the repository.
+Python 3.10 or later, from [PyPI](https://pypi.org/project/yamlboard/):
 
 ```bash
-pip install https://github.com/JeanMichelDurand/yamlboard/releases/download/v1.1.0/yamlboard-1.1.0-py3-none-any.whl
-pip install "yamlboard[postgres,ssh] @ git+https://github.com/JeanMichelDurand/yamlboard@v1.1.0"   # a tag, with extras
+pip install yamlboard                    # or: uv tool install yamlboard
+pip install "yamlboard[postgres,ssh]"    # with the extras
+pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"   # the code not yet released
 ```
 
 Extras: `postgres` (psycopg, for PostgreSQL datasources), `ssh` (paramiko, for `yamlboard fetch`). DuckDB and
 Streamlit (1.45 or later) come with the base package.
+
+**No Python?** From the release after 1.1.0, each release also carries one standalone executable per system, with
+the extras built in (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
+
+| System | File |
+|---|---|
+| Linux x86-64 (glibc 2.35 or later) | `yamlboard-linux-x86_64` |
+| Windows x86-64 | `yamlboard-windows-x86_64.exe` |
+| macOS Apple silicon | `yamlboard-macos-arm64` |
+
+It takes the same commands (`yamlboard-linux-x86_64 run examples/reports`). On Linux and macOS, `chmod +x` it first.
+The files are not signed: Windows SmartScreen asks to confirm (More info → Run anyway), Smart App Control (Windows
+11) or an IT policy blocks the executable outright (install the wheel instead), and macOS blocks a
+downloaded one until `xattr -d com.apple.quarantine yamlboard-macos-arm64`. The first start unpacks it into a
+temporary folder and takes a few seconds.
 
 ## A report
 
@@ -188,6 +208,29 @@ over reruns with the same query. The browser needs the internet (the library and
 OpenStreetMap's own tiles are for light use (its tile usage policy): a board many people read sets its own `tiles`.
 `examples/reports/places.yml` fakes 20,000 sites around eight cities.
 
+### Graphs
+
+A `graph` section names the fields that link two nodes and offers the **Graph** view (the board opens on it when
+the view has no row group), laid out by Graphviz in the browser (Streamlit's own, nothing to install):
+
+```yaml
+graph:
+  source: input        # the node a row starts from
+  target: formula      # the node it goes to
+  source_kind: input_kind   # optional: a value colours the node (the field's colors, else the palette)
+  target_kind: formula_kind
+  label: expression    # optional: what an edge of a single row reads
+  direction: LR        # LR (default) or TB
+  wrap: auto           # optional: a new line every N steps (7), or auto, for a long chain
+```
+
+The database groups the rows by pair of nodes: one edge each, weighed by the measure picked (its width grows with it,
+on a log scale, and it reads it), the heaviest 1,000 at most. With `wrap`, a node's step is its place on the longest
+path from a source; a line holds `wrap` steps, the next one starts under it (beside it, top to bottom), and the link
+that crosses lines curves back. `auto` picks the line length that draws the graph largest in the card, one line when
+it fits; the reader changes it in the card's *Steps per line*. A lineage or a dependency graph is a SQL that returns one row per link, often a
+`union all` of one select per kind of link. Filters apply.
+
 ### Legacy keys
 
 Files written with the older French key names load unchanged:
@@ -321,8 +364,19 @@ in the YAML. A measure is named `<aggregation>_<name>`, e.g. `sum_amount`.
 
 `yamlboard run` shows the reports. The chart and the rows get the room:
 
+- **Import a folder**: started without a folder (`yamlboard run`, or the executable double-clicked), the board
+  opens empty and asks for one in the sidebar; with reports shown, *Import another folder*
+  replaces them. The browser uploads the folder (its YAML files, `datasources.yml`, `dashboards/` and anything else
+  in it) into a temporary folder of the machine running yamlboard, for this session only: it is deleted on the next
+  import or when yamlboard stops, with any dashboard saved into it. An imported folder runs its SQL on this machine,
+  so that board listens on `localhost` only (`--server.address` overrides it, with a warning), and a board started on
+  a folder, the one you serve to others, never offers the import. `--datasources` applies to the folder `yamlboard
+  run` names, not to an imported one, and a relative path in `datasources.yml` is still read from where yamlboard
+  was started.
+
 - **Title line**: the report's name, then its icons: *Filters* (with the number active; the active filters
-  are listed under the title), *About this report*, *Save this view* and *Open a saved view* (below).
+  are listed under the title), *About this report*, *Save this view*, *Back to the report's defaults* and *Open a
+  saved view* (below).
 - **Controls**, on one line: **View**: *Chart*, *Map* (a report with a `map` section) and *Detail* (*Pivot* too in advanced mode). Pick several to stack them, in that order: a
   chart with its rows below.
 - **Parameters** (sidebar): a range is a **period ending now** (*Last hour*, *Last day*, *Last 7 days*,
@@ -394,11 +448,19 @@ in the YAML. A measure is named `<aggregation>_<name>`, e.g. `sum_amount`.
   (`?report=Sales&sales:chart=Donut&sales:row=Region`: the labels shown, and `?report=audit - Cost` for a report in a folder), so a bookmark or a shared link reopens them. The rest
   stays out of the URL, which browsers and proxies limit in length.
 - **Saved views** (title line): *Save this view* writes the report's choices to a JSON file (views, chart,
-  groups, measures, grains, partial periods hidden, colours, the chart's format, filters, period, detail columns and their order, sort, page size); *Open a
+  groups, measures, grains, partial periods hidden, colours, the chart's format, filters, period, detail columns and their order, sort, page size,
+  the graph's steps per line and number format); *Open a
   saved view* applies one and opens its report, so you can come back to a view later or hand it to someone.
   A period is saved by name, so *Last 7 days* ends when the view is opened; custom dates and other parameters
   are not saved. An opened view is checked against the report as it is now: what it no longer allows is
   skipped, and listed. Each report keeps its choices for the session when you switch to another and back.
+- **Kept in the browser**: the board also writes a saved view's choices of every report opened, and the report
+  shown, to the browser's local storage, so the next visit opens each report as it was left (a notice says so).
+  A report the page address sets a choice of (or a dashboard's chart opened) takes none of its stored choices, so a
+  shared link opens as shared; a link that names only the report keeps them. *Back to the
+  report's defaults* (title line) drops the report's choices: its view as its YAML sets it. Kept per browser and
+  per folder of reports, on the reader's machine only; clearing the site's data forgets them. The board only:
+  not the dev app, nor lite.
 
 ## Dashboards
 
@@ -406,6 +468,8 @@ The *Dashboards* page (top of the board, next to *Reports*) shows a grid of char
 a saved view: its chart, groups, measures, grains, colours, the chart's format, filters and period. Only the charts: no detail, no
 pivot. A dashboard is a JSON file in the reports directory's `dashboards/` (and its sub-directories, listed as
 *folder - name*, as reports are):
+
+![A yamlboard dashboard: stacked monthly sales by region, orders by product as a donut, database activity by wait class](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/dashboard.png)
 
 ```json
 {
@@ -431,6 +495,22 @@ pivot. A dashboard is a JSON file in the reports directory's `dashboards/` (and 
 | `cells[].report` | The report's `id`; taken from the view file when the cell names one |
 | `cells[].title` | The chart's title (default: the report's) |
 | `cells[].width` | How many grid columns the chart takes (default 1); a cell that no longer fits its row starts the next one |
+| `cells[].height` | The chart's height in pixels, 150 to 1200 (default `grid.height`) |
+| `settings` | The dashboard's settings, for every chart: `period` (a period ending now, `last_7_days`…, or `custom` with `start` and `end`, `YYYY-MM-DD`), `grain` (`day`…`year`, on the chart's date fields that offer it), `chart`, `hide_partial`, `trim_empty`. None set: each chart's view decides |
+| `cells[].settings` | The chart's own settings, same keys, over the dashboard's |
+| `variables` | Filters on the whole dashboard, `[{"field": "region", "values": ["North"]}]`: each chart whose report filters on the field is filtered on it, in place of its own filter on that field; no values, no filter |
+| `colors` | A value's colour on every chart of the dashboard, by field: `{"region": {"North": "#d00000"}}`. Without one, a value takes the first chart's colour for it (in grid order, from its view), else the first report's `colors` on the field, on every chart split by the field or with it as slices. A chart with one series keeps its own |
+
+**On the page.** Above the grid, the dashboard's *Period* and *Grain* ("Each chart's own" leaves them to the
+views) and one filter per variable; on each chart, its own settings (:material/tune:: period, grain, chart, hide
+partial periods, trim empty periods), over the dashboard's, and *Back to the dashboard's*. What a chart cannot take
+(a period its report's rules refuse, a grain its field does not offer, a variable on a field it has not) is left
+out, and a *not applied* badge says what. *Edit layout* moves (arrows), sizes (width, height) and removes the
+charts (*Put back* returns one), sets the charts per row and the default height, picks the variables'
+fields, and gives a value its colour on every chart (:material/palette:: a field, one of its values, a quick
+colour or any; *Reset colours* goes back to the charts' own). The page keeps all of it per dashboard while the session lasts, starts over when the file changes, and
+:material/restart_alt: goes back to the file. :material/download: saves the dashboard as the page shows it: put
+the file in `dashboards/`, in place of the old one, to make it everyone's.
 
 A cell's view is checked as an opened view is: what the report no longer allows is skipped, and a badge on the
 cell lists it. A cell that cannot be drawn (no such report, a missing view file) says why, and the others are
@@ -484,7 +564,8 @@ Not handled yet: every report is visible to everyone who can open the app, so pu
 ```bash
 yamlboard validate reports/                     # exit 1 if a file does not load
 yamlboard sql reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
-yamlboard run reports/ [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+yamlboard run [reports/] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+                                                # no folder: start empty, import one from the sidebar
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
 yamlboard lite site/                            # write yamlboard lite, a static site (see below)
 yamlboard fetch vm1 vm2 --path /var/log/app --pattern 'app.log*' --last 2h   # see "Production logs"
@@ -522,8 +603,10 @@ file (see [File sources](#file-sources)).
   replaced), *Download* sends it to the browser.
 
 The draft's permissions follow the column types: text and booleans filter and group; dates and
-timestamps group by grain; numbers sum, average and so on; an integer named `id` or `*_id` only counts
-distinct values. Number columns named as a latitude and a longitude (`lat`, `site_latitude`, `lng`, `lon`,
+timestamps group by grain; numbers sum, average and so on; a number named as an identifier (`id`, `customer_id`,
+`customerId`, `Identifiant`, `identifier`, `uuid`, `guid`) only counts distinct values. Over time, the chart is
+split by the first text column with at most 8 values in the preview, one per palette colour; with none, it is
+not split. Number columns named as a latitude and a longitude (`lat`, `site_latitude`, `lng`, `lon`,
 `longitude`…) make a `map`, labelled by the first text column; they are never the view's measure. Review them
 before publishing the file.
 
@@ -549,7 +632,15 @@ A glob (`/var/log/app/*.log`) reads every match as one; `.gz` files are read too
 extension, or is chosen:
 
 - **CSV, JSON (array or one object per line), Parquet**: the *File* tab shows the columns, their field types and
-  the first rows; *Query this file* starts a query with `read_csv_auto`, `read_json_auto` or `read_parquet`.
+  the first rows; *Query this file* starts a query with `read_csv`, `read_json_auto` or `read_parquet`. A CSV
+  file's dialect (delimiter, quote, header, date formats) is found once, when it opens, and written into the
+  `read_csv` options, so no statement looks for it again: on a file of 241 columns and 2,430 lines, a statement
+  takes 0.09 s instead of 0.37 s. The column types are still detected on each read. A report on a file that is
+  rewritten with another delimiter or date format later can go back to `read_csv_auto('…')`.
+  A file that is not UTF-8 (a CSV saved by Excel on Windows) is read as `cp1252`, or `latin-1` where DuckDB
+  cannot load its `encodings` extension (offline, in lite): a € or œ then shows wrong. A file delimited by
+  something other than commas is also tried with a decimal comma (`1,5`), kept when more columns read as
+  numbers. The sidebar says when either applies; both stay in the `read_csv` options.
 - **A log** (any other file): one row per line, cut into columns by a pattern. Pick a format (Apache / Nginx
   combined or common, syslog RFC 5424 or RFC 3164, Python logging, which yamlboard's own log uses, or ISO time,
   level, message), or write a *Custom pattern*. Each named group `(?P<name>…)` becomes a column; give it a
@@ -612,15 +703,23 @@ nothing to install: open the page, drop a file in. It runs on [stlite](https://g
 (Streamlit on Pyodide) and DuckDB-WASM, entirely in the browser tab, so **the file never leaves the machine**.
 The `lite` workflow publishes it on GitHub Pages at each push to `main`:
 **<https://jeanmicheldurand.github.io/yamlboard/>**. Locally, `python -m http.server -d DIR` serves it (a browser
-will not run it from `file://`).
+will not run it from `file://`). `--url https://host/path/` names where it will be published: the page then links to
+itself as canonical, and the site gets a `sitemap.xml` (to submit in Google Search Console) and an `llms.txt`.
 
 It has the same *File*, *Query* and *Report* tabs, on CSV, JSON, Parquet, logs and DuckDB database files (a
-*Schema* tab then lists their tables). What differs:
+*Schema* tab then lists their tables). The *Report* tab shows the report as the board does, under its YAML: chart,
+pivot, map, detail with its sort and search, filters, full screen, downloads, saved views. What differs:
 
 - **No database server.** A browser cannot open a PostgreSQL connection; a DuckDB file is opened read-only.
 - **A copy, not a path.** The page reads its own copy of the file, so *Draft the YAML* asks for the file's path
   on your machine and writes that into the report; the *Report* tab maps it back to the copy to run the view.
   No glob over several files: one file at a time.
+- **Report tab.** The fields table is read-only (edit `result_columns` in the YAML; *Update the YAML* still writes
+  the map and the view). No auto-refresh or refresh button: the file does not change once opened, and each result
+  is kept for the session. A view's downloads are built as the page draws, not on click: Excel up to 20,000 cells (rows ×
+  columns).
+- **Browsers.** The report waits for each query inside Python, which takes JSPI (Chrome, Edge). Elsewhere the page
+  draws again once per new query: the same report, more slowly.
 - **Memory.** The tab holds the file several times over (up to 1 GB per file is accepted); a log of a few
   hundred MB is the practical limit.
 - **Versions.** Streamlit 1.62 and DuckDB 1.4 (DuckDB-WASM 1.32), pinned in `lite/build.py`; first load fetches
@@ -667,8 +766,13 @@ CI (`tests`) runs the lint and the tests on Python 3.10 and 3.13 for every push 
 
 **A release**: set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, commit
 on `main`, then push a tag `v<version>`. The `release` workflow checks the tag against the version, builds the wheel
-and the sdist and makes the [GitHub release](https://github.com/JeanMichelDurand/yamlboard/releases) with notes
-from the merged pull requests.
+and the sdist, builds the executables on a Linux, a Windows and a macOS runner and starts each on the examples,
+then makes the [GitHub release](https://github.com/JeanMichelDurand/yamlboard/releases) with notes from the merged
+pull requests. What goes into an executable is in `packaging/yamlboard.spec`; to build one here:
+
+```bash
+uv run --with pyinstaller==6.22.3 --extra postgres --extra ssh pyinstaller packaging/yamlboard.spec   # dist/yamlboard
+```
 
 ## License
 

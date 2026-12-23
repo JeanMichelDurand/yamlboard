@@ -70,7 +70,8 @@ def test_default_log_dir_is_logs_here(monkeypatch, tmp_path):
     assert logs.log_dir() == tmp_path / "logs"
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0,
+                    reason="POSIX permissions (mkdir mode); root writes anywhere")
 def test_app_does_not_start_without_a_writable_log_dir(monkeypatch, tmp_path, capsys):
     started = []
     monkeypatch.setattr(cli, "_call", lambda cmd, env: started.append(cmd) or 0)
@@ -100,6 +101,7 @@ def test_json_writes_postgres_numeric_as_numbers():
     assert export.render(df, "JSON") == '[{"amount":1.5,"name":"a"},{"amount":null,"name":"b"}]'
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals: os.kill ends the process on Windows")
 def test_ctrl_c_and_kill_15_stop_streamlit_not_the_wrapper():
     """Ctrl+C reaches the child itself, so the wrapper ignores it; kill -15 is passed on to the child."""
     def signal_me():

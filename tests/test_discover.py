@@ -80,11 +80,40 @@ def test_infer_type(warehouse):
     assert discover.infer_type(pd.Series([None, None], dtype=object)) is FieldType.STRING
 
 
+def test_draft_yaml_has_no_aliases():
+    """Fields drafted alike share one list: the YAML writes it out each time, not as &id001 / *id001."""
+    df = pd.DataFrame({"a": [1.5], "b": [2.5], "c": [3.5]})
+    text = discover.to_yaml(discover.draft_report("SELECT 1", df, "T"))
+    assert "&id" not in text and "*id" not in text
+    assert text.count("measures: [sum, avg, min, max, median]") == 3
+
+
 def test_draft_field_permissions():
     assert discover.draft_field("customer_id", FieldType.INTEGER)["measures"] == ["count_distinct"]
     assert discover.draft_field("valid", FieldType.INTEGER)["measures"] == discover.NUMBER_MEASURES
     assert discover.draft_field("region", FieldType.STRING)["groupable"] is True
     assert discover.draft_field("CreatedAt", FieldType.TIMESTAMP)["label"] == "Created at"
+
+
+@pytest.mark.parametrize("name", ["id", "ID", "customer_id", "Identifiant", "id_client", "Identifiant client",
+                                  "customerId", "CustomerID", "order_identifier", "uuid", "row_guid"])
+def test_identifiers_count_distinct(name):
+    assert discover.draft_field(name, FieldType.INTEGER)["measures"] == ["count_distinct"]
+
+
+@pytest.mark.parametrize("name", ["valid", "paid", "rapid_count", "idle_minutes", "guidance", "amount"])
+def test_words_holding_id_still_sum(name):
+    assert discover.draft_field(name, FieldType.INTEGER)["measures"] == discover.NUMBER_MEASURES
+
+
+def test_draft_splits_only_by_a_text_the_palette_can_colour():
+    days = pd.date_range("2026-01-01", periods=40).date
+    df = pd.DataFrame({"day": days, "name": [f"n{i}" for i in range(40)],
+                       "region": ["north", "south"] * 20, "amount": range(40)})
+    assert discover.draft_report("q", df, "T")["view"]["columns"] == ["region"]   # name: 40 colours, skipped
+    assert "columns" not in discover.draft_report("q", df.drop(columns="region"), "T")["view"]
+    tags = df.drop(columns="region").assign(tags=[["a"], ["b"]] * 20)          # a list (an array) per cell
+    assert discover.draft_report("q", tags, "T")["view"]["columns"] == ["tags"]
 
 
 def test_drafted_report_loads_and_runs(warehouse):

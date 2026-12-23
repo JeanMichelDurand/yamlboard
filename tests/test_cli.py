@@ -1,3 +1,5 @@
+import pytest
+
 from tests.conftest import EXAMPLES
 from yamlboard.cli import main
 
@@ -52,3 +54,73 @@ def test_dev_listens_on_localhost_unless_told(monkeypatch, tmp_path, capsys):
     assert "listens on 0.0.0.0" in capsys.readouterr().err
     assert main(["dev", "--log-dir", str(tmp_path), "--server.address=127.0.0.1"]) == 0
     assert "warning" not in capsys.readouterr().err
+
+
+def test_streamlit_command_installed_or_frozen(monkeypatch, tmp_path):
+    """Installed, Streamlit runs as ``python -m streamlit``; in the standalone executable, which has no ``-m``, the
+    executable calls itself back with the hidden first argument ``streamlit``, out of Streamlit's development mode."""
+    from yamlboard import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    monkeypatch.delenv("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", raising=False)
+    assert main(["run", str(EXAMPLES / "reports"), "--log-dir", str(tmp_path)]) == 0
+    assert seen["cmd"][1:4] == ["-m", "streamlit", "run"]
+    assert "STREAMLIT_GLOBAL_DEVELOPMENT_MODE" not in seen["env"]
+
+    monkeypatch.setattr(cli, "FROZEN", True)
+    assert main(["run", str(EXAMPLES / "reports"), "--log-dir", str(tmp_path)]) == 0
+    assert seen["cmd"][1:3] == ["streamlit", "run"] and seen["cmd"][3].endswith("app.py")
+    assert seen["env"]["STREAMLIT_GLOBAL_DEVELOPMENT_MODE"] == "false"
+
+
+def test_frozen_executable_runs_streamlit(monkeypatch):
+    from yamlboard import cli
+
+    calls = []
+    monkeypatch.setattr(cli, "_run_streamlit", lambda argv: calls.append(argv) or 0)
+    monkeypatch.setattr(cli, "FROZEN", True)
+    assert main(["streamlit", "run", "app.py", "--server.port", "8600"]) == 0
+    assert calls == [["run", "app.py", "--server.port", "8600"]]
+    monkeypatch.setattr(cli, "FROZEN", False)  # installed: not a command
+    with pytest.raises(SystemExit) as e:
+        main(["streamlit", "run", "app.py"])
+    assert e.value.code == 2
+    assert len(calls) == 1
+
+
+def test_the_executable_without_arguments_opens_the_empty_board(monkeypatch, tmp_path):
+    from yamlboard import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    monkeypatch.setattr(cli, "FROZEN", True)
+    monkeypatch.setenv("YAMLBOARD_REPORTS", "/somewhere")  # a shell's: not the folder of a run that names none
+    monkeypatch.chdir(tmp_path)  # the run log goes to logs/ here
+    assert main([]) == 0
+    assert seen["cmd"][3].endswith("app.py") and "YAMLBOARD_REPORTS" not in seen["env"]
+    assert seen["env"]["YAMLBOARD_IMPORT"] == "1" and seen["env"]["STREAMLIT_SERVER_ADDRESS"] == "localhost"
+
+
+def test_only_a_run_without_a_folder_imports_one(monkeypatch, tmp_path, capsys):
+    from yamlboard import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    monkeypatch.setenv("YAMLBOARD_IMPORT", "1")  # a shell's: not the run's
+    monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS", raising=False)
+    assert main(["run", str(EXAMPLES), "--log-dir", str(tmp_path)]) == 0
+    assert "YAMLBOARD_IMPORT" not in seen["env"] and "STREAMLIT_SERVER_ADDRESS" not in seen["env"]
+    assert main(["run", "--log-dir", str(tmp_path), "--server.address=0.0.0.0"]) == 0
+    assert seen["env"]["YAMLBOARD_IMPORT"] == "1" and "warning: the board started without a folder" in capsys.readouterr().err
+
+
+def test_a_streamlit_option_value_is_not_the_folder(monkeypatch, tmp_path):
+    from yamlboard import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    assert main(["run", "--log-dir", str(tmp_path), "--server.port", "8600"]) == 0
+    assert seen["cmd"][-2:] == ["--server.port", "8600"] and "YAMLBOARD_REPORTS" not in seen["env"]
+    assert main(["run", str(EXAMPLES), "--log-dir", str(tmp_path), "--server.port", "8600"]) == 0
+    assert seen["cmd"][-2:] == ["--server.port", "8600"] and seen["env"]["YAMLBOARD_REPORTS"] == str(EXAMPLES)

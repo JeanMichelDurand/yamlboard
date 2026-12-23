@@ -648,6 +648,37 @@ def map_cells(
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
+MAX_EDGES = 1_000  # the edges drawn at most: past that, a layout is slow to compute and unreadable
+
+
+def graph_edges(
+    report: Report,
+    dialect: Dialect,
+    params: Mapping[str, Any],
+    filters: Sequence[Filter] = (),
+    measure: Measure | None = None,
+    columns_map: Mapping[str, str] | None = None,
+) -> Statement:
+    """One row per edge, a pair of nodes: ``yb_source``, ``yb_target``, ``yb_n`` (its rows), ``yb_m`` (the
+    measure), the nodes' kinds ``yb_source_kind`` and ``yb_target_kind``, and ``yb_label``; heaviest first."""
+    g = report.graph
+    if g is None:
+        raise NotAllowed(f"report {report.id!r} has no graph")
+    measure = measure or Measure()
+    _check_measure(report, measure)
+    b = _Builder(report, dialect, params, columns_map)
+    src, tgt = b.col(g.source), b.col(g.target)
+    select = [f"{src} AS yb_source", f"{tgt} AS yb_target", "count(*) AS yb_n", f"{b.measure_expr(measure)} AS yb_m"]
+    for role in ("source_kind", "target_kind", "label"):
+        if name := getattr(g, role):
+            select.append(f"min({b.col(name)}) AS yb_{role}")
+    where = b.where(filters)
+    linked = f"{src} IS NOT NULL AND {tgt} IS NOT NULL"
+    sql = [f"SELECT {', '.join(select)}", b.source(), f"{where}\n  AND {linked}" if where else f"WHERE {linked}",
+           f"GROUP BY {src}, {tgt}", f"ORDER BY {b.measure_expr(measure)} DESC NULLS LAST", dialect.limit(MAX_EDGES + 1)]
+    return Statement("\n".join(s for s in sql if s), b.binds)
+
+
 def default_view(
     report: Report,
     dialect: Dialect,

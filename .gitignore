@@ -4,5 +4,7 @@ __pycache__/
 .pytest_cache/
 .streamlit/secrets.toml
 dist/
+# PyInstaller (packaging/yamlboard.spec)
+build/
 .ruff_cache/
 logs/

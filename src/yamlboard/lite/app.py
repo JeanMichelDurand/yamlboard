@@ -12,7 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 from yamlboard import files, ui
-from yamlboard.lite import duck
+from yamlboard.lite import duck, report_source
 from yamlboard.lite import state as lite_state
 
 DUCKDB = "duckdb"
@@ -25,6 +25,7 @@ state = st.session_state
 
 with st.spinner("Starting DuckDB…"):
     engine_version = await duck.connect()  # noqa: F704, PLE1142 — stlite runs the script in an event loop
+report_source.enable_components()
 
 
 def is_duckdb(name: str, data: bytes) -> bool:
@@ -44,6 +45,31 @@ async def close_previous() -> None:
         await duck.execute(f'DETACH DATABASE IF EXISTS "{alias}"')
     if prev:
         await duck.unregister(prev["path"])
+
+
+async def sniffed(path: str) -> tuple[dict | None, bool]:
+    """A CSV file's ``read_csv`` options (``files.dialect``, driven here as ``files.drive`` does, awaiting each
+    statement) and whether they read it. When they do not, what was given to the sniff (``files.unpinned``);
+    None: every statement sniffs it, as before."""
+    steps = files.dialect(path)
+    try:
+        sql = next(steps)
+        while True:
+            try:
+                row = (await duck.query(sql)).iloc[0].to_dict()
+            except Exception as e:  # noqa: BLE001 — handed to the steps, which raise it back when it ends them
+                sql = steps.throw(e)
+            else:
+                sql = steps.send(row)
+    except StopIteration as done:
+        csv = done.value
+    except Exception:  # noqa: BLE001 — whatever stops it, the plain read decides and reports its own error
+        return None, False
+    try:
+        await duck.query(f"DESCRIBE {files.select_sql(path, files.Format.CSV, csv)}")
+    except Exception:  # noqa: BLE001 — the plain read decides
+        return files.unpinned(csv), False
+    return csv, True
 
 
 async def open_source(name: str, data: bytes, fmt: str) -> None:
@@ -66,8 +92,10 @@ async def open_source(name: str, data: bytes, fmt: str) -> None:
                 await duck.execute(f'DETACH DATABASE IF EXISTS "{STAGING}"')
         else:
             kind = files.guess_format(name) if fmt == "auto" else files.Format(fmt)
-            if kind is not files.Format.LOG:  # read the header now: a bad file fails here, not on every page
-                await duck.query(f"DESCRIBE {files.select_sql(staged, kind)}")
+            # A CSV file's dialect, found once (as the dev app's): every statement would sniff it again.
+            csv, pinned = await sniffed(staged) if kind is files.Format.CSV else (None, False)
+            if kind is not files.Format.LOG and not pinned:  # read the header now: a bad file fails here
+                await duck.query(f"DESCRIBE {files.select_sql(staged, kind, csv)}")
     except Exception as e:  # noqa: BLE001 — a malformed file, a wrong format: shown to the user
         state.open_error = duck.error_text(e)
         return
@@ -75,7 +103,7 @@ async def open_source(name: str, data: bytes, fmt: str) -> None:
         if staged:
             await duck.unregister(staged)
     await close_previous()
-    state.results, state.preview, state.view_check = {}, None, None
+    state.results, state.preview = {}, None
     try:
         path = await duck.register(name, data)
         if database:
@@ -85,7 +113,7 @@ async def open_source(name: str, data: bytes, fmt: str) -> None:
             await duck.execute(f'USE "{alias}"')
             source = {"kind": DUCKDB, "name": name, "path": path, "alias": alias}
         else:
-            source = {"kind": "file", "name": name, "path": path, "format": kind}
+            source = {"kind": "file", "name": name, "path": path, "format": kind, "csv": csv}
     except Exception as e:  # noqa: BLE001 — checked above: only a browser out of memory gets here
         state.open_error = duck.error_text(e)
         return
@@ -109,7 +137,8 @@ with st.sidebar:
     src = state.source
     if src:
         st.caption(f"Reading `{src['name']}` ("
-                   f"{'DuckDB database' if src['kind'] == DUCKDB else src['format'].value})")
+                   f"{'DuckDB database' if src['kind'] == DUCKDB else src['format'].value})"
+                   f"{files.csv_note(src.get('csv'))}")
     yaml_file = st.file_uploader("Report YAML", type=["yml", "yaml"], key="yaml_upload",
                                  help="Opens the file on the Report page.")
     if yaml_file is not None and state.get("yaml_id") != yaml_file.file_id:

@@ -1,0 +1,40 @@
+"""Where a report's queries run, for ``report_view.show``: the board's database (``board.SOURCE``) or DuckDB-WASM in
+the browser (``lite.report_source``). The page draws the same; only the queries, their errors and the refresh
+controls come from here."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+from yamlboard import query as q
+from yamlboard.dialects import Dialect
+
+
+@dataclass(frozen=True)
+class Source:
+    fetch: Callable[[str, str, dict[str, Any]], pd.DataFrame]  # (url, sql, binds): the result
+    resolved_columns: Callable[[str, str, dict[str, Any]], dict[str, str]]  # (url, report as JSON, params)
+    dialect: Callable[[str], Dialect]  # (url)
+    errors: tuple[type[BaseException], ...]  # what a failed query raises: shown by ``error``, not as a traceback
+    error: Callable[[Exception], None]
+    refresh: Callable[[], None] | None = None  # None: the results never go stale, no refresh controls
+    auto_refresh: Callable[[str, float | None], None] | None = None  # (key, every)
+    # A download's file built on click (Streamlit's deferred data), not on every run. stlite 1.9 loses the file
+    # before the click ("Deferred file … not found"): lite builds each file as the page draws.
+    deferred_downloads: bool = True
+
+    @contextmanager
+    def shown_errors(self) -> Iterator[None]:
+        """A refused request or a failed query, shown in place of the result."""
+        try:
+            yield
+        except q.NotAllowed as e:
+            st.error(str(e), icon=":material/block:")
+        except self.errors as e:
+            self.error(e)
