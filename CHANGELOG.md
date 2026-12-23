@@ -1,0 +1,47 @@
+# Changelog
+
+## 1.4.0 (unreleased)
+
+### Added
+- **Row-level security.** `access.yml` gets `reader`: named lists of values for the signed-in reader, matched like
+  `rights` (emails, domains, groups, roles). A report binds them as `IN (:reader_<name>)` or
+  `NOT IN (:reader_<name>)`. A reader with no values sees no rows, never all of them. The cache never shares a
+  result between readers, and the run log masks reader values. `yamlboard sql -r name=v1,v2` shows the SQL.
+  See `docs/design/row-level-security.md` and `examples/rls`.
+- **`yamlboard export`** runs a report's view without the board and writes a CSV or Excel file, for a scheduler.
+  Exit codes 0 to 5 say whether it was written, cut, refused by the access rules or failed. A report that binds
+  reader values is always refused. It logs to `yamlboard-export.log`.
+- **`yamlboard check DIR`** runs each report on its database: the SQL wrapped in `WHERE 1 = 0`, then the default
+  view. The GitHub Actions and GitLab CI templates in `examples/ci` call it. A report with row-level security runs as
+  a reader with no values.
+- **A documentation site** (MkDocs Material, built beside yamlboard lite): quickstart, concepts, a how-to per
+  datasource, Docker, CI, the run log and a reference generated from the schema. The README is a landing page.
+
+### Changed
+- CI runs on PostgreSQL 17, MariaDB 11.4 and Oracle Free 23 service containers, on Python 3.10 and 3.13 with
+  DuckDB 1.x and on 3.13 with DuckDB 2.x, and on the lowest versions the package claims. Snowflake runs nightly
+  when the repository secret is set.
+- Minimum versions raised to what the tests pass on: DuckDB 1.5 (1.1 to 1.4.4 fail 8 to 15 tests), pandas 2.2.2,
+  pytest 9.1 for development.
+- `yamlboard log --since` accepts an hour without minutes (`2026-12-01T14`) and fractions of a second past six
+  digits (cut to microseconds).
+
+### Fixed
+- A datasource URL with `${VAR}` is cached on its expanded form: a variable changed after the first call no longer
+  keeps reaching the old database. A `${VAR}` secret in the URL is kept out of log lines and error messages.
+
+## 1.3.0
+
+### Added
+- **Sign-in** with Microsoft Entra ID or Google (Streamlit's `st.login`). `access.yml` names the providers, who may
+  open the board and who holds each right. A report's `rights` are enforced: the board lists, opens and draws on
+  dashboards only the reports a reader may see. `yamlboard validate` checks `access.yml`.
+- **Run log**: each line names the reader, the report and the view; `yamlboard log` lists who ran what, when, and
+  how it ended. Times are ISO 8601 in UTC; old logs are still read.
+- Snowflake, Oracle, MariaDB/MySQL and SQLite datasources. A SQLite `.db` file opens read-only.
+- A Docker image of the board (`Dockerfile`; the release pushes it to ghcr.io when the repository variable
+  `DOCKER_PUBLISH` is `true`) and winget manifests (`WINGET_SUBMIT`). Neither ran for 1.3.0.
+
+### Known gaps
+- The 1.3.0 release has no macOS executable: its build never got a runner.
+- No Docker image was published for 1.3.0: the release's `docker` job was skipped.

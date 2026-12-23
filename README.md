@@ -53,7 +53,7 @@ An image of the board, for amd64 and arm64, with every extra, runs as a user tha
 
 ```bash
 docker run -d -p 8501:8501 -v "$PWD/reports:/reports:ro" -v yamlboard-logs:/app/logs \
-  ghcr.io/jeanmicheldurand/yamlboard:1.3.0
+  ghcr.io/jeanmicheldurand/yamlboard:1.4.0
 ```
 
 Mounts, Compose, sign-in secrets and the health check: [Run in Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/).

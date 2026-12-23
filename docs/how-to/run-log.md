@@ -15,7 +15,7 @@ SELECT … LIMIT 50
 2026-10-02T11:14:06.783+00:00 INFO yamlboard [report=sales view=Detail] run 1293ca53-…: 50 rows in 0.004 s
 ```
 
-Times are UTC, in ISO 8601 with their offset, since yamlboard 1.4. Logs written before it carry Python's local `asctime`
+Times are UTC, in ISO 8601 with their offset, since yamlboard 1.3. Logs written before it carry Python's local `asctime`
 (`2026-10-02 11:14:06,780`); `yamlboard log`, `yamlboard fetch` and the dev app's *Python logging* format still read
 them, as the local time of the machine reading them.
 
