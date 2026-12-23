@@ -13,7 +13,7 @@ site run in the browser (stlite + DuckDB-WASM). DuckDB and PostgreSQL datasource
 ## Commands
 
 ```bash
-uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10 and 3.13)
+uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10, 3.13 and 3.14)
 uv run pytest                             # ~20 s, DuckDB only; PostgreSQL tests skip without YAMLBOARD_TEST_PG_URL
 uvx ruff@0.16.10 check src tests          # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples

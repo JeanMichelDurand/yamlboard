@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.13"]            # oldest supported (requires-python) and newest
+        python: ["3.10", "3.13", "3.14"]    # oldest (requires-python), the build jobs', newest
     runs-on: ubuntu-latest                  # a server-side library: no desktop build to cover
     steps:
       - uses: actions/checkout@v7

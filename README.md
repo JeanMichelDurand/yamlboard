@@ -811,7 +811,7 @@ YAMLBOARD_TEST_PG_URL=postgresql+psycopg://user:pw@localhost/db uv run pytest te
 uvx ruff@0.16.10 check src tests                           # the lint CI runs (settings in pyproject.toml)
 ```
 
-CI (`tests`) runs the lint and the tests on Python 3.10 and 3.13 for every push and pull request.
+CI (`tests`) runs the lint and the tests on Python 3.10, 3.13 and 3.14 for every push and pull request.
 
 **A release**: set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, commit
 on `main`, then push a tag `v<version>`. The `release` workflow checks the tag against the version, builds the wheel

@@ -52,7 +52,7 @@ on the scope.
 
 ## Commits and pull requests
 
-- One topic per pull request, against `main`. CI runs the lint and the tests on Python 3.10 and 3.13.
+- One topic per pull request, against `main`. CI runs the lint and the tests on Python 3.10, 3.13 and 3.14.
 - Commit subjects say what changed for a user, in plain English, without a type prefix: `Wide CSV files: find the
   dialect once, not on every statement`, `Fix three review bugs: mixed-type span rules, [:2] read as a bind`.
   The body, when there is one, says why.
