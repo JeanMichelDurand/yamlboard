@@ -6,7 +6,7 @@ description: "Evidence builds a static site from Markdown pages with SQL; yamlbo
 # yamlboard and Evidence
 
 [Evidence](https://docs.evidence.dev/) is, in its docs' words, "an MIT-licensed framework for building data apps from SQL
-and Markdown" ([source](https://github.com/evidence-dev/evidence)). A page is Markdown with embedded SQL and components, and the project
+and Markdown" ([source](https://docs.evidence.dev/)). A page is Markdown with embedded SQL and components, and the project
 [builds to a static site](https://docs.evidence.dev/) you can self-host. Its
 [deployment guide](https://docs.evidence.dev/deployment/overview) names Docker and several hosting platforms.
 
