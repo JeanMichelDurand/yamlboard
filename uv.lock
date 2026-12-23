@@ -3516,6 +3516,7 @@ ssh = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "jsonschema" },
     { name = "pytest" },
     { name = "yamlboard", extra = ["auth"] },
 ]
@@ -3549,6 +3550,7 @@ provides-extras = ["postgres", "snowflake", "oracle", "mariadb", "auth", "ssh"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "jsonschema", specifier = ">=4" },
     { name = "pytest", specifier = ">=9.1" },
     { name = "yamlboard", extras = ["auth"] },
 ]
