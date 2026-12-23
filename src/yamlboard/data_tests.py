@@ -61,7 +61,7 @@ def _checks(test: DataTest, d: Dialect, source: str, binds: dict[str, Any]) -> l
     if kind == "unique":
         cols = ", ".join(d.ref(c) for c in test.unique)
         nulls = " AND ".join(f"{d.ref(c)} IS NOT NULL" for c in test.unique)
-        inner = f"SELECT 1\n{source}\nWHERE {nulls}\nGROUP BY {cols}\nHAVING count(*) > 1"
+        inner = f"SELECT 1 AS yb_one\n{source}\nWHERE {nulls}\nGROUP BY {cols}\nHAVING count(*) > 1"
         return [Check(_label(test, f"unique({', '.join(test.unique)})"),
                       q.Statement(f"SELECT count(*) AS n\nFROM (\n{inner}\n) yb_dupes", dict(binds)))]
     if kind == "accepted_values":
