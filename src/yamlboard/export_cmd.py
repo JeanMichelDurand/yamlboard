@@ -1,0 +1,219 @@
+"""``yamlboard export``: run a report's view with no browser and write the result to a CSV or Excel file.
+
+The same code as the board: the report's SQL, the query builder (every value bound), the coerced parameters and
+rules, the datasources file. What differs is who reads: nobody is signed in, so the access rules are applied as
+described in ``check_access``, and a report that binds the reader's values is refused (never run with empty ones).
+
+Exit codes, for a scheduler:
+
+  0  written
+  1  the database failed (connection, SQL)
+  2  usage or configuration: unknown report or view, invalid parameters, a broken report, datasources or access.yml
+  3  written, but cut: more than ``query.MAX_GROUPS`` groups or ``query.MAX_PAGE`` rows
+  4  refused by the access rules
+  5  the output file could not be written
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+import pandas as pd
+from sqlalchemy.exc import ArgumentError, NoSuchModuleError
+
+from yamlboard import access, export, logs, settings, times
+from yamlboard import query as q
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
+from yamlboard.schema import Report, ReportError, load_report, sql_binds
+
+OK, DB_FAILED, USAGE, TRUNCATED, REFUSED, WRITE_FAILED = 0, 1, 2, 3, 4, 5
+VIEWS = ("aggregate", "detail")
+_VIEW_ALIASES = {"chart": "aggregate", "pivot": "aggregate"}
+FORMATS = {"csv": "CSV", "xlsx": "XLSX"}
+READER_PREFIX = "reader_"  # row-level security's binds (feature/rls): a reader's values, never a parameter
+
+
+class Failed(Exception):
+    """The export stops with ``code``; ``str(self)`` is the one line printed."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def find_report(ws: Workspace, folder: Path, name: str) -> Report:
+    """``name``: a report id of ``folder``, or the path of a report file in it."""
+    if name in ws.reports:
+        return ws.reports[name]
+    if name in ws.errors:
+        raise Failed(USAGE, ws.errors[name])
+    path = Path(name)
+    if path.suffix in (".yml", ".yaml") and path.is_file():
+        try:
+            rid = load_report(path).id
+        except ReportError as e:
+            raise Failed(USAGE, str(e)) from e
+        if rid in ws.reports:
+            return ws.reports[rid]
+        if rid in ws.errors:
+            raise Failed(USAGE, ws.errors[rid])
+    raise Failed(USAGE, f"no report {name!r} in {folder}: ids are {', '.join(sorted(ws.reports)) or '(none)'}")
+
+
+def check_access(report: Report, folder: Path, held: Sequence[str]) -> None:
+    """Refuse a report the access rules keep from the export.
+
+    Export has no signed-in reader. Without ``access.yml`` every report exports (as on the board). With one, a
+    report naming no ``rights`` exports; one naming rights needs ``--rights`` naming a right it lists, each defined
+    in ``access.yml``: the person who runs the command already reads the reports and their credentials, so the
+    sign-in gate adds nothing, but a schedule must say which right it acts under. A report that binds the reader's
+    values (``:reader_<name>``, row-level security) is always refused: with no reader it would return every row or none.
+    """
+    if any(b.startswith(READER_PREFIX) for b in sql_binds(report.sql)):
+        raise Failed(REFUSED, f"report {report.id!r} binds the reader's values (:reader_...): "
+                     "it can only run for a signed-in reader, not from export")
+    try:
+        rules = access.load(folder)
+    except access.AccessError as e:
+        raise Failed(USAGE, str(e)) from e
+    if rules is None:
+        if held:
+            raise Failed(USAGE, f"--rights given but {folder} has no {access.ACCESS_FILE}")
+        return
+    if undefined := rules.undefined(held):
+        raise Failed(USAGE, f"--rights: not defined in {access.ACCESS_FILE}: {', '.join(undefined)}")
+    if report.rights and not set(report.rights) & set(held):
+        raise Failed(REFUSED, f"report {report.id!r} needs one of the rights {', '.join(report.rights)}: "
+                     "pass --rights NAME to export it as a holder")
+
+
+def parameters(report: Report, given: Sequence[str]) -> dict:
+    """The report's parameters: ``given`` (``NAME=VALUE``), a range left out as the board opens it (its default
+    period ending now), the rest at their defaults; typed and checked as the board does."""
+    raw: dict[str, str] = {}
+    for item in given:
+        name, sep, value = item.partition("=")
+        if not sep:
+            raise Failed(USAGE, f"-p {item!r}: expected NAME=VALUE")
+        raw[name] = value
+    for rg in report.ranges:
+        if rg.start in raw or rg.end in raw:
+            continue
+        offered = settings.periods(report, rg)
+        period = settings.default_period(report, rg, offered)
+        if period != settings.CUSTOM:
+            raw[rg.start], raw[rg.end] = times.period_bounds(period, settings.day_range(report, rg))
+    try:
+        return q.coerce_parameters(report, raw)
+    except q.InvalidParameters as e:
+        raise Failed(USAGE, "; ".join(e.problems)) from e
+
+
+def _aggregate(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFrame, bool]:
+    """The report's opening view, as the app's first query: groups and measures, partial periods dropped as the
+    view says."""
+    dialect = dialect_of(engine)
+    plan = q.default_plan(report, params)
+    stmt = q.aggregate(report, dialect, params, plan.filters, plan.rows, plan.columns, plan.measures,
+                       limit=q.MAX_GROUPS + 1, columns_map=cmap)
+    df = run(engine, stmt)
+    truncated = len(df) > q.MAX_GROUPS
+    df = df.head(q.MAX_GROUPS)
+    df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.measures})
+    if report.view.hide_partial:
+        keep = pd.Series(True, index=df.index)
+        for g in [g for g in plan.rows + plan.columns if g.grain and g.grain in q.PERIODS]:
+            span = q.extents(report, dialect, params, g, plan.filters, columns_map=cmap)
+            keep &= q.complete_periods(df[g.field], report, g.field, g.grain, params, plan.filters,
+                                       spans=run(engine, span))
+        df = df[keep]
+    return df, truncated
+
+
+def _detail(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFrame, bool]:
+    """The visible fields' rows, one page of ``MAX_PAGE``, in the SQL's order of fields."""
+    dialect = dialect_of(engine)
+    total = int(run(engine, q.count(report, dialect, params, columns_map=cmap))["n"].iloc[0])
+    # Every field in the sort, so a cut file holds the same rows on each run, not whichever the database returns.
+    order = [(name, False) for name in report.field_map]
+    df = run(engine, q.detail(report, dialect, params, limit=q.MAX_PAGE, columns_map=cmap, order=order))
+    shown = [f.name for f in report.field_map.values() if f.visible and f.name in df.columns]
+    return df[shown or list(df.columns)], total > q.MAX_PAGE
+
+
+def write(df: pd.DataFrame, fmt: str, path: Path, sheet: str) -> None:
+    """``df`` in ``fmt`` at ``path``, atomically: a reader of the file never sees half of one."""
+    try:
+        content = export.render(df, fmt, sheet=sheet)
+    except Exception as e:
+        raise Failed(WRITE_FAILED, f"cannot write {path}: {type(e).__name__}: {e}") from e
+    data = content.encode("utf-8") if isinstance(content, str) else content
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.part")  # a plain file: the umask sets its mode
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except OSError as e:
+        with contextlib.suppress(OSError):  # the directory may not exist at all
+            tmp.unlink()
+        raise Failed(WRITE_FAILED, f"cannot write {path}: {e.strerror or e}") from e
+
+
+def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, params: Sequence[str] = (),
+                  rights: Sequence[str] = (), datasources: str | None = None) -> tuple[int, str]:
+    """Run the export; the exit code and the line to print (empty: nothing)."""
+    view = _VIEW_ALIASES.get(view.lower(), view.lower())
+    log = logging.getLogger(logs.LOGGER)
+    where = f"report={name} view={view} reader=export"
+    try:
+        if view not in VIEWS:
+            raise Failed(USAGE, f"unknown view {view!r}: {', '.join(VIEWS)}")
+        if Path(out).suffix.lower() != "." + fmt.lower():
+            raise Failed(USAGE, f"-o {out}: a .{fmt.lower()} file is expected for --format {fmt.lower()}")
+        ws = Workspace.open(folder, datasources)
+        report = find_report(ws, Path(folder), name)
+        where = f"report={report.id} view={view} reader=export" + (f" rights={','.join(rights)}" if rights else "")
+        check_access(report, Path(folder), rights)
+        values = parameters(report, params)
+        try:
+            engine = engine_for(ws.url(report))
+        except (ArgumentError, NoSuchModuleError, ImportError) as e:  # a bad URL, an unknown or missing driver
+            raise Failed(USAGE, f"datasource {report.datasource!r}: {e}") from e
+        cmap = columns_for(engine, report, values)
+        df, truncated = (_aggregate if view == "aggregate" else _detail)(report, engine, values, cmap)
+        write(df, FORMATS[fmt.lower()], Path(out), sheet=view)
+    except Failed as e:
+        log.warning("export refused or failed [%s] code %d: %s", where, e.code, e)
+        return e.code, f"yamlboard export: {e}"
+    except q.ColumnMismatch as e:
+        log.warning("export failed [%s]: %s", where, e)
+        return USAGE, f"yamlboard export: {e}"
+    except ValueError as e:  # a missing ${VAR} of a datasource URL, a bad date
+        log.warning("export failed [%s]: %s", where, e)
+        return USAGE, f"yamlboard export: {e}"
+    except DB_ERRORS as e:
+        log.warning("export failed [%s]: %s", where, error_text(e))
+        return DB_FAILED, f"yamlboard export: the database failed: {error_text(e)}"
+    except Exception as e:
+        log.exception("export failed [%s]", where)
+        return DB_FAILED, f"yamlboard export: unexpected {type(e).__name__}: {e} (see the log)"
+    log.info("export [%s]: %d rows to %s%s", where, len(df), out, " (cut)" if truncated else "")
+    if truncated:
+        limit = q.MAX_GROUPS if view == "aggregate" else q.MAX_PAGE
+        return TRUNCATED, f"yamlboard export: wrote {out}, cut at {limit:,} {'groups' if view == 'aggregate' else 'rows'}"
+    return OK, ""
+
+
+def main(args) -> int:
+    logs.setup("yamlboard-export.log", stderr=False)
+    code, message = export_report(args.reports, args.report, view=args.view, fmt=args.format, out=args.output,
+                                  params=args.param, rights=[r for part in args.rights for r in part.split(",") if r],
+                                  datasources=args.datasources)
+    if message:
+        print(message, file=sys.stderr)
+    return code

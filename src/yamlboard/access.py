@@ -20,6 +20,12 @@ rights:                    # a report's `rights: [dba]` -> who holds `dba`
     groups: [9a1c...]      # Entra ID group object ids (the `groups` claim)
     emails: [ana@example.com]
     domains: [ops.example.com]
+reader:                    # row-level security: a report binds `:reader_regions`, the values of every rule matching
+  regions:
+    - values: [EMEA]
+      domains: [eu.example.com]
+    - values: [EMEA, APAC]
+      roles: [yamlboard.sales-global]
 ```
 
 Identity rules, so that a claim the reader controls never grants anything:
@@ -32,12 +38,15 @@ Identity rules, so that a claim the reader controls never grants anything:
   does one listing a Microsoft provider (``unbound_microsoft``: the board reads which providers are Microsoft's from
   ``secrets.toml``). Group ids are unique across tenants and count from anywhere;
 - a domain is the email's, or Google Workspace's ``hd`` claim;
+- reader values (``reader``) match through the same rules; the built-in ``email`` is the trusted email, or none. A
+  reader no rule matches has no values, and a report binding them returns no rows (``query``): never all rows;
 - with ``tenants``, a Microsoft sign-in from another tenant is refused before anything else. ``tenants`` binds Entra
   ID only: Google and other providers send no ``tid``, ``allow`` is what restricts them (``warnings``).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -46,6 +55,9 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from yamlboard.schema import ACCESS_FILE, ACCESS_FILES
+
+BUILTIN_VALUES = ("email",)  # reader values every signed-in reader has, from the identity alone
+_VALUE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
 class AccessError(ValueError):
@@ -83,6 +95,27 @@ class Who(BaseModel):
             or set(self.groups) & reader.groups
             or set(self.roles) & reader.roles
         )
+
+
+class ReaderRule(Who):
+    """One rule of a reader value: the readers it matches get ``values``."""
+
+    values: tuple[str | int | float, ...] = Field(
+        min_length=1, description="The values the matching readers get, texts or numbers: the report binds them as "
+                                  "`:reader_<name>`")
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def _scalars(cls, v: Any) -> Any:
+        if isinstance(v, (list, tuple)) and any(isinstance(x, (bool, dict, list)) or x is None for x in v):
+            raise ValueError("values are texts or numbers")
+        return v
+
+    @model_validator(mode="after")
+    def _someone(self) -> ReaderRule:
+        if not (self.emails or self.domains or self.groups or self.roles):
+            raise ValueError("a rule names who it is for: emails, domains, groups or roles")
+        return self
 
 
 class Reader(BaseModel):
@@ -135,6 +168,21 @@ class Access(BaseModel):
                                                      "an Entra ID provider or any `roles`")
     allow: Who | None = Field(None, description="Who may open the board; none: anyone the providers sign in")
     rights: dict[str, Who] = Field({}, description="Who holds each right a report's `rights` names, by right")
+    # access.yml `reader`: not a field named so, which `Access.reader` (the claims' reader) holds already.
+    reader_rules: dict[str, tuple[ReaderRule, ...]] = Field(
+        {}, validation_alias="reader",
+        description="Row-level security: named lists of values a report binds as `:reader_<name>`, each the `values` "
+                    "of every rule matching the reader; lower-case names, `email` is built in")
+
+    @field_validator("reader_rules")
+    @classmethod
+    def _value_names(cls, v: dict[str, tuple[ReaderRule, ...]]) -> dict[str, tuple[ReaderRule, ...]]:
+        for name in v:
+            if not _VALUE_NAME.fullmatch(name):
+                raise ValueError(f"reader value {name!r}: lower-case letters, digits and _, a letter first")
+            if name in BUILTIN_VALUES:
+                raise ValueError(f"reader value {name!r} is built in: the reader's trusted email")
+        return v
 
     @field_validator("providers", mode="before")
     @classmethod
@@ -152,8 +200,9 @@ class Access(BaseModel):
     @model_validator(mode="after")
     def _roles_need_tenants(self) -> Access:
         """App roles from any tenant would grant anything: ``roles`` counts only with the tenants to trust."""
-        named = [n for n, who in [("allow", self.allow), *(("rights." + k, w) for k, w in self.rights.items())]
-                 if who is not None and who.roles]
+        everyone = [("allow", self.allow), *(("rights." + k, w) for k, w in self.rights.items()),
+                    *((f"reader.{k}[{i}]", w) for k, rules in self.reader_rules.items() for i, w in enumerate(rules))]
+        named = [n for n, who in everyone if who is not None and who.roles]
         if named and not self.tenants:
             raise ValueError(f"{', '.join(named)}: `roles` needs `tenants`, the Entra ID tenants whose app roles "
                              "count (any tenant can assign its own users a role of that name)")
@@ -188,6 +237,18 @@ class Access(BaseModel):
 
     def rights_of(self, who: Reader) -> frozenset[str]:
         return frozenset(name for name, holders in self.rights.items() if holders.matches(who))
+
+    def reader_values(self, who: Reader) -> dict[str, tuple[Any, ...]]:
+        """Each reader value for this reader: the values of every rule matching them, once each, in file order.
+        A value no rule gives is an empty tuple: the reports binding it return no rows."""
+        values: dict[str, tuple[Any, ...]] = {"email": (who.email,) if who.email else ()}
+        for name, rules in self.reader_rules.items():
+            values[name] = tuple(dict.fromkeys(v for r in rules if r.matches(who) for v in r.values))
+        return values
+
+    def undefined_values(self, names: Iterable[str]) -> list[str]:
+        """The reader values a report binds that this file does not define: the board refuses that report."""
+        return sorted(set(names) - set(self.reader_rules) - set(BUILTIN_VALUES))
 
     def undefined(self, rights: Iterable[str]) -> list[str]:
         """The rights a report names that no entry of ``rights`` defines: nobody would ever see that report."""

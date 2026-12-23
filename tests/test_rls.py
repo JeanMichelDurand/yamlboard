@@ -1,0 +1,322 @@
+"""Row-level security: access.yml `reader` values, bound as `:reader_<name>` (docs/design/row-level-security.md)."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+
+from yamlboard import access
+from yamlboard import query as q
+from yamlboard.access import Access
+from yamlboard.dialects import DIALECTS
+from yamlboard.engine import columns_for, dialect_of, engine_for, run
+from yamlboard.schema import Report
+
+RLS = Path(__file__).resolve().parents[1] / "examples" / "rls"
+TENANT = "11111111-2222-3333-4444-555555555555"
+ACCESS_YML = f"""
+providers: [google, microsoft]
+tenants: [{TENANT}]
+allow:
+  domains: [example.com]
+reader:
+  regions:
+    - values: [North]
+      emails: [ana@example.com]
+    - values: [South, East]
+      emails: [bob@example.com]
+    - values: [North, West]
+      roles: [yamlboard.sales-north]
+    - values: [West]
+      groups: [g-west]
+"""
+ANA = {"email": "ana@example.com", "email_verified": True}
+BOB = {"email": "bob@example.com", "email_verified": True}
+EVE = {"email": "eve@example.com", "email_verified": True}   # signed in, no rule: no rows
+
+
+def rules(text: str = ACCESS_YML) -> Access:
+    return Access.model_validate(yaml.safe_load(text))
+
+
+def report(sql: str = "select * from t where region in (:reader_regions)", **extra) -> Report:
+    return Report.model_validate({"id": "r", "title": "R", "sql": sql,
+                                  "fields": [{"name": "region", "filterable": True, "groupable": True}], **extra})
+
+
+def values_of(claims) -> dict:
+    a = rules()
+    return a.reader_values(a.reader(claims))
+
+
+# --- the mapping ---------------------------------------------------------------------------------------------------
+
+def test_a_readers_values_are_the_union_of_the_rules_matching_them():
+    assert values_of(ANA)["regions"] == ("North",)
+    assert values_of(BOB)["regions"] == ("South", "East")
+    assert values_of({**ANA, "groups": ["g-west"]})["regions"] == ("North", "West")
+    assert values_of(EVE)["regions"] == ()
+    assert values_of(ANA)["email"] == ("ana@example.com",)
+
+
+def test_values_come_only_from_what_the_provider_vouches_for():
+    # An unverified email, or app roles from a tenant not listed, give nothing.
+    assert values_of({"email": "ana@example.com"}) == {"email": (), "regions": ()}
+    assert values_of({"tid": "another-tenant", "roles": ["yamlboard.sales-north"]})["regions"] == ()
+    assert values_of({"tid": TENANT, "roles": ["yamlboard.sales-north"]})["regions"] == ("North", "West")
+
+
+def test_reader_rules_are_checked_on_load():
+    with pytest.raises(ValueError, match="needs `tenants`"):
+        rules("providers: [google]\nreader:\n  r:\n    - {values: [x], roles: [a]}\n")
+    with pytest.raises(ValueError, match="built in"):
+        rules("providers: [google]\nreader:\n  email:\n    - {values: [x], emails: [a@b.c]}\n")
+    with pytest.raises(ValueError, match="lower-case"):
+        rules("providers: [google]\nreader:\n  Regions:\n    - {values: [x], emails: [a@b.c]}\n")
+    with pytest.raises(ValueError, match="who it is for"):
+        rules("providers: [google]\nreader:\n  r:\n    - {values: [x]}\n")
+    with pytest.raises(ValueError):
+        rules("providers: [google]\nreader:\n  r:\n    - {values: [], emails: [a@b.c]}\n")
+    with pytest.raises(ValueError, match="texts or numbers"):
+        rules("providers: [google]\nreader:\n  r:\n    - {values: [null], emails: [a@b.c]}\n")
+    assert rules().undefined_values(["regions", "email", "teams"]) == ["teams"]
+
+
+# --- the report ----------------------------------------------------------------------------------------------------
+
+def test_a_report_binds_reader_values_only_inside_in():
+    assert report().reader_values == ["regions"]
+    assert report("select * from t where region not in (:reader_regions) or x in (:reader_email)").reader_values \
+        == ["regions", "email"]
+    assert report("select ':reader_x' as a, region from t -- :reader_y").reader_values == []
+    for sql in ("select * from t where region = :reader_regions",
+                "select * from t where region in (:reader_regions, 'x')",
+                "select :reader_regions as region from t where region in (:reader_regions)"):
+        with pytest.raises(ValueError, match="used only as IN"):
+            report(sql)
+
+
+def test_a_parameter_cannot_take_a_reader_name():
+    with pytest.raises(ValueError, match="reader_"):
+        report("select * from t where region = :reader_x",
+               parameters=[{"name": "reader_x"}])
+
+
+# --- the query: one bind per value, never in the text ---------------------------------------------------------------
+
+def test_each_value_is_its_own_bind():
+    stmt = q.detail(report(), DIALECTS["duckdb"], q.reader_params({"regions": ("North", "South")}))
+    assert "region in (:yb_r_regions_0, :yb_r_regions_1)" in stmt.sql
+    assert {k: v for k, v in stmt.binds.items() if k.startswith("yb_r_")} == \
+        {"yb_r_regions_0": "North", "yb_r_regions_1": "South"}
+    assert "North" not in stmt.sql and not any(k.startswith("reader_") for k in stmt.binds)
+
+
+def test_no_values_is_no_rows_and_no_reader_is_refused():
+    stmt = q.detail(report(), DIALECTS["duckdb"], q.reader_params({"regions": ()}))
+    assert "region in (NULL)" in stmt.sql
+    with pytest.raises(q.NotAllowed, match="sign-in"):
+        q.detail(report(), DIALECTS["duckdb"], {})
+    with pytest.raises(q.NotAllowed, match="sign-in"):
+        q.coerce_parameters(report(), {}, reader={"teams": ("x",)})  # values, but not the ones it binds
+
+
+def test_a_reader_value_cannot_come_from_the_url_a_form_or_a_saved_view():
+    for forged in ("North", ["North"], ("North",), {"North"}):
+        with pytest.raises(q.InvalidParameters, match="unknown parameters: reader_regions"):
+            q.coerce_parameters(report(), {"reader_regions": forged}, reader={"regions": ()})
+    # Only code makes a ReaderValues; even so, the board's own values are applied last.
+    params = q.coerce_parameters(report(), {"reader_regions": q.ReaderValues(("West",))}, reader={"regions": ("N",)})
+    assert params["reader_regions"] == ("N",)
+
+
+@pytest.fixture
+def sales(tmp_path):
+    """A DuckDB file with four regions, ten rows each."""
+    import duckdb
+
+    path = tmp_path / "s.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute("create table sales as select ['North','South','East','West'][1 + i % 4] as region, i "
+                "from range(40) t(i)")
+    con.close()
+    return f"duckdb:///{path}"
+
+
+def rows(url: str, r: Report, values: dict) -> list:
+    engine = engine_for(url)
+    params = q.reader_params(values)
+    cmap = columns_for(engine, r, params)
+    df = run(engine, q.aggregate(r, dialect_of(engine), params, rows=[q.Group("region")], columns_map=cmap))
+    return sorted(df["region"].tolist())
+
+
+def test_on_duckdb_each_reader_gets_their_rows(sales):
+    r = report("select region from sales where region in (:reader_regions)")
+    assert rows(sales, r, values_of(ANA)) == ["North"]
+    assert rows(sales, r, values_of(BOB)) == ["East", "South"]
+    assert rows(sales, r, values_of(EVE)) == []
+    excluded = report("select region from sales where region not in (:reader_regions)")
+    assert rows(sales, excluded, values_of(ANA)) == ["East", "South", "West"]
+    assert rows(sales, excluded, values_of(EVE)) == []   # NOT IN (NULL) is true for no row: fail closed too
+
+
+def test_an_injection_through_a_claim_value_stays_a_value(sales):
+    """An email the provider vouches for is still text the reader chose: it is bound, never written into the SQL."""
+    evil = "x' or 1=1 --@example.com"
+    a = Access.model_validate({"providers": ["google"], "reader": {
+        "regions": [{"values": ["North"], "emails": [evil]}]}})
+    vals = a.reader_values(a.reader({"email": evil, "email_verified": True}))
+    assert vals == {"email": (evil,), "regions": ("North",)}
+    r = report("select region from sales where region in (:reader_regions) and 'x' not in (:reader_email)")
+    stmt = q.detail(r, DIALECTS["duckdb"], q.reader_params(vals))
+    assert evil not in stmt.sql and evil in stmt.binds.values()
+    assert rows(sales, r, vals) == ["North"]
+    # The value itself as a region: matches nothing, and the "or 1=1" does not open every row.
+    r = report("select region from sales where region in (:reader_email)")
+    assert rows(sales, r, vals) == []
+
+
+def test_the_cache_keeps_each_readers_rows_apart(monkeypatch, sales):
+    """The board's cached fetch and column lookup, for two readers of one report in one process (one cache)."""
+    pytest.importorskip("streamlit")
+    from yamlboard import board
+
+    monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "600")
+    monkeypatch.setattr(board.st, "session_state", {})
+    calls = []
+    real = board._query
+    monkeypatch.setattr(board, "_query", lambda *a: calls.append(a) or real(*a))
+    r = report("select region from sales where region in (:reader_regions)")
+    seen = {}
+    for who, claims in (("ana", ANA), ("bob", BOB), ("ana again", ANA), ("eve", EVE)):
+        params = q.coerce_parameters(r, {}, values_of(claims))
+        cmap = board.resolved_columns(sales, r.model_dump_json(), params)
+        stmt = q.aggregate(r, dialect_of(engine_for(sales)), params, rows=[q.Group("region")], columns_map=cmap)
+        seen[who] = sorted(board.fetch(sales, stmt.sql, stmt.binds)["region"].tolist())
+    assert seen == {"ana": ["North"], "bob": ["East", "South"], "ana again": ["North"], "eve": []}
+    assert len(calls) == 3   # ana's second run came from the cache, and only hers
+
+
+# --- validate and the board ----------------------------------------------------------------------------------------
+
+def test_validate_refuses_reader_values_without_sign_in_or_undefined(tmp_path, capsys):
+    from yamlboard import cli
+
+    folder = tmp_path / "rls"
+    shutil.copytree(RLS, folder)
+    assert cli.main(["validate", str(folder)]) == 0
+    (folder / "access.yml").unlink()
+    assert cli.main(["validate", str(folder)]) == 1
+    assert "nobody signs in" in capsys.readouterr().err
+    shutil.copy(RLS / "access.yml", folder / "access.yml")
+    text = (folder / "regional_sales.yml").read_text().replace(":reader_regions", ":reader_teams")
+    (folder / "regional_sales.yml").write_text(text)
+    assert cli.main(["validate", str(folder)]) == 1
+    assert "not defined in access.yml `reader`: teams" in capsys.readouterr().err
+
+
+def test_sql_prints_a_readers_binds(capsys):
+    from yamlboard import cli
+
+    assert cli.main(["sql", str(RLS / "regional_sales.yml"), "-r", "regions=North,West"]) == 0
+    out = capsys.readouterr().out
+    assert "in (:yb_r_regions_0, :yb_r_regions_1)" in out and "'yb_r_regions_1': 'West'" in out
+    assert cli.main(["sql", str(RLS / "regional_sales.yml")]) == 1
+    assert "sign-in" in capsys.readouterr().err
+
+
+APP = Path(access.__file__).with_name("app.py")
+
+
+@pytest.fixture
+def board_on(monkeypatch):
+    """The board on a folder, signed in with ``claims`` (None: no access.yml in the folder, or nobody signed in)."""
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board
+    from yamlboard.board import AUTH_PACKAGES
+
+    for name in AUTH_PACKAGES:
+        pytest.importorskip(name)
+
+    def make(folder, claims):
+        monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+        monkeypatch.setattr(board, "missing_providers", lambda names: [])
+        monkeypatch.setattr(board, "claims", lambda: claims)
+        board._access.clear()
+        return AppTest.from_file(str(APP), default_timeout=60)
+
+    return make
+
+
+def test_the_board_binds_the_signed_in_readers_values(board_on):
+    at = board_on(RLS, ANA)
+    at.run()
+    assert not at.exception and not at.error
+    assert at.session_state["yb:reader"]["regions"] == ("North",)
+    assert list(at.selectbox(key="report").options) == ["Regional sales"]
+
+
+def test_without_sign_in_the_board_does_not_offer_the_report(tmp_path, board_on):
+    folder = tmp_path / "rls"
+    shutil.copytree(RLS, folder)
+    (folder / "access.yml").unlink()
+    at = board_on(folder, None)
+    at.run()
+    assert not at.exception
+    assert "not offered (regional_sales)" in at.sidebar.warning[0].value
+    assert not at.selectbox(key="report").options if at.selectbox else True
+
+
+def test_a_dashboard_cell_runs_with_the_readers_values(tmp_path, monkeypatch, board_on):
+    from yamlboard import board
+
+    folder = tmp_path / "rls"
+    shutil.copytree(RLS, folder)
+    (folder / "dashboards").mkdir()
+    (folder / "dashboards" / "mine.json").write_text(
+        '{"yamlboard_dashboard": 1, "name": "Mine", "cells": [{"report": "regional_sales", "title": "By region",'
+        ' "view": {"chart": "bar", "row": "region"}}]}')
+    real, seen = board.fetch, []
+    monkeypatch.setattr(board, "fetch", lambda url, sql, binds: seen.append(binds) or real(url, sql, binds))
+    for claims, regions in ((ANA, {"North"}), (BOB, {"South", "East"}), (EVE, set())):
+        seen.clear()
+        at = board_on(folder, claims)
+        at.switch_page("board_pages/dashboard.py").run()
+        assert not at.exception and not at.error
+        assert "By region" in " ".join(m.value for m in at.markdown)
+        assert seen and {v for b in seen for k, v in b.items() if k.startswith("yb_r_regions_")} == regions
+
+
+def test_the_examples_hq_rule_gives_every_region():
+    a = access.load(RLS)
+    hq = a.reader({"email": "lee@hq.example.com", "email_verified": True})
+    assert a.refusal(hq) is None
+    assert a.reader_values(hq)["regions"] == ("North", "South", "East", "West")
+
+
+def test_too_many_values_is_refused_before_any_query():
+    many = {"regions": tuple(f"r{i}" for i in range(q.MAX_IN_VALUES + 1))}
+    with pytest.raises(q.NotAllowed, match="too many"):
+        q.coerce_parameters(report(), {}, many)
+
+
+def test_the_run_log_masks_reader_values(sales, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="yamlboard")
+    r = report("select region from sales where region in (:reader_regions) and 'x' not in (:reader_email)")
+    assert rows(sales, r, values_of(ANA)) == ["North"]
+    assert "<reader value>" in caplog.text and "ana@example.com" not in caplog.text and "'North'" not in caplog.text
+
+
+def test_a_reader_without_values_is_told_so(board_on):
+    at = board_on(RLS, EVE)
+    at.run()
+    assert not at.exception
+    assert [i.value for i in at.info] == ["Your account gives you no rows in this report."]
+    at = board_on(RLS, ANA)
+    at.run()
+    assert not at.info

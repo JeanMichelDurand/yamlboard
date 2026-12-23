@@ -565,6 +565,27 @@ def sql_binds(sql: str) -> set[str]:
     return set(_BIND.findall(_LITERALS.sub(" ", sql)))
 
 
+# Row-level security: ``:reader_<name>`` binds the signed-in reader's values (access.yml ``reader``), a list, and
+# only as ``IN (:reader_x)`` or ``NOT IN (:reader_x)``: the query builder expands it into one bind per value.
+READER_PREFIX = "reader_"
+_READER_IN = re.compile(r"\bIN\s*\(\s*:(reader_\w+)\s*\)", re.IGNORECASE)
+
+
+def reader_binds(sql: str) -> list[str]:
+    """The reader value names (without ``reader_``) ``sql`` binds, once each, in order."""
+    code = _LITERALS.sub(" ", sql)
+    return list(dict.fromkeys(b.removeprefix(READER_PREFIX) for b in _BIND.findall(code)
+                              if b.startswith(READER_PREFIX)))
+
+
+def _reader_outside_in(sql: str) -> list[str]:
+    """The reader binds ``sql`` uses other than as ``IN (:reader_x)``."""
+    code = _LITERALS.sub(" ", sql)
+    used = [b for b in _BIND.findall(code) if b.startswith(READER_PREFIX)]
+    inside = _READER_IN.findall(code)
+    return sorted({b for b in used if used.count(b) > inside.count(b)})
+
+
 class Report(_Model):
     id: str = F(description="The report's identifier: dashboards and saved views name it")
     title: str = F(description="Its name in the sidebar and on its page")
@@ -674,6 +695,10 @@ class Report(_Model):
         reserved = sorted(p for p in params if p.lower().startswith("yb_"))
         if reserved:
             problems.append(f"parameter names starting with yb_ are reserved: {', '.join(reserved)}")
+        reserved = sorted(p for p in params if p.lower().startswith(READER_PREFIX))
+        if reserved:
+            problems.append(f"parameter names starting with {READER_PREFIX} are the signed-in reader's values "
+                            f"(access.yml `reader`), not parameters: {', '.join(reserved)}")
         by_name = self.param_map
         for r in self.rules:
             unknown = [n for n in (r.param, r.other) if n and n not in params]
@@ -681,7 +706,10 @@ class Report(_Model):
             if not unknown:
                 problems += _rule_problems(r, by_name)
 
-        used = sql_binds(self.sql)
+        used = {b for b in sql_binds(self.sql) if not b.startswith(READER_PREFIX)}
+        if outside := _reader_outside_in(self.sql):
+            problems.append(f"reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
+                            f"{', '.join(':' + b for b in outside)}")
         if used - params:
             problems.append(f"sql uses undeclared parameters: {', '.join(sorted(used - params))}")
         if params - used - applied:
@@ -701,6 +729,11 @@ class Report(_Model):
     @property
     def field_map(self) -> dict[str, FieldDef]:
         return {f.name: f for f in self.fields if not f.exclude}
+
+    @property
+    def reader_values(self) -> list[str]:
+        """The signed-in reader's values the SQL binds (``:reader_<name>``): the board's row-level security."""
+        return reader_binds(self.sql)
 
     @property
     def param_map(self) -> dict[str, Parameter]:

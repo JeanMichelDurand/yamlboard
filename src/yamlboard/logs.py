@@ -154,8 +154,9 @@ def prepare(handler: logging.Handler) -> logging.Handler:
     return handler
 
 
-def setup(filename: str = "yamlboard.log") -> logging.Logger:
-    """Configure the logger once per process: Streamlit reruns the app script, which calls this every time."""
+def setup(filename: str = "yamlboard.log", stderr: bool = True) -> logging.Logger:
+    """Configure the logger once per process: Streamlit reruns the app script, which calls this every time.
+    ``stderr`` False: the file only (``yamlboard export``, whose scheduler mails what reaches stderr)."""
     log = logging.getLogger(LOGGER)
     if getattr(log, "_yamlboard_setup", False):
         return log
@@ -164,7 +165,7 @@ def setup(filename: str = "yamlboard.log") -> logging.Logger:
     log.propagate = False  # not twice through Streamlit's own root handler
     handlers: list[logging.Handler] = [
         RotatingFileHandler(d / filename, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8"),
-        logging.StreamHandler(sys.stderr),
+        *([logging.StreamHandler(sys.stderr)] if stderr else []),
     ]
     for h in handlers:
         log.addHandler(prepare(h))

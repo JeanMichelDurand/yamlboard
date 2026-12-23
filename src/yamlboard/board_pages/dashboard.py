@@ -31,6 +31,7 @@ from yamlboard.board import (
     db_error,
     fetch,
     hidden_reports,
+    reader_values,
     resolved_columns,
     shown_errors,
     workspace,
@@ -282,11 +283,11 @@ def values_of(name: str) -> list[Any]:
         seen.add(report.id)
         try:
             p = dashboards.plan(c, report, shared())
-            params = q.coerce_parameters(report, p.raw_params)
+            params = q.coerce_parameters(report, p.raw_params, reader_values())
             stmt = q.distinct_values(report, dialect_of(engine_for(ws.url(report))), params, name, limit=VALUES_LIMIT,
                                      columns_map=resolved_columns(ws.url(report), report.model_dump_json(), params))
             found |= {v for v in fetch(ws.url(report), stmt.sql, stmt.binds)[name].tolist() if not pd.isna(v)}
-        except (q.InvalidParameters, q.ColumnMismatch, *DB_ERRORS):
+        except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
             continue
     found |= set(state.get(P + f"var:{name}") or ())  # a value picked stays, though no longer in the data
     return sorted(found, key=str)
@@ -450,10 +451,11 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
         return None
     plan = dashboards.plan(cell, report, own(cell).over(shared()), variables(), hues)
     try:
-        params = q.coerce_parameters(report, plan.raw_params)
-    except q.InvalidParameters as e:
+        params = q.coerce_parameters(report, plan.raw_params, reader_values())
+    except (q.InvalidParameters, q.NotAllowed) as e:
         st.markdown(f"**{title_of(cell)}**")
-        st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
+        problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
+        st.error("\n".join(f"- {p}" for p in problems), icon=":material/error:")
         with st.popover(":material/tune:", help="This chart's settings"):
             tune(cell, report, plan)
         return None

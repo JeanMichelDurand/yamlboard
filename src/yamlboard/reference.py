@@ -34,6 +34,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.GraphDef, "graph", "graph"),
     (access.Access, "access.yml", "accessyml"),
     (access.Who, "Who: allow and each right", "who"),
+    (access.ReaderRule, "reader.<name>[]", "reader-rules"),
 )
 # Set by the loader, never read from the file.
 INTERNAL = {(schema.Report, "folder"), (schema.Report, "filename")}
