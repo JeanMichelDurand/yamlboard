@@ -749,13 +749,18 @@ def graph_edges(
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
-def default_view(
-    report: Report,
-    dialect: Dialect,
-    params: Mapping[str, Any],
-    columns_map: Mapping[str, str] | None = None,
-) -> Statement:
-    """The aggregate of the report's ``view``: what the app sends before any user choice.
+@dataclass(frozen=True)
+class DefaultPlan:
+    """What the app sends before any user choice (``default_plan``): the view's filters, groups and measures."""
+
+    filters: list[Filter]
+    rows: list[Group]
+    columns: list[Group]
+    measures: list[Measure]
+
+
+def default_plan(report: Report, params: Mapping[str, Any]) -> DefaultPlan:
+    """The report's ``view`` as the app opens it.
 
     As in the app: the first row group, split by the first column field unless the chart has one
     dimension (a pie), the field is already the row group or the view has several measures, measured by its
@@ -767,8 +772,20 @@ def default_view(
     rows = [Group(f, default_grain(report, f, params, filters)) for f in view.rows[:1]]
     columns = [Group(f, default_grain(report, f, params, filters)) for f in view.columns[:1]
                if not view.chart.one_dimension and f not in view.rows[:1] and len(measures) == 1]
-    return aggregate(report, dialect, params, filters, rows=rows, columns=columns, measures=measures,
-                     columns_map=columns_map)
+    return DefaultPlan(filters, rows, columns, measures)
+
+
+def default_view(
+    report: Report,
+    dialect: Dialect,
+    params: Mapping[str, Any],
+    columns_map: Mapping[str, str] | None = None,
+    limit: int = MAX_GROUPS,
+) -> Statement:
+    """The aggregate of the report's ``view`` (``default_plan``): what the app sends before any user choice."""
+    plan = default_plan(report, params)
+    return aggregate(report, dialect, params, plan.filters, rows=plan.rows, columns=plan.columns,
+                     measures=plan.measures, limit=limit, columns_map=columns_map)
 
 
 def view_measures(report: Report) -> list[Measure]:

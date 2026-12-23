@@ -235,6 +235,18 @@ def _lite(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export(args: argparse.Namespace) -> int:
+    from yamlboard import export_cmd
+
+    if args.log_dir:
+        os.environ["YAMLBOARD_LOG_DIR"] = args.log_dir
+    try:
+        return export_cmd.main(args)
+    except logs.LogDirError as e:
+        print(f"yamlboard export: {e}", file=sys.stderr)
+        return export_cmd.USAGE
+
+
 def _fetch(args: argparse.Namespace) -> int:
     from getpass import getpass
 
@@ -418,6 +430,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-r", "--reader", action="append", default=[], metavar="NAME=V1,V2",
                    help="a signed-in reader's value, for a report binding :reader_NAME (NAME= for none)")
 
+    p = sub.add_parser("export", help="run a report's view with no browser and write a CSV or Excel file "
+                       "(exit codes in yamlboard.export_cmd)")
+    p.add_argument("report", help="a report id of the reports folder, or a report file in it")
+    p.add_argument("--reports", required=True, metavar="DIR", help="directory of report YAML files, with its "
+                   "datasources.yml and access.yml")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--view", default="aggregate", metavar="NAME", help="aggregate (default: the report's opening "
+                   "view) or detail (its rows, 10,000 at most)")
+    p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
+    p.add_argument("--format", required=True, choices=["csv", "xlsx"])
+    p.add_argument("-o", "--output", required=True, metavar="PATH")
+    p.add_argument("--rights", action="append", default=[], metavar="NAME[,NAME]",
+                   help="export as a holder of these access.yml rights, needed for a report that names rights; the command line is the only proof asked, whoever can run it can name any right")
+    p.add_argument("--log-dir", help=LOG_HELP)
+
     p = sub.add_parser("run", help="open the reports in the Streamlit app (extra args go to streamlit)")
     p.add_argument("reports", nargs="?", help="directory of report YAML files (none: start empty and import a "
                    "folder from the sidebar)")
@@ -496,6 +523,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "lite":
         return _lite(args)
+    if args.command == "export":
+        return _export(args)
     if args.command == "fetch":
         return _fetch(args)
     if args.command == "cases":
