@@ -1,4 +1,4 @@
-# The yamlboard GitHub Action: `uses: JeanMichelDurand/yamlboard@v1` in a workflow of the repository that holds
+# The yamlboard GitHub Action: `uses: JeanMichelDurand/yamlboard@v1.5.0` in a workflow of the repository that holds
 # the reports. A composite action: it runs on the caller's runner, so `check` reaches whatever database that runner
 # reaches. Docs: docs/how-to/github-action.md. Tested by .github/workflows/action.yml.
 name: yamlboard report check

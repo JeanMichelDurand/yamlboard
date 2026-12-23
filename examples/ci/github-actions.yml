@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.13"
       # Pin the version the board runs, and the extra of your database (postgres, snowflake, oracle, mariadb).
-      - run: python -m pip install "yamlboard[postgres]==1.4.0"
+      - run: python -m pip install "yamlboard[postgres]==1.5.0"
       - name: every report loads
         run: yamlboard validate reports
       - name: every report runs on staging
