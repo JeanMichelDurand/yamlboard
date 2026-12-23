@@ -14,6 +14,12 @@ yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DI
 yamlboard lite OUT [--url https://host/path/]
 yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all]
 yamlboard cases [--delete NAME]
+# who ran what, from the run log
+yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv]
+              [--log-dir DIR] [--file NAME]
+# a report to a file, no browser
+yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
+                 [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
 ```
 
 `--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
@@ -28,6 +34,8 @@ to Streamlit.
 | `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
 | `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |
 | `lite` | Writes [yamlboard lite](../concepts/lite.md) as a static site into OUT (its `app/` is replaced) |
+| `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
+| `export` | Runs a report headless and writes a CSV or Excel file: [scheduled exports](../how-to/export.md); exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
 
 ## Options and environment

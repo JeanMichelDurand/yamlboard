@@ -60,7 +60,10 @@ def keys(model: type[BaseModel]) -> list[tuple[str, tuple[str, ...], Any]]:
         if (model, name) in INTERNAL:
             continue
         alias = info.validation_alias
-        names = tuple(c for c in alias.choices if isinstance(c, str)) if isinstance(alias, AliasChoices) else (name,)
+        if isinstance(alias, AliasChoices):
+            names = tuple(c for c in alias.choices if isinstance(c, str))
+        else:  # no alias, or one name (access.yml's `reader` is the field `reader_rules`)
+            names = (alias if isinstance(alias, str) else name,)
         out.append((names[0], names[1:], info))
     return out
 

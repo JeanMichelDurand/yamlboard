@@ -88,11 +88,13 @@ From a clone, `uv sync` then `uv run yamlboard run examples/reports` shows the e
   [dashboards](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/dashboards/),
   [datasources](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/datasources/),
   [sign-in and rights](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/),
+  [row-level security](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/row-level-security/),
   [the dev app](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/dev-app/).
 - How-to guides: DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite,
   [Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/),
   [reports in CI](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/ci/),
-  [the run log](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/run-log/).
+  [scheduled exports](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/export/),
+  [the run log and `yamlboard log`](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/run-log/).
 - Reference: [every key of a report file](https://jeanmicheldurand.github.io/yamlboard/docs/reference/report-yaml/),
   [the command line](https://jeanmicheldurand.github.io/yamlboard/docs/reference/cli/).
 

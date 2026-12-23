@@ -9,11 +9,51 @@ Logging is compulsory. Each statement run on a database gets a UUID. The `yamlbo
 connection (password hidden), the SQL and its binds, then the rows and the time; a failed run is a `WARNING`.
 
 ```text
-2026-10-02 11:14:06,780 INFO yamlboard run 1293ca53-… on duckdb:///:memory:
+2026-10-02T11:14:06.780+00:00 INFO yamlboard [report=sales view=Detail] run 1293ca53-… on duckdb:///:memory:
 SELECT … LIMIT 50
 -- binds: {'start': datetime.date(2025, 10, 1), 'end': datetime.date(2026, 10, 2)}
-2026-10-02 11:14:06,783 INFO yamlboard run 1293ca53-…: 50 rows in 0.004 s
+2026-10-02T11:14:06.783+00:00 INFO yamlboard [report=sales view=Detail] run 1293ca53-…: 50 rows in 0.004 s
 ```
+
+Times are UTC, in ISO 8601 with their offset, since yamlboard 1.4. Logs written before it carry Python's local `asctime`
+(`2026-10-02 11:14:06,780`); `yamlboard log`, `yamlboard fetch` and the dev app's *Python logging* format still read
+them, as the local time of the machine reading them.
+
+## Who ran what
+
+Each run's lines carry, in brackets after `yamlboard`, the report and the view it was run for: `view` is `Chart`,
+`Pivot`, `Chart+Pivot`, `Map`, `Graph` or `Detail`, or `Dashboard` with `dashboard=<its name>`. A run with no view (the
+columns' probe, a filter's values) has only the report. On a board with [sign-in](../concepts/sign-in.md) they also
+carry the reader:
+
+- `sub`: the ID token's subject, the reader's stable id with that provider;
+- `tid`: the Microsoft Entra ID tenant, on a Microsoft sign-in;
+- `email`: only an address the provider vouches for, never one the reader can type in.
+
+Without `access.yml` nobody signs in and no reader is logged. A result the cache serves runs nothing, but is logged
+too, with the reader who saw it and the id of the run that produced it. Values are percent-encoded (a space is `%20`).
+
+```text
+2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=Ab3x… tid=0a1b… email=bob@example.com report=sales view=Chart] run 1293ca53-… served from the cache
+```
+
+## Read it back: `yamlboard log`
+
+`yamlboard log` reads the log, its rotated files included, and lists one line per run, oldest first: time, reader (the
+email, else the subject), tenant, report, view, dashboard, outcome (`ok`, `failed`, `dropped`, `cached`, `unfinished`),
+rows, seconds and run id.
+
+```bash
+yamlboard log                                   # every run in logs/yamlboard.log*
+yamlboard log --since 7d --reader bob@example.com
+yamlboard log --since "2026-12-01 14:00" --report sales --format csv > runs.csv
+yamlboard log --log-dir /var/log/yamlboard --file yamlboard-dev.log
+```
+
+`--since` takes a duration back from now (`2h`, `7d`) or a time, UTC unless it carries an offset; `--reader` an email
+or a subject, case ignored; `--report` a report id; `--format` is `table` or `csv`. A run whose start is in a file
+already rotated out is not listed, unless it failed: a failure is listed from its `WARNING` line alone, so
+`YAMLBOARD_LOG_LEVEL=WARNING` still lists who failed what.
 
 ## Where it is
 
@@ -24,6 +64,7 @@ SELECT … LIMIT 50
   and opens the log file. If a step fails, it prints why and exits with code 2. In a container, mount a writable
   volume on `/app/logs` ([Docker](docker.md)).
 - `YAMLBOARD_LOG_LEVEL=WARNING` keeps only the failures.
+- `yamlboard export` writes `yamlboard-export.log` in the same directory.
 
 ## Finding a run
 
@@ -34,3 +75,5 @@ expander under a result shows its run id too; a result read from the cache shows
 ```bash
 grep 1293ca53 logs/yamlboard.log
 ```
+
+To see every run of a report or a reader instead, use `yamlboard log` above.

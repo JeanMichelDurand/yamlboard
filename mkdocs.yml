@@ -56,6 +56,7 @@ nav:
       - Dashboards: concepts/dashboards.md
       - Datasources: concepts/datasources.md
       - Sign-in and rights: concepts/sign-in.md
+      - Row-level security: concepts/row-level-security.md
       - The dev app: concepts/dev-app.md
       - yamlboard lite: concepts/lite.md
   - How-to guides:
@@ -67,6 +68,7 @@ nav:
       - SQLite: how-to/sqlite.md
       - Run in Docker: how-to/docker.md
       - Check reports in CI: how-to/ci.md
+      - Schedule exports: how-to/export.md
       - Read the run log: how-to/run-log.md
       - Pull production logs: how-to/fetch.md
   - Reference:

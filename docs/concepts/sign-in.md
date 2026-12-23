@@ -27,6 +27,8 @@ rights:                    # a report's `rights: [dba]` shows it only to the hol
     domains: [ops.example.com]
 ```
 
+To give each reader different rows of one report, see [Row-level security](row-level-security.md).
+
 A report without `rights` shows to every reader the board lets in; one with `rights: [dba, finance]`, to the holders
 of either. A dashboard drops the charts of reports the reader may not see, and one left with none is not listed. Use
 `access.yml` or `access.yaml`, not both. `yamlboard validate` checks `access.yml`
