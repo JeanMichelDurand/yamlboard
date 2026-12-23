@@ -264,7 +264,11 @@ def draft_map(fields: list[Mapping[str, Any]]) -> dict[str, str] | None:
 
 
 class _Dumper(yaml.SafeDumper):
-    """Block style for multi-line text (the SQL), flow style for short lists (``[day, week]``)."""
+    """Block style for multi-line text (the SQL), flow style for short lists (``[day, week]``), and every value
+    written out: fields drafted alike share one list, which would come out as ``&id001`` and ``*id001``."""
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
 
 
 def _str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:

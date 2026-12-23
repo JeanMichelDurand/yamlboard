@@ -112,6 +112,21 @@ def test_csv_file_then_query(dev_file, tmp_path):
     assert not dev.exception and not dev.error
     assert "Reading" in dev.sidebar.caption[-1].value
     assert dev.dataframe[1].value["region"].tolist() == ["North", "South"]
+    assert dev.session_state["file"]["csv"]["delim"] == ","  # sniffed once, on open
+    button(dev, "Query this file").click().run()
+    assert "read_csv(" in dev.session_state["dev_sql"] and "delim = ','" in dev.session_state["dev_sql"]
+
+
+def test_csv_file_its_dialect_cannot_read_falls_back(dev_file, tmp_path, monkeypatch):
+    from yamlboard import dev_state
+
+    p = tmp_path / "sales.csv"
+    p.write_text("region,amount\nNorth,1.5\nSouth,2\n")
+    monkeypatch.setattr(dev_state, "sniffed", lambda path: {"delim": ",", "columns": "not a struct"})
+    dev = dev_file(p)
+    dev.run()
+    assert not dev.exception and not dev.error
+    assert dev.session_state["file"]["csv"] is None
     button(dev, "Query this file").click().run()
     assert "read_csv_auto" in dev.session_state["dev_sql"]
 

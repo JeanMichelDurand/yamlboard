@@ -49,15 +49,38 @@ def open_file(path: str, fmt: str = "auto") -> None:
     try:
         full = files.resolve(path)
         kind = files.guess_format(full) if fmt == "auto" else files.Format(fmt)
-        if kind is not files.Format.LOG:  # read the header now: a bad file fails here, not on every page
+        # A CSV file's dialect, found once: every statement would sniff it again. Kept only if it reads the file.
+        csv = sniffed(full) if kind is files.Format.CSV else None
+        if csv and not _reads(full, kind, csv):
+            csv = None
+        if kind is not files.Format.LOG and not csv:  # read the header now: a bad file fails here, not on every page
             with engine_for(files.MEMORY_URL).connect() as con:
                 con.execute(sql_text(f"DESCRIBE {files.select_sql(full, kind)}"))
     except Exception as e:  # noqa: BLE001 — a missing file, a bad format: shown to the developer
         st.session_state.conn_error = error_text(e)
         return
     st.session_state.url, st.session_state.conn_error = files.MEMORY_URL, None
-    st.session_state.file = {"path": full, "format": kind}
+    st.session_state.file = {"path": full, "format": kind, "csv": csv}
     st.session_state.preview = None
+
+
+def sniffed(path: str) -> dict | None:
+    """A CSV file's ``read_csv`` options (``files.csv_options``); None where DuckDB cannot sniff it alone, and the
+    file is read as before, sniffed on every statement."""
+    try:
+        with engine_for(files.MEMORY_URL).connect() as con:  # its own: a failure here leaves the read untouched
+            return files.csv_options(dict(con.execute(sql_text(files.sniff_sql(path))).mappings().one()))
+    except Exception:  # noqa: BLE001 — an optimisation: whatever stops it, the plain read decides
+        return None
+
+
+def _reads(path: str, kind: files.Format, csv: dict) -> bool:
+    try:
+        with engine_for(files.MEMORY_URL).connect() as con:
+            con.execute(sql_text(f"DESCRIBE {files.select_sql(path, kind, csv)}"))
+    except Exception:  # noqa: BLE001 — the plain read below decides, and reports its own error
+        return False
+    return True
 
 
 def masked(url: str) -> str:

@@ -43,9 +43,10 @@ BASIC_VIEWS = ("Chart", "Map", "Graph", "Detail")  # the pivot and the SQL need 
 # value for the session, so a report left and opened again is as it was, and an export holds them all.
 URL = {"bind": "query-params"}
 REFRESH_EVERY = [None, 30, 60, 300, 900]  # seconds; None: off
-# An Excel download built on every run, not on click (``Source.deferred_downloads``): 0.26 s at 5,000 rows and
-# 1.2 s at 20,000 on CPython (export.render, 2026-10-21), more on Pyodide. CSV and JSON take 0.07 s at 20,000.
-EAGER_XLSX_ROWS = 5000
+# An Excel download built on every run, not on click (``Source.deferred_downloads``). Its time goes with the cells,
+# not the rows (export.to_xlsx on CPython, 2026-12-23): 0.24 s for 5,000 rows of 4 columns (20,000 cells), 0.35 s
+# for 200 rows of 241 columns, 4.8 s for 2,430 rows of 241; more on Pyodide. CSV and JSON take 0.07 s at 20,000 rows.
+EAGER_XLSX_CELLS = 20_000
 
 
 def refresh_label(every: int | None) -> str:
@@ -498,9 +499,9 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         with icons.popover("Download", icon=":material/download:", type="tertiary"):
             for fmt in export.formats(report.formats):
                 # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second. Where
-                # the source cannot (lite), every run builds each file: no Excel past EAGER_XLSX_ROWS.
-                if fmt == "XLSX" and not source.deferred_downloads and len(df) > EAGER_XLSX_ROWS:
-                    st.caption(f"Excel: up to {EAGER_XLSX_ROWS:,} rows here; take the CSV.")
+                # the source cannot (lite), every run builds each file: no Excel past EAGER_XLSX_CELLS.
+                if fmt == "XLSX" and not source.deferred_downloads and df.size > EAGER_XLSX_CELLS:
+                    st.caption(f"Excel: up to {EAGER_XLSX_CELLS:,} cells here (rows × columns); take the CSV.")
                     continue
                 st.download_button(export.LABELS[fmt], data(lambda fmt=fmt: export.render(df, fmt, sheet=name)),
                                    f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",

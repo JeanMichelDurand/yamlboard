@@ -1,6 +1,6 @@
 """Files as a source: CSV, JSON and Parquet read by DuckDB, and log files cut into columns by a regular expression.
 
-A file source is plain DuckDB SQL on an in-memory database: ``read_csv_auto``, ``read_json_auto`` or
+A file source is plain DuckDB SQL on an in-memory database: ``read_csv``, ``read_json_auto`` or
 ``read_parquet`` on the file, or, for a log, each line matched against a pattern whose named groups become
 columns. The SQL holds the file's absolute path (a glob such as ``/var/log/app/*.log`` reads every match), so
 a report drafted from it runs on the board too, on a ``duckdb:///:memory:`` datasource, while the file stays
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import glob
 import gzip
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -93,9 +94,60 @@ def literal(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def reader(path: str, fmt: Format) -> str:
-    """The table function reading ``path``: one row per record, or per line (``line``) for a log."""
+# What ``sniff_csv`` finds that ``read_csv`` takes back as an option: its column, the option, and how it is written.
+_SNIFFED = (("Delimiter", "delim", "text"), ("Quote", "quote", "text"), ("Escape", "escape", "text"),
+            ("Comment", "comment", "text"), ("SkipRows", "skip", "int"), ("HasHeader", "header", "bool"),
+            ("DateFormat", "dateformat", "text"), ("TimestampFormat", "timestampformat", "text"))
+_EMPTY = "(empty)"  # sniff_csv's word for "none": no quote, no escape, no comment
+
+
+def sniff_sql(path: str) -> str:
+    """The statement that reads a CSV file's dialect (``csv_options`` takes its one row). A glob is sniffed on
+    its first file, as ``read_csv`` does: run it on ``_matches(path)[0]``, ``sniff_csv`` refuses several files."""
+    found = _matches(path)
+    first = found[0] if found else path
+    return f"SELECT {', '.join(c for c, _, _ in _SNIFFED)} FROM sniff_csv({literal(first)})"
+
+
+def csv_options(row: dict) -> dict[str, str | int | bool]:
+    """The ``read_csv`` options of a ``sniff_sql`` row: the dialect, pinned, so that no query sniffs it again.
+
+    Measured on a 4 MB file of 241 columns and 2,430 lines (DuckDB 1.5.6): ``read_csv_auto`` takes 0.37 s a
+    statement (0.65 s with ``;`` and text columns), nearly all of it finding the dialect; with it given, 0.09 s,
+    the column types still detected on every read, the same as before. A report on the file runs several
+    statements a view (its columns, the chart, the row count, a page of rows, a filter's values).
+    """
+    out: dict[str, str | int | bool] = {}
+    for column, option, kind in _SNIFFED:
+        value = row.get(column)
+        if value is None or (isinstance(value, float) and math.isnan(value)):  # none (NaN: it came through pandas)
+            continue
+        if kind == "int":
+            if int(value):
+                out[option] = int(value)
+        elif kind == "bool":
+            out[option] = bool(value)
+        else:
+            out[option] = "" if value == _EMPTY else str(value)
+    if not out.get("comment"):
+        out.pop("comment", None)
+    return out
+
+
+def _option(value: str | int | bool) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value) if isinstance(value, int) else literal(value)
+
+
+def reader(path: str, fmt: Format, csv: dict[str, str | int | bool] | None = None) -> str:
+    """The table function reading ``path``: one row per record, or per line (``line``) for a log.
+
+    ``csv``: a CSV file's options (``csv_options``); without them DuckDB sniffs the file on every statement.
+    """
     p = literal(path)
+    if fmt is Format.CSV and csv:
+        return f"read_csv({p}, {', '.join(f'{k} = {_option(v)}' for k, v in csv.items())})"
     if fmt is Format.CSV:
         return f"read_csv_auto({p})"
     if fmt is Format.JSON:
@@ -108,9 +160,9 @@ def reader(path: str, fmt: Format) -> str:
             "escape = '', auto_detect = false)")
 
 
-def select_sql(path: str, fmt: Format) -> str:
+def select_sql(path: str, fmt: Format, csv: dict[str, str | int | bool] | None = None) -> str:
     """A starting query on a structured file."""
-    return f"SELECT *\nFROM {reader(path, fmt)}"
+    return f"SELECT *\nFROM {reader(path, fmt, csv)}"
 
 
 def head(path: str, n: int = HEAD_LINES) -> list[str]:

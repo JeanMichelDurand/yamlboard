@@ -170,3 +170,42 @@ def test_a_percent_in_the_pattern_is_kept(tmp_path, con, multiline):
     p.write_text("95% /var full\n12% /home ok\n")
     sql = files.log_sql(str(p), r"^(?P<pct>\d+%) (?P<msg>.*)$", multiline=multiline)
     assert [r[0] for r in con.sql(sql).fetchall()] == ["95%", "12%"]
+
+
+def _options(con, path):
+    return files.csv_options(con.sql(files.sniff_sql(path)).df().iloc[0].to_dict())
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("semi.csv", "Région;Montant;Jour\nNord;1,5;03/02/2026\nSud;2;04/02/2026\n"),
+    ("tab.tsv", "region\tamount\nNorth\t1.5\nSouth\t2\n"),
+    ("quoted.csv", 'region,note\nNorth,"a, b"\nSouth,"say ""hi"""\n'),
+    ("bare.csv", "North;1\nSouth;2\n"),
+])
+def test_pinned_dialect_reads_as_auto(tmp_path, con, name, text):
+    """The sniffed options read the file as read_csv_auto does: same columns, same types, same rows."""
+    p = tmp_path / name
+    p.write_text(text)
+    csv = _options(con, str(p))
+    auto, pinned = files.select_sql(str(p), files.Format.CSV), files.select_sql(str(p), files.Format.CSV, csv)
+    assert "read_csv_auto" in auto and "read_csv(" in pinned and "delim = " in pinned
+    assert con.sql(f"DESCRIBE {pinned}").fetchall() == con.sql(f"DESCRIBE {auto}").fetchall()
+    assert con.sql(pinned).fetchall() == con.sql(auto).fetchall()
+
+
+def test_csv_options_values():
+    row = {"Delimiter": ";", "Quote": "(empty)", "Escape": "(empty)", "Comment": "(empty)", "SkipRows": 0,
+           "HasHeader": True, "DateFormat": "%d/%m/%Y", "TimestampFormat": float("nan")}
+    assert files.csv_options(row) == {"delim": ";", "quote": "", "escape": "", "header": True,
+                                      "dateformat": "%d/%m/%Y"}
+    assert files.csv_options(row | {"SkipRows": 2, "Comment": "#"})["skip"] == 2
+    assert files.reader("/d/it's.csv", files.Format.CSV, {"delim": "'", "header": False}) == (
+        "read_csv('/d/it''s.csv', delim = '''', header = false)")
+
+
+def test_sniff_a_glob_on_its_first_file(tmp_path, con):
+    for n in ("b", "a"):
+        (tmp_path / f"{n}.csv").write_text("x;y\n1;2\n")
+    assert f"sniff_csv('{tmp_path}/a.csv')" in files.sniff_sql(str(tmp_path / "*.csv"))
+    csv = _options(con, str(tmp_path / "*.csv"))
+    assert con.sql(files.select_sql(str(tmp_path / "*.csv"), files.Format.CSV, csv)).fetchall() == [(1, 2), (1, 2)]

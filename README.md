@@ -623,7 +623,11 @@ A glob (`/var/log/app/*.log`) reads every match as one; `.gz` files are read too
 extension, or is chosen:
 
 - **CSV, JSON (array or one object per line), Parquet**: the *File* tab shows the columns, their field types and
-  the first rows; *Query this file* starts a query with `read_csv_auto`, `read_json_auto` or `read_parquet`.
+  the first rows; *Query this file* starts a query with `read_csv`, `read_json_auto` or `read_parquet`. A CSV
+  file's dialect (delimiter, quote, header, date formats) is found once, when it opens, and written into the
+  `read_csv` options, so no statement looks for it again: on a file of 241 columns and 2,430 lines, a statement
+  takes 0.09 s instead of 0.37 s. The column types are still detected on each read. A report on a file that is
+  rewritten with another delimiter or date format later can go back to `read_csv_auto('…')`.
 - **A log** (any other file): one row per line, cut into columns by a pattern. Pick a format (Apache / Nginx
   combined or common, syslog RFC 5424 or RFC 3164, Python logging, which yamlboard's own log uses, or ISO time,
   level, message), or write a *Custom pattern*. Each named group `(?P<name>…)` becomes a column; give it a
@@ -698,7 +702,8 @@ pivot, map, detail with its sort and search, filters, full screen, downloads, sa
   No glob over several files: one file at a time.
 - **Report tab.** The fields table is read-only (edit `result_columns` in the YAML; *Update the YAML* still writes
   the map and the view). No auto-refresh or refresh button: the file does not change once opened, and each result
-  is kept for the session. A view's downloads are built as the page draws, not on click: Excel up to 5,000 rows.
+  is kept for the session. A view's downloads are built as the page draws, not on click: Excel up to 20,000 cells (rows ×
+  columns).
 - **Browsers.** The report waits for each query inside Python, which takes JSPI (Chrome, Edge). Elsewhere the page
   draws again once per new query: the same report, more slowly.
 - **Memory.** The tab holds the file several times over (up to 1 GB per file is accepted); a log of a few

@@ -47,6 +47,16 @@ async def close_previous() -> None:
         await duck.unregister(prev["path"])
 
 
+async def sniffed(path: str) -> dict | None:
+    """A CSV file's ``read_csv`` options, once they read it; None: every statement sniffs it, as before."""
+    try:
+        csv = files.csv_options((await duck.query(files.sniff_sql(path))).iloc[0].to_dict())
+        await duck.query(f"DESCRIBE {files.select_sql(path, files.Format.CSV, csv)}")
+    except Exception:  # noqa: BLE001 — an optimisation: whatever stops it, the plain read decides
+        return None
+    return csv
+
+
 async def open_source(name: str, data: bytes, fmt: str) -> None:
     """Make an uploaded file the source; on failure keep the previous one and record why.
 
@@ -67,7 +77,9 @@ async def open_source(name: str, data: bytes, fmt: str) -> None:
                 await duck.execute(f'DETACH DATABASE IF EXISTS "{STAGING}"')
         else:
             kind = files.guess_format(name) if fmt == "auto" else files.Format(fmt)
-            if kind is not files.Format.LOG:  # read the header now: a bad file fails here, not on every page
+            # A CSV file's dialect, found once (as the dev app's): every statement would sniff it again.
+            csv = await sniffed(staged) if kind is files.Format.CSV else None
+            if kind is not files.Format.LOG and not csv:  # read the header now: a bad file fails here
                 await duck.query(f"DESCRIBE {files.select_sql(staged, kind)}")
     except Exception as e:  # noqa: BLE001 — a malformed file, a wrong format: shown to the user
         state.open_error = duck.error_text(e)
@@ -86,7 +98,7 @@ async def open_source(name: str, data: bytes, fmt: str) -> None:
             await duck.execute(f'USE "{alias}"')
             source = {"kind": DUCKDB, "name": name, "path": path, "alias": alias}
         else:
-            source = {"kind": "file", "name": name, "path": path, "format": kind}
+            source = {"kind": "file", "name": name, "path": path, "format": kind, "csv": csv}
     except Exception as e:  # noqa: BLE001 — checked above: only a browser out of memory gets here
         state.open_error = duck.error_text(e)
         return

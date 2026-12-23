@@ -44,7 +44,7 @@ def query_this(sql: str) -> None:
 st.subheader(path, anchor=False)
 
 if fmt is not files.Format.LOG:
-    sql = files.select_sql(path, fmt)
+    sql = files.select_sql(path, fmt, state.file.get("csv"))
     try:
         df = fetch(discover.preview_sql(sql, discover.PREVIEW_ROWS, engine))
     except Exception as e:  # noqa: BLE001 — a malformed file: shown to the developer

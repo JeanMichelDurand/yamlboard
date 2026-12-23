@@ -31,7 +31,7 @@ def query_this(sql: str) -> None:
 st.subheader(src["name"], anchor=False)
 
 if fmt is not files.Format.LOG:
-    sql = files.select_sql(path, fmt)
+    sql = files.select_sql(path, fmt, src.get("csv"))
     try:
         df = await lite_state.cached(lite_state.preview_sql(sql, discover.PREVIEW_ROWS))  # noqa: F704, PLE1142
     except Exception as e:  # noqa: BLE001 — a malformed file: shown to the user

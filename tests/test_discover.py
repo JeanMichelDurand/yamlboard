@@ -80,6 +80,14 @@ def test_infer_type(warehouse):
     assert discover.infer_type(pd.Series([None, None], dtype=object)) is FieldType.STRING
 
 
+def test_draft_yaml_has_no_aliases():
+    """Fields drafted alike share one list: the YAML writes it out each time, not as &id001 / *id001."""
+    df = pd.DataFrame({"a": [1.5], "b": [2.5], "c": [3.5]})
+    text = discover.to_yaml(discover.draft_report("SELECT 1", df, "T"))
+    assert "&id" not in text and "*id" not in text
+    assert text.count("measures: [sum, avg, min, max, median]") == 3
+
+
 def test_draft_field_permissions():
     assert discover.draft_field("customer_id", FieldType.INTEGER)["measures"] == ["count_distinct"]
     assert discover.draft_field("valid", FieldType.INTEGER)["measures"] == discover.NUMBER_MEASURES
