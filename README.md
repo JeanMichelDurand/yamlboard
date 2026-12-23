@@ -620,11 +620,50 @@ In advanced mode, the *SQL* expander under a result shows its run id. A result r
 `--cache-ttl`) shows the id of the run that produced it.
 
 ```text
-2026-10-02 11:14:06,780 INFO yamlboard run 1293ca53-… on duckdb:///:memory:
+2026-10-02 11:14:06,780 INFO yamlboard [report=sales view=Detail] run 1293ca53-… on duckdb:///:memory:
 SELECT … LIMIT 50
 -- binds: {'start': datetime.date(2025, 10, 1), 'end': datetime.date(2026, 10, 2)}
-2026-10-02 11:14:06,783 INFO yamlboard run 1293ca53-…: 50 rows in 0.004 s
+2026-10-02 11:14:06,783 INFO yamlboard [report=sales view=Detail] run 1293ca53-…: 50 rows in 0.004 s
 ```
+
+### Who ran what
+
+Each run's lines carry, in brackets after `yamlboard`, the report and the view it was run for: `view` is `Chart`,
+`Pivot`, `Chart+Pivot`, `Map`, `Graph` or `Detail`, or `Dashboard` with `dashboard=<its name>`. A run with no view
+(the columns' probe, a filter's values) has only the report. On a board with [access control](#access) they also
+carry the reader:
+
+- `sub`: the ID token's subject, the reader's stable id with that provider;
+- `tid`: the Microsoft Entra ID tenant, on a Microsoft sign-in;
+- `email`: only an address the provider vouches for (the same rule as access: Google's `email_verified`, Entra ID's
+  sign-in name), never one the reader can type in.
+
+Without `access.yml` nobody signs in and no reader is logged. A result the cache serves (see `--cache-ttl`) runs
+nothing, but is logged too, with the reader who saw it and the id of the run that produced it:
+
+```text
+2026-12-02 10:05:00,000 INFO yamlboard [sub=Ab3x… tid=0a1b… email=bob@example.com report=sales view=Chart] run 1293ca53-… served from the cache
+```
+
+Values are percent-encoded (a space is `%20`). The times are the machine's local time, as Python's logging writes
+them.
+
+`yamlboard log` reads the log back, its rotated files included, and lists one line per run, oldest first: time,
+reader (the email, else the subject), tenant, report, view, dashboard, outcome (`ok`, `failed`, `dropped`,
+`cached`, `unfinished`), rows, seconds and run id.
+
+```bash
+yamlboard log                                   # every run in logs/yamlboard.log*
+yamlboard log --since 7d --reader bob@example.com
+yamlboard log --since "2026-12-01 14:00" --report sales --format csv > runs.csv
+yamlboard log --log-dir /var/log/yamlboard --file yamlboard-dev.log
+```
+
+`--since` takes a duration back from now (`2h`, `7d`) or a time on the log's clock; `--reader` an email or a
+subject, case ignored; `--report` a report id. A run whose start is in a file already rotated out is not listed,
+unless it failed: a failure is listed from its `WARNING` line alone, so `YAMLBOARD_LOG_LEVEL=WARNING` still lists
+who failed what. Inside a record, a line that starts with a date (a database error quoting a value) is indented, so
+it is never read as a run of its own.
 
 ## Access
 
@@ -712,6 +751,7 @@ yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DI
 yamlboard lite site/                            # write yamlboard lite, a static site (see below)
 yamlboard fetch vm1 vm2 --path /var/log/app --pattern 'app.log*' --last 2h   # see "Production logs"
 yamlboard cases [--delete NAME]                 # the cases fetch made; every command deletes the expired ones
+yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv] [--log-dir DIR]   # who ran what, when
 ```
 
 ## Dev app

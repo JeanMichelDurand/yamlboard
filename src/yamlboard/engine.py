@@ -21,7 +21,7 @@ from sqlalchemy import Engine, TextClause, create_engine, event, make_url, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import times
+from yamlboard import logs, times
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.query import Statement, probe, resolve_columns
 from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, load_reports
@@ -194,6 +194,7 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
             log.info("run %s dropped: the page that asked for it was rerun", run_id)
             raise Abandoned(run_id)
         start = time.perf_counter()
+        logs.ran(run_id)
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
             with engine.connect() as con:
                 try:

@@ -16,7 +16,7 @@ STLITE = "1.9.2"  # Streamlit 1.62 on Pyodide 0.29 (Python 3.13)
 REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"]  # pandas comes with stlite's Streamlit
 PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
-SERVER_ONLY = {"__main__.py", "access.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py", "logs.py"}
+SERVER_ONLY = {"__main__.py", "access.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py"}
 
 
 def streamlit_config() -> dict[str, str]:
