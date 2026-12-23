@@ -1181,6 +1181,27 @@
       "title": "Readme",
       "type": "string"
     },
+    "cache": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\s*(\\d+\\s*[smhd]?|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\\s*$"
+        },
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "const": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes)",
+      "title": "Cache"
+    },
     "fields": {
       "description": "The older name of `result_columns`",
       "items": {

@@ -6,6 +6,7 @@ readers will see it.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -14,7 +15,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
-from yamlboard import charts, export, graphs, local_settings, logs, maps, settings, times
+from yamlboard import charts, export, graphs, local_settings, logs, maps, settings, times, url_state
 from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.schema import (
@@ -117,13 +118,27 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
           defaults: Mapping[str, Any] | None) -> None:
     rid = report.id
-    fetch, shown_errors = source.fetch, source.shown_errors
+    fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
     def data(build: Callable[[], Any]) -> Any:
         """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""
         return build if source.deferred_downloads else build()
 
-    def default_of(p: Parameter) -> Any:
+    # The page address, read once a session per report: its filters, periods and parameters (``url_state``). Kept
+    # in the session, so the widgets' first values stay the same on every run.
+    link_key = f"{rid}:link"
+    if link_key not in st.session_state:
+        link = url_state.read(report, {k: st.query_params[k] for k in st.query_params})
+        if link.filters is not None:
+            st.session_state[f"{rid}:filters"] = link.filters
+        st.session_state[link_key] = (link.periods, link.params)
+        if link.skipped:
+            st.session_state[f"{rid}:link_skipped"] = link.skipped
+    link_periods, link_params = st.session_state[link_key]
+
+    def default_of(p: Parameter, linked: bool = True) -> Any:
+        if linked and p.name in link_params:
+            return link_params[p.name]
         try:
             value = q.coerce(p.type, (defaults or {}).get(p.name))
         except (TypeError, ValueError):
@@ -161,6 +176,15 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             return st.checkbox(label, value=bool(default), key=key)
         return st.text_input(label, value=default or "", key=key)
 
+    def first_value(p: Parameter) -> Any:
+        """``p``'s widget's value when the report opens, the link aside: only a value that differs goes in it."""
+        default = default_of(p, linked=False)
+        if p.type.temporal:
+            return default or times.today()
+        if p.type is FieldType.BOOLEAN:
+            return bool(default)
+        return "" if default is None and p.type is FieldType.STRING else default
+
 
     raw_params: dict[str, Any] = {}
     if report.parameters:
@@ -175,7 +199,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             offered = settings.periods(report, rg)
             options = [*offered, CUSTOM]
             period = st.sidebar.selectbox(
-                f"{start.title} – {end.title}", options, index=options.index(settings.default_period(report, rg, offered)),
+                f"{start.title} – {end.title}", options, index=options.index(link_periods.get(rg.start) or settings.default_period(report, rg, offered)),
                 format_func=lambda n: times.PERIODS[n][0] if n in times.PERIODS else "Custom dates",
                 key=f"{rid}:period:{rg.start}", **KEEP,
             )
@@ -193,7 +217,9 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             for rg, bounds in chosen:
                 start, end = params[rg.start], params[rg.end]
                 if bounds is None:
-                    picked = st.date_input(f"{start.title} – {end.title} (UTC)", value=settings.default_range(report, start),
+                    linked = (link_params.get(rg.start), link_params.get(rg.end))
+                    picked = st.date_input(f"{start.title} – {end.title} (UTC)",
+                                           value=linked if None not in linked else settings.default_range(report, start),
                                            key=f"{rid}:range:{rg.start}")
                     bounds = (picked[0] if len(picked) > 0 else None, picked[1] if len(picked) > 1 else None)
                 raw_params[rg.start], raw_params[rg.end] = bounds
@@ -372,6 +398,19 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             st.caption("This report has no filterable field.")
     if filters:  # what applies, readable with the expander closed
         st.caption(":material/filter_alt: " + " · ".join(describe(f) for f in filters))
+    if skipped := st.session_state.pop(f"{rid}:link_skipped", None):
+        st.warning("Left out of the link, not valid for this report:\n"
+                   + "\n".join(f"- {s}" for s in skipped), icon=":material/link_off:")
+    # The page address follows the filters, periods and parameters: a copied link reopens this view.
+    periods = {rg.start: st.session_state.get(f"{rid}:period:{rg.start}") for rg in report.ranges}
+    wanted = url_state.write(report, filters, periods, raw_params, {p.name: first_value(p) for p in report.parameters})
+    for k in [k for k in st.query_params if url_state.is_link_key(k) and k not in wanted]:
+        del st.query_params[k]  # another report's, opened before: a copied link carries only this one's
+    for k, v in wanted.items():
+        if v is None:
+            st.query_params.pop(k, None)
+        elif st.query_params.get(k) != v:
+            st.query_params[k] = v
 
 
     # --- views, grouping and measure ------------------------------------------------
@@ -705,7 +744,11 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                                    "not drawn. Use a coarser grain.")
                     mine = st.session_state.get(f"{rid}:colors", {}).get(dim or charts.SERIES)
                     split = None if kind.one_dimension else color
-                    chart_key = f"{rid}:chart_pick"
+                    # A click is consumed once: the chart's key changes after each one, so its selection starts empty
+                    # on the next run. Kept, it would be reported again whenever the chart is drawn anew (a filter
+                    # removed) and would bring back a filter the user had removed.
+                    picks_key = f"{rid}:chart_picks"
+                    chart_key = f"{rid}:chart_pick:{st.session_state.get(picks_key, 0)}"
 
                     def pick() -> None:  # a click on a mark or on the legend: a filter on the whole report
                         state = st.session_state[chart_key].selection
@@ -716,6 +759,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                         if added:  # the next run flags the Filters button
                             st.session_state[f"{rid}:filters_added"] = added
                         st.session_state[f"{rid}:page"] = 1
+                        st.session_state[picks_key] = st.session_state.get(picks_key, 0) + 1  # last: taken once
 
                     clickable = [f for fs in charts.selections(kind, x.field, split and split.field, drawn).values()
                                  for f in fs]  # none on a line with one series
@@ -763,8 +807,9 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         truncated = len(cells) > q.MAX_CELLS
         cells = cells.head(q.MAX_CELLS)
         total = int(pd.to_numeric(cells["yb_n"]).sum()) if len(cells) else 0
-        where = f"{len(cells):,} places" if size == q.GRID[0] else f"{len(cells):,} cells of {size:g}°"
-        subtitle = f"{total:,} rows in {where}" + (f" · {len(filters)} filters" if filters else "")
+        subtitle = (f"{total:,} rows in {len(cells):,} cells of {size:g}°" if size != q.GRID[0]
+                    else f"{total:,} rows at {len(cells):,} locations")
+        subtitle += f" · {len(filters)} filters" if filters else ""
         shown = cells.rename(columns={"yb_lat": "lat", "yb_lon": "lon", "yb_n": "rows", "yb_s": "sum", "yb_c": "count",
                                       "yb_min": "min", "yb_max": "max", "yb_label": "label"})
         with st.container(border=True):

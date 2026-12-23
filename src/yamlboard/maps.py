@@ -178,6 +178,7 @@ export default function (component) {
                                                 attribution: data.attribution } },
                layers: [{ id: "tiles", type: "raster", source: "tiles" }] },
       bounds: data.bounds, fitBoundsOptions: { padding: 40, maxZoom: 13 }, attributionControl: { compact: true },
+      renderWorldCopies: false,  // one world, not three side by side on a wide box zoomed out
     })
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right")
     map.addControl(new maplibregl.ScaleControl(), "bottom-left")

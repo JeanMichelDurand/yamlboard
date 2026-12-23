@@ -44,7 +44,9 @@ def _schema(args: argparse.Namespace) -> int:
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
     else:
-        sys.stdout.write(text)
+        sys.stdout.flush()
+        sys.stdout.buffer.write(text.encode("utf-8"))  # not the console's encoding: a redirect on Windows is cp1252
+        sys.stdout.buffer.flush()
     return 0
 
 

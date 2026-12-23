@@ -44,13 +44,32 @@ def _either(node: dict[str, Any], key: str, legacy: str) -> None:
     node["properties"][legacy] = {"type": "string", "description": f"The legacy name of `{key}`"}
 
 
+def _plain_refs(node: Any) -> Any:
+    """``node`` with each one-item ``allOf`` replaced by the item, in its place: how pydantic 2.6.0 writes
+    a ``$ref`` with a description beside it. The published copy is the same whichever version builds it."""
+    if isinstance(node, list):
+        return [_plain_refs(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    out: dict[str, Any] = {}
+    for key, value in node.items():
+        if key == "allOf" and isinstance(value, list) and len(value) == 1:
+            out.update(_plain_refs(value[0]))
+        else:
+            out[key] = _plain_refs(value)
+    return out
+
+
 def build() -> dict[str, Any]:
     """The schema as a dict: the ``Report`` model's, widened to what a file may write."""
-    out = schema.Report.model_json_schema(mode="validation", by_alias=True)
+    out = _plain_refs(schema.Report.model_json_schema(mode="validation", by_alias=True))
     for key in _INTERNAL:
         out["properties"].pop(key, None)
     defs = out["$defs"]
     _widen_enums(defs)
+    axes = defs["View"]["properties"]["axes"]
+    axes["propertyNames"] = {"$ref": "#/$defs/AxisSide"}  # the keys' enum, which pydantic 2.6 leaves out
+    defs["View"]["properties"]["axes"] = dict(sorted(axes.items()))
     grains = defs["FieldDef"]["properties"]["grains"]
     grains["anyOf"] = [{"const": "all"}, {"const": "ALL"}, {k: grains.pop(k) for k in ("type", "items") if k in grains}]
     defs["FieldDef"]["properties"]["groupable"] = {
@@ -66,6 +85,9 @@ def build() -> dict[str, Any]:
         test["properties"][key]["minItems"] = 1
     test["properties"]["accepted_values"]["minProperties"] = 1
     test["properties"]["accepted_values"]["additionalProperties"]["minItems"] = 1
+    cache = out["properties"]["cache"]  # a duration text or a number of seconds: the model reads both (`cache_seconds`)
+    cache["anyOf"] = [{"type": "string", "pattern": r"^\s*(\d+\s*[smhd]?|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\s*$"},
+                      {"type": "integer", "minimum": 0}, {"const": False}, {"type": "null"}]
     out = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": SCHEMA_URL, **out}
     out["title"] = "yamlboard report"
     out["description"] = "A report file of the yamlboard board: its SQL and what readers may do with the result."

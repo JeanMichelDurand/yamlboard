@@ -27,13 +27,16 @@ title: Sales
 
 ## For a whole folder
 
-In VS Code, map a folder to the schema in `.vscode/settings.json`. The access and datasources files are not reports:
-keep the pattern to the folder of your reports.
+In VS Code, map a folder to the schema in `.vscode/settings.json`. The second pattern leaves
+out `datasources.yml` and `access.yml`, which sit in that folder and are not reports.
 
 ```json
 {
   "yaml.schemas": {
-    "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json": "reports/*.yml"
+    "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json": [
+      "reports/**/*.{yml,yaml}",
+      "!reports/{datasources,access}.{yml,yaml}"
+    ]
   }
 }
 ```
