@@ -118,6 +118,20 @@ jobs:
             gh release create "$TAG" dist/* "${bin[@]}" --title "yamlboard ${TAG#v}" --generate-notes --verify-tag
           fi
 
+  # A pull request to microsoft/winget-pkgs for the new version, built from the one already there
+  # (packaging/winget/README.md: the first version goes in by hand). Off until the variable WINGET_SUBMIT is true.
+  winget:
+    needs: [release, executable]
+    if: ${{ !cancelled() && vars.WINGET_SUBMIT == 'true' && needs.release.result == 'success' && needs.executable.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: JeanMichelDurand.yamlboard
+          release-tag: ${{ env.TAG }}
+          installers-regex: '-windows-x86_64\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+
   # Trusted publishing, no token: on pypi.org, a (pending) publisher for project yamlboard with this repository,
   # workflow release.yml (the file name, not the workflow's name) and environment pypi.
   pypi:
