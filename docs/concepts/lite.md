@@ -1,6 +1,6 @@
 ---
 title: "yamlboard lite"
-description: "yamlboard lite runs the dev app's file side in your browser tab on DuckDB-WASM: query a CSV, Parquet, JSON or log file with SQL and draft a report, with nothing installed and the file never leaving your machine."
+description: "yamlboard lite runs in your browser tab on DuckDB-WASM: query a CSV, Parquet, JSON or log file with SQL and draft a report. Nothing to install."
 ---
 
 # yamlboard lite

@@ -6,14 +6,18 @@ description: "The yamlboard commands: validate, sql, run, dev, lite, fetch and c
 # Command line
 
 ```bash
-yamlboard validate DIR [--datasources FILE]        # exit 1 if a file does not load
-yamlboard sql REPORT.yml [-p NAME=VALUE]... [--dialect duckdb|postgresql|snowflake|oracle|mariadb|sqlite]
-yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
-yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+# exit 1 if a file does not load
+yamlboard validate DIR [--datasources FILE]
+yamlboard sql REPORT.yml [-p NAME=VALUE]... [--dialect NAME]
+yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
+yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS]
 yamlboard lite OUT [--url https://host/path/]
-yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all] [options]
+yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all]
 yamlboard cases [--delete NAME]
 ```
+
+`--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
+to Streamlit.
 
 `yamlboard COMMAND --help` lists every option.
 
