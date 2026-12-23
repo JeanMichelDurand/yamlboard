@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -335,12 +336,27 @@ def _since(text: str) -> datetime:
             return datetime.now(timezone.utc) - timedelta(seconds=duration(text))
         except ValueError:
             pass
+    m = _SINCE.fullmatch(text)
     try:
-        at = datetime.fromisoformat(text)
+        if m is None:
+            raise ValueError(text)
+        zone = timezone.utc
+        if m["zone"] and m["zone"] != "Z":
+            sign = -1 if m["zone"][0] == "-" else 1
+            zone = timezone(sign * timedelta(hours=int(m["zh"]), minutes=int(m["zm"] or 0)))
+        at = datetime(int(m["y"]), int(m["mo"]), int(m["d"]), int(m["h"] or 0), int(m["mi"] or 0), int(m["s"] or 0),
+                      int((m["f"] or "0").ljust(6, "0")), tzinfo=zone)  # no zone: UTC
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a duration or a time: {text!r} (write 2h, 7d, 2026-12-01 or "
                                          "2026-12-01 14:00)") from None
-    return at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc)  # naive is UTC
+    return at.astimezone(timezone.utc)
+
+
+# ISO 8601 parsed here, not by datetime.fromisoformat: Python 3.10's refuses 20261201, a Z and a fraction of other
+# than 3 or 6 digits, which 3.11 reads. Extended or basic form, T or a space, a zone only after a time.
+_SINCE = re.compile(r"(?P<y>\d{4})(-?)(?P<mo>\d{2})\2(?P<d>\d{2})"
+                    r"(?:[T ](?P<h>\d{2})(:?)(?P<mi>\d{2})(?:\6(?P<s>\d{2})(?:[.,](?P<f>\d{1,6}))?)?"
+                    r"(?P<zone>Z|[+-](?P<zh>\d{2})(?::?(?P<zm>\d{2}))?)?)?")
 
 
 def _log(args: argparse.Namespace) -> int:

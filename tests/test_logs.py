@@ -1,5 +1,6 @@
 """The run log's context (reader, report, view), reading the log back, and ``yamlboard log``."""
 
+import argparse
 import io
 import logging
 from datetime import datetime, timezone
@@ -219,6 +220,23 @@ def test_since_is_utc_and_reads_offsets_and_compact_days():
     assert cli._since("2026-12-01 14:00") == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)  # naive is UTC
     assert cli._since("2026-12-01T16:00+02:00") == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
     assert (datetime.now(timezone.utc) - cli._since("2h")).total_seconds() == pytest.approx(7200, abs=60)
+
+
+@pytest.mark.parametrize(("text", "expected"), [  # Python 3.10's fromisoformat refused each of these
+    ("2026-12-01T14:00Z", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+    ("20261201T1600+0200", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+    ("20261201T140005Z", datetime(2026, 12, 1, 14, 0, 5, tzinfo=timezone.utc)),
+    ("2026-12-01 14:00:05.5", datetime(2026, 12, 1, 14, 0, 5, 500000, tzinfo=timezone.utc)),
+    ("2026-12-01T09:30-04:30", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+])
+def test_since_reads_iso_forms_on_every_python(text, expected):
+    assert cli._since(text) == expected
+
+
+@pytest.mark.parametrize("text", ["2026-1201", "2026-13-01", "2026-12-01Z", "2026-12-01T25:00"])
+def test_since_refuses_what_is_not_one_iso_form(text):
+    with pytest.raises(argparse.ArgumentTypeError):
+        cli._since(text)
 
 
 def test_log_command_says_when_there_is_no_log(tmp_path, capsys):
