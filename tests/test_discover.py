@@ -206,3 +206,42 @@ def test_with_section_none_takes_the_section_out():
     text = "a: 1\nmap:\n  lat: x\n  lon: y\n# about b\nb: 2\n"
     assert discover.with_section(text, "map", None) == "a: 1\n# about b\nb: 2\n"
     assert discover.with_section("a: 1\n", "map", None) == "a: 1\n"
+
+
+def test_to_url_opens_a_sqlite_db_file_as_sqlite_read_only(tmp_path):
+    # Before 1.3, any `.db` path opened as DuckDB, so a SQLite app.db failed to open.
+    import sqlite3
+
+    import sqlalchemy as sa
+
+    path = tmp_path / "app.db"
+    with sqlite3.connect(path) as con:
+        con.execute("create table t (x integer)")
+        con.execute("insert into t values (1)")
+    con.close()
+    url = discover.to_url(str(path))
+    assert url == f"sqlite:///file:{path}?mode=ro&uri=true"
+    engine = sa.create_engine(url)
+    with engine.connect() as c:
+        assert c.execute(sa.text("select x from t")).scalar() == 1
+        with pytest.raises(sa.exc.OperationalError, match="readonly"):
+            c.execute(sa.text("insert into t values (2)"))
+    engine.dispose()
+
+
+def test_to_url_keeps_a_duckdb_db_file_and_a_missing_one_on_duckdb(tmp_path):
+    import duckdb
+
+    path = tmp_path / "w.db"
+    duckdb.connect(str(path)).close()
+    assert discover.to_url(str(path)).startswith("duckdb:///")
+    assert discover.to_url(str(tmp_path / "missing.db")).startswith("duckdb:///")
+
+
+def test_draft_offers_no_median_where_the_database_has_none():
+    df = pd.DataFrame({"amount": [1.5, 2.0], "region": ["a", "b"]})
+    with_median = discover.draft_report("select 1", df, "R")
+    without = discover.draft_report("select 1", df, "R", has_median=False)
+    measures = {f["name"]: f.get("measures") for f in without["result_columns"]}
+    assert "median" in {f["name"]: f.get("measures") for f in with_median["result_columns"]}["amount"]
+    assert measures["amount"] == ["sum", "avg", "min", "max"]

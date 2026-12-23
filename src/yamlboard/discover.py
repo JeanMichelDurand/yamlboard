@@ -38,9 +38,10 @@ def to_url(conn: str) -> str:
 
     ``jdbc:postgresql://host:5432/db?user=u&password=p`` -> ``postgresql+psycopg://u:p@host:5432/db``;
     ``jdbc:duckdb:/data/w.duckdb`` -> ``duckdb:////data/w.duckdb?access_mode=read_only`` (``jdbc:duckdb:``
-    alone is in memory); ``data/w.duckdb`` -> ``duckdb:///data/w.duckdb?access_mode=read_only``. A DuckDB
-    file given this way opens read-only; a SQLAlchemy URL is kept as written. ``${VAR}`` is kept for
-    ``engine.expand_env``.
+    alone is in memory); ``data/w.duckdb`` -> ``duckdb:///data/w.duckdb?access_mode=read_only``. A ``.db``,
+    ``.sqlite`` or ``.sqlite3`` file that starts with SQLite's header is SQLite:
+    ``app.db`` -> ``sqlite:///file:app.db?mode=ro&uri=true``. A file given this way opens read-only; a
+    SQLAlchemy URL is kept as written. ``${VAR}`` is kept for ``engine.expand_env``.
     """
     conn = conn.strip()
     if not conn:
@@ -55,9 +56,23 @@ def to_url(conn: str) -> str:
                          "or a SQLAlchemy URL")
     if "://" in conn:
         return conn
+    if conn.endswith((".db", ".sqlite", ".sqlite3")) and _is_sqlite(conn):
+        return f"sqlite:///file:{conn}?mode=ro&uri=true"
     if conn.endswith((".duckdb", ".db", ".ddb")) or conn == ":memory:":
         return _duckdb_file(conn)
     raise ValueError(f"not a connection URL: {conn!r}")
+
+
+SQLITE_HEADER = b"SQLite format 3\x00"  # the first 16 bytes of every SQLite database file
+
+
+def _is_sqlite(path: str) -> bool:
+    """The file starts with SQLite's header. A missing or unreadable file is not SQLite: DuckDB reports it."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(SQLITE_HEADER)) == SQLITE_HEADER
+    except OSError:
+        return False
 
 
 def _duckdb_file(path: str) -> str:
@@ -170,10 +185,11 @@ def _label(name: str) -> str:
     return words[:1].upper() + words[1:].lower()
 
 
-def draft_field(name: str, ftype: FieldType) -> dict[str, Any]:
+def draft_field(name: str, ftype: FieldType, has_median: bool = True) -> dict[str, Any]:
     """What a field of this type usually allows.
 
-    Text and booleans filter and group; dates filter and group by grain; numbers filter and aggregate.
+    Text and booleans filter and group; dates filter and group by grain; numbers filter and aggregate (no
+    ``median`` where the database has none: ``Dialect.has_median``).
     A number named as an identifier (``id``, ``customer_id``, ``customerId``, ``Identifiant``, ``uuid``…) filters
     and counts distinct, never sums.
     """
@@ -185,7 +201,7 @@ def draft_field(name: str, ftype: FieldType) -> dict[str, Any]:
     elif ftype.numeric and _is_identifier(name):
         field["measures"] = ["count_distinct"]
     elif ftype.numeric:
-        field["measures"] = NUMBER_MEASURES
+        field["measures"] = NUMBER_MEASURES if has_median else [m for m in NUMBER_MEASURES if m != "median"]
     else:
         field["groupable"] = True
     return field
@@ -202,8 +218,10 @@ def draft_report(
     params: Mapping[str, FieldType] | None = None,
     datasource: str = "default",
     report_id: str | None = None,
+    has_median: bool = True,
 ) -> dict[str, Any]:
-    """A report definition for ``sql``, one field per column of its ``result`` (a preview).
+    """A report definition for ``sql``, one field per column of its ``result`` (a preview). ``has_median``: the
+    database computes a median (``Dialect.has_median``); False drafts no ``median`` measure.
 
     Every ``:name`` of the SQL becomes a required parameter, typed by ``params`` (string otherwise).
     The view opens on the first date over time, split by the first text field with at most one value per
@@ -211,7 +229,7 @@ def draft_report(
     the first number, else a row count. Columns named as a latitude and a longitude make a ``map`` (see ``draft_map``).
     """
     params = dict(params or {})
-    fields = [draft_field(str(c), infer_type(result[c])) for c in result.columns]
+    fields = [draft_field(str(c), infer_type(result[c]), has_median) for c in result.columns]
     report: dict[str, Any] = {
         "id": report_id or _slug(title),
         "title": title,
