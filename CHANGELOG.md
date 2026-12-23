@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **A JSON Schema for report files**, published at `docs/schema/report.json` and printed by `yamlboard schema`
+  (`-o FILE` writes it). An editor with the YAML Language Server completes keys, shows each description and flags a
+  wrong value as you type. Built from the model `validate` reads; a test keeps the published copy in step and runs
+  every example report through it. See `docs/how-to/editor.md`.
 - **Maps on dashboards.** A cell of a report that has a `map` section draws its map when its view was saved on the
   Map (without the Chart), or was never given rows, as the Reports page opens it. See `docs/concepts/dashboards.md`.
 - **A cell says its filters.** Under a chart's title: every filter it runs with, its view's and the dashboard's
