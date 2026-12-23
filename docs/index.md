@@ -10,6 +10,8 @@ what readers may do with it; yamlboard gives them a chart, a pivot and a table t
 fields the report allows, and nothing else. Open source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Oracle,
 MariaDB/MySQL and SQLite: CSV, Parquet, JSON and log files included.
 
+![A YAML report goes in, a dashboard comes out: the dev app edits a report, the board draws it, a JSON file lays out a dashboard](images/demo.gif)
+
 ![A yamlboard report: a weekly line chart of sales split by region, with its filters, grouping and measures](images/report.png)
 
 - **The YAML is the contract.** Each field says whether it can be filtered, grouped on rows or columns, bucketed by
@@ -32,6 +34,7 @@ MariaDB/MySQL and SQLite: CSV, Parquet, JSON and log files included.
 | Connect your database | The how-to of [DuckDB](how-to/duckdb.md), [PostgreSQL](how-to/postgresql.md), [Snowflake](how-to/snowflake.md), [Oracle](how-to/oracle.md), [MariaDB/MySQL](how-to/mariadb.md) or [SQLite](how-to/sqlite.md) |
 | Serve the board to others | [Run in Docker](how-to/docker.md), [Sign-in and rights](concepts/sign-in.md) |
 | Look up a key | [Report YAML reference](reference/report-yaml.md) |
+| Compare it with Metabase, Evidence, Redash or Streamlit | [Compared with](compare/index.md) |
 | Try it with nothing installed | [yamlboard lite](https://jeanmicheldurand.github.io/yamlboard/), in your browser: your file stays on your machine |
 
 ## The three programs
