@@ -73,6 +73,7 @@ nav:
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
       - Schedule exports: how-to/export.md
+      - Share a filtered view: how-to/share-a-link.md
       - Read the run log: how-to/run-log.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md

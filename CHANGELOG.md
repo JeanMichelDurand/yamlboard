@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **A link reopens the filtered view.** The page address now holds each report's filters, period and parameters
+  (`<id>:filters`, `<id>:period:<start>`, `<id>:param:<name>`), written as they change. A value the report no longer
+  allows is left out, with a notice. Row-level security values never come from the address. See
+  `docs/how-to/share-a-link.md`.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added

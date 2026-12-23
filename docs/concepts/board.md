@@ -34,8 +34,8 @@ a folder, the one you serve to others, never offers the import.
   `formats` limits them.
 - **Saved views.** *Save this view* writes the report's choices to a JSON file; *Open a saved view* applies one. A
   period is saved by name, so *Last 7 days* ends when the view is opened.
-- **The page address** holds the report, the chart type, the row and column groups and the measures, so a shared
-  link reopens them. The board also keeps each report's choices in the browser's local storage, on the reader's
+- **The page address** holds the report, the chart type, the row and column groups, the measures, the filters, the
+  period and the parameters, so a shared link reopens them ([Share a filtered view](../how-to/share-a-link.md)). The board also keeps each report's choices in the browser's local storage, on the reader's
   machine only; *Back to the report's defaults* drops them.
 
 ## Operating it
