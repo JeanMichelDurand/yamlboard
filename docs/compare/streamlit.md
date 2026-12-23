@@ -8,8 +8,9 @@ description: "yamlboard is a Streamlit application: when to write your own Strea
 [Streamlit](https://docs.streamlit.io) is an open-source Python framework for data apps, under the
 [Apache 2.0 licence](https://raw.githubusercontent.com/streamlit/streamlit/develop/LICENSE). Its
 [`st.connection`](https://docs.streamlit.io/develop/concepts/connections/connecting-to-data) connects an app to data
-and APIs in a few lines. yamlboard is built on it: `yamlboard run` is a Streamlit app, and its charts, tables and
-sign-in are Streamlit's.
+and APIs in a few lines. yamlboard is built on it: `yamlboard run` is a Streamlit app, and sign-in uses Streamlit's
+`st.login`. The charts, maps, graphs and sortable table are yamlboard's own, on Altair, MapLibre, Graphviz and a
+custom component.
 
 So this is not a choice between two products, but between two amounts of work.
 
@@ -17,7 +18,7 @@ So this is not a choice between two products, but between two amounts of work.
 |---|---|---|
 | What you write | Python: the widgets, the SQL, the charts | A YAML file per report |
 | Flexibility | Anything Python and Streamlit can do | The report model: filters, groups, grains, measures, chart, pivot, map, graph |
-| What stops a reader from a query you did not intend | Your code | The YAML: the query builder refuses what a field does not allow, and every value is a bound parameter |
+| What a reader may ask of the database | Whatever you write | What the YAML allows: the query builder refuses the rest, and every value is a bound parameter |
 | Filters, grains, downloads, saved views, dashboards | You build them | The board has them |
 | Sign-in and rights | Streamlit's `st.login`, and your code for who sees what | [`access.yml`](../concepts/sign-in.md), with [row-level security](../concepts/row-level-security.md) |
 

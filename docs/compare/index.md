@@ -9,12 +9,12 @@ yamlboard is for one job: a team writes SQL reports as YAML files, and readers e
 fields each report allows, nothing else. These pages say how that differs from four tools people compare it with.
 Each claim about another tool links its documentation; the tools change, so check them before you decide.
 
-| | What you write | Who explores | Where it runs |
+| | What you write | Who explores | Form |
 |---|---|---|---|
 | **yamlboard** | A YAML file per report: SQL, and per column what a reader may filter, group, bucket by time or aggregate | Readers, on the fields the YAML allows | A Streamlit board; queries run in your database |
-| [Metabase](metabase.md) | Questions and dashboards in its web interface, graphical or SQL | Anyone with access to the data it exposes | A server with its own application database |
-| [Evidence](evidence.md) | Markdown pages with SQL and components | Readers of the published pages | A static site built from the pages |
-| [Redash](redash.md) | SQL queries, visualised and put on dashboards in its web interface | Readers of the dashboards | A server |
+| [Metabase](metabase.md) | Questions and dashboards in its web interface, graphical or SQL | People using its query builder or SQL, within its permissions | A web application |
+| [Evidence](evidence.md) | Markdown pages with SQL and components | Readers of the published pages | A static site ([docs](https://docs.evidence.dev/)) |
+| [Redash](redash.md) | SQL queries, visualised and put on dashboards in its web interface | Readers of the dashboards | A web application |
 | [Streamlit](streamlit.md) | A Python app | Whatever the app offers | Python; yamlboard is itself a Streamlit app |
 
 ## What yamlboard decides for you
@@ -25,7 +25,7 @@ Each claim about another tool links its documentation; the tools change, so chec
 - **Everything runs in the database.** The report's SQL becomes a subquery; filters are bound parameters. Only an
   aggregated result or one page of rows comes back.
 - **Rights are part of the files.** [Sign-in](../concepts/sign-in.md) and [row-level security](../concepts/row-level-security.md)
-  are in the open-source package, not an edition.
+  are in the MIT-licensed package (sign-in needs its `auth` extra), not in a paid edition.
 
 ## What yamlboard does not try to be
 

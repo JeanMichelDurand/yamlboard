@@ -5,8 +5,8 @@ description: "Evidence builds a static site from Markdown pages with SQL; yamlbo
 
 # yamlboard and Evidence
 
-[Evidence](https://docs.evidence.dev/) is, in its docs' words, an MIT-licensed framework for building data apps from SQL
-and Markdown. A page is Markdown with embedded SQL and components, and the project
+[Evidence](https://docs.evidence.dev/) is, in its docs' words, "an MIT-licensed framework for building data apps from SQL
+and Markdown" ([source](https://github.com/evidence-dev/evidence)). A page is Markdown with embedded SQL and components, and the project
 [builds to a static site](https://docs.evidence.dev/) you can self-host. Its
 [deployment guide](https://docs.evidence.dev/deployment/overview) names Docker and several hosting platforms.
 
@@ -15,7 +15,7 @@ and Markdown. A page is Markdown with embedded SQL and components, and the proje
 | What you write | A YAML report: SQL, and a permission per column | Markdown pages with SQL and components |
 | What readers get | A board where they choose the filters, groups, grain and measures, within what the YAML allows | Pages laid out by the author |
 | Output | A running board over the database | A site built from the pages ([docs](https://docs.evidence.dev/)) |
-| Licence | MIT | MIT for [Evidence Core](https://docs.evidence.dev/) |
+| Licence | MIT | MIT for Evidence Core, per its [docs](https://docs.evidence.dev/) |
 
 ## Choose Evidence when
 

@@ -30,4 +30,4 @@ migrates one of its reports to Redash: two queries, a chart and a dashboard, cre
 
 - A reader should explore a result, not only see it: group it, split it, change the grain, and the report's author has
   said which fields allow it.
-- Reports are reviewed in pull requests and validated in CI, and sign-in and row-level rights come from files.
+- Reports are reviewed in pull requests and validated in CI, and sign-in and row-level rights come from files (sign-in needs the `auth` extra).
