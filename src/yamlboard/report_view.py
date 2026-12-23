@@ -6,6 +6,7 @@ readers will see it.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -117,7 +118,7 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
           defaults: Mapping[str, Any] | None) -> None:
     rid = report.id
-    fetch, shown_errors = source.fetch, source.shown_errors
+    fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
     def data(build: Callable[[], Any]) -> Any:
         """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""

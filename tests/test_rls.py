@@ -280,7 +280,7 @@ def test_a_dashboard_cell_runs_with_the_readers_values(tmp_path, monkeypatch, bo
         '{"yamlboard_dashboard": 1, "name": "Mine", "cells": [{"report": "regional_sales", "title": "By region",'
         ' "view": {"chart": "bar", "row": "region"}}]}')
     real, seen = board.fetch, []
-    monkeypatch.setattr(board, "fetch", lambda url, sql, binds: seen.append(binds) or real(url, sql, binds))
+    monkeypatch.setattr(board, "fetch", lambda url, sql, binds, *a: seen.append(binds) or real(url, sql, binds, *a))
     for claims, regions in ((ANA, {"North"}), (BOB, {"South", "East"}), (EVE, set())):
         seen.clear()
         at = board_on(folder, claims)

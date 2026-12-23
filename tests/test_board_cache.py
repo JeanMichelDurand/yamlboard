@@ -50,3 +50,56 @@ def test_cli_sets_the_clock(monkeypatch, tmp_path):
     for bad in ("2026-8-17", "2026-02-30", "today"):
         with pytest.raises(SystemExit):
             cli.main(["run", str(tmp_path), "--today", bad])
+
+
+def test_a_report_cache_wins_over_the_board(monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "600")
+    monkeypatch.setattr(board.st, "session_state", {})
+    assert board.cache_ttl(own=60) == 60 and board.cache_key(own=0) is None
+    assert board.cache_ttl(own=None) == 600
+    monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "0")  # the operator's off switch beats every report
+    assert board.cache_key(own=3600) is None
+
+
+def _counted(monkeypatch):
+    """board.fetch on a fake database: each call that reaches it is counted, and returns the bound reader value."""
+    import pandas as pd
+
+    calls = []
+
+    def run(engine, statement):
+        calls.append(dict(statement.binds))
+        df = pd.DataFrame({"who": [statement.binds.get("reader_email")]})
+        df.attrs["run_id"] = f"r{len(calls)}"
+        board.logs.ran(df.attrs["run_id"])  # as engine.run does: this run reached the database
+        return df
+
+    monkeypatch.setattr(board, "run", run)
+    monkeypatch.setattr(board, "engine_for", lambda url: None)
+    monkeypatch.setattr(board.st, "session_state", {})
+    monkeypatch.delenv("YAMLBOARD_CACHE_TTL", raising=False)
+    board.cached.cache_clear()
+    board.st.cache_data.clear()
+    return calls
+
+
+def test_the_cache_never_serves_one_reader_another_readers_rows(monkeypatch, caplog):
+    calls = _counted(monkeypatch)
+    sql = "select * from t where owner = :reader_email"
+    with caplog.at_level("INFO", logger="yamlboard"):
+        assert board.fetch("x://", sql, {"reader_email": "a@x.com"}, 60)["who"][0] == "a@x.com"
+        assert board.fetch("x://", sql, {"reader_email": "a@x.com"}, 60)["who"][0] == "a@x.com"
+        assert board.fetch("x://", sql, {"reader_email": "b@x.com"}, 60)["who"][0] == "b@x.com"
+    assert [c["reader_email"] for c in calls] == ["a@x.com", "b@x.com"]
+    assert "run r1 served from the cache" in caplog.text and "run r2 served" not in caplog.text
+
+
+def test_cache_off_always_runs_and_two_ttls_keep_their_results(monkeypatch):
+    calls = _counted(monkeypatch)
+    for _ in range(2):
+        board.fetch("x://", "select 1", {}, 0)
+    assert len(calls) == 2
+    board.fetch("x://", "select 2", {}, 60)
+    board.fetch("x://", "select 3", {}, 120)  # another TTL: its own cache, not a cleared one
+    board.fetch("x://", "select 2", {}, 60)
+    assert len(calls) == 4
