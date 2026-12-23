@@ -828,14 +828,15 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                 st.caption(f"A map shows one measure: {label}.")
             measure = maps.map_measure(m.field, m.aggregation, label)
             value_label = "" if m.field == "*" else report.field_map[m.field].title
-            maps.map_chart(cells, report.map, measure, key=f"{rid}:map", color=view.color or charts.PALETTE[0],
+            circles = view.color or charts.PALETTE[0]
+            maps.map_chart(cells, report.map, measure, key=f"{rid}:map", color=circles,
                            signature=f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}",
                            height=FOCUS_HEIGHT if focus else maps.HEIGHT,
                            points=points, value_label=value_label)
             if points:
                 sized = ("" if measure.kind == "count" else f", grey without a {value_label}"
                          if measure.kind == "count_field" else f", sized by its {value_label}"
-                         + (" (orange: below zero)" if (pd.to_numeric(cells["yb_s"]) < 0).any() else "")
+                         + (f" ({maps.negative(circles)[1]}: below zero)" if maps.below_zero(cells) else "")
                          if measure.additive else f", sized and coloured by its {value_label} "
                          "(light: low, dark: high; grey: none)")
                 st.caption(f"Each row is a point{sized}.")

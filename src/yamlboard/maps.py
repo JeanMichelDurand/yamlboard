@@ -13,6 +13,8 @@ the report's raster tiles: the browser needs the internet, the server does not.
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -289,7 +291,8 @@ export default function (component) {
 
 ADDITIVE = (Aggregation.COUNT, Aggregation.SUM)
 RAMP = ("#c6dbef", "#08306b")  # a colour scale's low and high ends
-NEGATIVE = "#e8590c"  # a point's sum below zero
+# A point's sum below zero, named in the caption: the first far enough from the circles' own colour.
+NEGATIVES = (("#e8590c", "orange"), ("#6a3d9a", "purple"))
 POINTS_RAMP = ("#fd8d3c", "#7f0000")  # for points, a few pixels wide: the blues' low end is lost on the tiles' water
 
 
@@ -333,16 +336,34 @@ def payload(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, rows_label: 
     data = {k: _column(cells, v) for k, v in columns.items()}
     data = {k: v for k, v in data.items() if v is not None}
     data["n"] = [int(n) for n in data.get("n", [])]
-    if cells.empty:
+    # MapLibre refuses a latitude past 90: such a row is off the map, and out of what it opens on.
+    lat, lon = cells["yb_lat"], cells["yb_lon"]
+    placed = cells[lat.between(-90, 90) & lon.between(-180, 180)] if len(cells) else cells
+    if placed.empty:
         bounds = [[-10.0, 35.0], [30.0, 60.0]]
     else:
-        bounds = [[float(cells["yb_lon"].min()), float(cells["yb_lat"].min())],
-                  [float(cells["yb_lon"].max()), float(cells["yb_lat"].max())]]
+        bounds = [[float(placed["yb_lon"].min()), float(placed["yb_lat"].min())],
+                  [float(placed["yb_lon"].max()), float(placed["yb_lat"].max())]]
     values = value_range(cells, measure)
     return {"cells": data, "kind": measure.kind, "additive": measure.additive, "measure_label": measure.label,
             "rows_label": rows_label, "color": color, "ramp": list(POINTS_RAMP if points else RAMP), "range": values, "bounds": bounds,
             "tiles": spec.tiles, "attribution": spec.attribution, "maplibre": MAPLIBRE, "signature": signature,
-            "points": points, "negative": NEGATIVE, "value_label": value_label or measure.label}
+            "points": points, "negative": negative(color)[0], "value_label": value_label or measure.label}
+
+
+def negative(color: str) -> tuple[str, str]:
+    """The colour of the points below zero, and its name, for circles drawn in ``color``."""
+    def rgb(c: str) -> list[int]:
+        return [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        return NEGATIVES[0]
+    return max(NEGATIVES, key=lambda n: (min(120.0, math.dist(rgb(n[0]), rgb(color))), n is NEGATIVES[0]))
+
+
+def below_zero(cells: pd.DataFrame) -> bool:
+    """Whether a point's sum is negative; a value that is no number (SQLite holds any text) has none."""
+    return "yb_s" in cells and bool((pd.to_numeric(cells["yb_s"], errors="coerce") < 0).any())
 
 
 def value_range(cells: pd.DataFrame, measure: MapMeasure) -> list[float]:

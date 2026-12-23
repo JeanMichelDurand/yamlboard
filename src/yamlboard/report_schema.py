@@ -23,6 +23,7 @@ _ALIASES = {
     "Aggregation": schema._AGG_ALIASES,
     "ChartType": schema._CHART_ALIASES,
     "Rule": schema._RULE_ALIASES,
+    "MapMode": (),
 }
 
 

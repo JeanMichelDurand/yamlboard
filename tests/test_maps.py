@@ -198,3 +198,17 @@ def test_the_mode_reads_in_any_case_and_dumps_as_text():
     spec = parse_report(MAP_YAML + "map: {lat: lat, lon: lon, mode: Points}").map
     assert spec.mode is MapMode.POINTS
     assert spec.model_dump(mode="json", exclude_defaults=True) == {"lat": "lat", "lon": "lon", "mode": "points"}
+
+
+def test_the_colour_below_zero_is_not_the_circles():
+    assert maps.negative("#2A78D6") == maps.negative("#174D98") == maps.NEGATIVES[0]
+    assert maps.negative("#EB6834")[1] == maps.negative("#e8590c")[1] == "purple"
+    assert maps.negative("#6a3d9a")[1] == "orange"
+
+
+def test_the_map_opens_on_the_places_that_exist():
+    cells = pd.DataFrame({"yb_lat": [45.0, 950.0], "yb_lon": [1.0, 2.0], "yb_n": [1, 1]})
+    spec = parse_report(MAP_YAML + "map: {lat: lat, lon: lon}").map
+    rows = maps.map_measure("*", A.COUNT, "Row count")
+    assert maps.payload(cells, spec, rows, "Rows", "#2a78d6", "s")["bounds"] == [[1.0, 45.0], [1.0, 45.0]]
+    assert maps.payload(cells[1:], spec, rows, "Rows", "#2a78d6", "s")["bounds"] == [[-10.0, 35.0], [30.0, 60.0]]
