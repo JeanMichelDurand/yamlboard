@@ -301,6 +301,7 @@ class Workspace:
     reports: dict[str, Report]
     errors: dict[str, str]
     datasources: dict[str, str] = field(default_factory=dict)
+    files: dict[str, str] = field(default_factory=dict)  # every loaded report's file by id, refused ones included
 
     @classmethod
     def open(cls, reports_dir: str | Path, datasources_file: str | Path | None = None) -> Workspace:
@@ -311,7 +312,14 @@ class Workspace:
                 errors[report.id] = f"report {report.id!r}: unknown datasource {report.datasource!r}"
             elif problem := _unsupported(report, datasources[report.datasource]):
                 errors[report.id] = f"report {report.id!r}: {problem}"
-        return cls({k: r for k, r in reports.items() if k not in errors}, errors, datasources)
+        return cls({k: r for k, r in reports.items() if k not in errors}, errors, datasources,
+                   {k: r.path for k, r in reports.items()})
+
+    def file_of(self, key: str | None) -> str | None:
+        """The file behind an error key: a report id, a file that did not load, or None."""
+        if key is None:
+            return None
+        return self.files.get(key) or (key if Path(key).suffix in (".yml", ".yaml") else None)
 
     def url(self, report: Report) -> str:
         return self.datasources[report.datasource]

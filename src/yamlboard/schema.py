@@ -591,6 +591,7 @@ class Report(_Model):
     title: str = F(description="Its name in the sidebar and on its page")
     description: str = F("", description="A line under the title")
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
+    path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
     datasource: str = F("default", description="A connection's name in `datasources.yml`")
     sql: str = F(description="The query: its columns are the result columns; `:name` binds a parameter "
@@ -825,7 +826,8 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
                 or any(part.startswith(".") for part in rel.parts)):
             continue
         try:
-            report = load_report(path).model_copy(update={"folder": "" if top else rel.parent.as_posix()})
+            report = load_report(path).model_copy(update={"folder": "" if top else rel.parent.as_posix(),
+                                                              "path": str(path)})
         except ReportError as e:
             errors[str(path)] = str(e)
             continue

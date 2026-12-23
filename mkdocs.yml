@@ -70,6 +70,7 @@ nav:
       - SQLite: how-to/sqlite.md
       - Run in Docker: how-to/docker.md
       - Check reports in CI: how-to/ci.md
+      - The GitHub Action: how-to/github-action.md
       - Schedule exports: how-to/export.md
       - Read the run log: how-to/run-log.md
       - Pull production logs: how-to/fetch.md

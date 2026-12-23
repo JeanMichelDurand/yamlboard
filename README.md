@@ -78,6 +78,25 @@ yamlboard run reports                    # the board, on http://localhost:8501
 From a clone, `uv sync` then `uv run yamlboard run examples/reports` shows the examples. The
 [quickstart](https://jeanmicheldurand.github.io/yamlboard/docs/quickstart/) walks through it.
 
+### GitHub Action
+
+Check the reports on every pull request: the action validates each file, runs each report on its database, and
+annotates each error on its file.
+
+```yaml
+- uses: actions/checkout@v7
+- uses: JeanMichelDurand/yamlboard@v1.5.0
+  with:
+    reports: reports
+    extras: postgres,auth            # your database's driver; auth reads access.yml
+    params: |
+      start=2026-12-01
+      end=2026-12-07
+```
+
+Inputs, secrets and a complete workflow:
+[the GitHub Action](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/github-action/).
+
 ## Documentation
 
 **<https://jeanmicheldurand.github.io/yamlboard/docs/>**
@@ -95,6 +114,7 @@ From a clone, `uv sync` then `uv run yamlboard run examples/reports` shows the e
 - How-to guides: DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite,
   [Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/),
   [reports in CI](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/ci/),
+  [the GitHub Action](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/github-action/),
   [scheduled exports](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/export/),
   [the run log and `yamlboard log`](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/run-log/).
 - [yamlboard compared with Metabase, Evidence, Redash and Streamlit](https://jeanmicheldurand.github.io/yamlboard/docs/compare/).
