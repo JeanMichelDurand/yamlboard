@@ -18,7 +18,7 @@ from yamlboard.dialects import Dialect
 
 @dataclass(frozen=True)
 class Source:
-    fetch: Callable[[str, str, dict[str, Any]], pd.DataFrame]  # (url, sql, binds): the result
+    fetch: Callable[..., pd.DataFrame]  # (url, sql, binds, ttl=report.cache): the result
     resolved_columns: Callable[[str, str, dict[str, Any]], dict[str, str]]  # (url, report as JSON, params)
     dialect: Callable[[str], Dialect]  # (url)
     errors: tuple[type[BaseException], ...]  # what a failed query raises: shown by ``error``, not as a traceback

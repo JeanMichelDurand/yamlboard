@@ -275,16 +275,19 @@ MAX_CACHE_TTL = 86400
 REFRESH = "yb:refresh"  # a counter in the session: auto-refresh and the refresh button move it on
 
 
-def cache_ttl(default: int = CACHE_TTL) -> int:
-    """``$YAMLBOARD_CACHE_TTL`` (``--cache-ttl``), read on every run; 0: no cache."""
+def cache_ttl(default: int = CACHE_TTL, own: int | None = None) -> int:
+    """``own``, the report's ``cache`` (else its datasource's); else ``$YAMLBOARD_CACHE_TTL`` (``--cache-ttl``), read
+    on every run. 0: no cache. ``--cache-ttl 0`` turns every cache off, the reports' own too: a switch to debug."""
     raw = os.environ.get("YAMLBOARD_CACHE_TTL")
-    return default if raw in (None, "") else min(int(raw), MAX_CACHE_TTL)
+    board = default if raw in (None, "") else min(int(raw), MAX_CACHE_TTL)
+    return board if own is None or board == 0 else min(own, MAX_CACHE_TTL)
 
 
-def cache_key(default: int = CACHE_TTL) -> tuple[int, int] | None:
+def cache_key(default: int = CACHE_TTL, own: int | None = None) -> tuple[int, int] | None:
     """What keys a cached result besides its query: the TTL's current slot (a result is at most ``ttl`` seconds
-    old) and the session's refresh count (a refresh runs the query again). None: no cache."""
-    ttl = cache_ttl(default)
+    old) and the session's refresh count (a refresh runs the query again). None: no cache. The reader's values are
+    in the query's binds already: a result is never shared between readers with different values."""
+    ttl = cache_ttl(default, own)
     if ttl <= 0:
         return None
     return int(time.time() // ttl), int(st.session_state.get(REFRESH, 0))
@@ -301,19 +304,26 @@ def _query(url: str, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
 @functools.cache
 def cached(fn: Callable[..., Any], ttl: int, max_entries: int = 256, show_spinner: bool | str = False) -> Any:
     """``fn`` under ``st.cache_data`` for ``ttl`` seconds. The TTL is read on every run (``cache_ttl``) and the
-    decorator takes it once: so the decorator is applied here, per TTL, and old slots expire with it."""
-    return st.cache_data(ttl=ttl, max_entries=max_entries, show_spinner=show_spinner)(fn)
+    decorator takes it once: so the decorator is applied here, per TTL, and old slots expire with it. Each TTL gets
+    its own cache: Streamlit keys a cache on the function's name, and clears it when the same function comes back
+    with another TTL, so two reports with different ``cache`` would empty each other's."""
+    def per_ttl(*args: Any) -> Any:
+        return fn(*args)
+
+    per_ttl.__qualname__ = f"{fn.__qualname__}_ttl{ttl}"
+    return st.cache_data(ttl=ttl, max_entries=max_entries, show_spinner=show_spinner)(per_ttl)
 
 
 def _fetch(url: str, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
     return _query(url, sql, binds)  # `slot` only keys the cache: not `_slot`, which st.cache_data would not hash
 
 
-def fetch(url: str, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
-    """The result, its run logged with the signed-in reader; a result the cache serves is logged too."""
-    slot = cache_key()
+def fetch(url: str, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
+    """The result, its run logged with the signed-in reader; a result the cache serves is logged too. ``ttl``: the
+    report's ``cache``, None to use the board's."""
+    slot = cache_key(own=ttl)
     with logged_reader(), logs.watch_runs() as fresh:
-        df = _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl())(url, sql, binds, slot)
+        df = _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl(own=ttl))(url, sql, binds, slot)
         logs.served(df.attrs.get("run_id"), fresh)
     return df
 
@@ -328,12 +338,13 @@ def _resolved_columns(url: str, definition: str, params: dict[str, Any], slot: t
 
 def resolved_columns(url: str, definition: str, params: dict[str, Any]) -> dict[str, str]:
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
-    minute, and the dev app's changes with each edit."""
-    slot = cache_key()
+    minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
+    own = Report.model_validate_json(definition).cache
+    slot = cache_key(own=own)
     with logged_reader():
         if slot is None:
             return _columns(url, definition, params)
-        return cached(_resolved_columns, cache_ttl())(url, definition, params, slot)
+        return cached(_resolved_columns, cache_ttl(own=own))(url, definition, params, slot)
 
 
 def auto_refresh(key: str, every: float | None) -> None:
