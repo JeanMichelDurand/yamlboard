@@ -15,13 +15,13 @@ Priority: P1 next version, P2 the one after, P3 on demand. Size: XS (an hour) to
 | Query result cache with a per-report time limit | Lower cost and wait on Snowflake and Databricks | P1 | M |
 | Filters in the URL | Share a link to a filtered report | P1 | S |
 | Dashboard parity: charts and maps in cells, shared date picker | Dashboards catch up with reports | P1 | L |
-| All standard aggregation functions by default, optional allow-list | A reader gets every common aggregate without the developer listing them; an allow-list still narrows it | P1 | S |
 
 ## 1.7: more warehouses, more ways to share
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
 | Databricks SQL, BigQuery and SQL Server / Azure SQL datasources | The most common warehouses still missing | P1 | L |
+| All standard aggregation functions by default, optional allow-list | A reader gets every common aggregate without the developer listing them; an allow-list still narrows it | P1 | S |
 | Static HTML and PDF export of a report | A snapshot for people without access to the app | P2 | L |
 | dbt integration: read dbt models and their descriptions | dbt users write SQL as code already | P2 | M |
 | SQL snippets shared across reports | One definition of a metric, reused | P2 | M |
