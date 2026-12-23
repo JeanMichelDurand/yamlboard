@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **`cache:` per report and per datasource** (`10m`, `90s`, `2h`, `off`): how long the board reuses a result. A
+  report's own wins, then its datasource's (`name: {url: ..., cache: 5m}` in `datasources.yml`), then
+  `--cache-ttl`; `--cache-ttl 0` still turns every cache off. Each duration has its own cache, so reports with different ones do not clear each other. Results
+  stay keyed by the reader's values. See `docs/how-to/cache.md`.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added
