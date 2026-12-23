@@ -9,6 +9,7 @@ sql: |
       else '4.5 to 4.9' end as magnitude_class,
     case when depth_km < 70 then 'Shallow (under 70 km)' when depth_km < 300 then 'Intermediate (70 to 300 km)'
       else 'Deep (300 km and more)' end as depth_class,
+    trim(string_split(place, ',')[-1]) as region,
     id
   from read_csv('earthquakes_2024.csv', header = true)
 result_columns:
@@ -19,13 +20,14 @@ result_columns:
     groupable: true
     colors: {"4.5 to 4.9": "#c9c2af", "5 to 5.9": "#0099ff", "6 to 6.9": "#e46800", "7 and above": "#d00000"}
   - {name: depth_class, label: Depth, filterable: true, groupable: true}
+  - {name: region, label: Region, filterable: true, groupable: true, measures: [count_distinct]}
   - {name: mag_type, label: Magnitude type, filterable: true, groupable: true}
-  - {name: mag, type: number, label: Magnitude (value), filterable: true, measures: [avg, max]}
-  - {name: depth_km, type: number, label: Depth (km), measures: [avg, median, max]}
-  - {name: latitude, type: number, label: Latitude}
+  - {name: mag, type: number, label: Magnitude (value), filterable: true, measures: [avg, median, min, max]}
+  - {name: depth_km, type: number, label: Depth (km), filterable: true, measures: [avg, median, min, max]}
+  - {name: latitude, type: number, label: Latitude, measures: [min, max]}
   - {name: longitude, type: number, label: Longitude}
   - {name: place, label: Place, filterable: true}
-  - {name: id, label: Event id}
+  - {name: id, label: Event id, measures: [count_distinct]}
 map:
   lat: latitude
   lon: longitude

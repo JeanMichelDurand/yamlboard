@@ -705,7 +705,11 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                                    "not drawn. Use a coarser grain.")
                     mine = st.session_state.get(f"{rid}:colors", {}).get(dim or charts.SERIES)
                     split = None if kind.one_dimension else color
-                    chart_key = f"{rid}:chart_pick"
+                    # A click is consumed once: the chart's key changes after each one, so its selection starts empty
+                    # on the next run. Kept, it would be reported again whenever the chart is drawn anew (a filter
+                    # removed) and would bring back a filter the user had removed.
+                    picks_key = f"{rid}:chart_picks"
+                    chart_key = f"{rid}:chart_pick:{st.session_state.get(picks_key, 0)}"
 
                     def pick() -> None:  # a click on a mark or on the legend: a filter on the whole report
                         state = st.session_state[chart_key].selection
@@ -716,6 +720,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                         if added:  # the next run flags the Filters button
                             st.session_state[f"{rid}:filters_added"] = added
                         st.session_state[f"{rid}:page"] = 1
+                        st.session_state[picks_key] = st.session_state.get(picks_key, 0) + 1  # last: taken once
 
                     clickable = [f for fs in charts.selections(kind, x.field, split and split.field, drawn).values()
                                  for f in fs]  # none on a line with one series
@@ -763,8 +768,9 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         truncated = len(cells) > q.MAX_CELLS
         cells = cells.head(q.MAX_CELLS)
         total = int(pd.to_numeric(cells["yb_n"]).sum()) if len(cells) else 0
-        where = f"{len(cells):,} places" if size == q.GRID[0] else f"{len(cells):,} cells of {size:g}°"
-        subtitle = f"{total:,} rows in {where}" + (f" · {len(filters)} filters" if filters else "")
+        subtitle = (f"{total:,} rows in {len(cells):,} cells of {size:g}°" if size != q.GRID[0]
+                    else f"{total:,} rows at {len(cells):,} locations")
+        subtitle += f" · {len(filters)} filters" if filters else ""
         shown = cells.rename(columns={"yb_lat": "lat", "yb_lon": "lon", "yb_n": "rows", "yb_s": "sum", "yb_c": "count",
                                       "yb_min": "min", "yb_max": "max", "yb_label": "label"})
         with st.container(border=True):
