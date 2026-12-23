@@ -23,7 +23,7 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
-from yamlboard import charts, dashboards, settings, times
+from yamlboard import charts, dashboards, logs, settings, times
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
@@ -384,6 +384,7 @@ class Pending:
     params: dict[str, Any]
     url: str
     height: int
+    dashboard: str  # its label, for the run log
 
 
 def tune(cell: Cell, report: Report, plan: Plan) -> None:
@@ -482,7 +483,7 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
         open_in_board(report, plan.keys)
     slot = st.empty()
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
-    return Pending(slot, report, plan, params, ws.url(report), cell.height)
+    return Pending(slot, report, plan, params, ws.url(report), cell.height, dashboard.label)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -490,7 +491,7 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
     probed, then its queries. Runs in a worker thread, given the page's context so that the cache and the
     session's refresh count are the page's; dropped before it starts once ``gone``."""
     add_script_run_ctx(threading.current_thread(), ctx)
-    with abandoned_when(gone):
+    with abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard):
         cmap = resolved_columns(p.url, p.report.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
         dialect = dialect_of(engine_for(p.url))

@@ -14,7 +14,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
-from yamlboard import charts, export, graphs, local_settings, maps, settings, times
+from yamlboard import charts, export, graphs, local_settings, logs, maps, settings, times
 from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.schema import (
@@ -108,7 +108,14 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
          defaults: Mapping[str, Any] | None = None) -> None:
     """``report`` on the database at ``url``, its queries run by ``source``; ``reports``: those an opened view
     may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
-    report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored."""
+    report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored.
+    Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
+    with logs.context(report=report.id):
+        _show(report, url, reports, advanced, source, defaults)
+
+
+def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
+          defaults: Mapping[str, Any] | None) -> None:
     rid = report.id
     fetch, shown_errors = source.fetch, source.shown_errors
 
@@ -846,6 +853,10 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 
     @st.fragment  # the pager, the page size, the sort and the columns rerun this card only, not the chart above
     def detail_view() -> None:
+        with logs.context(report=rid, view="Detail"):  # a fragment rerun calls this alone, outside show's context
+            detail_rows()
+
+    def detail_rows() -> None:
         page_key = f"{rid}:page"
         order_key, sorted_key = f"{rid}:order", f"{rid}:sorted"  # the sort keys; set by a header click
         refilter_key = f"{rid}:refilter"
@@ -961,13 +972,13 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 
 
     if "Chart" in modes or "Pivot" in modes:
-        with shown_errors():
+        with shown_errors(), logs.context(view="+".join(m for m in modes if m in ("Chart", "Pivot"))):
             aggregate_views()
     if "Map" in modes:
-        with shown_errors():
+        with shown_errors(), logs.context(view="Map"):
             map_view()
     if "Graph" in modes:
-        with shown_errors():
+        with shown_errors(), logs.context(view="Graph"):
             graph_view()
     if "Detail" in modes:
         detail_view()

@@ -1,14 +1,16 @@
-"""``yamlboard validate | sql | run | dev | lite | fetch | cases``."""
+"""``yamlboard validate | sql | run | dev | lite | fetch | cases | log``."""
 
 from __future__ import annotations
 
 import argparse
+import csv
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from yamlboard import access, cases, logs, times
@@ -320,6 +322,72 @@ def _cases(args: argparse.Namespace) -> int:
     return 0
 
 
+LOG_COLUMNS = ("time", "reader", "tid", "report", "view", "dashboard", "outcome", "rows", "seconds", "run_id")
+
+
+def _since(text: str) -> datetime:
+    """``2h``, ``7d`` back from now, or a day or a time (``2026-12-01``, ``2026-12-01 14:00``): in UTC, unless it
+    carries an offset (``+02:00``, ``Z``). Returned in UTC."""
+    from yamlboard.fetch import duration
+
+    text = text.strip()
+    if text[-1:].lower() in ("s", "m", "h", "d"):  # a bare number is not taken as seconds: 20261201 is a day
+        try:
+            return datetime.now(timezone.utc) - timedelta(seconds=duration(text))
+        except ValueError:
+            pass
+    m = _SINCE.fullmatch(text)
+    try:
+        if m is None:
+            raise ValueError(text)
+        zone = timezone.utc
+        if m["zone"] and m["zone"] != "Z":
+            sign = -1 if m["zone"][0] == "-" else 1
+            zone = timezone(sign * timedelta(hours=int(m["zh"]), minutes=int(m["zm"] or 0)))
+        at = datetime(int(m["y"]), int(m["mo"]), int(m["d"]), int(m["h"] or 0), int(m["mi"] or 0), int(m["s"] or 0),
+                      int((m["f"] or "0").ljust(6, "0")), tzinfo=zone)  # no zone: UTC
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a duration or a time: {text!r} (write 2h, 7d, 2026-12-01 or "
+                                         "2026-12-01 14:00)") from None
+    return at.astimezone(timezone.utc)
+
+
+# ISO 8601 parsed here, not by datetime.fromisoformat: Python 3.10's refuses 20261201, a Z and a fraction of other
+# than 3 or 6 digits, which 3.11 reads. Extended or basic form, T or a space, a zone only after a time.
+_SINCE = re.compile(r"(?P<y>\d{4})(-?)(?P<mo>\d{2})\2(?P<d>\d{2})"
+                    r"(?:[T ](?P<h>\d{2})(:?)(?P<mi>\d{2})(?:\6(?P<s>\d{2})(?:[.,](?P<f>\d{1,6}))?)?"
+                    r"(?P<zone>Z|[+-](?P<zh>\d{2})(?::?(?P<zm>\d{2}))?)?)?")
+
+
+def _log(args: argparse.Namespace) -> int:
+    """Who ran what, when: the runs of the board's log, oldest first, filtered by start, reader and report."""
+    d = logs.log_dir(args.log_dir)
+    files = logs.log_files(d, args.file)
+    if not files:
+        print(f"yamlboard log: no {args.file} in {d}", file=sys.stderr)
+        return 1
+    reader = args.reader.strip().lower() if args.reader else None
+    rows = [
+        r for r in logs.read(files)
+        if (args.since is None or r.time >= args.since)
+        and (reader is None or reader in (r.fields.get("email", ""), r.fields.get("sub", "").lower()))
+        and (args.report is None or r.fields.get("report") == args.report)
+    ]
+    table = [[r.time.isoformat(timespec="seconds"), r.reader, r.fields.get("tid", ""),
+              r.fields.get("report", ""), r.fields.get("view", ""), r.fields.get("dashboard", ""), r.outcome,
+              "" if r.rows is None else str(r.rows), "" if r.seconds is None else f"{r.seconds:.3f}", r.run_id]
+             for r in rows]
+    if args.format == "csv":
+        out = csv.writer(sys.stdout, lineterminator="\n")
+        out.writerow(LOG_COLUMNS)
+        out.writerows(table)
+        return 0
+    widths = [max([len(c)] + [len(t[i]) for t in table]) for i, c in enumerate(LOG_COLUMNS)]
+    for line in [list(LOG_COLUMNS), *table]:
+        print("  ".join(v.ljust(w) for v, w in zip(line, widths, strict=True)).rstrip())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if FROZEN and argv[:1] == [STREAMLIT]:  # the executable calling itself back (_streamlit_cmd)
@@ -393,6 +461,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("cases", help="list the cases fetch made; expired ones are deleted by every command")
     p.add_argument("--delete", metavar="NAME", help="delete a case now")
 
+    p = sub.add_parser("log", help="who ran what, when: the runs of the board's log (reader, report, view, rows)")
+    p.add_argument("--log-dir", help="the log directory (default: $YAMLBOARD_LOG_DIR, else logs/ here)")
+    p.add_argument("--file", default="yamlboard.log",
+                   help="the log file, read with its rotated copies (default: yamlboard.log, the board's; "
+                        "yamlboard-dev.log is the dev app's)")
+    p.add_argument("--since", type=_since, metavar="WHEN",
+                   help="runs started since: 2h, 7d, 2026-12-01, 2026-12-01 14:00 (UTC unless an offset is given)")
+    p.add_argument("--reader", help="a reader's email or subject id (sub), case ignored")
+    p.add_argument("--report", help="a report's id")
+    p.add_argument("--format", choices=["table", "csv"], default="table", help="output format (default: table)")
+
     args, extra = parser.parse_known_args(argv)
     for name in cases.purge():
         print(f"yamlboard: deleted the expired case {name}", file=sys.stderr)
@@ -409,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fetch(args)
     if args.command == "cases":
         return _cases(args)
+    if args.command == "log":
+        return _log(args)
     return _validate(args) if args.command == "validate" else _sql(args)
 
 
