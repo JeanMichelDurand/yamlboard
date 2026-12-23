@@ -1,6 +1,6 @@
 """The same report on every SQL database yamlboard reads, besides DuckDB and PostgreSQL.
 
-SQLite always runs. The others run when their URL is set, e.g. with the containers of the README's *Testing*:
+SQLite always runs. The others run when their URL is set, e.g. with the containers of docs/development.md:
 ``YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb``,
 ``YAMLBOARD_TEST_ORACLE_URL=oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1``,
 ``YAMLBOARD_TEST_SNOWFLAKE_URL=snowflake://user:pw@account/db/schema?warehouse=wh``.

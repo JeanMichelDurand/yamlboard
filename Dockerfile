@@ -1,5 +1,5 @@
 # yamlboard's board as a container image: `yamlboard run /reports` on port 8501, as a non-root user.
-# README.md § Docker says how to run it; release.yml builds and pushes it on a release (job `docker`).
+# docs/how-to/docker.md says how to run it; release.yml builds and pushes it on a release (job `docker`).
 #
 # Extras: those of the standalone executables (release.yml, job `executable`) plus snowflake; tests/test_docker.py
 # keeps them in step. The executables leave snowflake out because it roughly doubles the file; here it adds 21 MB to
@@ -51,7 +51,7 @@ ENV PATH=/opt/venv/bin:$PATH \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
     STREAMLIT_SERVER_FILE_WATCHER_TYPE=none
 
-# Streamlit reads .streamlit/secrets.toml (the sign-in providers, README.md § Access) from the folder it starts in,
+# Streamlit reads .streamlit/secrets.toml (the sign-in providers, docs/concepts/sign-in.md) from the folder it starts in,
 # and the run log goes to logs/ there: mount /app/.streamlit/secrets.toml and, to keep the log, /app/logs.
 WORKDIR /app
 USER yamlboard

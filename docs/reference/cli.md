@@ -1,0 +1,42 @@
+---
+title: "Command line"
+description: "The yamlboard commands: validate, sql, run, dev, lite, fetch and cases, with their options and the environment variables they read."
+---
+
+# Command line
+
+```bash
+yamlboard validate DIR [--datasources FILE]        # exit 1 if a file does not load
+yamlboard sql REPORT.yml [-p NAME=VALUE]... [--dialect duckdb|postgresql|snowflake|oracle|mariadb|sqlite]
+yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+yamlboard lite OUT [--url https://host/path/]
+yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all] [options]
+yamlboard cases [--delete NAME]
+```
+
+`yamlboard COMMAND --help` lists every option.
+
+| Command | What it does |
+|---|---|
+| `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1 |
+| `sql` | Prints the SQL of a report's default view, with its binds, for a dialect |
+| `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
+| `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |
+| `lite` | Writes [yamlboard lite](../concepts/lite.md) as a static site into OUT (its `app/` is replaced) |
+| `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
+
+## Options and environment
+
+| Option | Variable | Meaning |
+|---|---|---|
+| `--log-dir DIR` | `YAMLBOARD_LOG_DIR` | Where the [run log](../how-to/run-log.md) is written (default `logs/`) |
+| | `YAMLBOARD_LOG_LEVEL` | `WARNING` keeps only the failures |
+| `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; `0`: off |
+| `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
+| `--datasources FILE` | | Default: `datasources.yml` in the reports folder |
+| | `YAMLBOARD_CASES` | Where `fetch` keeps its cases (default `~/yamlboard-cases`) |
+| `--server.address`, `--theme.*`, … | `STREAMLIT_*` | Streamlit's own options, passed through by `run` and `dev` |
+
+`dev` and a `run` without a folder listen on `localhost` unless `--server.address` says otherwise, with a warning:
+whoever reaches them runs SQL.

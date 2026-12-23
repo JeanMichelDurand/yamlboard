@@ -355,11 +355,11 @@ def test_a_dashboard_of_hidden_reports_only_is_not_listed(board, folder):
 
 
 def test_readme_states_streamlit_s_sign_in_cookie_lifetime():
-    # README § Access says a change made in Entra ID applies within the cookie's 30 days: keep it true.
+    # The docs' sign-in page says a change made in Entra ID applies within the cookie's 30 days: keep it true.
     from streamlit.web.server.starlette.starlette_server_config import AUTH_COOKIE_MAX_AGE_SECONDS
 
-    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
-    assert AUTH_COOKIE_MAX_AGE_SECONDS == 30 * 86400 and "sign-in cookie, valid 30 days" in readme
+    page = (Path(__file__).parents[1] / "docs" / "concepts" / "sign-in.md").read_text(encoding="utf-8")
+    assert AUTH_COOKIE_MAX_AGE_SECONDS == 30 * 86400 and "sign-in cookie, valid 30 days" in page
 
 
 def test_the_streamlit_floor_has_the_widget_arguments_the_board_uses():

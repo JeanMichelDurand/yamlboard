@@ -15,7 +15,7 @@ site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, O
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10 and 3.13)
 uv run pytest                             # ~20 s, DuckDB and SQLite; the other databases' tests skip without their URL
-                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: README § Development)
+                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: docs/development.md)
 uvx ruff@0.16.10 check src tests          # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
@@ -65,7 +65,10 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 - **The dev app listens on localhost** unless told otherwise: whoever reaches it runs SQL. Keep that default.
 - **Numbers in comments are measured.** A limit or a threshold cites the measurement behind it (what, where, when),
   as `report_view.EAGER_XLSX_CELLS` and `files.csv_options` do. Measure before and after a performance change.
-- **Docs follow the code.** A user-visible change updates README.md in the same commit.
+- **Docs follow the code.** A user-visible change updates the page of `docs/` that describes it in the same commit
+  (README.md only for what it still holds: install, the quickstart, the pointers). A new key of the report schema or
+  of `access.yml` takes a `Field(description=...)`; then `uv run python -m yamlboard.reference
+  docs/reference/report-yaml.md`.
 - **Dependencies** go in `pyproject.toml`, then `uv lock`. A new runtime dependency also needs a place in lite's
   `build.REQUIREMENTS` or a reason it stays server-side.
 

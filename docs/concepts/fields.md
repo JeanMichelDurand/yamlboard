@@ -1,0 +1,56 @@
+---
+title: "Fields and filters"
+description: "What each result column of a yamlboard report allows: filtering, grouping, time grains and measures, and how filters combine."
+---
+
+# Fields and filters
+
+Each entry of `result_columns` names a column of the SQL result and what a reader may do with it.
+
+| Key | Allows |
+|---|---|
+| `filterable: true` | Filtering on the field |
+| `groupable_rows`, `groupable_columns` | Grouping rows by it, splitting columns by it. `groupable: true` sets both |
+| `grains` | The time buckets of a date or timestamp field (see [Dates, times and grains](time.md)) |
+| `measures` | The aggregations a reader may pick: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median` on `integer` and `number` fields only. A row count (`*`) is always available |
+| `visible`, `label`, `exclude` | Shown in the detail table, its name, left out altogether |
+| `colors` | A value's colour in a chart, keyed by the value as text (`CPU: "#00cc00"`, `"(empty)"` for NULL) |
+
+Types: `string`, `integer`, `number`, `boolean`, `date`, `timestamp`. A number named as an identifier (`id`,
+`customer_id`, `uuid`, …) is best left to `count_distinct`: summing it means nothing.
+
+## Filters
+
+Four kinds, each with its negation:
+
+| Filter | Fields | SQL |
+|---|---|---|
+| `in` / `not_in` | any; the board offers it on text, integer and boolean fields | `col IN (…)` / `col NOT IN (…)` |
+| `between` / `not_between` | date, timestamp and number fields; either bound may be left open | `col BETWEEN … AND …` |
+| `is_null` / `not_null` | any (*Empty* in the board) | `col IS NULL` / `col IS NOT NULL` |
+| `contains` / `not_contains` | text fields: one text, any case; `%` and `_` are plain characters | `CAST(col AS VARCHAR) ILIKE '%…%'`, or `lower(…) LIKE lower(…)` |
+
+How they combine:
+
+- Filters on **different fields** must all match (`AND`).
+- On **one field**, inclusions are alternatives: `region in (North)` plus `region in (South)` is
+  `region IN (North, South)`. Exclusions all apply: `in (a, b, c)` plus `not_in (b)` keeps `a` and `c`.
+- `is_null` is an inclusion like any other, `not_null` an exclusion. Without them, an exclusion keeps NULL rows
+  (`NULL NOT IN (…)` alone would drop them silently).
+- A date as the upper bound on a `timestamp` field keeps the whole of that day.
+
+## Ranges: let yamlboard apply the period
+
+`where ts between :start and :end` with two date parameters loses the end day after midnight. Name the field in the
+range instead and leave the parameters out of the SQL:
+
+```yaml
+parameters:
+  - {name: start, type: date, required: true}
+  - {name: end,   type: date, required: true}
+ranges:
+  - {start: start, end: end, field: sample_time}   # the SQL does not mention :start or :end
+```
+
+The range becomes a `WHERE` around the report's SQL, which the database pushes into it. Keep the parameters in the
+SQL when it aggregates or limits rows before the range should apply.

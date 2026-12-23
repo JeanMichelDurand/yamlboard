@@ -24,6 +24,7 @@ from yamlboard.source import Source
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
 
+SIGN_IN_DOCS = "https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/"  # docs/concepts/sign-in.md
 IMPORTED = "yb:imported"  # the folder imported in this session (import_folder): it replaces `yamlboard run`'s
 IMPORTS = "yb:imports"  # a counter moved on by each import, so the uploader starts empty again
 
@@ -151,7 +152,7 @@ def gate() -> None:
         st.session_state.pop(RIGHTS, None)
         if folder is not None and (named := rights_without_access(folder)):
             st.sidebar.warning(f"{len(named)} report(s) name `rights` but the folder has no `{access.ACCESS_FILE}`: "
-                               f"every reader sees them ({', '.join(named)}). See the README, § Access.",
+                               f"every reader sees them ({', '.join(named)}). See {SIGN_IN_DOCS}",
                                icon=":material/lock_open:")
         return
     if missing := missing_auth_packages():
@@ -161,12 +162,12 @@ def gate() -> None:
     if unbound := rules.unbound_microsoft(microsoft_providers(list(rules.providers))):
         st.error(f"`access.yml` lists the Microsoft Entra ID provider(s) {', '.join(unbound)} without `tenants`: "
                  "any organisation's accounts would sign in, with the app roles their own admin gives them. "
-                 "Add `tenants: [<your tenant id>]`. See the README, § Access.", icon=":material/lock:")
+                 f"Add `tenants: [<your tenant id>]`. See {SIGN_IN_DOCS}", icon=":material/lock:")
         st.stop()
     if missing := missing_providers(list(rules.providers)):
         st.error("`access.yml` asks readers to sign in, but `.streamlit/secrets.toml` does not configure "
                  f"`[auth]` (redirect_uri, cookie_secret) and `[auth.<name>]` for: {', '.join(missing)}. "
-                 "See the README, § Access.", icon=":material/lock:")
+                 f"See {SIGN_IN_DOCS}", icon=":material/lock:")
         st.stop()
     signed = claims()
     if signed is None:

@@ -1,4 +1,4 @@
-"""The Dockerfile, release.yml's `docker` job and README § Docker agree with each other and with pyproject.toml.
+"""The Dockerfile, release.yml's `docker` job and the docs' Docker page agree with each other and with pyproject.toml.
 
 No image is built here (no Docker in CI's test job): release.yml builds it and smoke-tests it before pushing.
 """
@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 RELEASE = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
 README = (ROOT / "README.md").read_text(encoding="utf-8")
+PAGE = (ROOT / "docs" / "how-to" / "docker.md").read_text(encoding="utf-8")
 IMAGE = "ghcr.io/jeanmicheldurand/yamlboard"
 
 
@@ -41,7 +42,7 @@ def executable_extras() -> set[str]:
 
 
 def test_the_image_has_every_extra():
-    """A new extra in pyproject.toml must be decided for the image too: README says the image has every one."""
+    """A new extra in pyproject.toml must be decided for the image too: the Docker page says the image has every one."""
     assert image_extras() == set(metadata("yamlboard").get_all("Provides-Extra"))
 
 
@@ -75,9 +76,8 @@ def test_only_the_default_command_listens_on_every_interface():
 
 
 def test_every_mount_the_readme_names_is_prepared_in_the_image():
-    section = README.split("### Docker", 1)[1].split("\n## ", 1)[0]
     for path in ("/reports", "/app/.streamlit", "/app/logs"):
-        assert path in section and path in DOCKERFILE
+        assert path in PAGE and path in DOCKERFILE
     assert "chown yamlboard:yamlboard /app/logs" in DOCKERFILE      # the run log must be writable
 
 
@@ -109,4 +109,4 @@ def test_the_release_job_is_off_until_enabled_and_pushes_after_a_smoke_test():
 
 
 def test_the_readme_names_the_published_image():
-    assert f"{IMAGE}:" in README
+    assert f"{IMAGE}:" in README and f"{IMAGE}:" in PAGE
