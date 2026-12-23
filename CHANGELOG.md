@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The release workflow runs on `v*.*.*` tags only, so moving the floating `v1` tag no longer starts a release.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added
