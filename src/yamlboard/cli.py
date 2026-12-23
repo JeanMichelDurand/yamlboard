@@ -325,15 +325,14 @@ LOG_COLUMNS = ("time", "reader", "tid", "report", "view", "dashboard", "outcome"
 
 
 def _since(text: str) -> datetime:
-    """``2h``, ``7d`` back from now, or a day or a time (``2026-12-01``, ``2026-12-01 14:00``) on the log's clock:
-    the machine's local time, as the log writes it."""
+    """``2h``, ``7d`` back from now, or a day or a time (``2026-12-01``, ``2026-12-01 14:00``): in UTC, unless it
+    carries an offset (``+02:00``, ``Z``). Returned in UTC."""
     from yamlboard.fetch import duration
 
     text = text.strip()
     if text[-1:].lower() in ("s", "m", "h", "d"):  # a bare number is not taken as seconds: 20261201 is a day
         try:
-            local_now = datetime.now(timezone.utc).astimezone().replace(tzinfo=None)  # naive, as the log's times
-            return local_now - timedelta(seconds=duration(text))
+            return datetime.now(timezone.utc) - timedelta(seconds=duration(text))
         except ValueError:
             pass
     try:
@@ -341,7 +340,7 @@ def _since(text: str) -> datetime:
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a duration or a time: {text!r} (write 2h, 7d, 2026-12-01 or "
                                          "2026-12-01 14:00)") from None
-    return at.astimezone().replace(tzinfo=None) if at.tzinfo else at  # an offset: the same instant, local
+    return at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc)  # naive is UTC
 
 
 def _log(args: argparse.Namespace) -> int:
@@ -358,7 +357,7 @@ def _log(args: argparse.Namespace) -> int:
         and (reader is None or reader in (r.fields.get("email", ""), r.fields.get("sub", "").lower()))
         and (args.report is None or r.fields.get("report") == args.report)
     ]
-    table = [[r.time.isoformat(sep=" ", timespec="seconds"), r.reader, r.fields.get("tid", ""),
+    table = [[r.time.isoformat(timespec="seconds"), r.reader, r.fields.get("tid", ""),
               r.fields.get("report", ""), r.fields.get("view", ""), r.fields.get("dashboard", ""), r.outcome,
               "" if r.rows is None else str(r.rows), "" if r.seconds is None else f"{r.seconds:.3f}", r.run_id]
              for r in rows]
@@ -452,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="the log file, read with its rotated copies (default: yamlboard.log, the board's; "
                         "yamlboard-dev.log is the dev app's)")
     p.add_argument("--since", type=_since, metavar="WHEN",
-                   help="runs started since: 2h, 7d, 2026-12-01, 2026-12-01 14:00 (the log's clock: local time)")
+                   help="runs started since: 2h, 7d, 2026-12-01, 2026-12-01 14:00 (UTC unless an offset is given)")
     p.add_argument("--reader", help="a reader's email or subject id (sub), case ignored")
     p.add_argument("--report", help="a report's id")
     p.add_argument("--format", choices=["table", "csv"], default="table", help="output format (default: table)")

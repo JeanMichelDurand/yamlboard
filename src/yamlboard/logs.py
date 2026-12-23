@@ -22,7 +22,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -136,8 +136,11 @@ def check_dir(path: str | os.PathLike[str] | None = None, filename: str = "yamlb
 
 
 class _Formatter(logging.Formatter):
-    """yamlboard's format. A line after a record's first that starts like a record (a date) is indented: text a
+    """yamlboard's format, its time in UTC with its offset (``2026-12-23T11:21:04.123+00:00``). A line after a record's first that starts like a record (a date) is indented: text a
     reader controls (a database error quoting a value) cannot pass for a run of someone else's in ``read``."""
+
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        return datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
 
     def format(self, record: logging.LogRecord) -> str:
         first, *rest = super().format(record).split("\n")
@@ -172,7 +175,8 @@ def setup(filename: str = "yamlboard.log") -> logging.Logger:
 
 # --- reading the log back: ``yamlboard log`` -------------------------------------------------------------------
 
-_HEAD = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),(?P<ms>\d{3}) (?P<level>[A-Z]+) "
+# A record's head: its time in UTC with an offset (1.4 on), or asctime's local time (``2026-12-01 09:00:01,000``).
+_HEAD = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[.,]\d{3}(?:Z|[+-]\d{2}:\d{2})?) (?P<level>[A-Z]+) "
                    + re.escape(LOGGER) + r"(?: \[(?P<context>[^\]]*)\])? (?P<message>.*)$")
 _RUN = re.compile(r"^run (?P<id>[0-9a-f-]{36})(?P<rest>.*)$")
 _DONE = re.compile(r"^: (?P<rows>\d+) rows in (?P<seconds>[\d.]+) s$")
@@ -183,7 +187,7 @@ _FAILED = re.compile(r"^ failed after (?P<seconds>[\d.]+) s: (?P<error>.*)$")
 class Run:
     """One run of a statement as the log tells it, or one result the cache served (``outcome`` ``cached``)."""
 
-    time: datetime  # when it started, the log's clock (the machine's local time)
+    time: datetime  # when it started, in UTC
     run_id: str
     fields: dict[str, str] = field(default_factory=dict)
     outcome: str = "unfinished"  # ok, failed, dropped, cached; unfinished: no end in the files read
@@ -194,6 +198,13 @@ class Run:
     @property
     def reader(self) -> str:
         return self.fields.get("email") or self.fields.get("sub", "")
+
+
+def _when(text: str) -> datetime:
+    """A record's time in UTC. One without an offset is asctime's, before 1.4: the local time of the machine that
+    wrote it, taken as this machine's."""
+    at = datetime.fromisoformat(text.replace(",", ".").replace("Z", "+00:00"))
+    return (at if at.tzinfo else at.astimezone()).astimezone(timezone.utc)
 
 
 def _decode(text: str | None) -> dict[str, str]:
@@ -231,7 +242,7 @@ def _read_lines(lines: Iterable[str]) -> list[Run]:
         head = _HEAD.match(line.rstrip("\n"))
         if not head or not (run := _RUN.match(head["message"])):
             continue
-        at = datetime.fromisoformat(f"{head['time']}.{head['ms']}")
+        at = _when(head["time"])
         rid, rest = run["id"], run["rest"]
         if rest.startswith(" on "):
             runs[rid] = Run(at, rid, _decode(head["context"]))

@@ -96,6 +96,17 @@ def test_python_log_and_iso_times(tmp_path, con):
     assert df["time"].dt.microsecond.tolist() == [345000, 400000]
 
 
+def test_python_log_in_utc_with_an_offset(tmp_path, con):  # yamlboard 1.4 on writes this
+    p = tmp_path / "yamlboard.log"
+    p.write_text("2026-12-23T11:21:04.123+00:00 INFO yamlboard [report=sales] run 1 on duckdb\nSELECT 1\n"
+                 "2026-12-23T13:21:04.500+02:00 WARNING yamlboard run 1 failed\n")
+    fmt = files.LOG_FORMATS["python"]
+    df = con.sql(files.log_sql(str(p), fmt.pattern, fmt.columns)).df()
+    assert df["level"].tolist() == ["INFO", "WARNING"] and df["logger"].tolist() == ["yamlboard", "yamlboard"]
+    times = df["time"].dt.tz_convert("UTC")
+    assert [t.isoformat() for t in times] == ["2026-12-23T11:21:04.123000+00:00", "2026-12-23T11:21:04.500000+00:00"]
+
+
 def test_head(access):
     assert files.head(access, 2)[1].startswith("10.0.0.2")
 

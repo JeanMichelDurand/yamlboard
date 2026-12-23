@@ -50,8 +50,28 @@ def test_values_are_encoded_so_a_line_parses_back(captured):
     assert r.fields == {"report": "a b]c", "dashboard": "Sales overview"}
 
 
+def test_times_are_written_in_utc_with_their_offset(captured):
+    logging.getLogger(logs.LOGGER).info("run %s on duckdb://", UUID1)
+    line = captured.getvalue().splitlines()[0]
+    stamp = line.split(" ")[0]
+    assert len(stamp) == len("2026-12-23T11:21:04.123+00:00") and stamp.endswith("+00:00") and stamp[10] == "T"
+    [r] = logs.read_text(captured.getvalue())
+    assert r.time.tzinfo is not None
+    assert abs((datetime.now(timezone.utc) - r.time).total_seconds()) < 60
+
+
+def test_both_time_formats_read_back_in_utc():
+    text = (f"2026-12-02T10:00:00.250+00:00 INFO yamlboard run {UUID1} on x\n"
+            f"2026-12-02T12:00:00.000+02:00 INFO yamlboard run {UUID2} on x\n"
+            f"2026-12-02 10:00:00,000 INFO yamlboard run {UUID3} on x\n")
+    new, offset, old = logs.read_text(text)
+    assert new.time == datetime(2026, 12, 2, 10, 0, 0, 250000, tzinfo=timezone.utc)
+    assert offset.time == datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+    assert old.time == datetime(2026, 12, 2, 10, 0).astimezone().astimezone(timezone.utc)  # asctime: local time
+
+
 def test_a_message_line_cannot_forge_a_run(captured):
-    forged = f"2026-12-01 10:00:00,000 INFO yamlboard [email=ceo@example.com report=payroll] run {UUID3} on x"
+    forged = f"2026-12-01T10:00:00.000+00:00 INFO yamlboard [email=ceo@example.com report=payroll] run {UUID3} on x"
     with logs.context(sub="s-eve"):
         logging.getLogger(logs.LOGGER).warning("run %s failed after 0.010 s: bad value '\n%s'", UUID1, forged)
     runs = logs.read_text(captured.getvalue())
@@ -144,13 +164,13 @@ SELECT 1
 2026-12-01 09:00:01,500 INFO yamlboard run {UUID1}: 1 rows in 0.500 s
 """
 NEW = f"""\
-2026-12-02 10:00:00,000 INFO yamlboard [sub=s-ana email=ana@example.com report=sales view=Chart] run {UUID2} on x
+2026-12-02T10:00:00.000+00:00 INFO yamlboard [sub=s-ana email=ana@example.com report=sales view=Chart] run {UUID2} on x
 SELECT 2
-2026-12-02 10:00:00,100 WARNING yamlboard [sub=s-ana email=ana@example.com report=sales view=Chart] run {UUID2} \
+2026-12-02T10:00:00.100+00:00 WARNING yamlboard [sub=s-ana email=ana@example.com report=sales view=Chart] run {UUID2} \
 failed after 0.100 s: no such table
-2026-12-02 10:05:00,000 INFO yamlboard [sub=s-bob report=sales view=Chart] run {UUID2} served from the cache
-2026-12-03 11:00:00,000 INFO yamlboard [sub=s-bob report=ash view=Dashboard dashboard=Ops%20overview] run {UUID3} on x
-2026-12-03 11:00:00,000 INFO yamlboard [sub=s-bob report=ash view=Dashboard dashboard=Ops%20overview] run {UUID3} \
+2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=s-bob report=sales view=Chart] run {UUID2} served from the cache
+2026-12-03T11:00:00.000+00:00 INFO yamlboard [sub=s-bob report=ash view=Dashboard dashboard=Ops%20overview] run {UUID3} on x
+2026-12-03T11:00:00.000+00:00 INFO yamlboard [sub=s-bob report=ash view=Dashboard dashboard=Ops%20overview] run {UUID3} \
 dropped: the page that asked for it was rerun
 """
 
@@ -168,7 +188,8 @@ def test_read_joins_each_run_with_its_end_across_rotated_files(tmp_path):
     runs = logs.read(files)
     assert [(r.run_id, r.outcome, r.reader) for r in runs] == [
         (UUID1, "ok", ""), (UUID2, "failed", "ana@example.com"), (UUID2, "cached", "s-bob"), (UUID3, "dropped", "s-bob")]
-    assert runs[0].time == datetime(2026, 12, 1, 9, 0, 1) and runs[0].rows == 1 and runs[0].fields == {}
+    assert runs[0].time == datetime(2026, 12, 1, 9, 0, 1).astimezone().astimezone(timezone.utc)  # old: local
+    assert runs[0].rows == 1 and runs[0].fields == {}
     assert runs[1].error == "no such table" and runs[3].fields["dashboard"] == "Ops overview"
 
 
@@ -183,7 +204,7 @@ def test_log_command_filters_by_reader_report_and_since(tmp_path, capsys):
     assert cli.main(["log", "--log-dir", str(tmp_path), "--format", "csv", "--reader", "ANA@example.com"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == ",".join(cli.LOG_COLUMNS) and len(lines) == 2
-    assert lines[1].startswith("2026-12-02 10:00:00,ana@example.com,,sales,Chart,,failed,,0.100,")
+    assert lines[1].startswith("2026-12-02T10:00:00+00:00,ana@example.com,,sales,Chart,,failed,,0.100,")
 
     cli.main(["log", "--log-dir", str(tmp_path), "--format", "csv", "--reader", "s-bob", "--report", "ash"])
     assert [r.split(",")[6] for r in capsys.readouterr().out.splitlines()[1:]] == ["dropped"]
@@ -193,12 +214,11 @@ def test_log_command_filters_by_reader_report_and_since(tmp_path, capsys):
     assert table[0].split() == list(cli.LOG_COLUMNS) and len(table) == 3 and "Ops overview" in table[2]
 
 
-def test_since_reads_offsets_and_compact_days():
-    assert cli._since("20261201") == datetime(2026, 12, 1)
-    utc = cli._since("2026-12-01T14:00Z")
-    assert utc.tzinfo is None and utc == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc).astimezone().replace(
-        tzinfo=None)
-    assert (datetime.now() - cli._since("2h")).total_seconds() == pytest.approx(7200, abs=60)  # noqa: DTZ005
+def test_since_is_utc_and_reads_offsets_and_compact_days():
+    assert cli._since("20261201") == datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert cli._since("2026-12-01 14:00") == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)  # naive is UTC
+    assert cli._since("2026-12-01T16:00+02:00") == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
+    assert (datetime.now(timezone.utc) - cli._since("2h")).total_seconds() == pytest.approx(7200, abs=60)
 
 
 def test_log_command_says_when_there_is_no_log(tmp_path, capsys):

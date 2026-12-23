@@ -620,10 +620,10 @@ In advanced mode, the *SQL* expander under a result shows its run id. A result r
 `--cache-ttl`) shows the id of the run that produced it.
 
 ```text
-2026-10-02 11:14:06,780 INFO yamlboard [report=sales view=Detail] run 1293ca53-… on duckdb:///:memory:
+2026-10-02T11:14:06.780+00:00 INFO yamlboard [report=sales view=Detail] run 1293ca53-… on duckdb:///:memory:
 SELECT … LIMIT 50
 -- binds: {'start': datetime.date(2025, 10, 1), 'end': datetime.date(2026, 10, 2)}
-2026-10-02 11:14:06,783 INFO yamlboard [report=sales view=Detail] run 1293ca53-…: 50 rows in 0.004 s
+2026-10-02T11:14:06.783+00:00 INFO yamlboard [report=sales view=Detail] run 1293ca53-…: 50 rows in 0.004 s
 ```
 
 ### Who ran what
@@ -642,11 +642,13 @@ Without `access.yml` nobody signs in and no reader is logged. A result the cache
 nothing, but is logged too, with the reader who saw it and the id of the run that produced it:
 
 ```text
-2026-12-02 10:05:00,000 INFO yamlboard [sub=Ab3x… tid=0a1b… email=bob@example.com report=sales view=Chart] run 1293ca53-… served from the cache
+2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=Ab3x… tid=0a1b… email=bob@example.com report=sales view=Chart] run 1293ca53-… served from the cache
 ```
 
-Values are percent-encoded (a space is `%20`). The times are the machine's local time, as Python's logging writes
-them.
+Values are percent-encoded (a space is `%20`). Times are UTC, in ISO 8601 with their offset
+(`2026-12-23T11:21:04.123+00:00`), since yamlboard 1.4. Logs written before it carry Python's local `asctime`
+(`2026-10-02 11:14:06,780`): `yamlboard log`, `yamlboard fetch` and the dev app's *Python logging* format still read
+them, as the local time of the machine reading them.
 
 `yamlboard log` reads the log back, its rotated files included, and lists one line per run, oldest first: time,
 reader (the email, else the subject), tenant, report, view, dashboard, outcome (`ok`, `failed`, `dropped`,
@@ -659,7 +661,7 @@ yamlboard log --since "2026-12-01 14:00" --report sales --format csv > runs.csv
 yamlboard log --log-dir /var/log/yamlboard --file yamlboard-dev.log
 ```
 
-`--since` takes a duration back from now (`2h`, `7d`) or a time on the log's clock; `--reader` an email or a
+`--since` takes a duration back from now (`2h`, `7d`) or a time, UTC unless it carries an offset; `--reader` an email or a
 subject, case ignored; `--report` a report id. A run whose start is in a file already rotated out is not listed,
 unless it failed: a failure is listed from its `WARNING` line alone, so `YAMLBOARD_LOG_LEVEL=WARNING` still lists
 who failed what. Inside a record, a line that starts with a date (a database error quoting a value) is indented, so
