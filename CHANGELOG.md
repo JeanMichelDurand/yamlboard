@@ -8,10 +8,47 @@
   ODBC Driver 18). BigQuery and SQL Server have no exact median aggregate: a report offering `median` is refused
   there, as on MariaDB. SQL Server needs 2022 or later (`DATETRUNC`) and sums integers and counts as `BIGINT`. None has run on a real account yet: their SQL
   is parsed by sqlglot and sent through a mocked connection in the tests. See the three new how-to pages.
+- **A JSON Schema for report files**, published at `docs/schema/report.json` and printed by `yamlboard schema`
+  (`-o FILE` writes it). An editor with the YAML Language Server completes keys, shows each description and flags a
+  wrong value as you type. Built from the model `validate` reads; a test keeps the published copy in step and runs
+  every example report through it. See `docs/how-to/editor.md`.
+- **Maps on dashboards.** A cell of a report that has a `map` section draws its map when its view was saved on the
+  Map (without the Chart), or was never given rows, as the Reports page opens it. See `docs/concepts/dashboards.md`.
+- **A cell says its filters.** Under a chart's title: every filter it runs with, its view's and the dashboard's
+  variables (`Region: North, South`, `Amount: 10 to 50`), not only the variables.
+
+- **One date picker for the cells.** A dashboard filter (`variables`) can be on a date field: a from-to picker above
+  the grid filters every chart whose report has that field, in place of its own filter on it. In the file:
+  `{"field": "order_date", "values": ["2026-01-01", "2026-03-31"]}`.
 
 ### Changed
 - The values a filter picks from are read with `GROUP BY`, not `SELECT DISTINCT` (same rows): SQL Server orders a
   `DISTINCT` only by what it selects.
+
+### Fixed
+- **Legends fit.** A legend of many values wraps into rows to the chart's width, where it ran in one row past the
+  edge of the chart and was cut. A long label is shortened (the tooltip has it whole). Reports page and dashboards.
+
+## 1.6.0 (2026-12-23)
+
+### Added
+- **`cache:` per report and per datasource** (`10m`, `90s`, `2h`, `off`): how long the board reuses a result. A
+  report's own wins, then its datasource's (`name: {url: ..., cache: 5m}` in `datasources.yml`), then
+  `--cache-ttl`; `--cache-ttl 0` still turns every cache off. Each duration has its own cache, so reports with different ones do not clear each other. Results
+  stay keyed by the reader's values. See `docs/how-to/cache.md`.
+- **A link reopens the filtered view.** The page address now holds each report's filters, period and parameters
+  (`<id>:filters`, `<id>:period:<start>`, `<id>:param:<name>`), written as they change. A value the report no longer
+  allows is left out, with a notice. Row-level security values never come from the address. See
+  `docs/how-to/share-a-link.md`.
+
+### Fixed
+- The release workflow runs on `v*.*.*` tags only, so moving the floating `v1` tag no longer starts a release.
+- **A filter removed from the Filters list no longer comes back.** The chart kept its last click and reported it again
+  when a removed filter redrew it; a click is now taken once.
+- **The map draws one world**, not three side by side when zoomed out on a wide window.
+- The map's subtitle says "rows at N locations" at the finest grid, not "places that add up".
+- The earthquake example offers more: average, median, min and max of magnitude and depth, a region to group by, and
+  the distinct count of regions and events.
 
 ## 1.5.0 (2026-12-23)
 

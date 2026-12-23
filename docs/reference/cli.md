@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: validate, check, sql, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: validate, check, sql, schema, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -13,6 +13,7 @@ yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR]
+yamlboard schema [-o FILE]
 yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all]
 yamlboard cases [--delete NAME]
 # who ran what, from the run log
@@ -37,6 +38,7 @@ to Streamlit.
 | `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
 | `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |
 | `lite` | Writes [yamlboard lite](../concepts/lite.md) as a static site into OUT (its `app/` is replaced); `--gallery`: the [example packs](../how-to/gallery.md) it offers |
+| `schema` | Prints the [JSON Schema](../how-to/editor.md) of a report file; `-o FILE` writes it |
 | `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
 | `export` | Runs a report headless and writes a CSV or Excel file: [scheduled exports](../how-to/export.md); exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
@@ -47,7 +49,7 @@ to Streamlit.
 |---|---|---|
 | `--log-dir DIR` | `YAMLBOARD_LOG_DIR` | Where the [run log](../how-to/run-log.md) is written (default `logs/`) |
 | | `YAMLBOARD_LOG_LEVEL` | `WARNING` keeps only the failures |
-| `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; `0`: off |
+| `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
 | `--datasources FILE` | | Default: `datasources.yml` in the reports folder |
 | | `YAMLBOARD_CASES` | Where `fetch` keeps its cases (default `~/yamlboard-cases`) |

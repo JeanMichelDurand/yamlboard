@@ -349,6 +349,20 @@ def test_a_filter_added_from_the_chart_is_flagged_once(app):
     assert not app.toast and not [h for h in app.get("html") if "NEW" in h.proto.body]
 
 
+def test_a_click_on_the_chart_is_not_applied_again_after_a_filter_is_removed(app):
+    # AppTest cannot click a Vega chart. What it can show: a click's selection is consumed once, the chart is keyed on
+    # the number of clicks taken, so a selection kept by the browser under an earlier key (reported again when a
+    # filter removed redraws the chart) adds no filter and the removed filter stays removed. Seen in Chromium: the
+    # first filter came back when the second was removed.
+    app.run()
+    assert "sales:chart_pick:0" in app.session_state  # the chart waits for its first click
+    app.session_state["sales:chart_picks"] = 2
+    app.run()
+    assert not app.exception and not app.error
+    assert "sales:chart_pick:2" in app.session_state and "sales:chart_pick:0" not in app.session_state
+    assert not app.session_state["sales:filters"]
+
+
 def test_key_class_follows_the_frontend():
     from yamlboard.report_view import key_class
 

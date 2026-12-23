@@ -25,7 +25,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 from yamlboard import logs, times, xlsx
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
-from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, load_reports
+from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, cache_seconds, load_reports
 
 log = logging.getLogger("yamlboard")
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement.
@@ -139,16 +139,35 @@ def shown_url(url: str) -> str:
 
 def load_datasources(path: str | Path) -> dict[str, str]:
     """``name: sqlalchemy-url`` pairs; ``${VAR}`` is expanded when the engine is created."""
+    return read_datasources(path)[0]
+
+
+def read_datasources(path: str | Path) -> tuple[dict[str, str], dict[str, int]]:
+    """Each datasource's URL, and the ``cache`` of those that set one (seconds). An entry is ``name: url``, or
+    ``name: {url: ..., cache: 10m}``: the cache its reports use unless they set their own."""
     path = Path(path)
     if not path.exists():
-        return {"default": "duckdb:///:memory:"}
+        return {"default": "duckdb:///:memory:"}, {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as e:
         raise ValueError(f"{path}: invalid YAML (quote URLs that contain ':'): {e}") from e
-    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
-        raise ValueError(f"{path}: expected 'name: url' pairs")
-    return data
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected 'name: url' pairs")  # noqa: TRY004 — a bad file, reported as ValueError
+    urls: dict[str, str] = {}
+    caches: dict[str, int] = {}
+    for name, entry in data.items():
+        if isinstance(entry, dict) and isinstance(entry.get("url"), str) and set(entry) <= {"url", "cache"}:
+            try:
+                if (seconds := cache_seconds(entry.get("cache"))) is not None:
+                    caches[str(name)] = seconds
+            except ValueError as e:
+                raise ValueError(f"{path}: datasource {name!r}: {e}") from None
+            entry = entry["url"]
+        if not isinstance(entry, str):
+            raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:' and 'cache:'")  # noqa: TRY004
+        urls[str(name)] = entry
+    return urls, caches
 
 
 def _secret_names(url: str) -> set[str]:
@@ -374,7 +393,10 @@ class Workspace:
     @classmethod
     def open(cls, reports_dir: str | Path, datasources_file: str | Path | None = None) -> Workspace:
         reports, errors = load_reports(reports_dir)
-        datasources = load_datasources(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
+        datasources, caches = read_datasources(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
+        # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
+        reports = {k: r.model_copy(update={"cache": caches[r.datasource]})
+                   if r.cache is None and r.datasource in caches else r for k, r in reports.items()}
         for report in reports.values():
             if report.datasource not in datasources:
                 errors[report.id] = f"report {report.id!r}: unknown datasource {report.datasource!r}"

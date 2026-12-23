@@ -7,7 +7,8 @@ description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Databrick
 
 `datasources.yml`, next to the reports (or `--datasources FILE`), holds one SQLAlchemy URL per name. A report names
 its datasource with `datasource:` (default `default`). `${VAR}` is read from the environment, so no password is
-written in the file. Quote the URLs.
+written in the file. Quote the URLs. An entry can also be `name: {url: ..., cache: 10m}`: how long its reports
+reuse a result ([Cache query results](../how-to/cache.md)).
 
 ```yaml
 default: "duckdb:///data/warehouse.duckdb"

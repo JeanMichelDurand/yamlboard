@@ -13,9 +13,10 @@ comes. Drawn cell after cell, the page grew one chart at a time, each waiting fo
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import pandas as pd
@@ -23,7 +24,7 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
-from yamlboard import charts, dashboards, logs, settings, times
+from yamlboard import charts, dashboards, logs, maps, settings, times
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
@@ -38,6 +39,7 @@ from yamlboard.board import (
 )
 from yamlboard.charts import measure_label
 from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings, Variable
+from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when, dialect_of, engine_for
 from yamlboard.schema import ChartType, Grain, Report
 
@@ -143,6 +145,28 @@ def view_flag(c: Cell, report: Report, name: str) -> bool:
     return bool(c.view.get(name, getattr(report.view, name)))
 
 
+def is_date(name: str) -> bool:
+    """The variable is on a date field (in the first report that has it): one date picker, not a list of values."""
+    for c in dashboard.cells:
+        if (report := cell_report(c)) is not None and (f := report.field_map.get(name)) is not None and f.filterable:
+            return f.type.temporal
+    return False
+
+
+def days_of(values: Sequence[Any]) -> tuple[date, ...]:
+    """A date variable's days as a file writes them (ISO text) or the picker holds them; none unless two."""
+    days = []
+    for v in values:
+        if v is None:  # an open end is no picker's
+            return ()
+        try:
+            days.append(times.parse_date(v) if isinstance(v, str) and times.is_day(v) else
+                        times.parse_timestamp(v).date() if isinstance(v, str) else v)
+        except ValueError:  # not a day: the variable is not filtered, as one with a single day is
+            return ()
+    return tuple(days) if len(days) == 2 else ()
+
+
 def init() -> None:
     """The dashboard's state as its file says it, for what the page does not hold yet."""
     d = dashboard
@@ -156,7 +180,7 @@ def init() -> None:
     state.setdefault(P + "vars", [v.field for v in d.variables])
     state.setdefault(P + "colors", {f: dict(c) for f, c in d.colors.items()})
     for v in d.variables:
-        state.setdefault(P + f"var:{v.field}", list(v.values))
+        state.setdefault(P + f"var:{v.field}", days_of(v.values) if is_date(v.field) else list(v.values))
     for c in d.cells:
         k, own = P + f"c{c.key}:", c.settings
         state.setdefault(k + "period", own.period or UNSET)
@@ -199,7 +223,8 @@ def own(c: Cell) -> Settings:
 
 
 def variables() -> list[Variable]:
-    return [Variable(f, tuple(state.get(P + f"var:{f}") or ())) for f in state[P + "vars"]]
+    return [Variable(f, days_of(state.get(P + f"var:{f}") or ()) if is_date(f) else tuple(state.get(P + f"var:{f}") or ()))
+            for f in state[P + "vars"]]
 
 
 def layout() -> list[Cell]:
@@ -267,7 +292,7 @@ def filter_fields() -> dict[str, str]:
     for c in dashboard.cells:
         if (report := cell_report(c)) is not None:
             for f in report.field_map.values():
-                if f.filterable and not f.type.temporal:
+                if f.filterable:
                     out.setdefault(f.name, f.title)
     return out
 
@@ -286,7 +311,7 @@ def values_of(name: str) -> list[Any]:
             params = q.coerce_parameters(report, p.raw_params, reader_values())
             stmt = q.distinct_values(report, dialect_of(engine_for(ws.url(report))), params, name, limit=VALUES_LIMIT,
                                      columns_map=resolved_columns(ws.url(report), report.model_dump_json(), params))
-            found |= {v for v in fetch(ws.url(report), stmt.sql, stmt.binds)[name].tolist() if not pd.isna(v)}
+            found |= {v for v in fetch(ws.url(report), stmt.sql, stmt.binds, report.cache)[name].tolist() if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
             continue
     found |= set(state.get(P + f"var:{name}") or ())  # a value picked stays, though no longer in the data
@@ -307,9 +332,15 @@ bar.selectbox("Grain", [UNSET, *Grain], key=P + "grain", width=150, **KEEP,
               help="Of every chart's date fields, but those with a grain of their own (:material/tune:).")
 for name in state[P + "vars"]:
     with shown_errors():
-        bar.multiselect(fields.get(name, name), values_of(name), key=P + f"var:{name}", width=220, **KEEP,
-                        placeholder="All", format_func=str,
-                        help="Filters every chart whose report has this field, in place of its own filter on it.")
+        if is_date(name):
+            state.setdefault(P + f"var:{name}", ())
+            bar.date_input(fields.get(name, name) + " (UTC)", key=P + f"var:{name}", width=240, **KEEP,
+                           help="One date picker for every chart whose report has this field, from the first day "
+                                "to the last, in place of its own filter on it. Empty: not filtered.")
+        else:
+            bar.multiselect(fields.get(name, name), values_of(name), key=P + f"var:{name}", width=220, **KEEP,
+                            placeholder="All", format_func=str,
+                            help="Filters every chart whose report has this field, in place of its own filter on it.")
 bar.toggle("Edit layout", key=P + "edit", **KEEP)
 bar.button(":material/restart_alt:", key=P + "reset", type="tertiary", on_click=reset,
            help="Back to the dashboard's file: its settings, variables and layout.")
@@ -375,6 +406,10 @@ def open_in_board(report: Report, keys: dict) -> None:
     st.switch_page(REPORT_PAGE, query_params={"report": report.id})
 
 
+PAGE_PX = 940  # the grid's width in the board's wide layout on a 1400 px window (measured in Chromium)
+CARD_PADDING_PX = 40  # a cell's border and padding
+
+
 @dataclass(frozen=True)
 class Pending:
     """A cell drawn but for its chart: the slot the chart goes in, and what its query needs."""
@@ -386,6 +421,8 @@ class Pending:
     url: str
     height: int
     dashboard: str  # its label, for the run log
+    width: int = charts.LEGEND_WIDTH  # pixels its legend may take (see ``charts.fit_legend``)
+    key: int = 0  # the cell's, which names its map across reruns
 
 
 def tune(cell: Cell, report: Report, plan: Plan) -> None:
@@ -406,11 +443,11 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
             state[k + "grain"] = UNSET
         st.selectbox("Grain", [UNSET, *grains], key=k + "grain", **KEEP,
                      format_func=lambda g: grain_name(g, "The dashboard's"))
-    st.selectbox("Chart", [UNSET, *ChartType], key=k + "chart", format_func=chart_name, **KEEP)
-    st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
-              help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
-    st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
-              help="The time axis runs from the first period with data to the last.")
+    if plan.mode != "Map":  # a map has no chart type, nor periods to trim
+        st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
+                  help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
+        st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
+                  help="The time axis runs from the first period with data to the last.")
 
     def clear() -> None:  # not popped: the page would put the file's own settings back
         for name in ("period", "grain", "chart"):
@@ -466,8 +503,7 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
     text.markdown(f"**{title_of(cell)}**")
     day = times.frozen()
     period = f"{plan.period} to {day}" if plan.period in {v[0] for v in times.PERIODS.values()} and day else plan.period
-    filtered = [f"{fields.get(v.field, v.field)}: {', '.join(map(str, v.values))}" for v in variables()
-                if v.values and v.field in report.field_map]
+    filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
     text.caption(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x))
     icons = header.container(horizontal=True, width="content", gap="small")
     if plan.skipped:
@@ -485,7 +521,8 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
         open_in_board(report, plan.keys)
     slot = st.empty()
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
-    return Pending(slot, report, plan, params, ws.url(report), cell.height, dashboard.label)
+    cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
+    return Pending(slot, report, plan, params, ws.url(report), cell.height, dashboard.label, cell_px, cell.key)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -497,15 +534,51 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         cmap = resolved_columns(p.url, p.report.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
         dialect = dialect_of(engine_for(p.url))
+        if p.plan.mode == "Map":
+            return map_result(p, dialect, cmap)
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
                            limit=q.MAX_GROUPS + 1, columns_map=cmap)
-        df = fetch(p.url, stmt.sql, stmt.binds)
+        df = fetch(p.url, stmt.sql, stmt.binds, p.report.cache)
         spans = {}
         if p.plan.hide_partial:
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
                 span = q.extents(p.report, dialect, p.params, g, p.plan.filters, columns_map=cmap)
-                spans[g] = fetch(p.url, span.sql, span.binds)
+                spans[g] = fetch(p.url, span.sql, span.binds, p.report.cache)
         return df, spans
+
+
+def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.DataFrame, dict]:
+    """A map cell's places (``q.map_cells`` on the grid ``q.map_levels`` picks), and what draws them."""
+    if not p.plan.measures:
+        return pd.DataFrame(), {"map": None, "measure": None}
+    m = p.plan.measures[0]
+    if m.aggregation not in q.MAP_AGGREGATIONS:
+        return pd.DataFrame(), {"map": None, "measure": m}
+    probe = q.map_levels(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
+    levels = fetch(p.url, probe.sql, probe.binds).iloc[0].to_dict()
+    size = q.map_grid(levels)
+    stmt = q.map_cells(p.report, dialect, p.params, size, p.plan.filters, m, columns_map=cmap)
+    cells = fetch(p.url, stmt.sql, stmt.binds)
+    signature = f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}"
+    return cells, {"map": size, "measure": m, "signature": signature}
+
+
+def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
+    report, m = p.report, info["measure"]
+    if m is None:
+        st.info("Pick a measure.", icon=":material/functions:")
+        return
+    label = measure_label(report, m)
+    if info["map"] is None:
+        st.info(f"A map cannot show the {label[:1].lower() + label[1:]}: pick a count, a sum, an average, a min or "
+                "a max.", icon=":material/map:")
+        return
+    if len(cells) > q.MAX_CELLS:
+        st.warning(f"More than {q.MAX_CELLS:,} cells: showing {q.MAX_CELLS:,}. Add a filter.", icon=":material/warning:")
+    cells = cells.head(q.MAX_CELLS)
+    measure = maps.map_measure(m.field, m.aggregation, label)
+    maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:c{p.key}:map",
+                   color=report.view.color or charts.PALETTE[0], signature=info["signature"], height=p.height)
 
 
 def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
@@ -519,6 +592,9 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         return None
     except DB_ERRORS as e:
         db_error(e)
+        return None
+    if plan.mode == "Map":
+        draw_map(p, df, spans)
         return None
     rows, columns = plan.groups()
     if len(df) > q.MAX_GROUPS:
@@ -548,7 +624,8 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
     chart = charts.build(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
-                         color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt)
+                         color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt,
+                         legend_width=p.width)
     st.altair_chart(chart.properties(height=p.height))
     return (dim, values) if dim else None
 

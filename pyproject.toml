@@ -1,6 +1,6 @@
 [project]
 name = "yamlboard"
-version = "1.5.0"
+version = "1.6.0"
 description = "Declare a SQL report in YAML; get a chart and a table you can filter and aggregate, on the fields the report allows."
 readme = "README.md"
 license = "MIT"
@@ -89,6 +89,7 @@ dev = [
     "pytest>=9.1",      # 8.0.0 and 9.0.0 miss the log records three tests read, 9.1.0 does not (2026-12-23)
     "yamlboard[auth]",  # the sign-in tests: a bare `uv sync` runs the whole suite (a lean install skips them)
     "sqlglot>=25",      # parses the SQL of the dialects no CI job runs (tests/test_more_databases.py)
+    "jsonschema>=4",    # tests/test_report_schema.py imports it: streamlit and altair bring it, a lean install must not rely on that
 ]
 docs = [
     "mkdocs-material>=9.5",

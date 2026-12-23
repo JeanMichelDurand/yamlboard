@@ -34,7 +34,7 @@ jobs:
           echo "end=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       # Pin a release tag; extras: your database's driver (postgres, snowflake, oracle, mariadb), and auth if the
       # reports have an access.yml.
-      - uses: JeanMichelDurand/yamlboard@v1.5.0
+      - uses: JeanMichelDurand/yamlboard@v1.6.0
         with:
           reports: reports
           extras: postgres,auth

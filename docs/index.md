@@ -36,6 +36,7 @@ MariaDB/MySQL and SQLite: CSV, Parquet, JSON and log files included.
 | Look up a key | [Report YAML reference](reference/report-yaml.md) |
 | Compare it with Metabase, Evidence, Redash or Streamlit | [Compared with](compare/index.md) |
 | Try a ready-made report pack | The [examples gallery](how-to/gallery.md), opened in one click from lite |
+| See what comes next | The [roadmap](https://github.com/JeanMichelDurand/yamlboard/blob/main/ROADMAP.md) |
 | Try it with nothing installed | [yamlboard lite](https://jeanmicheldurand.github.io/yamlboard/), in your browser: your file stays on your machine |
 
 ## The three programs
