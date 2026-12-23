@@ -1,0 +1,1065 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json",
+  "$defs": {
+    "Aggregation": {
+      "enum": [
+        "AVERAGE",
+        "AVG",
+        "Average",
+        "Avg",
+        "COUNT",
+        "COUNT_DISTINCT",
+        "Count",
+        "Count_distinct",
+        "DISTINCTCOUNT",
+        "Distinctcount",
+        "MAX",
+        "MEAN",
+        "MEDIAN",
+        "MIN",
+        "Max",
+        "Mean",
+        "Median",
+        "Min",
+        "SUM",
+        "Sum",
+        "average",
+        "avg",
+        "count",
+        "count_distinct",
+        "distinctcount",
+        "max",
+        "mean",
+        "median",
+        "min",
+        "sum"
+      ],
+      "title": "Aggregation",
+      "type": "string"
+    },
+    "AxisDef": {
+      "description": "A value axis's format (Excel's *Format axis*): its bounds (raw values; none: from the data), a log scale, its\nlabels' units, decimals (none: as the axis picks), and a text before and after them (``$``, `` €``).",
+      "properties": {
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The lowest value shown (raw); none: from the data",
+          "title": "Min"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The highest value shown (raw), above `min`; none: from the data",
+          "title": "Max"
+        },
+        "log": {
+          "default": false,
+          "description": "A log scale: zero and negative values are left out",
+          "title": "Log",
+          "type": "boolean"
+        },
+        "units": {
+          "$ref": "#/$defs/Units",
+          "default": "none",
+          "description": "How the labels read the values"
+        },
+        "decimals": {
+          "anyOf": [
+            {
+              "maximum": 6,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "0 to 6; none: as the axis picks",
+          "title": "Decimals"
+        },
+        "prefix": {
+          "default": "",
+          "description": "A text before each label, 8 characters at most",
+          "maxLength": 8,
+          "title": "Prefix",
+          "type": "string"
+        },
+        "suffix": {
+          "default": "",
+          "description": "A text after each label, 8 characters at most",
+          "maxLength": 8,
+          "title": "Suffix",
+          "type": "string"
+        }
+      },
+      "title": "AxisDef",
+      "type": "object"
+    },
+    "AxisSide": {
+      "enum": [
+        "primary",
+        "secondary"
+      ],
+      "title": "AxisSide",
+      "type": "string"
+    },
+    "ChartType": {
+      "enum": [
+        "AREA",
+        "Area",
+        "BAR",
+        "BAR-100",
+        "BAR-PERCENT",
+        "BAR-STACKED",
+        "BAR_H",
+        "BAR_PERCENT",
+        "Bar",
+        "Bar-100",
+        "Bar-percent",
+        "Bar-stacked",
+        "Bar_h",
+        "Bar_percent",
+        "COLUMN",
+        "COLUMN-100",
+        "COLUMN-PERCENT",
+        "COLUMN-STACKED",
+        "COLUMN_PERCENT",
+        "Column",
+        "Column-100",
+        "Column-percent",
+        "Column-stacked",
+        "Column_percent",
+        "DONUT",
+        "Donut",
+        "LINE",
+        "Line",
+        "PIE",
+        "Pie",
+        "STACKED-BAR",
+        "STACKED-COLUMN",
+        "STACKED_BAR",
+        "STACKED_COLUMN",
+        "Stacked-bar",
+        "Stacked-column",
+        "Stacked_bar",
+        "Stacked_column",
+        "area",
+        "bar",
+        "bar-100",
+        "bar-percent",
+        "bar-stacked",
+        "bar_h",
+        "bar_percent",
+        "column",
+        "column-100",
+        "column-percent",
+        "column-stacked",
+        "column_percent",
+        "donut",
+        "line",
+        "pie",
+        "stacked-bar",
+        "stacked-column",
+        "stacked_bar",
+        "stacked_column"
+      ],
+      "title": "ChartType",
+      "type": "string"
+    },
+    "Empty": {
+      "description": "How a chart shows an empty cell: a period with no rows, a split value missing at a row group (Excel's\n*Hidden and empty cells*).",
+      "enum": [
+        "gaps",
+        "zero",
+        "connect"
+      ],
+      "title": "Empty",
+      "type": "string"
+    },
+    "FieldDef": {
+      "description": "A column of the report's SQL result, and what users may do with it.",
+      "properties": {
+        "name": {
+          "description": "The SQL column, matched ignoring case; output keys use it exactly as written",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/FieldType",
+          "default": "string",
+          "description": "The value type: dates and timestamps are ISO-8601, UTC"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the board shows; default: the name",
+          "title": "Label"
+        },
+        "visible": {
+          "default": true,
+          "description": "Shown in the detail table",
+          "title": "Visible",
+          "type": "boolean"
+        },
+        "filterable": {
+          "default": false,
+          "description": "Readers may filter on it",
+          "title": "Filterable",
+          "type": "boolean"
+        },
+        "groupable_rows": {
+          "default": false,
+          "description": "Readers may group rows by it",
+          "title": "Groupable Rows",
+          "type": "boolean"
+        },
+        "groupable_columns": {
+          "default": false,
+          "description": "Readers may split columns by it. `groupable: true` sets both groupable keys",
+          "title": "Groupable Columns",
+          "type": "boolean"
+        },
+        "grains": {
+          "default": [],
+          "description": "The time buckets a date or timestamp is grouped by; `all`: every grain the type allows (minute to year, day to year on a date)",
+          "title": "Grains",
+          "anyOf": [
+            {
+              "const": "all"
+            },
+            {
+              "const": "ALL"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Grain"
+              }
+            }
+          ]
+        },
+        "measures": {
+          "default": [],
+          "description": "The aggregations readers may pick; sum, avg, min, max and median need an integer or number field",
+          "items": {
+            "$ref": "#/$defs/Aggregation"
+          },
+          "title": "Measures",
+          "type": "array"
+        },
+        "exclude": {
+          "default": false,
+          "description": "Left out of the report: the board neither shows nor uses it",
+          "title": "Exclude",
+          "type": "boolean"
+        },
+        "colors": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "A value's colour in a chart, by the value as text: `{CPU: \"#00cc00\"}`, `\"(empty)\"` for NULL",
+          "title": "Colors",
+          "type": "object"
+        },
+        "groupable": {
+          "type": "boolean",
+          "description": "Shortcut: sets both `groupable_rows` and `groupable_columns`"
+        },
+        "mapping": {
+          "type": "string",
+          "description": "The legacy name of `name`"
+        }
+      },
+      "required": [],
+      "title": "FieldDef",
+      "type": "object",
+      "anyOf": [
+        {
+          "required": [
+            "name"
+          ]
+        },
+        {
+          "required": [
+            "mapping"
+          ]
+        }
+      ]
+    },
+    "FieldType": {
+      "enum": [
+        "BOOL",
+        "BOOLEAN",
+        "Bool",
+        "Boolean",
+        "DATE",
+        "DATETIME",
+        "DECIMAL",
+        "DOUBLE",
+        "Date",
+        "Datetime",
+        "Decimal",
+        "Double",
+        "FLOAT",
+        "Float",
+        "INT",
+        "INTEGER",
+        "Int",
+        "Integer",
+        "MNEMO",
+        "Mnemo",
+        "NUMBER",
+        "Number",
+        "STRING",
+        "String",
+        "TEXT",
+        "TIMESTAMP",
+        "Text",
+        "Timestamp",
+        "UUID",
+        "Uuid",
+        "VARCHAR",
+        "Varchar",
+        "bool",
+        "boolean",
+        "date",
+        "datetime",
+        "decimal",
+        "double",
+        "float",
+        "int",
+        "integer",
+        "mnemo",
+        "number",
+        "string",
+        "text",
+        "timestamp",
+        "uuid",
+        "varchar"
+      ],
+      "title": "FieldType",
+      "type": "string"
+    },
+    "Grain": {
+      "enum": [
+        "ANNEE",
+        "ANNÉE",
+        "Annee",
+        "Année",
+        "DAY",
+        "DAYS",
+        "Day",
+        "Days",
+        "HEURES",
+        "HOUR",
+        "HOURS",
+        "Heures",
+        "Hour",
+        "Hours",
+        "JOUR",
+        "Jour",
+        "MINUTE",
+        "MINUTES",
+        "MOIS",
+        "MONTH",
+        "MONTHS",
+        "Minute",
+        "Minutes",
+        "Mois",
+        "Month",
+        "Months",
+        "QUARTER",
+        "QUARTERS",
+        "Quarter",
+        "Quarters",
+        "SEMAINE",
+        "Semaine",
+        "TRIMESTRE",
+        "Trimestre",
+        "WEEK",
+        "WEEKS",
+        "Week",
+        "Weeks",
+        "YEAR",
+        "YEARS",
+        "Year",
+        "Years",
+        "annee",
+        "année",
+        "day",
+        "days",
+        "heures",
+        "hour",
+        "hours",
+        "jour",
+        "minute",
+        "minutes",
+        "mois",
+        "month",
+        "months",
+        "quarter",
+        "quarters",
+        "semaine",
+        "trimestre",
+        "week",
+        "weeks",
+        "year",
+        "years"
+      ],
+      "title": "Grain",
+      "type": "string"
+    },
+    "GraphDef": {
+      "description": "The edges of the Graph view: each row links its ``source`` node to its ``target`` node, and the rows of one\npair are one edge, weighed by the measure picked. ``source_kind`` and ``target_kind``: fields whose value colours\na node (by the field's ``colors``, else the palette); ``label``: a field an edge of a single row shows.\n``direction``: ``LR`` (left to right, the default) or ``TB`` (top to bottom). ``wrap``: the steps a line holds\nbefore the next one starts under it (beside it, top to bottom), for a long chain; ``auto``: as many as fill the\ncard best; none: one line. The reader can change it in the view.",
+      "properties": {
+        "source": {
+          "description": "The field of the node a row starts from",
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "description": "The field of the node a row goes to",
+          "title": "Target",
+          "type": "string"
+        },
+        "source_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A field whose value colours the source node",
+          "title": "Source Kind"
+        },
+        "target_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A field whose value colours the target node",
+          "title": "Target Kind"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A field an edge of a single row shows",
+          "title": "Label"
+        },
+        "direction": {
+          "default": "LR",
+          "description": "`LR` (left to right) or `TB` (top to bottom)",
+          "title": "Direction",
+          "type": "string"
+        },
+        "wrap": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Steps per line for a long chain, from 2, or `auto`; none: one line",
+          "title": "Wrap"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "title": "GraphDef",
+      "type": "object"
+    },
+    "MapDef": {
+      "description": "Where a row is, for the Map view: its ``lat`` and ``lon`` fields (WGS84 degrees), and a ``label`` field a\nsingle point shows. ``tiles``: the background's raster tiles (``{z}/{x}/{y}``), with their ``attribution``.\n\nThe default, OpenStreetMap's own tiles, is for light use (its tile usage policy): a board many people read sets\na tile service of its own. CARTO's free basemaps now need an API key.",
+      "properties": {
+        "lat": {
+          "description": "The latitude's number field, WGS84 degrees",
+          "title": "Lat",
+          "type": "string"
+        },
+        "lon": {
+          "description": "The longitude's number field, WGS84 degrees",
+          "title": "Lon",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A field a single point shows on hover",
+          "title": "Label"
+        },
+        "tiles": {
+          "default": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+          "description": "The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}`",
+          "title": "Tiles",
+          "type": "string"
+        },
+        "attribution": {
+          "default": "© OpenStreetMap contributors",
+          "description": "The tiles' credit line",
+          "title": "Attribution",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lat",
+        "lon"
+      ],
+      "title": "MapDef",
+      "type": "object"
+    },
+    "MeasureDef": {
+      "description": "A measure of the view; ``chart`` and ``axis`` place it in a chart of several measures (a combo).",
+      "properties": {
+        "field": {
+          "default": "*",
+          "description": "The field aggregated; `*`: the row count",
+          "title": "Field",
+          "type": "string"
+        },
+        "aggregation": {
+          "$ref": "#/$defs/Aggregation",
+          "default": "count",
+          "description": "One of the field's `measures`"
+        },
+        "chart": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChartType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its own chart in a combo: column, line or area; none: the view's"
+        },
+        "axis": {
+          "$ref": "#/$defs/AxisSide",
+          "default": "primary",
+          "description": "The value axis it is drawn on"
+        }
+      },
+      "title": "MeasureDef",
+      "type": "object"
+    },
+    "ParamRange": {
+      "description": "Two parameters entered together as one range (start, end).\n\nWith ``field``, yamlboard applies the range to that date or timestamp field itself\n(``field BETWEEN start AND end``, keeping the whole end day of a timestamp), so the\nSQL does not mention the two parameters.",
+      "properties": {
+        "start": {
+          "description": "The start's parameter",
+          "title": "Start",
+          "type": "string"
+        },
+        "end": {
+          "description": "The end's parameter",
+          "title": "End",
+          "type": "string"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A date or timestamp field yamlboard applies the range to, around the SQL, which then does not mention the two parameters",
+          "title": "Field"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "ParamRange",
+      "type": "object"
+    },
+    "ParamRule": {
+      "description": "A check on a parameter value, or on the span between two parameters.",
+      "properties": {
+        "param": {
+          "description": "The parameter checked",
+          "title": "Param",
+          "type": "string"
+        },
+        "other": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The span's other end, for `max_days` and `max_hours`",
+          "title": "Other"
+        },
+        "rule": {
+          "$ref": "#/$defs/Rule",
+          "description": "The check; `max_days` and `max_hours` bound the span from `param` to `other`"
+        },
+        "value": {
+          "description": "The bound: a number, a length, or a regular expression for `pattern`",
+          "title": "Value"
+        }
+      },
+      "required": [
+        "param",
+        "rule",
+        "value"
+      ],
+      "title": "ParamRule",
+      "type": "object"
+    },
+    "Parameter": {
+      "description": "A value bound into the report's SQL as ``:name``.",
+      "properties": {
+        "name": {
+          "description": "Bound in the SQL as `:name`",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/FieldType",
+          "default": "string",
+          "description": "The value type the board asks for and binds"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the board shows; default: the name",
+          "title": "Label"
+        },
+        "required": {
+          "default": false,
+          "description": "The report does not run without a value",
+          "title": "Required",
+          "type": "boolean"
+        },
+        "default": {
+          "default": null,
+          "description": "The value the board opens with",
+          "title": "Default"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Parameter",
+      "type": "object"
+    },
+    "Rule": {
+      "enum": [
+        "DAY_BETWEEN",
+        "Day_between",
+        "HOUR_BETWEEN",
+        "Hour_between",
+        "MAX",
+        "MAX_DAYS",
+        "MAX_HOURS",
+        "MAX_LENGTH",
+        "MIN",
+        "MIN_LENGTH",
+        "Max",
+        "Max_days",
+        "Max_hours",
+        "Max_length",
+        "Min",
+        "Min_length",
+        "PATTERN",
+        "Pattern",
+        "day_between",
+        "hour_between",
+        "max",
+        "max_days",
+        "max_hours",
+        "max_length",
+        "min",
+        "min_length",
+        "pattern"
+      ],
+      "title": "Rule",
+      "type": "string"
+    },
+    "Units": {
+      "description": "How a value axis labels its values (Excel's *Display units*): as they are, in thousands (``12.5 k``),\nmillions, billions, or as a percentage of 1 (``0.125`` reads ``12.5%``).",
+      "enum": [
+        "none",
+        "thousands",
+        "millions",
+        "billions",
+        "percent"
+      ],
+      "title": "Units",
+      "type": "string"
+    },
+    "View": {
+      "description": "The view a report opens on.",
+      "properties": {
+        "rows": {
+          "default": [],
+          "description": "The fields rows are grouped by (`groupable_rows`); the board opens on the first",
+          "items": {
+            "type": "string"
+          },
+          "title": "Rows",
+          "type": "array"
+        },
+        "columns": {
+          "default": [],
+          "description": "The fields columns are split by (`groupable_columns`); the board opens on the first",
+          "items": {
+            "type": "string"
+          },
+          "title": "Columns",
+          "type": "array"
+        },
+        "measures": {
+          "default": [
+            {
+              "field": "*",
+              "aggregation": "count",
+              "chart": null,
+              "axis": "primary"
+            }
+          ],
+          "description": "The measures shown; several: not split",
+          "items": {
+            "$ref": "#/$defs/MeasureDef"
+          },
+          "title": "Measures",
+          "type": "array"
+        },
+        "chart": {
+          "$ref": "#/$defs/ChartType",
+          "default": "column",
+          "description": "The chart type"
+        },
+        "grains": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Grain"
+          },
+          "default": {},
+          "description": "A grain per date field, by field name; none: picked from the period shown",
+          "title": "Grains",
+          "type": "object"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The colour of a chart with one series (no split), `#rrggbb` or `#rgb`",
+          "title": "Color"
+        },
+        "filters": {
+          "default": [],
+          "description": "The filters the board opens with; readers can remove them",
+          "items": {
+            "$ref": "#/$defs/ViewFilter"
+          },
+          "title": "Filters",
+          "type": "array"
+        },
+        "hide_partial": {
+          "default": false,
+          "description": "Leave out the periods the result holds only part of",
+          "title": "Hide Partial",
+          "type": "boolean"
+        },
+        "empty": {
+          "$ref": "#/$defs/Empty",
+          "default": "gaps",
+          "description": "How the chart shows an empty cell"
+        },
+        "trim_empty": {
+          "default": false,
+          "description": "The time axis runs from the first period with data to the last, not over the whole range",
+          "title": "Trim Empty",
+          "type": "boolean"
+        },
+        "axes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/AxisDef"
+          },
+          "default": {},
+          "description": "The format of each value axis, by side",
+          "propertyNames": {
+            "$ref": "#/$defs/AxisSide"
+          },
+          "title": "Axes",
+          "type": "object"
+        }
+      },
+      "title": "View",
+      "type": "object"
+    },
+    "ViewFilter": {
+      "description": "A filter the view opens with: ``{field: region, op: in, values: [North]}``. The operators are\n``query.OPS``; dates as ISO text or YAML dates.",
+      "properties": {
+        "field": {
+          "description": "A filterable field",
+          "title": "Field",
+          "type": "string"
+        },
+        "op": {
+          "default": "in",
+          "description": "The operator: in, not_in, between, not_between, is_null, not_null, contains, not_contains",
+          "title": "Op",
+          "type": "string"
+        },
+        "values": {
+          "default": [],
+          "description": "Its values; dates as ISO text or YAML dates",
+          "items": {},
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "title": "ViewFilter",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "id": {
+      "description": "The report's identifier: dashboards and saved views name it",
+      "title": "Id",
+      "type": "string"
+    },
+    "title": {
+      "description": "Its name in the sidebar and on its page",
+      "title": "Title",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "description": "A line under the title",
+      "title": "Description",
+      "type": "string"
+    },
+    "active": {
+      "default": true,
+      "description": "`false` hides the report",
+      "title": "Active",
+      "type": "boolean"
+    },
+    "datasource": {
+      "default": "default",
+      "description": "A connection's name in `datasources.yml`",
+      "title": "Datasource",
+      "type": "string"
+    },
+    "sql": {
+      "description": "The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`)",
+      "title": "Sql",
+      "type": "string"
+    },
+    "parameters": {
+      "default": [],
+      "description": "The values bound into the SQL",
+      "items": {
+        "$ref": "#/$defs/Parameter"
+      },
+      "title": "Parameters",
+      "type": "array"
+    },
+    "ranges": {
+      "default": [],
+      "description": "Two date parameters entered as one period",
+      "items": {
+        "$ref": "#/$defs/ParamRange"
+      },
+      "title": "Ranges",
+      "type": "array"
+    },
+    "rules": {
+      "default": [],
+      "description": "Checks on parameter values, run in the board and again before any SQL",
+      "items": {
+        "$ref": "#/$defs/ParamRule"
+      },
+      "title": "Rules",
+      "type": "array"
+    },
+    "result_columns": {
+      "description": "The columns of the SQL result, and what readers may do with each",
+      "items": {
+        "$ref": "#/$defs/FieldDef"
+      },
+      "title": "Result Columns",
+      "type": "array"
+    },
+    "view": {
+      "$ref": "#/$defs/View",
+      "default": {
+        "rows": [],
+        "columns": [],
+        "measures": [
+          {
+            "aggregation": "count",
+            "axis": "primary",
+            "chart": null,
+            "field": "*"
+          }
+        ],
+        "chart": "column",
+        "grains": {},
+        "color": null,
+        "filters": [],
+        "hide_partial": false,
+        "empty": "gaps",
+        "trim_empty": false,
+        "axes": {}
+      },
+      "description": "What the report opens on"
+    },
+    "map": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MapDef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The fields that place a row on a map: offers the Map view"
+    },
+    "graph": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GraphDef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The fields that link two nodes: offers the Graph view"
+    },
+    "rights": {
+      "default": [],
+      "description": "The rights of `access.yml` a reader needs to see it, any one of them",
+      "items": {
+        "type": "string"
+      },
+      "title": "Rights",
+      "type": "array"
+    },
+    "formats": {
+      "default": [],
+      "description": "The downloads offered: CSV, JSON, XLSX (or Excel); none: all three",
+      "items": {
+        "type": "string"
+      },
+      "title": "Formats",
+      "type": "array"
+    },
+    "readme": {
+      "default": "",
+      "description": "HTML shown under *About this report*",
+      "title": "Readme",
+      "type": "string"
+    },
+    "fields": {
+      "description": "The older name of `result_columns`",
+      "items": {
+        "$ref": "#/$defs/FieldDef"
+      },
+      "title": "Fields",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "sql"
+  ],
+  "title": "yamlboard report",
+  "type": "object",
+  "anyOf": [
+    {
+      "required": [
+        "result_columns"
+      ]
+    },
+    {
+      "required": [
+        "fields"
+      ]
+    }
+  ],
+  "description": "A report file of the yamlboard board: its SQL and what readers may do with the result."
+}

@@ -37,6 +37,17 @@ THEME = {
 Problem = tuple[str | None, str]  # (the file it is about, if any; the message)
 
 
+def _schema(args: argparse.Namespace) -> int:
+    from yamlboard import report_schema
+
+    text = report_schema.dumps()
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def _validate(args: argparse.Namespace) -> int:
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
@@ -527,6 +538,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-r", "--reader", action="append", default=[], metavar="NAME=V1,V2",
                    help="a signed-in reader's value, for a report binding :reader_NAME (NAME= for none)")
 
+    p = sub.add_parser("schema", help="print the JSON Schema of a report file, for an editor (completion, errors)")
+    p.add_argument("-o", "--out", help="write it to this file instead of printing it")
+
     p = sub.add_parser("export", help="run a report's view with no browser and write a CSV or Excel file "
                        "(exit codes in yamlboard.export_cmd)")
     p.add_argument("report", help="a report id of the reports folder, or a report file in it")
@@ -623,6 +637,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "lite":
         return _lite(args)
+    if args.command == "schema":
+        return _schema(args)
     if args.command == "export":
         return _export(args)
     if args.command == "fetch":

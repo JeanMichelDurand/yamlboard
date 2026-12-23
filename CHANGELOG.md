@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **A JSON Schema for report files**, published at `docs/schema/report.json` and printed by `yamlboard schema`
+  (`-o FILE` writes it). An editor with the YAML Language Server completes keys, shows each description and flags a
+  wrong value as you type. Built from the model `validate` reads; a test keeps the published copy in step and runs
+  every example report through it. See `docs/how-to/editor.md`.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added
