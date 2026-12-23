@@ -40,7 +40,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -131,7 +131,8 @@ def read_settings(raw: Any) -> Settings:
 
 @dataclass(frozen=True)
 class Variable:
-    """A filter on the whole dashboard: ``field`` in ``values`` (none: not filtered)."""
+    """A filter on the whole dashboard: ``field`` in ``values`` (none: not filtered). On a date field, ``values`` are
+    its two days, first and last: every chart whose report has the field is filtered to them (one date picker)."""
 
     field: str
     values: tuple[Any, ...] = ()
@@ -375,6 +376,7 @@ class Plan:
     fmt: ChartFormat = field(default_factory=ChartFormat)
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
+    mode: str = "Chart"  # "Map": the cell shows the report's map, as its view was saved on it
 
     @property
     def shown(self) -> list[q.Measure]:
@@ -403,8 +405,14 @@ def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[
         except ValueError as e:
             unapplied.append(f"filter on {v.field}: {e}")
             continue
+        if f.type.temporal and len(values) != 2:
+            unapplied.append(f"filter on {v.field}: a date field takes two days, from and to")
+            continue
+        if f.type.temporal and None not in values and values[0] > values[1]:
+            unapplied.append(f"filter on {v.field}: the first day is after the last")
+            continue
         kept = [x for x in keys.get(f"{rid}:filters", settings.view_filters(report)) if x.field != v.field]
-        keys[f"{rid}:filters"] = [*kept, q.Filter(v.field, "in", values)]
+        keys[f"{rid}:filters"] = [*kept, q.Filter(v.field, "between" if f.type.temporal else "in", values)]
 
 
 def _restored(cell: Cell, report: Report) -> tuple[dict[str, Any], list[str]]:
@@ -525,7 +533,19 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     fmt, problems = settings.format_of(keys, report)
     return Plan(raw, filters, kind, row, column, measures, grains, setting("colors", {}), keys,
                 skipped + [f"{rid}: {p}" for p in problems], period, fmt, bool(setting("hide_partial", view.hide_partial)),
-                unapplied)
+                unapplied, cell_mode(keys, report))
+
+
+def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
+    """What a cell draws: ``"Map"`` when the report has a map and the view was saved on the Map (without the
+    Chart), or was never given rows, as the Reports page opens it; else ``"Chart"``. A view saved on both draws the
+    chart: a cell is one picture."""
+    if not report.map:
+        return "Chart"
+    saved = keys.get(f"{report.id}:mode:advanced") or keys.get(f"{report.id}:mode:basic")
+    if saved:
+        return "Map" if "Map" in saved and "Chart" not in saved else "Chart"
+    return "Map" if not report.view.rows else "Chart"
 
 
 def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
@@ -534,7 +554,39 @@ def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
     return replace(p, grains=grains)
 
 
+_OP_WORDS = {"not_in": "not", "contains": "contains", "not_contains": "does not contain"}
+MAX_FILTER_VALUES = 4  # a filter on a long list reads "A, B, C, D +7"
+
+
+def _bound(v: Any) -> str:
+    """A filter's value as a caption says it: a day or a time in ISO, a midnight without its time."""
+    if isinstance(v, datetime):
+        return v.date().isoformat() if v.time() == time(0) else v.isoformat(sep=" ", timespec="minutes")
+    return v.isoformat() if isinstance(v, date) else str(v)
+
+
+def filter_text(f: q.Filter, report: Report) -> str:
+    """One filter as a cell's caption says it: ``Region: North, South``, ``Amount: 10 to 50``, ``City is empty``."""
+    title = report.field_map[f.field].title if f.field in report.field_map else f.field
+    if f.op == "is_null":
+        return f"{title} is empty"
+    if f.op == "not_null":
+        return f"{title} is not empty"
+    if f.op in ("between", "not_between") and len(f.values) == 2:
+        lo, hi = f.values
+        span = (f"{_bound(lo)} to {_bound(hi)}" if lo is not None and hi is not None else
+                f"from {_bound(lo)}" if lo is not None else f"up to {_bound(hi)}")
+        return f"{title}{' not' if f.op == 'not_between' else ''}: {span}"
+    values = [_bound(v) for v in f.values]
+    shown = ", ".join(values[:MAX_FILTER_VALUES]) + (f" +{len(values) - MAX_FILTER_VALUES}" if len(values) > MAX_FILTER_VALUES else "")
+    word = _OP_WORDS.get(f.op)
+    return f"{title}: {shown}" if word is None else f"{title} {word} {shown}"
+
+
 def chart_title(p: Plan, report: Report) -> str:
+    if p.mode == "Map":
+        label = charts.measure_label(report, p.measures[0]) if p.measures else "Rows"
+        return f"{label} by place"
     return charts.title(report, p.shown, p.row, p.grains.get(p.row), p.column, p.grains.get(p.column))
 
 
