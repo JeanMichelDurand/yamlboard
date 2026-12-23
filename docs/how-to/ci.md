@@ -46,10 +46,12 @@ runner must reach the staging database: in practice a runner inside its network.
 
 ## Templates
 
-Copy one from [`examples/ci/`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/ci):
+On GitHub, the [yamlboard GitHub Action](github-action.md) runs both commands and annotates each error on
+its file. Or copy a template from [`examples/ci/`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/ci):
 
 | File | Copy it to |
 |---|---|
+| [`github-action.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/ci/github-action.yml) | `.github/workflows/reports.yml`, with the action |
 | [`github-actions.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/ci/github-actions.yml) | `.github/workflows/reports.yml` |
 | [`gitlab-ci.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/ci/gitlab-ci.yml) | `.gitlab-ci.yml`, or include it |
 

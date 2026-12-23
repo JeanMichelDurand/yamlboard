@@ -34,37 +34,70 @@ THEME = {
 }
 
 
+Problem = tuple[str | None, str]  # (the file it is about, if any; the message)
+
+
 def _validate(args: argparse.Namespace) -> int:
     ws = Workspace.open(args.reports, args.datasources)
-    errors = list(ws.errors.values())
+    errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    access_file = str(Path(args.reports) / access.ACCESS_FILE)
     broken = False
     try:
         rules = access.load(args.reports)
     except access.AccessError as e:
         rules, broken = None, True
-        errors.append(str(e))
-    warnings = rules.warnings() if rules else []
+        errors.append((access_file, str(e)))
+    warnings: list[Problem] = [(access_file, w) for w in rules.warnings()] if rules else []
     for report in ws.reports.values():
         undefined = rules.undefined(report.rights) if rules else []
         if undefined:  # nobody holds such a right: the report would show to no reader
-            errors.append(f"report {report.id!r}: rights not defined in {access.ACCESS_FILE}: {', '.join(undefined)}")
+            msg = f"report {report.id!r}: rights not defined in {access.ACCESS_FILE}: {', '.join(undefined)}"
+            errors.append((report.path, msg))
         else:
             print(f"ok     {report.id}")
         if report.rights and rules is None and not broken:
-            warnings.append(f"report {report.id!r} names rights but there is no {access.ACCESS_FILE}: "
-                            "every reader sees it")
+            msg = f"report {report.id!r} names rights but there is no {access.ACCESS_FILE}: every reader sees it"
+            warnings.append((report.path, msg))
         if report.reader_values and rules is None and not broken:
-            errors.append(f"report {report.id!r} binds reader values ({', '.join(report.reader_values)}) but there "
-                          f"is no {access.ACCESS_FILE}: nobody signs in, so the board refuses it")
+            msg = (f"report {report.id!r} binds reader values ({', '.join(report.reader_values)}) but there is no "
+                   f"{access.ACCESS_FILE}: nobody signs in, so the board refuses it")
+            errors.append((report.path, msg))
         elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
-            errors.append(f"report {report.id!r}: reader values not defined in {access.ACCESS_FILE} `reader`: "
-                          f"{', '.join(unknown)}")
+            msg = f"report {report.id!r}: reader values not defined in {access.ACCESS_FILE} `reader`: {', '.join(unknown)}"
+            errors.append((report.path, msg))
     if rules:
         print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
-    for warning in warnings:
-        print(f"warn   {warning}", file=sys.stderr)
-    for err in errors:
-        print(f"error  {err}", file=sys.stderr)
+    return _problems(errors, warnings, args.format)
+
+
+def _escape(text: str, prop: bool = False) -> str:
+    """A GitHub workflow command's escaping: its message, or (``prop``) a property such as ``file=``."""
+    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+
+
+def _workspace_file(file: str) -> str:
+    """``file`` as GitHub attaches an annotation to it: relative to the repository (``GITHUB_WORKSPACE``, else the
+    current directory) when it is inside, with forward slashes."""
+    path = Path(file)
+    base = Path(os.environ.get("GITHUB_WORKSPACE") or Path.cwd()).resolve()
+    try:
+        path = path.resolve().relative_to(base)
+    except ValueError:
+        pass
+    return path.as_posix()
+
+
+def _problems(errors: list[Problem], warnings: list[Problem], fmt: str) -> int:
+    """Print the warnings and errors on stderr; with ``--format github``, each also as a workflow command on stdout,
+    which GitHub Actions shows as an annotation on its file (on the pull request's diff when the file is in it).
+    Exit code 1 if any error."""
+    for level, items in (("warning", warnings), ("error", errors)):
+        for file, message in items:
+            print(f"{'warn' if level == 'warning' else level:<6} {message}", file=sys.stderr)
+            if fmt == "github":
+                where = f" file={_escape(_workspace_file(file), prop=True)}," if file else " "
+                print(f"::{level}{where}title={_escape(f'yamlboard {level}', prop=True)}::{_escape(message)}")
     return 1 if errors else 0
 
 
@@ -84,12 +117,12 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
     ws = Workspace.open(args.reports, args.datasources)
-    errors = list(ws.errors.values())
+    errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
-    errors += [f"-p {rid}:...: no report {rid!r}" for rid in sorted(unknown)]
+    errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
     for report in ws.reports.values():
         if stray := set(params.get(report.id, {})) - set(report.param_map):  # a typo would test the default
-            errors.append(f"report {report.id!r}: no parameter {', '.join(sorted(stray))}")
+            errors.append((report.path, f"report {report.id!r}: no parameter {', '.join(sorted(stray))}"))
             continue
         given = {**params.get(None, {}), **params.get(report.id, {})}
         start = time.perf_counter()
@@ -104,12 +137,11 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             if not args.probe_only:
                 run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
         except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
-            errors.append(f"report {report.id!r}: {redact(str(e))}")  # no secret of the URL in a CI log
+            message, prefix = redact(str(e)), f"report {report.id!r}: "  # no secret of the URL in a CI log
+            errors.append((report.path, message if message.startswith(prefix) else prefix + message))
             continue
         print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
-    for err in errors:
-        print(f"error  {err}", file=sys.stderr)
-    return 1 if errors else 0
+    return _problems(errors, [], args.format)
 
 
 def _sql(args: argparse.Namespace) -> int:
@@ -468,6 +500,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("validate", help="load every report of a directory and report errors")
     p.add_argument("reports", help="directory of report YAML files")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--format", choices=["text", "github"], default="text",
+                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
 
     p = sub.add_parser("check", help="run every report of a directory on its database: its SQL with no rows, then "
                        "its default view; exit 1 if any fails (a CI check on a staging database)")
@@ -478,6 +512,8 @@ def main(argv: list[str] | None = None) -> int:
                         "repeat it. A parameter given neither keeps its default")
     p.add_argument("--probe-only", action="store_true",
                    help="only the SQL with no rows: skip the default view's aggregate")
+    p.add_argument("--format", choices=["text", "github"], default="text",
+                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
 
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
