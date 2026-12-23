@@ -131,7 +131,8 @@ def read_settings(raw: Any) -> Settings:
 
 @dataclass(frozen=True)
 class Variable:
-    """A filter on the whole dashboard: ``field`` in ``values`` (none: not filtered)."""
+    """A filter on the whole dashboard: ``field`` in ``values`` (none: not filtered). On a date field, ``values`` are
+    its two days, first and last: every chart whose report has the field is filtered to them (one date picker)."""
 
     field: str
     values: tuple[Any, ...] = ()
@@ -404,8 +405,11 @@ def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[
         except ValueError as e:
             unapplied.append(f"filter on {v.field}: {e}")
             continue
+        if f.type.temporal and len(values) != 2:
+            unapplied.append(f"filter on {v.field}: a date field takes two days, from and to")
+            continue
         kept = [x for x in keys.get(f"{rid}:filters", settings.view_filters(report)) if x.field != v.field]
-        keys[f"{rid}:filters"] = [*kept, q.Filter(v.field, "in", values)]
+        keys[f"{rid}:filters"] = [*kept, q.Filter(v.field, "between" if f.type.temporal else "in", values)]
 
 
 def _restored(cell: Cell, report: Report) -> tuple[dict[str, Any], list[str]]:

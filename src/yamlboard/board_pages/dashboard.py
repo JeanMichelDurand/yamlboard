@@ -13,9 +13,10 @@ comes. Drawn cell after cell, the page grew one chart at a time, each waiting fo
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import pandas as pd
@@ -144,6 +145,20 @@ def view_flag(c: Cell, report: Report, name: str) -> bool:
     return bool(c.view.get(name, getattr(report.view, name)))
 
 
+def is_date(name: str) -> bool:
+    """The variable is on a date field (in the first report that has it): one date picker, not a list of values."""
+    for c in dashboard.cells:
+        if (report := cell_report(c)) is not None and (f := report.field_map.get(name)) is not None and f.filterable:
+            return f.type.temporal
+    return False
+
+
+def days_of(values: Sequence[Any]) -> tuple[date, ...]:
+    """A date variable's days as a file writes them (ISO text) or the picker holds them; none unless two."""
+    days = tuple(times.parse_date(v) if isinstance(v, str) else v for v in values)
+    return days if len(days) == 2 else ()
+
+
 def init() -> None:
     """The dashboard's state as its file says it, for what the page does not hold yet."""
     d = dashboard
@@ -157,7 +172,7 @@ def init() -> None:
     state.setdefault(P + "vars", [v.field for v in d.variables])
     state.setdefault(P + "colors", {f: dict(c) for f, c in d.colors.items()})
     for v in d.variables:
-        state.setdefault(P + f"var:{v.field}", list(v.values))
+        state.setdefault(P + f"var:{v.field}", days_of(v.values) if is_date(v.field) else list(v.values))
     for c in d.cells:
         k, own = P + f"c{c.key}:", c.settings
         state.setdefault(k + "period", own.period or UNSET)
@@ -200,7 +215,8 @@ def own(c: Cell) -> Settings:
 
 
 def variables() -> list[Variable]:
-    return [Variable(f, tuple(state.get(P + f"var:{f}") or ())) for f in state[P + "vars"]]
+    return [Variable(f, days_of(state.get(P + f"var:{f}") or ()) if is_date(f) else tuple(state.get(P + f"var:{f}") or ()))
+            for f in state[P + "vars"]]
 
 
 def layout() -> list[Cell]:
@@ -268,7 +284,7 @@ def filter_fields() -> dict[str, str]:
     for c in dashboard.cells:
         if (report := cell_report(c)) is not None:
             for f in report.field_map.values():
-                if f.filterable and not f.type.temporal:
+                if f.filterable:
                     out.setdefault(f.name, f.title)
     return out
 
@@ -308,9 +324,15 @@ bar.selectbox("Grain", [UNSET, *Grain], key=P + "grain", width=150, **KEEP,
               help="Of every chart's date fields, but those with a grain of their own (:material/tune:).")
 for name in state[P + "vars"]:
     with shown_errors():
-        bar.multiselect(fields.get(name, name), values_of(name), key=P + f"var:{name}", width=220, **KEEP,
-                        placeholder="All", format_func=str,
-                        help="Filters every chart whose report has this field, in place of its own filter on it.")
+        if is_date(name):
+            state.setdefault(P + f"var:{name}", ())
+            bar.date_input(fields.get(name, name) + " (UTC)", value=(), key=P + f"var:{name}", width=240, **KEEP,
+                           help="One date picker for every chart whose report has this field, from the first day "
+                                "to the last, in place of its own filter on it. Empty: not filtered.")
+        else:
+            bar.multiselect(fields.get(name, name), values_of(name), key=P + f"var:{name}", width=220, **KEEP,
+                            placeholder="All", format_func=str,
+                            help="Filters every chart whose report has this field, in place of its own filter on it.")
 bar.toggle("Edit layout", key=P + "edit", **KEEP)
 bar.button(":material/restart_alt:", key=P + "reset", type="tertiary", on_click=reset,
            help="Back to the dashboard's file: its settings, variables and layout.")

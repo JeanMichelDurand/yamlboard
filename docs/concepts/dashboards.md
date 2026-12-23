@@ -30,7 +30,7 @@ in the reports directory's `dashboards/` (and its sub-directories).
 | `grid.columns`, `grid.height` | Charts per row, 1 to 6 (default 2); each chart's height in pixels, 150 to 1200 (default 320) |
 | `cells[]` | The charts, filling the grid row by row: `view` (a saved view file, or one report's part written in), `report`, `title`, `width`, `height`, `settings` |
 | `settings` | For every chart: `period`, `grain`, `chart`, `hide_partial`, `trim_empty`; a cell's own `settings` win |
-| `variables` | Filters on the whole dashboard: each chart whose report filters on the field is filtered on it |
+| `variables` | Filters on the whole dashboard: each chart whose report filters on the field is filtered on it. On a date field, `values` are its first and last day, and the page shows one date picker for all the charts |
 | `colors` | A value's colour on every chart, by field |
 
 On the page, readers change the period, the grain and one filter per variable; *Edit layout* moves, sizes and

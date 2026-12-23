@@ -524,3 +524,44 @@ def test_a_cell_says_its_own_filters(tmp_path, monkeypatch):
     at.run()
     assert at.title[0].value == "Filtered" and not at.exception
     assert any("Region: North" in c.value for c in at.caption)
+
+
+# --- one date picker for the cells -----------------------------------------------
+
+def test_a_variable_on_a_date_field_filters_each_chart_between_its_days(reports):
+    r = reports["sales"]
+    days = (date(2026, 1, 1), date(2026, 2, 1))
+    p = dashboards.plan(Cell("sales"), r, variables=[Variable("order_date", days)])
+    assert q.Filter("order_date", "between", days) in p.filters and not p.unapplied
+    iso = dashboards.plan(Cell("sales"), r, variables=[Variable("order_date", ("2026-01-01", "2026-02-01"))])
+    assert q.Filter("order_date", "between", days) in iso.filters           # as a file writes them
+    assert Variable("order_date", days).to_dict() == {"field": "order_date", "values": ["2026-01-01", "2026-02-01"]}
+    one = dashboards.plan(Cell("sales"), r, variables=[Variable("order_date", ("2026-01-01",))])
+    assert one.unapplied == ["filter on order_date: a date field takes two days, from and to"]
+    assert not any(f.field == "order_date" for f in one.filters)
+
+
+def test_the_page_filters_every_cell_on_a_date_variable(tmp_path, monkeypatch):
+    import shutil
+
+    from streamlit.testing.v1 import AppTest
+
+    reports_dir = tmp_path / "reports"
+    shutil.copytree(EXAMPLES, reports_dir)
+    (reports_dir / "dashboards" / "dated.json").write_text(json.dumps({
+        "yamlboard_dashboard": 1, "name": "Dated", "grid": {"columns": 2, "height": 300},
+        "variables": [{"field": "order_date", "values": ["2026-01-01", "2026-02-01"]}],
+        "cells": [{"report": "sales"}, {"report": "sales", "view": {"chart": "donut", "row": "product"}}]}),
+        encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(reports_dir))
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.run()
+    at.switch_page("board_pages/dashboard.py")
+    at.run()
+    assert at.title[0].value == "Dated" and not at.exception and not at.error
+    assert len(at.date_input) >= 1                                           # one picker, not one a cell
+    assert sum("Order date: 2026-01-01 to 2026-02-01" in c.value for c in at.caption) == 2
+    picker = next(d for d in at.date_input if d.label.startswith("Order date"))
+    picker.set_value((date(2026, 3, 1), date(2026, 3, 31))).run()
+    assert not at.exception
+    assert sum("Order date: 2026-03-01 to 2026-03-31" in c.value for c in at.caption) == 2
