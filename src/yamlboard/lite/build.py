@@ -16,7 +16,7 @@ STLITE = "1.9.2"  # Streamlit 1.62 on Pyodide 0.29 (Python 3.13)
 REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"]  # pandas comes with stlite's Streamlit
 PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
-SERVER_ONLY = {"__main__.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py", "logs.py"}
+SERVER_ONLY = {"__main__.py", "access.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py"}
 
 
 def streamlit_config() -> dict[str, str]:
@@ -110,7 +110,8 @@ def _crawl_files(out: Path, url: str) -> None:
         f"  <url><loc>{escape(url)}</loc></url>\n</urlset>\n", encoding="utf-8")
     (out / "llms.txt").write_text(
         f"# yamlboard\n\n> SQL reports declared in YAML, served as a self-service Streamlit dashboard: a query, and per "
-        "column what readers may filter, group and aggregate. Python, MIT, on DuckDB and PostgreSQL; CSV, Parquet, "
+        "column what readers may filter, group and aggregate. Python, MIT, on DuckDB, PostgreSQL, Snowflake, Oracle, "
+        "MariaDB and SQLite; CSV, Parquet, "
         "JSON and log files too.\n\n"
         f"yamlboard lite ({url}) runs its file side in the browser: open a file, query it with SQL on DuckDB-WASM, "
         "chart it, draft a report.\n\n"

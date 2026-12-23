@@ -1,6 +1,6 @@
 [project]
 name = "yamlboard"
-version = "1.2.0"
+version = "1.3.0"
 description = "Declare a SQL report in YAML; get a chart and a table you can filter and aggregate, on the fields the report allows."
 readme = "README.md"
 license = "MIT"
@@ -40,7 +40,7 @@ dependencies = [
     "pytz>=2023",
     "pyyaml>=6",
     "sqlalchemy>=2",
-    "streamlit>=1.45",
+    "streamlit>=1.61",    # the oldest the tests pass on: 1.58 has no persist_state, the dev app fails on 1.60 (2026-12-23)
 ]
 
 [project.urls]
@@ -55,6 +55,19 @@ Changelog = "https://github.com/JeanMichelDurand/yamlboard/releases"
 postgres = [
     "psycopg[binary]>=3.1",
 ]
+snowflake = [
+    "snowflake-sqlalchemy>=1.7",
+]
+oracle = [
+    "oracledb>=2",
+]
+mariadb = [
+    "pymysql>=1.1",
+]
+auth = [                # sign-in with Microsoft Entra ID, Google or any OpenID Connect provider (access.yml)
+    "Authlib>=1.3.2",
+    "httpx>=0.24.1",    # Authlib's client on Streamlit's server, as streamlit[auth] lists it
+]
 ssh = [
     "paramiko>=3.4",
 ]
@@ -63,7 +76,10 @@ ssh = [
 yamlboard = "yamlboard.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "yamlboard[auth]",  # the sign-in tests: a bare `uv sync` runs the whole suite (a lean install skips them)
+]
 
 [build-system]
 requires = ["hatchling"]

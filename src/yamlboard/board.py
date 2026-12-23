@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import functools
+import importlib.util
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
 
+from yamlboard import access, logs, uploads
 from yamlboard import query as q
-from yamlboard import uploads
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
 from yamlboard.schema import Report
 from yamlboard.source import Source
@@ -45,13 +47,164 @@ def _workspace(reports: str, datasources: str | None) -> Workspace:
     return Workspace.open(reports, datasources)
 
 
+def _every(folder: Path) -> Workspace:
+    """Every report of ``folder``, whatever the reader may see."""
+    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
+    return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"))
+
+
 def workspace() -> Workspace:
+    """The reports of the folder this reader may see (``gate`` signed them in). With access control, the reports
+    that failed to load are not listed: their errors name files the reader may not see (``yamlboard validate``)."""
     folder = reports_dir()
     if folder is None:
         return Workspace({}, {})
-    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
-    datasources = None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES")
-    return _workspace(str(folder), datasources)
+    ws = _every(folder)
+    held = st.session_state.get(RIGHTS)
+    if held is None:
+        return ws
+    return Workspace({k: r for k, r in ws.reports.items() if access.can_see(r.rights, held)}, {}, ws.datasources)
+
+
+# --- sign-in: access.yml in the reports' folder (access.py) ----------------------------------------------------
+
+def hidden_reports() -> set[str]:
+    """The ids of the folder's reports this reader may not see: a dashboard drops their cells rather than show a
+    card naming a report the reader cannot open. Empty without access control."""
+    folder = reports_dir()
+    held = st.session_state.get(RIGHTS)
+    if folder is None or held is None:
+        return set()
+    return {k for k, r in _every(folder).reports.items() if not access.can_see(r.rights, held)}
+
+
+RIGHTS = "yb:rights"  # the signed-in reader's rights; absent: the board has no access control
+
+
+@st.cache_resource(ttl=60)
+def _access(folder: str) -> access.Access | None:
+    return access.load(folder)
+
+
+def claims() -> dict[str, Any] | None:
+    """The signed-in reader's ID-token claims; None: nobody is signed in."""
+    return st.user.to_dict() if st.user.is_logged_in else None
+
+
+def logged_reader() -> AbstractContextManager[None]:
+    """The runs in the block are logged with the reader ``gate`` signed in; without access control, with nobody.
+    The email is the one the access rules trust (``Access.reader``), never a claim taken as it is."""
+    signed = claims() if RIGHTS in st.session_state else None
+    try:  # a fragment rerun skips `gate`: a file broken since then fails the next full run, not this query
+        rules = _access(str(reports_dir())) if signed else None
+    except access.AccessError:
+        rules = None
+    return logs.context(**logs.reader_fields(signed, rules.reader(signed).email if rules else None))
+
+
+def _auth_secrets() -> Mapping[str, Any]:
+    try:
+        return st.secrets.get("auth") or {}
+    except Exception:  # noqa: BLE001 — no secrets.toml at all (StreamlitSecretNotFoundError) or a malformed one
+        return {}
+
+
+def missing_providers(names: list[str]) -> list[str]:
+    """The providers ``access.yml`` names that ``secrets.toml`` does not configure (``[auth.<name>]``)."""
+    auth = _auth_secrets()
+    shared = ("redirect_uri", "cookie_secret")
+    if not all(auth.get(k) for k in shared):
+        return names
+    return [n for n in names if not isinstance(auth.get(n), Mapping) or not auth[n].get("client_id")]
+
+
+# Microsoft Entra ID's sign-in hosts: the global cloud, US Government, China (21Vianet)
+MICROSOFT_HOSTS = ("login.microsoftonline.com", "login.microsoftonline.us", "login.partner.microsoftonline.cn",
+                   "login.chinacloudapi.cn")
+
+
+def microsoft_providers(names: list[str]) -> list[str]:
+    """The providers among ``names`` that sign in with Microsoft Entra ID: their ``server_metadata_url`` in
+    ``secrets.toml`` is on a Microsoft sign-in host. ``access.Access.unbound_microsoft`` asks them for ``tenants``."""
+    auth = _auth_secrets()
+    found = []
+    for n in names:
+        section = auth.get(n)
+        url = str(section.get("server_metadata_url") or "") if isinstance(section, Mapping) else ""
+        if (urlsplit(url).hostname or "").lower() in MICROSOFT_HOSTS:
+            found.append(n)
+    return found
+
+
+AUTH_PACKAGES = ("authlib", "httpx")  # what st.login imports: the `auth` extra (pyproject.toml)
+
+
+def missing_auth_packages() -> list[str]:
+    return [m for m in AUTH_PACKAGES if importlib.util.find_spec(m) is None]
+
+
+def rights_without_access(folder: Path) -> list[str]:
+    """The reports of ``folder`` naming ``rights`` although it has no ``access.yml``: they show to every reader."""
+    return sorted(r.id for r in _every(folder).reports.values() if r.rights)
+
+
+def gate() -> None:
+    """Sign the reader in when the reports' folder holds ``access.yml``; stop the page for a reader it refuses.
+    Without the file, nothing: every report shows, as before 1.3. A broken file or a provider missing from
+    ``secrets.toml`` stops the board: it never falls back to showing every report."""
+    folder = reports_dir()
+    try:
+        rules = _access(str(folder)) if folder is not None else None
+    except access.AccessError as e:
+        st.error(f"The board's access rules do not load, so it shows nothing. {e}", icon=":material/lock:")
+        st.stop()
+    if rules is None:
+        st.session_state.pop(RIGHTS, None)
+        if folder is not None and (named := rights_without_access(folder)):
+            st.sidebar.warning(f"{len(named)} report(s) name `rights` but the folder has no `{access.ACCESS_FILE}`: "
+                               f"every reader sees them ({', '.join(named)}). See the README, § Access.",
+                               icon=":material/lock_open:")
+        return
+    if missing := missing_auth_packages():
+        st.error(f"`access.yml` asks readers to sign in, but {', '.join(missing)} is not installed: "
+                 '`pip install "yamlboard[auth]"`.', icon=":material/lock:")
+        st.stop()
+    if unbound := rules.unbound_microsoft(microsoft_providers(list(rules.providers))):
+        st.error(f"`access.yml` lists the Microsoft Entra ID provider(s) {', '.join(unbound)} without `tenants`: "
+                 "any organisation's accounts would sign in, with the app roles their own admin gives them. "
+                 "Add `tenants: [<your tenant id>]`. See the README, § Access.", icon=":material/lock:")
+        st.stop()
+    if missing := missing_providers(list(rules.providers)):
+        st.error("`access.yml` asks readers to sign in, but `.streamlit/secrets.toml` does not configure "
+                 f"`[auth]` (redirect_uri, cookie_secret) and `[auth.<name>]` for: {', '.join(missing)}. "
+                 "See the README, § Access.", icon=":material/lock:")
+        st.stop()
+    signed = claims()
+    if signed is None:
+        st.session_state.pop(RIGHTS, None)
+        _sign_in(rules)
+        st.stop()
+    who = rules.reader(signed)
+    if why := rules.refusal(who):
+        st.session_state.pop(RIGHTS, None)
+        st.warning(f"Signed in as {who.name or 'an unknown account'}, but {why}.", icon=":material/block:")
+        st.button("Sign out", on_click=st.logout, icon=":material/logout:")
+        st.stop()
+    st.session_state[RIGHTS] = rules.rights_of(who)
+    with st.sidebar:
+        row = st.container(horizontal=True, vertical_alignment="center")
+        row.caption(who.name)
+        row.button("Sign out", on_click=st.logout, icon=":material/logout:", type="tertiary", key="yb:sign_out")
+
+
+def _sign_in(rules: access.Access) -> None:
+    _, middle, _ = st.columns([1, 2, 1])
+    with middle.container(border=True):
+        st.subheader("Sign in to yamlboard", anchor=False)
+        st.caption("This board shows each reader the reports their account allows.")
+        for name, label in rules.providers.items():
+            st.button(f"Sign in with {label}", key=f"yb:login:{name}", on_click=st.login, args=(name,),
+                      icon=":material/login:", width="stretch")
 
 
 def can_import() -> bool:
@@ -134,8 +287,12 @@ def _fetch(url: str, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> 
 
 
 def fetch(url: str, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+    """The result, its run logged with the signed-in reader; a result the cache serves is logged too."""
     slot = cache_key()
-    return _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl())(url, sql, binds, slot)
+    with logged_reader(), logs.watch_runs() as fresh:
+        df = _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl())(url, sql, binds, slot)
+        logs.served(df.attrs.get("run_id"), fresh)
+    return df
 
 
 def _columns(url: str, definition: str, params: dict[str, Any]) -> dict[str, str]:
@@ -150,9 +307,10 @@ def resolved_columns(url: str, definition: str, params: dict[str, Any]) -> dict[
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit."""
     slot = cache_key()
-    if slot is None:
-        return _columns(url, definition, params)
-    return cached(_resolved_columns, cache_ttl())(url, definition, params, slot)
+    with logged_reader():
+        if slot is None:
+            return _columns(url, definition, params)
+        return cached(_resolved_columns, cache_ttl())(url, definition, params, slot)
 
 
 def auto_refresh(key: str, every: float | None) -> None:

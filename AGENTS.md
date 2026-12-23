@@ -8,13 +8,14 @@ Instructions for coding agents (Codex, Copilot, Cursor, Claude Code, …) workin
 A report is a YAML file: a SQL query and, per result column, what a reader may do with it (filter, group on rows or
 columns, bucket by time, aggregate). `yamlboard run DIR` serves those reports as a Streamlit board, `yamlboard dev`
 is the app that drafts them from a database or a file, `yamlboard lite` writes the dev app's file side as a static
-site run in the browser (stlite + DuckDB-WASM). DuckDB and PostgreSQL datasources.
+site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite datasources.
 
 ## Commands
 
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10 and 3.13)
-uv run pytest                             # ~20 s, DuckDB only; PostgreSQL tests skip without YAMLBOARD_TEST_PG_URL
+uv run pytest                             # ~20 s, DuckDB and SQLite; the other databases' tests skip without their URL
+                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: README § Development)
 uvx ruff@0.16.10 check src tests          # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
@@ -34,6 +35,7 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, a CCv2 table) |
+| `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
@@ -42,6 +44,7 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
 | `examples/reports/` | Example reports, datasources and dashboards; CI validates them |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+| `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
 
 ## Rules
 
@@ -89,4 +92,5 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 
 Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, merge to `main`, push a
 tag `v<version>`. `release.yml` checks the tag, builds the wheel, the sdist and the executables, makes the GitHub
-release and uploads to PyPI (trusted publishing). Agents prepare the commit; a maintainer pushes and tags.
+release and uploads to PyPI (trusted publishing); once the repository variable `DOCKER_PUBLISH` is `true`, it also
+pushes the image to ghcr.io. Agents prepare the commit; a maintainer pushes and tags.

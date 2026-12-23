@@ -1,7 +1,7 @@
 name: release
 
 # A pushed tag is not a GitHub release: this makes one, with the wheel, the sdist and one standalone executable per
-# system attached (no Python needed to run it).
+# system attached (no Python needed to run it), and, once enabled, the container image on ghcr.io.
 on:
   push:
     tags: ["v*"]
@@ -62,7 +62,7 @@ jobs:
       # No pytest here: the tests run on Linux (ci.yml), and 8 of them assume POSIX paths, line ends and SSH config
       # (seen on Windows 11, 2026-10-21). The smoke test below is what checks the executable.
       - if: steps.spec.outputs.present
-        run: python -m pip install ".[postgres,ssh]" pyinstaller==6.22.3
+        run: python -m pip install ".[postgres,oracle,mariadb,ssh,auth]" pyinstaller==6.22.3
       - if: steps.spec.outputs.present
         run: pyinstaller --noconfirm packaging/yamlboard.spec
       - name: smoke test the executable, outside the repository and its Python
@@ -118,6 +118,86 @@ jobs:
             gh release create "$TAG" dist/* "${bin[@]}" --title "yamlboard ${TAG#v}" --generate-notes --verify-tag
           fi
 
+  # A pull request to microsoft/winget-pkgs for the new version, built from the one already there
+  # (packaging/winget/README.md: the first version goes in by hand). Off until the variable WINGET_SUBMIT is true.
+  winget:
+    needs: [release, executable]
+    if: ${{ !cancelled() && vars.WINGET_SUBMIT == 'true' && needs.release.result == 'success' && needs.executable.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: JeanMichelDurand.yamlboard
+          release-tag: ${{ env.TAG }}
+          installers-regex: '-windows-x86_64\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+
+  # The container image (Dockerfile) on ghcr.io: the version and, for the highest release, latest; amd64 and arm64.
+  # Off until the repository variable DOCKER_PUBLISH is true (Settings, Secrets and variables, Actions, Variables).
+  # The first push makes a private package: set it public once (the package's settings on GitHub).
+  docker:
+    needs: release                # the version check passed and the GitHub release exists
+    if: ${{ !cancelled() && vars.DOCKER_PUBLISH == 'true' && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write             # push to ghcr.io with the workflow's own token
+    env:
+      IMAGE: ghcr.io/jeanmicheldurand/yamlboard   # lower case: an image name cannot hold capitals
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0          # every tag, to tell whether this one is the highest
+      - id: tags
+        name: the image's tags; a tag older than the Dockerfile has no image
+        run: |
+          if [ ! -f Dockerfile ]; then echo "::notice::$TAG has no Dockerfile: no image"; exit 0; fi
+          version="${TAG#v}"
+          tags="$IMAGE:$version"
+          top=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          [ "$TAG" = "$top" ] && tags="$tags,$IMAGE:latest"   # a rerun of an older release leaves latest alone
+          { echo "present=true"; echo "version=$version"; echo "tags=$tags"; } >> "$GITHUB_OUTPUT"
+      - if: steps.tags.outputs.present
+        uses: docker/setup-qemu-action@v3      # arm64 under emulation: the build only installs wheels
+      - if: steps.tags.outputs.present
+        uses: docker/setup-buildx-action@v3
+      - name: build for this runner first, to test it before anything is pushed
+        if: steps.tags.outputs.present
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: yamlboard:smoke
+          build-args: VERSION=${{ steps.tags.outputs.version }}
+          cache-to: type=gha,mode=max
+      - name: smoke test the image - healthy, not root, the frontend served
+        if: steps.tags.outputs.present
+        run: |
+          docker run -d --name smoke -p 127.0.0.1:8501:8501 -v "$PWD/examples/reports:/reports:ro" yamlboard:smoke
+          for _ in $(seq 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' smoke)" = healthy ] && break; sleep 2
+          done
+          [ "$(docker inspect -f '{{.State.Health.Status}}' smoke)" = healthy ] || { docker logs smoke; exit 1; }
+          [ "$(docker exec smoke id -u)" != 0 ]
+          curl -sf localhost:8501/ | grep -q "<title>"
+          docker rm -f smoke
+      - if: steps.tags.outputs.present
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: steps.tags.outputs.present
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: VERSION=${{ steps.tags.outputs.version }}
+          cache-from: type=gha
+
   # Trusted publishing, no token: on pypi.org, a (pending) publisher for project yamlboard with this repository,
   # workflow release.yml (the file name, not the workflow's name) and environment pypi.
   pypi:
@@ -142,3 +222,5 @@ jobs:
           python -m build
           python -m twine check --strict dist/*
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true    # a rerun (one executable failed) must not fail on files already uploaded

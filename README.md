@@ -8,8 +8,8 @@
 
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
 what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
-fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB and PostgreSQL: CSV, Parquet, JSON
-and log files included.
+fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite: CSV,
+Parquet, JSON and log files included.
 
 ![A yamlboard report: a weekly line chart of sales split by region, with its filters, grouping and measures](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/report.png)
 
@@ -29,8 +29,10 @@ uv run yamlboard dev --url data/w.duckdb # browse a database, test a query, draf
 - **Everything runs in the database.** The report's SQL becomes a subquery; filters become a `WHERE` clause,
   groups a `GROUP BY` clause. Values are always bound parameters. Nothing is loaded into memory beyond the
   aggregated result or one page of rows.
-- **DuckDB and PostgreSQL** today (DuckDB also reads Parquet and CSV files). A new database means one small
-  class in `dialects.py`.
+- **DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite** (DuckDB also reads Parquet and CSV files; see [Datasources](#datasources)).
+  A new database means one small class in `dialects.py`.
+- **Sign-in with Microsoft Entra ID or Google**, and each reader sees only the reports their account's roles,
+  groups or domain allow (see [Access](#access)).
 
 ## Install
 
@@ -38,15 +40,17 @@ Python 3.10 or later, from [PyPI](https://pypi.org/project/yamlboard/):
 
 ```bash
 pip install yamlboard                    # or: uv tool install yamlboard
-pip install "yamlboard[postgres,ssh]"    # with the extras
+pip install "yamlboard[postgres,auth]"   # with extras: postgres, snowflake, oracle, mariadb, auth (sign-in), ssh
 pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"   # the code not yet released
 ```
 
-Extras: `postgres` (psycopg, for PostgreSQL datasources), `ssh` (paramiko, for `yamlboard fetch`). DuckDB and
-Streamlit (1.45 or later) come with the base package.
+Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `oracle` (oracledb, no Oracle client needed),
+`mariadb` (PyMySQL, for MariaDB and MySQL), one per database driver; `auth` (Authlib, for [sign-in](#access));
+`ssh` (paramiko, for `yamlboard fetch`). DuckDB,
+SQLite and Streamlit (1.61 or later) come with the base package.
 
 **No Python?** From 1.2.0, each release also carries one standalone executable per system, with
-the extras built in (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
+the extras built in but `snowflake` (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
 
 | System | File |
 |---|---|
@@ -59,6 +63,57 @@ The files are not signed: Windows SmartScreen asks to confirm (More info → Run
 11) or an IT policy blocks the executable outright (install the wheel instead), and macOS blocks a
 downloaded one until `xattr -d com.apple.quarantine yamlboard-macos-arm64`. The first start unpacks it into a
 temporary folder and takes a few seconds.
+
+### Docker
+
+An image of the board, for amd64 and arm64: `yamlboard run /reports` on port 8501, on every interface, as a user
+that is not root (uid 10001), with every extra (the drivers, `auth` and `ssh`). Releases push it to
+`ghcr.io/jeanmicheldurand/yamlboard` (tags: the version, and `latest`); until a release has, build it from a
+checkout with `docker build -t yamlboard .`. The arm64 image is built in CI only (release.yml, under QEMU): it has not
+run on an arm64 machine yet.
+
+```bash
+docker run -d --name yamlboard -p 8501:8501 \
+  -v "$PWD/reports:/reports:ro" \
+  -v "$PWD/.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro" \
+  -v yamlboard-logs:/app/logs \
+  -e PGPASSWORD \
+  ghcr.io/jeanmicheldurand/yamlboard:1.3.0
+```
+
+| In the container | What goes there |
+|---|---|
+| `/reports` | The reports folder, with its `datasources.yml` (read-only is enough); `${VAR}` in it reads the container's environment (`-e`) |
+| `/app/.streamlit/secrets.toml` | The sign-in providers, with `access.yml` in the reports (see [Access](#access)); leave it out without sign-in |
+| `/app/logs` | The [run log](#run-log), which must be writable or the board does not start: a volume, or a folder uid 10001 can write to |
+
+The same with Compose:
+
+```yaml
+services:
+  yamlboard:
+    image: ghcr.io/jeanmicheldurand/yamlboard:1.3.0
+    ports: ["8501:8501"]
+    environment:
+      PGPASSWORD: ${PGPASSWORD}
+    volumes:
+      - ./reports:/reports:ro
+      - ./.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro
+      - logs:/app/logs
+    restart: unless-stopped
+volumes:
+  logs:
+```
+
+The image reports its health (`docker ps` shows `healthy`) from Streamlit's `/_stcore/health`. Arguments after the
+image replace `run /reports --server.address=0.0.0.0`: `docker run … ghcr.io/jeanmicheldurand/yamlboard validate
+/reports`. A datasources file kept apart from the reports: mount it elsewhere, say `-v
+"$PWD/datasources.yml:/config/datasources.yml:ro"`, and end the command with `run /reports --datasources
+/config/datasources.yml --server.address=0.0.0.0` (a file mounted inside a read-only `/reports` fails to start when the
+folder has none). `dev`, or `run` without a folder, listens inside the container only, as outside it: whoever reaches
+them runs SQL. Other extras:
+`docker build --build-arg EXTRAS="postgres auth" -t yamlboard .`. A database on the host is `host.docker.internal`
+from the container (on Linux, add `--add-host=host.docker.internal:host-gateway`).
 
 ## A report
 
@@ -125,7 +180,7 @@ and its header comment gives the SQL for the real source:
 | `rules[]` | `param`, `other`, `rule`, `value`. Rules: `min`, `max`, `min_length`, `max_length`, `pattern`, `max_days` / `max_hours`: the longest span from `param` to `other`, a guard that keeps a query from scanning too much data (checked in the UI and again before any SQL runs) |
 | `result_columns[]` | The columns of the SQL result, and what users may do with each (`fields` before 0.2, still read): `name`, `type`, `label`, `visible`, `filterable`, `groupable_rows`, `groupable_columns`, `groupable` (both), `grains`, `measures`, `exclude`, `colors` |
 | `view` | `rows`, `columns`, `measures`, `grains`, `chart`, `color`, `filters`, `hide_partial`, `empty`, `trim_empty`, `axes`. The board groups rows by one field and splits columns by one: it opens on the first of each, and on every measure (several: not split, see [Charts](#charts)); a measure takes `chart` and `axis` in a combo. `empty`, `trim_empty` and `axes`: see [Charts](#charts). `filters[]`: `field`, `op` (default `in`, the operators of [Filters](#filters)), `values`; the board opens with them and users can remove them. `hide_partial: true` opens with *Hide partial periods* checked |
-| `rights` | Accepted, not enforced yet: every report is visible to everyone |
+| `rights` | The rights a reader needs to see the report (any one of them), defined in `access.yml`: see [Access](#access) |
 | `formats` | Downloads offered: `CSV`, `JSON`, `XLSX` (or `Excel`); default all three |
 | `readme` | HTML shown under *About this report* |
 
@@ -261,7 +316,7 @@ Four kinds, each with its negation:
 | `in` / `not_in` | any; the app offers it on text, integer and boolean fields | `col IN (…)` / `col NOT IN (…)` |
 | `between` / `not_between` | the app offers it on date, timestamp and number fields; either bound may be left open | `col BETWEEN … AND …` / `NOT (…)` |
 | `is_null` / `not_null` | any (*Empty* in the app) | `col IS NULL` / `col IS NOT NULL` |
-| `contains` / `not_contains` | text fields (*Contains* in the app): one text, any case; `%` and `_` are plain characters | `CAST(col AS VARCHAR) ILIKE '%…%'` (DuckDB, PostgreSQL), `lower(…) LIKE lower(…)` elsewhere |
+| `contains` / `not_contains` | text fields (*Contains* in the app): one text, any case; `%` and `_` are plain characters | `CAST(col AS VARCHAR) ILIKE '%…%'` (DuckDB, PostgreSQL, Snowflake), `lower(…) LIKE lower(…)` elsewhere |
 
 How they combine:
 
@@ -299,9 +354,11 @@ The backend works in UTC only, and every date or time it accepts is ISO-8601. Th
   and is converted to UTC: `2026-03-01T01:00:00+02:00` is `2026-02-28T23:00:00Z`. A time without a zone,
   `01/03/2026`, `2026-3-1` or a space instead of `T` are refused with an error naming the parameter. A day given
   to a timestamp is its midnight UTC. Python `datetime` objects are converted to UTC; naive ones are taken as UTC.
-- **Inside.** Values are bound as UTC, and every database session runs with `TimeZone = 'UTC'`: `current_date`,
-  `now()`, `date_trunc('day', …)` and `timestamptz` columns all mean UTC, whatever the server's zone. Store
-  `timestamp` (without zone) columns in UTC; yamlboard cannot tell otherwise.
+- **Inside.** Values are bound as UTC, and every database session runs in UTC (`SET TimeZone = 'UTC'`, Snowflake's
+  and Oracle's `ALTER SESSION`, MariaDB's `SET time_zone = '+00:00'`): `current_date`, `now()`,
+  `date_trunc('day', …)` and zoned timestamp columns all mean UTC, whatever the server's zone. Store `timestamp`
+  (without zone) columns in UTC; yamlboard cannot tell otherwise. SQLite has no session zone: its date functions
+  are UTC already.
 - **Out.** Result timestamps are UTC. The CSV and JSON downloads write `YYYY-MM-DDTHH:MM:SSZ` and
   `YYYY-MM-DD`; the chart's time axis is UTC, not the browser's zone.
 
@@ -342,7 +399,22 @@ read from the environment, so no password is written in the file. Quote the URLs
 default: "duckdb:///data/warehouse.duckdb"
 files: "duckdb:///:memory:"      # then: sql: select * from 'data/*.parquet'
 pg: "postgresql+psycopg://reporting:${PGPASSWORD}@db:5432/warehouse"
+sf: "snowflake://reporting:${SF_PASSWORD}@myorg-myaccount/SALES/PUBLIC?warehouse=REPORTING_WH&role=REPORTER"
+ora: "oracle+oracledb://reporting:${ORA_PASSWORD}@db:1521/?service_name=ORCLPDB1"
+maria: "mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/warehouse"   # mysql+pymysql:// for MySQL
+lite: "sqlite:///data/app.sqlite"
 ```
+
+Each database but DuckDB and SQLite needs its driver, an extra of the package (see [Install](#install)). What
+differs between them:
+
+| Database | Notes |
+|---|---|
+| DuckDB, PostgreSQL | Everything, as described in this README. |
+| Snowflake | Unquoted names fold to upper case: field names match columns ignoring case anyway (see below). Sign in with a password from `${VAR}`, a key pair (`?private_key_file=…`) or single sign-on (`?authenticator=externalbrowser`). **Not tested on a Snowflake account yet**: its SQL is only checked as text. |
+| Oracle | 12c or later (`FETCH NEXT … ROWS`). Unquoted names fold to upper case. Grains are `TRUNC(…, 'IW')` and so on: weeks start on Monday, as elsewhere. |
+| MariaDB, MySQL | **No `median`**: MariaDB's is a window function only, so a report offering `median` on a MariaDB datasource is refused when the board loads. |
+| SQLite | Dates are text: store them `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` (UTC), the form values are bound in and grains return. `median` needs SQLite 3.47 or later built with its percentile functions (Python 3.14's is); the map needs its math functions (`floor`). |
 
 A DuckDB file is opened for each statement and closed after it: an open connection locks the file against
 every other process, so the board never keeps a writer (a loader, a notebook) out between queries.
@@ -548,16 +620,127 @@ In advanced mode, the *SQL* expander under a result shows its run id. A result r
 `--cache-ttl`) shows the id of the run that produced it.
 
 ```text
-2026-10-02 11:14:06,780 INFO yamlboard run 1293ca53-… on duckdb:///:memory:
+2026-10-02T11:14:06.780+00:00 INFO yamlboard [report=sales view=Detail] run 1293ca53-… on duckdb:///:memory:
 SELECT … LIMIT 50
 -- binds: {'start': datetime.date(2025, 10, 1), 'end': datetime.date(2026, 10, 2)}
-2026-10-02 11:14:06,783 INFO yamlboard run 1293ca53-…: 50 rows in 0.004 s
+2026-10-02T11:14:06.783+00:00 INFO yamlboard [report=sales view=Detail] run 1293ca53-…: 50 rows in 0.004 s
 ```
+
+### Who ran what
+
+Each run's lines carry, in brackets after `yamlboard`, the report and the view it was run for: `view` is `Chart`,
+`Pivot`, `Chart+Pivot`, `Map`, `Graph` or `Detail`, or `Dashboard` with `dashboard=<its name>`. A run with no view
+(the columns' probe, a filter's values) has only the report. On a board with [access control](#access) they also
+carry the reader:
+
+- `sub`: the ID token's subject, the reader's stable id with that provider;
+- `tid`: the Microsoft Entra ID tenant, on a Microsoft sign-in;
+- `email`: only an address the provider vouches for (the same rule as access: Google's `email_verified`, Entra ID's
+  sign-in name), never one the reader can type in.
+
+Without `access.yml` nobody signs in and no reader is logged. A result the cache serves (see `--cache-ttl`) runs
+nothing, but is logged too, with the reader who saw it and the id of the run that produced it:
+
+```text
+2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=Ab3x… tid=0a1b… email=bob@example.com report=sales view=Chart] run 1293ca53-… served from the cache
+```
+
+Values are percent-encoded (a space is `%20`). Times are UTC, in ISO 8601 with their offset
+(`2026-12-23T11:21:04.123+00:00`), since yamlboard 1.4. Logs written before it carry Python's local `asctime`
+(`2026-10-02 11:14:06,780`): `yamlboard log`, `yamlboard fetch` and the dev app's *Python logging* format still read
+them, as the local time of the machine reading them.
+
+`yamlboard log` reads the log back, its rotated files included, and lists one line per run, oldest first: time,
+reader (the email, else the subject), tenant, report, view, dashboard, outcome (`ok`, `failed`, `dropped`,
+`cached`, `unfinished`), rows, seconds and run id.
+
+```bash
+yamlboard log                                   # every run in logs/yamlboard.log*
+yamlboard log --since 7d --reader bob@example.com
+yamlboard log --since "2026-12-01 14:00" --report sales --format csv > runs.csv
+yamlboard log --log-dir /var/log/yamlboard --file yamlboard-dev.log
+```
+
+`--since` takes a duration back from now (`2h`, `7d`) or a time, UTC unless it carries an offset; `--reader` an email or a
+subject, case ignored; `--report` a report id. A run whose start is in a file already rotated out is not listed,
+unless it failed: a failure is listed from its `WARNING` line alone, so `YAMLBOARD_LOG_LEVEL=WARNING` still lists
+who failed what. Inside a record, a line that starts with a date (a database error quoting a value) is indented, so
+it is never read as a run of its own.
 
 ## Access
 
-Not handled yet: every report is visible to everyone who can open the app, so put it behind your SSO.
-`rights` in a report is read and kept for later.
+Readers sign in with their work account, Microsoft Entra ID (Azure AD) or Google, and each one sees only the reports
+their account allows. Add `access.yml` (or `access.yaml`, not both) next to the reports and install the `auth` extra
+(`pip install "yamlboard[auth]"`; the executables have it: without it the board stops and says so). Without
+`access.yml`, nobody signs in and every report shows to whoever reaches the board, as in 1.2: a report naming
+`rights` then shows to everyone too, and `yamlboard validate` and the board's sidebar warn about it.
+
+```yaml
+# reports/access.yml
+providers:                 # each [auth.<name>] of secrets.toml, with its button's label
+  microsoft: Microsoft
+  google: Google
+tenants: [00000000-0000-0000-0000-000000000000]   # Entra ID: only these tenants' accounts (required with Entra ID or roles)
+allow:                     # who may open the board; left out, anyone the providers sign in
+  domains: [example.com]
+rights:                    # a report's `rights: [dba]` shows it only to the holders of dba
+  dba:
+    roles: [yamlboard.dba] # Entra ID app roles
+    groups: [9a1c2f4e-0000-0000-0000-000000000000]  # Entra ID group object ids
+    emails: [ana@example.com]
+    domains: [ops.example.com]
+```
+
+A report without `rights` shows to every reader the board lets in; a report with `rights: [dba, finance]`, to the
+holders of either. A dashboard drops the charts of reports the reader may not see, and a dashboard left with none
+is not listed. `yamlboard validate` checks `access.yml` and refuses a report naming a right it does not define
+(nobody could ever see it).
+
+`tenants` is required with a Microsoft Entra ID provider (one whose `server_metadata_url` is on
+`login.microsoftonline.com`) and with any `roles`: the board refuses to start without it. Any organisation can
+register its own tenant and give its users an app role named `yamlboard.dba`, so app roles and the Entra sign-in
+name count only from the tenants listed. `tenants` binds Entra ID only: Google and other providers send no tenant,
+so with several providers, restrict who comes in with `allow` (`yamlboard validate` warns when it is missing).
+
+The providers go in `.streamlit/secrets.toml`, in the folder you start `yamlboard run` from (Streamlit's
+[authentication](https://docs.streamlit.io/develop/concepts/connections/authentication)):
+
+```toml
+[auth]
+redirect_uri = "https://board.example.com/oauth2callback"   # the board's address + /oauth2callback
+cookie_secret = "a long random string"                       # python -c "import secrets; print(secrets.token_hex(32))"
+
+[auth.microsoft]
+client_id = "..."
+client_secret = "..."
+server_metadata_url = "https://login.microsoftonline.com/<tenant id>/v2.0/.well-known/openid-configuration"
+
+[auth.google]
+client_id = "..."
+client_secret = "..."
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+```
+
+- **Microsoft Entra ID:** App registrations → New registration, single tenant, redirect URI (Web) =
+  `redirect_uri`; Certificates & secrets → a client secret. For `roles`, App roles → create `yamlboard.dba`… and
+  assign users or groups in Enterprise applications. For `groups`, Token configuration → Add groups claim (past 200
+  groups Entra sends none: use app roles).
+- **Google:** Google Cloud console → APIs & Services → Credentials → OAuth client ID (Web application), redirect
+  URI = `redirect_uri`. Google's ID token carries no groups: give rights by `emails` or `domains` (the Workspace
+  domain, `hd`).
+- **Any OpenID Connect provider** (Okta, Auth0, Keycloak…) works the same way: its `server_metadata_url`, and the
+  `groups` claim if it sends one. `roles` count only from the Entra ID tenants in `tenants`.
+
+What the board trusts: an email only when the provider vouches for it (`email_verified` on Google; on Entra ID the
+tenant's sign-in name, `preferred_username`, never the free `email` claim). A broken `access.yml` or a provider
+missing from `secrets.toml` stops the board: it never falls back to showing every report. The dev app and
+yamlboard lite have no sign-in: the dev app listens on this machine only.
+
+A reader's ID token is read when they sign in and kept in Streamlit's sign-in cookie, valid 30 days (Streamlit
+1.61 to 1.64). A change to `access.yml` applies within a minute to every reader; a change made in Entra ID (a
+group or an app role taken away) applies only when the reader signs in again, at the latest when that cookie
+expires. To shut someone out at once, remove them through `access.yml` (`allow`, `emails`), or change
+`cookie_secret` in `secrets.toml` and restart the board: every reader signs in again.
 
 ## Command line
 
@@ -570,6 +753,7 @@ yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DI
 yamlboard lite site/                            # write yamlboard lite, a static site (see below)
 yamlboard fetch vm1 vm2 --path /var/log/app --pattern 'app.log*' --last 2h   # see "Production logs"
 yamlboard cases [--delete NAME]                 # the cases fetch made; every command deletes the expired ones
+yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv] [--log-dir DIR]   # who ran what, when
 ```
 
 ## Dev app
@@ -757,8 +941,26 @@ print(discover.to_yaml(discover.draft_report(sql, discover.preview(engine, sql),
 ## Development
 
 ```bash
-uv run pytest                                              # DuckDB only (a temporary .duckdb file), no server
+uv run pytest                                              # DuckDB and SQLite (temporary files), no server
 YAMLBOARD_TEST_PG_URL=postgresql+psycopg://user:pw@localhost/db uv run pytest tests/test_postgres.py
+```
+
+`tests/test_sql_databases.py` runs the same report on SQLite, and on MariaDB, Oracle and Snowflake when their URL is
+set. MariaDB and Oracle run in containers (images measured 2026-12-23: MariaDB 0.5 GB, Oracle Free 6.5 GB):
+
+```bash
+uv sync --all-extras
+docker run -d --name yb-mariadb -p 127.0.0.1:53306:3306 -e MARIADB_ROOT_PASSWORD=yb -e MARIADB_DATABASE=yb \
+  -e MARIADB_USER=yb -e MARIADB_PASSWORD=yb mariadb:11.4
+docker run -d --name yb-oracle -p 127.0.0.1:51521:1521 -e ORACLE_PASSWORD=yb -e APP_USER=yb \
+  -e APP_USER_PASSWORD=yb gvenzl/oracle-free:23-slim-faststart
+YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb \
+YAMLBOARD_TEST_ORACLE_URL='oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1' \
+YAMLBOARD_TEST_SNOWFLAKE_URL='snowflake://user:pw@account/db/schema?warehouse=wh' \
+  uv run pytest tests/test_sql_databases.py
+```
+
+```bash
 uvx ruff@0.16.10 check src tests                           # the lint CI runs (settings in pyproject.toml)
 ```
 

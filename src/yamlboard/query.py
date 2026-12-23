@@ -438,6 +438,8 @@ class _Builder:
         return self.d.trunc(g.grain, col) if g.grain else col
 
     def measure_expr(self, m: Measure) -> str:
+        if m.aggregation is Aggregation.MEDIAN and not self.d.has_median:
+            raise NotAllowed(f"median is not available on {self.d.name}")
         return self.d.aggregate(m.aggregation, "*" if m.field == "*" else self.col(m.field))
 
 
@@ -472,7 +474,7 @@ def aggregate(
     select += [f"{b.measure_expr(m)} AS {dialect.quote(m.alias)}" for m in measures]
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
     if keys:
-        sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(keys)}"]
+        sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc(k) for k in keys)}"]
     sql.append(dialect.limit(limit))
     return Statement("\n".join(s for s in sql if s), b.binds)
 
@@ -492,8 +494,10 @@ def extents(
         raise NotAllowed(f"{group.field!r} by a grain is not a date period")
     b = _Builder(report, dialect, params, columns_map)
     key, col = b.group_expr(group), b.col(field.name)
-    sql = [f"SELECT {key} AS yb_start, min({col}) AS yb_lo, max({col}) AS yb_hi", b.source(), b.where(filters),
-           f"GROUP BY {key}", f"ORDER BY {key}", dialect.limit(MAX_GROUPS + 1)]
+    q = b.d.quote
+    sql = [f"SELECT {key} AS {q('yb_start')}, min({col}) AS {q('yb_lo')}, max({col}) AS {q('yb_hi')}", b.source(),
+           b.where(filters),
+           f"GROUP BY {key}", f"ORDER BY {dialect.asc(key)}", dialect.limit(MAX_GROUPS + 1)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -533,7 +537,7 @@ def count(
     columns_map: Mapping[str, str] | None = None,
 ) -> Statement:
     b = _Builder(report, dialect, params, columns_map)
-    sql = ["SELECT count(*) AS n", b.source(), b.where(filters)]
+    sql = [f"SELECT count(*) AS {b.d.quote('n')}", b.source(), b.where(filters)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -551,7 +555,7 @@ def distinct_values(
     b = _Builder(report, dialect, params, columns_map)
     col = b.col(field)
     sql = [f"SELECT DISTINCT {col} AS {dialect.quote(field)}", b.source(), b.where(filters),
-           f"ORDER BY {col}", dialect.limit(limit)]
+           f"ORDER BY {dialect.asc(col)}", dialect.limit(limit)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -573,7 +577,7 @@ def _map_fields(report: Report) -> tuple[str, str]:
 
 def _cell_key(b: _Builder, lat: str, lon: str, size: float) -> tuple[str, str]:
     """A cell's row and column on the grid of ``size`` degrees: integers (sizes are constants, never data)."""
-    return (f"CAST(floor({b.col(lat)} / {size!r}) AS BIGINT)", f"CAST(floor({b.col(lon)} / {size!r}) AS BIGINT)")
+    return (b.d.integer(f"floor({b.col(lat)} / {size!r})"), b.d.integer(f"floor({b.col(lon)} / {size!r})"))
 
 
 def _placed(b: _Builder, report: Report, filters: Sequence[Filter]) -> str:
@@ -598,7 +602,7 @@ def map_levels(
     for i, size in enumerate(GRID):
         y, x = _cell_key(b, lat, lon, size)
         # One number per cell: a row index times more columns than the grid has (360 / 1e-6 < 1e9).
-        counts.append(f"count(DISTINCT {y} * 1000000000 + {x}) AS yb_{i}")
+        counts.append(f"count(DISTINCT {y} * 1000000000 + {x}) AS {b.d.quote(f'yb_{i}')}")
     sql = [f"SELECT {', '.join(counts)}", b.source(), _placed(b, report, filters)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
@@ -632,17 +636,18 @@ def map_cells(
         raise NotAllowed(f"a map cannot show a {measure.aggregation.value}: its clusters could not combine it")
     b = _Builder(report, dialect, params, columns_map)
     y, x = _cell_key(b, lat, lon, size)
-    select = [f"avg({b.col(lat)}) AS yb_lat", f"avg({b.col(lon)}) AS yb_lon", "count(*) AS yb_n"]
+    q = b.d.quote
+    select = [f"avg({b.col(lat)}) AS {q('yb_lat')}", f"avg({b.col(lon)}) AS {q('yb_lon')}", f"count(*) AS {q('yb_n')}"]
     if measure.field != "*":
         col, agg = b.col(measure.field), measure.aggregation
         if agg in (Aggregation.SUM, Aggregation.AVG):
-            select.append(f"sum({col}) AS yb_s")
+            select.append(f"sum({col}) AS {b.d.quote('yb_s')}")
         if agg in (Aggregation.COUNT, Aggregation.AVG):
-            select.append(f"count({col}) AS yb_c")
+            select.append(f"count({col}) AS {b.d.quote('yb_c')}")
         if agg in (Aggregation.MIN, Aggregation.MAX):
-            select.append(f"{agg.value}({col}) AS yb_{agg.value}")
+            select.append(f"{agg.value}({col}) AS {b.d.quote(f'yb_{agg.value}')}")
     if report.map.label:
-        select.append(f"min({b.col(report.map.label)}) AS yb_label")
+        select.append(f"min({b.col(report.map.label)}) AS {b.d.quote('yb_label')}")
     sql = [f"SELECT {', '.join(select)}", b.source(), _placed(b, report, filters),
            f"GROUP BY {y}, {x}", dialect.limit(MAX_CELLS + 1)]
     return Statement("\n".join(s for s in sql if s), b.binds)
@@ -668,14 +673,17 @@ def graph_edges(
     _check_measure(report, measure)
     b = _Builder(report, dialect, params, columns_map)
     src, tgt = b.col(g.source), b.col(g.target)
-    select = [f"{src} AS yb_source", f"{tgt} AS yb_target", "count(*) AS yb_n", f"{b.measure_expr(measure)} AS yb_m"]
+    q = b.d.quote
+    select = [f"{src} AS {q('yb_source')}", f"{tgt} AS {q('yb_target')}", f"count(*) AS {q('yb_n')}",
+              f"{b.measure_expr(measure)} AS {q('yb_m')}"]
     for role in ("source_kind", "target_kind", "label"):
         if name := getattr(g, role):
-            select.append(f"min({b.col(name)}) AS yb_{role}")
+            select.append(f"min({b.col(name)}) AS {b.d.quote(f'yb_{role}')}")
     where = b.where(filters)
     linked = f"{src} IS NOT NULL AND {tgt} IS NOT NULL"
     sql = [f"SELECT {', '.join(select)}", b.source(), f"{where}\n  AND {linked}" if where else f"WHERE {linked}",
-           f"GROUP BY {src}, {tgt}", f"ORDER BY {b.measure_expr(measure)} DESC NULLS LAST", dialect.limit(MAX_EDGES + 1)]
+           f"GROUP BY {src}, {tgt}", f"ORDER BY {dialect.desc_nulls_last(b.measure_expr(measure))}",
+           dialect.limit(MAX_EDGES + 1)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
