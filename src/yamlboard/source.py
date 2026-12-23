@@ -28,6 +28,9 @@ class Source:
     # A download's file built on click (Streamlit's deferred data), not on every run. stlite 1.9 loses the file
     # before the click ("Deferred file … not found"): lite builds each file as the page draws.
     deferred_downloads: bool = True
+    # The signed-in reader's values (access.yml `reader`) for the reports binding them; None, or a None result:
+    # nobody signed in, and such a report is refused. Only the board has sign-in.
+    reader: Callable[[], dict[str, tuple[Any, ...]] | None] | None = None
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:

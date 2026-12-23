@@ -42,7 +42,8 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
 | `src/yamlboard/fetch.py`, `pull_script.py`, `cases.py` | `yamlboard fetch`: production logs over SSH, kept 24 h |
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
-| `examples/reports/` | Example reports, datasources and dashboards; CI validates them |
+| `examples/reports/` | Example reports, datasources and dashboards; CI validates them (and `examples/rls/`, row-level security) |
+| `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
 

@@ -23,7 +23,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, times
 from yamlboard.dialects import Dialect, for_name
-from yamlboard.query import Statement, probe, resolve_columns
+from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
 from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, load_reports
 
 log = logging.getLogger("yamlboard")
@@ -187,8 +187,11 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     ``attrs["run_id"]`` (or a failure's ``run_id`` attribute), so a run on screen can be found in the log.
     """
     run_id = str(uuid.uuid4())
+    # A reader value (row-level security) is the reader's email or entitlement: not written to the log, which
+    # `yamlboard fetch` copies elsewhere. Their number and the SQL show which rows were asked for.
+    shown = {k: "<reader value>" if k.startswith(READER_BIND) else v for k, v in statement.binds.items()}
     log.info("run %s on %s\n%s\n-- binds: %s", run_id, engine.url.render_as_string(hide_password=True),
-             statement.sql, statement.binds)
+             statement.sql, shown)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):
         if (gone := getattr(_WANTED, "gone", None)) is not None and gone.is_set():
             log.info("run %s dropped: the page that asked for it was rerun", run_id)

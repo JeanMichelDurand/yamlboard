@@ -235,3 +235,18 @@ def test_periods_map_and_graph(db):
     # a row with no source (KIND NULL, 30 of them) is no edge
     assert {"yb_source", "yb_target", "yb_n", "yb_m"} <= set(edges.columns) and edges["yb_n"].sum() == 60
     assert edges["yb_m"].tolist() == sorted(edges["yb_m"].tolist(), reverse=True)
+
+
+def test_reader_values_bind_one_by_one(db):
+    """Row-level security: ``IN (:reader_kinds)`` becomes one bind per value, ``IN (NULL)`` for none."""
+    engine, d, _, _ = db
+    spec = _report_yaml(d.name)
+    spec["sql"] += " and kind in (:reader_kinds)"
+    report = Report.model_validate(spec)
+
+    def n(*kinds):
+        params = {**P, **q.reader_params({"kinds": kinds})}
+        return int(run(engine, q.count(report, d, params, columns_map=columns_for(engine, report, params)))["n"].iloc[0])
+
+    assert (n("a"), n("a", "b"), n()) == (30, 60, 0)
+    assert n("a' or 'x'='x") == 0   # a value, not SQL

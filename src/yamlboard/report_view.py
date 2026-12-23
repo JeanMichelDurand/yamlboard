@@ -235,9 +235,12 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         getattr(st, msg[0])(msg[1], icon=":material/bookmark:")
 
     try:
-        params = q.coerce_parameters(report, raw_params)
+        params = q.coerce_parameters(report, raw_params, source.reader() if source.reader else None)
     except q.InvalidParameters as e:
         st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
+        st.stop()
+    except q.NotAllowed as e:
+        st.error(str(e), icon=":material/lock:")
         st.stop()
 
     dialect = source.dialect(url)

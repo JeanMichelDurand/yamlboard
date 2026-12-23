@@ -27,11 +27,12 @@ import pandas as pd
 
 from yamlboard import times
 from yamlboard.dialects import Dialect
-from yamlboard.schema import Aggregation, FieldDef, FieldType, Grain, Report, Rule
+from yamlboard.schema import _BIND, _LITERALS, READER_PREFIX, Aggregation, FieldDef, FieldType, Grain, Report, Rule
 
 MAX_GROUPS = 10_000
 MAX_PAGE = 10_000
 MAX_IN_VALUES = 1_000  # far below the bind limits of every supported database
+READER_BIND = "yb_r_"  # the binds a reader value expands into; the run log shows them masked (engine.run)
 
 
 class NotAllowed(ValueError):
@@ -82,6 +83,20 @@ class Statement:
 
 
 # --- parameters -------------------------------------------------------------
+
+
+class ReaderValues(tuple):
+    """A signed-in reader's values for one ``:reader_<name>`` (access.yml ``reader``), as the board computed them.
+
+    The only way a ``reader_`` parameter gets in: ``coerce_parameters`` refuses that key with any other type, and a
+    URL, a form, a saved view or a dashboard file holds strings and lists, never this."""
+
+    __slots__ = ()
+
+
+def reader_params(values: Mapping[str, Sequence[Any]] | None) -> dict[str, ReaderValues]:
+    """The board's reader values (name -> values) as parameters: ``reader_<name>`` -> ``ReaderValues``."""
+    return {READER_PREFIX + k: ReaderValues(v) for k, v in (values or {}).items()}
 
 
 def coerce(ftype: FieldType, value: Any) -> Any:
@@ -167,8 +182,15 @@ def pick_filter(field: FieldDef, value: Any, grain: Grain | None = None) -> Filt
     return Filter(field.name, "between", (start.date(), (end - pd.Timedelta(days=1)).date()))
 
 
-def coerce_parameters(report: Report, raw: Mapping[str, Any]) -> dict[str, Any]:
-    """The report's parameters, typed and checked against ``required`` and its rules."""
+def coerce_parameters(report: Report, raw: Mapping[str, Any],
+                      reader: Mapping[str, Sequence[Any]] | None = None) -> dict[str, Any]:
+    """The report's parameters, typed and checked against ``required`` and its rules; then the signed-in reader's
+    values the report binds, from ``reader`` (name -> values) or already in ``raw`` as ``ReaderValues``.
+
+    A report binding a reader value that neither gives is refused (``NotAllowed``): it never runs for all rows."""
+    trusted = {k: v for k, v in raw.items() if k.startswith(READER_PREFIX) and isinstance(v, ReaderValues)}
+    raw = {k: v for k, v in raw.items() if k not in trusted}  # any other reader_ key is refused below, as unknown
+    trusted.update(reader_params(reader))
     values: dict[str, Any] = {}
     problems: list[str] = []
     for p in report.parameters:
@@ -188,7 +210,43 @@ def coerce_parameters(report: Report, raw: Mapping[str, Any]) -> dict[str, Any]:
         problems += check_rules(report, values)
     if problems:
         raise InvalidParameters(problems)
+    missing = [n for n in report.reader_values if READER_PREFIX + n not in trusted]
+    if missing:
+        raise NotAllowed(f"this report shows each signed-in reader their own rows ({', '.join(missing)}): "
+                         "it needs the board's sign-in (access.yml)")
+    if long := [n for n in report.reader_values if len(trusted[READER_PREFIX + n]) > MAX_IN_VALUES]:
+        raise NotAllowed(f"more than {MAX_IN_VALUES} values for the reader value(s) {', '.join(long)}: "
+                         "access.yml gives this account too many")
+    for n in report.reader_values:
+        values[READER_PREFIX + n] = trusted[READER_PREFIX + n]
     return values
+
+
+def _expand_reader(sql: str, binds: Mapping[str, Any], out: dict[str, Any]) -> str:
+    """``sql`` with each ``:reader_x`` turned into one bind per value (``:yb_r_x_0, :yb_r_x_1``) put in ``out``,
+    or ``NULL`` for none: ``IN (NULL)`` is true for no row on every database, so a reader without values gets no
+    rows. String literals and comments are left as they are."""
+
+    def code(part: str) -> str:
+        def one(m: re.Match[str]) -> str:
+            name = m.group(1)
+            if not name.startswith(READER_PREFIX):
+                return m.group(0)
+            values = binds[name]
+            if not values:
+                return "NULL"
+            short = name.removeprefix(READER_PREFIX)
+            names = [f"{READER_BIND}{short}_{i}" for i in range(len(values))]
+            out.update(zip(names, values, strict=True))
+            return ", ".join(":" + n for n in names)
+
+        return _BIND.sub(one, part)
+
+    pieces, last = [], 0
+    for m in _LITERALS.finditer(sql):
+        pieces += [code(sql[last:m.start()]), m.group(0)]
+        last = m.end()
+    return "".join([*pieces, code(sql[last:])])
 
 
 def _bound(ftype: FieldType, value: Any) -> Any:
@@ -324,6 +382,8 @@ class _Builder:
         self.d = dialect
         self.columns = columns
         self.binds: dict[str, Any] = coerce_parameters(report, params)
+        # The reader's lists never go to the driver as they are: ``source`` expands them, one bind per value.
+        self.reader = {k: self.binds.pop(k) for k in list(self.binds) if k.startswith(READER_PREFIX)}
         self._n = 0
 
     def col(self, name: str) -> str:
@@ -338,6 +398,8 @@ class _Builder:
 
     def source(self) -> str:
         base = self.report.sql.strip().rstrip(";").rstrip()
+        if self.reader:
+            base = _expand_reader(base, self.reader, self.binds)
         return f"FROM (\n{base}\n) yb_base"
 
     def where(self, filters: Sequence[Filter]) -> str:
