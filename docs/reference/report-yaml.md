@@ -170,6 +170,7 @@ The edges of the Graph view: each row links its `source` node to its `target` no
 | `tenants` | list of text | none | The Entra ID tenants whose accounts may sign in; required with an Entra ID provider or any `roles` |
 | `allow` | [Who: allow and each right](#who) | none | Who may open the board; none: anyone the providers sign in |
 | `rights` | mapping of text to [Who: allow and each right](#who) | none | Who holds each right a report's `rights` names, by right |
+| `reader` | mapping of text to list of [reader rules (reader.NAME[])](#reader-rules) | none | Row-level security: named lists of values a report binds as `:reader_<name>`, each the `values` of every rule matching the reader; lower-case names, `email` is built in |
 
 ## Who: allow and each right {#who}
 
@@ -181,6 +182,18 @@ A set of readers: any one of the lists matching is enough. Emails and domains ig
 | `domains` | list of text | none | The email's domain, or Google Workspace's `hd` |
 | `groups` | list of text | none | Group object ids of the `groups` claim (Entra ID) |
 | `roles` | list of text | none | Entra ID app roles, counted from the listed `tenants` only |
+
+## reader rules (reader.NAME[]) {#reader-rules}
+
+One rule of a reader value: the readers it matches get `values`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `emails` | list of text | none | Email addresses the provider vouches for, any case |
+| `domains` | list of text | none | The email's domain, or Google Workspace's `hd` |
+| `groups` | list of text | none | Group object ids of the `groups` claim (Entra ID) |
+| `roles` | list of text | none | Entra ID app roles, counted from the listed `tenants` only |
+| `values` | list of text or integer or number | required | The values the matching readers get, texts or numbers: the report binds them as `:reader_<name>` |
 
 ## Values
 
