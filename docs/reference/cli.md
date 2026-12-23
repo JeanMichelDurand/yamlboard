@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: validate, sql, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: validate, check, sql, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -8,6 +8,7 @@ description: "The yamlboard commands: validate, sql, run, dev, lite, log, export
 ```bash
 # exit 1 if a file does not load
 yamlboard validate DIR [--datasources FILE]
+yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS]
@@ -31,6 +32,7 @@ to Streamlit.
 | Command | What it does |
 |---|---|
 | `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1 |
+| `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails: [reports in CI](../how-to/ci.md) |
 | `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |
 | `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
 | `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |

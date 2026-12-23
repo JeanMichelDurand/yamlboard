@@ -228,12 +228,17 @@ def test_since_is_utc_and_reads_offsets_and_compact_days():
     ("20261201T140005Z", datetime(2026, 12, 1, 14, 0, 5, tzinfo=timezone.utc)),
     ("2026-12-01 14:00:05.5", datetime(2026, 12, 1, 14, 0, 5, 500000, tzinfo=timezone.utc)),
     ("2026-12-01T09:30-04:30", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+    ("2026-12-01T14", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),  # an hour without minutes
+    ("2026-12-01 14Z", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+    ("20261201T16+02", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+    ("2026-12-01T14:00:05.1234567", datetime(2026, 12, 1, 14, 0, 5, 123456, tzinfo=timezone.utc)),  # cut, not rounded
+    ("2026-12-01T14:00:05.123456789Z", datetime(2026, 12, 1, 14, 0, 5, 123456, tzinfo=timezone.utc)),
 ])
 def test_since_reads_iso_forms_on_every_python(text, expected):
     assert cli._since(text) == expected
 
 
-@pytest.mark.parametrize("text", ["2026-1201", "2026-13-01", "2026-12-01Z", "2026-12-01T25:00"])
+@pytest.mark.parametrize("text", ["2026-1201", "2026-13-01", "2026-12-01Z", "2026-12-01T25:00", "2026-12-01T24", "2026-12-01T1", "2026-12-01T14:00:05."])
 def test_since_refuses_what_is_not_one_iso_form(text):
     with pytest.raises(argparse.ArgumentTypeError):
         cli._since(text)

@@ -32,10 +32,10 @@ classifiers = [
 ]
 dependencies = [
     "altair>=5",
-    "duckdb>=1.1",
+    "duckdb>=1.5",       # 1.1 to 1.4.4 fail 8 to 15 tests (Python 3.10, every floor at once, 2026-12-23)
     "duckdb-engine>=0.13",
     "openpyxl>=3.1",
-    "pandas>=2",
+    "pandas>=2.2.2",     # the first built for numpy 2: 2.0 does not import beside it (2026-12-23)
     "pydantic>=2.6",
     "pytz>=2023",
     "pyyaml>=6",
@@ -77,7 +77,7 @@ yamlboard = "yamlboard.cli:main"
 
 [dependency-groups]
 dev = [
-    "pytest>=8",
+    "pytest>=9.1",      # 8.0.0 and 9.0.0 miss the log records three tests read, 9.1.0 does not (2026-12-23)
     "yamlboard[auth]",  # the sign-in tests: a bare `uv sync` runs the whole suite (a lean install skips them)
 ]
 docs = [
@@ -91,6 +91,9 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "db(name): needs a database server, run when its YAMLBOARD_TEST_*_URL is set (tests/conftest.py DB_URLS)",
+]
 
 [tool.ruff]
 line-length = 120

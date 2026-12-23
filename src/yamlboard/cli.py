@@ -1,4 +1,4 @@
-"""``yamlboard validate | sql | run | dev | lite | fetch | cases | log``."""
+"""``yamlboard validate | check | sql | run | dev | lite | fetch | cases | log``."""
 
 from __future__ import annotations
 
@@ -10,13 +10,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from yamlboard import access, cases, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
-from yamlboard.engine import Workspace
+from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
 from yamlboard.schema import ReportError, load_report
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
@@ -62,6 +63,50 @@ def _validate(args: argparse.Namespace) -> int:
         print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
     for warning in warnings:
         print(f"warn   {warning}", file=sys.stderr)
+    for err in errors:
+        print(f"error  {err}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+def check_params(items: list[str]) -> dict[str | None, dict[str, str]]:
+    """``check``'s ``-p``: ``NAME=VALUE`` under ``None`` (every report), ``ID:NAME=VALUE`` under ``ID``."""
+    out: dict[str | None, dict[str, str]] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise ValueError(f"expected [REPORT_ID:]NAME=VALUE: {item}")
+        rid, colon, name = key.rpartition(":")
+        out.setdefault(rid if colon else None, {})[name] = value
+    return out
+
+
+def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
+    """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
+    there and each field must be a column of its result), then the default view unless ``--probe-only``."""
+    ws = Workspace.open(args.reports, args.datasources)
+    errors = list(ws.errors.values())
+    unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
+    errors += [f"-p {rid}:...: no report {rid!r}" for rid in sorted(unknown)]
+    for report in ws.reports.values():
+        if stray := set(params.get(report.id, {})) - set(report.param_map):  # a typo would test the default
+            errors.append(f"report {report.id!r}: no parameter {', '.join(sorted(stray))}")
+            continue
+        given = {**params.get(None, {}), **params.get(report.id, {})}
+        start = time.perf_counter()
+        try:
+            # typed, defaults filled in: what the board sends
+            # A row-level security report runs as a reader with no values (IN (NULL), no rows): the SQL still
+            # compiles and resolves its columns, which is what CI checks.
+            no_reader = {n: () for n in report.reader_values}
+            values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
+            engine = engine_for(ws.url(report))
+            cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
+            if not args.probe_only:
+                run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
+        except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
+            errors.append(f"report {report.id!r}: {redact(str(e))}")  # no secret of the URL in a CI log
+            continue
+        print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
     for err in errors:
         print(f"error  {err}", file=sys.stderr)
     return 1 if errors else 0
@@ -367,7 +412,7 @@ def _since(text: str) -> datetime:
             sign = -1 if m["zone"][0] == "-" else 1
             zone = timezone(sign * timedelta(hours=int(m["zh"]), minutes=int(m["zm"] or 0)))
         at = datetime(int(m["y"]), int(m["mo"]), int(m["d"]), int(m["h"] or 0), int(m["mi"] or 0), int(m["s"] or 0),
-                      int((m["f"] or "0").ljust(6, "0")), tzinfo=zone)  # no zone: UTC
+                      int((m["f"] or "0")[:6].ljust(6, "0")), tzinfo=zone)  # no zone: UTC
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a duration or a time: {text!r} (write 2h, 7d, 2026-12-01 or "
                                          "2026-12-01 14:00)") from None
@@ -376,8 +421,9 @@ def _since(text: str) -> datetime:
 
 # ISO 8601 parsed here, not by datetime.fromisoformat: Python 3.10's refuses 20261201, a Z and a fraction of other
 # than 3 or 6 digits, which 3.11 reads. Extended or basic form, T or a space, a zone only after a time.
+# An hour needs no minutes; a fraction past 6 digits is cut to microseconds.
 _SINCE = re.compile(r"(?P<y>\d{4})(-?)(?P<mo>\d{2})\2(?P<d>\d{2})"
-                    r"(?:[T ](?P<h>\d{2})(:?)(?P<mi>\d{2})(?:\6(?P<s>\d{2})(?:[.,](?P<f>\d{1,6}))?)?"
+                    r"(?:[T ](?P<h>\d{2})(?:(:?)(?P<mi>\d{2})(?:\6(?P<s>\d{2})(?:[.,](?P<f>\d+))?)?)?"
                     r"(?P<zone>Z|[+-](?P<zh>\d{2})(?::?(?P<zm>\d{2}))?)?)?")
 
 
@@ -422,6 +468,16 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("validate", help="load every report of a directory and report errors")
     p.add_argument("reports", help="directory of report YAML files")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+
+    p = sub.add_parser("check", help="run every report of a directory on its database: its SQL with no rows, then "
+                       "its default view; exit 1 if any fails (a CI check on a staging database)")
+    p.add_argument("reports", help="directory of report YAML files")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("-p", "--param", action="append", default=[], metavar="[REPORT_ID:]NAME=VALUE",
+                   help="a parameter value for every report that declares NAME, or for REPORT_ID only (wins); "
+                        "repeat it. A parameter given neither keeps its default")
+    p.add_argument("--probe-only", action="store_true",
+                   help="only the SQL with no rows: skip the default view's aggregate")
 
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
@@ -531,6 +587,12 @@ def main(argv: list[str] | None = None) -> int:
         return _cases(args)
     if args.command == "log":
         return _log(args)
+    if args.command == "check":
+        try:
+            params = check_params(args.param)
+        except ValueError as e:
+            parser.error(str(e))
+        return _check(args, params)
     return _validate(args) if args.command == "validate" else _sql(args)
 
 
