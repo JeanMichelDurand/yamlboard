@@ -542,6 +542,14 @@ class View(_Model):
                                         for m in self.measures}, dict(self.axes), self.trim_empty)
 
 
+class MapMode(str, Enum):
+    """What a circle of the map is: ``auto`` picks by how many rows have a place of their own."""
+
+    AUTO = "auto"
+    POINTS = "points"
+    AGGREGATE = "aggregate"
+
+
 class MapDef(_Model):
     """Where a row is, for the Map view: its ``lat`` and ``lon`` fields (WGS84 degrees), and a ``label`` field a
     single point shows. ``tiles``: the background's raster tiles (``{z}/{x}/{y}``), with their ``attribution``.
@@ -552,9 +560,17 @@ class MapDef(_Model):
     lat: str = F(description="The latitude's number field, WGS84 degrees")
     lon: str = F(description="The longitude's number field, WGS84 degrees")
     label: str | None = F(None, description="A field a single point shows on hover")
+    mode: MapMode = F(MapMode.AUTO, description=(
+        "`points`: each row a point. `aggregate`: the rows gathered by place, then by zoom. `auto`: points when nearly "
+        "every row has a place of its own, else aggregate. Past 50,000 rows, always aggregate"))
     tiles: str = F("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
                    description="The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}`")
     attribution: str = F("© OpenStreetMap contributors", description="The tiles' credit line")
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _mode(cls, v: Any) -> Any:
+        return v.lower() if isinstance(v, str) else v
 
     @field_validator("tiles")
     @classmethod

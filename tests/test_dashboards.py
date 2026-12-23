@@ -466,7 +466,8 @@ def test_a_cell_draws_the_map_its_view_was_saved_on(reports):
     assert dashboards.chart_title(p, places).endswith("by place")
 
 
-def test_the_dashboard_page_draws_a_map_cell(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode, points", [("aggregate", False), ("auto", True)])
+def test_the_dashboard_page_draws_a_map_cell(tmp_path, monkeypatch, mode, points):
     import shutil
 
     from streamlit.testing.v1 import AppTest
@@ -475,18 +476,22 @@ def test_the_dashboard_page_draws_a_map_cell(tmp_path, monkeypatch):
 
     reports_dir = tmp_path / "reports"
     shutil.copytree(EXAMPLES, reports_dir)
+    text = (reports_dir / "places.yml").read_text(encoding="utf-8")
+    assert "mode: aggregate" in text
+    (reports_dir / "places.yml").write_text(text.replace("mode: aggregate", f"mode: {mode}"), encoding="utf-8")
     (reports_dir / "dashboards" / "maps.json").write_text(json.dumps({
         "yamlboard_dashboard": 1, "name": "Maps", "grid": {"columns": 2, "height": 400},
         "cells": [{"report": "places", "view": {"views": {"basic": ["Map"]}}}, {"report": "sales"}]}), encoding="utf-8")
     drawn = []
-    monkeypatch.setattr(maps, "map_chart", lambda cells, spec, measure, **kw: drawn.append((len(cells), kw["height"])))
+    monkeypatch.setattr(maps, "map_chart", lambda cells, spec, measure, **kw: drawn.append(
+        (len(cells), kw["height"], kw["points"])))
     monkeypatch.setenv("YAMLBOARD_REPORTS", str(reports_dir))
     at = AppTest.from_file(str(APP), default_timeout=60)
     at.run()
     at.switch_page("board_pages/dashboard.py")
     at.run()                                                  # "Maps" sorts before "Overview": it opens first
     assert at.title[0].value == "Maps" and not at.exception and not at.error
-    assert len(drawn) == 1 and drawn[0][0] > 1000 and drawn[0][1] == 400
+    assert len(drawn) == 1 and drawn[0][0] > 1000 and drawn[0][1:] == (400, points)
     assert len(charts_of(at)) == 1                            # the sales cell is still a chart
 
 

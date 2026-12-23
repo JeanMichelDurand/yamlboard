@@ -168,6 +168,7 @@ Where a row is, for the Map view: its `lat` and `lon` fields (WGS84 degrees), an
 | `lat` | text | required | The latitude's number field, WGS84 degrees |
 | `lon` | text | required | The longitude's number field, WGS84 degrees |
 | `label` | text | none | A field a single point shows on hover |
+| `mode` | one of [map modes](#map-modes) | `auto` | `points`: each row a point. `aggregate`: the rows gathered by place, then by zoom. `auto`: points when nearly every row has a place of its own, else aggregate. Past 50,000 rows, always aggregate |
 | `tiles` | text | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}` |
 | `attribution` | text | `© OpenStreetMap contributors` | The tiles' credit line |
 
@@ -241,6 +242,10 @@ One rule of a reader value: the readers it matches get `values`.
 ### Rules {#rule-values}
 
 `min`, `max`, `min_length`, `max_length`, `pattern`, `max_days`, `max_hours`
+
+### Map modes {#map-modes}
+
+`auto`, `points`, `aggregate`
 
 ### Empty cells {#empty-cells}
 
