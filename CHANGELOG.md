@@ -8,6 +8,11 @@
   ODBC Driver 18). BigQuery and SQL Server have no exact median aggregate: a report offering `median` is refused
   there, as on MariaDB. SQL Server needs 2022 or later (`DATETRUNC`) and sums integers and counts as `BIGINT`. None has run on a real account yet: their SQL
   is parsed by sqlglot and sent through a mocked connection in the tests. See the three new how-to pages.
+- **Data tests.** A report declares `tests:`: `not_null`, `unique`, `accepted_values`, `row_count` and `expression`
+  (a SQL condition true for every row). `yamlboard test DIR` runs each as one query on the datasource that counts
+  the rows breaking it, prints PASS or FAIL per test and exits 1 on a failure (`--select REPORT`, `-p`,
+  `--format github`). The GitHub Action runs it after `check` (input `tests`) and annotates each failure. The JSON
+  Schema knows `tests`. See `docs/how-to/data-tests.md`.
 - **A JSON Schema for report files**, published at `docs/schema/report.json` and printed by `yamlboard schema`
   (`-o FILE` writes it). An editor with the YAML Language Server completes keys, shows each description and flags a
   wrong value as you type. Built from the model `validate` reads; a test keeps the published copy in step and runs
