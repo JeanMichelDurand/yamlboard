@@ -8,6 +8,9 @@
   `--cache-ttl`; `--cache-ttl 0` still turns every cache off. Each duration has its own cache, so reports with different ones do not clear each other. Results
   stay keyed by the reader's values. See `docs/how-to/cache.md`.
 
+### Fixed
+- The release workflow runs on `v*.*.*` tags only, so moving the floating `v1` tag no longer starts a release.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added
