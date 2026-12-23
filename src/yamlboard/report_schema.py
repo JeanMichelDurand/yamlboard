@@ -60,6 +60,9 @@ def build() -> dict[str, Any]:
     out["anyOf"] = [{"required": ["result_columns"]}, {"required": ["fields"]}]  # `fields` is the older name
     out["properties"]["fields"] = {**out["properties"]["result_columns"], "title": "Fields",
                                    "description": "The older name of `result_columns`"}
+    cache = out["properties"]["cache"]  # a duration text or a number of seconds: the model reads both (`cache_seconds`)
+    cache["anyOf"] = [{"type": "string", "pattern": r"^\s*(\d+\s*[smhd]?|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\s*$"},
+                      {"type": "integer", "minimum": 0}, {"const": False}, {"type": "null"}]
     out = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": SCHEMA_URL, **out}
     out["title"] = "yamlboard report"
     out["description"] = "A report file of the yamlboard board: its SQL and what readers may do with the result."
