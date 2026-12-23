@@ -34,9 +34,10 @@ A complete workflow, with the staging secret and the dates of the last seven day
 | `version` | the action's own | A yamlboard version from PyPI (1.5.0 or later). Empty: the code of the tag you use, so `@v1.5.0` runs yamlboard 1.5.0 |
 | `check` | `true` | `false` validates the YAML only, with no database and no secret |
 | `params` | none | `check`'s parameter values, one per line: `NAME=VALUE` for every report that declares `NAME`, `REPORT_ID:NAME=VALUE` for one report |
+| `tests` | `true` | `false` skips [`yamlboard test`](data-tests.md), which runs after `check` and does nothing when no report declares `tests:` |
 | `probe-only` | `false` | `true` runs only the SQL with no rows, not the default view's aggregate |
 
-`check` runs once `validate` passed. The job fails when either finds an error.
+`check` runs once `validate` passed, then `test`. The job fails when any of them finds an error.
 
 Inputs are plain text, not shell: to pass a computed date, write it to `$GITHUB_OUTPUT` in an earlier step and use
 `${{ steps.<id>.outputs.<name> }}`, as the example does.

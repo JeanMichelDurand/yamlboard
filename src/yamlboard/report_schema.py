@@ -60,6 +60,8 @@ def build() -> dict[str, Any]:
     out["anyOf"] = [{"required": ["result_columns"]}, {"required": ["fields"]}]  # `fields` is the older name
     out["properties"]["fields"] = {**out["properties"]["result_columns"], "title": "Fields",
                                    "description": "The older name of `result_columns`"}
+    test = defs["DataTest"]  # one kind per item; not_null, unique and accepted_values may not be empty
+    test["oneOf"] = [{"required": [k]} for k in schema.DATA_TEST_KINDS]
     out = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": SCHEMA_URL, **out}
     out["title"] = "yamlboard report"
     out["description"] = "A report file of the yamlboard board: its SQL and what readers may do with the result."

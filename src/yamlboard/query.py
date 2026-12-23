@@ -891,3 +891,9 @@ def probe(report: Report, dialect: Dialect, params: Mapping[str, Any]) -> Statem
     """No rows, only the SQL result's column names, for ``resolve_columns``."""
     b = _Builder(report, dialect, params, None)
     return Statement(f"SELECT *\n{b.source()}\nWHERE 1 = 0", b.binds)
+
+
+def base_query(report: Report, dialect: Dialect, params: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The report's SQL as ``FROM (...) yb_base`` and its binds: what a data test is written on."""
+    b = _Builder(report, dialect, params, None)
+    return b.source(), b.binds

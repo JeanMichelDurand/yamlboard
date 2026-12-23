@@ -33,6 +33,11 @@ inputs:
       true runs `yamlboard check` after validate: each report's SQL on its datasource. false validates the YAML
       only, with no database.
     default: "true"
+  tests:
+    description: >-
+      true runs `yamlboard test` after check, when a report declares `tests:`: each failing test is annotated on
+      its report. false skips them. Needs a database like check.
+    default: "true"
   params:
     description: >-
       check's parameter values, one per line: NAME=VALUE for every report that declares NAME, REPORT_ID:NAME=VALUE
@@ -94,3 +99,21 @@ runs:
           if [ -n "$line" ]; then args+=(-p "$line"); fi
         done <<< "$PARAMS"
         yamlboard check "${args[@]}"
+
+    # Only reports that declare `tests:` do anything here: with none, `test` prints so and passes.
+    - name: yamlboard test
+      if: ${{ inputs.check == 'true' && inputs.tests == 'true' }}
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        DATASOURCES: ${{ inputs.datasources }}
+        PARAMS: ${{ inputs.params }}
+      run: |
+        set -euo pipefail
+        args=("$REPORTS" --format github)
+        if [ -n "$DATASOURCES" ]; then args+=(--datasources "$DATASOURCES"); fi
+        while IFS= read -r line; do
+          line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"   # trim
+          if [ -n "$line" ]; then args+=(-p "$line"); fi
+        done <<< "$PARAMS"
+        yamlboard test "${args[@]}"

@@ -182,6 +182,106 @@
       "title": "ChartType",
       "type": "string"
     },
+    "DataTest": {
+      "description": "An assertion on the report's SQL result, run by `yamlboard test`. Write one kind per item.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the test is called in the output; default: its kind and columns",
+          "title": "Name"
+        },
+        "not_null": {
+          "default": [],
+          "description": "Columns that hold no NULL: each is a test; it fails on a NULL row",
+          "items": {
+            "type": "string"
+          },
+          "title": "Not Null",
+          "type": "array"
+        },
+        "unique": {
+          "default": [],
+          "description": "Columns that together identify a row: fails on a value that appears more than once (NULLs are not compared)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Unique",
+          "type": "array"
+        },
+        "accepted_values": {
+          "additionalProperties": {
+            "items": {},
+            "type": "array"
+          },
+          "default": {},
+          "description": "Per column, the values it may hold: fails on any other value. A NULL is not checked here, use `not_null`",
+          "title": "Accepted Values",
+          "type": "object"
+        },
+        "row_count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RowCount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The least and the most rows the result has"
+        },
+        "expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A SQL condition true for every row, written on the report's columns (it may use `:parameters`): a NULL or false row fails",
+          "title": "Expression"
+        }
+      },
+      "title": "DataTest",
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "not_null"
+          ]
+        },
+        {
+          "required": [
+            "unique"
+          ]
+        },
+        {
+          "required": [
+            "accepted_values"
+          ]
+        },
+        {
+          "required": [
+            "row_count"
+          ]
+        },
+        {
+          "required": [
+            "expression"
+          ]
+        }
+      ]
+    },
     "Empty": {
       "description": "How a chart shows an empty cell: a period with no rows, a split value missing at a row group (Excel's\n*Hidden and empty cells*).",
       "enum": [
@@ -712,6 +812,41 @@
       "title": "Parameter",
       "type": "object"
     },
+    "RowCount": {
+      "description": "The bounds of a result's row count.",
+      "properties": {
+        "min": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "At least this many rows",
+          "title": "Min"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "At most this many rows",
+          "title": "Max"
+        }
+      },
+      "title": "RowCount",
+      "type": "object"
+    },
     "Rule": {
       "enum": [
         "DAY_BETWEEN",
@@ -959,6 +1094,15 @@
         "$ref": "#/$defs/FieldDef"
       },
       "title": "Result Columns",
+      "type": "array"
+    },
+    "tests": {
+      "default": [],
+      "description": "Assertions on the SQL result, run by `yamlboard test`",
+      "items": {
+        "$ref": "#/$defs/DataTest"
+      },
+      "title": "Tests",
       "type": "array"
     },
     "view": {
