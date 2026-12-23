@@ -798,6 +798,31 @@ yamlboard cases [--delete NAME]                 # the cases fetch made; every co
 yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv] [--log-dir DIR]   # who ran what, when
 ```
 
+### Reports in CI
+
+`yamlboard validate` reads the YAML only: a column renamed in the database, or SQL another database does not
+accept, shows only when a reader opens the report. [`examples/ci/`](examples/ci) checks each report on a staging
+database from your own CI, in two steps. First a probe: the report's SQL wrapped in `WHERE 1 = 0`, so no row comes
+back. It fails when the SQL does not compile there or a field names no column of the result. Then the default
+view, the aggregate a reader sees first (skip it with `--probe-only`).
+
+| File | Copy it to |
+|---|---|
+| [`check_reports.py`](examples/ci/check_reports.py) | `ci/check_reports.py` |
+| [`github-actions.yml`](examples/ci/github-actions.yml) | `.github/workflows/reports.yml` |
+| [`gitlab-ci.yml`](examples/ci/gitlab-ci.yml) | `.gitlab-ci.yml`, or include it |
+
+```bash
+python ci/check_reports.py reports/ -p start=2026-12-01 -p end=2026-12-07 -p ash-activity:datedeb=2026-12-06
+```
+
+`-p NAME=VALUE` goes to every report that declares `NAME`, and `-p REPORT_ID:NAME=VALUE` to one report only. A
+parameter given neither keeps its `default`; a required one without a default fails its report, as does a
+`REPORT_ID:NAME` the report does not declare. The exit code is 1 when any report fails. Every statement is rolled
+back, as on the board, but give CI a read-only login all the same. The password comes from a CI secret through
+`${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the GitHub template asks for
+required reviewers on its `staging` environment, the GitLab one for a protected variable. The runner must reach the staging database: in practice a runner inside its network.
+
 ## Scheduled exports: `yamlboard export`
 
 ```bash
@@ -1039,29 +1064,39 @@ print(discover.to_yaml(discover.draft_report(sql, discover.preview(engine, sql),
 
 ```bash
 uv run pytest                                              # DuckDB and SQLite (temporary files), no server
-YAMLBOARD_TEST_PG_URL=postgresql+psycopg://user:pw@localhost/db uv run pytest tests/test_postgres.py
 ```
 
-`tests/test_sql_databases.py` runs the same report on SQLite, and on MariaDB, Oracle and Snowflake when their URL is
-set. MariaDB and Oracle run in containers (images measured 2026-12-23: MariaDB 0.5 GB, Oracle Free 6.5 GB):
+A test that needs a database server is marked `@pytest.mark.db("postgres")` (or `mariadb`, `oracle`, `snowflake`)
+and skips unless that server's URL is set: `YAMLBOARD_TEST_PG_URL`, `YAMLBOARD_TEST_MARIADB_URL`,
+`YAMLBOARD_TEST_ORACLE_URL`, `YAMLBOARD_TEST_SNOWFLAKE_URL`. `tests/test_sql_databases.py` runs the same report on
+SQLite and on each of them; `-m db` selects the marked tests only. `YAMLBOARD_TEST_REQUIRE=postgres,mariadb` makes a
+missing URL a failure instead of a skip, as CI does. PostgreSQL, MariaDB and Oracle run in containers (images
+measured 2026-12-23: MariaDB 0.5 GB, Oracle Free 6.5 GB):
 
 ```bash
 uv sync --all-extras
+docker run -d --name yb-postgres -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=yb postgres:17-alpine
 docker run -d --name yb-mariadb -p 127.0.0.1:53306:3306 -e MARIADB_ROOT_PASSWORD=yb -e MARIADB_DATABASE=yb \
   -e MARIADB_USER=yb -e MARIADB_PASSWORD=yb mariadb:11.4
 docker run -d --name yb-oracle -p 127.0.0.1:51521:1521 -e ORACLE_PASSWORD=yb -e APP_USER=yb \
   -e APP_USER_PASSWORD=yb gvenzl/oracle-free:23-slim-faststart
+YAMLBOARD_TEST_PG_URL=postgresql+psycopg://postgres:yb@127.0.0.1:55432/postgres \
 YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb \
 YAMLBOARD_TEST_ORACLE_URL='oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1' \
-YAMLBOARD_TEST_SNOWFLAKE_URL='snowflake://user:pw@account/db/schema?warehouse=wh' \
-  uv run pytest tests/test_sql_databases.py
+YAMLBOARD_TEST_REQUIRE=postgres,mariadb,oracle \
+  uv run pytest -m db
 ```
 
 ```bash
-uvx ruff@0.16.10 check src tests                           # the lint CI runs (settings in pyproject.toml)
+uvx ruff@0.16.10 check src tests packaging examples        # the lint CI runs (settings in pyproject.toml)
 ```
 
-CI (`tests`) runs the lint and the tests on Python 3.10 and 3.13 for every push and pull request.
+CI (`tests`) runs on every push and pull request: the lint; the tests on Python 3.10 and 3.13 with DuckDB 1.x, and
+on Python 3.13 with DuckDB 2.x (DuckDB 2 needs Python 3.11 or later); the `db` tests on PostgreSQL 17 and MariaDB
+11.4 as service containers, and on Oracle Free 23 in a job of its own. Snowflake has no container: the `nightly`
+workflow runs its tests once a day on the account in the repository secret `YAMLBOARD_TEST_SNOWFLAKE_URL`, and
+passes without testing anything while that secret is not set (forks, or before it is added). The tests drop and
+create a table `yb_orders` in the URL's schema: give them a scratch schema.
 
 **A release**: set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, commit
 on `main`, then push a tag `v<version>`. The `release` workflow checks the tag against the version, builds the wheel

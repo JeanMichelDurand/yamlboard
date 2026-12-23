@@ -1,3 +1,4 @@
+import os
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -8,6 +9,38 @@ from yamlboard.engine import Workspace
 
 EXAMPLES = Path(__file__).parents[1] / "examples" / "reports"
 FIXTURES = Path(__file__).parent / "fixtures"
+
+# ``@pytest.mark.db(name)``: the test needs that database server, and runs only when its URL is set, so a plain
+# ``pytest`` stays offline. YAMLBOARD_TEST_REQUIRE (comma-separated names, as CI sets it) turns a missing URL
+# into a failure: a CI job whose service is not wired must not go green on skips.
+DB_URLS = {"postgres": "YAMLBOARD_TEST_PG_URL", "mariadb": "YAMLBOARD_TEST_MARIADB_URL",
+           "oracle": "YAMLBOARD_TEST_ORACLE_URL", "snowflake": "YAMLBOARD_TEST_SNOWFLAKE_URL"}
+
+
+def db_url(name: str) -> str | None:
+    return os.environ.get(DB_URLS[name]) or None
+
+
+def pytest_configure(config):
+    unknown = set(_required()) - set(DB_URLS)
+    if unknown:
+        raise pytest.UsageError(f"YAMLBOARD_TEST_REQUIRE: unknown database {', '.join(sorted(unknown))}; "
+                                f"known: {', '.join(DB_URLS)}")
+
+
+def _required() -> list[str]:
+    return [n.strip() for n in os.environ.get("YAMLBOARD_TEST_REQUIRE", "").split(",") if n.strip()]
+
+
+def pytest_runtest_setup(item):
+    for mark in item.iter_markers("db"):
+        name = mark.args[0]
+        if name not in DB_URLS:
+            pytest.fail(f"@pytest.mark.db({name!r}): unknown database; known: {', '.join(DB_URLS)}")
+        if not db_url(name):
+            if name in _required():
+                pytest.fail(f"{DB_URLS[name]} not set, and YAMLBOARD_TEST_REQUIRE lists {name}")
+            pytest.skip(f"{DB_URLS[name]} not set")
 
 # 240 orders over 2026-01-01 .. 2026-04-30 (every 12 hours), 4 regions, every 7th unpaid, every 10th
 # without a channel; 12 customers; a view on the North orders; an empty table in another schema.

@@ -87,6 +87,9 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "db(name): needs a database server, run when its YAMLBOARD_TEST_*_URL is set (tests/conftest.py DB_URLS)",
+]
 
 [tool.ruff]
 line-length = 120

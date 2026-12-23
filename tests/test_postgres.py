@@ -11,7 +11,7 @@ from yamlboard.schema import Aggregation as A
 from yamlboard.schema import Grain, Report
 
 URL = os.environ.get("YAMLBOARD_TEST_PG_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="YAMLBOARD_TEST_PG_URL not set")
+pytestmark = pytest.mark.db("postgres")  # skipped without the URL: tests/conftest.py
 
 REPORT = Report.model_validate({
     "id": "pg", "title": "PG", "datasource": "pg",
