@@ -41,7 +41,8 @@ def to_url(conn: str) -> str:
     ``jdbc:duckdb:/data/w.duckdb`` -> ``duckdb:////data/w.duckdb?access_mode=read_only`` (``jdbc:duckdb:``
     alone is in memory); ``data/w.duckdb`` -> ``duckdb:///data/w.duckdb?access_mode=read_only``. A ``.db``,
     ``.sqlite`` or ``.sqlite3`` file that starts with SQLite's header is SQLite:
-    ``app.db`` -> ``sqlite:///file:app.db?mode=ro&uri=true``. A file given this way opens read-only; a
+    ``app.db`` -> ``sqlite:///file:app.db?mode=ro&uri=true``. A workbook is Excel:
+    ``book.xlsx`` -> ``excel:///book.xlsx``, ``/data/book.xlsx`` -> ``excel:////data/book.xlsx``. A file given this way opens read-only; a
     SQLAlchemy URL is kept as written. ``${VAR}`` is kept for ``engine.expand_env``.
     """
     conn = conn.strip()
@@ -57,6 +58,8 @@ def to_url(conn: str) -> str:
                          "or a SQLAlchemy URL")
     if "://" in conn:
         return conn
+    if lower.endswith((".xlsx", ".xlsm")):
+        return f"excel:///{conn}"  # a workbook: a table per sheet (``engine``)
     if conn.endswith((".db", ".sqlite", ".sqlite3")) and _is_sqlite(os.path.expanduser(conn)):
         return _sqlite_url(os.path.expanduser(conn))
     if conn.endswith((".duckdb", ".db", ".ddb")) or conn == ":memory:":

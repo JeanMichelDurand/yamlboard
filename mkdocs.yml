@@ -68,6 +68,7 @@ nav:
       - Oracle: how-to/oracle.md
       - MariaDB and MySQL: how-to/mariadb.md
       - SQLite: how-to/sqlite.md
+      - Excel workbooks: how-to/excel.md
       - Run in Docker: how-to/docker.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md

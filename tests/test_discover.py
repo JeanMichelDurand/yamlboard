@@ -16,6 +16,8 @@ from yamlboard.schema import FieldType, parse_report
     ("jdbc:duckdb:", "duckdb:///:memory:"),
     ("data/w.duckdb", "duckdb:///data/w.duckdb?access_mode=read_only"),
     (":memory:", "duckdb:///:memory:"),
+    ("/data/Sales.XLSX", "excel:////data/Sales.XLSX"),
+    ("book.xlsm", "excel:///book.xlsm"),
     ("jdbc:postgresql://db:5432/wh", "postgresql+psycopg://db:5432/wh"),
     ("jdbc:postgresql://db/wh?user=rep&password=${PGPASSWORD}&sslmode=require",
      "postgresql+psycopg://rep:${PGPASSWORD}@db/wh?sslmode=require"),

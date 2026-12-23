@@ -13,6 +13,10 @@
 ## 1.4.0 (unreleased)
 
 ### Added
+- **Excel workbooks.** yamlboard lite opens an `.xlsx` (up to 100 MB): each sheet is a table, queried like a CSV.
+  On the board, a datasource `excel:///path/book.xlsx` does the same, one table per sheet. Both read with DuckDB's
+  `read_xlsx` (about ten times faster than openpyxl, measured). A column that mixes numbers and text reads the sheet
+  as text, and says so. See `docs/how-to/excel.md`.
 - **Row-level security.** `access.yml` gets `reader`: named lists of values for the signed-in reader, matched like
   `rights` (emails, domains, groups, roles). A report binds them as `IN (:reader_<name>)` or
   `NOT IN (:reader_<name>)`. A reader with no values sees no rows, never all of them. The cache never shares a

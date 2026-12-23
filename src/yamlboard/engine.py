@@ -19,10 +19,10 @@ from urllib.parse import quote, quote_plus, unquote, unquote_plus
 import pandas as pd
 import yaml
 from sqlalchemy import Engine, TextClause, create_engine, event, make_url, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, times
+from yamlboard import logs, times, xlsx
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
 from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, load_reports
@@ -45,6 +45,12 @@ _SHOWN: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
 # Every value a ``${VAR}`` expanded to, and its name: ``redact`` takes them out of a message.
 _SECRETS: dict[str, str] = {}
 _WANTED = threading.local()
+# An Excel datasource's sheets as ``xlsx.open_steps`` found them, for the file as it was (path, mtime, size): checking
+# a sheet reads it through, once, not at each connection.
+# A workbook that failed is kept too, as its error: a broken file is not read through again at each connection.
+_BOOKS: dict[tuple[str, int, int], xlsx.Workbook | xlsx.XlsxError] = {}
+_BOOK_LOCKS: dict[str, threading.Lock] = {}  # one a file: reading one workbook does not hold up another's datasource
+EXCEL_SCHEME = "excel"
 
 
 class Abandoned(Exception):
@@ -194,10 +200,16 @@ def _engine(full: str) -> Engine:
     with the default, none and 0.42 s with a queue (none and 1.02 s with no pool, 8.4 ms a ``SELECT 1``, not 0.8).
     """
     parsed = make_url(full)
-    duck = parsed.get_backend_name() == "duckdb"
-    on_file = duck and parsed.database not in (None, "", ":memory:")
-    pool = {"poolclass": NullPool} if on_file else {"poolclass": QueuePool, "max_overflow": -1} if duck else {}
-    engine = create_engine(full, **pool)
+    excel = parsed.get_backend_name() == EXCEL_SCHEME
+    duck = excel or parsed.get_backend_name() == "duckdb"
+    on_file = duck and not excel and parsed.database not in (None, "", ":memory:")
+    # An Excel file's sheets are views on a connection's own memory database: one a statement (no pool), so that a
+    # file saved again shows at once, its views made in about 10 ms (``_workbook`` keeps what took a pass over the cells).
+    pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
+            if duck else {})
+    engine = create_engine("duckdb:///:memory:" if excel else full, **pool)
+    if excel:
+        _excel_sheets(engine, parsed.database)
     if on_file:
         _ONE_AT_A_TIME[engine] = _FILE_LOCKS.setdefault(str(Path(parsed.database).expanduser().resolve()),
                                                         threading.Lock())
@@ -220,6 +232,60 @@ def _engine(full: str) -> Engine:
         dbapi_connection.commit()  # else run()'s rollback would undo the SET on PostgreSQL
 
     return engine
+
+
+def _workbook(path: str, cursor) -> xlsx.Workbook:
+    """The workbook's sheets (``xlsx.open_steps``, run on ``cursor``), found again when the file changed."""
+    stat = Path(path).stat()
+    key = (path, stat.st_mtime_ns, stat.st_size)
+
+    def run(sql: str) -> dict:
+        cursor.execute(sql)
+        row = cursor.fetchone()
+        return dict(zip([d[0] for d in cursor.description], row, strict=True)) if row and cursor.description else {}
+
+    with _BOOK_LOCKS.setdefault(path, threading.Lock()):
+        if key not in _BOOKS:
+            if len(_BOOKS) >= 16:  # a file changed, or many workbooks: forget the oldest
+                _BOOKS.pop(next(iter(_BOOKS)), None)
+            try:
+                _BOOKS[key] = xlsx.drive(xlsx.open_steps(path, xlsx.sheet_names(path)), run)
+            except xlsx.XlsxError as e:
+                _BOOKS[key] = e
+            else:
+                for note in _BOOKS[key].notes:
+                    log.warning("excel %s: %s", path, note)
+        book = _BOOKS[key]
+    if isinstance(book, xlsx.XlsxError):
+        raise book
+    return book
+
+
+def _excel_sheets(engine: Engine, database: str | None) -> None:
+    """Each connection of an ``excel:///path/book.xlsx`` engine, an in-memory DuckDB, starts with a view per sheet
+    (``xlsx.view_statements``). A file that is missing, not a workbook, or whose extension DuckDB cannot download
+    fails the connection, as a refused login would: ``error_text`` gives the reason."""
+    if not database:
+        raise ValueError("an excel datasource names a file: excel:///path/to/book.xlsx")
+    path = str(Path(database).expanduser().absolute())
+
+    @event.listens_for(engine, "connect")
+    def _open(dbapi_connection, _record) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            book = _workbook(path, cursor)
+            cursor.execute("LOAD excel")
+            for sql in xlsx.view_statements(path, book):
+                cursor.execute(sql)
+        except Exception as e:  # noqa: BLE001 — whatever stops it is the datasource failing
+            first = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+            reason = e if isinstance(e, xlsx.XlsxError | FileNotFoundError) else RuntimeError(
+                first + (" (DuckDB downloads its excel extension on first use: it needs the network once)"
+                         if "xtension" in first else ""))
+            raise OperationalError(f"excel {path}", None, reason) from None
+        finally:
+            cursor.close()
+        dbapi_connection.commit()
 
 
 def _sqlite_dates() -> None:
