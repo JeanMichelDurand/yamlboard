@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
@@ -13,8 +13,8 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from yamlboard import access, uploads
 from yamlboard import query as q
-from yamlboard import uploads
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
 from yamlboard.schema import Report
 from yamlboard.source import Source
@@ -46,12 +46,103 @@ def _workspace(reports: str, datasources: str | None) -> Workspace:
 
 
 def workspace() -> Workspace:
+    """The reports of the folder this reader may see (``gate`` signed them in). With access control, the reports
+    that failed to load are not listed: their errors name files the reader may not see (``yamlboard validate``)."""
     folder = reports_dir()
     if folder is None:
         return Workspace({}, {})
     # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
     datasources = None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES")
-    return _workspace(str(folder), datasources)
+    ws = _workspace(str(folder), datasources)
+    held = st.session_state.get(RIGHTS)
+    if held is None:
+        return ws
+    return Workspace({k: r for k, r in ws.reports.items() if access.can_see(r.rights, held)}, {}, ws.datasources)
+
+
+# --- sign-in: access.yml in the reports' folder (access.py) ----------------------------------------------------
+
+def hidden_reports() -> set[str]:
+    """The ids of the folder's reports this reader may not see: a dashboard drops their cells rather than show a
+    card naming a report the reader cannot open. Empty without access control."""
+    folder = reports_dir()
+    held = st.session_state.get(RIGHTS)
+    if folder is None or held is None:
+        return set()
+    datasources = None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES")
+    every = _workspace(str(folder), datasources)
+    return {k for k, r in every.reports.items() if not access.can_see(r.rights, held)}
+
+
+RIGHTS = "yb:rights"  # the signed-in reader's rights; absent: the board has no access control
+
+
+@st.cache_resource(ttl=60)
+def _access(folder: str) -> access.Access | None:
+    return access.load(folder)
+
+
+def claims() -> dict[str, Any] | None:
+    """The signed-in reader's ID-token claims; None: nobody is signed in."""
+    return st.user.to_dict() if st.user.is_logged_in else None
+
+
+def missing_providers(names: list[str]) -> list[str]:
+    """The providers ``access.yml`` names that ``secrets.toml`` does not configure (``[auth.<name>]``)."""
+    try:
+        auth = st.secrets.get("auth") or {}
+    except Exception:  # noqa: BLE001 — no secrets.toml at all (StreamlitSecretNotFoundError) or a malformed one
+        auth = {}
+    shared = ("redirect_uri", "cookie_secret")
+    if not all(auth.get(k) for k in shared):
+        return names
+    return [n for n in names if not isinstance(auth.get(n), Mapping) or not auth[n].get("client_id")]
+
+
+def gate() -> None:
+    """Sign the reader in when the reports' folder holds ``access.yml``; stop the page for a reader it refuses.
+    Without the file, nothing: every report shows, as before 1.3. A broken file or a provider missing from
+    ``secrets.toml`` stops the board: it never falls back to showing every report."""
+    folder = reports_dir()
+    try:
+        rules = _access(str(folder)) if folder is not None else None
+    except access.AccessError as e:
+        st.error(f"The board's access rules do not load, so it shows nothing. {e}", icon=":material/lock:")
+        st.stop()
+    if rules is None:
+        st.session_state.pop(RIGHTS, None)
+        return
+    if missing := missing_providers(list(rules.providers)):
+        st.error("`access.yml` asks readers to sign in, but `.streamlit/secrets.toml` does not configure "
+                 f"`[auth]` (redirect_uri, cookie_secret) and `[auth.<name>]` for: {', '.join(missing)}. "
+                 "See the README, § Access.", icon=":material/lock:")
+        st.stop()
+    signed = claims()
+    if signed is None:
+        st.session_state.pop(RIGHTS, None)
+        _sign_in(rules)
+        st.stop()
+    who = access.reader(signed)
+    if why := rules.refusal(who):
+        st.session_state.pop(RIGHTS, None)
+        st.warning(f"Signed in as {who.name or 'an unknown account'}, but {why}.", icon=":material/block:")
+        st.button("Sign out", on_click=st.logout, icon=":material/logout:")
+        st.stop()
+    st.session_state[RIGHTS] = rules.rights_of(who)
+    with st.sidebar:
+        row = st.container(horizontal=True, vertical_alignment="center")
+        row.caption(who.name)
+        row.button("Sign out", on_click=st.logout, icon=":material/logout:", type="tertiary", key="yb:sign_out")
+
+
+def _sign_in(rules: access.Access) -> None:
+    _, middle, _ = st.columns([1, 2, 1])
+    with middle.container(border=True):
+        st.subheader("Sign in to yamlboard", anchor=False)
+        st.caption("This board shows each reader the reports their account allows.")
+        for name, label in rules.providers.items():
+            st.button(f"Sign in with {label}", key=f"yb:login:{name}", on_click=st.login, args=(name,),
+                      icon=":material/login:", width="stretch")
 
 
 def can_import() -> bool:

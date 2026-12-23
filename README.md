@@ -31,6 +31,8 @@ uv run yamlboard dev --url data/w.duckdb # browse a database, test a query, draf
   aggregated result or one page of rows.
 - **DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite** (DuckDB also reads Parquet and CSV files; see [Datasources](#datasources)).
   A new database means one small class in `dialects.py`.
+- **Sign-in with Microsoft Entra ID or Google**, and each reader sees only the reports their account's roles,
+  groups or domain allow (see [Access](#access)).
 
 ## Install
 
@@ -38,16 +40,17 @@ Python 3.10 or later, from [PyPI](https://pypi.org/project/yamlboard/):
 
 ```bash
 pip install yamlboard                    # or: uv tool install yamlboard
-pip install "yamlboard[postgres,ssh]"    # with the extras (also snowflake, oracle, mariadb)
+pip install "yamlboard[postgres,auth]"   # with extras: postgres, snowflake, oracle, mariadb, auth (sign-in), ssh
 pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"   # the code not yet released
 ```
 
 Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `oracle` (oracledb, no Oracle client needed),
-`mariadb` (PyMySQL, for MariaDB and MySQL), one per database driver; `ssh` (paramiko, for `yamlboard fetch`). DuckDB,
+`mariadb` (PyMySQL, for MariaDB and MySQL), one per database driver; `auth` (Authlib, for [sign-in](#access));
+`ssh` (paramiko, for `yamlboard fetch`). DuckDB,
 SQLite and Streamlit (1.45 or later) come with the base package.
 
 **No Python?** From 1.2.0, each release also carries one standalone executable per system, with
-the extras built in (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
+the extras built in but `snowflake` (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
 
 | System | File |
 |---|---|
@@ -126,7 +129,7 @@ and its header comment gives the SQL for the real source:
 | `rules[]` | `param`, `other`, `rule`, `value`. Rules: `min`, `max`, `min_length`, `max_length`, `pattern`, `max_days` / `max_hours`: the longest span from `param` to `other`, a guard that keeps a query from scanning too much data (checked in the UI and again before any SQL runs) |
 | `result_columns[]` | The columns of the SQL result, and what users may do with each (`fields` before 0.2, still read): `name`, `type`, `label`, `visible`, `filterable`, `groupable_rows`, `groupable_columns`, `groupable` (both), `grains`, `measures`, `exclude`, `colors` |
 | `view` | `rows`, `columns`, `measures`, `grains`, `chart`, `color`, `filters`, `hide_partial`, `empty`, `trim_empty`, `axes`. The board groups rows by one field and splits columns by one: it opens on the first of each, and on every measure (several: not split, see [Charts](#charts)); a measure takes `chart` and `axis` in a combo. `empty`, `trim_empty` and `axes`: see [Charts](#charts). `filters[]`: `field`, `op` (default `in`, the operators of [Filters](#filters)), `values`; the board opens with them and users can remove them. `hide_partial: true` opens with *Hide partial periods* checked |
-| `rights` | Accepted, not enforced yet: every report is visible to everyone |
+| `rights` | The rights a reader needs to see the report (any one of them), defined in `access.yml`: see [Access](#access) |
 | `formats` | Downloads offered: `CSV`, `JSON`, `XLSX` (or `Excel`); default all three |
 | `readme` | HTML shown under *About this report* |
 
@@ -574,8 +577,64 @@ SELECT … LIMIT 50
 
 ## Access
 
-Not handled yet: every report is visible to everyone who can open the app, so put it behind your SSO.
-`rights` in a report is read and kept for later.
+Readers sign in with their work account, Microsoft Entra ID (Azure AD) or Google, and each one sees only the reports
+their account allows. Add `access.yml` next to the reports and install the `auth` extra
+(`pip install "yamlboard[auth]"`; the executables have it). Without `access.yml`, nobody signs in and every report
+shows to whoever reaches the board, as in 1.2.
+
+```yaml
+# reports/access.yml
+providers:                 # each [auth.<name>] of secrets.toml, with its button's label
+  microsoft: Microsoft
+  google: Google
+tenants: [00000000-0000-0000-0000-000000000000]   # Entra ID: only these tenants' accounts
+allow:                     # who may open the board; left out, anyone the providers sign in
+  domains: [example.com]
+rights:                    # a report's `rights: [dba]` shows it only to the holders of dba
+  dba:
+    roles: [yamlboard.dba] # Entra ID app roles
+    groups: [9a1c2f4e-0000-0000-0000-000000000000]  # Entra ID group object ids
+    emails: [ana@example.com]
+    domains: [ops.example.com]
+```
+
+A report without `rights` shows to every reader the board lets in; a report with `rights: [dba, finance]`, to the
+holders of either. A dashboard drops the charts of reports the reader may not see. `yamlboard validate` checks
+`access.yml` and refuses a report naming a right it does not define (nobody could ever see it).
+
+The providers go in `.streamlit/secrets.toml`, in the folder you start `yamlboard run` from (Streamlit's
+[authentication](https://docs.streamlit.io/develop/concepts/connections/authentication)):
+
+```toml
+[auth]
+redirect_uri = "https://board.example.com/oauth2callback"   # the board's address + /oauth2callback
+cookie_secret = "a long random string"                       # python -c "import secrets; print(secrets.token_hex(32))"
+
+[auth.microsoft]
+client_id = "..."
+client_secret = "..."
+server_metadata_url = "https://login.microsoftonline.com/<tenant id>/v2.0/.well-known/openid-configuration"
+
+[auth.google]
+client_id = "..."
+client_secret = "..."
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+```
+
+- **Microsoft Entra ID:** App registrations → New registration, single tenant, redirect URI (Web) =
+  `redirect_uri`; Certificates & secrets → a client secret. For `roles`, App roles → create `yamlboard.dba`… and
+  assign users or groups in Enterprise applications. For `groups`, Token configuration → Add groups claim (past 200
+  groups Entra sends none: use app roles).
+- **Google:** Google Cloud console → APIs & Services → Credentials → OAuth client ID (Web application), redirect
+  URI = `redirect_uri`. Google's ID token carries no groups: give rights by `emails` or `domains` (the Workspace
+  domain, `hd`).
+- **Any OpenID Connect provider** (Okta, Auth0, Keycloak…) works the same way: its `server_metadata_url`, and the
+  `roles` or `groups` claims if it sends them.
+
+What the board trusts: an email only when the provider vouches for it (`email_verified` on Google; on Entra ID the
+tenant's sign-in name, `preferred_username`, never the free `email` claim). A broken `access.yml` or a provider
+missing from `secrets.toml` stops the board: it never falls back to showing every report. The dev app and
+yamlboard lite have no sign-in: the dev app listens on this machine only.
 
 ## Command line
 

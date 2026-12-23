@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from yamlboard import cases, logs, times
+from yamlboard import access, cases, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace
@@ -33,11 +33,23 @@ THEME = {
 
 def _validate(args: argparse.Namespace) -> int:
     ws = Workspace.open(args.reports, args.datasources)
+    errors = list(ws.errors.values())
+    try:
+        rules = access.load(args.reports)
+    except access.AccessError as e:
+        rules = None
+        errors.append(str(e))
     for report in ws.reports.values():
-        print(f"ok     {report.id}")
-    for err in ws.errors.values():
+        undefined = rules.undefined(report.rights) if rules else []
+        if undefined:  # nobody holds such a right: the report would show to no reader
+            errors.append(f"report {report.id!r}: rights not defined in {access.ACCESS_FILE}: {', '.join(undefined)}")
+        else:
+            print(f"ok     {report.id}")
+    if rules:
+        print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
+    for err in errors:
         print(f"error  {err}", file=sys.stderr)
-    return 1 if ws.errors else 0
+    return 1 if errors else 0
 
 
 def _sql(args: argparse.Namespace) -> int:

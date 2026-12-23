@@ -728,6 +728,7 @@ def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
 
 
 DATASOURCES_FILE = "datasources.yml"
+ACCESS_FILE = "access.yml"  # who may read what (access.py): not a report either
 
 
 def parse_report(text: str, source: str = "<text>") -> Report:
@@ -761,7 +762,7 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
     for path in sorted(root.rglob("*.y*ml")):
         rel = path.relative_to(root)
         top = rel.parent == Path()
-        if (path.suffix not in (".yml", ".yaml") or (top and path.stem == Path(DATASOURCES_FILE).stem)
+        if (path.suffix not in (".yml", ".yaml") or (top and path.stem in (Path(DATASOURCES_FILE).stem, Path(ACCESS_FILE).stem))
                 or any(part.startswith(".") for part in rel.parts)):
             continue
         try:

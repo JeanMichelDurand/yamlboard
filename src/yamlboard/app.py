@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from yamlboard import logs, ui
+from yamlboard import board, logs, ui
 
 ASSETS = Path(__file__).with_name("assets")
 PAGES = Path(__file__).with_name("board_pages")
@@ -21,6 +21,7 @@ try:
 except logs.LogDirError as e:  # logging is compulsory: no log, no app
     st.error(f"{e}. Fix it, or set another directory with `--log-dir`.", icon=":material/error:")
     st.stop()
+board.gate()  # access.yml in the reports' folder: sign the reader in, or stop here
 
 st.navigation([
     st.Page(PAGES / "report.py", title="Reports", icon=":material/table_chart:", default=True),

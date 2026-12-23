@@ -25,7 +25,16 @@ from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx,
 
 from yamlboard import charts, dashboards, settings, times
 from yamlboard import query as q
-from yamlboard.board import REPORT_PAGE, dashboards_dir, db_error, fetch, resolved_columns, shown_errors, workspace
+from yamlboard.board import (
+    REPORT_PAGE,
+    dashboards_dir,
+    db_error,
+    fetch,
+    hidden_reports,
+    resolved_columns,
+    shown_errors,
+    workspace,
+)
 from yamlboard.charts import measure_label
 from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings, Variable
 from yamlboard.engine import DB_ERRORS, abandoned_when, dialect_of, engine_for
@@ -105,6 +114,8 @@ with st.sidebar:
                           format_func=lambda o: f"{opened.name} (not saved)" if o == UPLOADED and opened else o,
                           placeholder="No dashboard yet") if options else None
 dashboard = opened if choice == UPLOADED else by_label.get(choice) if choice else None
+if dashboard and (hidden := hidden_reports()):  # access.yml: a cell of a report this reader may not see is not drawn
+    dashboard = replace(dashboard, cells=[c for c in dashboard.cells if c.report not in hidden])
 
 # --- the page's state of this dashboard: its settings, variables and layout, as the reader changes them ----------
 P = f"dash:{dashboard.label}:{dashboard.sig}:" if dashboard else ""  # a copy of a file has its own state
