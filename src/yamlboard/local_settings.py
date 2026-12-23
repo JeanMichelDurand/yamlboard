@@ -14,7 +14,7 @@ from typing import Any
 
 import streamlit as st
 
-from yamlboard import settings
+from yamlboard import settings, url_state
 from yamlboard.schema import Report
 
 STORE = "yamlboard:settings:"  # the storage item's name, before the folder's
@@ -45,7 +45,9 @@ def restored_keys(text: str, reports: Mapping[str, Report], held: set[str]) -> t
         keys, _ = settings.restore(text, reports)
     except settings.SettingsError:
         return {}, []
-    taken = {k.split(":", 1)[0] for k in held if ":" in k}
+    # A link's filters, periods and parameters hold their own keys only: the report's stored chart, sort and
+    # columns still apply (a filtered report reloaded keeps them).
+    taken = {k.split(":", 1)[0] for k in held if ":" in k and not url_state.is_link_key(k)}
     keys = {k: v for k, v in keys.items() if k not in held and k.split(":", 1)[0] not in taken}
     return keys, sorted({k.split(":", 1)[0] for k in keys if ":" in k and k.split(":", 1)[0] in reports})
 

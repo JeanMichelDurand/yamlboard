@@ -7,6 +7,10 @@
   report's own wins, then its datasource's (`name: {url: ..., cache: 5m}` in `datasources.yml`), then
   `--cache-ttl`; `--cache-ttl 0` still turns every cache off. Each duration has its own cache, so reports with different ones do not clear each other. Results
   stay keyed by the reader's values. See `docs/how-to/cache.md`.
+- **A link reopens the filtered view.** The page address now holds each report's filters, period and parameters
+  (`<id>:filters`, `<id>:period:<start>`, `<id>:param:<name>`), written as they change. A value the report no longer
+  allows is left out, with a notice. Row-level security values never come from the address. See
+  `docs/how-to/share-a-link.md`.
 
 ### Fixed
 - The release workflow runs on `v*.*.*` tags only, so moving the floating `v1` tag no longer starts a release.
