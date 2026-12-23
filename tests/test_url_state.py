@@ -76,7 +76,10 @@ def test_the_board_opens_a_link_and_writes_the_address(monkeypatch):
     assert at.session_state["sales:filters"] == [q.Filter("region", "in", ("West",))]
     assert at.session_state["sales:period:start"] == "last_month"
     assert any("Left out of the link" in w.value and "quantity" in w.value for w in at.warning)
-    assert json.loads(at.query_params["sales:filters"][0]) == [{"field": "region", "op": "in", "values": ["West"]}]
+    # AppTest gives a query parameter as a list in some Streamlit versions, as a string in others.
+    written = at.query_params["sales:filters"]
+    written = written if isinstance(written, str) else written[0]
+    assert json.loads(written) == [{"field": "region", "op": "in", "values": ["West"]}]
     at.run()
     assert not any("Left out of the link" in w.value for w in at.warning)  # said once
 
