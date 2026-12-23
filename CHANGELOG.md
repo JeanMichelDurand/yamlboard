@@ -10,6 +10,12 @@
 
 ### Fixed
 - The release workflow runs on `v*.*.*` tags only, so moving the floating `v1` tag no longer starts a release.
+- **A filter removed from the Filters list no longer comes back.** The chart kept its last click and reported it again
+  when a removed filter redrew it; a click is now taken once.
+- **The map draws one world**, not three side by side when zoomed out on a wide window.
+- The map's subtitle says "rows at N locations" at the finest grid, not "places that add up".
+- The earthquake example offers more: average, median, min and max of magnitude and depth, a region to group by, and
+  the distinct count of regions and events.
 
 ## 1.5.0 (2026-12-23)
 
