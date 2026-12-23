@@ -5,16 +5,20 @@ from __future__ import annotations
 import ast
 import json
 import re
+import shutil
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import duckdb
 import pandas as pd
 import pytest
+import yaml
 
 from yamlboard import cli
-from yamlboard.lite import build, duck
+from yamlboard.lite import build, duck, gallery
 from yamlboard.lite.state import localize
+from yamlboard.schema import Report
 
 
 def _browser_like(sql: str) -> pd.DataFrame:
@@ -322,3 +326,58 @@ def test_enable_components_points_runtime_at_stlite_s_functions(monkeypatch):
         assert Runtime.exists() is True and Runtime.instance() == "live"
     finally:
         del Runtime.exists, Runtime.instance  # monkeypatch puts Streamlit's back
+
+
+GALLERY = Path(__file__).resolve().parent.parent / "examples" / "gallery"
+PACKS = [p["id"] for p in json.loads((GALLERY / "index.json").read_text(encoding="utf-8"))]
+
+
+def test_build_with_the_gallery(tmp_path):
+    html = build.build(tmp_path / "site", gallery_dir=GALLERY).read_text(encoding="utf-8")
+    site = tmp_path / "site"
+    packs = gallery.load(site / "app")
+    assert [p.id for p in packs] == PACKS
+    for pack in packs:
+        assert all((site / "gallery" / pack.id / name).is_file() for name in ("report.yml", "README.md", pack.data))
+        assert f'href="?example={pack.id}"' in html  # what a crawler reads before the app starts
+    assert gallery.MANIFEST in json.loads(re.search(r"const files = (\[.*?\]);", html).group(1))
+    assert "gallery_base.txt" in html
+    assert gallery.url("https://h/p/gallery/", packs[0], "report.yml") == f"https://h/p/gallery/{packs[0].id}/report.yml"
+
+
+def test_build_without_the_gallery(tmp_path):
+    html = build.build(tmp_path / "site").read_text(encoding="utf-8")
+    assert not (tmp_path / "site" / "gallery").exists() and gallery.load(tmp_path / "site" / "app") == []
+    assert "?example=" not in html
+
+
+def test_a_pack_missing_a_file_stops_the_build(tmp_path):
+    source = tmp_path / "gallery"
+    shutil.copytree(GALLERY, source)
+    (source / PACKS[0] / "report.yml").unlink()
+    with pytest.raises(FileNotFoundError, match="report.yml"):
+        build.build(tmp_path / "site", gallery_dir=source)
+
+
+def test_a_manifest_entry_with_other_keys_stops_the_build(tmp_path):
+    source = tmp_path / "gallery"
+    shutil.copytree(GALLERY, source)
+    (source / "index.json").write_text('[{"id": "earthquakes", "title": "T"}]', encoding="utf-8")
+    with pytest.raises(ValueError, match="keys must be exactly"):
+        build.build(tmp_path / "site", gallery_dir=source)
+
+
+@pytest.mark.parametrize("pack", PACKS)
+def test_a_pack_runs_on_its_own_data(pack, monkeypatch):
+    """The report validates, its SQL reads the data file by name from the pack's folder, and every column it
+    declares is in the result: what the start page promises when it opens one."""
+    monkeypatch.chdir(GALLERY / pack)
+    report = Report.model_validate(yaml.safe_load(Path("report.yml").read_text(encoding="utf-8")))
+    assert report.id == pack
+    entry = next(p for p in json.loads((GALLERY / "index.json").read_text(encoding="utf-8")) if p["id"] == pack)
+    assert Path(entry["data"]).stat().st_size < 3_000_000
+    assert entry["data"] in report.sql and "licence" in Path("README.md").read_text(encoding="utf-8").lower()
+    con = duckdb.connect()
+    cols = [d[0] for d in con.execute(f"select * from ({report.sql}) limit 0").description]
+    assert {f.name for f in report.fields} <= set(cols)
+    assert con.execute(f"select count(*) from ({report.sql})").fetchone()[0] > 1000

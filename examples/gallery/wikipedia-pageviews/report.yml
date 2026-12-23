@@ -1,0 +1,23 @@
+# Gallery pack: daily views of twelve English Wikipedia articles on programming languages and databases, 2024.
+# README.md: source and licence. The SQL names its file by name only. yamlboard lite opens the copy it holds.
+id: wikipedia-pageviews
+title: Wikipedia pageviews, languages and databases
+description: Daily human views of twelve articles in 2024, by topic and article
+sql: |
+  select cast(day as date) as day, article, topic, views
+  from read_csv('pageviews_2024.csv', header = true)
+result_columns:
+  - {name: day, type: date, label: Day, filterable: true, groupable_rows: true, grains: [week, month, day, quarter]}
+  - {name: topic, label: Topic, filterable: true, groupable: true}
+  - {name: article, label: Article, filterable: true, groupable: true}
+  - {name: views, type: integer, label: Views, measures: [sum, avg, max, median]}
+view:
+  rows: [day]
+  grains: {day: month}
+  columns: [article]
+  measures: [{field: views, aggregation: sum}]
+  chart: line
+  filters: [{field: topic, op: in, values: [Database]}]
+readme: |
+  <p>One row per article and day. Remove the <em>Topic</em> filter to compare databases with languages, or group
+  the rows by article for the year's ranking.</p>

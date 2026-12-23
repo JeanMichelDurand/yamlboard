@@ -73,6 +73,7 @@ nav:
       - Schedule exports: how-to/export.md
       - Read the run log: how-to/run-log.md
       - Pull production logs: how-to/fetch.md
+      - Examples gallery: how-to/gallery.md
   - Reference:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md
