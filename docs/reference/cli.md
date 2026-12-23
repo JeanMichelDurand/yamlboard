@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: validate, sql, run, dev, lite, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: validate, sql, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -8,7 +8,7 @@ description: "The yamlboard commands: validate, sql, run, dev, lite, fetch and c
 ```bash
 # exit 1 if a file does not load
 yamlboard validate DIR [--datasources FILE]
-yamlboard sql REPORT.yml [-p NAME=VALUE]... [--dialect NAME]
+yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS]
 yamlboard lite OUT [--url https://host/path/]
@@ -31,7 +31,7 @@ to Streamlit.
 | Command | What it does |
 |---|---|
 | `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1 |
-| `sql` | Prints the SQL of a report's default view, with its binds, for a dialect |
+| `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |
 | `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
 | `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |
 | `lite` | Writes [yamlboard lite](../concepts/lite.md) as a static site into OUT (its `app/` is replaced) |
