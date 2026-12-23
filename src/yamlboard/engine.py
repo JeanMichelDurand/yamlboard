@@ -343,7 +343,9 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
             with engine.connect() as con:
                 try:
-                    df = times.to_utc(pd.read_sql(sql_text(statement.sql), con, params=statement.binds))
+                    d = for_name(engine.dialect.name)
+                    binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
+                    df = times.to_utc(pd.read_sql(sql_text(statement.sql), con, params=binds))
                 finally:
                     con.rollback()
         except Exception as e:

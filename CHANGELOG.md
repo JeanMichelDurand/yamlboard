@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Databricks SQL, BigQuery and SQL Server/Azure SQL datasources**, each a dialect class in `dialects.py` and an
+  extra: `databricks` (databricks-sqlalchemy), `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, with Microsoft's
+  ODBC Driver 18). BigQuery and SQL Server have no exact median aggregate: a report offering `median` is refused
+  there, as on MariaDB. SQL Server needs 2022 or later (`DATETRUNC`) and sums integers and counts as `BIGINT`. None has run on a real account yet: their SQL
+  is parsed by sqlglot and sent through a mocked connection in the tests. See the three new how-to pages.
+
+### Changed
+- The values a filter picks from are read with `GROUP BY`, not `SELECT DISTINCT` (same rows): SQL Server orders a
+  `DISTINCT` only by what it selects.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added

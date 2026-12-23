@@ -449,7 +449,8 @@ class _Builder:
     def _contains(self, field: FieldDef, text: str, negate: bool) -> str:
         """The values holding ``text``, ignoring case; its ``%`` and ``_`` are plain characters. Negated, NULL rows
         are kept, as by every exclusion."""
-        pattern = "%" + re.sub(r"([\\%_])", r"\\\1", text) + "%"
+        specials = "[" + re.escape(self.d.like_specials) + "]"
+        pattern = "%" + re.sub(f"({specials})", r"\\\1", text) + "%"
         match = self.d.contains(self.col(field.name), self.bind(pattern))
         return f"({self.col(field.name)} IS NULL OR NOT {match})" if negate else match
 
@@ -502,7 +503,10 @@ class _Builder:
     def measure_expr(self, m: Measure) -> str:
         if m.aggregation is Aggregation.MEDIAN and not self.d.has_median:
             raise NotAllowed(f"median is not available on {self.d.name}")
-        return self.d.aggregate(m.aggregation, "*" if m.field == "*" else self.col(m.field))
+        if m.field == "*":
+            return self.d.aggregate(m.aggregation, "*")
+        integer = _field(self.report, m.field).type is FieldType.INTEGER
+        return self.d.aggregate(m.aggregation, self.col(m.field), integer=integer)
 
 
 def aggregate(
@@ -537,7 +541,7 @@ def aggregate(
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
     if keys:
         sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc(k) for k in keys)}"]
-    sql.append(dialect.limit(limit))
+    sql.append(dialect.limit(limit, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -559,7 +563,7 @@ def extents(
     q = b.d.quote
     sql = [f"SELECT {key} AS {q('yb_start')}, min({col}) AS {q('yb_lo')}, max({col}) AS {q('yb_hi')}", b.source(),
            b.where(filters),
-           f"GROUP BY {key}", f"ORDER BY {dialect.asc(key)}", dialect.limit(MAX_GROUPS + 1)]
+           f"GROUP BY {key}", f"ORDER BY {dialect.asc(key)}", dialect.limit(MAX_GROUPS + 1, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -587,7 +591,7 @@ def detail(
     if keys:
         sql.append("ORDER BY " + ", ".join(f"{b.col(_field(report, f).name)} {'DESC' if d else 'ASC'}"
                                            for f, d in keys))
-    sql.append(dialect.limit(limit, offset))
+    sql.append(dialect.limit(limit, offset, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -599,7 +603,7 @@ def count(
     columns_map: Mapping[str, str] | None = None,
 ) -> Statement:
     b = _Builder(report, dialect, params, columns_map)
-    sql = [f"SELECT count(*) AS {b.d.quote('n')}", b.source(), b.where(filters)]
+    sql = [f"SELECT {b.d.aggregate(Aggregation.COUNT, '*')} AS {b.d.quote('n')}", b.source(), b.where(filters)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -616,8 +620,9 @@ def distinct_values(
     _check_filter(report, Filter(field, "in", (None,)))
     b = _Builder(report, dialect, params, columns_map)
     col = b.col(field)
-    sql = [f"SELECT DISTINCT {col} AS {dialect.quote(field)}", b.source(), b.where(filters),
-           f"ORDER BY {dialect.asc(col)}", dialect.limit(limit)]
+    # GROUP BY, not DISTINCT: SQL Server orders a DISTINCT only by what it selects, and asc() adds a NULL key.
+    sql = [f"SELECT {col} AS {dialect.quote(field)}", b.source(), b.where(filters), f"GROUP BY {col}",
+           f"ORDER BY {dialect.asc(col)}", dialect.limit(limit, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -745,7 +750,7 @@ def graph_edges(
     linked = f"{src} IS NOT NULL AND {tgt} IS NOT NULL"
     sql = [f"SELECT {', '.join(select)}", b.source(), f"{where}\n  AND {linked}" if where else f"WHERE {linked}",
            f"GROUP BY {src}, {tgt}", f"ORDER BY {dialect.desc_nulls_last(b.measure_expr(measure))}",
-           dialect.limit(MAX_EDGES + 1)]
+           dialect.limit(MAX_EDGES + 1, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 

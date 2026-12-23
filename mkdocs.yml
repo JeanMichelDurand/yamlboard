@@ -65,6 +65,9 @@ nav:
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md
+      - Databricks SQL: how-to/databricks.md
+      - BigQuery: how-to/bigquery.md
+      - SQL Server and Azure SQL: how-to/sql-server.md
       - Oracle: how-to/oracle.md
       - MariaDB and MySQL: how-to/mariadb.md
       - SQLite: how-to/sqlite.md
