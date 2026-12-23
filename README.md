@@ -489,6 +489,9 @@ in the YAML. A measure is named `<aggregation>_<name>`, e.g. `sum_amount`.
   controls and blue-grey (`#EEF3F8`) for the sidebar, the colours of the icon. A `STREAMLIT_THEME_*` variable or
   a `--theme.*` option overrides them (a `.streamlit/config.toml` does not: Streamlit ranks the environment
   above the file).
+- **Toolbar**: `yamlboard run` shows readers Streamlit's viewer toolbar, without the *Deploy* button and the
+  developer options (`client.toolbarMode = "viewer"`). `STREAMLIT_CLIENT_TOOLBAR_MODE` or `--client.toolbarMode`
+  overrides it, as for the theme. `yamlboard dev` keeps Streamlit's default toolbar.
 - **Downloads**: CSV and JSON (dates as ISO-8601 UTC strings), Excel (real dates and numbers, in UTC).
 - **The page address** holds the report, the chart type, the row and column groups and the measures
   (`?report=Sales&sales:chart=Donut&sales:row=Region`: the labels shown, and `?report=audit - Cost` for a report in a folder), so a bookmark or a shared link reopens them. The rest
