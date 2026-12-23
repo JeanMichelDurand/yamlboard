@@ -18,7 +18,7 @@ from urllib.parse import parse_qsl, quote, urlencode
 
 import pandas as pd
 import yaml
-from sqlalchemy import Engine
+from sqlalchemy import Engine, make_url
 
 from yamlboard.charts import PALETTE
 from yamlboard.dialects import Dialect
@@ -79,14 +79,21 @@ def _is_sqlite(path: str) -> bool:
 def _sqlite_url(path: str) -> str:
     """A read-only SQLAlchemy URL for the SQLite file at ``path``. SQLite reads the name as a URI (``uri=true``):
     ``?``, ``#`` and ``%`` are quoted, a Windows path becomes ``/C:/dir/a.db`` (``//server/share/a.db`` for a share).
-    Quoted twice: SQLAlchemy unquotes the database part once before SQLite sees it."""
+    Quoted twice where SQLAlchemy unquotes the URL's database part before SQLite sees it (2.1), once where it
+    does not (2.0, the newest on Python 3.10)."""
     if os.sep == "\\" or re.match(r"[A-Za-z]:\\", path) or path.startswith("\\\\"):  # else a name's own \\
         path = path.replace("\\", "/")
     if re.match(r"[A-Za-z]:/", path):
         path = "/" + path
     elif path.startswith("//"):  # \\server\share: SQLite reads file://server as a host name it refuses
         path = "//" + path
-    return f"sqlite:///file:{quote(quote(path, safe='/:'), safe='/:')}?mode=ro&uri=true"
+    quoted = quote(path, safe="/:")
+    if _UNQUOTES_DATABASE:
+        quoted = quote(quoted, safe="/:")
+    return f"sqlite:///file:{quoted}?mode=ro&uri=true"
+
+
+_UNQUOTES_DATABASE = make_url("sqlite:///%41").database == "A"  # SQLAlchemy 2.1 does, 2.0 does not
 
 
 def _duckdb_file(path: str) -> str:

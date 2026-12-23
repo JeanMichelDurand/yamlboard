@@ -275,6 +275,13 @@ def test_to_url_expands_the_home_directory_of_a_sqlite_path(tmp_path, monkeypatc
 
 
 def test_sqlite_url_of_windows_paths():
-    assert discover._sqlite_url(r"C:\data\my app.db") == "sqlite:///file:/C:/data/my%2520app.db?mode=ro&uri=true"
+    pct = "%25" if discover._UNQUOTES_DATABASE else "%"  # quoted twice for SQLAlchemy 2.1, once for 2.0
+    assert discover._sqlite_url(r"C:\data\my app.db") == f"sqlite:///file:/C:/data/my{pct}20app.db?mode=ro&uri=true"
     assert discover._sqlite_url(r"\\srv\share\a.db") == "sqlite:///file:////srv/share/a.db?mode=ro&uri=true"
-    assert discover._sqlite_url("/home/a\\b.db") == "sqlite:///file:/home/a%255Cb.db?mode=ro&uri=true"  # POSIX name
+    assert discover._sqlite_url("/home/a\\b.db") == f"sqlite:///file:/home/a{pct}5Cb.db?mode=ro&uri=true"  # POSIX name
+
+
+def test_sqlite_quoting_follows_sqlalchemy():  # SQLAlchemy 2.0 (Python 3.10) leaves the database part as written
+    import sqlalchemy as sa
+
+    assert discover._UNQUOTES_DATABASE is (sa.make_url("sqlite:///%41").database == "A")
