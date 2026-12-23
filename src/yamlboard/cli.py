@@ -304,10 +304,15 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     return _streamlit("dev.py", env, extra, args.log_dir, "yamlboard-dev.log")
 
 
+def _default_gallery() -> str | None:
+    """``examples/gallery`` of the folder yamlboard runs in (the repository's, when it builds the site), if any."""
+    return "examples/gallery" if (Path("examples/gallery") / "index.json").is_file() else None
+
+
 def _lite(args: argparse.Namespace) -> int:
     from yamlboard.lite.build import build
 
-    index = build(args.out, args.url)
+    index = build(args.out, args.url, args.gallery)
     print(f"wrote {index}; serve its directory (python -m http.server -d {args.out}) or publish it on GitHub Pages")
     return 0
 
@@ -562,6 +567,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("out", help="directory to write the site into (its app/ is replaced)")
     p.add_argument("--url", help="where the site is published (https://host/path/): adds a canonical link, sitemap.xml "
                                  "and llms.txt for search engines and AI assistants")
+    p.add_argument("--gallery", metavar="DIR", default=_default_gallery(),
+                   help="the example packs to offer on the start page (default: examples/gallery, when it exists "
+                        "here; none: --gallery '')")
 
     p = sub.add_parser("fetch", help="pull a time window of a rotated log set from VMs over SSH into a case (24 h max)")
     p.add_argument("hosts", nargs="*", metavar="HOST", help="[user@]host[:port], or an alias of ~/.ssh/config")

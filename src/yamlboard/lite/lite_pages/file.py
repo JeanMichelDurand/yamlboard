@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from yamlboard import discover, files
-from yamlboard.lite import duck
+from yamlboard.lite import duck, gallery
 from yamlboard.lite import state as lite_state
 from yamlboard.schema import FieldType
 
@@ -16,6 +16,19 @@ src = state.source
 if src is None:
     st.info("Open a file in the sidebar: CSV, JSON, Parquet, a log, or a DuckDB database. It stays in this browser.",
             icon=":material/upload_file:")
+    packs = gallery.load()
+    if packs:
+        st.subheader("Or start from an example", anchor=False)
+        st.caption("A small public dataset and its report, ready to explore. Each pack's README names its source "
+                   "and licence.")
+        for column, pack in zip(st.columns(len(packs)), packs, strict=True):
+            with column.container(border=True):
+                st.markdown(f"**{pack.title}**")
+                st.write(pack.blurb)
+                st.caption(f"{pack.licence}. [Source]({pack.source})")
+                if st.button("Open the report", key=f"example:{pack.id}", icon=":material/play_arrow:", type="primary"):
+                    state.example = pack.id
+                    st.rerun(scope="app")
     st.stop()
 
 path: str = src["path"]

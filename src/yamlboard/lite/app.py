@@ -12,7 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 from yamlboard import files, ui
-from yamlboard.lite import duck, report_source
+from yamlboard.lite import duck, gallery, report_source
 from yamlboard.lite import state as lite_state
 
 DUCKDB = "duckdb"
@@ -119,6 +119,35 @@ async def open_source(name: str, data: bytes, fmt: str) -> None:
         return
     state.source, state.open_error = source, None
 
+async def open_example(pack: gallery.Pack) -> None:
+    """Open an example pack: its data file as the source, its report on the Report page."""
+    try:
+        base = Path(gallery.BASE_FILE).read_text(encoding="utf-8")
+        data = await gallery.fetch(gallery.url(base, pack, pack.data))
+        yaml_text = (await gallery.fetch(gallery.url(base, pack, "report.yml"))).decode("utf-8")
+    except Exception as e:  # noqa: BLE001 — a site served without its gallery, or offline: shown in the sidebar
+        state.open_error = f"The example {pack.title!r} could not be loaded: {e}"
+        return
+    await open_source(pack.data, data, "auto")
+    if state.open_error:
+        return
+    lite_state.set_yaml(yaml_text)
+    state.show_report = True  # the switch waits for the navigation below: a first run has registered no page yet
+
+
+# An example is asked for by the start page's button (``state.example``) or the link ``?example=<id>`` (once).
+wanted = state.pop("example", None)
+if wanted is None and not state.get("example_linked"):
+    wanted = st.query_params.get("example")
+state.example_linked = True
+if wanted:
+    pack = next((p for p in gallery.load() if p.id == wanted), None)
+    if pack is None:
+        state.open_error = f"There is no example named {wanted!r}."
+    else:
+        with st.spinner(f"Opening the example {pack.title}…"):
+            await open_example(pack)  # noqa: F704, PLE1142
+
 with st.sidebar:
     st.header(":material/construction: yamlboard lite")
     uploaded = st.file_uploader(
@@ -151,8 +180,11 @@ src = state.source
 first = (st.Page("lite_pages/schema.py", title="Schema", icon=":material/table:", default=True)
          if src and src["kind"] == DUCKDB else
          st.Page("lite_pages/file.py", title="File", icon=":material/description:", default=True))
-st.navigation([
+navigation = st.navigation([
     first,
     st.Page("lite_pages/query.py", title="Query", icon=":material/terminal:"),
     st.Page("lite_pages/report.py", title="Report", icon=":material/edit_document:"),
-], position="top").run()
+], position="top")
+if state.pop("show_report", None):
+    st.switch_page(lite_state.page("report"))
+navigation.run()
