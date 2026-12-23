@@ -310,3 +310,13 @@ def test_the_run_log_masks_reader_values(sales, caplog):
     r = report("select region from sales where region in (:reader_regions) and 'x' not in (:reader_email)")
     assert rows(sales, r, values_of(ANA)) == ["North"]
     assert "<reader value>" in caplog.text and "ana@example.com" not in caplog.text and "'North'" not in caplog.text
+
+
+def test_a_reader_without_values_is_told_so(board_on):
+    at = board_on(RLS, EVE)
+    at.run()
+    assert not at.exception
+    assert [i.value for i in at.info] == ["Your account gives you no rows in this report."]
+    at = board_on(RLS, ANA)
+    at.run()
+    assert not at.info

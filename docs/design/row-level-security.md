@@ -1,6 +1,6 @@
 # Row-level security: one report, each reader's rows
 
-Status: built on `feature/rls` (yamlboard 1.4). Builds on sign-in (`access.yml`, 1.3).
+Status: built on `feature/rls`, for yamlboard 1.4.0. Builds on sign-in (`access.yml`, 1.3).
 
 ## Goal
 
@@ -55,7 +55,7 @@ A report that names a reader value with none given raises `NotAllowed`: never al
 | Report uses `:reader_x`, folder has no `access.yml` | error | report not listed, sidebar warning |
 | `:reader_x` not defined in `access.yml` (and not `email`) | error | refused when opened (`NotAllowed`) |
 | `:reader_x` used outside `IN (…)` | error (schema) | report does not load |
-| Reader signed in, no rule matches | - | the report shows, with no rows |
+| Reader signed in, no rule matches | - | the report shows no rows, and says "Your account gives you no rows in this report." |
 | The dev app, yamlboard lite, `yamlboard sql` | - | refused: no signed-in reader |
 
 ## The run log
@@ -74,7 +74,7 @@ same report for two readers through the cached functions and checks each gets th
 A dashboard cell and a saved view are a report plus settings: they go through `coerce_parameters` with the same
 session values, so the same rules hold. Neither can carry a reader value: a `reader_` key in one is refused.
 
-## Not in this step
+## Future work
 
 - Reader values typed by hand in the dev app, to try a report as a given reader (it refuses reader reports instead).
 - Values from arbitrary claims (e.g. a custom `region` claim): only the trusted identity maps to values, so a

@@ -242,6 +242,8 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
     except q.NotAllowed as e:
         st.error(str(e), icon=":material/lock:")
         st.stop()
+    if any(not params[k] for k in params if k.startswith(q.READER_PREFIX)):  # IN (NULL): no row can show
+        st.info("Your account gives you no rows in this report.", icon=":material/lock:")
 
     dialect = source.dialect(url)
     fields = report.field_map

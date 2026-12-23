@@ -767,6 +767,7 @@ where region in (:reader_regions)
 - A reader's list is the union of the `values` of every rule matching them; rules match as `rights` do, trusting
   only what the provider vouches for (see above). `:reader_email` is built in: the reader's trusted email, alone.
 - A reader no rule matches gets **no rows**, never all of them: the list is empty and `IN (NULL)` matches nothing.
+  The report says so: "Your account gives you no rows in this report."
 - A reader value is only ever a list inside `IN (…)` or `NOT IN (…)`; the report does not load otherwise. Each value
   is its own bind (`IN (:yb_r_regions_0, :yb_r_regions_1)`), never SQL text, on every database. Keep it a plain
   `AND` condition of the `WHERE`: wrapped (`coalesce(… in (:reader_regions), true)`, `… is not true`, an `or`), it
