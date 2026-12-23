@@ -210,19 +210,28 @@ class _Model(BaseModel):
 class FieldDef(_Model):
     """A column of the report's SQL result, and what users may do with it."""
 
-    name: str = F(validation_alias=AliasChoices("name", "mapping"))
-    type: FieldType = FieldType.STRING
-    label: str | None = None
-    visible: bool = F(True, validation_alias=AliasChoices("visible", "affichageDefaut"))
-    filterable: bool = F(False, validation_alias=AliasChoices("filterable", "filtrage"))
-    groupable_rows: bool = F(False, validation_alias=AliasChoices("groupable_rows", "agregationLigne"))
+    name: str = F(validation_alias=AliasChoices("name", "mapping"),
+                  description="The SQL column, matched ignoring case; output keys use it exactly as written")
+    type: FieldType = F(FieldType.STRING, description="The value type: dates and timestamps are ISO-8601, UTC")
+    label: str | None = F(None, description="What the board shows; default: the name")
+    visible: bool = F(True, validation_alias=AliasChoices("visible", "affichageDefaut"),
+                      description="Shown in the detail table")
+    filterable: bool = F(False, validation_alias=AliasChoices("filterable", "filtrage"),
+                         description="Readers may filter on it")
+    groupable_rows: bool = F(False, validation_alias=AliasChoices("groupable_rows", "agregationLigne"),
+                             description="Readers may group rows by it")
     groupable_columns: bool = F(
-        False, validation_alias=AliasChoices("groupable_columns", "agregationColone", "agregationColonne")
+        False, validation_alias=AliasChoices("groupable_columns", "agregationColone", "agregationColonne"),
+        description="Readers may split columns by it. `groupable: true` sets both groupable keys",
     )
-    grains: tuple[Grain, ...] = F((), validation_alias=AliasChoices("grains", "availableGroupingDateType"))
-    measures: tuple[Aggregation, ...] = ()
-    exclude: bool = False
-    colors: dict[str, str] = {}  # a value's colour in a chart, by the value as text: {"CPU": "#00cc00"}
+    grains: tuple[Grain, ...] = F((), validation_alias=AliasChoices("grains", "availableGroupingDateType"),
+                                  description="The time buckets a date or timestamp is grouped by; `all`: every "
+                                              "grain the type allows (minute to year, day to year on a date)")
+    measures: tuple[Aggregation, ...] = F((), description="The aggregations readers may pick; sum, avg, min, max "
+                                                          "and median need an integer or number field")
+    exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
+    colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
+                                               '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
 
     @model_validator(mode="before")
     @classmethod
@@ -284,11 +293,11 @@ class FieldDef(_Model):
 class Parameter(_Model):
     """A value bound into the report's SQL as ``:name``."""
 
-    name: str = F(validation_alias=AliasChoices("name", "mapping"))
-    type: FieldType = FieldType.STRING
-    label: str | None = None
-    required: bool = False
-    default: Any = None
+    name: str = F(validation_alias=AliasChoices("name", "mapping"), description="Bound in the SQL as `:name`")
+    type: FieldType = F(FieldType.STRING, description="The value type the board asks for and binds")
+    label: str | None = F(None, description="What the board shows; default: the name")
+    required: bool = F(False, description="The report does not run without a value")
+    default: Any = F(None, description="The value the board opens with")
 
     @field_validator("type", mode="before")
     @classmethod
@@ -308,18 +317,21 @@ class ParamRange(_Model):
     SQL does not mention the two parameters.
     """
 
-    start: str = F(validation_alias=AliasChoices("start", "paramsId"))
-    end: str = F(validation_alias=AliasChoices("end", "optionalParamsId"))
-    field: str | None = None
+    start: str = F(validation_alias=AliasChoices("start", "paramsId"), description="The start's parameter")
+    end: str = F(validation_alias=AliasChoices("end", "optionalParamsId"), description="The end's parameter")
+    field: str | None = F(None, description="A date or timestamp field yamlboard applies the range to, around the "
+                                            "SQL, which then does not mention the two parameters")
 
 
 class ParamRule(_Model):
     """A check on a parameter value, or on the span between two parameters."""
 
-    param: str = F(validation_alias=AliasChoices("param", "paramsId"))
-    other: str | None = F(None, validation_alias=AliasChoices("other", "optionalParamsId"))
-    rule: Rule = F(validation_alias=AliasChoices("rule", "type"))
-    value: Any
+    param: str = F(validation_alias=AliasChoices("param", "paramsId"), description="The parameter checked")
+    other: str | None = F(None, validation_alias=AliasChoices("other", "optionalParamsId"),
+                          description="The span's other end, for `max_days` and `max_hours`")
+    rule: Rule = F(validation_alias=AliasChoices("rule", "type"),
+                   description="The check; `max_days` and `max_hours` bound the span from `param` to `other`")
+    value: Any = F(description="The bound: a number, a length, or a regular expression for `pattern`")
 
     @field_validator("rule", mode="before")
     @classmethod
@@ -330,10 +342,11 @@ class ParamRule(_Model):
 class MeasureDef(_Model):
     """A measure of the view; ``chart`` and ``axis`` place it in a chart of several measures (a combo)."""
 
-    field: str = F("*", validation_alias=AliasChoices("field", "uniqueName"))
-    aggregation: Aggregation = Aggregation.COUNT
-    chart: ChartType | None = None  # column, line or area; None: the view's chart
-    axis: AxisSide = AxisSide.PRIMARY
+    field: str = F("*", validation_alias=AliasChoices("field", "uniqueName"),
+                   description="The field aggregated; `*`: the row count")
+    aggregation: Aggregation = F(Aggregation.COUNT, description="One of the field's `measures`")
+    chart: ChartType | None = F(None, description="Its own chart in a combo: column, line or area; none: the view's")
+    axis: AxisSide = F(AxisSide.PRIMARY, description="The value axis it is drawn on")
 
     @field_validator("aggregation", mode="before")
     @classmethod
@@ -362,13 +375,13 @@ class AxisDef(_Model):
     """A value axis's format (Excel's *Format axis*): its bounds (raw values; none: from the data), a log scale, its
     labels' units, decimals (none: as the axis picks), and a text before and after them (``$``, `` €``)."""
 
-    min: float | None = None
-    max: float | None = None
-    log: bool = False
-    units: Units = Units.NONE
-    decimals: int | None = F(None, ge=0, le=MAX_DECIMALS)
-    prefix: str = F("", max_length=8)
-    suffix: str = F("", max_length=8)
+    min: float | None = F(None, description="The lowest value shown (raw); none: from the data")
+    max: float | None = F(None, description="The highest value shown (raw), above `min`; none: from the data")
+    log: bool = F(False, description="A log scale: zero and negative values are left out")
+    units: Units = F(Units.NONE, description="How the labels read the values")
+    decimals: int | None = F(None, ge=0, le=MAX_DECIMALS, description="0 to 6; none: as the axis picks")
+    prefix: str = F("", max_length=8, description="A text before each label, 8 characters at most")
+    suffix: str = F("", max_length=8, description="A text after each label, 8 characters at most")
 
     @field_validator("units", mode="before")
     @classmethod
@@ -388,9 +401,10 @@ class ViewFilter(_Model):
     """A filter the view opens with: ``{field: region, op: in, values: [North]}``. The operators are
     ``query.OPS``; dates as ISO text or YAML dates."""
 
-    field: str
-    op: str = "in"
-    values: tuple[Any, ...] = ()
+    field: str = F(description="A filterable field")
+    op: str = F("in", description="The operator: in, not_in, between, not_between, is_null, not_null, contains, "
+                                  "not_contains")
+    values: tuple[Any, ...] = F((), description="Its values; dates as ISO text or YAML dates")
 
     @field_validator("values", mode="before")
     @classmethod
@@ -401,17 +415,21 @@ class ViewFilter(_Model):
 class View(_Model):
     """The view a report opens on."""
 
-    rows: tuple[str, ...] = ()
-    columns: tuple[str, ...] = ()
-    measures: tuple[MeasureDef, ...] = (MeasureDef(),)
-    chart: ChartType = ChartType.COLUMN
-    grains: dict[str, Grain] = {}
-    color: str | None = None  # the colour of a chart with one series (no split)
-    filters: tuple[ViewFilter, ...] = ()
-    hide_partial: bool = False  # leave out the periods the result holds only part of
-    empty: Empty = Empty.GAPS  # how the chart shows an empty cell
-    trim_empty: bool = False  # the time axis runs from the first period with data to the last, not the range's
-    axes: dict[AxisSide, AxisDef] = {}  # the format of each value axis
+    rows: tuple[str, ...] = F((), description="The fields rows are grouped by (`groupable_rows`); the board opens "
+                                              "on the first")
+    columns: tuple[str, ...] = F((), description="The fields columns are split by (`groupable_columns`); the board "
+                                                 "opens on the first")
+    measures: tuple[MeasureDef, ...] = F((MeasureDef(),), description="The measures shown; several: not split")
+    chart: ChartType = F(ChartType.COLUMN, description="The chart type")
+    grains: dict[str, Grain] = F({}, description="A grain per date field, by field name; none: picked from the "
+                                                 "period shown")
+    color: str | None = F(None, description="The colour of a chart with one series (no split), `#rrggbb` or `#rgb`")
+    filters: tuple[ViewFilter, ...] = F((), description="The filters the board opens with; readers can remove them")
+    hide_partial: bool = F(False, description="Leave out the periods the result holds only part of")
+    empty: Empty = F(Empty.GAPS, description="How the chart shows an empty cell")
+    trim_empty: bool = F(False, description="The time axis runs from the first period with data to the last, not "
+                                            "over the whole range")
+    axes: dict[AxisSide, AxisDef] = F({}, description="The format of each value axis, by side")
 
     @field_validator("rows", "columns", mode="before")
     @classmethod
@@ -458,11 +476,12 @@ class MapDef(_Model):
     The default, OpenStreetMap's own tiles, is for light use (its tile usage policy): a board many people read sets
     a tile service of its own. CARTO's free basemaps now need an API key."""
 
-    lat: str
-    lon: str
-    label: str | None = None
-    tiles: str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-    attribution: str = "© OpenStreetMap contributors"
+    lat: str = F(description="The latitude's number field, WGS84 degrees")
+    lon: str = F(description="The longitude's number field, WGS84 degrees")
+    label: str | None = F(None, description="A field a single point shows on hover")
+    tiles: str = F("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                   description="The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}`")
+    attribution: str = F("© OpenStreetMap contributors", description="The tiles' credit line")
 
     @field_validator("tiles")
     @classmethod
@@ -480,13 +499,14 @@ class GraphDef(_Model):
     before the next one starts under it (beside it, top to bottom), for a long chain; ``auto``: as many as fill the
     card best; none: one line. The reader can change it in the view."""
 
-    source: str
-    target: str
-    source_kind: str | None = None
-    target_kind: str | None = None
-    label: str | None = None
-    direction: str = "LR"
-    wrap: int | str | None = None
+    source: str = F(description="The field of the node a row starts from")
+    target: str = F(description="The field of the node a row goes to")
+    source_kind: str | None = F(None, description="A field whose value colours the source node")
+    target_kind: str | None = F(None, description="A field whose value colours the target node")
+    label: str | None = F(None, description="A field an edge of a single row shows")
+    direction: str = F("LR", description="`LR` (left to right) or `TB` (top to bottom)")
+    wrap: int | str | None = F(None, description="Steps per line for a long chain, from 2, or `auto`; none: one "
+                                                 "line")
 
     @field_validator("wrap")
     @classmethod
@@ -546,24 +566,29 @@ def sql_binds(sql: str) -> set[str]:
 
 
 class Report(_Model):
-    id: str
-    title: str
-    description: str = ""
+    id: str = F(description="The report's identifier: dashboards and saved views name it")
+    title: str = F(description="Its name in the sidebar and on its page")
+    description: str = F("", description="A line under the title")
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
-    active: bool = F(True, validation_alias=AliasChoices("active", "actif"))
-    datasource: str = "default"
-    sql: str
-    parameters: tuple[Parameter, ...] = F((), validation_alias=AliasChoices("parameters", "customParameters"))
-    ranges: tuple[ParamRange, ...] = ()
-    rules: tuple[ParamRule, ...] = ()
+    active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
+    datasource: str = F("default", description="A connection's name in `datasources.yml`")
+    sql: str = F(description="The query: its columns are the result columns; `:name` binds a parameter "
+                             "(write `cast(:name as date)`, not `:name::date`)")
+    parameters: tuple[Parameter, ...] = F((), validation_alias=AliasChoices("parameters", "customParameters"),
+                                          description="The values bound into the SQL")
+    ranges: tuple[ParamRange, ...] = F((), description="Two date parameters entered as one period")
+    rules: tuple[ParamRule, ...] = F((), description="Checks on parameter values, run in the board and again "
+                                                     "before any SQL")
     # The columns of the SQL result and what users may do with each. ``fields`` is the older name.
-    fields: tuple[FieldDef, ...] = F(validation_alias=AliasChoices("result_columns", "fields"))
-    view: View = View()
-    map: MapDef | None = None  # the fields that place a row on a map: the Map view
-    graph: GraphDef | None = None  # the fields that link two nodes: the Graph view
-    rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"))  # enforced by access.yml
-    formats: tuple[str, ...] = ()
-    readme: str = ""
+    fields: tuple[FieldDef, ...] = F(validation_alias=AliasChoices("result_columns", "fields"),
+                                     description="The columns of the SQL result, and what readers may do with each")
+    view: View = F(View(), description="What the report opens on")
+    map: MapDef | None = F(None, description="The fields that place a row on a map: offers the Map view")
+    graph: GraphDef | None = F(None, description="The fields that link two nodes: offers the Graph view")
+    rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"),
+                                description="The rights of `access.yml` a reader needs to see it, any one of them")
+    formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel); none: all three")
+    readme: str = F("", description="HTML shown under *About this report*")
     filename: str | None = None
 
     @model_validator(mode="before")

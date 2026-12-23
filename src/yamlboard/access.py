@@ -61,10 +61,10 @@ class Who(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    emails: tuple[str, ...] = ()
-    domains: tuple[str, ...] = ()
-    groups: tuple[str, ...] = ()
-    roles: tuple[str, ...] = ()
+    emails: tuple[str, ...] = Field((), description="Email addresses the provider vouches for, any case")
+    domains: tuple[str, ...] = Field((), description="The email's domain, or Google Workspace's `hd`")
+    groups: tuple[str, ...] = Field((), description="Group object ids of the `groups` claim (Entra ID)")
+    roles: tuple[str, ...] = Field((), description="Entra ID app roles, counted from the listed `tenants` only")
 
     @field_validator("emails", "domains", mode="before")
     @classmethod
@@ -129,10 +129,12 @@ class Access(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    providers: dict[str, str] = Field(min_length=1)
-    tenants: tuple[str, ...] = ()
-    allow: Who | None = None
-    rights: dict[str, Who] = {}
+    providers: dict[str, str] = Field(min_length=1, description="Each `[auth.<name>]` of `secrets.toml`, with its "
+                                                                "button's label; a list: each name, capitalised")
+    tenants: tuple[str, ...] = Field((), description="The Entra ID tenants whose accounts may sign in; required with "
+                                                     "an Entra ID provider or any `roles`")
+    allow: Who | None = Field(None, description="Who may open the board; none: anyone the providers sign in")
+    rights: dict[str, Who] = Field({}, description="Who holds each right a report's `rights` names, by right")
 
     @field_validator("providers", mode="before")
     @classmethod

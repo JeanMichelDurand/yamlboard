@@ -1,0 +1,53 @@
+# The documentation site: `uv run --group docs mkdocs build --strict` writes it into site/docs/, where lite.yml
+# publishes it next to yamlboard lite (one GitHub Pages artifact: site/). `mkdocs serve` previews it.
+site_name: yamlboard
+site_description: SQL reports declared in YAML, served as a self-service Streamlit dashboard.
+site_url: https://jeanmicheldurand.github.io/yamlboard/docs/
+site_dir: site/docs
+repo_url: https://github.com/JeanMichelDurand/yamlboard
+repo_name: JeanMichelDurand/yamlboard
+edit_uri: edit/main/docs/
+copyright: MIT licence
+exclude_docs: |
+  images/*.md
+
+theme:
+  name: material
+  logo: images/yamlboard.svg
+  favicon: images/yamlboard.svg
+  palette:
+    primary: custom
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Reference:
+      - Report YAML: reference/report-yaml.md

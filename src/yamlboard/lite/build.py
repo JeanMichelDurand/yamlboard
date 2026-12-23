@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import xml.etree.ElementTree as ET
 from html import escape
 from pathlib import Path
 
@@ -16,7 +17,8 @@ STLITE = "1.9.2"  # Streamlit 1.62 on Pyodide 0.29 (Python 3.13)
 REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"]  # pandas comes with stlite's Streamlit
 PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
-SERVER_ONLY = {"__main__.py", "access.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py", "logs.py"}
+SERVER_ONLY = {"__main__.py", "access.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py", "logs.py",
+               "reference.py"}  # the docs' reference page, written at build time
 
 
 def streamlit_config() -> dict[str, str]:
@@ -100,14 +102,40 @@ def _ld(url: str | None) -> str:
     return json.dumps(data).replace("</", "<\\/")
 
 
+def docs_pages(out: Path) -> list[tuple[str, str]]:
+    """The documentation site's pages built into ``out/docs`` (``mkdocs build``, before this build): each page's URL and
+    title, read from its sitemap and its search index. None built: none.
+
+    One GitHub Pages artifact holds the lite app at the root and the docs under ``docs/`` (a second deployment would
+    replace the first), so the root ``sitemap.xml`` and ``llms.txt`` list both.
+    """
+    sitemap, index = out / "docs" / "sitemap.xml", out / "docs" / "search" / "search_index.json"
+    if not sitemap.is_file():
+        return []
+    ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    urls = [loc.text.strip() for loc in ET.parse(sitemap).getroot().iterfind("sm:url/sm:loc", ns) if loc.text]
+    titles: dict[str, str] = {}
+    if index.is_file():
+        for doc in json.loads(index.read_text(encoding="utf-8")).get("docs", []):
+            if "#" not in doc.get("location", "#"):  # a page, not one of its sections
+                titles[doc["location"]] = doc.get("title", "")
+    base = urls[0] if urls else ""  # the docs' home: every other page sits under it
+    return [(u, titles.get(u.removeprefix(base), "") or u.removeprefix(base).strip("/") or "Home") for u in urls]
+
+
 def _crawl_files(out: Path, url: str) -> None:
-    """``sitemap.xml`` (to submit in a search console) and ``llms.txt`` (a summary for AI assistants, llmstxt.org).
+    """``sitemap.xml`` (to submit in a search console) and ``llms.txt`` (a summary for AI assistants, llmstxt.org),
+    with the documentation's pages when ``out/docs`` holds the built site (``docs_pages``).
 
     No ``robots.txt``: crawlers read it at the host's root only, and a project site (``user.github.io/repo/``) is not.
     """
+    docs = docs_pages(out)
+    locs = "".join(f"  <url><loc>{escape(u)}</loc></url>\n" for u in [url, *(u for u, _ in docs)])
     (out / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        f"  <url><loc>{escape(url)}</loc></url>\n</urlset>\n", encoding="utf-8")
+        f"{locs}</urlset>\n", encoding="utf-8")
+    guide = (f"- [Documentation]({docs[0][0]}): quickstart, concepts, how-to guides per database, reference\n"
+             + "".join(f"- [{title}]({u})\n" for u, title in docs[1:])) if docs else ""
     (out / "llms.txt").write_text(
         f"# yamlboard\n\n> SQL reports declared in YAML, served as a self-service Streamlit dashboard: a query, and per "
         "column what readers may filter, group and aggregate. Python, MIT, on DuckDB, PostgreSQL, Snowflake, Oracle, "
@@ -115,8 +143,7 @@ def _crawl_files(out: Path, url: str) -> None:
         "JSON and log files too.\n\n"
         f"yamlboard lite ({url}) runs its file side in the browser: open a file, query it with SQL on DuckDB-WASM, "
         "chart it, draft a report.\n\n"
-        f"## Docs\n\n- [README]({REPO}#readme): reports, filters, time grains, datasources, the board, dashboards, "
-        "the dev app, the command line\n"
+        f"## Docs\n\n{guide}- [README]({REPO}#readme): what yamlboard is, install, quickstart\n"
         f"- [AGENTS.md]({REPO}/blob/main/AGENTS.md): how the code is laid out and the rules for changing it\n"
         f"- [Releases]({REPO}/releases): wheel, sdist and standalone executables\n"
         "- [PyPI](https://pypi.org/project/yamlboard/): `pip install yamlboard`\n", encoding="utf-8")

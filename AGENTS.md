@@ -20,6 +20,7 @@ uvx ruff@0.16.10 check src tests          # the lint CI runs, pinned: a newer ru
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
 uv run yamlboard lite site && python -m http.server -d site 8000   # lite, served locally
+uv run --group docs mkdocs build --strict  # the docs site into site/docs/ (CI's docs job); mkdocs serve previews it
 ```
 
 Run the tests and the lint before calling a change done. CI (`.github/workflows/ci.yml`) also runs
@@ -44,6 +45,8 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
 | `examples/reports/` | Example reports, datasources and dashboards; CI validates them |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+| `docs/`, `mkdocs.yml` | The documentation site (MkDocs Material), published by lite.yml under `docs/` of the lite site |
+| `src/yamlboard/reference.py` | Writes `docs/reference/report-yaml.md` from the schema's field descriptions; `tests/test_reference.py` fails on drift |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
 
 ## Rules
