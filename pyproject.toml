@@ -55,6 +55,15 @@ Changelog = "https://github.com/JeanMichelDurand/yamlboard/releases"
 postgres = [
     "psycopg[binary]>=3.1",
 ]
+snowflake = [
+    "snowflake-sqlalchemy>=1.7",
+]
+oracle = [
+    "oracledb>=2",
+]
+mariadb = [
+    "pymysql>=1.1",
+]
 ssh = [
     "paramiko>=3.4",
 ]

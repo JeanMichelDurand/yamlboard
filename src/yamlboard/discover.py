@@ -20,13 +20,14 @@ import yaml
 from sqlalchemy import Engine
 
 from yamlboard.charts import PALETTE
+from yamlboard.dialects import Dialect
 from yamlboard.engine import dialect_of, run
 from yamlboard.query import Statement
 from yamlboard.schema import FieldType, sql_binds
 
 PREVIEW_ROWS = 100
 MAX_PREVIEW_ROWS = 10_000
-SYSTEM_SCHEMAS = ("information_schema", "pg_catalog", "pg_toast")
+SYSTEM_SCHEMAS = Dialect.system_schemas  # DuckDB's and PostgreSQL's; each dialect has its own
 
 
 # --- connection -------------------------------------------------------------
@@ -83,22 +84,13 @@ def _jdbc_postgres(conn: str) -> str:
 
 def tables(engine: Engine) -> pd.DataFrame:
     """Every table and view the connection can see: ``schema``, ``table``, ``type`` (table or view)."""
-    excluded = ", ".join(f"'{s}'" for s in SYSTEM_SCHEMAS)
-    sql = f"""SELECT table_schema AS "schema", table_name AS "table",
-       CASE WHEN table_type = 'VIEW' THEN 'view' ELSE 'table' END AS "type"
-FROM information_schema.tables
-WHERE table_schema NOT IN ({excluded})
-ORDER BY 1, 2"""
-    return run(engine, Statement(sql, {}))
+    return run(engine, Statement(dialect_of(engine).tables_sql(), {}))
 
 
 def columns(engine: Engine, schema: str, table: str) -> pd.DataFrame:
     """A table's columns in order: ``column``, ``type`` (the database's own name), ``nullable``."""
-    sql = """SELECT column_name AS "column", data_type AS "type", is_nullable = 'YES' AS "nullable"
-FROM information_schema.columns
-WHERE table_schema = :schema AND table_name = :table
-ORDER BY ordinal_position"""
-    return run(engine, Statement(sql, {"schema": schema, "table": table}))
+    df = run(engine, Statement(dialect_of(engine).columns_sql(), {"schema": schema, "table": table}))
+    return df.assign(nullable=df["nullable"].astype(bool))
 
 
 def select_all(engine: Engine, schema: str, table: str) -> str:

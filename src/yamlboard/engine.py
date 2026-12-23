@@ -24,7 +24,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 from yamlboard import times
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.query import Statement, probe, resolve_columns
-from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Report, load_reports
+from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, load_reports
 
 log = logging.getLogger("yamlboard")
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement.
@@ -125,7 +125,14 @@ def engine_for(url: str) -> Engine:
     if on_file:
         _ONE_AT_A_TIME[engine] = _FILE_LOCKS.setdefault(str(Path(parsed.database).expanduser().resolve()),
                                                         threading.Lock())
+    # Oracle's and Snowflake's SQLAlchemy dialects turn an all upper-case result name into lower case: a field
+    # named KIND, quoted as its alias, would come back as kind. Names are kept as the database gives them.
+    engine.dialect.requires_name_normalize = False
+    if engine.dialect.name == "sqlite":
+        _sqlite_dates()
     utc = for_name(engine.dialect.name).utc_session()
+    if utc is None:
+        return engine
 
     @event.listens_for(engine, "connect")
     def _utc(dbapi_connection, _record) -> None:
@@ -139,12 +146,34 @@ def engine_for(url: str) -> Engine:
     return engine
 
 
+def _sqlite_dates() -> None:
+    """Dates and timestamps bound to SQLite as ``YYYY-MM-DD`` and ``YYYY-MM-DD HH:MM:SS[.ffffff]`` text, the form
+    SQLite's date functions write. Python's own adapters wrote the same, and are deprecated since 3.12."""
+    import sqlite3
+    from datetime import date, datetime
+
+    sqlite3.register_adapter(date, date.isoformat)
+    for kind in (datetime, pd.Timestamp):
+        sqlite3.register_adapter(kind, lambda v: v.isoformat(" "))
+
+
 def error_text(e: BaseException) -> str:
     """The driver's own message: pandas and SQLAlchemy wrap it in theirs, which quote the whole SQL."""
     while (inner := getattr(e, "orig", None) or e.__cause__) is not None:
         e = inner
     text_ = str(e).strip()
     return text_.splitlines()[0] if text_ else type(e).__name__
+
+
+def _unsupported(report: Report, url: str) -> str | None:
+    """What the report asks of its datasource's database that it lacks, read from the URL (nothing connects)."""
+    try:
+        dialect = for_name(make_url(_ENV.sub("x", url)).get_backend_name())
+    except Exception:  # noqa: BLE001 — an unreadable URL or an unknown database fails, with its message, on first run
+        return None
+    if not dialect.has_median and (names := [f.name for f in report.fields if Aggregation.MEDIAN in f.measures]):
+        return f"median is not available on {dialect.name} (fields {', '.join(names)})"
+    return None
 
 
 def dialect_of(engine: Engine) -> Dialect:
@@ -200,6 +229,8 @@ class Workspace:
         for report in reports.values():
             if report.datasource not in datasources:
                 errors[report.id] = f"report {report.id!r}: unknown datasource {report.datasource!r}"
+            elif problem := _unsupported(report, datasources[report.datasource]):
+                errors[report.id] = f"report {report.id!r}: {problem}"
         return cls({k: r for k, r in reports.items() if k not in errors}, errors, datasources)
 
     def url(self, report: Report) -> str:
