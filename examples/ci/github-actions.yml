@@ -1,5 +1,5 @@
 # Copy to .github/workflows/reports.yml in the repository that holds your reports.
-# yamlboard's README, "Reports in CI", explains what `yamlboard check` runs.
+# https://jeanmicheldurand.github.io/yamlboard/docs/how-to/ci/ explains what `yamlboard check` runs.
 name: reports
 
 on:

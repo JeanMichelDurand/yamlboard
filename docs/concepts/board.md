@@ -1,0 +1,50 @@
+---
+title: "The board"
+description: "What readers see on the yamlboard board: parameters and periods, chart, pivot and detail views, filters by click, saved views, downloads, caching and the page address."
+---
+
+# The board
+
+`yamlboard run DIR` shows the reports of a folder. The chart and the rows get the room.
+
+```bash
+yamlboard run reports [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+```
+
+Started without a folder, the board opens empty and asks for one in the sidebar (*Import a folder*). An imported
+folder runs its SQL on the machine running yamlboard, so that board listens on `localhost` only; a board started on
+a folder, the one you serve to others, never offers the import.
+
+## What a reader gets
+
+- **Parameters.** A range is a *period ending now* (*Last hour* to *Last year*) or *Custom dates*. A period is kept
+  by its name and turned into two bounds on every run, so it never goes stale. Only the periods the report's rules
+  allow are offered.
+- **Group rows by**, **Split columns by**, **Measures**, and a grain for each date (see
+  [Dates, times and grains](time.md)).
+- **Views.** *Chart*, *Map*, *Graph* where the report has them, and *Detail*; *Pivot* in advanced mode. Several can be
+  stacked.
+- **A click on the chart filters the whole report**: a bar, a stacked segment, a slice, a line or a legend entry.
+  Only when every field the chart can pick is filterable.
+- **Detail** pages the rows. A click on a column header sorts every row in the database by it; Shift+click adds a
+  column. The *Columns* icon picks the columns shown; the *Number format* icon sets decimals and separators.
+- **Full screen** shows one view alone across the window.
+- **Advanced mode** adds the *Pivot* view, the *SQL* of each result with its run id, and *Auto-refresh*.
+- **Downloads.** CSV and JSON (dates as ISO-8601 UTC strings), Excel (real dates and numbers, in UTC); the report's
+  `formats` limits them.
+- **Saved views.** *Save this view* writes the report's choices to a JSON file; *Open a saved view* applies one. A
+  period is saved by name, so *Last 7 days* ends when the view is opened.
+- **The page address** holds the report, the chart type, the row and column groups and the measures, so a shared
+  link reopens them. The board also keeps each report's choices in the browser's local storage, on the reader's
+  machine only; *Back to the report's defaults* drops them.
+
+## Operating it
+
+- **Cache.** A query result is reused for 600 s; `--cache-ttl SECONDS` changes it, `0` turns it off.
+- **Clock.** `--today 2026-08-17` (or `YAMLBOARD_TODAY`) sets the board's today for data that stops on a known day,
+  such as an export.
+- **Theme.** The board starts on a light theme, navy for selected controls. A `STREAMLIT_THEME_*` variable or a
+  `--theme.*` option overrides it.
+- **Everything runs in the database.** Only an aggregated result or one page of rows comes back to the server.
+- **Connect with a read-only account.** yamlboard rolls back every transaction, but the report SQL comes from the
+  YAML file and runs as written.

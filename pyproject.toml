@@ -45,7 +45,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/JeanMichelDurand/yamlboard"
-Documentation = "https://github.com/JeanMichelDurand/yamlboard#readme"
+Documentation = "https://jeanmicheldurand.github.io/yamlboard/docs/"
 "Try it in the browser" = "https://jeanmicheldurand.github.io/yamlboard/"
 Source = "https://github.com/JeanMichelDurand/yamlboard"
 Issues = "https://github.com/JeanMichelDurand/yamlboard/issues"
@@ -79,6 +79,10 @@ yamlboard = "yamlboard.cli:main"
 dev = [
     "pytest>=9.1",      # 8.0.0 and 9.0.0 miss the log records three tests read, 9.1.0 does not (2026-12-23)
     "yamlboard[auth]",  # the sign-in tests: a bare `uv sync` runs the whole suite (a lean install skips them)
+]
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocs<2",     # MkDocs 2.0 drops the plugin and theme system Material builds on (it warns on every build)
 ]
 
 [build-system]

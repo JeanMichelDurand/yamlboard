@@ -1,0 +1,10 @@
+/* The board's colours (cli.THEME): navy for what is selected, blue-grey for the side panels. */
+:root {
+  --md-primary-fg-color: #174D98;
+  --md-primary-fg-color--light: #2a78d6;
+  --md-primary-fg-color--dark: #0f3566;
+  --md-accent-fg-color: #2a78d6;
+}
+
+/* The reference tables' Key column: `description` must not wrap mid-word. */
+.md-typeset td:first-child code { white-space: nowrap; }

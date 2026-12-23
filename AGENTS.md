@@ -15,11 +15,12 @@ site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, O
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10 and 3.13)
 uv run pytest                             # ~20 s, DuckDB and SQLite; tests marked db("postgres"…) skip without their URL
-                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: README § Development)
+                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: docs/development.md)
 uvx ruff@0.16.10 check src tests packaging examples   # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
 uv run yamlboard lite site && python -m http.server -d site 8000   # lite, served locally
+uv run --group docs mkdocs build --strict  # the docs site into site/docs/ (CI's docs job); mkdocs serve previews it
 ```
 
 Run the tests and the lint before calling a change done. CI (`.github/workflows/ci.yml`) also runs
@@ -48,6 +49,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+| `docs/`, `mkdocs.yml` | The documentation site (MkDocs Material), published by lite.yml under `docs/` of the lite site |
+| `src/yamlboard/reference.py` | Writes `docs/reference/report-yaml.md` from the schema's field descriptions; `tests/test_reference.py` fails on drift |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
 
 ## Rules
@@ -66,7 +69,10 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 - **The dev app listens on localhost** unless told otherwise: whoever reaches it runs SQL. Keep that default.
 - **Numbers in comments are measured.** A limit or a threshold cites the measurement behind it (what, where, when),
   as `report_view.EAGER_XLSX_CELLS` and `files.csv_options` do. Measure before and after a performance change.
-- **Docs follow the code.** A user-visible change updates README.md in the same commit.
+- **Docs follow the code.** A user-visible change updates the page of `docs/` that describes it in the same commit
+  (README.md only for what it still holds: install, the quickstart, the pointers). A new key of the report schema or
+  of `access.yml` takes a `Field(description=...)`; then `uv run python -m yamlboard.reference
+  docs/reference/report-yaml.md`.
 - **Dependencies** go in `pyproject.toml`, then `uv lock`. A new runtime dependency also needs a place in lite's
   `build.REQUIREMENTS` or a reason it stays server-side.
 

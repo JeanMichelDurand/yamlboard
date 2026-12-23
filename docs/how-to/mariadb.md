@@ -1,0 +1,21 @@
+---
+title: "Use MariaDB and MySQL with yamlboard"
+description: "Connect yamlboard to MariaDB or MySQL: the mariadb extra, the PyMySQL URL, and why a report cannot offer median there."
+---
+
+# MariaDB and MySQL
+
+```bash
+pip install "yamlboard[mariadb]"                  # PyMySQL
+```
+
+```yaml
+# reports/datasources.yml
+maria: "mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/warehouse"
+mysql: "mysql+pymysql://reporting:${MYSQL_PASSWORD}@db:3306/warehouse"
+```
+
+- **No `median`.** MariaDB's `MEDIAN` is a window function only, so a report that offers `median` on a MariaDB or
+  MySQL datasource is refused when the board loads. Offer `avg` instead.
+- Sessions run in UTC (`SET time_zone = '+00:00'`).
+- Use an account with `select` only.

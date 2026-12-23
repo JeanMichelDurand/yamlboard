@@ -1,7 +1,7 @@
 """The same report on every SQL database yamlboard reads, besides DuckDB.
 
 SQLite always runs. The others are marked ``db`` and run when their URL is set (``tests/conftest.py``), e.g. with
-the containers of the README's *Development*:
+the containers of docs/development.md:
 ``YAMLBOARD_TEST_PG_URL=postgresql+psycopg://yb:yb@127.0.0.1:55432/yb``,
 ``YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb``,
 ``YAMLBOARD_TEST_ORACLE_URL=oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1``,

@@ -145,6 +145,28 @@ def test_build_for_search_engines(tmp_path):
     assert f"<loc>{url}/</loc>" in (site / "sitemap.xml").read_text()
     assert (site / "llms.txt").read_text().startswith("# yamlboard\n\n> ")
     assert cli.main(["lite", str(tmp_path / "cli"), "--url", url]) == 0 and (tmp_path / "cli" / "llms.txt").exists()
+    assert "/docs/" not in (site / "sitemap.xml").read_text()   # no docs built: none listed
+
+
+def test_the_crawl_files_list_the_docs_built_beside_the_app(tmp_path):
+    """lite.yml builds the docs into site/docs/ first (one Pages artifact): the root sitemap and llms.txt list them."""
+    url, docs = "https://example.org/yamlboard/", tmp_path / "docs"
+    (docs / "search").mkdir(parents=True)
+    (docs / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"<url><loc>{url}docs/</loc><lastmod>2026-12-23</lastmod></url>\n"
+        f"<url><loc>{url}docs/quickstart/</loc></url>\n<url><loc>{url}docs/how-to/oracle/</loc></url>\n</urlset>\n")
+    (docs / "search" / "search_index.json").write_text(json.dumps({"docs": [
+        {"location": "", "title": "yamlboard"}, {"location": "quickstart/", "title": "Quickstart"},
+        {"location": "quickstart/#install", "title": "Install"}]}))
+    assert build.docs_pages(tmp_path) == [(f"{url}docs/", "yamlboard"), (f"{url}docs/quickstart/", "Quickstart"),
+                                          (f"{url}docs/how-to/oracle/", "how-to/oracle")]
+    build.build(tmp_path, url)
+    sitemap = (tmp_path / "sitemap.xml").read_text()
+    assert sitemap.index(f"<loc>{url}</loc>") < sitemap.index(f"<loc>{url}docs/quickstart/</loc>")
+    llms = (tmp_path / "llms.txt").read_text()
+    assert f"- [Documentation]({url}docs/)" in llms and f"- [Quickstart]({url}docs/quickstart/)" in llms
+    assert "#install" not in llms and (docs / "sitemap.xml").exists()   # the docs' own files are left alone
 
 
 def test_lite_scripts_compile():

@@ -1,0 +1,41 @@
+---
+title: "Dashboards"
+description: "A yamlboard dashboard is a JSON file that lays out charts from several reports in a grid, with shared periods, grains, filters and colours."
+---
+
+# Dashboards
+
+The *Dashboards* page of the board shows a grid of charts, each a report seen through a saved view: its chart,
+groups, measures, grains, colours, filters and period. Only charts: no detail, no pivot. A dashboard is a JSON file
+in the reports directory's `dashboards/` (and its sub-directories).
+
+![A yamlboard dashboard: stacked monthly sales by region, orders by product as a donut, database activity by wait class](../images/dashboard.png)
+
+```json
+{
+  "yamlboard_dashboard": 1,
+  "name": "Overview",
+  "grid": {"columns": 2, "height": 300},
+  "cells": [
+    {"view": "views/sales-by-region.json"},
+    {"report": "sales", "title": "Orders by product", "view": {"chart": "donut", "row": "product", "measures": ["count"]}},
+    {"report": "ash-activity", "title": "Database activity by wait class", "width": 2}
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `name`, `description` | The page's title and the line under it |
+| `grid.columns`, `grid.height` | Charts per row, 1 to 6 (default 2); each chart's height in pixels, 150 to 1200 (default 320) |
+| `cells[]` | The charts, filling the grid row by row: `view` (a saved view file, or one report's part written in), `report`, `title`, `width`, `height`, `settings` |
+| `settings` | For every chart: `period`, `grain`, `chart`, `hide_partial`, `trim_empty`; a cell's own `settings` win |
+| `variables` | Filters on the whole dashboard: each chart whose report filters on the field is filtered on it |
+| `colors` | A value's colour on every chart, by field |
+
+On the page, readers change the period, the grain and one filter per variable; *Edit layout* moves, sizes and
+removes charts. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
+put the file in `dashboards/` to make it everyone's. A cell that cannot be drawn (no such report, a missing view
+file) says why; the others are drawn. The cells' queries run four at a time. With sign-in, a dashboard drops the
+charts of reports the reader may not see. The example is
+[`examples/reports/dashboards/overview.json`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/reports/dashboards/overview.json).
