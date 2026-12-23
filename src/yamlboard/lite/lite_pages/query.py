@@ -3,6 +3,9 @@ app's Query page, on DuckDB-WASM)."""
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
@@ -20,7 +23,7 @@ if src is None:
 
 sql = st.text_area(
     "SQL", value=state.dev_sql, height=220, key=f"sql_editor:{state.sql_version}",
-    placeholder="SELECT * FROM main.my_table" if src["kind"] == "duckdb" else
+    placeholder="SELECT * FROM main.my_table" if src["kind"] in ("duckdb", "xlsx") else
     f"SELECT * FROM {files.reader(src['path'], src['format'], src.get('csv'))}",
     help="DuckDB SQL. `:name` binds a parameter, as in a report. An opened file is read from "
          f"`{duck.DATA_DIR}/<its name>`.",
@@ -74,12 +77,14 @@ with st.container(border=True):
     st.dataframe(inferred, hide_index=True)
     if df.empty:
         st.caption(":orange[No rows: every column is drafted as a string. Run on rows to infer the types.]")
-    database = src["kind"] == "duckdb"
+    database = src["kind"] in ("duckdb", "xlsx")
     with st.form("draft", border=False):
         row = st.container(horizontal=True)
         title = row.text_input("Title", value="New report")
         if database:
-            datasource = row.text_input("Datasource", value=src["alias"], help="Its name in `datasources.yml`")
+            datasource = row.text_input("Datasource", value=src["alias"] if src["kind"] == "duckdb" else
+                                        re.sub(r"\W+", "_", Path(src["name"]).stem).strip("_").lower() or "workbook",
+                                        help="Its name in `datasources.yml`")
             real_path = src["path"]
         else:
             datasource = "default"
@@ -94,7 +99,10 @@ with st.container(border=True):
                                            datasource.strip() or "default")
             lite_state.set_yaml(discover.to_yaml(report))
             st.switch_page(lite_state.page("report"))
-    if database:
+    if src["kind"] == "xlsx":
+        st.caption("On the board, `datasources.yml` maps the datasource to the workbook, one table per sheet: "
+                   f"`{datasource.strip() or 'workbook'}: excel:////path/to/{src['name']}`.")
+    elif database:
         st.caption(f"On the board, `datasources.yml` maps the datasource to the database file: "
                    f"`{src['alias']}: duckdb:////path/to/{src['name']}?access_mode=read_only`.")
     else:
