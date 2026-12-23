@@ -44,6 +44,7 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
 | `examples/reports/` | Example reports, datasources and dashboards; CI validates them |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+| `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
 
 ## Rules
 
@@ -91,4 +92,5 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 
 Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, merge to `main`, push a
 tag `v<version>`. `release.yml` checks the tag, builds the wheel, the sdist and the executables, makes the GitHub
-release and uploads to PyPI (trusted publishing). Agents prepare the commit; a maintainer pushes and tags.
+release and uploads to PyPI (trusted publishing); once the repository variable `DOCKER_PUBLISH` is `true`, it also
+pushes the image to ghcr.io. Agents prepare the commit; a maintainer pushes and tags.

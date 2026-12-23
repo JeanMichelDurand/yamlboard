@@ -64,6 +64,57 @@ The files are not signed: Windows SmartScreen asks to confirm (More info → Run
 downloaded one until `xattr -d com.apple.quarantine yamlboard-macos-arm64`. The first start unpacks it into a
 temporary folder and takes a few seconds.
 
+### Docker
+
+An image of the board, for amd64 and arm64: `yamlboard run /reports` on port 8501, on every interface, as a user
+that is not root (uid 10001), with every extra (the drivers, `auth` and `ssh`). Releases push it to
+`ghcr.io/jeanmicheldurand/yamlboard` (tags: the version, and `latest`); until a release has, build it from a
+checkout with `docker build -t yamlboard .`. The arm64 image is built in CI only (release.yml, under QEMU): it has not
+run on an arm64 machine yet.
+
+```bash
+docker run -d --name yamlboard -p 8501:8501 \
+  -v "$PWD/reports:/reports:ro" \
+  -v "$PWD/.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro" \
+  -v yamlboard-logs:/app/logs \
+  -e PGPASSWORD \
+  ghcr.io/jeanmicheldurand/yamlboard:1.3.0
+```
+
+| In the container | What goes there |
+|---|---|
+| `/reports` | The reports folder, with its `datasources.yml` (read-only is enough); `${VAR}` in it reads the container's environment (`-e`) |
+| `/app/.streamlit/secrets.toml` | The sign-in providers, with `access.yml` in the reports (see [Access](#access)); leave it out without sign-in |
+| `/app/logs` | The [run log](#run-log), which must be writable or the board does not start: a volume, or a folder uid 10001 can write to |
+
+The same with Compose:
+
+```yaml
+services:
+  yamlboard:
+    image: ghcr.io/jeanmicheldurand/yamlboard:1.3.0
+    ports: ["8501:8501"]
+    environment:
+      PGPASSWORD: ${PGPASSWORD}
+    volumes:
+      - ./reports:/reports:ro
+      - ./.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro
+      - logs:/app/logs
+    restart: unless-stopped
+volumes:
+  logs:
+```
+
+The image reports its health (`docker ps` shows `healthy`) from Streamlit's `/_stcore/health`. Arguments after the
+image replace `run /reports --server.address=0.0.0.0`: `docker run … ghcr.io/jeanmicheldurand/yamlboard validate
+/reports`. A datasources file kept apart from the reports: mount it elsewhere, say `-v
+"$PWD/datasources.yml:/config/datasources.yml:ro"`, and end the command with `run /reports --datasources
+/config/datasources.yml --server.address=0.0.0.0` (a file mounted inside a read-only `/reports` fails to start when the
+folder has none). `dev`, or `run` without a folder, listens inside the container only, as outside it: whoever reaches
+them runs SQL. Other extras:
+`docker build --build-arg EXTRAS="postgres auth" -t yamlboard .`. A database on the host is `host.docker.internal`
+from the container (on Linux, add `--add-host=host.docker.internal:host-gateway`).
+
 ## A report
 
 ```yaml
