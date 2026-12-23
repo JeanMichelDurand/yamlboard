@@ -55,7 +55,7 @@ def find_report(ws: Workspace, folder: Path, name: str) -> Report:
     path = Path(name)
     if path.suffix in (".yml", ".yaml") and path.is_file():
         try:
-            rid = load_report(path).id
+            rid = load_report(path, folder).id
         except ReportError as e:
             raise Failed(USAGE, str(e)) from e
         if rid in ws.reports:

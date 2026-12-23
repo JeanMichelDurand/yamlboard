@@ -70,6 +70,7 @@ nav:
       - SQLite: how-to/sqlite.md
       - Excel workbooks: how-to/excel.md
       - Run in Docker: how-to/docker.md
+      - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
       - Schedule exports: how-to/export.md

@@ -18,7 +18,8 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `description` | text | none | A line under the title |
 | `active` | boolean | `true` | `false` hides the report (also read as `actif`) |
 | `datasource` | text | `default` | A connection's name in `datasources.yml` |
-| `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`) |
+| `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet |
+| `snippets` | mapping of text to text | none | SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder |
 | `parameters` | list of [parameters[]](#parameters) | none | The values bound into the SQL (also read as `customParameters`) |
 | `ranges` | list of [ranges[]](#ranges) | none | Two date parameters entered as one period |
 | `rules` | list of [rules[]](#rules) | none | Checks on parameter values, run in the board and again before any SQL |

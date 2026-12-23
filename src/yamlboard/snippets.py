@@ -1,0 +1,167 @@
+"""Reusable SQL: ``{{ snippet('name', arg=...) }}`` in a report's query, replaced by the snippet's text when the
+report loads (``schema.parse_report``), so everything after it (binds, checks, the query builder) reads plain SQL.
+
+A snippet comes from the report's ``snippets:`` or from ``snippets/<name>.sql`` in the reports folder; the report's
+own wins. In its text ``{{ arg }}`` is an argument, and it may call other snippets. Arguments are SQL written by the
+report's author, never a reader's input: a reader's values stay binds (``:name``), in a snippet as in the query.
+
+Pure: no Streamlit, no database.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+FOLDER = "snippets"  # in the reports folder: one <name>.sql per shared snippet
+
+# What the scan stops at, leftmost first: a comment (left as it is), quoted text, a call, an argument.
+_TOKEN = re.compile(r"""(?P<comment>--[^\n]*|/\*.*?\*/)
+                      | (?P<quoted>'(?:[^']|'')*'|"(?:[^"]|"")*")
+                      | (?P<call>\{\{\s*snippet\s*\()
+                      | \{\{\s*(?P<arg>[A-Za-z_]\w*)\s*\}\}""", re.DOTALL | re.VERBOSE)
+_CALL = re.compile(r"\{\{\s*snippet\s*\(")
+_ARG = re.compile(r"\{\{\s*([A-Za-z_]\w*)\s*\}\}")
+_STRING = r"""'(?:[^']|'')*'|"(?:[^"]|"")*\""""
+_NAME = re.compile(rf"\s*({_STRING})\s*", re.DOTALL)
+_KEYWORD = re.compile(rf",\s*([A-Za-z_]\w*)\s*=\s*({_STRING}|-?\d+(?:\.\d+)?|[A-Za-z_]\w*)\s*", re.DOTALL)
+_END = re.compile(r"(?:,\s*)?\)\s*\}\}")
+
+
+class SnippetError(ValueError):
+    """A call that cannot be expanded. ``line``: where, from 1, in the text given to ``expand``."""
+
+    def __init__(self, problem: str, line: int):
+        super().__init__(problem)
+        self.line = line
+
+
+@dataclass(frozen=True)
+class Snippet:
+    """A snippet's SQL, or the file that holds it (read when a report calls it); ``where`` names it in errors."""
+
+    where: str
+    text: str | None = None
+    path: Path | None = None
+
+    def read(self) -> str:
+        text = self.path.read_text(encoding="utf-8-sig") if self.path else self.text or ""
+        return _without_semicolon(text.rstrip())
+
+
+def shared(reports: Path) -> dict[str, Snippet]:
+    """The snippets every report of the folder may call, by name."""
+    return {p.stem: Snippet(f"{FOLDER}/{p.name}", path=p) for p in sorted((reports / FOLDER).glob("*.sql"))}
+
+
+def expand(sql: str, snippets: Mapping[str, Snippet]) -> str:
+    """``sql`` with each call replaced; any other ``{{ ... }}`` stays. Raises ``SnippetError``."""
+    return _expand(sql, snippets, None, set(), ())
+
+
+def _unquote(text: str) -> str:
+    return text[1:-1].replace(text[0] * 2, text[0])
+
+
+def _without_semicolon(text: str) -> str:
+    """``text`` without its final ``;``, a comment after it kept."""
+    code = _TOKEN.sub(lambda m: (" " if m["comment"] else "x") * len(m[0]), text)  # same length: same positions
+    end = len(code.rstrip("; \t\r\n"))
+    return text[:end] + "".join(c for c, seen in zip(text[end:], code[end:], strict=True) if seen != ";")
+
+
+def _closed(text: str) -> str:
+    """``text``, with a line break after a final ``--`` comment: it would swallow what follows the call."""
+    open_comment = any(m.end() == len(text) and m[0].startswith("--") for m in _TOKEN.finditer(text))
+    return text + "\n" if open_comment else text
+
+
+def _expand(text: str, snippets: Mapping[str, Snippet], args: Mapping[str, str] | None, used: set[str],
+            stack: tuple[str, ...]) -> str:
+    """``args``: the snippet's arguments, None in the report's own query; those read are added to ``used``."""
+    out: list[str] = []
+    pos = 0
+
+    def value(name: str, at: int) -> str:
+        if args is None or name not in args:
+            raise SnippetError(f"argument {name!r} is not given", _line(text, at))
+        used.add(name)
+        return args[name]
+
+    while m := _TOKEN.search(text, pos):
+        out.append(text[pos:m.start()])
+        pos = m.end()
+        if m["call"]:
+            name, given, pos = _call(text, m, value if args is not None else None)
+            try:
+                out.append(_insert(name, given, snippets, stack))
+            except SnippetError as e:
+                raise SnippetError(str(e), _line(text, m.start())) from e
+        elif args is not None and m["arg"]:
+            out.append(_closed(value(m["arg"], m.start())))
+        elif m["quoted"] and _CALL.search(m[0]):  # MySQL's \' ends the text here, not there: never pass it on silently
+            raise SnippetError("a snippet call inside quotes is not expanded (a quote escaped as \\' before it? "
+                               "write it doubled, '')", _line(text, m.start()))
+        elif args is not None and m["quoted"]:  # an argument inside quotes stays inside them
+            quote, start = m[0][0], m.start()
+            out.append(_ARG.sub(lambda a: value(a[1], start + a.start()).replace(quote, quote * 2), m[0]))  # noqa: B023
+        else:
+            out.append(m[0])
+    return "".join(out) + text[pos:]
+
+
+def _line(text: str, at: int) -> int:
+    return text.count("\n", 0, at) + 1
+
+
+def _call(text: str, start: re.Match[str], value) -> tuple[str, dict[str, str], int]:
+    """The call opening at ``start``: the snippet's name, its arguments, where the call ends. ``value`` reads an
+    argument of the snippet the call is in, None in a report's query."""
+    line = _line(text, start.start())
+    name = _NAME.match(text, start.end())
+    if not name:
+        raise SnippetError("expected a quoted name: {{ snippet('name') }}", line)
+    pos, given = name.end(), {}
+    while m := _KEYWORD.match(text, pos):
+        key, raw = m[1], m[2]
+        if key in given:
+            raise SnippetError(f"argument {key!r} is given twice", line)
+        if raw[0] in "'\"":
+            given[key] = _unquote(raw)
+            if "{{" in given[key]:
+                raise SnippetError(f"argument {key!r}: no {{{{ }}}} inside an argument"
+                                   " (pass an argument on by its name: arg=arg)", line)
+        elif raw[0] == "-" or raw[0].isdigit():
+            given[key] = raw
+        elif value is None:
+            raise SnippetError(f"argument {key!r}: quote its value: {key}='{raw}'", line)
+        else:
+            given[key] = value(raw, m.start(2))
+        pos = m.end()
+    end = _END.match(text, pos)
+    if not end:
+        raise SnippetError(f"cannot read the call of {_unquote(name[1])!r}: expected "
+                           "{{ snippet('name', arg='text', other=1) }}", line)
+    return _unquote(name[1]), given, end.end()
+
+
+def _insert(name: str, given: Mapping[str, str], snippets: Mapping[str, Snippet], stack: tuple[str, ...]) -> str:
+    """The text of one call. Its errors' lines are replaced by the call's own (``_expand``)."""
+    if name in stack:
+        raise SnippetError(f"snippets call each other in a cycle: {' -> '.join((*stack[stack.index(name):], name))}", 1)
+    if name not in snippets:
+        raise SnippetError(f"no snippet {name!r} (known: {', '.join(sorted(snippets)) or 'none'})", 1)
+    snippet, used = snippets[name], set()
+    try:
+        body = snippet.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise SnippetError(f"{snippet.where} cannot be read: {e}", 1) from e
+    try:
+        text = _expand(body, snippets, given, used, (*stack, name))
+    except SnippetError as e:
+        raise SnippetError(f"{snippet.where} line {e.line}: {e}", 1) from e
+    if unknown := sorted(set(given) - used):
+        raise SnippetError(f"snippet {name!r} has no argument {', '.join(map(repr, unknown))}", 1)
+    return _closed(text)
