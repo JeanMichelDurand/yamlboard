@@ -203,6 +203,27 @@ def _mapping(value: Any, key: str) -> dict:
     return value
 
 
+MAX_CACHE = 86400  # a day: the longest a query result is reused
+_CACHE = re.compile(r"^\s*(\d+)\s*([smhd]?)\s*$")
+_CACHE_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def cache_seconds(value: Any) -> int | None:
+    """A ``cache`` setting in seconds: ``10m``, ``90s``, ``2h``, ``1d`` or a bare number of seconds; ``0``, ``off``
+    or ``false``: never from the cache. None: not set."""
+    if value is None:
+        return None
+    if value is False or (isinstance(value, str) and value.strip().lower() in ("off", "false", "no")):
+        return 0
+    m = None if isinstance(value, bool) else _CACHE.match(str(value))
+    if not m:
+        raise ValueError(f"cache: not a duration: {value!r} (write 90s, 10m, 2h or off)")
+    seconds = int(m.group(1)) * _CACHE_UNITS[m.group(2)]
+    if seconds > MAX_CACHE:
+        raise ValueError(f"cache: {value!r} is over a day, the longest a result is reused")
+    return seconds
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True, frozen=True)
 
@@ -611,7 +632,15 @@ class Report(_Model):
                                 description="The rights of `access.yml` a reader needs to see it, any one of them")
     formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel); none: all three")
     readme: str = F("", description="HTML shown under *About this report*")
+    cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
+                                            "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
+                                            "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
+
+    @field_validator("cache", mode="before")
+    @classmethod
+    def _cache(cls, value: Any) -> int | None:
+        return cache_seconds(value)
 
     @model_validator(mode="before")
     @classmethod

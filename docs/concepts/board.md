@@ -40,7 +40,8 @@ a folder, the one you serve to others, never offers the import.
 
 ## Operating it
 
-- **Cache.** A query result is reused for 600 s; `--cache-ttl SECONDS` changes it, `0` turns it off.
+- **Cache.** A query result is reused for 600 s; `--cache-ttl SECONDS` changes it, `0` turns it off. A report or
+  its datasource can set its own `cache:`, which wins over any value but `0` ([Cache query results](../how-to/cache.md)).
 - **Clock.** `--today 2026-08-17` (or `YAMLBOARD_TODAY`) sets the board's today for data that stops on a known day,
   such as an export.
 - **Theme.** The board starts on a light theme, navy for selected controls. A `STREAMLIT_THEME_*` variable or a
