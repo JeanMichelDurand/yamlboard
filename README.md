@@ -2,11 +2,16 @@
 
 [![tests](https://github.com/JeanMichelDurand/yamlboard/actions/workflows/ci.yml/badge.svg)](https://github.com/JeanMichelDurand/yamlboard/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/JeanMichelDurand/yamlboard)](https://github.com/JeanMichelDurand/yamlboard/releases/latest)
+[![PyPI](https://img.shields.io/pypi/v/yamlboard)](https://pypi.org/project/yamlboard/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/JeanMichelDurand/yamlboard/blob/main/pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/JeanMichelDurand/yamlboard/blob/main/LICENSE)
 
-Declare a SQL report in a YAML file; get a chart and a table you can filter and aggregate,
-on the fields the report allows, and nothing else.
+**SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
+what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
+fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB and PostgreSQL: CSV, Parquet, JSON
+and log files included.
+
+![A yamlboard report: a weekly line chart of sales split by region, with its filters, grouping and measures](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/report.png)
 
 **[Try yamlboard lite in your browser](https://jeanmicheldurand.github.io/yamlboard/)** (nothing to install, your
 file stays on your machine) · **[Releases](https://github.com/JeanMichelDurand/yamlboard/releases)** (wheel,
@@ -29,12 +34,12 @@ uv run yamlboard dev --url data/w.duckdb # browse a database, test a query, draf
 
 ## Install
 
-Python 3.10 or later. yamlboard is not on PyPI: install it from a
-[release](https://github.com/JeanMichelDurand/yamlboard/releases/latest) or from the repository.
+Python 3.10 or later, from [PyPI](https://pypi.org/project/yamlboard/):
 
 ```bash
-pip install https://github.com/JeanMichelDurand/yamlboard/releases/download/v1.1.0/yamlboard-1.1.0-py3-none-any.whl
-pip install "yamlboard[postgres,ssh] @ git+https://github.com/JeanMichelDurand/yamlboard@v1.1.0"   # a tag, with extras
+pip install yamlboard                    # or: uv tool install yamlboard
+pip install "yamlboard[postgres,ssh]"    # with the extras
+pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"   # the code not yet released
 ```
 
 Extras: `postgres` (psycopg, for PostgreSQL datasources), `ssh` (paramiko, for `yamlboard fetch`). DuckDB and
@@ -464,6 +469,8 @@ a saved view: its chart, groups, measures, grains, colours, the chart's format, 
 pivot. A dashboard is a JSON file in the reports directory's `dashboards/` (and its sub-directories, listed as
 *folder - name*, as reports are):
 
+![A yamlboard dashboard: stacked monthly sales by region, orders by product as a donut, database activity by wait class](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/dashboard.png)
+
 ```json
 {
   "yamlboard_dashboard": 1,
@@ -690,7 +697,8 @@ nothing to install: open the page, drop a file in. It runs on [stlite](https://g
 (Streamlit on Pyodide) and DuckDB-WASM, entirely in the browser tab, so **the file never leaves the machine**.
 The `lite` workflow publishes it on GitHub Pages at each push to `main`:
 **<https://jeanmicheldurand.github.io/yamlboard/>**. Locally, `python -m http.server -d DIR` serves it (a browser
-will not run it from `file://`).
+will not run it from `file://`). `--url https://host/path/` names where it will be published: the page then links to
+itself as canonical, and the site gets a `sitemap.xml` (to submit in Google Search Console) and an `llms.txt`.
 
 It has the same *File*, *Query* and *Report* tabs, on CSV, JSON, Parquet, logs and DuckDB database files (a
 *Schema* tab then lists their tables). The *Report* tab shows the report as the board does, under its YAML: chart,

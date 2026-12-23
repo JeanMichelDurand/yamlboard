@@ -5,6 +5,31 @@ description = "Declare a SQL report in YAML; get a chart and a table you can fil
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
+authors = [{ name = "yamlboard contributors" }]
+keywords = [
+    "yaml", "sql", "reporting", "report", "dashboard", "business-intelligence", "bi", "self-service-analytics",
+    "streamlit", "duckdb", "postgresql", "pivot-table", "data-visualization", "csv", "parquet", "log-analysis",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: SQL",
+    "Topic :: Database :: Front-Ends",
+    "Topic :: Office/Business",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Scientific/Engineering :: Visualization",
+    "Topic :: System :: Logging",
+]
 dependencies = [
     "altair>=5",
     "duckdb>=1.1",
@@ -17,6 +42,14 @@ dependencies = [
     "sqlalchemy>=2",
     "streamlit>=1.45",
 ]
+
+[project.urls]
+Homepage = "https://github.com/JeanMichelDurand/yamlboard"
+Documentation = "https://github.com/JeanMichelDurand/yamlboard#readme"
+"Try it in the browser" = "https://jeanmicheldurand.github.io/yamlboard/"
+Source = "https://github.com/JeanMichelDurand/yamlboard"
+Issues = "https://github.com/JeanMichelDurand/yamlboard/issues"
+Changelog = "https://github.com/JeanMichelDurand/yamlboard/releases"
 
 [project.optional-dependencies]
 postgres = [

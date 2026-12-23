@@ -199,7 +199,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
 def _lite(args: argparse.Namespace) -> int:
     from yamlboard.lite.build import build
 
-    index = build(args.out)
+    index = build(args.out, args.url)
     print(f"wrote {index}; serve its directory (python -m http.server -d {args.out}) or publish it on GitHub Pages")
     return 0
 
@@ -342,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("lite", help="write yamlboard lite, the dev app's file side as a static site run in the browser")
     p.add_argument("out", help="directory to write the site into (its app/ is replaced)")
+    p.add_argument("--url", help="where the site is published (https://host/path/): adds a canonical link, sitemap.xml "
+                                 "and llms.txt for search engines and AI assistants")
 
     p = sub.add_parser("fetch", help="pull a time window of a rotated log set from VMs over SSH into a case (24 h max)")
     p.add_argument("hosts", nargs="*", metavar="HOST", help="[user@]host[:port], or an alias of ~/.ssh/config")

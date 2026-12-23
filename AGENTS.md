@@ -1,0 +1,88 @@
+# AGENTS.md
+
+Instructions for coding agents (Codex, Copilot, Cursor, Claude Code, …) working on yamlboard. People start with
+[README.md](README.md); this file holds what an agent needs on top of it to change the code safely.
+
+## What it is
+
+A report is a YAML file: a SQL query and, per result column, what a reader may do with it (filter, group on rows or
+columns, bucket by time, aggregate). `yamlboard run DIR` serves those reports as a Streamlit board, `yamlboard dev`
+is the app that drafts them from a database or a file, `yamlboard lite` writes the dev app's file side as a static
+site run in the browser (stlite + DuckDB-WASM). DuckDB and PostgreSQL datasources.
+
+## Commands
+
+```bash
+uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10 and 3.13)
+uv run pytest                             # ~20 s, DuckDB only; PostgreSQL tests skip without YAMLBOARD_TEST_PG_URL
+uvx ruff@0.16.10 check src tests          # the lint CI runs, pinned: a newer ruff adds rules
+uv run yamlboard run examples/reports     # the board on the examples
+uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
+uv run yamlboard lite site && python -m http.server -d site 8000   # lite, served locally
+```
+
+Run the tests and the lint before calling a change done. CI (`.github/workflows/ci.yml`) also runs
+`yamlboard validate examples/reports`.
+
+## Where things are
+
+| Path | What it does |
+|---|---|
+| `src/yamlboard/schema.py` | The report YAML schema (pydantic): fields, permissions, view, map, graph |
+| `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
+| `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
+| `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
+| `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
+| `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, a CCv2 table) |
+| `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
+| `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
+| `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
+| `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
+| `src/yamlboard/fetch.py`, `pull_script.py`, `cases.py` | `yamlboard fetch`: production logs over SSH, kept 24 h |
+| `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
+| `examples/reports/` | Example reports, datasources and dashboards; CI validates them |
+| `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+
+## Rules
+
+- **The YAML is the contract.** The board offers only what a field allows, and `query.py` refuses anything else
+  even when called directly. A new reader feature goes through the schema and the query builder, never around them.
+- **Never put a value into SQL text.** Values are bound (`:name`); identifiers go through the dialect's `quote`/`ref`.
+  `files.literal` is only for paths and patterns the developer typed in the dev app, never for a reader's input.
+- **Everything runs in the database.** Only an aggregated result or one page of rows comes back: no `SELECT *`
+  loaded into pandas to filter there.
+- **UTC inside** (`times.py`): ISO-8601 in and out, naive datetimes are UTC.
+- **Pure modules stay pure.** `schema`, `query`, `dialects`, `discover`, `files`, `dashboards`, `settings`, `charts`
+  import no Streamlit at module level and are tested without it. Streamlit code lives in the pages and `report_view`.
+- **Lite has no Python DuckDB and no real pyarrow.** Code that lite imports (everything outside `build.SERVER_ONLY`)
+  must not import `duckdb`, nor need `st.data_editor` or Arrow. Results travel as JS arrays (`lite/duck.py`).
+- **The dev app listens on localhost** unless told otherwise: whoever reaches it runs SQL. Keep that default.
+- **Numbers in comments are measured.** A limit or a threshold cites the measurement behind it (what, where, when),
+  as `report_view.EAGER_XLSX_CELLS` and `files.csv_options` do. Measure before and after a performance change.
+- **Docs follow the code.** A user-visible change updates README.md in the same commit.
+- **Dependencies** go in `pyproject.toml`, then `uv lock`. A new runtime dependency also needs a place in lite's
+  `build.REQUIREMENTS` or a reason it stays server-side.
+
+## Tests
+
+- Streamlit pages are tested with `streamlit.testing.v1.AppTest` (see `tests/test_app.py`, `tests/test_dev.py`).
+  AppTest cannot click a Vega chart, run a custom component's JS, or read the browser's local storage: say so when a
+  change depends on them, and check it in a real browser (Playwright on `yamlboard run` / `yamlboard dev`).
+- A bug fix comes with the test that failed before it.
+- A Streamlit server keeps the modules it imported: restart it to see an edit.
+
+## Gotchas found the hard way
+
+- A `download_button` data callable runs with no script context: `st.session_state` is empty there.
+- A URL-bound selectbox puts its label in the address, not its value. AppTest clears a selectbox only with
+  `select_index(0)` on a None option.
+- DuckDB reads `'\0'` as two characters; a NUL delimiter is `chr(0)`. `read_csv_auto` sniffs the file on every
+  statement: the dev app and lite pin the dialect once (`files.csv_options`).
+- Streamlit's Vega-Lite draws no time-axis label at epoch-millisecond tick values: send ISO strings.
+- `pkill -f` with a pattern that matches your own shell kills it: stop a server by its pid.
+
+## Releases
+
+Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, merge to `main`, push a
+tag `v<version>`. `release.yml` checks the tag, builds the wheel, the sdist and the executables, makes the GitHub
+release and uploads to PyPI (trusted publishing). Agents prepare the commit; a maintainer pushes and tags.

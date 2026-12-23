@@ -129,6 +129,24 @@ def test_build(tmp_path):
                     assert f"{path}.py" in listed or f"{path}/__init__.py" in listed, f"{f} imports {name}"
 
 
+def test_build_for_search_engines(tmp_path):
+    """Without a URL, no canonical link and no crawl files; with one, both, and the page has text before the app."""
+    html = build.build(tmp_path / "local").read_text(encoding="utf-8")
+    assert "canonical" not in html and not (tmp_path / "local" / "sitemap.xml").exists()
+    assert "<h1>yamlboard lite</h1>" in html and 'property="og:title"' in html
+
+    url = "https://example.org/yamlboard"
+    html = build.build(tmp_path / "site", url).read_text(encoding="utf-8")
+    site = tmp_path / "site"
+    assert f'<link rel="canonical" href="{url}/">' in html
+    ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', html).group(1))
+    assert ld["@type"] == "WebApplication" and ld["url"] == f"{url}/"
+    assert not (site / "robots.txt").exists()  # read at a host's root only
+    assert f"<loc>{url}/</loc>" in (site / "sitemap.xml").read_text()
+    assert (site / "llms.txt").read_text().startswith("# yamlboard\n\n> ")
+    assert cli.main(["lite", str(tmp_path / "cli"), "--url", url]) == 0 and (tmp_path / "cli" / "llms.txt").exists()
+
+
 def test_lite_scripts_compile():
     """The entry script and pages await at top level, which stlite allows and plain Python does not."""
     for rel, src in build.sources().items():
