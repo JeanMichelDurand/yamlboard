@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 (2026-12-23)
 
 ### Added
 - **`cache:` per report and per datasource** (`10m`, `90s`, `2h`, `off`): how long the board reuses a result. A
