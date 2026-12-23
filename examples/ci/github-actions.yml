@@ -1,10 +1,10 @@
-# Copy to .github/workflows/reports.yml in the repository that holds your reports, and check_reports.py
-# (next to this file in yamlboard's repository) to ci/check_reports.py. See README.md beside it.
+# Copy to .github/workflows/reports.yml in the repository that holds your reports.
+# yamlboard's README, "Reports in CI", explains what `yamlboard check` runs.
 name: reports
 
 on:
   pull_request:
-    paths: ["reports/**", "ci/check_reports.py", ".github/workflows/reports.yml"]
+    paths: ["reports/**", ".github/workflows/reports.yml"]
   push:
     branches: [main]
 
@@ -16,7 +16,7 @@ jobs:
     # The runner must reach the staging database: a self-hosted runner inside its network, or a hosted one if the
     # database accepts GitHub's addresses.
     runs-on: ubuntu-latest
-    # The job runs the pull request's own code (ci/check_reports.py, the reports' SQL) with the staging password:
+    # The job runs the pull request's own code (the reports' SQL, the workflow) with the staging password:
     # whoever can open a pull request from a branch of this repository can read it or run any SQL as that login.
     # So: a read-only login, and required reviewers on this environment (Settings > Environments > staging), so
     # that a maintainer approves each run after reading the change. Pull requests from forks get no secret.
@@ -35,5 +35,5 @@ jobs:
         run: yamlboard validate reports
       - name: every report runs on staging
         run: >
-          python ci/check_reports.py reports
+          yamlboard check reports
           -p start=$(date -u -d '-7 day' +%F) -p end=$(date -u +%F)

@@ -46,7 +46,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
 | `examples/reports/` | Example reports, datasources and dashboards; CI validates them (and `examples/rls/`, row-level security) |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
-| `examples/ci/` | Templates for users' CI: `check_reports.py` runs each report on a staging database (`tests/test_examples_ci.py`) |
+| `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
 

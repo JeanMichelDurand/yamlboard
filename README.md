@@ -789,6 +789,7 @@ where region in (:reader_regions)
 
 ```bash
 yamlboard validate reports/                     # exit 1 if a file does not load
+yamlboard check reports/ [-p [REPORT_ID:]NAME=VALUE] [--probe-only]   # run each report on its database (below)
 yamlboard sql reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
 yamlboard sql reports/regional.yml -r regions=North,East   # a report of each reader's rows, for these values
 yamlboard run [reports/] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
@@ -804,19 +805,19 @@ yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv] [
 ### Reports in CI
 
 `yamlboard validate` reads the YAML only: a column renamed in the database, or SQL another database does not
-accept, shows only when a reader opens the report. [`examples/ci/`](examples/ci) checks each report on a staging
-database from your own CI, in two steps. First a probe: the report's SQL wrapped in `WHERE 1 = 0`, so no row comes
-back. It fails when the SQL does not compile there or a field names no column of the result. Then the default
-view, the aggregate a reader sees first (skip it with `--probe-only`).
+accept, shows only when a reader opens the report. `yamlboard check` runs each report on its datasource, in two
+steps. First a probe: the report's SQL wrapped in `WHERE 1 = 0`, so no row comes back. It fails when the SQL does
+not compile there or a field names no column of the result. Then the default view, the aggregate a reader sees
+first (skip it with `--probe-only`). Run it from CI on a staging database, with one of the templates of
+[`examples/ci/`](examples/ci):
 
 | File | Copy it to |
 |---|---|
-| [`check_reports.py`](examples/ci/check_reports.py) | `ci/check_reports.py` |
 | [`github-actions.yml`](examples/ci/github-actions.yml) | `.github/workflows/reports.yml` |
 | [`gitlab-ci.yml`](examples/ci/gitlab-ci.yml) | `.gitlab-ci.yml`, or include it |
 
 ```bash
-python ci/check_reports.py reports/ -p start=2026-12-01 -p end=2026-12-07 -p ash-activity:datedeb=2026-12-06
+yamlboard check reports/ -p start=2026-12-01 -p end=2026-12-07 -p ash-activity:datedeb=2026-12-06
 ```
 
 `-p NAME=VALUE` goes to every report that declares `NAME`, and `-p REPORT_ID:NAME=VALUE` to one report only. A
@@ -824,7 +825,8 @@ parameter given neither keeps its `default`; a required one without a default fa
 `REPORT_ID:NAME` the report does not declare. The exit code is 1 when any report fails. Every statement is rolled
 back, as on the board, but give CI a read-only login all the same. The password comes from a CI secret through
 `${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the GitHub template asks for
-required reviewers on its `staging` environment, the GitLab one for a protected variable. The runner must reach the staging database: in practice a runner inside its network.
+required reviewers on its `staging` environment, the GitLab one for a protected variable. The runner must reach
+the staging database: in practice a runner inside its network.
 
 ## Scheduled exports: `yamlboard export`
 

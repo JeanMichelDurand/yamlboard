@@ -124,3 +124,68 @@ def test_a_streamlit_option_value_is_not_the_folder(monkeypatch, tmp_path):
     assert seen["cmd"][-2:] == ["--server.port", "8600"] and "YAMLBOARD_REPORTS" not in seen["env"]
     assert main(["run", str(EXAMPLES), "--log-dir", str(tmp_path), "--server.port", "8600"]) == 0
     assert seen["cmd"][-2:] == ["--server.port", "8600"] and seen["env"]["YAMLBOARD_REPORTS"] == str(EXAMPLES)
+
+
+# --- yamlboard check -----------------------------------------------------------
+
+
+@pytest.fixture
+def catalog(tmp_path, monkeypatch):
+    """The DuckDB file examples/reports/duckdb/catalog.yml reads."""
+    import duckdb
+
+    path = tmp_path / "catalog.duckdb"
+    duckdb.connect(str(path)).close()
+    monkeypatch.setenv("YAMLBOARD_DUCKDB", str(path))
+
+
+def _check_args(*extra: str) -> list[str]:
+    from datetime import datetime, timedelta, timezone
+
+    today = datetime.now(timezone.utc).date()
+    week, day = (str(today - timedelta(days=n)) for n in (7, 1))
+    return ["check", str(EXAMPLES), "-p", f"start={week}", "-p", f"end={today}", "-p", f"pg-activity:start={day}",
+            "-p", f"ash-activity:datedeb={day}", "-p", f"ash-activity:datefin={today}", *extra]
+
+
+def test_check_runs_every_example_report(catalog, capsys):
+    assert main(_check_args()) == 0
+    out = capsys.readouterr().out
+    assert out.count("ok     ") == 6 and "ok     sales" in out
+    assert main(_check_args("--probe-only")) == 0
+
+
+def test_check_a_report_param_wins_and_a_typo_fails(catalog, capsys):
+    from yamlboard.cli import check_params
+
+    assert check_params(["a=1", "r:a=2", "s:t=x=y"]) == {None: {"a": "1"}, "r": {"a": "2"}, "s": {"t": "x=y"}}
+    assert main(_check_args("-p", "sales:nope=1", "-p", "ghost:a=1")) == 1
+    err = capsys.readouterr().err
+    assert "report 'sales': no parameter nope" in err and "no report 'ghost'" in err
+    with pytest.raises(SystemExit) as bad:
+        main(["check", str(EXAMPLES), "-p", "novalue"])
+    assert bad.value.code == 2 and "expected [REPORT_ID:]NAME=VALUE: novalue" in capsys.readouterr().err
+
+
+def test_check_fails_on_a_missing_parameter_or_column(tmp_path, capsys):
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n', encoding="utf-8")
+    (tmp_path / "r.yml").write_text(
+        "id: r\ntitle: R\nparameters: [{name: n, type: integer, required: true}]\n"
+        "sql: select :n as a\nfields: [{name: a, type: integer}]\n", encoding="utf-8")
+    (tmp_path / "gone.yml").write_text(
+        "id: gone\ntitle: Gone\nsql: select 1 as a\nfields: [{name: b, type: integer}]\n", encoding="utf-8")
+    assert main(["check", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "report 'r':" in err and "required" in err
+    assert "report 'gone':" in err and "b" in err
+    assert main(["check", str(tmp_path), "-p", "r:n=3"]) == 1  # gone still fails
+    assert "report 'r'" not in capsys.readouterr().err
+
+
+def test_check_uses_a_parameter_default(tmp_path, capsys):
+    """A parameter given no -p keeps its default, as on the board."""
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n', encoding="utf-8")
+    (tmp_path / "r.yml").write_text(
+        "id: r\ntitle: R\nparameters: [{name: n, type: integer, required: true, default: 4}]\n"
+        "sql: select :n as a\nfields: [{name: a, type: integer, measures: [sum]}]\n", encoding="utf-8")
+    assert main(["check", str(tmp_path)]) == 0 and "ok     r" in capsys.readouterr().out
