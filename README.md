@@ -8,8 +8,8 @@
 
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
 what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
-fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB and PostgreSQL: CSV, Parquet, JSON
-and log files included.
+fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite: CSV,
+Parquet, JSON and log files included.
 
 ![A yamlboard report: a weekly line chart of sales split by region, with its filters, grouping and measures](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/report.png)
 
@@ -29,8 +29,8 @@ uv run yamlboard dev --url data/w.duckdb # browse a database, test a query, draf
 - **Everything runs in the database.** The report's SQL becomes a subquery; filters become a `WHERE` clause,
   groups a `GROUP BY` clause. Values are always bound parameters. Nothing is loaded into memory beyond the
   aggregated result or one page of rows.
-- **DuckDB and PostgreSQL** today (DuckDB also reads Parquet and CSV files). A new database means one small
-  class in `dialects.py`.
+- **DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite** (DuckDB also reads Parquet and CSV files; see [Datasources](#datasources)).
+  A new database means one small class in `dialects.py`.
 
 ## Install
 
@@ -38,12 +38,13 @@ Python 3.10 or later, from [PyPI](https://pypi.org/project/yamlboard/):
 
 ```bash
 pip install yamlboard                    # or: uv tool install yamlboard
-pip install "yamlboard[postgres,ssh]"    # with the extras
+pip install "yamlboard[postgres,ssh]"    # with the extras (also snowflake, oracle, mariadb)
 pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"   # the code not yet released
 ```
 
-Extras: `postgres` (psycopg, for PostgreSQL datasources), `ssh` (paramiko, for `yamlboard fetch`). DuckDB and
-Streamlit (1.45 or later) come with the base package.
+Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `oracle` (oracledb, no Oracle client needed),
+`mariadb` (PyMySQL, for MariaDB and MySQL), one per database driver; `ssh` (paramiko, for `yamlboard fetch`). DuckDB,
+SQLite and Streamlit (1.45 or later) come with the base package.
 
 **No Python?** From 1.2.0, each release also carries one standalone executable per system, with
 the extras built in (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
@@ -261,7 +262,7 @@ Four kinds, each with its negation:
 | `in` / `not_in` | any; the app offers it on text, integer and boolean fields | `col IN (…)` / `col NOT IN (…)` |
 | `between` / `not_between` | the app offers it on date, timestamp and number fields; either bound may be left open | `col BETWEEN … AND …` / `NOT (…)` |
 | `is_null` / `not_null` | any (*Empty* in the app) | `col IS NULL` / `col IS NOT NULL` |
-| `contains` / `not_contains` | text fields (*Contains* in the app): one text, any case; `%` and `_` are plain characters | `CAST(col AS VARCHAR) ILIKE '%…%'` (DuckDB, PostgreSQL), `lower(…) LIKE lower(…)` elsewhere |
+| `contains` / `not_contains` | text fields (*Contains* in the app): one text, any case; `%` and `_` are plain characters | `CAST(col AS VARCHAR) ILIKE '%…%'` (DuckDB, PostgreSQL, Snowflake), `lower(…) LIKE lower(…)` elsewhere |
 
 How they combine:
 
@@ -299,9 +300,11 @@ The backend works in UTC only, and every date or time it accepts is ISO-8601. Th
   and is converted to UTC: `2026-03-01T01:00:00+02:00` is `2026-02-28T23:00:00Z`. A time without a zone,
   `01/03/2026`, `2026-3-1` or a space instead of `T` are refused with an error naming the parameter. A day given
   to a timestamp is its midnight UTC. Python `datetime` objects are converted to UTC; naive ones are taken as UTC.
-- **Inside.** Values are bound as UTC, and every database session runs with `TimeZone = 'UTC'`: `current_date`,
-  `now()`, `date_trunc('day', …)` and `timestamptz` columns all mean UTC, whatever the server's zone. Store
-  `timestamp` (without zone) columns in UTC; yamlboard cannot tell otherwise.
+- **Inside.** Values are bound as UTC, and every database session runs in UTC (`SET TimeZone = 'UTC'`, Snowflake's
+  and Oracle's `ALTER SESSION`, MariaDB's `SET time_zone = '+00:00'`): `current_date`, `now()`,
+  `date_trunc('day', …)` and zoned timestamp columns all mean UTC, whatever the server's zone. Store `timestamp`
+  (without zone) columns in UTC; yamlboard cannot tell otherwise. SQLite has no session zone: its date functions
+  are UTC already.
 - **Out.** Result timestamps are UTC. The CSV and JSON downloads write `YYYY-MM-DDTHH:MM:SSZ` and
   `YYYY-MM-DD`; the chart's time axis is UTC, not the browser's zone.
 
@@ -342,7 +345,22 @@ read from the environment, so no password is written in the file. Quote the URLs
 default: "duckdb:///data/warehouse.duckdb"
 files: "duckdb:///:memory:"      # then: sql: select * from 'data/*.parquet'
 pg: "postgresql+psycopg://reporting:${PGPASSWORD}@db:5432/warehouse"
+sf: "snowflake://reporting:${SF_PASSWORD}@myorg-myaccount/SALES/PUBLIC?warehouse=REPORTING_WH&role=REPORTER"
+ora: "oracle+oracledb://reporting:${ORA_PASSWORD}@db:1521/?service_name=ORCLPDB1"
+maria: "mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/warehouse"   # mysql+pymysql:// for MySQL
+lite: "sqlite:///data/app.sqlite"
 ```
+
+Each database but DuckDB and SQLite needs its driver, an extra of the package (see [Install](#install)). What
+differs between them:
+
+| Database | Notes |
+|---|---|
+| DuckDB, PostgreSQL | Everything, as described in this README. |
+| Snowflake | Unquoted names fold to upper case: field names match columns ignoring case anyway (see below). Sign in with a password from `${VAR}`, a key pair (`?private_key_file=…`) or single sign-on (`?authenticator=externalbrowser`). **Not tested on a Snowflake account yet**: its SQL is only checked as text. |
+| Oracle | 12c or later (`FETCH NEXT … ROWS`). Unquoted names fold to upper case. Grains are `TRUNC(…, 'IW')` and so on: weeks start on Monday, as elsewhere. |
+| MariaDB, MySQL | **No `median`**: MariaDB's is a window function only, so a report offering `median` on a MariaDB datasource is refused when the board loads. |
+| SQLite | Dates are text: store them `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` (UTC), the form values are bound in and grains return. `median` needs SQLite 3.47 or later built with its percentile functions (Python 3.14's is); the map needs its math functions (`floor`). |
 
 A DuckDB file is opened for each statement and closed after it: an open connection locks the file against
 every other process, so the board never keeps a writer (a loader, a notebook) out between queries.
@@ -757,8 +775,26 @@ print(discover.to_yaml(discover.draft_report(sql, discover.preview(engine, sql),
 ## Development
 
 ```bash
-uv run pytest                                              # DuckDB only (a temporary .duckdb file), no server
+uv run pytest                                              # DuckDB and SQLite (temporary files), no server
 YAMLBOARD_TEST_PG_URL=postgresql+psycopg://user:pw@localhost/db uv run pytest tests/test_postgres.py
+```
+
+`tests/test_sql_databases.py` runs the same report on SQLite, and on MariaDB, Oracle and Snowflake when their URL is
+set. MariaDB and Oracle run in containers (images measured 2026-12-23: MariaDB 0.5 GB, Oracle Free 6.5 GB):
+
+```bash
+uv sync --all-extras
+docker run -d --name yb-mariadb -p 127.0.0.1:53306:3306 -e MARIADB_ROOT_PASSWORD=yb -e MARIADB_DATABASE=yb \
+  -e MARIADB_USER=yb -e MARIADB_PASSWORD=yb mariadb:11.4
+docker run -d --name yb-oracle -p 127.0.0.1:51521:1521 -e ORACLE_PASSWORD=yb -e APP_USER=yb \
+  -e APP_USER_PASSWORD=yb gvenzl/oracle-free:23-slim-faststart
+YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb \
+YAMLBOARD_TEST_ORACLE_URL='oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1' \
+YAMLBOARD_TEST_SNOWFLAKE_URL='snowflake://user:pw@account/db/schema?warehouse=wh' \
+  uv run pytest tests/test_sql_databases.py
+```
+
+```bash
 uvx ruff@0.16.10 check src tests                           # the lint CI runs (settings in pyproject.toml)
 ```
 
