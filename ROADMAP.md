@@ -15,6 +15,7 @@ Priority: P1 next version, P2 the one after, P3 on demand. Size: XS (an hour) to
 | Query result cache with a per-report time limit | Lower cost and wait on Snowflake and Databricks | P1 | M |
 | Filters in the URL | Share a link to a filtered report | P1 | S |
 | Dashboard parity: charts and maps in cells, shared date picker | Dashboards catch up with reports | P1 | L |
+| All standard aggregation functions by default, optional allow-list | A reader gets every common aggregate without the developer listing them; an allow-list still narrows it | P1 | S |
 
 ## 1.7: more warehouses, more ways to share
 
@@ -36,6 +37,7 @@ Priority: P1 next version, P2 the one after, P3 on demand. Size: XS (an hour) to
 | Theming: logo and colours | Company branding | P3 | S |
 | UI translations, French first | When there are users asking | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
+| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## Not planned
 
