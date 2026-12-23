@@ -223,3 +223,24 @@ def test_a_statement_through_a_mocked_connection(fake_database, name, utc):
     assert report_sql[1] == {"since": date(2026, 1, 1)}
     assert t.tzinfo is (timezone.utc if name == "bigquery" else None)
     assert sent[-1] == "rollback"  # yamlboard never writes: every run is rolled back
+
+
+@pytest.mark.parametrize("name", SQLGLOT)
+def test_the_data_tests_parse_and_name_their_subquery_columns(name):
+    """SQL Server refuses a derived table with a column that has no name (``SELECT 1`` in ``unique``)."""
+    import sqlglot
+
+    from yamlboard import data_tests
+    from yamlboard.schema import Report
+
+    report = Report.model_validate({
+        "id": "r", "title": "R", "sql": "select id, kind from t", "result_columns": [{"name": "id"}, {"name": "kind"}],
+        "tests": [{"not_null": ["id"]}, {"unique": ["id", "kind"]}, {"accepted_values": {"kind": ["a", "b"]}},
+                  {"row_count": {"min": 1}}, {"expression": "id > 0"}]})
+    checks = data_tests.build(report, for_name(name), {})
+    assert len(checks) == 5
+    for check in checks:
+        tree = sqlglot.parse_one(check.statement.sql, read=SQLGLOT[name])
+        for sub in tree.find_all(sqlglot.exp.Subquery):
+            named = (sqlglot.exp.Column, sqlglot.exp.Alias, sqlglot.exp.Star)
+            assert all(isinstance(c, named) for c in sub.this.selects), check.statement.sql
