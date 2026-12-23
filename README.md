@@ -45,7 +45,7 @@ pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"
 Extras: `postgres` (psycopg, for PostgreSQL datasources), `ssh` (paramiko, for `yamlboard fetch`). DuckDB and
 Streamlit (1.45 or later) come with the base package.
 
-**No Python?** From the release after 1.1.0, each release also carries one standalone executable per system, with
+**No Python?** From 1.2.0, each release also carries one standalone executable per system, with
 the extras built in (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
 
 | System | File |
@@ -660,7 +660,7 @@ For a production bug, when the log platform samples or drops the INFO lines: pul
 from the VMs, once, and analyse them here.
 
 ```bash
-pip install "yamlboard[ssh] @ git+https://github.com/JeanMichelDurand/yamlboard@v1.1.0"   # paramiko
+pip install "yamlboard[ssh]"   # paramiko
 yamlboard fetch vm1 vm2 --path /var/log/myapp --pattern 'app.log*' \
     --from '2026-10-08 13:00' --to '2026-10-08 15:00' --dry-run     # what would be read: nothing pulled
 yamlboard fetch vm1 vm2 --path /var/log/myapp --pattern 'app.log*' --from '2026-10-08 13:00' --to '2026-10-08 15:00'
