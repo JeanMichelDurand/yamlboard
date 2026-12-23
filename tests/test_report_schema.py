@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import jsonschema
@@ -53,6 +56,19 @@ def test_a_wrong_file_is_refused(doc, where):
 def test_the_command_prints_the_schema(capsys):
     assert main(["schema"]) == 0
     assert json.loads(capsys.readouterr().out)["$id"] == report_schema.SCHEMA_URL
+
+
+def test_the_command_prints_utf8_whatever_the_console(tmp_path):
+    """A redirect on Windows takes the locale's encoding, cp1252."""
+    code = "from yamlboard import report_schema as r; r.dumps = lambda: 'é→\\n'; from yamlboard.cli import main; main(['schema'])"
+    out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+                         capture_output=True, check=True).stdout
+    assert out == "é→\n".encode()
+
+
+def test_an_older_pydantic_writes_the_same_refs():
+    old = {"a": {"allOf": [{"$ref": "#/$defs/A"}], "default": 1}, "b": [{"allOf": [{"x": 1}, {"y": 2}]}]}
+    assert report_schema._plain_refs(old) == {"a": {"$ref": "#/$defs/A", "default": 1}, "b": old["b"]}
 
 
 def test_the_command_writes_a_file(tmp_path):
