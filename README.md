@@ -791,11 +791,67 @@ yamlboard sql reports/regional.yml -r regions=North,East   # a report of each re
 yamlboard run [reports/] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
                                                 # no folder: start empty, import one from the sidebar
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+yamlboard export sales --reports reports/ --format csv -o sales.csv   # a report to a file, no browser (see below)
 yamlboard lite site/                            # write yamlboard lite, a static site (see below)
 yamlboard fetch vm1 vm2 --path /var/log/app --pattern 'app.log*' --last 2h   # see "Production logs"
 yamlboard cases [--delete NAME]                 # the cases fetch made; every command deletes the expired ones
 yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv] [--log-dir DIR]   # who ran what, when
 ```
+
+## Scheduled exports: `yamlboard export`
+
+```bash
+yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH [--view aggregate|detail] [-p NAME=VALUE ...] [--rights NAME[,NAME]] [--datasources FILE] [--log-dir DIR]
+```
+
+Runs a report headless and writes the file. It is the board's own code: the report's SQL, the query builder with
+every value bound, the parameters coerced and checked by the report's `rules`, the `datasources.yml` of `--reports`.
+`REPORT` is a report id of that folder, or a report file in it.
+
+- `--view aggregate` (default): the view the report opens on (its `view:` block, with its filters and `hide_partial`),
+  one row per group. `--view detail`: the visible fields' rows, 10,000 at most. Map and Graph are not exported.
+- A range parameter you leave out takes the period the board opens on (for example the last 7 days, ending now).
+- Excel files have one sheet named after the view, and timestamps as UTC without a zone. CSV timestamps are ISO 8601 in UTC.
+- The file is written whole under a temporary name, then renamed: a reader never sees half of one. A failed run
+  leaves the file of the last good run where it was: let the scheduler's exit code, not the file, say whether today's
+  run worked. The extension must match `--format` (`.csv`, `.xlsx`).
+- A detail export is sorted by every field, so a file cut at 10,000 rows holds the same rows each run.
+- Nothing is printed on success. A failure prints one line on stderr (never the SQL), and the run is logged in
+  `yamlboard-export.log` of the log directory, with `reader=export`, the report and the view.
+
+**Access.** Nobody is signed in, so `access.yml` is read as follows. No `access.yml`: every report exports. A report
+that names no `rights`: exports. A report that names `rights`: refused (exit 4) unless the command says which
+right it acts under, `--rights dba`, a right defined in `access.yml`, held by the report. A report that binds the
+reader's values (`:reader_<name>`, row-level security) is always refused: with no reader it would return every row
+or none, and a schedule must not do either silently. A broken `access.yml` stops the export (exit 2).
+Whoever runs the command can read the report files and the credentials of the datasources already: the right you
+name in the schedule is a record of intent, not a barrier.
+
+| Exit | Meaning |
+|---|---|
+| 0 | written |
+| 1 | the database failed (connection, SQL), or an unexpected error (the log has the trace) |
+| 2 | usage or configuration: unknown report or view, invalid parameter, broken report, datasources or `access.yml` |
+| 3 | written, but cut: more than 10,000 groups or rows |
+| 4 | refused by the access rules |
+| 5 | the file could not be written |
+
+A scheduler can retry on 1, alert on 2, 4 and 5, and decide for itself whether a cut file (3) is a failure.
+
+Linux, every weekday at 06:30 (cron; `%` must be escaped in a crontab):
+
+```cron
+30 6 * * 1-5  cd /srv/reports && /opt/yamlboard/bin/yamlboard export sales --reports /srv/reports --format xlsx -o /srv/out/sales-$(date +\%F).xlsx --log-dir /var/log/yamlboard || echo "sales export failed: exit $?" | mail -s "yamlboard export" ops@example.com
+```
+
+Windows, every weekday at 06:30 (Task Scheduler; run it once by hand first, from the same account, to see the exit code):
+
+```bat
+schtasks /Create /TN "yamlboard sales export" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 06:30 ^
+  /TR "cmd /c yamlboard export sales --reports C:\reports --format csv -o C:\out\sales.csv --log-dir C:\logs"
+```
+
+The task's *Last Run Result* shows the exit code (`0x0` on success, `0x4` refused).
 
 ## Dev app
 
