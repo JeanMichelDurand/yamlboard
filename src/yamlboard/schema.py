@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import AliasChoices, BaseModel, ConfigDict, ValidationError, field_validator, model_validator
@@ -500,6 +500,9 @@ class MapDef(_Model):
     lat: str = F(description="The latitude's number field, WGS84 degrees")
     lon: str = F(description="The longitude's number field, WGS84 degrees")
     label: str | None = F(None, description="A field a single point shows on hover")
+    mode: Literal["auto", "points", "aggregate"] = F("auto", description=(
+        "`points`: each row a point. `aggregate`: the rows gathered by place, then by zoom. `auto`: points when nearly "
+        "every row has a place of its own, else aggregate. Past 50,000 rows, always aggregate"))
     tiles: str = F("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
                    description="The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}`")
     attribution: str = F("© OpenStreetMap contributors", description="The tiles' credit line")

@@ -31,7 +31,7 @@ result_columns:
 map:
   lat: latitude
   lon: longitude
-  label: place
+  label: place      # no mode: nearly every earthquake has a place of its own, so the map draws each as a point
 view:
   rows: [time]
   grains: {time: month}
@@ -40,4 +40,5 @@ view:
   chart: column-stacked
 readme: |
   <p>One row per earthquake of magnitude 4.5 or more in 2024, from the USGS earthquake catalog. Try
-  <em>Depth</em> as the columns, or the Map view for where they strike.</p>
+  <em>Depth</em> as the columns, or the Map view for where they strike: a point each,
+  sized and coloured by magnitude once the measure is <em>Average of Magnitude (value)</em>.</p>

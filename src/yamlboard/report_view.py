@@ -786,7 +786,8 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
 
 
     def map_view() -> None:
-        """The rows on a map: the database groups them by cell of a grid, the browser gathers cells by zoom."""
+        """The rows on a map: each a point, or grouped by the database into the cells of a grid that the browser
+        gathers by zoom (``q.map_points_fit``)."""
         if not chosen:
             st.info("Pick a measure.", icon=":material/functions:")
             return
@@ -800,29 +801,44 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         levels_stmt = q.map_levels(report, dialect, params, filters, columns_map=cmap)
         with st.spinner("Placing the rows…"):
             levels = fetch(url, levels_stmt.sql, levels_stmt.binds).iloc[0].to_dict()
+        points = q.map_points_fit(report, levels)
         size = q.map_grid(levels)
-        stmt = q.map_cells(report, dialect, params, size, filters, m, columns_map=cmap)
+        stmt = (q.map_points(report, dialect, params, filters, m, columns_map=cmap) if points
+                else q.map_cells(report, dialect, params, size, filters, m, columns_map=cmap))
         with st.spinner("Running query…"):
             cells = fetch(url, stmt.sql, stmt.binds)
         truncated = len(cells) > q.MAX_CELLS
         cells = cells.head(q.MAX_CELLS)
         total = int(pd.to_numeric(cells["yb_n"]).sum()) if len(cells) else 0
-        subtitle = (f"{total:,} rows in {len(cells):,} cells of {size:g}°" if size != q.GRID[0]
+        subtitle = (f"{total:,} rows, each a point" if points
+                    else f"{total:,} rows in {len(cells):,} cells of {size:g}°" if size != q.GRID[0]
                     else f"{total:,} rows at {len(cells):,} locations")
         subtitle += f" · {len(filters)} filters" if filters else ""
         shown = cells.rename(columns={"yb_lat": "lat", "yb_lon": "lon", "yb_n": "rows", "yb_s": "sum", "yb_c": "count",
                                       "yb_min": "min", "yb_max": "max", "yb_label": "label"})
         with st.container(border=True):
             card_header(f"{label} by place", subtitle, shown, "map", st, view="Map")
+            if report.map.mode == "points" and int(levels["yb_rows"] or 0) > q.MAX_CELLS:
+                st.caption(f"Too many rows to draw each ({q.MAX_CELLS:,} at most): gathered by place. Add a filter.")
             if truncated:
                 st.warning(f"More than {q.MAX_CELLS:,} cells even on a {size:g}° grid: showing {q.MAX_CELLS:,}. "
                            "Add a filter.", icon=":material/warning:")
             if len(chosen) > 1:
                 st.caption(f"A map shows one measure: {label}.")
             measure = maps.map_measure(m.field, m.aggregation, label)
+            value_label = "" if m.field == "*" else report.field_map[m.field].title
             maps.map_chart(cells, report.map, measure, key=f"{rid}:map", color=view.color or charts.PALETTE[0],
                            signature=f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}",
-                           height=FOCUS_HEIGHT if focus else maps.HEIGHT)
+                           height=FOCUS_HEIGHT if focus else maps.HEIGHT,
+                           points=points, value_label=value_label)
+            if points:
+                sized = ("" if measure.kind == "count" else f", grey without a {value_label}"
+                         if measure.kind == "count_field" else f", sized by its {value_label}"
+                         if measure.additive else f", sized and coloured by its {value_label} "
+                         "(light: low, dark: high; grey: none)")
+                st.caption(f"Each row is a point{sized}.")
+                show_sql(stmt, shown)
+                return
             sized = "Circles are sized by the" + (f" {named}." if measure.additive else
                                                   f" rows, coloured by the {named} (light: low, dark: high).")
             st.caption(f"{sized} Zoomed out, nearby places are gathered; zoom in, or click a group, to split it.")

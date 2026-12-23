@@ -466,6 +466,25 @@ def test_a_report_with_a_map_opens_on_it(app):
     assert "**Sum of Power (kW) by place**" in [m.value for m in app.main.markdown]
 
 
+def test_a_report_whose_rows_each_have_a_place_draws_them_as_points(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    (tmp_path / "r.yml").write_text("""
+id: spots
+title: Spots
+sql: select i / 10.0 as lat, i / 5.0 as lon, i as power from range(50) t(i)
+result_columns: [{name: lat, type: number}, {name: lon, type: number}, {name: power, type: number, measures: [avg]}]
+map: {lat: lat, lon: lon}
+view: {measures: [{field: power, aggregation: avg}]}
+""", encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception and not at.error
+    data = map_of(at)
+    assert data["points"] and data["cells"]["n"] == [1] * 50 and data["value_label"] == "power"
+    assert any(c.value.startswith("Each row is a point, sized and coloured by its power") for c in at.caption)
+
+
 def test_a_median_is_not_mapped(app):
     app.session_state["report"] = "places"
     app.run()
