@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 (unreleased)
+## 1.5.0 (2026-12-23)
 
 ### Added
 - **A GitHub Action** (`action.yml` at the root, composite): `uses: JeanMichelDurand/yamlboard@v1.5.0` runs
