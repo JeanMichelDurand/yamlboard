@@ -6,7 +6,7 @@ description: "A yamlboard dashboard is a JSON file that lays out charts from sev
 # Dashboards
 
 The *Dashboards* page of the board shows a grid of charts, each a report seen through a saved view: its chart,
-groups, measures, grains, colours, filters and period. Only charts: no detail, no pivot. A dashboard is a JSON file
+groups, measures, grains, colours, filters and period. Charts and maps: no detail, no pivot. A dashboard is a JSON file
 in the reports directory's `dashboards/` (and its sub-directories).
 
 ![A yamlboard dashboard: stacked monthly sales by region, orders by product as a donut, database activity by wait class](../images/dashboard.png)
@@ -39,3 +39,10 @@ put the file in `dashboards/` to make it everyone's. A cell that cannot be drawn
 file) says why; the others are drawn. The cells' queries run four at a time. With sign-in, a dashboard drops the
 charts of reports the reader may not see. The example is
 [`examples/reports/dashboards/overview.json`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/reports/dashboards/overview.json).
+
+## Maps
+
+A cell of a report with a `map` section draws the report's map in place of a chart when its saved view was on the Map
+without the Chart (`"views": {"basic": ["Map"]}` in the cell's `view`), or when the view has no `rows`, as the Reports
+page opens it. The map shows the view's first measure (a count, sum, average, min or max) over the cell's period and
+filters, and has the cell's height. A view saved on both the Map and the Chart draws the chart: a cell is one picture.

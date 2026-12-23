@@ -23,7 +23,7 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
-from yamlboard import charts, dashboards, logs, settings, times
+from yamlboard import charts, dashboards, logs, maps, settings, times
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
@@ -38,6 +38,7 @@ from yamlboard.board import (
 )
 from yamlboard.charts import measure_label
 from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings, Variable
+from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when, dialect_of, engine_for
 from yamlboard.schema import ChartType, Grain, Report
 
@@ -497,6 +498,8 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         cmap = resolved_columns(p.url, p.report.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
         dialect = dialect_of(engine_for(p.url))
+        if p.plan.mode == "Map":
+            return map_result(p, dialect, cmap)
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
                            limit=q.MAX_GROUPS + 1, columns_map=cmap)
         df = fetch(p.url, stmt.sql, stmt.binds)
@@ -506,6 +509,35 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
                 span = q.extents(p.report, dialect, p.params, g, p.plan.filters, columns_map=cmap)
                 spans[g] = fetch(p.url, span.sql, span.binds)
         return df, spans
+
+
+def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.DataFrame, dict]:
+    """A map cell's places (``q.map_cells`` on the grid ``q.map_levels`` picks), and what draws them."""
+    m = p.plan.measures[0]
+    if m.aggregation not in q.MAP_AGGREGATIONS:
+        return pd.DataFrame(), {"map": None, "measure": m}
+    probe = q.map_levels(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
+    levels = fetch(p.url, probe.sql, probe.binds).iloc[0].to_dict()
+    size = q.map_grid(levels)
+    stmt = q.map_cells(p.report, dialect, p.params, size, p.plan.filters, m, columns_map=cmap)
+    cells = fetch(p.url, stmt.sql, stmt.binds)
+    signature = f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}"
+    return cells, {"map": size, "measure": m, "signature": signature}
+
+
+def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
+    report, m = p.report, info["measure"]
+    label = measure_label(report, m)
+    if info["map"] is None:
+        st.info(f"A map cannot show the {label[:1].lower() + label[1:]}: pick a count, a sum, an average, a min or "
+                "a max.", icon=":material/map:")
+        return
+    if len(cells) > q.MAX_CELLS:
+        st.warning(f"More than {q.MAX_CELLS:,} cells: showing {q.MAX_CELLS:,}. Add a filter.", icon=":material/warning:")
+    cells = cells.head(q.MAX_CELLS)
+    measure = maps.map_measure(m.field, m.aggregation, label)
+    maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:{report.id}:{id(p)}:map",
+                   color=report.view.color or charts.PALETTE[0], signature=info["signature"], height=p.height)
 
 
 def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
@@ -519,6 +551,9 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         return None
     except DB_ERRORS as e:
         db_error(e)
+        return None
+    if plan.mode == "Map":
+        draw_map(p, df, spans)
         return None
     rows, columns = plan.groups()
     if len(df) > q.MAX_GROUPS:

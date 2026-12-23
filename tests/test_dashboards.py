@@ -449,3 +449,41 @@ def test_the_values_to_colour_do_not_depend_on_which_chart_finished_first():
 def test_a_field_with_no_value_is_not_offered_for_colouring():
     assert dashboards.colourable({"region": {}}, {}) == {}          # a chart split by region, filtered down to no row
     assert dashboards.colourable({"region": {}}, {"kind": {"a": "#d00000"}}) == {"kind": ["a"]}
+
+
+# --- map cells -----------------------------------------------------------------
+
+def test_a_cell_draws_the_map_its_view_was_saved_on(reports):
+    places, sales = reports["places"], reports["sales"]
+    assert dashboards.plan(Cell("places", view={"views": {"basic": ["Map"]}}), places).mode == "Map"
+    assert dashboards.plan(Cell("places"), places).mode == "Map"                     # opened as the Reports page does
+    assert dashboards.plan(Cell("places", view={"views": {"basic": ["Chart"]}}), places).mode == "Chart"
+    both = dashboards.plan(Cell("places", view={"views": {"basic": ["Map", "Chart"]}}), places)
+    assert both.mode == "Chart"                                                       # a cell is one picture
+    assert dashboards.plan(Cell("sales", view={"views": {"basic": ["Map"]}}), sales).mode == "Chart"   # no map section
+    p = dashboards.plan(Cell("places", view={"views": {"basic": ["Map"]}}), places)
+    assert dashboards.chart_title(p, places).endswith("by place")
+
+
+def test_the_dashboard_page_draws_a_map_cell(tmp_path, monkeypatch):
+    import shutil
+
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import maps
+
+    reports_dir = tmp_path / "reports"
+    shutil.copytree(EXAMPLES, reports_dir)
+    (reports_dir / "dashboards" / "maps.json").write_text(json.dumps({
+        "yamlboard_dashboard": 1, "name": "Maps", "grid": {"columns": 2, "height": 400},
+        "cells": [{"report": "places", "view": {"views": {"basic": ["Map"]}}}, {"report": "sales"}]}), encoding="utf-8")
+    drawn = []
+    monkeypatch.setattr(maps, "map_chart", lambda cells, spec, measure, **kw: drawn.append((len(cells), kw["height"])))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(reports_dir))
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.run()
+    at.switch_page("board_pages/dashboard.py")
+    at.run()                                                  # "Maps" sorts before "Overview": it opens first
+    assert at.title[0].value == "Maps" and not at.exception and not at.error
+    assert len(drawn) == 1 and drawn[0][0] > 1000 and drawn[0][1] == 400
+    assert len(charts_of(at)) == 1                            # the sales cell is still a chart

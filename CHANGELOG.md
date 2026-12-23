@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Maps on dashboards.** A cell of a report that has a `map` section draws its map when its view was saved on the
+  Map (without the Chart), or was never given rows, as the Reports page opens it. See `docs/concepts/dashboards.md`.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added

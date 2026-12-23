@@ -375,6 +375,7 @@ class Plan:
     fmt: ChartFormat = field(default_factory=ChartFormat)
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
+    mode: str = "Chart"  # "Map": the cell shows the report's map, as its view was saved on it
 
     @property
     def shown(self) -> list[q.Measure]:
@@ -525,7 +526,19 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     fmt, problems = settings.format_of(keys, report)
     return Plan(raw, filters, kind, row, column, measures, grains, setting("colors", {}), keys,
                 skipped + [f"{rid}: {p}" for p in problems], period, fmt, bool(setting("hide_partial", view.hide_partial)),
-                unapplied)
+                unapplied, cell_mode(keys, report))
+
+
+def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
+    """What a cell draws: ``"Map"`` when the report has a map and the view was saved on the Map (without the
+    Chart), or was never given rows, as the Reports page opens it; else ``"Chart"``. A view saved on both draws the
+    chart: a cell is one picture."""
+    if not report.map:
+        return "Chart"
+    saved = keys.get(f"{report.id}:mode:advanced") or keys.get(f"{report.id}:mode:basic")
+    if saved:
+        return "Map" if "Map" in saved and "Chart" not in saved else "Chart"
+    return "Map" if not report.view.rows else "Chart"
 
 
 def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
@@ -535,6 +548,9 @@ def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
 
 
 def chart_title(p: Plan, report: Report) -> str:
+    if p.mode == "Map":
+        label = charts.measure_label(report, p.measures[0]) if p.measures else "Rows"
+        return f"{label} by place"
     return charts.title(report, p.shown, p.row, p.grains.get(p.row), p.column, p.grains.get(p.column))
 
 
