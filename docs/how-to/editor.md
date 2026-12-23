@@ -59,4 +59,4 @@ yamlboard schema -o report.schema.json
   is a text; yamlboard reads YAML 1.1, where it is not, and refuses it. Quote it.
 
 The legacy French keys (`mapping`, `filtrage`, ...) load as before: their values are checked, and completion does not
-offer them. A value's name (`date`, `sum`, `line`) is read in lower case, capitalised or in upper case.
+offer them.

@@ -1,40 +1,24 @@
 {
   "$defs": {
     "Aggregation": {
-      "enum": [
-        "AVERAGE",
-        "AVG",
-        "Average",
-        "Avg",
-        "COUNT",
-        "COUNT_DISTINCT",
-        "Count",
-        "Count_distinct",
-        "DISTINCTCOUNT",
-        "Distinctcount",
-        "MAX",
-        "MEAN",
-        "MEDIAN",
-        "MIN",
-        "Max",
-        "Mean",
-        "Median",
-        "Min",
-        "SUM",
-        "Sum",
-        "average",
-        "avg",
-        "count",
-        "count_distinct",
-        "distinctcount",
-        "max",
-        "mean",
-        "median",
-        "min",
-        "sum"
+      "anyOf": [
+        {
+          "enum": [
+            "count",
+            "count_distinct",
+            "sum",
+            "avg",
+            "min",
+            "max",
+            "median"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Cc][Oo][Uu][Nn][Tt]_[Dd][Ii][Ss][Tt][Ii][Nn][Cc][Tt]|[Dd][Ii][Ss][Tt][Ii][Nn][Cc][Tt][Cc][Oo][Uu][Nn][Tt]|[Aa][Vv][Ee][Rr][Aa][Gg][Ee]|[Mm][Ee][Dd][Ii][Aa][Nn]|[Cc][Oo][Uu][Nn][Tt]|[Mm][Ee][Aa][Nn]|[Aa][Vv][Gg]|[Mm][Aa][Xx]|[Mm][Ii][Nn]|[Ss][Uu][Mm])\\s*$",
+          "type": "string"
+        }
       ],
-      "title": "Aggregation",
-      "type": "string"
+      "title": "Aggregation"
     },
     "AxisDef": {
       "description": "A value axis's format (Excel's *Format axis*): its bounds (raw values; none: from the data), a log scale, its\nlabels' units, decimals (none: as the axis picks), and a text before and after them (``$``, `` €``).",
@@ -43,6 +27,7 @@
           "default": null,
           "description": "The lowest value shown (raw); none: from the data",
           "pattern": "^\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?\\s*$",
+          "patternErrorMessage": "Write a number",
           "title": "Min",
           "type": [
             "number",
@@ -54,6 +39,7 @@
           "default": null,
           "description": "The highest value shown (raw), above `min`; none: from the data",
           "pattern": "^\\s*[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?\\s*$",
+          "patternErrorMessage": "Write a number",
           "title": "Max",
           "type": [
             "number",
@@ -67,6 +53,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Log",
           "type": [
             "boolean",
@@ -118,107 +105,400 @@
       "type": "object"
     },
     "AxisSide": {
-      "enum": [
-        "PRIMARY",
-        "Primary",
-        "SECONDARY",
-        "Secondary",
-        "primary",
-        "secondary"
-      ],
-      "title": "AxisSide",
-      "type": "string"
-    },
-    "ChartType": {
-      "enum": [
-        "AREA",
-        "Area",
-        "BAR",
-        "BAR-100",
-        "BAR-PERCENT",
-        "BAR-STACKED",
-        "BAR_H",
-        "BAR_PERCENT",
-        "Bar",
-        "Bar-100",
-        "Bar-percent",
-        "Bar-stacked",
-        "Bar_h",
-        "Bar_percent",
-        "COLUMN",
-        "COLUMN-100",
-        "COLUMN-PERCENT",
-        "COLUMN-STACKED",
-        "COLUMN_PERCENT",
-        "Column",
-        "Column-100",
-        "Column-percent",
-        "Column-stacked",
-        "Column_percent",
-        "DONUT",
-        "Donut",
-        "LINE",
-        "Line",
-        "PIE",
-        "Pie",
-        "STACKED-BAR",
-        "STACKED-COLUMN",
-        "STACKED_BAR",
-        "STACKED_COLUMN",
-        "Stacked-bar",
-        "Stacked-column",
-        "Stacked_bar",
-        "Stacked_column",
-        "area",
-        "bar",
-        "bar-100",
-        "bar-percent",
-        "bar-stacked",
-        "bar_h",
-        "bar_percent",
-        "column",
-        "column-100",
-        "column-percent",
-        "column-stacked",
-        "column_percent",
-        "donut",
-        "line",
-        "pie",
-        "stacked-bar",
-        "stacked-column",
-        "stacked_bar",
-        "stacked_column"
-      ],
-      "title": "ChartType",
-      "type": "string"
-    },
-    "Empty": {
-      "description": "How a chart shows an empty cell: a period with no rows, a split value missing at a row group (Excel's\n*Hidden and empty cells*).",
-      "enum": [
-        "CONNECT",
-        "Connect",
-        "GAPS",
-        "Gaps",
-        "ZERO",
-        "Zero",
-        "connect",
-        "gaps",
-        "zero"
-      ],
-      "title": "Empty",
-      "type": "string"
-    },
-    "FieldDef": {
       "anyOf": [
         {
+          "enum": [
+            "primary",
+            "secondary"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Ss][Ee][Cc][Oo][Nn][Dd][Aa][Rr][Yy]|[Pp][Rr][Ii][Mm][Aa][Rr][Yy])\\s*$",
+          "type": "string"
+        }
+      ],
+      "title": "AxisSide"
+    },
+    "ChartType": {
+      "anyOf": [
+        {
+          "enum": [
+            "column",
+            "column-stacked",
+            "bar",
+            "bar-stacked",
+            "column-percent",
+            "bar-percent",
+            "line",
+            "area",
+            "pie",
+            "donut"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Cc][Oo][Ll][Uu][Mm][Nn]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Cc][Oo][Ll][Uu][Mm][Nn]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Cc][Oo][Ll][Uu][Mm][Nn]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Cc][Oo][Ll][Uu][Mm][Nn]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Bb][Aa][Rr]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Bb][Aa][Rr]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Bb][Aa][Rr]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Bb][Aa][Rr]|[Cc][Oo][Ll][Uu][Mm][Nn]-100|[Bb][Aa][Rr]-100|[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]_[Hh]|[Dd][Oo][Nn][Uu][Tt]|[Aa][Rr][Ee][Aa]|[Ll][Ii][Nn][Ee]|[Bb][Aa][Rr]|[Pp][Ii][Ee])\\s*$",
+          "type": "string"
+        }
+      ],
+      "title": "ChartType"
+    },
+    "DataTest": {
+      "description": "An assertion on the report's SQL result, run by `yamlboard test`. Write one kind per item.",
+      "oneOf": [
+        {
           "required": [
-            "name"
+            "not_null"
           ]
         },
         {
           "required": [
-            "mapping"
+            "unique"
           ]
+        },
+        {
+          "required": [
+            "accepted_values"
+          ]
+        },
+        {
+          "required": [
+            "row_count"
+          ]
+        },
+        {
+          "required": [
+            "expression"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the test is called in the output; default: its kind and columns",
+          "title": "Name"
+        },
+        "not_null": {
+          "default": [],
+          "description": "Columns that hold no NULL: each is a test; it fails on a NULL row",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Not Null",
+          "type": "array"
+        },
+        "unique": {
+          "default": [],
+          "description": "Columns that together identify a row: fails on a value that appears more than once (NULLs are not compared)",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Unique",
+          "type": "array"
+        },
+        "accepted_values": {
+          "additionalProperties": {
+            "items": {
+              "not": {
+                "type": "null"
+              }
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "default": {},
+          "description": "Per column, the values it may hold: fails on any other value. A NULL is not checked here, use `not_null`",
+          "minProperties": 1,
+          "title": "Accepted Values",
+          "type": "object"
+        },
+        "row_count": {
+          "$ref": "#/$defs/RowCount",
+          "default": null,
+          "description": "The least and the most rows the result has"
+        },
+        "expression": {
+          "default": null,
+          "description": "A SQL condition true for every row, written on the report's columns (it may use `:parameters`): a NULL or false row fails",
+          "pattern": "\\S",
+          "title": "Expression",
+          "type": "string"
+        }
+      },
+      "title": "DataTest",
+      "type": "object"
+    },
+    "Empty": {
+      "anyOf": [
+        {
+          "enum": [
+            "gaps",
+            "zero",
+            "connect"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Cc][Oo][Nn][Nn][Ee][Cc][Tt]|[Gg][Aa][Pp][Ss]|[Zz][Ee][Rr][Oo])\\s*$",
+          "type": "string"
+        }
+      ],
+      "description": "How a chart shows an empty cell: a period with no rows, a split value missing at a row group (Excel's\n*Hidden and empty cells*).",
+      "title": "Empty"
+    },
+    "FieldDef": {
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "name"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "mapping": {
+                "doNotSuggest": true,
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "anyOf": [
+            {
+              "required": [
+                "name"
+              ]
+            },
+            {
+              "required": [
+                "mapping"
+              ]
+            }
+          ]
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "visible"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "affichageDefaut": {
+                "doNotSuggest": true,
+                "maximum": 1,
+                "minimum": 0,
+                "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+                "patternErrorMessage": "Write true or false",
+                "type": [
+                  "boolean",
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "filterable"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "filtrage": {
+                "doNotSuggest": true,
+                "maximum": 1,
+                "minimum": 0,
+                "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+                "patternErrorMessage": "Write true or false",
+                "type": [
+                  "boolean",
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "groupable_rows"
+                  ]
+                },
+                {
+                  "required": [
+                    "groupable"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "agregationLigne": {
+                "doNotSuggest": true,
+                "maximum": 1,
+                "minimum": 0,
+                "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+                "patternErrorMessage": "Write true or false",
+                "type": [
+                  "boolean",
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "groupable_columns"
+                  ]
+                },
+                {
+                  "required": [
+                    "groupable"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "agregationColone": {
+                "doNotSuggest": true,
+                "maximum": 1,
+                "minimum": 0,
+                "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+                "patternErrorMessage": "Write true or false",
+                "type": [
+                  "boolean",
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "groupable_columns"
+                  ]
+                },
+                {
+                  "required": [
+                    "groupable"
+                  ]
+                },
+                {
+                  "required": [
+                    "agregationColone"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "agregationColonne": {
+                "doNotSuggest": true,
+                "maximum": 1,
+                "minimum": 0,
+                "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+                "patternErrorMessage": "Write true or false",
+                "type": [
+                  "boolean",
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "grains"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "availableGroupingDateType": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "all"
+                        ]
+                      },
+                      {
+                        "pattern": "^\\s*([Aa][Ll][Ll])\\s*$",
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "$ref": "#/$defs/Grain"
+                        },
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "doNotSuggest": true
+              }
+            }
+          }
         }
       ],
       "description": "A column of the report's SQL result, and what users may do with it.",
@@ -252,6 +532,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Visible",
           "type": [
             "boolean",
@@ -265,6 +546,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Filterable",
           "type": [
             "boolean",
@@ -278,6 +560,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Groupable Rows",
           "type": [
             "boolean",
@@ -291,6 +574,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Groupable Columns",
           "type": [
             "boolean",
@@ -304,10 +588,12 @@
               "anyOf": [
                 {
                   "enum": [
-                    "ALL",
-                    "All",
                     "all"
                   ]
+                },
+                {
+                  "pattern": "^\\s*([Aa][Ll][Ll])\\s*$",
+                  "type": "string"
                 },
                 {
                   "items": {
@@ -347,6 +633,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Exclude",
           "type": [
             "boolean",
@@ -359,6 +646,7 @@
             {
               "additionalProperties": {
                 "pattern": "^\\s*#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})\\s*$",
+                "patternErrorMessage": "Write a colour as \"#rrggbb\" or \"#rgb\", in quotes",
                 "type": "string"
               },
               "type": "object"
@@ -376,6 +664,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "type": [
             "boolean",
             "string",
@@ -384,98 +673,29 @@
         },
         "mapping": {
           "description": "The older name of `name`",
-          "doNotSuggest": true,
-          "type": "string"
+          "doNotSuggest": true
         },
         "affichageDefaut": {
-          "default": true,
           "description": "The older name of `visible`",
-          "doNotSuggest": true,
-          "maximum": 1,
-          "minimum": 0,
-          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
-          "type": [
-            "boolean",
-            "string",
-            "integer"
-          ]
+          "doNotSuggest": true
         },
         "filtrage": {
-          "default": false,
           "description": "The older name of `filterable`",
-          "doNotSuggest": true,
-          "maximum": 1,
-          "minimum": 0,
-          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
-          "type": [
-            "boolean",
-            "string",
-            "integer"
-          ]
+          "doNotSuggest": true
         },
         "agregationLigne": {
-          "default": false,
           "description": "The older name of `groupable_rows`",
-          "doNotSuggest": true,
-          "maximum": 1,
-          "minimum": 0,
-          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
-          "type": [
-            "boolean",
-            "string",
-            "integer"
-          ]
+          "doNotSuggest": true
         },
         "agregationColone": {
-          "default": false,
           "description": "The older name of `groupable_columns`",
-          "doNotSuggest": true,
-          "maximum": 1,
-          "minimum": 0,
-          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
-          "type": [
-            "boolean",
-            "string",
-            "integer"
-          ]
+          "doNotSuggest": true
         },
         "agregationColonne": {
-          "default": false,
           "description": "The older name of `groupable_columns`",
-          "doNotSuggest": true,
-          "maximum": 1,
-          "minimum": 0,
-          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
-          "type": [
-            "boolean",
-            "string",
-            "integer"
-          ]
+          "doNotSuggest": true
         },
         "availableGroupingDateType": {
-          "anyOf": [
-            {
-              "anyOf": [
-                {
-                  "enum": [
-                    "ALL",
-                    "All",
-                    "all"
-                  ]
-                },
-                {
-                  "items": {
-                    "$ref": "#/$defs/Grain"
-                  },
-                  "type": "array"
-                }
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": [],
           "description": "The older name of `grains`",
           "doNotSuggest": true
         }
@@ -485,127 +705,43 @@
       "type": "object"
     },
     "FieldType": {
-      "enum": [
-        "BOOL",
-        "BOOLEAN",
-        "Bool",
-        "Boolean",
-        "DATE",
-        "DATETIME",
-        "DECIMAL",
-        "DOUBLE",
-        "Date",
-        "Datetime",
-        "Decimal",
-        "Double",
-        "FLOAT",
-        "Float",
-        "INT",
-        "INTEGER",
-        "Int",
-        "Integer",
-        "MNEMO",
-        "Mnemo",
-        "NUMBER",
-        "Number",
-        "STRING",
-        "String",
-        "TEXT",
-        "TIMESTAMP",
-        "Text",
-        "Timestamp",
-        "UUID",
-        "Uuid",
-        "VARCHAR",
-        "Varchar",
-        "bool",
-        "boolean",
-        "date",
-        "datetime",
-        "decimal",
-        "double",
-        "float",
-        "int",
-        "integer",
-        "mnemo",
-        "number",
-        "string",
-        "text",
-        "timestamp",
-        "uuid",
-        "varchar"
+      "anyOf": [
+        {
+          "enum": [
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "date",
+            "timestamp"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Tt][Ii][Mm][Ee][Ss][Tt][Aa][Mm][Pp]|[Dd][Aa][Tt][Ee][Tt][Ii][Mm][Ee]|[Bb][Oo][Oo][Ll][Ee][Aa][Nn]|[Dd][Ee][Cc][Ii][Mm][Aa][Ll]|[Ii][Nn][Tt][Ee][Gg][Ee][Rr]|[Vv][Aa][Rr][Cc][Hh][Aa][Rr]|[Dd][Oo][Uu][Bb][Ll][Ee]|[Nn][Uu][Mm][Bb][Ee][Rr]|[Ss][Tt][Rr][Ii][Nn][Gg]|[Ff][Ll][Oo][Aa][Tt]|[Mm][Nn][Ee][Mm][Oo]|[Bb][Oo][Oo][Ll]|[Dd][Aa][Tt][Ee]|[Tt][Ee][Xx][Tt]|[Uu][Uu][Ii][Dd]|[Ii][Nn][Tt])\\s*$",
+          "type": "string"
+        }
       ],
-      "title": "FieldType",
-      "type": "string"
+      "title": "FieldType"
     },
     "Grain": {
-      "enum": [
-        "ANNEE",
-        "ANNÉE",
-        "Annee",
-        "Année",
-        "DAY",
-        "DAYS",
-        "Day",
-        "Days",
-        "HEURES",
-        "HOUR",
-        "HOURS",
-        "Heures",
-        "Hour",
-        "Hours",
-        "JOUR",
-        "Jour",
-        "MINUTE",
-        "MINUTES",
-        "MOIS",
-        "MONTH",
-        "MONTHS",
-        "Minute",
-        "Minutes",
-        "Mois",
-        "Month",
-        "Months",
-        "QUARTER",
-        "QUARTERS",
-        "Quarter",
-        "Quarters",
-        "SEMAINE",
-        "Semaine",
-        "TRIMESTRE",
-        "Trimestre",
-        "WEEK",
-        "WEEKS",
-        "Week",
-        "Weeks",
-        "YEAR",
-        "YEARS",
-        "Year",
-        "Years",
-        "annee",
-        "année",
-        "day",
-        "days",
-        "heures",
-        "hour",
-        "hours",
-        "jour",
-        "minute",
-        "minutes",
-        "mois",
-        "month",
-        "months",
-        "quarter",
-        "quarters",
-        "semaine",
-        "trimestre",
-        "week",
-        "weeks",
-        "year",
-        "years"
+      "anyOf": [
+        {
+          "enum": [
+            "minute",
+            "hour",
+            "day",
+            "week",
+            "month",
+            "quarter",
+            "year"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Tt][Rr][Ii][Mm][Ee][Ss][Tt][Rr][Ee]|[Qq][Uu][Aa][Rr][Tt][Ee][Rr][Ss]|[Mm][Ii][Nn][Uu][Tt][Ee][Ss]|[Qq][Uu][Aa][Rr][Tt][Ee][Rr]|[Ss][Ee][Mm][Aa][Ii][Nn][Ee]|[Hh][Ee][Uu][Rr][Ee][Ss]|[Mm][Ii][Nn][Uu][Tt][Ee]|[Mm][Oo][Nn][Tt][Hh][Ss]|[Aa][Nn][Nn][Ee][Ee]|[Aa][Nn][Nn][Éé][Ee]|[Hh][Oo][Uu][Rr][Ss]|[Mm][Oo][Nn][Tt][Hh]|[Ww][Ee][Ee][Kk][Ss]|[Yy][Ee][Aa][Rr][Ss]|[Dd][Aa][Yy][Ss]|[Hh][Oo][Uu][Rr]|[Jj][Oo][Uu][Rr]|[Mm][Oo][Ii][Ss]|[Ww][Ee][Ee][Kk]|[Yy][Ee][Aa][Rr]|[Dd][Aa][Yy])\\s*$",
+          "type": "string"
+        }
       ],
-      "title": "Grain",
-      "type": "string"
+      "title": "Grain"
     },
     "GraphDef": {
       "description": "The edges of the Graph view: each row links its ``source`` node to its ``target`` node, and the rows of one\npair are one edge, weighed by the measure picked. ``source_kind`` and ``target_kind``: fields whose value colours\na node (by the field's ``colors``, else the palette); ``label``: a field an edge of a single row shows.\n``direction``: ``LR`` (left to right, the default) or ``TB`` (top to bottom). ``wrap``: the steps a line holds\nbefore the next one starts under it (beside it, top to bottom), for a long chain; ``auto``: as many as fill the\ncard best; none: one line. The reader can change it in the view.",
@@ -723,6 +859,7 @@
           "default": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
           "description": "The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}`",
           "pattern": "^https?://(?=[\\s\\S]*\\{z\\})(?=[\\s\\S]*\\{x\\})(?=[\\s\\S]*\\{y\\})",
+          "patternErrorMessage": "Write an http(s) URL with {z}, {x} and {y}",
           "title": "Tiles",
           "type": "string"
         },
@@ -741,6 +878,29 @@
       "type": "object"
     },
     "MeasureDef": {
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "field"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "uniqueName": {
+                "doNotSuggest": true,
+                "type": "string"
+              }
+            }
+          }
+        }
+      ],
       "description": "A measure of the view; ``chart`` and ``axis`` place it in a chart of several measures (a combo).",
       "properties": {
         "field": {
@@ -758,16 +918,14 @@
           "anyOf": [
             {
               "enum": [
-                "AREA",
-                "Area",
-                "COLUMN",
-                "Column",
-                "LINE",
-                "Line",
-                "area",
                 "column",
-                "line"
+                "line",
+                "area"
               ]
+            },
+            {
+              "pattern": "^\\s*([Cc][Oo][Ll][Uu][Mm][Nn]|[Aa][Rr][Ee][Aa]|[Ll][Ii][Nn][Ee])\\s*$",
+              "type": "string"
             },
             {
               "type": "null"
@@ -789,10 +947,8 @@
           "description": "The value axis it is drawn on"
         },
         "uniqueName": {
-          "default": "*",
           "description": "The older name of `field`",
-          "doNotSuggest": true,
-          "type": "string"
+          "doNotSuggest": true
         }
       },
       "title": "MeasureDef",
@@ -800,6 +956,27 @@
     },
     "ParamRange": {
       "allOf": [
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "start"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "paramsId": {
+                "doNotSuggest": true,
+                "type": "string"
+              }
+            }
+          }
+        },
         {
           "anyOf": [
             {
@@ -813,6 +990,27 @@
               ]
             }
           ]
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "end"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "optionalParamsId": {
+                "doNotSuggest": true,
+                "type": "string"
+              }
+            }
+          }
         },
         {
           "anyOf": [
@@ -856,13 +1054,11 @@
         },
         "paramsId": {
           "description": "The older name of `start`",
-          "doNotSuggest": true,
-          "type": "string"
+          "doNotSuggest": true
         },
         "optionalParamsId": {
           "description": "The older name of `end`",
-          "doNotSuggest": true,
-          "type": "string"
+          "doNotSuggest": true
         }
       },
       "required": [],
@@ -871,6 +1067,27 @@
     },
     "ParamRule": {
       "allOf": [
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "param"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "paramsId": {
+                "doNotSuggest": true,
+                "type": "string"
+              }
+            }
+          }
+        },
         {
           "anyOf": [
             {
@@ -884,6 +1101,55 @@
               ]
             }
           ]
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "other"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "optionalParamsId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "doNotSuggest": true
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "rule"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "$ref": "#/$defs/Rule",
+                "doNotSuggest": true
+              }
+            }
+          }
         },
         {
           "anyOf": [
@@ -930,24 +1196,13 @@
         },
         "paramsId": {
           "description": "The older name of `param`",
-          "doNotSuggest": true,
-          "type": "string"
+          "doNotSuggest": true
         },
         "optionalParamsId": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
           "description": "The older name of `other`",
           "doNotSuggest": true
         },
         "type": {
-          "$ref": "#/$defs/Rule",
           "description": "The older name of `rule`",
           "doNotSuggest": true
         }
@@ -959,15 +1214,40 @@
       "type": "object"
     },
     "Parameter": {
-      "anyOf": [
+      "allOf": [
         {
-          "required": [
-            "name"
-          ]
+          "if": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "name"
+                  ]
+                }
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "mapping": {
+                "doNotSuggest": true,
+                "type": "string"
+              }
+            }
+          }
         },
         {
-          "required": [
-            "mapping"
+          "anyOf": [
+            {
+              "required": [
+                "name"
+              ]
+            },
+            {
+              "required": [
+                "mapping"
+              ]
+            }
           ]
         }
       ],
@@ -1002,6 +1282,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Required",
           "type": [
             "boolean",
@@ -1016,68 +1297,108 @@
         },
         "mapping": {
           "description": "The older name of `name`",
-          "doNotSuggest": true,
-          "type": "string"
+          "doNotSuggest": true
         }
       },
       "required": [],
       "title": "Parameter",
       "type": "object"
     },
-    "Rule": {
-      "enum": [
-        "DAY_BETWEEN",
-        "Day_between",
-        "HOUR_BETWEEN",
-        "Hour_between",
-        "MAX",
-        "MAX_DAYS",
-        "MAX_HOURS",
-        "MAX_LENGTH",
-        "MIN",
-        "MIN_LENGTH",
-        "Max",
-        "Max_days",
-        "Max_hours",
-        "Max_length",
-        "Min",
-        "Min_length",
-        "PATTERN",
-        "Pattern",
-        "day_between",
-        "hour_between",
-        "max",
-        "max_days",
-        "max_hours",
-        "max_length",
-        "min",
-        "min_length",
-        "pattern"
+    "RowCount": {
+      "anyOf": [
+        {
+          "properties": {
+            "min": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "min"
+          ]
+        },
+        {
+          "properties": {
+            "max": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "max"
+          ]
+        }
       ],
-      "title": "Rule",
-      "type": "string"
+      "description": "The bounds of a result's row count.",
+      "properties": {
+        "min": {
+          "default": null,
+          "description": "At least this many rows",
+          "minimum": 0,
+          "pattern": "^\\s*\\d+\\s*$",
+          "title": "Min",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "default": null,
+          "description": "At most this many rows",
+          "minimum": 0,
+          "pattern": "^\\s*\\d+\\s*$",
+          "title": "Max",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "RowCount",
+      "type": "object"
+    },
+    "Rule": {
+      "anyOf": [
+        {
+          "enum": [
+            "min",
+            "max",
+            "min_length",
+            "max_length",
+            "pattern",
+            "max_days",
+            "max_hours"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Hh][Oo][Uu][Rr]_[Bb][Ee][Tt][Ww][Ee][Ee][Nn]|[Dd][Aa][Yy]_[Bb][Ee][Tt][Ww][Ee][Ee][Nn]|[Mm][Aa][Xx]_[Ll][Ee][Nn][Gg][Tt][Hh]|[Mm][Ii][Nn]_[Ll][Ee][Nn][Gg][Tt][Hh]|[Mm][Aa][Xx]_[Hh][Oo][Uu][Rr][Ss]|[Mm][Aa][Xx]_[Dd][Aa][Yy][Ss]|[Pp][Aa][Tt][Tt][Ee][Rr][Nn]|[Mm][Aa][Xx]|[Mm][Ii][Nn])\\s*$",
+          "type": "string"
+        }
+      ],
+      "title": "Rule"
     },
     "Units": {
-      "description": "How a value axis labels its values (Excel's *Display units*): as they are, in thousands (``12.5 k``),\nmillions, billions, or as a percentage of 1 (``0.125`` reads ``12.5%``).",
-      "enum": [
-        "BILLIONS",
-        "Billions",
-        "MILLIONS",
-        "Millions",
-        "NONE",
-        "None",
-        "PERCENT",
-        "Percent",
-        "THOUSANDS",
-        "Thousands",
-        "billions",
-        "millions",
-        "none",
-        "percent",
-        "thousands"
+      "anyOf": [
+        {
+          "enum": [
+            "none",
+            "thousands",
+            "millions",
+            "billions",
+            "percent"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Tt][Hh][Oo][Uu][Ss][Aa][Nn][Dd][Ss]|[Bb][Ii][Ll][Ll][Ii][Oo][Nn][Ss]|[Mm][Ii][Ll][Ll][Ii][Oo][Nn][Ss]|[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Nn][Oo][Nn][Ee])\\s*$",
+          "type": "string"
+        }
       ],
-      "title": "Units",
-      "type": "string"
+      "description": "How a value axis labels its values (Excel's *Display units*): as they are, in thousands (``12.5 k``),\nmillions, billions, or as a percentage of 1 (``0.125`` reads ``12.5%``).",
+      "title": "Units"
     },
     "View": {
       "description": "The view a report opens on.",
@@ -1201,6 +1522,7 @@
           "default": null,
           "description": "The colour of a chart with one series (no split), `#rrggbb` or `#rgb`",
           "pattern": "^\\s*#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})\\s*$",
+          "patternErrorMessage": "Write a colour as \"#rrggbb\" or \"#rgb\", in quotes",
           "title": "Color",
           "type": [
             "string",
@@ -1222,6 +1544,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Hide Partial",
           "type": [
             "boolean",
@@ -1247,6 +1570,7 @@
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
           "title": "Trim Empty",
           "type": [
             "boolean",
@@ -1316,16 +1640,371 @@
   },
   "$id": "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "anyOf": [
+  "allOf": [
     {
-      "required": [
-        "result_columns"
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "active"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "actif": {
+            "doNotSuggest": true,
+            "maximum": 1,
+            "minimum": 0,
+            "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+            "patternErrorMessage": "Write true or false",
+            "type": [
+              "boolean",
+              "string",
+              "integer"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "parameters"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "customParameters": {
+            "doNotSuggest": true,
+            "items": {
+              "$ref": "#/$defs/Parameter"
+            },
+            "type": "array"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "result_columns"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "fields": {
+            "doNotSuggest": true,
+            "items": {
+              "$ref": "#/$defs/FieldDef"
+            },
+            "type": "array"
+          }
+        }
+      }
+    },
+    {
+      "anyOf": [
+        {
+          "required": [
+            "result_columns"
+          ]
+        },
+        {
+          "required": [
+            "fields"
+          ]
+        }
       ]
     },
     {
-      "required": [
-        "fields"
-      ]
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "rights"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "right": {
+            "doNotSuggest": true,
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "type": "array"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "ranges"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "customParametersFormType": {
+            "doNotSuggest": true,
+            "items": {
+              "if": {
+                "anyOf": [
+                  {
+                    "not": {
+                      "type": "object"
+                    }
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "pattern": "^[Dd][Aa][Tt][Ee]_[Rr][Aa][Nn][Gg][Ee]$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  }
+                ]
+              },
+              "then": {
+                "$ref": "#/$defs/ParamRange"
+              }
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "rules"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "customParametersValidators": {
+            "doNotSuggest": true,
+            "items": {
+              "$ref": "#/$defs/ParamRule"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "slice": {
+            "doNotSuggest": true,
+            "properties": {
+              "rows": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "field": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "field"
+                              ]
+                            },
+                            {
+                              "properties": {
+                                "uniqueName": {
+                                  "type": "string"
+                                },
+                                "field": false
+                              },
+                              "required": [
+                                "uniqueName"
+                              ]
+                            }
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "columns": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "field": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "field"
+                              ]
+                            },
+                            {
+                              "properties": {
+                                "uniqueName": {
+                                  "type": "string"
+                                },
+                                "field": false
+                              },
+                              "required": [
+                                "uniqueName"
+                              ]
+                            }
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "measures": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/MeasureDef"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "options": {
+            "doNotSuggest": true,
+            "properties": {
+              "chart": {
+                "properties": {
+                  "type": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/ChartType"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
     }
   ],
   "description": "A report file of the yamlboard board: its SQL and what readers may do with the result.",
@@ -1352,6 +2031,7 @@
       "maximum": 1,
       "minimum": 0,
       "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+      "patternErrorMessage": "Write true or false",
       "title": "Active",
       "type": [
         "boolean",
@@ -1403,6 +2083,15 @@
         "$ref": "#/$defs/FieldDef"
       },
       "title": "Result Columns",
+      "type": "array"
+    },
+    "tests": {
+      "default": [],
+      "description": "Assertions on the SQL result, run by `yamlboard test`",
+      "items": {
+        "$ref": "#/$defs/DataTest"
+      },
+      "title": "Tests",
       "type": "array"
     },
     "view": {
@@ -1486,6 +2175,7 @@
       "anyOf": [
         {
           "pattern": "^\\s*(0*([0-7]?\\d{1,4}|8[0-5]\\d{3}|86[0-3]\\d\\d|86400)\\s*s?|0*(\\d{1,3}|1[0-3]\\d\\d|14[0-3]\\d|1440)\\s*m|0*(1?\\d|2[0-4])\\s*h|0*[01]\\s*d|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\\s*$",
+          "patternErrorMessage": "Write a duration of a day at most (90s, 10m, 2h) or off",
           "type": "string"
         },
         {
@@ -1505,231 +2195,36 @@
       "title": "Cache"
     },
     "actif": {
-      "default": true,
       "description": "The older name of `active`",
-      "doNotSuggest": true,
-      "maximum": 1,
-      "minimum": 0,
-      "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
-      "type": [
-        "boolean",
-        "string",
-        "integer"
-      ]
+      "doNotSuggest": true
     },
     "customParameters": {
-      "default": [],
       "description": "The older name of `parameters`",
-      "doNotSuggest": true,
-      "items": {
-        "$ref": "#/$defs/Parameter"
-      },
-      "type": "array"
+      "doNotSuggest": true
     },
     "fields": {
       "description": "The older name of `result_columns`",
-      "doNotSuggest": true,
-      "items": {
-        "$ref": "#/$defs/FieldDef"
-      },
-      "type": "array"
+      "doNotSuggest": true
     },
     "right": {
-      "default": [],
       "description": "The older name of `rights`",
-      "doNotSuggest": true,
-      "items": {
-        "type": [
-          "string",
-          "number",
-          "boolean",
-          "null"
-        ]
-      },
-      "type": "array"
+      "doNotSuggest": true
     },
     "customParametersFormType": {
-      "default": [],
       "description": "The older name of `ranges`",
-      "doNotSuggest": true,
-      "items": {
-        "if": {
-          "anyOf": [
-            {
-              "not": {
-                "type": "object"
-              }
-            },
-            {
-              "properties": {
-                "type": {
-                  "pattern": "^[Dd][Aa][Tt][Ee]_[Rr][Aa][Nn][Gg][Ee]$",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "type"
-              ]
-            }
-          ]
-        },
-        "then": {
-          "$ref": "#/$defs/ParamRange"
-        }
-      },
-      "type": [
-        "array",
-        "null"
-      ]
+      "doNotSuggest": true
     },
     "customParametersValidators": {
-      "default": [],
       "description": "The older name of `rules`",
-      "doNotSuggest": true,
-      "items": {
-        "$ref": "#/$defs/ParamRule"
-      },
-      "type": [
-        "array",
-        "null"
-      ]
+      "doNotSuggest": true
     },
     "slice": {
-      "description": "The older name of `view`'s rows, columns and measures",
-      "doNotSuggest": true,
-      "properties": {
-        "rows": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "anyOf": [
-                      {
-                        "properties": {
-                          "field": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "field"
-                        ]
-                      },
-                      {
-                        "properties": {
-                          "uniqueName": {
-                            "type": "string"
-                          },
-                          "field": false
-                        },
-                        "required": [
-                          "uniqueName"
-                        ]
-                      }
-                    ],
-                    "type": "object"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "columns": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "anyOf": [
-                      {
-                        "properties": {
-                          "field": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "field"
-                        ]
-                      },
-                      {
-                        "properties": {
-                          "uniqueName": {
-                            "type": "string"
-                          },
-                          "field": false
-                        },
-                        "required": [
-                          "uniqueName"
-                        ]
-                      }
-                    ],
-                    "type": "object"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "measures": {
-          "anyOf": [
-            {
-              "items": {
-                "$ref": "#/$defs/MeasureDef"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
+      "description": "The older place of the view's rows, columns and measures",
+      "doNotSuggest": true
     },
     "options": {
-      "description": "Holds the older name of `view.chart`, `chart.type`",
-      "doNotSuggest": true,
-      "properties": {
-        "chart": {
-          "properties": {
-            "type": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ChartType"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
+      "description": "The older place of the view's chart, as `chart.type`",
+      "doNotSuggest": true
     }
   },
   "required": [

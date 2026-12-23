@@ -25,6 +25,8 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.Parameter, "parameters[]", "parameters"),
     (schema.ParamRange, "ranges[]", "ranges"),
     (schema.ParamRule, "rules[]", "rules"),
+    (schema.DataTest, "tests[]", "tests"),
+    (schema.RowCount, "tests[].row_count", "rowcount"),
     (schema.FieldDef, "result_columns[]", "result_columns"),
     (schema.View, "view", "view"),
     (schema.MeasureDef, "view.measures[]", "viewmeasures"),

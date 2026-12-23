@@ -23,6 +23,7 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `ranges` | list of [ranges[]](#ranges) | none | Two date parameters entered as one period |
 | `rules` | list of [rules[]](#rules) | none | Checks on parameter values, run in the board and again before any SQL |
 | `result_columns` | list of [result_columns[]](#result_columns) | required | The columns of the SQL result, and what readers may do with each (also read as `fields`) |
+| `tests` | list of [tests[]](#tests) | none | Assertions on the SQL result, run by `yamlboard test` |
 | `view` | [view](#view) | its keys' defaults | What the report opens on |
 | `map` | [map](#map) | none | The fields that place a row on a map: offers the Map view |
 | `graph` | [graph](#graph) | none | The fields that link two nodes: offers the Graph view |
@@ -63,6 +64,28 @@ A check on a parameter value, or on the span between two parameters.
 | `other` | text | none | The span's other end, for `max_days` and `max_hours` (also read as `optionalParamsId`) |
 | `rule` | one of [rules](#rule-values) | required | The check; `max_days` and `max_hours` bound the span from `param` to `other` (also read as `type`) |
 | `value` | any | required | The bound: a number, a length, or a regular expression for `pattern` |
+
+## tests[] {#tests}
+
+An assertion on the report's SQL result, run by `yamlboard test`. Write one kind per item.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | text | none | What the test is called in the output; default: its kind and columns |
+| `not_null` | list of text | none | Columns that hold no NULL: each is a test; it fails on a NULL row |
+| `unique` | list of text | none | Columns that together identify a row: fails on a value that appears more than once (NULLs are not compared) |
+| `accepted_values` | mapping of text to list of any | none | Per column, the values it may hold: fails on any other value. A NULL is not checked here, use `not_null` |
+| `row_count` | [tests[].row_count](#rowcount) | none | The least and the most rows the result has |
+| `expression` | text | none | A SQL condition true for every row, written on the report's columns (it may use `:parameters`): a NULL or false row fails |
+
+## tests[].row_count {#rowcount}
+
+The bounds of a result's row count.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `min` | integer | none | At least this many rows |
+| `max` | integer | none | At most this many rows |
 
 ## result_columns[] {#result_columns}
 

@@ -79,6 +79,7 @@ nav:
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Edit with completion: how-to/editor.md
+      - Data tests: how-to/data-tests.md
   - Reference:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md

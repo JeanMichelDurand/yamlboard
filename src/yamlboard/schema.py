@@ -360,6 +360,57 @@ class ParamRule(_Model):
         return _normalise(v, _RULE_ALIASES)
 
 
+class RowCount(_Model):
+    """The bounds of a result's row count."""
+
+    min: int | None = F(None, ge=0, description="At least this many rows")
+    max: int | None = F(None, ge=0, description="At most this many rows")
+
+    @model_validator(mode="after")
+    def _bounded(self) -> RowCount:
+        if self.min is None and self.max is None:
+            raise ValueError("row_count needs min, max or both")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError(f"row_count: min {self.min} is above max {self.max}")
+        return self
+
+
+DATA_TEST_KINDS = ("not_null", "unique", "accepted_values", "row_count", "expression")
+
+
+class DataTest(_Model):
+    """An assertion on the report's SQL result, run by `yamlboard test`. Write one kind per item."""
+
+    name: str | None = F(None, description="What the test is called in the output; default: its kind and columns")
+    not_null: tuple[str, ...] = F((), description="Columns that hold no NULL: each is a test; it fails on a NULL row")
+    unique: tuple[str, ...] = F((), description="Columns that together identify a row: fails on a value that "
+                                                "appears more than once (NULLs are not compared)")
+    accepted_values: dict[str, tuple[Any, ...]] = F(
+        {}, description="Per column, the values it may hold: fails on any other value. A NULL is not checked "
+                        "here, use `not_null`")
+    row_count: RowCount | None = F(None, description="The least and the most rows the result has")
+    expression: str | None = F(None, description="A SQL condition true for every row, written on the report's "
+                                                 "columns (it may use `:parameters`): a NULL or false row fails")
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> DataTest:
+        given = [k for k in DATA_TEST_KINDS if getattr(self, k)]
+        if len(given) != 1:
+            raise ValueError("a test has exactly one of " + ", ".join(DATA_TEST_KINDS)
+                             + (f" (found {', '.join(given)})" if given else ""))
+        if self.accepted_values and not all(self.accepted_values.values()):
+            raise ValueError("accepted_values: every column needs at least one value")
+        if any(v is None for values in self.accepted_values.values() for v in values):
+            raise ValueError("accepted_values: a NULL is not a value to accept, use not_null to refuse it")
+        if self.expression is not None and not self.expression.strip():
+            raise ValueError("expression is empty")
+        return self
+
+    @property
+    def kind(self) -> str:
+        return next(k for k in DATA_TEST_KINDS if getattr(self, k))
+
+
 class MeasureDef(_Model):
     """A measure of the view; ``chart`` and ``axis`` place it in a chart of several measures (a combo)."""
 
@@ -625,6 +676,7 @@ class Report(_Model):
     # The columns of the SQL result and what users may do with each. ``fields`` is the older name.
     fields: tuple[FieldDef, ...] = F(validation_alias=AliasChoices("result_columns", "fields"),
                                      description="The columns of the SQL result, and what readers may do with each")
+    tests: tuple[DataTest, ...] = F((), description="Assertions on the SQL result, run by `yamlboard test`")
     view: View = F(View(), description="What the report opens on")
     map: MapDef | None = F(None, description="The fields that place a row on a map: offers the Map view")
     graph: GraphDef | None = F(None, description="The fields that link two nodes: offers the Graph view")
