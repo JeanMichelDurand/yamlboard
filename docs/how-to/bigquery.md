@@ -9,6 +9,9 @@ description: "Connect yamlboard to Google BigQuery: the bigquery extra, a projec
 pip install "yamlboard[bigquery]"                 # sqlalchemy-bigquery
 ```
 
+The [Docker image](docker.md) leaves this driver out: build one with it,
+`docker build --build-arg EXTRAS="bigquery auth" -t yamlboard .`.
+
 ```yaml
 # reports/datasources.yml
 bq: "bigquery://my-project/sales?credentials_path=/secrets/reporting-sa.json"

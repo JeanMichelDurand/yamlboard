@@ -9,6 +9,9 @@ description: "Connect yamlboard to Databricks SQL: the databricks extra, a SQL w
 pip install "yamlboard[databricks]"               # databricks-sqlalchemy
 ```
 
+The [Docker image](docker.md) leaves this driver out: build one with it,
+`docker build --build-arg EXTRAS="databricks auth" -t yamlboard .`.
+
 ```yaml
 # reports/datasources.yml
 dbx: "databricks://token:${DATABRICKS_TOKEN}@adb-1234567890123456.7.azuredatabricks.net?http_path=/sql/1.0/warehouses/abcdef1234567890&catalog=sales&schema=reporting"

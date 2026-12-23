@@ -10,7 +10,8 @@ pip install "yamlboard[mssql]"                    # pyodbc
 ```
 
 pyodbc needs Microsoft's **ODBC Driver 18 for SQL Server** on the machine (`msodbcsql18`: see Microsoft's install
-page for your system). The [Docker image](docker.md) does not include it.
+page for your system). The [Docker image](docker.md) has neither pyodbc nor that driver: an image for SQL Server
+adds the `mssql` extra and installs `msodbcsql18` in its own Dockerfile.
 
 ```yaml
 # reports/datasources.yml
