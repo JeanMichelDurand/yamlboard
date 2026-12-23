@@ -117,6 +117,7 @@ Inputs, secrets and a complete workflow:
   [the GitHub Action](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/github-action/),
   [scheduled exports](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/export/),
   [the run log and `yamlboard log`](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/run-log/).
+- [What comes next](https://github.com/JeanMichelDurand/yamlboard/blob/main/ROADMAP.md): the roadmap.
 - [yamlboard compared with Metabase, Evidence, Redash and Streamlit](https://jeanmicheldurand.github.io/yamlboard/docs/compare/).
 - Reference: [every key of a report file](https://jeanmicheldurand.github.io/yamlboard/docs/reference/report-yaml/),
   [the command line](https://jeanmicheldurand.github.io/yamlboard/docs/reference/cli/).
