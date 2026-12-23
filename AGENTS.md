@@ -77,7 +77,11 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 - A URL-bound selectbox puts its label in the address, not its value. AppTest clears a selectbox only with
   `select_index(0)` on a None option.
 - DuckDB reads `'\0'` as two characters; a NUL delimiter is `chr(0)`. `read_csv_auto` sniffs the file on every
-  statement: the dev app and lite pin the dialect once (`files.csv_options`).
+  statement: the dev app and lite pin the dialect once (`files.dialect`, which also picks the encoding and the
+  decimal comma). Lite's `duck.query` hands back a list of structs as text: sniff results are counted in SQL.
+- duckdb-engine pools an in-memory DuckDB per thread, five at most, and closes the oldest while in use:
+  `engine_for` gives it a `QueuePool` (dashboard cells run in threads).
+- DuckDB 2 (installed by CI on Python 3.12+) has no `fetchone()` on a relation: use `fetchall()`.
 - Streamlit's Vega-Lite draws no time-axis label at epoch-millisecond tick values: send ISO strings.
 - `pkill -f` with a pattern that matches your own shell kills it: stop a server by its pid.
 

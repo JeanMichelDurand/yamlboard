@@ -84,7 +84,7 @@ def test_inlined_binds_run():
     sql = duck.inline("SELECT count(*) FROM range(10) t(i) WHERE TIMESTAMPTZ '2026-01-01 00:00:00+00' + to_days(i) "
                       ">= :since AND :label = 'a''b'",
                       {"since": datetime(2026, 1, 5, tzinfo=timezone.utc), "label": "a'b"})
-    assert duckdb.sql(sql).fetchone()[0] == 6
+    assert duckdb.sql(sql).fetchall() == [(6,)]
 
 
 def test_error_text():
@@ -163,7 +163,7 @@ def test_cli_lite(tmp_path, capsys):
 def test_negative_binds_are_not_comments():
     assert duck.sql_value(-5) == "(-5)" and duck.sql_value(-0.5) == "(-0.5)"
     assert duck.sql_value(Decimal("-1.5")) == "(-1.5)" and duck.sql_value(float("-inf")) == "CAST('-inf' AS DOUBLE)"
-    assert duckdb.sql(duck.inline("SELECT 10 -:n + 1", {"n": -5})).fetchone()[0] == 16   # not `10 --5 + 1`
+    assert duckdb.sql(duck.inline("SELECT 10 -:n + 1", {"n": -5})).fetchall() == [(16,)]  # not `10 --5 + 1`
 
 
 # --- the board's report page on DuckDB-WASM (report_source) ---------------------

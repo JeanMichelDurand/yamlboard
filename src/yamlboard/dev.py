@@ -119,7 +119,8 @@ with st.sidebar:
     if st.session_state.conn_error:
         st.error(st.session_state.conn_error, icon=":material/link_off:")
     if st.session_state.file:
-        st.caption(f"Reading `{st.session_state.file['path']}` ({st.session_state.file['format'].value})")
+        st.caption(f"Reading `{st.session_state.file['path']}` ({st.session_state.file['format'].value})"
+                   f"{files.csv_note(st.session_state.file.get('csv'))}")
     elif st.session_state.url:
         st.caption(f"Connected to `{dev_state.masked(st.session_state.url)}`")
 

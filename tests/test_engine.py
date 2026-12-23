@@ -102,3 +102,16 @@ def test_a_statement_of_a_page_that_is_gone_is_dropped(tmp_path):
         with pytest.raises(engine_module.Abandoned):
             run(engine, Statement("select 1 as a", {}))
     assert run(engine, Statement("select 1 as a", {}))["a"].tolist() == [1]   # out of the block: run
+
+
+def test_in_memory_engine_serves_many_threads():
+    """Dashboard cells run in threads. The default pool for an in-memory DuckDB (one connection a thread, five
+    kept) closed the oldest threads' connections while they ran: 74 to 492 of 480 to 2,400 statements failed
+    from 16 threads, "Connection already closed!" (2026-12-23)."""
+    eng = engine_for("duckdb:///:memory:")
+
+    def work(_: int) -> int:
+        return int(run(eng, Statement("SELECT sum(range) AS s FROM range(100000)", {}))["s"].iloc[0])
+
+    with ThreadPoolExecutor(16) as pool:
+        assert set(pool.map(work, range(320))) == {sum(range(100000))}

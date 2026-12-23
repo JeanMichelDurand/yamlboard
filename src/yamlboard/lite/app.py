@@ -47,14 +47,29 @@ async def close_previous() -> None:
         await duck.unregister(prev["path"])
 
 
-async def sniffed(path: str) -> dict | None:
-    """A CSV file's ``read_csv`` options, once they read it; None: every statement sniffs it, as before."""
+async def sniffed(path: str) -> tuple[dict | None, bool]:
+    """A CSV file's ``read_csv`` options (``files.dialect``, driven here as ``files.drive`` does, awaiting each
+    statement) and whether they read it. When they do not, what was given to the sniff (``files.unpinned``);
+    None: every statement sniffs it, as before."""
+    steps = files.dialect(path)
     try:
-        csv = files.csv_options((await duck.query(files.sniff_sql(path))).iloc[0].to_dict())
+        sql = next(steps)
+        while True:
+            try:
+                row = (await duck.query(sql)).iloc[0].to_dict()
+            except Exception as e:  # noqa: BLE001 — handed to the steps, which raise it back when it ends them
+                sql = steps.throw(e)
+            else:
+                sql = steps.send(row)
+    except StopIteration as done:
+        csv = done.value
+    except Exception:  # noqa: BLE001 — whatever stops it, the plain read decides and reports its own error
+        return None, False
+    try:
         await duck.query(f"DESCRIBE {files.select_sql(path, files.Format.CSV, csv)}")
-    except Exception:  # noqa: BLE001 — an optimisation: whatever stops it, the plain read decides
-        return None
-    return csv
+    except Exception:  # noqa: BLE001 — the plain read decides
+        return files.unpinned(csv), False
+    return csv, True
 
 
 async def open_source(name: str, data: bytes, fmt: str) -> None:
@@ -78,9 +93,9 @@ async def open_source(name: str, data: bytes, fmt: str) -> None:
         else:
             kind = files.guess_format(name) if fmt == "auto" else files.Format(fmt)
             # A CSV file's dialect, found once (as the dev app's): every statement would sniff it again.
-            csv = await sniffed(staged) if kind is files.Format.CSV else None
-            if kind is not files.Format.LOG and not csv:  # read the header now: a bad file fails here
-                await duck.query(f"DESCRIBE {files.select_sql(staged, kind)}")
+            csv, pinned = await sniffed(staged) if kind is files.Format.CSV else (None, False)
+            if kind is not files.Format.LOG and not pinned:  # read the header now: a bad file fails here
+                await duck.query(f"DESCRIBE {files.select_sql(staged, kind, csv)}")
     except Exception as e:  # noqa: BLE001 — a malformed file, a wrong format: shown to the user
         state.open_error = duck.error_text(e)
         return
@@ -122,7 +137,8 @@ with st.sidebar:
     src = state.source
     if src:
         st.caption(f"Reading `{src['name']}` ("
-                   f"{'DuckDB database' if src['kind'] == DUCKDB else src['format'].value})")
+                   f"{'DuckDB database' if src['kind'] == DUCKDB else src['format'].value})"
+                   f"{files.csv_note(src.get('csv'))}")
     yaml_file = st.file_uploader("Report YAML", type=["yml", "yaml"], key="yaml_upload",
                                  help="Opens the file on the Report page.")
     if yaml_file is not None and state.get("yaml_id") != yaml_file.file_id:

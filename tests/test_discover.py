@@ -95,6 +95,27 @@ def test_draft_field_permissions():
     assert discover.draft_field("CreatedAt", FieldType.TIMESTAMP)["label"] == "Created at"
 
 
+@pytest.mark.parametrize("name", ["id", "ID", "customer_id", "Identifiant", "id_client", "Identifiant client",
+                                  "customerId", "CustomerID", "order_identifier", "uuid", "row_guid"])
+def test_identifiers_count_distinct(name):
+    assert discover.draft_field(name, FieldType.INTEGER)["measures"] == ["count_distinct"]
+
+
+@pytest.mark.parametrize("name", ["valid", "paid", "rapid_count", "idle_minutes", "guidance", "amount"])
+def test_words_holding_id_still_sum(name):
+    assert discover.draft_field(name, FieldType.INTEGER)["measures"] == discover.NUMBER_MEASURES
+
+
+def test_draft_splits_only_by_a_text_the_palette_can_colour():
+    days = pd.date_range("2026-01-01", periods=40).date
+    df = pd.DataFrame({"day": days, "name": [f"n{i}" for i in range(40)],
+                       "region": ["north", "south"] * 20, "amount": range(40)})
+    assert discover.draft_report("q", df, "T")["view"]["columns"] == ["region"]   # name: 40 colours, skipped
+    assert "columns" not in discover.draft_report("q", df.drop(columns="region"), "T")["view"]
+    tags = df.drop(columns="region").assign(tags=[["a"], ["b"]] * 20)          # a list (an array) per cell
+    assert discover.draft_report("q", tags, "T")["view"]["columns"] == ["tags"]
+
+
 def test_drafted_report_loads_and_runs(warehouse):
     sql = "select * from sales.orders where order_date >= :since"
     since = date(2026, 3, 1)

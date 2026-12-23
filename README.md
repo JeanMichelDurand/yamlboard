@@ -603,8 +603,10 @@ file (see [File sources](#file-sources)).
   replaced), *Download* sends it to the browser.
 
 The draft's permissions follow the column types: text and booleans filter and group; dates and
-timestamps group by grain; numbers sum, average and so on; an integer named `id` or `*_id` only counts
-distinct values. Number columns named as a latitude and a longitude (`lat`, `site_latitude`, `lng`, `lon`,
+timestamps group by grain; numbers sum, average and so on; a number named as an identifier (`id`, `customer_id`,
+`customerId`, `Identifiant`, `identifier`, `uuid`, `guid`) only counts distinct values. Over time, the chart is
+split by the first text column with at most 8 values in the preview, one per palette colour; with none, it is
+not split. Number columns named as a latitude and a longitude (`lat`, `site_latitude`, `lng`, `lon`,
 `longitude`…) make a `map`, labelled by the first text column; they are never the view's measure. Review them
 before publishing the file.
 
@@ -635,6 +637,10 @@ extension, or is chosen:
   `read_csv` options, so no statement looks for it again: on a file of 241 columns and 2,430 lines, a statement
   takes 0.09 s instead of 0.37 s. The column types are still detected on each read. A report on a file that is
   rewritten with another delimiter or date format later can go back to `read_csv_auto('…')`.
+  A file that is not UTF-8 (a CSV saved by Excel on Windows) is read as `cp1252`, or `latin-1` where DuckDB
+  cannot load its `encodings` extension (offline, in lite): a € or œ then shows wrong. A file delimited by
+  something other than commas is also tried with a decimal comma (`1,5`), kept when more columns read as
+  numbers. The sidebar says when either applies; both stay in the `read_csv` options.
 - **A log** (any other file): one row per line, cut into columns by a pattern. Pick a format (Apache / Nginx
   combined or common, syslog RFC 5424 or RFC 3164, Python logging, which yamlboard's own log uses, or ISO time,
   level, message), or write a *Custom pattern*. Each named group `(?P<name>…)` becomes a column; give it a
