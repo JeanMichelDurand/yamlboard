@@ -236,3 +236,25 @@ def test_github_file_outside_the_workspace_stays_absolute(tmp_path, monkeypatch)
     monkeypatch.delenv("GITHUB_WORKSPACE")
     monkeypatch.chdir(tmp_path)
     assert _workspace_file("reports/x.yml") == "reports/x.yml"
+
+
+def test_report_cache_and_datasource_default(tmp_path):
+    from yamlboard.engine import Workspace
+    from yamlboard.schema import cache_seconds
+
+    assert [cache_seconds(v) for v in ("10m", "90s", 45, "off", False, None, "1d")] == [600, 90, 45, 0, 0, None, 86400]
+    for bad in ("2d", "soon", True, "-5"):
+        with pytest.raises(ValueError):
+            cache_seconds(bad)
+    (tmp_path / "datasources.yml").write_text(
+        "default:\n  url: 'duckdb:///:memory:'\n  cache: 5m\nother: 'duckdb:///:memory:'\n", encoding="utf-8")
+    report = "id: {id}\ntitle: T\ndatasource: {ds}\nsql: select 1 as n\nresult_columns: [{{name: n, type: number}}]\n"
+    (tmp_path / "plain.yml").write_text(report.format(id="plain", ds="default"), encoding="utf-8")
+    (tmp_path / "own.yml").write_text(report.format(id="own", ds="default") + "cache: off\n", encoding="utf-8")
+    (tmp_path / "unset.yml").write_text(report.format(id="unset", ds="other"), encoding="utf-8")
+    ws = Workspace.open(tmp_path)
+    assert not ws.errors and ws.url(ws.reports["plain"]) == "duckdb:///:memory:"
+    assert {k: r.cache for k, r in ws.reports.items()} == {"plain": 300, "own": 0, "unset": None}
+    (tmp_path / "datasources.yml").write_text("default:\n  url: 'duckdb:///:memory:'\n  cache: later\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="datasource 'default'"):
+        Workspace.open(tmp_path)

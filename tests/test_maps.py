@@ -101,3 +101,20 @@ def test_payload_carries_columns_and_an_average_colour_scale():
     assert data["bounds"] == [[1.0, 45.0], [2.0, 46.0]]
     assert maps.map_measure("*", A.COUNT, "Count").kind == "count"
     assert maps.map_measure("x", A.COUNT, "Count of x").kind == "count_field"
+
+
+def test_the_map_draws_one_world():
+    # Zoomed out on a wide box, MapLibre repeated the world three times side by side (seen in Chromium).
+    assert "renderWorldCopies: false" in maps.JS
+
+
+def test_the_earthquake_example_offers_measures_and_groups_beyond_a_few():
+    from pathlib import Path
+
+    path = Path(__file__).parent.parent / "examples" / "gallery" / "earthquakes" / "report.yml"
+    report = parse_report(path.read_text(encoding="utf-8"))
+    fields = report.field_map
+    for name in ("mag", "depth_km"):
+        assert {A.AVG, A.MEDIAN, A.MIN, A.MAX} <= set(fields[name].measures)
+    assert fields["region"].groupable_rows and fields["region"].measures == (A.COUNT_DISTINCT,)
+    assert sum(f.groupable_rows for f in fields.values()) >= 5

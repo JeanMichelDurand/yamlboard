@@ -29,6 +29,7 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `rights` | list of text | none | The rights of `access.yml` a reader needs to see it, any one of them (also read as `right`) |
 | `formats` | list of text | none | The downloads offered: CSV, JSON, XLSX (or Excel); none: all three |
 | `readme` | text | none | HTML shown under *About this report* |
+| `cache` | integer | none | How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes) |
 
 ## parameters[] {#parameters}
 

@@ -4,7 +4,7 @@ name: release
 # system attached (no Python needed to run it), and, once enabled, the container image on ghcr.io.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*.*.*"]   # v1.5.0 and the like, not a floating v1
   workflow_dispatch:            # for a tag pushed before this workflow existed (Actions → release → Run)
     inputs:
       tag:
