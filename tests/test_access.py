@@ -155,7 +155,8 @@ def folder(tmp_path):
 
 
 @pytest.fixture
-def board(monkeypatch, folder):
+def any_board(monkeypatch, folder):
+    """The board on ``folder``, signed in with the claims ``make`` is given; ``st.login``'s packages may be missing."""
     from streamlit.testing.v1 import AppTest
 
     from yamlboard import board
@@ -169,6 +170,17 @@ def board(monkeypatch, folder):
         return AppTest.from_file(str(APP), default_timeout=60)
 
     return make
+
+
+@pytest.fixture
+def board(any_board):
+    """``any_board`` with the `auth` extra installed (``uv sync`` has it, a lean ``pip install .`` does not): without
+    it the board shows what to install and nothing else."""
+    from yamlboard.board import AUTH_PACKAGES
+
+    for name in AUTH_PACKAGES:
+        pytest.importorskip(name)
+    return any_board
 
 
 def report_options(at):
@@ -209,9 +221,9 @@ def test_a_refused_reader_sees_no_report(board):
     assert "not allowed" in at.warning[0].value
 
 
-def test_a_broken_access_file_shows_nothing(board, folder):
+def test_a_broken_access_file_shows_nothing(any_board, folder):
     (folder / "access.yml").write_text("providers: {}")
-    at = board({"tid": TENANT, "preferred_username": "ana@example.com"})
+    at = any_board({"tid": TENANT, "preferred_username": "ana@example.com"})
     at.run()
     assert not at.selectbox and "do not load" in at.error[0].value
 
@@ -291,13 +303,13 @@ def test_microsoft_providers_reads_the_metadata_host(monkeypatch):
     assert b.microsoft_providers(["ms", "gov", "google", "fake", "absent"]) == ["ms", "gov"]
 
 
-def test_without_the_auth_extra_the_board_says_what_to_install(monkeypatch, board):
+def test_without_the_auth_extra_the_board_says_what_to_install(monkeypatch, any_board):
     # Before the fix, the sign-in button raised Streamlit's own ImportError.
     from yamlboard import board as b
 
     monkeypatch.setattr(b.importlib.util, "find_spec", lambda name: None)
     assert b.missing_auth_packages() == ["authlib", "httpx"]
-    at = board(None)
+    at = any_board(None)
     at.run()
     assert not at.button and 'pip install "yamlboard[auth]"' in at.error[0].value
 

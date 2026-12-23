@@ -76,7 +76,10 @@ ssh = [
 yamlboard = "yamlboard.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "yamlboard[auth]",  # the sign-in tests: a bare `uv sync` runs the whole suite (a lean install skips them)
+]
 
 [build-system]
 requires = ["hatchling"]

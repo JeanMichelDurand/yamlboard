@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install . pytest
+      - run: python -m pip install ".[auth]" pytest   # the sign-in tests need st.login's packages
       - run: python -m pytest              # DuckDB only: the PostgreSQL tests skip without YAMLBOARD_TEST_PG_URL
       - name: package installs and runs
         run: |
