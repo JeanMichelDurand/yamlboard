@@ -159,12 +159,12 @@ jobs:
           [ "$TAG" = "$top" ] && tags="$tags,$IMAGE:latest"   # a rerun of an older release leaves latest alone
           { echo "present=true"; echo "version=$version"; echo "tags=$tags"; } >> "$GITHUB_OUTPUT"
       - if: steps.tags.outputs.present
-        uses: docker/setup-qemu-action@v3      # arm64 under emulation: the build only installs wheels
+        uses: docker/setup-qemu-action@v4      # arm64 under emulation: the build only installs wheels
       - if: steps.tags.outputs.present
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
       - name: build for this runner first, to test it before anything is pushed
         if: steps.tags.outputs.present
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -183,13 +183,13 @@ jobs:
           curl -sf localhost:8501/ | grep -q "<title>"
           docker rm -f smoke
       - if: steps.tags.outputs.present
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - if: steps.tags.outputs.present
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
