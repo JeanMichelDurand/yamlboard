@@ -3,7 +3,7 @@
 [![tests](https://github.com/JeanMichelDurand/yamlboard/actions/workflows/ci.yml/badge.svg)](https://github.com/JeanMichelDurand/yamlboard/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/JeanMichelDurand/yamlboard)](https://github.com/JeanMichelDurand/yamlboard/releases/latest)
 [![PyPI](https://img.shields.io/pypi/v/yamlboard)](https://pypi.org/project/yamlboard/)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/JeanMichelDurand/yamlboard/blob/main/pyproject.toml)
+[![Python](https://img.shields.io/pypi/pyversions/yamlboard)](https://pypi.org/project/yamlboard/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/JeanMichelDurand/yamlboard/blob/main/LICENSE)
 
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
@@ -18,9 +18,9 @@ file stays on your machine) · **[Releases](https://github.com/JeanMichelDurand/
 source and standalone executables, notes per version)
 
 ```bash
-uv sync                                  # from a clone; or see Install
-uv run yamlboard run examples/reports    # opens the Streamlit app
-uv run yamlboard dev --url data/w.duckdb # browse a database, test a query, draft a report (see Dev app)
+pip install yamlboard
+yamlboard run reports/                   # serve the reports of a folder (see Quickstart)
+yamlboard dev --file data.csv            # browse a file or a database, test a query, draft a report (see Dev app)
 ```
 
 - **The YAML is the contract.** Each field says whether it can be filtered, grouped on rows or columns,
@@ -59,6 +59,52 @@ The files are not signed: Windows SmartScreen asks to confirm (More info → Run
 11) or an IT policy blocks the executable outright (install the wheel instead), and macOS blocks a
 downloaded one until `xattr -d com.apple.quarantine yamlboard-macos-arm64`. The first start unpacks it into a
 temporary folder and takes a few seconds.
+
+## Quickstart
+
+Five minutes from nothing to a report on your own file. Linux and macOS shown; on Windows, activate with
+`yb\Scripts\activate` and type `curl.exe` in PowerShell.
+
+**1. Install** in a fresh virtual environment:
+
+```bash
+python -m venv yb && . yb/bin/activate
+pip install yamlboard
+```
+
+**2. Run the example.** A report folder holds report YAML files and a `datasources.yml`. The `sales` example
+fakes a year of orders in DuckDB, so it needs no database:
+
+```bash
+mkdir reports
+cd reports
+curl -fsSLO https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/examples/reports/sales.yml
+curl -fsSLO https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/examples/reports/datasources.yml
+cd ..
+yamlboard validate reports                # ok     sales
+yamlboard run reports                     # opens http://localhost:8501
+```
+
+Group rows by *Region*, switch the chart to *Column*, filter on a product: the board offers only what
+`sales.yml` allows. Stop it with Ctrl+C.
+
+**3. A report on your own file.** Open a CSV, Parquet or JSON file (or a log) in the dev app:
+
+```bash
+yamlboard dev --file orders.csv           # or --url for a database: see Dev app
+```
+
+On the *File* tab, click *Query this file*, then *Run* on the *Query* tab, then *Draft the YAML*. The *Report* tab
+shows the drafted report as readers will see it: set `id` and `title` in the YAML, untick what readers should not
+do in the fields table and click *Update the YAML*. Type `reports/orders.yml` in *File*, press Enter, and click
+*Save*. Then:
+
+```bash
+yamlboard run reports                     # Sales and your report, side by side
+```
+
+The drafted SQL holds the file's absolute path and runs on the `duckdb:///:memory:` datasource. For a database,
+add its URL to `datasources.yml` ([Datasources](#datasources)) and point the report's `datasource` at it.
 
 ## A report
 
@@ -773,6 +819,12 @@ pull requests. What goes into an executable is in `packaging/yamlboard.spec`; to
 ```bash
 uv run --with pyinstaller==6.22.3 --extra postgres --extra ssh pyinstaller packaging/yamlboard.spec   # dist/yamlboard
 ```
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) (setup, tests, commits), [ROADMAP.md](ROADMAP.md) (what comes next),
+[SECURITY.md](SECURITY.md) (report a vulnerability privately), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+The repository's social preview card is built by `docs/images/social_preview.py`.
 
 ## License
 

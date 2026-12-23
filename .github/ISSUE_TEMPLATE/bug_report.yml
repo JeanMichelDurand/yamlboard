@@ -1,0 +1,61 @@
+name: Bug report
+description: Something yamlboard does wrong, or a crash
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. A security problem goes through SECURITY.md (a private advisory), not here.
+        Please leave out passwords, connection URLs with credentials, and data you may not share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The command you ran, and what you clicked. One of the examples in examples/reports is ideal.
+      placeholder: |
+        1. yamlboard run reports/
+        2. open Sales, group rows by Region
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The report YAML, cut to what shows the bug
+      render: yaml
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message or traceback
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: yamlboard version
+      description: "`pip show yamlboard`, or the executable's file name"
+      placeholder: "1.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed from
+      options: [PyPI (pip or uv), Standalone executable, yamlboard lite (in the browser), From a clone]
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Datasource
+      options: [DuckDB, DuckDB on files (CSV, Parquet, JSON, logs), PostgreSQL, Other]
+  - type: input
+    id: system
+    attributes:
+      label: Operating system, Python and browser
+      placeholder: "Ubuntu 24.04, Python 3.12, Firefox 135"

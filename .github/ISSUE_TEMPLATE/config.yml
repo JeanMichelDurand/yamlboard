@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea to discuss
+    url: https://github.com/JeanMichelDurand/yamlboard/discussions
+    about: How do I..., is this a good fit for..., and early ideas.
+  - name: Security vulnerability
+    url: https://github.com/JeanMichelDurand/yamlboard/security/advisories/new
+    about: Report it privately, not in a public issue (see SECURITY.md).
