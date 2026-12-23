@@ -228,8 +228,7 @@ def test_a_statement_through_a_mocked_connection(fake_database, name, utc):
 @pytest.mark.parametrize("name", SQLGLOT)
 def test_the_data_tests_parse_and_name_their_subquery_columns(name):
     """SQL Server refuses a derived table with a column that has no name (``SELECT 1`` in ``unique``)."""
-    import sqlglot
-
+    sqlglot = pytest.importorskip("sqlglot")
     from yamlboard import data_tests
     from yamlboard.schema import Report
 
