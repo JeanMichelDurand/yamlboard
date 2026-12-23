@@ -20,6 +20,7 @@ yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv]
 # a report to a file, no browser
 yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
+                 [--datasources FILE] [--log-dir DIR]
 ```
 
 `--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options

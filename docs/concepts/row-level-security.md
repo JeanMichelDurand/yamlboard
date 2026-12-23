@@ -53,6 +53,7 @@ report says so: "Your account gives you no rows in this report."
 | The report uses `:reader_x`, the folder has no `access.yml` | error | not listed, sidebar warning |
 | `:reader_x` is not defined in `access.yml` (and is not `email`) | error | refused when opened |
 | `:reader_x` used outside `IN (…)` | error | the report does not load |
+| One `:reader_x` holds more than 1,000 values | | refused when opened |
 | The dev app, yamlboard lite | | refused: no signed-in reader |
 | [`yamlboard export`](../how-to/export.md) | | refused (exit 4): no signed-in reader |
 

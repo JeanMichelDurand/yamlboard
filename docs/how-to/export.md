@@ -24,8 +24,10 @@ with every value bound, the parameters coerced and checked by the report's `rule
 - The file is written whole under a temporary name, then renamed: a reader never sees half of one. A failed run
   leaves the file of the last good run where it was, so let the scheduler's exit code, not the file, say whether
   today's run worked.
+- `--view` also takes `chart` and `pivot`, as aliases of `aggregate`.
 - Nothing is printed on success. A failure prints one line on stderr (never the SQL), and the run is logged in
-  `yamlboard-export.log` of the [log directory](run-log.md), with `reader=export`, the report and the view.
+  `yamlboard-export.log` of the [log directory](run-log.md); its lines name the report, the view and `reader=export`
+  in their text. `yamlboard log` reads the board's log, so search the export log with `grep`.
 
 ## Access
 
@@ -36,7 +38,8 @@ Nobody is signed in, so `access.yml` is read as follows:
   `--rights dba`, a right defined in `access.yml` that the report lists.
 - A report that binds the reader's values (`:reader_<name>`, [row-level security](../concepts/row-level-security.md))
   is always refused: with no reader it would return every row or none, and a schedule must not do either silently.
-- A broken `access.yml` stops the export (exit 2).
+- `--rights` with no `access.yml` in the folder, or naming a right it does not define, is a usage error (exit 2), as
+  is a broken `access.yml`. The reader-values check runs first.
 
 Whoever runs the command can read the report files and the credentials of the datasources already: the right you
 name in the schedule is a record of intent, not a barrier.

@@ -29,3 +29,14 @@ def test_the_page_writes_from_the_command_line(tmp_path):
     out = tmp_path / "ref.md"
     assert reference.main([str(out)]) == 0 and out.read_text(encoding="utf-8") == reference.render()
     assert reference.main([]) == 2
+
+
+def test_a_key_read_under_one_other_name_shows_that_name():
+    # access.yml's row-level security key is the field `reader_rules`, read as `reader` (pydantic: a plain alias).
+    from pydantic import BaseModel, Field
+
+    class Model(BaseModel):
+        reader_rules: dict = Field({}, validation_alias="reader", description="rules")
+        plain: int = Field(0, description="plain")
+
+    assert [(name, older) for name, older, _ in reference.keys(Model)] == [("reader", ()), ("plain", ())]

@@ -50,6 +50,9 @@ yamlboard log --since "2026-12-01 14:00" --report sales --format csv > runs.csv
 yamlboard log --log-dir /var/log/yamlboard --file yamlboard-dev.log
 ```
 
+`--file` defaults to the board's `yamlboard.log` (`yamlboard-dev.log` is the dev app's). With no such file in the
+log directory it exits 1 and says so; with a file but no run matching, it prints an empty list and exits 0.
+
 `--since` takes a duration back from now (`2h`, `7d`) or a time, UTC unless it carries an offset; `--reader` an email
 or a subject, case ignored; `--report` a report id; `--format` is `table` or `csv`. A run whose start is in a file
 already rotated out is not listed, unless it failed: a failure is listed from its `WARNING` line alone, so
