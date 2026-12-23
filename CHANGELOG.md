@@ -9,8 +9,13 @@
   `docs/how-to/github-action.md` and `examples/ci/github-action.yml`.
 - **`--format github`** for `validate` and `check`: each warning and error also as a GitHub workflow command on
   stdout, pointing at the report's file.
+- **An examples gallery** on the start page of yamlboard lite: three report packs on small public datasets
+  (earthquakes, World Bank indicators, Wikipedia pageviews), each opened in one click or with `?example=<pack>`.
+  See `docs/how-to/gallery.md`.
+- **A demo GIF** in the README and the docs home page, and **pages comparing yamlboard** with Metabase, Evidence,
+  Redash and plain Streamlit (`docs/compare/`), each claim linked to the other tool's own documentation.
 
-## 1.4.0 (unreleased)
+## 1.4.0 (2026-12-23)
 
 ### Added
 - **Excel workbooks.** yamlboard lite opens an `.xlsx` (up to 100 MB): each sheet is a table, queried like a CSV.
