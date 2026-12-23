@@ -40,6 +40,12 @@ file) says why; the others are drawn. The cells' queries run four at a time. Wit
 charts of reports the reader may not see. The example is
 [`examples/reports/dashboards/overview.json`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/reports/dashboards/overview.json).
 
+## What a cell says
+
+Under its title a cell says what it shows: the chart, its period, and every filter it runs with, the saved view's
+and the dashboard's variables (`Region: North, South`, `Amount: 10 to 50`, `City is empty`; a long list reads
+`A, B, C, D +7`). A legend of many values wraps into rows to the cell's width.
+
 ## Maps
 
 A cell of a report with a `map` section draws the report's map in place of a chart when its saved view was on the Map

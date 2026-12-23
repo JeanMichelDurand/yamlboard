@@ -7,6 +7,7 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from yamlboard import dashboards, settings
+from yamlboard import query as q
 from yamlboard.dashboards import Cell, DashboardError, Settings, Variable
 from yamlboard.engine import Workspace
 from yamlboard.schema import ChartType, Grain
@@ -487,3 +488,39 @@ def test_the_dashboard_page_draws_a_map_cell(tmp_path, monkeypatch):
     assert at.title[0].value == "Maps" and not at.exception and not at.error
     assert len(drawn) == 1 and drawn[0][0] > 1000 and drawn[0][1] == 400
     assert len(charts_of(at)) == 1                            # the sales cell is still a chart
+
+
+# --- filters on the cell ---------------------------------------------------------
+
+def test_a_filter_is_said_as_the_cell_shows_it(reports):
+    r = reports["sales"]
+    f = dashboards.filter_text
+    assert f(q.Filter("region", "in", ("North", "South")), r) == "Region: North, South"
+    assert f(q.Filter("region", "not_in", ("East",)), r) == "Region not East"
+    assert f(q.Filter("amount", "between", (10, 50)), r) == "Amount: 10 to 50"
+    assert f(q.Filter("amount", "not_between", (10, 50)), r) == "Amount not: 10 to 50"
+    assert f(q.Filter("region", "is_null"), r) == "Region is empty"
+    assert f(q.Filter("region", "not_null"), r) == "Region is not empty"
+    assert f(q.Filter("region", "contains", ("N",)), r) == "Region contains N"
+    assert f(q.Filter("region", "in", tuple("ABCDEFG")), r) == "Region: A, B, C, D +3"
+    assert f(q.Filter("nowhere", "in", ("x",)), r) == "nowhere: x"
+
+
+def test_a_cell_says_its_own_filters(tmp_path, monkeypatch):
+    import shutil
+
+    from streamlit.testing.v1 import AppTest
+
+    reports_dir = tmp_path / "reports"
+    shutil.copytree(EXAMPLES, reports_dir)
+    (reports_dir / "dashboards" / "filtered.json").write_text(json.dumps({
+        "yamlboard_dashboard": 1, "name": "Filtered", "grid": {"columns": 1, "height": 300},
+        "cells": [{"report": "sales", "view": {"filters": [{"field": "region", "op": "in", "values": ["North"]}]}}]}),
+        encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(reports_dir))
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.run()
+    at.switch_page("board_pages/dashboard.py")
+    at.run()
+    assert at.title[0].value == "Filtered" and not at.exception
+    assert any("Region: North" in c.value for c in at.caption)

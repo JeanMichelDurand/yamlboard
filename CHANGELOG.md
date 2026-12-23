@@ -5,6 +5,12 @@
 ### Added
 - **Maps on dashboards.** A cell of a report that has a `map` section draws its map when its view was saved on the
   Map (without the Chart), or was never given rows, as the Reports page opens it. See `docs/concepts/dashboards.md`.
+- **A cell says its filters.** Under a chart's title: every filter it runs with, its view's and the dashboard's
+  variables (`Region: North, South`, `Amount: 10 to 50`), not only the variables.
+
+### Fixed
+- **Legends fit.** A legend of many values wraps into rows to the chart's width, where it ran in one row past the
+  edge of the chart and was cut. A long label is shortened (the tooltip has it whole). Reports page and dashboards.
 
 ## 1.5.0 (2026-12-23)
 

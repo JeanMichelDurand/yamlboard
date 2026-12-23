@@ -376,6 +376,10 @@ def open_in_board(report: Report, keys: dict) -> None:
     st.switch_page(REPORT_PAGE, query_params={"report": report.id})
 
 
+PAGE_PX = 940  # the grid's width in the board's wide layout on a 1400 px window (measured in Chromium)
+CARD_PADDING_PX = 40  # a cell's border and padding
+
+
 @dataclass(frozen=True)
 class Pending:
     """A cell drawn but for its chart: the slot the chart goes in, and what its query needs."""
@@ -387,6 +391,7 @@ class Pending:
     url: str
     height: int
     dashboard: str  # its label, for the run log
+    width: int = charts.LEGEND_WIDTH  # pixels its legend may take (see ``charts.fit_legend``)
 
 
 def tune(cell: Cell, report: Report, plan: Plan) -> None:
@@ -467,8 +472,7 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
     text.markdown(f"**{title_of(cell)}**")
     day = times.frozen()
     period = f"{plan.period} to {day}" if plan.period in {v[0] for v in times.PERIODS.values()} and day else plan.period
-    filtered = [f"{fields.get(v.field, v.field)}: {', '.join(map(str, v.values))}" for v in variables()
-                if v.values and v.field in report.field_map]
+    filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
     text.caption(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x))
     icons = header.container(horizontal=True, width="content", gap="small")
     if plan.skipped:
@@ -486,7 +490,8 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
         open_in_board(report, plan.keys)
     slot = st.empty()
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
-    return Pending(slot, report, plan, params, ws.url(report), cell.height, dashboard.label)
+    cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
+    return Pending(slot, report, plan, params, ws.url(report), cell.height, dashboard.label, cell_px)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -583,7 +588,8 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
     chart = charts.build(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
-                         color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt)
+                         color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt,
+                         legend_width=p.width)
     st.altair_chart(chart.properties(height=p.height))
     return (dim, values) if dim else None
 

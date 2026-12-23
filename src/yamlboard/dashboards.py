@@ -547,6 +547,25 @@ def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
     return replace(p, grains=grains)
 
 
+_OP_WORDS = {"not_in": "not", "contains": "contains", "not_contains": "does not contain"}
+MAX_FILTER_VALUES = 4  # a filter on a long list reads "A, B, C, D +7"
+
+
+def filter_text(f: q.Filter, report: Report) -> str:
+    """One filter as a cell's caption says it: ``Region: North, South``, ``Amount: 10 to 50``, ``City is empty``."""
+    title = report.field_map[f.field].title if f.field in report.field_map else f.field
+    values = [str(v) for v in f.values]
+    if f.op == "is_null":
+        return f"{title} is empty"
+    if f.op == "not_null":
+        return f"{title} is not empty"
+    if f.op in ("between", "not_between") and len(values) == 2:
+        return f"{title}{' not' if f.op == 'not_between' else ''}: {values[0]} to {values[1]}"
+    shown = ", ".join(values[:MAX_FILTER_VALUES]) + (f" +{len(values) - MAX_FILTER_VALUES}" if len(values) > MAX_FILTER_VALUES else "")
+    word = _OP_WORDS.get(f.op)
+    return f"{title}: {shown}" if word is None else f"{title} {word} {shown}"
+
+
 def chart_title(p: Plan, report: Report) -> str:
     if p.mode == "Map":
         label = charts.measure_label(report, p.measures[0]) if p.measures else "Rows"
