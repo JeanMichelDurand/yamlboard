@@ -52,6 +52,12 @@ def _validate(args: argparse.Namespace) -> int:
         if report.rights and rules is None and not broken:
             warnings.append(f"report {report.id!r} names rights but there is no {access.ACCESS_FILE}: "
                             "every reader sees it")
+        if report.reader_values and rules is None and not broken:
+            errors.append(f"report {report.id!r} binds reader values ({', '.join(report.reader_values)}) but there "
+                          f"is no {access.ACCESS_FILE}: nobody signs in, so the board refuses it")
+        elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
+            errors.append(f"report {report.id!r}: reader values not defined in {access.ACCESS_FILE} `reader`: "
+                          f"{', '.join(unknown)}")
     if rules:
         print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
     for warning in warnings:
@@ -68,7 +74,11 @@ def _sql(args: argparse.Namespace) -> int:
     except ReportError as e:
         print(e, file=sys.stderr)
         return 1
-    params = dict(p.split("=", 1) for p in args.param)
+    params: dict[str, object] = dict(p.split("=", 1) for p in args.param)
+    # A reader's values, as the board would bind them for one signed-in reader: name=v1,v2 (name= for none).
+    reader = {name: tuple(v for v in values.split(",") if v)
+              for name, values in (r.split("=", 1) for r in args.reader)}
+    params.update(q.reader_params(reader))
     try:
         stmt = q.default_view(report, DIALECTS[args.dialect], params)
     except (q.InvalidParameters, q.NotAllowed) as e:
@@ -405,6 +415,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("report", help="report YAML file")
     p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
     p.add_argument("--dialect", choices=sorted(DIALECTS), default="duckdb")
+    p.add_argument("-r", "--reader", action="append", default=[], metavar="NAME=V1,V2",
+                   help="a signed-in reader's value, for a report binding :reader_NAME (NAME= for none)")
 
     p = sub.add_parser("run", help="open the reports in the Streamlit app (extra args go to streamlit)")
     p.add_argument("reports", nargs="?", help="directory of report YAML files (none: start empty and import a "

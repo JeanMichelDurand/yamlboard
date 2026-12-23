@@ -1,0 +1,41 @@
+# Row-level security: the same report shows each signed-in reader the regions access.yml gives them.
+# A reader no rule matches sees no rows. The SQL fakes a year of orders in DuckDB, as sales.yml does.
+id: regional_sales
+title: Regional sales
+description: Your regions' orders over the last year
+sql: |
+  select order_date, region, product, round(quantity * unit_price, 2) as amount
+  from (
+    select
+      current_date - cast(i % 365 as integer) as order_date,
+      ['North', 'South', 'East', 'West'][1 + cast(hash(i, 'r') % 4 as integer)] as region,
+      ['Widget', 'Gadget', 'Gizmo'][1 + cast(hash(i, 'p') % 3 as integer)] as product,
+      1 + cast(hash(i, 'q') % 9 as integer) as quantity,
+      [4.5, 12.0, 30.0][1 + cast(hash(i, 'p') % 3 as integer)] as unit_price
+    from range(0, 20000) t(i)
+  )
+  where region in (:reader_regions)   -- the reader's values, bound one by one; none: no rows
+result_columns:
+  - name: order_date
+    type: date
+    label: Order date
+    filterable: true
+    groupable_rows: true
+    grains: [month]
+  - name: region
+    label: Region
+    filterable: true
+    groupable: true
+  - name: product
+    label: Product
+    filterable: true
+    groupable: true
+  - name: amount
+    type: number
+    label: Amount
+    measures: [sum]
+view:
+  rows: [order_date]
+  columns: [region]
+  grains: {order_date: month}
+  measures: [{field: amount, aggregation: sum}]

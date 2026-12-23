@@ -61,8 +61,8 @@ def workspace() -> Workspace:
         return Workspace({}, {})
     ws = _every(folder)
     held = st.session_state.get(RIGHTS)
-    if held is None:
-        return ws
+    if held is None:  # nobody signed in: a report of each reader's own rows has no reader, so it is not offered
+        return Workspace({k: r for k, r in ws.reports.items() if not r.reader_values}, ws.errors, ws.datasources)
     return Workspace({k: r for k, r in ws.reports.items() if access.can_see(r.rights, held)}, {}, ws.datasources)
 
 
@@ -73,12 +73,21 @@ def hidden_reports() -> set[str]:
     card naming a report the reader cannot open. Empty without access control."""
     folder = reports_dir()
     held = st.session_state.get(RIGHTS)
-    if folder is None or held is None:
+    if folder is None:
         return set()
+    if held is None:
+        return {k for k, r in _every(folder).reports.items() if r.reader_values}
     return {k for k, r in _every(folder).reports.items() if not access.can_see(r.rights, held)}
 
 
 RIGHTS = "yb:rights"  # the signed-in reader's rights; absent: the board has no access control
+READER = "yb:reader"  # the signed-in reader's values (access.yml `reader`), name -> tuple; absent: nobody signed in
+
+
+def reader_values() -> dict[str, tuple[Any, ...]] | None:
+    """The signed-in reader's values, which the reports bind as ``:reader_<name>``; None: nobody signed in, and a
+    report binding one is refused (``query.coerce_parameters``)."""
+    return st.session_state.get(READER)
 
 
 @st.cache_resource(ttl=60)
@@ -143,6 +152,11 @@ def missing_auth_packages() -> list[str]:
     return [m for m in AUTH_PACKAGES if importlib.util.find_spec(m) is None]
 
 
+def reader_without_access(folder: Path) -> list[str]:
+    """The reports of ``folder`` binding reader values although it has no ``access.yml``: refused, not listed."""
+    return sorted(r.id for r in _every(folder).reports.values() if r.reader_values)
+
+
 def rights_without_access(folder: Path) -> list[str]:
     """The reports of ``folder`` naming ``rights`` although it has no ``access.yml``: they show to every reader."""
     return sorted(r.id for r in _every(folder).reports.values() if r.rights)
@@ -160,6 +174,11 @@ def gate() -> None:
         st.stop()
     if rules is None:
         st.session_state.pop(RIGHTS, None)
+        st.session_state.pop(READER, None)
+        if folder is not None and (named := reader_without_access(folder)):
+            st.sidebar.warning(f"{len(named)} report(s) show each signed-in reader their own rows, but the folder has "
+                               f"no `{access.ACCESS_FILE}`: nobody signs in, so they are not offered "
+                               f"({', '.join(named)}). See the README, § Row-level security.", icon=":material/lock:")
         if folder is not None and (named := rights_without_access(folder)):
             st.sidebar.warning(f"{len(named)} report(s) name `rights` but the folder has no `{access.ACCESS_FILE}`: "
                                f"every reader sees them ({', '.join(named)}). See the README, § Access.",
@@ -182,15 +201,18 @@ def gate() -> None:
     signed = claims()
     if signed is None:
         st.session_state.pop(RIGHTS, None)
+        st.session_state.pop(READER, None)
         _sign_in(rules)
         st.stop()
     who = rules.reader(signed)
     if why := rules.refusal(who):
         st.session_state.pop(RIGHTS, None)
+        st.session_state.pop(READER, None)
         st.warning(f"Signed in as {who.name or 'an unknown account'}, but {why}.", icon=":material/block:")
         st.button("Sign out", on_click=st.logout, icon=":material/logout:")
         st.stop()
     st.session_state[RIGHTS] = rules.rights_of(who)
+    st.session_state[READER] = rules.reader_values(who)
     with st.sidebar:
         row = st.container(horizontal=True, vertical_alignment="center")
         row.caption(who.name)
@@ -339,7 +361,7 @@ def db_error(e: Exception) -> None:
 
 
 SOURCE = Source(fetch, resolved_columns, lambda url: dialect_of(engine_for(url)), DB_ERRORS, db_error, refresh,
-                auto_refresh)
+                auto_refresh, reader=reader_values)
 
 
 def shown_errors() -> AbstractContextManager[None]:

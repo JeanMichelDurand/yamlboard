@@ -742,11 +742,52 @@ group or an app role taken away) applies only when the reader signs in again, at
 expires. To shut someone out at once, remove them through `access.yml` (`allow`, `emails`), or change
 `cookie_secret` in `secrets.toml` and restart the board: every reader signs in again.
 
+### Row-level security
+
+One report for every audience: each signed-in reader sees only their rows. `access.yml` maps what the reader's
+account vouches for to named lists of values, and the report's SQL binds them as `:reader_<name>`:
+
+```yaml
+# reports/access.yml
+reader:
+  regions:                       # the report binds :reader_regions
+    - values: [North]
+      emails: [ana@example.com]
+    - values: [South, East]
+      groups: [9a1c2f4e-0000-0000-0000-000000000000]
+    - values: [North, South, East, West]
+      roles: [yamlboard.sales-global]  # Entra ID app roles: needs `tenants`, as in `rights`
+```
+
+```sql
+select order_date, region, amount from sales
+where region in (:reader_regions)
+```
+
+- A reader's list is the union of the `values` of every rule matching them; rules match as `rights` do, trusting
+  only what the provider vouches for (see above). `:reader_email` is built in: the reader's trusted email, alone.
+- A reader no rule matches gets **no rows**, never all of them: the list is empty and `IN (NULL)` matches nothing.
+  The report says so: "Your account gives you no rows in this report."
+- A reader value is only ever a list inside `IN (…)` or `NOT IN (…)`; the report does not load otherwise. Each value
+  is its own bind (`IN (:yb_r_regions_0, :yb_r_regions_1)`), never SQL text, on every database. Keep it a plain
+  `AND` condition of the `WHERE`: wrapped (`coalesce(… in (:reader_regions), true)`, `… is not true`, an `or`), it
+  can give a reader with no values every row. The run log writes the values as `<reader value>`.
+- A report binding a reader value needs sign-in: without `access.yml`, `yamlboard validate` fails and the board does
+  not offer it. A reader value `access.yml` does not define fails `validate` too. The dev app and yamlboard lite
+  have no sign-in, so they refuse such a report; `yamlboard sql REPORT -r regions=North,East` shows its SQL for
+  given values.
+- Results are cached per query and binds, so one reader's rows are never served to another. Dashboards and saved
+  views run the report with the same reader's values; neither can set one (a `reader_…` setting is refused).
+
+`examples/rls/` is a complete folder: `access.yml`, a report, its datasources. Design notes:
+[docs/design/row-level-security.md](docs/design/row-level-security.md).
+
 ## Command line
 
 ```bash
 yamlboard validate reports/                     # exit 1 if a file does not load
 yamlboard sql reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
+yamlboard sql reports/regional.yml -r regions=North,East   # a report of each reader's rows, for these values
 yamlboard run [reports/] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
                                                 # no folder: start empty, import one from the sidebar
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
