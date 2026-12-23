@@ -189,3 +189,9 @@ def test_check_uses_a_parameter_default(tmp_path, capsys):
         "id: r\ntitle: R\nparameters: [{name: n, type: integer, required: true, default: 4}]\n"
         "sql: select :n as a\nfields: [{name: a, type: integer, measures: [sum]}]\n", encoding="utf-8")
     assert main(["check", str(tmp_path)]) == 0 and "ok     r" in capsys.readouterr().out
+
+
+def test_check_runs_a_row_level_security_report_as_a_reader_with_no_values(capsys):
+    """examples/rls binds :reader_regions: with no reader, it runs with IN (NULL) rather than failing."""
+    assert main(["check", str(EXAMPLES.parent / "rls")]) == 0
+    assert "ok     regional_sales" in capsys.readouterr().out

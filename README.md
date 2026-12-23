@@ -822,7 +822,9 @@ yamlboard check reports/ -p start=2026-12-01 -p end=2026-12-07 -p ash-activity:d
 
 `-p NAME=VALUE` goes to every report that declares `NAME`, and `-p REPORT_ID:NAME=VALUE` to one report only. A
 parameter given neither keeps its `default`; a required one without a default fails its report, as does a
-`REPORT_ID:NAME` the report does not declare. The exit code is 1 when any report fails. Every statement is rolled
+`REPORT_ID:NAME` the report does not declare. A report that binds a reader's values (row-level security) runs
+as a reader with none: `IN (NULL)`, no rows, but its SQL and columns are checked. The exit code is 1 when any
+report fails. Every statement is rolled
 back, as on the board, but give CI a read-only login all the same. The password comes from a CI secret through
 `${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the GitHub template asks for
 required reviewers on its `staging` environment, the GitLab one for a protected variable. The runner must reach

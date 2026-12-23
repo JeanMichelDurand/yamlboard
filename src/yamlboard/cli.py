@@ -95,7 +95,10 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
         start = time.perf_counter()
         try:
             # typed, defaults filled in: what the board sends
-            values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map})
+            # A row-level security report runs as a reader with no values (IN (NULL), no rows): the SQL still
+            # compiles and resolves its columns, which is what CI checks.
+            no_reader = {n: () for n in report.reader_values}
+            values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
             engine = engine_for(ws.url(report))
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if not args.probe_only:
