@@ -20,7 +20,7 @@ tests:
     expression: amount >= 0
 ```
 
-Each item has one kind and an optional `name`.
+Each item has one kind and an optional `name`. An expression may end in a `-- comment`.
 
 | Kind | Fails when | Counted |
 |---|---|---|
@@ -48,9 +48,9 @@ FAIL   sales  row_count  (0 rows, wanted min 1)
 ```
 
 The exit code is 1 when a test fails, or errors (a missing column is a failed test with its reason). Parameters
-follow `check`: `-p NAME=VALUE`, `-p REPORT_ID:NAME=VALUE`, else the default. A report restricted by
-[row-level security](../design/row-level-security.md) is tested as a reader with no values, so it returns no rows:
-use `row_count` on such a report with care.
+follow `check`: `-p NAME=VALUE`, `-p REPORT_ID:NAME=VALUE`, else the default. A report that binds
+[row-level security](../design/row-level-security.md) reader values is skipped, with a `SKIP` line and a warning:
+tested as a reader with no values it returns no rows, and every test but `row_count` would pass on nothing.
 
 ## In CI
 

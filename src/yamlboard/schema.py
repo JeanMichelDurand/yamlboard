@@ -379,6 +379,8 @@ class DataTest(_Model):
                              + (f" (found {', '.join(given)})" if given else ""))
         if self.accepted_values and not all(self.accepted_values.values()):
             raise ValueError("accepted_values: every column needs at least one value")
+        if any(v is None for values in self.accepted_values.values() for v in values):
+            raise ValueError("accepted_values: a NULL is not a value to accept, use not_null to refuse it")
         if self.expression is not None and not self.expression.strip():
             raise ValueError("expression is empty")
         return self

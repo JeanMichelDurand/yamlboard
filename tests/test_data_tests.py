@@ -97,8 +97,27 @@ def test_format_github_annotates_the_failure(tmp_path, capsys, monkeypatch):
     ("  - {row_count: {min: 5, max: 2}}\n", "above max"),
     ("  - {accepted_values: {a: []}}\n", "at least one value"),
     ("  - {expression: ' '}\n", "expression is empty"),
+    ("  - {accepted_values: {a: [x, null]}}\n", "a NULL is not a value to accept"),
 ])
 def test_a_bad_test_is_refused_at_load(tests, message):
     text = f"id: r\ntitle: R\nsql: select 1 as a\nfields: [{{name: a}}]\ntests:\n{tests}"
     with pytest.raises(ReportError, match=message):
         parse_report(text)
+
+
+def test_an_expression_may_end_in_a_comment(tmp_path, capsys):
+    _report(tmp_path, "  - expression: id > 0  -- ids start at 1\n")
+    assert _run(tmp_path, capsys)[0] == 0
+
+
+def test_a_row_level_security_report_is_skipped_not_passed(tmp_path, capsys):
+    import shutil
+    from pathlib import Path
+
+    rls = Path(__file__).resolve().parents[1] / "examples" / "rls"
+    shutil.copytree(rls, tmp_path / "rls")
+    with (tmp_path / "rls" / "regional_sales.yml").open("a", encoding="utf-8") as f:
+        f.write("tests:\n  - not_null: [region]\n")
+    code, out, err = _run(tmp_path / "rls", capsys)
+    assert code == 0 and "SKIP   regional_sales" in out and "PASS" not in out
+    assert "data tests skipped, the report binds reader values" in err

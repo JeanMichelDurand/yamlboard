@@ -160,9 +160,14 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
+    warnings: list[Problem] = []
     ran = 0
     for report in ws.reports.values():
         if not report.tests or (args.select and report.id not in args.select):
+            continue
+        if report.reader_values:  # with no reader it returns no rows: every test but row_count would pass on nothing
+            print(f"SKIP   {report.id}  {len(report.tests)} tests not run: it binds reader values (row-level security)")
+            warnings.append((report.path, f"report {report.id!r}: data tests skipped, the report binds reader values"))
             continue
         given = {**params.get(None, {}), **params.get(report.id, {})}
         try:
@@ -185,7 +190,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                 errors.append((report.path, f"report {report.id!r}: test {c.label}: {detail}"))
     if not ran and not errors:
         print("no data tests declared")
-    return _problems(errors, [], args.format)
+    return _problems(errors, warnings, args.format)
 
 
 def _sql(args: argparse.Namespace) -> int:
@@ -684,9 +689,10 @@ def main(argv: list[str] | None = None) -> int:
         return _lite(args)
     if args.command == "test":
         try:
-            return _test(args, check_params(args.param))
+            params = check_params(args.param)
         except ValueError as e:
             parser.error(str(e))
+        return _test(args, params)
     if args.command == "schema":
         return _schema(args)
     if args.command == "export":

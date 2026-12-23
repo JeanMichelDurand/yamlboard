@@ -116,4 +116,9 @@ runs:
           line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"   # trim
           if [ -n "$line" ]; then args+=(-p "$line"); fi
         done <<< "$PARAMS"
+        # `version` may name a release from before `test`: say so, do not fail every pull request on it
+        if ! yamlboard test --help > /dev/null 2>&1; then
+          echo "::notice::this yamlboard has no test command (1.6.0 or later has): data tests skipped"
+          exit 0
+        fi
         yamlboard test "${args[@]}"

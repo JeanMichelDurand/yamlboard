@@ -205,7 +205,8 @@
             "type": "string"
           },
           "title": "Not Null",
-          "type": "array"
+          "type": "array",
+          "minItems": 1
         },
         "unique": {
           "default": [],
@@ -214,17 +215,20 @@
             "type": "string"
           },
           "title": "Unique",
-          "type": "array"
+          "type": "array",
+          "minItems": 1
         },
         "accepted_values": {
           "additionalProperties": {
             "items": {},
-            "type": "array"
+            "type": "array",
+            "minItems": 1
           },
           "default": {},
           "description": "Per column, the values it may hold: fails on any other value. A NULL is not checked here, use `not_null`",
           "title": "Accepted Values",
-          "type": "object"
+          "type": "object",
+          "minProperties": 1
         },
         "row_count": {
           "anyOf": [

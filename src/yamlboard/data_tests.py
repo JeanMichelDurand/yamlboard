@@ -39,8 +39,8 @@ def verdict(check: Check, n: int) -> tuple[bool, str]:
 def build(report: Report, dialect: Dialect, params: Mapping[str, Any]) -> list[Check]:
     """The checks of every test of the report."""
     out: list[Check] = []
+    source, binds = q.base_query(report, dialect, params)
     for test in report.tests:
-        source, binds = q.base_query(report, dialect, params)
         out += _checks(test, dialect, source, binds)
     return out
 
@@ -81,4 +81,4 @@ def _checks(test: DataTest, d: Dialect, source: str, binds: dict[str, Any]) -> l
         return [Check(_label(test, "row_count"), _stmt("count(*)", source, binds), (rc.min, rc.max))]
     expr = (test.expression or "").strip().rstrip(";")
     return [Check(_label(test, f"expression({' '.join(expr.split())[:60]})"),
-                  _stmt(f"coalesce(sum(CASE WHEN ({expr}) THEN 0 ELSE 1 END), 0)", source, binds))]
+                  _stmt(f"coalesce(sum(CASE WHEN ({expr}\n) THEN 0 ELSE 1 END), 0)", source, binds))]
