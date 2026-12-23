@@ -14,6 +14,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 import pandas as pd
 import yaml
@@ -30,6 +31,8 @@ log = logging.getLogger("yamlboard")
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement.
 DB_ERRORS = (SQLAlchemyError, pd.errors.DatabaseError)
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+# A URL's password (``scheme://user:PW@``) and query string (``?Q``): where its secrets go.
+_SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
 # What SQLAlchemy's text() reads as a bind (``TextClause._bind_params_regex``), and its escape ``\:name``.
 _TEXT_BIND = re.compile(r"(?<![:\w\\]):(\w+)(?!:)")
 # A DuckDB file's statements, one at a time: the connections one process opens to a file share one database,
@@ -37,6 +40,10 @@ _TEXT_BIND = re.compile(r"(?<![:\w\\]):(\w+)(?!:)")
 # Keyed by the file, not the URL: two spellings of one file (relative, absolute) share its lock.
 _ONE_AT_A_TIME: weakref.WeakKeyDictionary[Engine, threading.Lock] = weakref.WeakKeyDictionary()
 _FILE_LOCKS: dict[str, threading.Lock] = {}
+# Each engine's URL as datasources.yml writes it, password hidden: what a log line shows, never the expanded one.
+_SHOWN: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
+# Every value a ``${VAR}`` expanded to, and its name: ``redact`` takes them out of a message.
+_SECRETS: dict[str, str] = {}
 _WANTED = threading.local()
 
 
@@ -87,6 +94,43 @@ def expand_env(url: str) -> str:
     return _ENV.sub(sub, url)
 
 
+def redact(message: str) -> str:
+    """``message`` with every secret a ``${VAR}`` of a datasource URL expanded to put back as ``${VAR}``.
+
+    A driver's or SQLAlchemy's error can quote what it was given: a password, a token in a query parameter.
+    Longest values first, so one that contains another goes whole.
+    """
+    for value in sorted(_SECRETS, key=len, reverse=True):
+        message = message.replace(value, f"${{{_SECRETS[value]}}}")
+    return message
+
+
+def _placeholders(url: str) -> tuple[str, dict[str, str]]:
+    """``url`` with each ``${VAR}`` as a plain token that URL parsing and encoding leave as is, and the way back."""
+    back: dict[str, str] = {}
+
+    def token(m: re.Match[str]) -> str:
+        back[f"ybvar{len(back)}x{m.group(1)}"] = m.group(0)
+        return f"ybvar{len(back) - 1}x{m.group(1)}"
+
+    return _ENV.sub(token, url), back
+
+
+def _restore(text_: str, back: dict[str, str]) -> str:
+    for tok in sorted(back, key=len, reverse=True):
+        text_ = text_.replace(tok, back[tok])
+    return text_
+
+
+def shown_url(url: str) -> str:
+    """``url`` as written (``${VAR}`` kept), password hidden, for a log line or a caption."""
+    tokens, back = _placeholders(url)
+    try:
+        return _restore(make_url(tokens).render_as_string(hide_password=True), back)
+    except Exception:  # noqa: BLE001 — unparsable: keep only what follows the login
+        return url.split("://", 1)[0] + "://***@" + url.split("@")[-1] if "@" in url else url
+
+
 def load_datasources(path: str | Path) -> dict[str, str]:
     """``name: sqlalchemy-url`` pairs; ``${VAR}`` is expanded when the engine is created."""
     path = Path(path)
@@ -101,9 +145,42 @@ def load_datasources(path: str | Path) -> dict[str, str]:
     return data
 
 
-@lru_cache(maxsize=16)
+def _secret_names(url: str) -> set[str]:
+    """The ``${VAR}`` names in the URL's password or query string: a host, a port or a path is no secret, and
+    redacting those would rewrite unrelated text (a port 1 in "LINE 1"). Read from the text, as a ``${VAR}``
+    port would not parse."""
+    m = _SECRET_PARTS.match(url)
+    return set(_ENV.findall((m.group("pw") or "") + "?" + (m.group("q") or ""))) if m else set(_ENV.findall(url))
+
+
+def _remember_secrets(url: str) -> None:
+    """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded."""
+    for name in _secret_names(url):
+        if value := os.environ.get(name):
+            for form in {value, unquote(value), unquote_plus(value), quote(value, safe=""), quote_plus(value)}:
+                _SECRETS[form] = name
+
+
 def engine_for(url: str) -> Engine:
-    """An engine whose every connection runs in UTC.
+    """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded.
+
+    Cached on the expanded URL: a variable changed since the last call builds a new engine. An error while
+    building it quotes no secret (``redact``) and chains no exception that did; its type stays.
+    """
+    _remember_secrets(url)
+    full = expand_env(url)
+    try:
+        engine = _engine(full)
+    except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
+        e.args = tuple(redact(a) if isinstance(a, str) else a for a in e.args)
+        raise e.with_traceback(None) from None
+    _SHOWN.setdefault(engine, shown_url(url))
+    return engine
+
+
+@lru_cache(maxsize=16)
+def _engine(full: str) -> Engine:
+    """``engine_for``'s engine for an expanded URL.
 
     A DuckDB file is opened per statement and closed after it (no pool): an open connection locks the file
     against every other process, so a pooled one would block a writer for as long as the app runs. Its
@@ -116,7 +193,6 @@ def engine_for(url: str) -> Engine:
     is kept in one between statements. Measured 2026-12-23, 16 threads × 30 statements: 74 failures and 0.95 s
     with the default, none and 0.42 s with a queue (none and 1.02 s with no pool, 8.4 ms a ``SELECT 1``, not 0.8).
     """
-    full = expand_env(url)
     parsed = make_url(full)
     duck = parsed.get_backend_name() == "duckdb"
     on_file = duck and parsed.database not in (None, "", ":memory:")
@@ -161,7 +237,7 @@ def error_text(e: BaseException) -> str:
     """The driver's own message: pandas and SQLAlchemy wrap it in theirs, which quote the whole SQL."""
     while (inner := getattr(e, "orig", None) or e.__cause__) is not None:
         e = inner
-    text_ = str(e).strip()
+    text_ = redact(str(e)).strip()
     return text_.splitlines()[0] if text_ else type(e).__name__
 
 
@@ -190,7 +266,7 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     # A reader value (row-level security) is the reader's email or entitlement: not written to the log, which
     # `yamlboard fetch` copies elsewhere. Their number and the SQL show which rows were asked for.
     shown = {k: "<reader value>" if k.startswith(READER_BIND) else v for k, v in statement.binds.items()}
-    log.info("run %s on %s\n%s\n-- binds: %s", run_id, engine.url.render_as_string(hide_password=True),
+    log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
              statement.sql, shown)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):
         if (gone := getattr(_WANTED, "gone", None)) is not None and gone.is_set():
@@ -205,7 +281,7 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
                 finally:
                     con.rollback()
         except Exception as e:
-            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, e)
+            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, redact(str(e)))
             e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
             raise
     log.info("run %s: %d rows in %.3f s", run_id, len(df), time.perf_counter() - start)

@@ -14,16 +14,18 @@ site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, O
 
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10 and 3.13)
-uv run pytest                             # ~20 s, DuckDB and SQLite; the other databases' tests skip without their URL
+uv run pytest                             # ~20 s, DuckDB and SQLite; tests marked db("postgres"…) skip without their URL
                                           # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: README § Development)
-uvx ruff@0.16.10 check src tests          # the lint CI runs, pinned: a newer ruff adds rules
+uvx ruff@0.16.10 check src tests packaging examples   # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
 uv run yamlboard lite site && python -m http.server -d site 8000   # lite, served locally
 ```
 
 Run the tests and the lint before calling a change done. CI (`.github/workflows/ci.yml`) also runs
-`yamlboard validate examples/reports`.
+`yamlboard validate examples/reports`, the tests on DuckDB 1.x and 2.x, and the `db` tests on PostgreSQL, MariaDB and
+Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test that needs a server gets
+`@pytest.mark.db(name)` (`tests/conftest.py`), never its own skip.
 
 ## Where things are
 
@@ -44,6 +46,7 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
 | `examples/reports/` | Example reports, datasources and dashboards; CI validates them (and `examples/rls/`, row-level security) |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
+| `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
 

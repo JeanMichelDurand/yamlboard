@@ -1,12 +1,13 @@
-"""The same report on every SQL database yamlboard reads, besides DuckDB and PostgreSQL.
+"""The same report on every SQL database yamlboard reads, besides DuckDB.
 
-SQLite always runs. The others run when their URL is set, e.g. with the containers of the README's *Testing*:
+SQLite always runs. The others are marked ``db`` and run when their URL is set (``tests/conftest.py``), e.g. with
+the containers of the README's *Development*:
+``YAMLBOARD_TEST_PG_URL=postgresql+psycopg://yb:yb@127.0.0.1:55432/yb``,
 ``YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb``,
 ``YAMLBOARD_TEST_ORACLE_URL=oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1``,
 ``YAMLBOARD_TEST_SNOWFLAKE_URL=snowflake://user:pw@account/db/schema?warehouse=wh``.
 """
 
-import os
 from datetime import date, timedelta
 
 import pandas as pd
@@ -14,6 +15,7 @@ import pytest
 import yaml
 from sqlalchemy import Column, Date, Integer, MetaData, String, Table, create_engine, insert
 
+from tests.conftest import db_url
 from yamlboard import discover
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS, for_name
@@ -21,8 +23,8 @@ from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, run
 from yamlboard.schema import Aggregation as A
 from yamlboard.schema import Grain, Report
 
-ENV = {"mariadb": "YAMLBOARD_TEST_MARIADB_URL", "oracle": "YAMLBOARD_TEST_ORACLE_URL",
-       "snowflake": "YAMLBOARD_TEST_SNOWFLAKE_URL"}
+# dialect name -> its ``db`` marker name in tests/conftest.py
+SERVERS = {"postgresql": "postgres", "mariadb": "mariadb", "oracle": "oracle", "snowflake": "snowflake"}
 START = date(2026, 1, 1)
 P = {"since": START}
 
@@ -62,12 +64,10 @@ def _report(name: str) -> Report:
     return Report.model_validate(_report_yaml(name))
 
 
-@pytest.fixture(scope="module", params=["sqlite", *ENV])
+@pytest.fixture(scope="module", params=["sqlite", *(pytest.param(n, marks=pytest.mark.db(s)) for n, s in SERVERS.items())])
 def db(request, tmp_path_factory):
     name = request.param
-    url = f"sqlite:///{tmp_path_factory.mktemp('sqlite') / 'w.db'}" if name == "sqlite" else os.environ.get(ENV[name])
-    if not url:
-        pytest.skip(f"{ENV[name]} not set")
+    url = f"sqlite:///{tmp_path_factory.mktemp('sqlite') / 'w.db'}" if name == "sqlite" else db_url(SERVERS[name])
     _fill(url)
     engine = engine_for(url)
     d = dialect_of(engine)
@@ -158,7 +158,7 @@ def test_discovery(db):
 
 def test_sessions_stay_in_utc(db):
     engine, d, _, _ = db
-    sql = {"mariadb": "SELECT @@session.time_zone AS tz", "oracle": "SELECT SESSIONTIMEZONE AS tz FROM dual",
+    sql = {"postgresql": "SELECT current_setting('TimeZone') AS tz", "mariadb": "SELECT @@session.time_zone AS tz", "oracle": "SELECT SESSIONTIMEZONE AS tz FROM dual",
            "snowflake": "SELECT CURRENT_TIMESTAMP()::varchar AS tz"}.get(d.name)
     if sql is None:
         pytest.skip(f"{d.name} has no session time zone")
