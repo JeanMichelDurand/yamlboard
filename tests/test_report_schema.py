@@ -7,10 +7,11 @@ from pathlib import Path
 import jsonschema
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from yamlboard import report_schema
 from yamlboard.cli import main
-from yamlboard.schema import parse_report
+from yamlboard.schema import Report, ReportError, parse_report
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED = ROOT / "docs" / "schema" / "report.json"
@@ -88,3 +89,122 @@ def test_a_cache_duration_the_model_reads_passes_the_schema(cache):
 def test_a_cache_the_model_refuses_fails_the_schema(cache):
     doc = {"id": "a", "title": "A", "sql": "select 1 as x", "cache": cache, "result_columns": [{"name": "x"}]}
     assert list(jsonschema.Draft202012Validator(report_schema.build()).iter_errors(doc))
+
+
+# --- the schema and the loader agree -----------------------------------------------------------------------------
+
+VALUES = [None, True, False, 0, 1, 2, 7, -1, 1.5, 86401, "", "x", "a", "yes", "Off", "TRUE", "1", "2", "7", "auto", "all",
+          "All", "date", "Date", "int", "count", "Average", "pie", "line", "Column", "stacked_bar", "zero", "Zero",
+          "primary", "Secondary", "percent", "max", "day_between", "mois", "LR", "lr", "red", "#abc", " #A1B2C3 ",
+          "#abcd", "10m", "1440m", "1441m", "24h", "25h", "1d", "2d", "86400", "86401", "1.5", "1e3", "ninechars",
+          "https://t/{z}/{x}/{y}", "https://t/{z}/{x}", "ftp://t/{z}/{x}/{y}", [], ["a"], [1], [None], ["count"],
+          ["Mois"], [["a"]], [{}], [{"field": "a"}], [{"uniqueName": "a"}], [{"field": None, "uniqueName": "a"}],
+          [{"field": 1}], [{"name": "a"}], [{"mapping": "a"}], [{"mapping": 1}], [{"paramsId": "a", "optionalParamsId": "a"}],
+          [{"type": "DATE_RANGE"}], [{"type": "OTHER"}], [{"paramsId": "a", "type": "max", "value": 1}], {}, {"a": "#abc"},
+          {"a": "red"}, {"a": "month"}, {"a": None}, {"primary": {}}, {"Secondary": {"units": None}}, {"left": {}},
+          {"rows": ["a"]}, {"rows": None}, {"rows": 1}, {"rows": [1]}, {"measures": [{"uniqueName": "*"}]}, {"chart": None},
+          {"chart": "pie"}, {"chart": {"type": "Pie"}}, {"chart": {"type": "x"}}, {"chart": {"type": None}},
+          {"lat": "a", "lon": "a"}, {"source": "a", "target": "a"}]
+
+BASE = {"id": "r", "title": "R", "sql": "select 1 as a", "result_columns": [{"name": "a"}]}
+# Where a definition sits in a report, as a function of the node under test, and that node when nothing is wrong.
+PLACES = {
+    "Report": (lambda n: n, BASE),
+    "FieldDef": (lambda n: {**BASE, "result_columns": [n]}, {"name": "a"}),
+    "Parameter": (lambda n: {**BASE, "parameters": [n]}, {"name": "a"}),
+    "ParamRange": (lambda n: {**BASE, "ranges": [n]}, {"start": "a", "end": "a"}),
+    "ParamRule": (lambda n: {**BASE, "rules": [n]}, {"param": "a", "rule": "max", "value": 1}),
+    "View": (lambda n: {**BASE, "view": n}, {}),
+    "MeasureDef": (lambda n: {**BASE, "view": {"measures": [n]}}, {}),
+    "ViewFilter": (lambda n: {**BASE, "view": {"filters": [n]}}, {"field": "a"}),
+    "AxisDef": (lambda n: {**BASE, "view": {"axes": {"primary": n}}}, {}),
+    "MapDef": (lambda n: {**BASE, "map": n}, {"lat": "a", "lon": "a"}),
+    "GraphDef": (lambda n: {**BASE, "graph": n}, {"source": "a", "target": "a"}),
+}
+SCHEMA = report_schema.build()
+OBJECTS = {"Report": SCHEMA, **{k: v for k, v in SCHEMA["$defs"].items() if "properties" in v}}
+
+
+def _loader_refuses(doc) -> list[str]:
+    """The loader's errors on a value, without those of a validator that compares keys (``_consistent``,
+    ``AxisDef._bounds``), which the schema leaves to ``yamlboard validate``."""
+    try:
+        Report.model_validate(doc)
+    except ValidationError as e:
+        return [f"{err['loc']}: {err['msg']}" for err in e.errors() if not (
+            err["type"] == "value_error" and (not err["loc"] or isinstance(err["loc"][-1], int)
+                                              or err["loc"][-1] in ("primary", "secondary"))
+            and "expected a mapping" not in err["msg"])]
+    return []
+
+
+def _tolerated(key, value) -> bool:
+    """What the loader reads and the schema flags on purpose: an odd way to write nothing or a number, and a right
+    that is a list or a mapping, which the loader turns into a text no reader holds."""
+    if key in ("rights", "right"):
+        return isinstance(value, list) and bool(value) and isinstance(value[0], list | dict)
+    empty = value is not None and not isinstance(value, str) and not value or value == ""
+    nothing = {"grains", "availableGroupingDateType", "measures", "axes", "axis", "units", "empty", "slice", "options",
+               "customParametersFormType", "customParametersValidators"}
+    return key in nothing and empty or key in ("min", "max", "decimals") and isinstance(value, bool)
+
+
+def test_every_definition_has_a_place():
+    assert set(PLACES) == set(OBJECTS)
+
+
+@pytest.mark.parametrize("name", PLACES)
+def test_the_schema_and_the_loader_agree_on_every_key(name):
+    """Each key of each definition, older names included, given every value: both read it, or both refuse it."""
+    place, node = PLACES[name]
+    check = jsonschema.Draft202012Validator(SCHEMA)
+    model_keys = {"op"}  # an unknown operator is found when the filter is checked against its field
+    wrong = []
+    for key, prop in OBJECTS[name]["properties"].items():
+        older = prop.get("description", "").removeprefix("The older name of `").rstrip("`")
+        rest = {k: v for k, v in node.items() if k != older} if prop.get("doNotSuggest") else node
+        for value in VALUES:
+            doc = place({**rest, key: value})
+            schema_errors, loader_errors = [e.message for e in check.iter_errors(doc)], _loader_refuses(doc)
+            if bool(schema_errors) != bool(loader_errors) and not _tolerated(key, value) and key not in model_keys:
+                wrong.append(f"{key}: {value!r}: schema {schema_errors or 'passes'}, loader {loader_errors or 'passes'}")
+    for key in node:  # a required key left out
+        doc = place({k: v for k, v in node.items() if k != key})
+        assert list(check.iter_errors(doc)) and _loader_refuses(doc), key
+    assert not wrong, "\n".join(wrong)
+
+
+FILTERED = {**BASE, "result_columns": [{"name": "a", "filterable": True}]}
+
+
+@pytest.mark.parametrize(("op", "values", "reads"), [
+    ("in", ["x"], True), ("in", "x", True), ("not_contains", "x", True), ("is_null", None, True), ("equals", "x", False),
+    ("IN", "x", False)])
+def test_a_filters_operator(op, values, reads):
+    doc = {**FILTERED, "view": {"filters": [{"field": "a", "op": op, "values": values}]}}
+    assert jsonschema.Draft202012Validator(SCHEMA).is_valid(doc) == reads
+    if reads:
+        Report.model_validate(doc)
+    else:
+        with pytest.raises(ValidationError, match="unknown filter operator"):
+            Report.model_validate(doc)
+
+
+def test_a_rule_on_no_parameter_fails_its_file_only():
+    """It raised a KeyError, which stopped every report of the folder."""
+    doc = {**BASE, "rules": [{"param": "", "rule": "max", "value": 1}]}
+    with pytest.raises(ReportError, match="unknown parameter ''"):
+        parse_report(yaml.safe_dump(doc), "r")
+
+
+def test_the_legacy_report_passes_both():
+    text = (Path(__file__).parent / "fixtures" / "legacy_report.yml").read_text(encoding="utf-8")
+    assert not list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(yaml.safe_load(text)))
+    parse_report(text)
+
+
+def test_an_editor_is_offered_no_older_name():
+    for name, node in OBJECTS.items():
+        offered = {k for k, p in node["properties"].items() if not p.get("doNotSuggest")}
+        assert not offered & {"mapping", "filtrage", "paramsId", "uniqueName", "slice", "options", "right", "fields",
+                              "actif"}, name

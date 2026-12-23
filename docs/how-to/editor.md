@@ -52,6 +52,11 @@ yamlboard schema -o report.schema.json
 ## What it does not check
 
 - The SQL, the datasource and the rights: `yamlboard validate` and `yamlboard check` do.
+- What compares two keys: a sum on a text field, a view that names a field the report lacks.
 - Unknown keys: the board ignores them, so the schema does not flag a typo in an optional key. A misspelt `title`
   or `sql` shows as missing.
-- The legacy French keys (`mapping`, `filtrage`, ...) load as before and are not offered by completion.
+- An unquoted `yes`, `no`, `on`, `off` or date where a text is expected (`title: off`). Editors read YAML 1.2, where it
+  is a text; yamlboard reads YAML 1.1, where it is not, and refuses it. Quote it.
+
+The legacy French keys (`mapping`, `filtrage`, ...) load as before: their values are checked, and completion does not
+offer them. A value's name (`date`, `sum`, `line`) is read in lower case, capitalised or in upper case.
