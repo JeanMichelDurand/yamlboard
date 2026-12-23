@@ -79,6 +79,12 @@ def build() -> dict[str, Any]:
     out["anyOf"] = [{"required": ["result_columns"]}, {"required": ["fields"]}]  # `fields` is the older name
     out["properties"]["fields"] = {**out["properties"]["result_columns"], "title": "Fields",
                                    "description": "The older name of `result_columns`"}
+    test = defs["DataTest"]  # one kind per item; not_null, unique and accepted_values may not be empty
+    test["oneOf"] = [{"required": [k]} for k in schema.DATA_TEST_KINDS]
+    for key in ("not_null", "unique"):
+        test["properties"][key]["minItems"] = 1
+    test["properties"]["accepted_values"]["minProperties"] = 1
+    test["properties"]["accepted_values"]["additionalProperties"]["minItems"] = 1
     cache = out["properties"]["cache"]  # a duration text or a number of seconds: the model reads both (`cache_seconds`)
     cache["anyOf"] = [{"type": "string", "pattern": r"^\s*(\d+\s*[smhd]?|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\s*$"},
                       {"type": "integer", "minimum": 0}, {"const": False}, {"type": "null"}]
