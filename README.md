@@ -55,7 +55,7 @@ An image of the board, for amd64 and arm64, with every extra, runs as a user tha
 
 ```bash
 docker run -d -p 8501:8501 -v "$PWD/reports:/reports:ro" -v yamlboard-logs:/app/logs \
-  ghcr.io/jeanmicheldurand/yamlboard:1.5.0
+  ghcr.io/jeanmicheldurand/yamlboard:1.6.0
 ```
 
 Mounts, Compose, sign-in secrets and the health check: [Run in Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/).
@@ -85,7 +85,7 @@ annotates each error on its file.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: JeanMichelDurand/yamlboard@v1.5.0
+- uses: JeanMichelDurand/yamlboard@v1.6.0
   with:
     reports: reports
     extras: postgres,auth            # your database's driver; auth reads access.yml
@@ -117,6 +117,7 @@ Inputs, secrets and a complete workflow:
   [the GitHub Action](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/github-action/),
   [scheduled exports](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/export/),
   [the run log and `yamlboard log`](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/run-log/).
+- [What comes next](https://github.com/JeanMichelDurand/yamlboard/blob/main/ROADMAP.md): the roadmap.
 - [yamlboard compared with Metabase, Evidence, Redash and Streamlit](https://jeanmicheldurand.github.io/yamlboard/docs/compare/).
 - Reference: [every key of a report file](https://jeanmicheldurand.github.io/yamlboard/docs/reference/report-yaml/),
   [the command line](https://jeanmicheldurand.github.io/yamlboard/docs/reference/cli/).

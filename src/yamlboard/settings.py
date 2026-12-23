@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from enum import Enum
 from typing import Any
 
@@ -92,6 +93,8 @@ def default_range(report: Report, start: Parameter) -> tuple[date, date]:
 
 
 def _value(v: Any) -> Any:
+    if isinstance(v, Decimal):  # a NUMERIC column's value: JSON has no decimal
+        return int(v) if v == v.to_integral_value() else float(v)
     v = times.iso(v)
     return v.item() if hasattr(v, "item") else v  # numpy scalars from a result
 
@@ -134,8 +137,7 @@ def export(state: Mapping[str, Any], reports: Mapping[str, Report], current: str
         if f"{rid}:order" in state:
             s["sort"] = [{"field": f, "descending": bool(d)} for f, d in state[f"{rid}:order"]]
         if state.get(f"{rid}:filters"):
-            s["filters"] = [{"field": f.field, "op": f.op, "values": [_value(v) for v in f.values]}
-                            for f in state[f"{rid}:filters"]]
+            s["filters"] = filter_entries(state[f"{rid}:filters"])
         if s:
             out[rid] = s
     doc: dict[str, Any] = {"yamlboard_settings": VERSION}
@@ -303,6 +305,39 @@ def _typed(field: FieldDef, v: Any) -> Any:
     return v
 
 
+def filter_entries(filters: list[Filter]) -> list[dict[str, Any]]:
+    """Filters as a saved view and a link write them."""
+    return [{"field": f.field, "op": f.op, "values": [_value(v) for v in f.values]} for f in filters]
+
+
+def checked_filters(report: Report, entries: Any) -> tuple[list[Filter], list[str]]:
+    """The filters of ``entries`` (``filter_entries``' form) that ``report`` allows now, and why each other one is
+    left out: a field gone or not filterable, an unknown operator, a value not of the field's type."""
+    if not isinstance(entries or [], list):
+        return [], [f"filters {entries!r} is not a list"]
+    fields = report.field_map
+    filters: list[Filter] = []
+    skipped: list[str] = []
+    for f in entries or []:
+        entry = f if isinstance(f, dict) else {}
+        name, op, values = entry.get("field"), entry.get("op"), entry.get("values", [])
+        if (name not in fields or not fields[name].filterable or op not in OPS or not isinstance(values, list)
+                or not all(v is None or isinstance(v, (str, int, float)) for v in values)):  # bool is an int
+            skipped.append(f"filter {f!r} is not allowed")
+            continue
+        try:
+            new = Filter(name, op, tuple(_typed(fields[name], v) for v in values))
+            _check_filter(report, new)  # its number of values: a between has two
+            for v in new.values:  # a value of the field's type: "abc" on a number would fail the query
+                if not (v == "" and fields[name].type is FieldType.STRING):
+                    coerce_value(fields[name].type, v, name)
+        except (TypeError, ValueError) as e:  # NotAllowed is one
+            skipped.append(f"filter on {name!r}: {e}")
+            continue
+        filters.append(new)
+    return filters, skipped
+
+
 def _items(s: dict[str, Any], name: str, skipped: list[str], rid: str) -> list[tuple[Any, Any]]:
     """The pairs of a mapping setting (``views``, ``grains``); none, and a note, when it is not a mapping."""
     value = s.get(name) or {}
@@ -456,23 +491,6 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
         else:
             skipped.append(f"{rid}: period {name!r} on {start!r} is not allowed")
     if "filters" in s:
-        filters = []
-        if not isinstance(s["filters"] or [], list):
-            skipped.append(f"{rid}: filters {s['filters']!r} is not a list")
-        for f in s["filters"] if isinstance(s["filters"], list) else []:
-            entry = f if isinstance(f, dict) else {}
-            name, op, values = entry.get("field"), entry.get("op"), entry.get("values", [])
-            if name not in fields or not fields[name].filterable or op not in OPS or not isinstance(values, list):
-                skipped.append(f"{rid}: filter {f!r} is not allowed")
-                continue
-            try:
-                new = Filter(name, op, tuple(_typed(fields[name], v) for v in values))
-                _check_filter(r, new)  # its number of values: a between has two
-                for v in new.values:  # a value of the field's type: "abc" on a number would fail the query
-                    if not (v == "" and fields[name].type is FieldType.STRING):
-                        coerce_value(fields[name].type, v, name)
-            except ValueError as e:  # NotAllowed is one
-                skipped.append(f"{rid}: filter on {name!r}: {e}")
-                continue
-            filters.append(new)
+        filters, problems = checked_filters(r, s["filters"])
+        skipped += [f"{rid}: {p}" for p in problems]
         keys[f"{rid}:filters"] = filters

@@ -8,6 +8,27 @@
   wrong value as you type. Built from the model `validate` reads; a test keeps the published copy in step and runs
   every example report through it. See `docs/how-to/editor.md`.
 
+## 1.6.0 (2026-12-23)
+
+### Added
+- **`cache:` per report and per datasource** (`10m`, `90s`, `2h`, `off`): how long the board reuses a result. A
+  report's own wins, then its datasource's (`name: {url: ..., cache: 5m}` in `datasources.yml`), then
+  `--cache-ttl`; `--cache-ttl 0` still turns every cache off. Each duration has its own cache, so reports with different ones do not clear each other. Results
+  stay keyed by the reader's values. See `docs/how-to/cache.md`.
+- **A link reopens the filtered view.** The page address now holds each report's filters, period and parameters
+  (`<id>:filters`, `<id>:period:<start>`, `<id>:param:<name>`), written as they change. A value the report no longer
+  allows is left out, with a notice. Row-level security values never come from the address. See
+  `docs/how-to/share-a-link.md`.
+
+### Fixed
+- The release workflow runs on `v*.*.*` tags only, so moving the floating `v1` tag no longer starts a release.
+- **A filter removed from the Filters list no longer comes back.** The chart kept its last click and reported it again
+  when a removed filter redrew it; a click is now taken once.
+- **The map draws one world**, not three side by side when zoomed out on a wide window.
+- The map's subtitle says "rows at N locations" at the finest grid, not "places that add up".
+- The earthquake example offers more: average, median, min and max of magnitude and depth, a region to group by, and
+  the distinct count of regions and events.
+
 ## 1.5.0 (2026-12-23)
 
 ### Added

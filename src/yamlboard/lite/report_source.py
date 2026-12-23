@@ -59,7 +59,7 @@ def _wait(sql: str) -> pd.DataFrame:
 def make(localize: Callable[[str], str], wait: Callable[[], bool] = _can_wait) -> Source:
     """The page's ``Source``; ``localize``: a statement's SQL pointed at the opened copy of its file."""
 
-    def fetch(url: str, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+    def fetch(url: str, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:  # no cache here: ttl unused
         try:
             full = duck.inline(localize(sql), binds)
         except ValueError as e:  # a bind with no value

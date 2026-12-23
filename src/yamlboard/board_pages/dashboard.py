@@ -286,7 +286,7 @@ def values_of(name: str) -> list[Any]:
             params = q.coerce_parameters(report, p.raw_params, reader_values())
             stmt = q.distinct_values(report, dialect_of(engine_for(ws.url(report))), params, name, limit=VALUES_LIMIT,
                                      columns_map=resolved_columns(ws.url(report), report.model_dump_json(), params))
-            found |= {v for v in fetch(ws.url(report), stmt.sql, stmt.binds)[name].tolist() if not pd.isna(v)}
+            found |= {v for v in fetch(ws.url(report), stmt.sql, stmt.binds, report.cache)[name].tolist() if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
             continue
     found |= set(state.get(P + f"var:{name}") or ())  # a value picked stays, though no longer in the data
@@ -499,12 +499,12 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         dialect = dialect_of(engine_for(p.url))
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
                            limit=q.MAX_GROUPS + 1, columns_map=cmap)
-        df = fetch(p.url, stmt.sql, stmt.binds)
+        df = fetch(p.url, stmt.sql, stmt.binds, p.report.cache)
         spans = {}
         if p.plan.hide_partial:
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
                 span = q.extents(p.report, dialect, p.params, g, p.plan.filters, columns_map=cmap)
-                spans[g] = fetch(p.url, span.sql, span.binds)
+                spans[g] = fetch(p.url, span.sql, span.binds, p.report.cache)
         return df, spans
 
 

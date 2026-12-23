@@ -34,13 +34,14 @@ a folder, the one you serve to others, never offers the import.
   `formats` limits them.
 - **Saved views.** *Save this view* writes the report's choices to a JSON file; *Open a saved view* applies one. A
   period is saved by name, so *Last 7 days* ends when the view is opened.
-- **The page address** holds the report, the chart type, the row and column groups and the measures, so a shared
-  link reopens them. The board also keeps each report's choices in the browser's local storage, on the reader's
+- **The page address** holds the report, the chart type, the row and column groups, the measures, the filters, the
+  period and the parameters, so a shared link reopens them ([Share a filtered view](../how-to/share-a-link.md)). The board also keeps each report's choices in the browser's local storage, on the reader's
   machine only; *Back to the report's defaults* drops them.
 
 ## Operating it
 
-- **Cache.** A query result is reused for 600 s; `--cache-ttl SECONDS` changes it, `0` turns it off.
+- **Cache.** A query result is reused for 600 s; `--cache-ttl SECONDS` changes it, `0` turns it off. A report or
+  its datasource can set its own `cache:`, which wins over any value but `0` ([Cache query results](../how-to/cache.md)).
 - **Clock.** `--today 2026-08-17` (or `YAMLBOARD_TODAY`) sets the board's today for data that stops on a known day,
   such as an export.
 - **Theme.** The board starts on a light theme, navy for selected controls. A `STREAMLIT_THEME_*` variable or a
