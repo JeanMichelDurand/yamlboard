@@ -73,7 +73,9 @@ if dashboards_dir() is None:
     st.info("No folder of reports yet: import one on the Reports page.", icon=":material/folder_open:")
     st.stop()
 found, errors = dashboards.load_dir(dashboards_dir())
-by_label = {d.label: d for d in found}
+hidden = hidden_reports()  # access.yml: the reports this reader may not see
+# A dashboard drawing only such reports is not listed: it would show its name and an empty grid.
+by_label = {d.label: d for d in found if not d.cells or any(c.report not in hidden for c in d.cells)}
 state = st.session_state
 
 
@@ -114,7 +116,7 @@ with st.sidebar:
                           format_func=lambda o: f"{opened.name} (not saved)" if o == UPLOADED and opened else o,
                           placeholder="No dashboard yet") if options else None
 dashboard = opened if choice == UPLOADED else by_label.get(choice) if choice else None
-if dashboard and (hidden := hidden_reports()):  # access.yml: a cell of a report this reader may not see is not drawn
+if dashboard and hidden:  # a cell of a report this reader may not see is not drawn
     dashboard = replace(dashboard, cells=[c for c in dashboard.cells if c.report not in hidden])
 
 # --- the page's state of this dashboard: its settings, variables and layout, as the reader changes them ----------

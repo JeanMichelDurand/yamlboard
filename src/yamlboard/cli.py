@@ -34,19 +34,26 @@ THEME = {
 def _validate(args: argparse.Namespace) -> int:
     ws = Workspace.open(args.reports, args.datasources)
     errors = list(ws.errors.values())
+    broken = False
     try:
         rules = access.load(args.reports)
     except access.AccessError as e:
-        rules = None
+        rules, broken = None, True
         errors.append(str(e))
+    warnings = rules.warnings() if rules else []
     for report in ws.reports.values():
         undefined = rules.undefined(report.rights) if rules else []
         if undefined:  # nobody holds such a right: the report would show to no reader
             errors.append(f"report {report.id!r}: rights not defined in {access.ACCESS_FILE}: {', '.join(undefined)}")
         else:
             print(f"ok     {report.id}")
+        if report.rights and rules is None and not broken:
+            warnings.append(f"report {report.id!r} names rights but there is no {access.ACCESS_FILE}: "
+                            "every reader sees it")
     if rules:
         print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
+    for warning in warnings:
+        print(f"warn   {warning}", file=sys.stderr)
     for err in errors:
         print(f"error  {err}", file=sys.stderr)
     return 1 if errors else 0

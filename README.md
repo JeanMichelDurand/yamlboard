@@ -47,7 +47,7 @@ pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"
 Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `oracle` (oracledb, no Oracle client needed),
 `mariadb` (PyMySQL, for MariaDB and MySQL), one per database driver; `auth` (Authlib, for [sign-in](#access));
 `ssh` (paramiko, for `yamlboard fetch`). DuckDB,
-SQLite and Streamlit (1.45 or later) come with the base package.
+SQLite and Streamlit (1.61 or later) come with the base package.
 
 **No Python?** From 1.2.0, each release also carries one standalone executable per system, with
 the extras built in but `snowflake` (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
@@ -578,16 +578,17 @@ SELECT … LIMIT 50
 ## Access
 
 Readers sign in with their work account, Microsoft Entra ID (Azure AD) or Google, and each one sees only the reports
-their account allows. Add `access.yml` next to the reports and install the `auth` extra
-(`pip install "yamlboard[auth]"`; the executables have it). Without `access.yml`, nobody signs in and every report
-shows to whoever reaches the board, as in 1.2.
+their account allows. Add `access.yml` (or `access.yaml`, not both) next to the reports and install the `auth` extra
+(`pip install "yamlboard[auth]"`; the executables have it: without it the board stops and says so). Without
+`access.yml`, nobody signs in and every report shows to whoever reaches the board, as in 1.2: a report naming
+`rights` then shows to everyone too, and `yamlboard validate` and the board's sidebar warn about it.
 
 ```yaml
 # reports/access.yml
 providers:                 # each [auth.<name>] of secrets.toml, with its button's label
   microsoft: Microsoft
   google: Google
-tenants: [00000000-0000-0000-0000-000000000000]   # Entra ID: only these tenants' accounts
+tenants: [00000000-0000-0000-0000-000000000000]   # Entra ID: only these tenants' accounts (required with Entra ID or roles)
 allow:                     # who may open the board; left out, anyone the providers sign in
   domains: [example.com]
 rights:                    # a report's `rights: [dba]` shows it only to the holders of dba
@@ -599,8 +600,15 @@ rights:                    # a report's `rights: [dba]` shows it only to the hol
 ```
 
 A report without `rights` shows to every reader the board lets in; a report with `rights: [dba, finance]`, to the
-holders of either. A dashboard drops the charts of reports the reader may not see. `yamlboard validate` checks
-`access.yml` and refuses a report naming a right it does not define (nobody could ever see it).
+holders of either. A dashboard drops the charts of reports the reader may not see, and a dashboard left with none
+is not listed. `yamlboard validate` checks `access.yml` and refuses a report naming a right it does not define
+(nobody could ever see it).
+
+`tenants` is required with a Microsoft Entra ID provider (one whose `server_metadata_url` is on
+`login.microsoftonline.com`) and with any `roles`: the board refuses to start without it. Any organisation can
+register its own tenant and give its users an app role named `yamlboard.dba`, so app roles and the Entra sign-in
+name count only from the tenants listed. `tenants` binds Entra ID only: Google and other providers send no tenant,
+so with several providers, restrict who comes in with `allow` (`yamlboard validate` warns when it is missing).
 
 The providers go in `.streamlit/secrets.toml`, in the folder you start `yamlboard run` from (Streamlit's
 [authentication](https://docs.streamlit.io/develop/concepts/connections/authentication)):
@@ -629,12 +637,18 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
   URI = `redirect_uri`. Google's ID token carries no groups: give rights by `emails` or `domains` (the Workspace
   domain, `hd`).
 - **Any OpenID Connect provider** (Okta, Auth0, Keycloak…) works the same way: its `server_metadata_url`, and the
-  `roles` or `groups` claims if it sends them.
+  `groups` claim if it sends one. `roles` count only from the Entra ID tenants in `tenants`.
 
 What the board trusts: an email only when the provider vouches for it (`email_verified` on Google; on Entra ID the
 tenant's sign-in name, `preferred_username`, never the free `email` claim). A broken `access.yml` or a provider
 missing from `secrets.toml` stops the board: it never falls back to showing every report. The dev app and
 yamlboard lite have no sign-in: the dev app listens on this machine only.
+
+A reader's ID token is read when they sign in and kept in Streamlit's sign-in cookie, valid 30 days (Streamlit
+1.61 to 1.64). A change to `access.yml` applies within a minute to every reader; a change made in Entra ID (a
+group or an app role taken away) applies only when the reader signs in again, at the latest when that cookie
+expires. To shut someone out at once, remove them through `access.yml` (`allow`, `emails`), or change
+`cookie_secret` in `secrets.toml` and restart the board: every reader signs in again.
 
 ## Command line
 

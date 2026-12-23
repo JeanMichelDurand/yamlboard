@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import functools
+import importlib.util
 import os
 import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
@@ -45,15 +47,19 @@ def _workspace(reports: str, datasources: str | None) -> Workspace:
     return Workspace.open(reports, datasources)
 
 
+def _every(folder: Path) -> Workspace:
+    """Every report of ``folder``, whatever the reader may see."""
+    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
+    return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"))
+
+
 def workspace() -> Workspace:
     """The reports of the folder this reader may see (``gate`` signed them in). With access control, the reports
     that failed to load are not listed: their errors name files the reader may not see (``yamlboard validate``)."""
     folder = reports_dir()
     if folder is None:
         return Workspace({}, {})
-    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
-    datasources = None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES")
-    ws = _workspace(str(folder), datasources)
+    ws = _every(folder)
     held = st.session_state.get(RIGHTS)
     if held is None:
         return ws
@@ -69,9 +75,7 @@ def hidden_reports() -> set[str]:
     held = st.session_state.get(RIGHTS)
     if folder is None or held is None:
         return set()
-    datasources = None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES")
-    every = _workspace(str(folder), datasources)
-    return {k for k, r in every.reports.items() if not access.can_see(r.rights, held)}
+    return {k for k, r in _every(folder).reports.items() if not access.can_see(r.rights, held)}
 
 
 RIGHTS = "yb:rights"  # the signed-in reader's rights; absent: the board has no access control
@@ -87,16 +91,50 @@ def claims() -> dict[str, Any] | None:
     return st.user.to_dict() if st.user.is_logged_in else None
 
 
+def _auth_secrets() -> Mapping[str, Any]:
+    try:
+        return st.secrets.get("auth") or {}
+    except Exception:  # noqa: BLE001 — no secrets.toml at all (StreamlitSecretNotFoundError) or a malformed one
+        return {}
+
+
 def missing_providers(names: list[str]) -> list[str]:
     """The providers ``access.yml`` names that ``secrets.toml`` does not configure (``[auth.<name>]``)."""
-    try:
-        auth = st.secrets.get("auth") or {}
-    except Exception:  # noqa: BLE001 — no secrets.toml at all (StreamlitSecretNotFoundError) or a malformed one
-        auth = {}
+    auth = _auth_secrets()
     shared = ("redirect_uri", "cookie_secret")
     if not all(auth.get(k) for k in shared):
         return names
     return [n for n in names if not isinstance(auth.get(n), Mapping) or not auth[n].get("client_id")]
+
+
+# Microsoft Entra ID's sign-in hosts: the global cloud, US Government, China (21Vianet)
+MICROSOFT_HOSTS = ("login.microsoftonline.com", "login.microsoftonline.us", "login.partner.microsoftonline.cn",
+                   "login.chinacloudapi.cn")
+
+
+def microsoft_providers(names: list[str]) -> list[str]:
+    """The providers among ``names`` that sign in with Microsoft Entra ID: their ``server_metadata_url`` in
+    ``secrets.toml`` is on a Microsoft sign-in host. ``access.Access.unbound_microsoft`` asks them for ``tenants``."""
+    auth = _auth_secrets()
+    found = []
+    for n in names:
+        section = auth.get(n)
+        url = str(section.get("server_metadata_url") or "") if isinstance(section, Mapping) else ""
+        if (urlsplit(url).hostname or "").lower() in MICROSOFT_HOSTS:
+            found.append(n)
+    return found
+
+
+AUTH_PACKAGES = ("authlib", "httpx")  # what st.login imports: the `auth` extra (pyproject.toml)
+
+
+def missing_auth_packages() -> list[str]:
+    return [m for m in AUTH_PACKAGES if importlib.util.find_spec(m) is None]
+
+
+def rights_without_access(folder: Path) -> list[str]:
+    """The reports of ``folder`` naming ``rights`` although it has no ``access.yml``: they show to every reader."""
+    return sorted(r.id for r in _every(folder).reports.values() if r.rights)
 
 
 def gate() -> None:
@@ -111,7 +149,20 @@ def gate() -> None:
         st.stop()
     if rules is None:
         st.session_state.pop(RIGHTS, None)
+        if folder is not None and (named := rights_without_access(folder)):
+            st.sidebar.warning(f"{len(named)} report(s) name `rights` but the folder has no `{access.ACCESS_FILE}`: "
+                               f"every reader sees them ({', '.join(named)}). See the README, § Access.",
+                               icon=":material/lock_open:")
         return
+    if missing := missing_auth_packages():
+        st.error(f"`access.yml` asks readers to sign in, but {', '.join(missing)} is not installed: "
+                 '`pip install "yamlboard[auth]"`.', icon=":material/lock:")
+        st.stop()
+    if unbound := rules.unbound_microsoft(microsoft_providers(list(rules.providers))):
+        st.error(f"`access.yml` lists the Microsoft Entra ID provider(s) {', '.join(unbound)} without `tenants`: "
+                 "any organisation's accounts would sign in, with the app roles their own admin gives them. "
+                 "Add `tenants: [<your tenant id>]`. See the README, § Access.", icon=":material/lock:")
+        st.stop()
     if missing := missing_providers(list(rules.providers)):
         st.error("`access.yml` asks readers to sign in, but `.streamlit/secrets.toml` does not configure "
                  f"`[auth]` (redirect_uri, cookie_secret) and `[auth.<name>]` for: {', '.join(missing)}. "
@@ -122,7 +173,7 @@ def gate() -> None:
         st.session_state.pop(RIGHTS, None)
         _sign_in(rules)
         st.stop()
-    who = access.reader(signed)
+    who = rules.reader(signed)
     if why := rules.refusal(who):
         st.session_state.pop(RIGHTS, None)
         st.warning(f"Signed in as {who.name or 'an unknown account'}, but {why}.", icon=":material/block:")

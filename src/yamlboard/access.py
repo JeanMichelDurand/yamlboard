@@ -25,9 +25,15 @@ rights:                    # a report's `rights: [dba]` -> who holds `dba`
 Identity rules, so that a claim the reader controls never grants anything:
 
 - an email counts only when the provider vouches for it: ``email`` with ``email_verified: true`` (Google), else, on
-  Microsoft Entra ID (a ``tid`` claim), ``preferred_username``, the sign-in name the tenant's admin sets;
+  Microsoft Entra ID (a ``tid`` claim) of a tenant ``tenants`` lists, ``preferred_username``, the sign-in name that
+  tenant's admin sets;
+- app ``roles`` count only from a tenant ``tenants`` lists: any tenant's admin can assign their own users a role of
+  the same name on a multi-tenant app. So an ``access.yml`` naming ``roles`` needs ``tenants`` (``Access``), and so
+  does one listing a Microsoft provider (``unbound_microsoft``: the board reads which providers are Microsoft's from
+  ``secrets.toml``). Group ids are unique across tenants and count from anywhere;
 - a domain is the email's, or Google Workspace's ``hd`` claim;
-- with ``tenants``, a Microsoft sign-in from another tenant is refused before anything else.
+- with ``tenants``, a Microsoft sign-in from another tenant is refused before anything else. ``tenants`` binds Entra
+  ID only: Google and other providers send no ``tid``, ``allow`` is what restricts them (``warnings``).
 """
 
 from __future__ import annotations
@@ -37,9 +43,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from yamlboard.schema import ACCESS_FILE
+from yamlboard.schema import ACCESS_FILE, ACCESS_FILES
 
 
 class AccessError(ValueError):
@@ -100,18 +106,22 @@ def _strings(value: Any) -> frozenset[str]:
     return frozenset()
 
 
-def reader(claims: Mapping[str, Any]) -> Reader:
-    """The reader behind an ID token's ``claims`` (``st.user``), keeping only what the provider vouches for."""
+def reader(claims: Mapping[str, Any], tenants: Iterable[str] = ()) -> Reader:
+    """The reader behind an ID token's ``claims`` (``st.user``), keeping only what the provider vouches for. The
+    sign-in name and the app roles of an Entra ID token count only when its tenant is one of ``tenants``: another
+    tenant's admin sets both for their own users."""
     tenant = str(claims["tid"]) if claims.get("tid") else None
+    trusted = tenant is not None and tenant.lower() in _lower(tenants)
     email = None
     if claims.get("email") and claims.get("email_verified") is True:
         email = str(claims["email"])
-    elif tenant and "@" in str(claims.get("preferred_username") or ""):
+    elif trusted and "@" in str(claims.get("preferred_username") or ""):
         email = str(claims["preferred_username"])
     email = email.strip().lower() if email else None
     domain = str(claims["hd"]).lower() if claims.get("hd") else email.rpartition("@")[2] if email else None
-    return Reader(email=email, domain=domain, tenant=tenant, groups=_strings(claims.get("groups")),
-                  roles=_strings(claims.get("roles")), name=str(claims.get("name") or email or ""))
+    roles = _strings(claims.get("roles")) if trusted else frozenset()
+    return Reader(email=email, domain=domain, tenant=tenant, groups=_strings(claims.get("groups")), roles=roles,
+                  name=str(claims.get("name") or email or ""))
 
 
 class Access(BaseModel):
@@ -136,6 +146,33 @@ class Access(BaseModel):
     @classmethod
     def _tenant_case(cls, v: Any) -> Any:
         return _lower(v) if isinstance(v, (list, tuple)) else v
+
+    @model_validator(mode="after")
+    def _roles_need_tenants(self) -> Access:
+        """App roles from any tenant would grant anything: ``roles`` counts only with the tenants to trust."""
+        named = [n for n, who in [("allow", self.allow), *(("rights." + k, w) for k, w in self.rights.items())]
+                 if who is not None and who.roles]
+        if named and not self.tenants:
+            raise ValueError(f"{', '.join(named)}: `roles` needs `tenants`, the Entra ID tenants whose app roles "
+                             "count (any tenant can assign its own users a role of that name)")
+        return self
+
+    def reader(self, claims: Mapping[str, Any]) -> Reader:
+        """The reader behind ``claims``, trusting the sign-in name and roles of the listed tenants only."""
+        return reader(claims, self.tenants)
+
+    def unbound_microsoft(self, microsoft: Iterable[str]) -> list[str]:
+        """The Microsoft Entra ID providers among ``microsoft`` that this file lists without ``tenants``: any
+        tenant's accounts would sign in. The caller says which providers are Microsoft's (``secrets.toml``)."""
+        return [] if self.tenants else [n for n in self.providers if n in set(microsoft)]
+
+    def warnings(self) -> list[str]:
+        """What loads but is likely a mistake."""
+        if self.allow is None and len(self.providers) > 1:
+            return [(f"no `allow` with {len(self.providers)} providers: any account they sign in may open the "
+                     "board. `tenants` binds Microsoft Entra ID only: add `allow` (domains, emails, groups) to "
+                     "restrict the others")]
+        return []
 
     def refusal(self, who: Reader) -> str | None:
         """Why this reader may not open the board; None: they may."""
@@ -163,12 +200,16 @@ def can_see(report_rights: Iterable[str], held: frozenset[str] | None) -> bool:
 
 
 def load(folder: str | Path | None) -> Access | None:
-    """``access.yml`` of the reports' ``folder``; None when there is none (the board then signs nobody in)."""
+    """``access.yml`` (or ``access.yaml``) of the reports' ``folder``; None when there is none (the board then signs
+    nobody in). Both at once is refused: the board would not know which rules hold."""
     if folder is None:
         return None
-    path = Path(folder) / ACCESS_FILE
-    if not path.is_file():
+    found = [Path(folder) / name for name in ACCESS_FILES if (Path(folder) / name).is_file()]
+    if len(found) > 1:
+        raise AccessError(f"{folder}: both {ACCESS_FILE} and {ACCESS_FILES[1]}: keep one")
+    if not found:
         return None
+    path = found[0]
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):

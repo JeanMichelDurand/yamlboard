@@ -3196,7 +3196,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6" },
     { name = "snowflake-sqlalchemy", marker = "extra == 'snowflake'", specifier = ">=1.7" },
     { name = "sqlalchemy", specifier = ">=2" },
-    { name = "streamlit", specifier = ">=1.45" },
+    { name = "streamlit", specifier = ">=1.61" },
 ]
 provides-extras = ["postgres", "snowflake", "oracle", "mariadb", "auth", "ssh"]
 

@@ -9,6 +9,7 @@ report should be allowed to do, so review them before publishing the file.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 from collections.abc import Mapping
 from decimal import Decimal
@@ -56,8 +57,8 @@ def to_url(conn: str) -> str:
                          "or a SQLAlchemy URL")
     if "://" in conn:
         return conn
-    if conn.endswith((".db", ".sqlite", ".sqlite3")) and _is_sqlite(conn):
-        return f"sqlite:///file:{conn}?mode=ro&uri=true"
+    if conn.endswith((".db", ".sqlite", ".sqlite3")) and _is_sqlite(os.path.expanduser(conn)):
+        return _sqlite_url(os.path.expanduser(conn))
     if conn.endswith((".duckdb", ".db", ".ddb")) or conn == ":memory:":
         return _duckdb_file(conn)
     raise ValueError(f"not a connection URL: {conn!r}")
@@ -73,6 +74,19 @@ def _is_sqlite(path: str) -> bool:
             return f.read(len(SQLITE_HEADER)) == SQLITE_HEADER
     except OSError:
         return False
+
+
+def _sqlite_url(path: str) -> str:
+    """A read-only SQLAlchemy URL for the SQLite file at ``path``. SQLite reads the name as a URI (``uri=true``):
+    ``?``, ``#`` and ``%`` are quoted, a Windows path becomes ``/C:/dir/a.db`` (``//server/share/a.db`` for a share).
+    Quoted twice: SQLAlchemy unquotes the database part once before SQLite sees it."""
+    if os.sep == "\\" or re.match(r"[A-Za-z]:\\", path) or path.startswith("\\\\"):  # else a name's own \\
+        path = path.replace("\\", "/")
+    if re.match(r"[A-Za-z]:/", path):
+        path = "/" + path
+    elif path.startswith("//"):  # \\server\share: SQLite reads file://server as a host name it refuses
+        path = "//" + path
+    return f"sqlite:///file:{quote(quote(path, safe='/:'), safe='/:')}?mode=ro&uri=true"
 
 
 def _duckdb_file(path: str) -> str:

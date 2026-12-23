@@ -245,3 +245,36 @@ def test_draft_offers_no_median_where_the_database_has_none():
     measures = {f["name"]: f.get("measures") for f in without["result_columns"]}
     assert "median" in {f["name"]: f.get("measures") for f in with_median["result_columns"]}["amount"]
     assert measures["amount"] == ["sum", "avg", "min", "max"]
+
+
+@pytest.mark.parametrize("name", ["a?b.db", "a#b.db", "a%41b.db", "a b.db"])
+def test_to_url_opens_a_sqlite_file_whose_path_needs_quoting(tmp_path, name):
+    # Before the fix the raw path went into the URI: `?` and `#` cut it, `%41` read as `A`, another file opened.
+    import sqlite3
+
+    import sqlalchemy as sa
+
+    folder = tmp_path / "x#y"
+    folder.mkdir()
+    with sqlite3.connect(folder / name) as con:
+        con.execute("create table t (x text)")
+        con.execute("insert into t values (?)", (name,))
+    con.close()
+    engine = sa.create_engine(discover.to_url(str(folder / name)))
+    with engine.connect() as c:
+        assert c.execute(sa.text("select x from t")).scalar() == name
+    engine.dispose()
+
+
+def test_to_url_expands_the_home_directory_of_a_sqlite_path(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    sqlite3.connect(tmp_path / "app.db").execute("create table t (x)").connection.close()
+    assert discover.to_url("~/app.db") == f"sqlite:///file:{tmp_path}/app.db?mode=ro&uri=true"
+
+
+def test_sqlite_url_of_windows_paths():
+    assert discover._sqlite_url(r"C:\data\my app.db") == "sqlite:///file:/C:/data/my%2520app.db?mode=ro&uri=true"
+    assert discover._sqlite_url(r"\\srv\share\a.db") == "sqlite:///file:////srv/share/a.db?mode=ro&uri=true"
+    assert discover._sqlite_url("/home/a\\b.db") == "sqlite:///file:/home/a%255Cb.db?mode=ro&uri=true"  # POSIX name

@@ -156,7 +156,8 @@ def charts_of(app):
 
 def test_the_dashboard_page_draws_every_cell(board):
     board.run()
-    assert not board.exception and not board.error and not board.warning
+    # The sidebar warns that the examples name `rights` without an access.yml: the page itself warns of nothing.
+    assert not board.exception and not board.error and not board.main.warning
     assert board.title[0].value == "Overview"
     specs = [json.loads(c.proto.spec) for c in charts_of(board)]
     assert len(specs) == 3

@@ -561,7 +561,7 @@ class Report(_Model):
     view: View = View()
     map: MapDef | None = None  # the fields that place a row on a map: the Map view
     graph: GraphDef | None = None  # the fields that link two nodes: the Graph view
-    rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"))  # parsed, not enforced yet
+    rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"))  # enforced by access.yml
     formats: tuple[str, ...] = ()
     readme: str = ""
     filename: str | None = None
@@ -729,6 +729,7 @@ def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
 
 DATASOURCES_FILE = "datasources.yml"
 ACCESS_FILE = "access.yml"  # who may read what (access.py): not a report either
+ACCESS_FILES = (ACCESS_FILE, "access.yaml")  # access.py reads either, as the reports' loader skips either
 
 
 def parse_report(text: str, source: str = "<text>") -> Report:
