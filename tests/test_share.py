@@ -57,3 +57,9 @@ def test_a_bomb_is_refused_not_unpacked():
     assert len(bomb) < 10_000
     with pytest.raises(share.ShareError, match="too large"):
         share.decode("1." + base64.urlsafe_b64encode(bomb).decode().rstrip("="))
+
+
+def test_a_link_cut_short_says_so():
+    token = share.encode(YAML, QUERY)
+    with pytest.raises(share.ShareError, match="cut short"):
+        share.decode(token[: len(token) // 2])

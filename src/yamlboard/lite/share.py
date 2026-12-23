@@ -48,8 +48,10 @@ def decode(token: str) -> tuple[str, dict[str, str]]:
     try:
         unpacker = zlib.decompressobj()
         raw = unpacker.decompress(base64.urlsafe_b64decode(packed + "=" * (-len(packed) % 4)), MAX_YAML * 2)
-        if unpacker.unconsumed_tail or not unpacker.eof:
+        if unpacker.unconsumed_tail:
             raise ShareError("This link is too large to open.")
+        if not unpacker.eof:  # the deflate stream ends early: the link was cut short
+            raise ShareError("This link is damaged: it may have been cut short when it was copied.")
         body = json.loads(raw.decode("utf-8"))
     except ShareError:
         raise
