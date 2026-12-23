@@ -318,7 +318,8 @@ LOG_FORMATS: dict[str, LogFormat] = {
     ),
     "python": LogFormat(
         "Python logging (time level logger message)",
-        r"^(?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) (?P<level>[A-Z]+) (?P<logger>\S+) (?P<message>.*)$",
+        r"^(?P<time>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[,.]\d{3}(?:Z|[+-]\d{2}:\d{2})?) (?P<level>[A-Z]+) "
+        r"(?P<logger>\S+) (?P<message>.*)$",
         _cols(Column("time", FieldType.TIMESTAMP)),
         "yamlboard's own log has this format.",
     ),

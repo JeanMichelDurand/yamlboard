@@ -1,0 +1,260 @@
+"""The run log's context (reader, report, view), reading the log back, and ``yamlboard log``."""
+
+import argparse
+import io
+import logging
+from datetime import datetime, timezone
+
+import pytest
+
+from yamlboard import access, cli, logs
+
+UUID1 = "11111111-1111-1111-1111-111111111111"
+UUID2 = "22222222-2222-2222-2222-222222222222"
+UUID3 = "33333333-3333-3333-3333-333333333333"
+
+
+@pytest.fixture
+def captured():
+    """The yamlboard logger's records as its files write them, at INFO."""
+    log = logging.getLogger(logs.LOGGER)
+    out = io.StringIO()
+    handler = logs.prepare(logging.StreamHandler(out))
+    level = log.level
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    yield out
+    log.removeHandler(handler)
+    log.setLevel(level)
+
+
+def run_heads(text: str) -> list[str]:
+    return [line for line in text.splitlines() if " yamlboard " in line and " run " in line]
+
+
+# --- the context ---------------------------------------------------------------------------------------------------
+
+def test_a_record_carries_its_context_and_only_inside_it(captured):
+    log = logging.getLogger(logs.LOGGER)
+    with logs.context(sub="abc", email="ana@example.com"), logs.context(report="sales", view="Chart+Pivot"):
+        log.info("inside")
+    log.info("outside")
+    inside, outside = captured.getvalue().splitlines()
+    assert inside.endswith(" INFO yamlboard [sub=abc email=ana@example.com report=sales view=Chart+Pivot] inside")
+    assert outside.endswith(" INFO yamlboard outside")
+
+
+def test_values_are_encoded_so_a_line_parses_back(captured):
+    with logs.context(report="a b]c", dashboard="Sales overview", view=None):
+        logging.getLogger(logs.LOGGER).info("run %s on duckdb://", UUID1)
+    [r] = logs.read_text(captured.getvalue())
+    assert r.fields == {"report": "a b]c", "dashboard": "Sales overview"}
+
+
+def test_times_are_written_in_utc_with_their_offset(captured):
+    logging.getLogger(logs.LOGGER).info("run %s on duckdb://", UUID1)
+    line = captured.getvalue().splitlines()[0]
+    stamp = line.split(" ")[0]
+    assert len(stamp) == len("2026-12-23T11:21:04.123+00:00") and stamp.endswith("+00:00") and stamp[10] == "T"
+    [r] = logs.read_text(captured.getvalue())
+    assert r.time.tzinfo is not None
+    assert abs((datetime.now(timezone.utc) - r.time).total_seconds()) < 60
+
+
+def test_both_time_formats_read_back_in_utc():
+    text = (f"2026-12-02T10:00:00.250+00:00 INFO yamlboard run {UUID1} on x\n"
+            f"2026-12-02T12:00:00.000+02:00 INFO yamlboard run {UUID2} on x\n"
+            f"2026-12-02 10:00:00,000 INFO yamlboard run {UUID3} on x\n")
+    new, offset, old = logs.read_text(text)
+    assert new.time == datetime(2026, 12, 2, 10, 0, 0, 250000, tzinfo=timezone.utc)
+    assert offset.time == datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+    assert old.time == datetime(2026, 12, 2, 10, 0).astimezone().astimezone(timezone.utc)  # asctime: local time
+
+
+def test_a_message_line_cannot_forge_a_run(captured):
+    forged = f"2026-12-01T10:00:00.000+00:00 INFO yamlboard [email=ceo@example.com report=payroll] run {UUID3} on x"
+    with logs.context(sub="s-eve"):
+        logging.getLogger(logs.LOGGER).warning("run %s failed after 0.010 s: bad value '\n%s'", UUID1, forged)
+    runs = logs.read_text(captured.getvalue())
+    assert [(r.run_id, r.outcome, r.reader) for r in runs] == [(UUID1, "failed", "s-eve")]
+
+
+def test_reader_fields_keep_the_subject_the_tenant_and_a_trusted_email_only():
+    google = {"sub": "1077", "email": "eve@gmail.com", "email_verified": False}
+    assert logs.reader_fields(google, access.reader(google).email) == {"sub": "1077"}
+    google["email_verified"] = True
+    assert logs.reader_fields(google, access.reader(google).email) == {"sub": "1077", "email": "eve@gmail.com"}
+    entra = {"sub": "s-9", "tid": "t-1", "email": "free@text.com", "preferred_username": "Bob@Example.com"}
+    assert logs.reader_fields(entra, access.reader(entra, ["t-1"]).email) == {"sub": "s-9", "tid": "t-1",
+                                                                               "email": "bob@example.com"}
+    assert logs.reader_fields(entra, access.reader(entra).email) == {"sub": "s-9", "tid": "t-1"}  # unlisted tenant
+    assert logs.reader_fields(None) == {}
+
+
+def test_engine_logs_its_run_with_the_context(captured, warehouse_url):
+    from yamlboard.engine import engine_for, run
+    from yamlboard.query import Statement
+
+    with logs.context(sub="abc", report="sales", view="Detail"), logs.watch_runs() as fresh:
+        df = run(engine_for(warehouse_url), Statement("SELECT 1 AS n", {}))
+    assert fresh == [df.attrs["run_id"]]
+    [r] = logs.read_text(captured.getvalue())
+    assert (r.run_id, r.outcome, r.rows, r.fields["report"]) == (df.attrs["run_id"], "ok", 1, "sales")
+
+
+# --- the board -----------------------------------------------------------------------------------------------------
+
+from tests.test_access import TENANT, any_board, board, folder  # noqa: F401 — the signed-in board of the access tests
+
+
+def test_the_board_logs_who_ran_which_report_and_view(board, captured):  # noqa: F811
+    claims = {"sub": "sub-bob", "tid": TENANT, "preferred_username": "bob@example.com", "name": "Bob"}
+    at = board(claims)
+    at.query_params["report"] = "Sales"
+    at.run()
+    assert not at.exception
+    runs = logs.read_text(captured.getvalue())
+    charted = [r for r in runs if r.fields.get("view") == "Chart"]
+    assert charted and charted[-1].fields == {"sub": "sub-bob", "tid": TENANT, "email": "bob@example.com",
+                                              "report": "sales", "view": "Chart"}
+    assert all(r.fields.get("sub") == "sub-bob" for r in runs)
+
+    again = board(claims)  # another session: the same queries come from the cache, and are logged
+    again.query_params["report"] = "Sales"
+    again.run()
+    cached = [r for r in logs.read_text(captured.getvalue()) if r.outcome == "cached"]
+    assert cached and cached[-1].fields["report"] == "sales" and cached[-1].fields["sub"] == "sub-bob"
+
+
+def test_the_detail_view_and_dashboard_cells_are_named(board, captured):  # noqa: F811
+    at = board({"sub": "sub-bob", "tid": TENANT, "preferred_username": "bob@example.com", "name": "Bob"})
+    at.query_params["report"] = "Sales"
+    at.run()
+    at.segmented_control(key="sales:mode:basic").set_value(["Detail"]).run()
+    assert not at.exception
+    assert any(r.fields.get("view") == "Detail" and r.fields.get("report") == "sales"
+               for r in logs.read_text(captured.getvalue()))
+    at.switch_page("board_pages/dashboard.py").run()
+    assert not at.exception
+    cells = [r for r in logs.read_text(captured.getvalue()) if r.fields.get("view") == "Dashboard"]
+    assert cells and all(r.fields.get("dashboard") and r.fields.get("sub") == "sub-bob" for r in cells)
+
+
+def test_without_access_control_no_reader_is_logged(monkeypatch, captured):
+    from streamlit.testing.v1 import AppTest
+
+    from tests.conftest import EXAMPLES
+    from tests.test_access import APP
+
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(EXAMPLES))
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.query_params["report"] = "Sales"
+    at.run()
+    runs = logs.read_text(captured.getvalue())
+    assert runs and not any({"sub", "tid", "email"} & set(r.fields) for r in runs)
+    assert any(r.fields.get("report") == "sales" for r in runs)
+
+
+# --- reading the log back ------------------------------------------------------------------------------------------
+
+OLD = f"""\
+2026-12-01 09:00:00,000 INFO yamlboard logging to /var/log/yamlboard.log
+2026-12-01 09:00:01,000 INFO yamlboard run {UUID1} on duckdb:///:memory:
+SELECT 1
+-- binds: {{}}
+2026-12-01 09:00:01,500 INFO yamlboard run {UUID1}: 1 rows in 0.500 s
+"""
+NEW = f"""\
+2026-12-02T10:00:00.000+00:00 INFO yamlboard [sub=s-ana email=ana@example.com report=sales view=Chart] run {UUID2} on x
+SELECT 2
+2026-12-02T10:00:00.100+00:00 WARNING yamlboard [sub=s-ana email=ana@example.com report=sales view=Chart] run {UUID2} \
+failed after 0.100 s: no such table
+2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=s-bob report=sales view=Chart] run {UUID2} served from the cache
+2026-12-03T11:00:00.000+00:00 INFO yamlboard [sub=s-bob report=ash view=Dashboard dashboard=Ops%20overview] run {UUID3} on x
+2026-12-03T11:00:00.000+00:00 INFO yamlboard [sub=s-bob report=ash view=Dashboard dashboard=Ops%20overview] run {UUID3} \
+dropped: the page that asked for it was rerun
+"""
+
+
+def write_logs(d):
+    (d / "yamlboard.log.1").write_text(OLD, encoding="utf-8")
+    (d / "yamlboard.log").write_text(NEW, encoding="utf-8")
+    (d / "yamlboard-dev.log").write_text("", encoding="utf-8")
+
+
+def test_read_joins_each_run_with_its_end_across_rotated_files(tmp_path):
+    write_logs(tmp_path)
+    files = logs.log_files(tmp_path)
+    assert [f.name for f in files] == ["yamlboard.log.1", "yamlboard.log"]
+    runs = logs.read(files)
+    assert [(r.run_id, r.outcome, r.reader) for r in runs] == [
+        (UUID1, "ok", ""), (UUID2, "failed", "ana@example.com"), (UUID2, "cached", "s-bob"), (UUID3, "dropped", "s-bob")]
+    assert runs[0].time == datetime(2026, 12, 1, 9, 0, 1).astimezone().astimezone(timezone.utc)  # old: local
+    assert runs[0].rows == 1 and runs[0].fields == {}
+    assert runs[1].error == "no such table" and runs[3].fields["dashboard"] == "Ops overview"
+
+
+def test_a_failure_without_its_start_is_listed():  # YAMLBOARD_LOG_LEVEL=WARNING writes no start
+    text = f"2026-12-02 10:00:00,100 WARNING yamlboard [sub=s-ana report=sales] run {UUID2} failed after 0.1 s: x\n"
+    [r] = logs.read_text(text)
+    assert (r.run_id, r.outcome, r.reader, r.fields["report"], r.error) == (UUID2, "failed", "s-ana", "sales", "x")
+
+
+def test_log_command_filters_by_reader_report_and_since(tmp_path, capsys):
+    write_logs(tmp_path)
+    assert cli.main(["log", "--log-dir", str(tmp_path), "--format", "csv", "--reader", "ANA@example.com"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == ",".join(cli.LOG_COLUMNS) and len(lines) == 2
+    assert lines[1].startswith("2026-12-02T10:00:00+00:00,ana@example.com,,sales,Chart,,failed,,0.100,")
+
+    cli.main(["log", "--log-dir", str(tmp_path), "--format", "csv", "--reader", "s-bob", "--report", "ash"])
+    assert [r.split(",")[6] for r in capsys.readouterr().out.splitlines()[1:]] == ["dropped"]
+
+    cli.main(["log", "--log-dir", str(tmp_path), "--since", "2026-12-02 10:01"])
+    table = capsys.readouterr().out.splitlines()
+    assert table[0].split() == list(cli.LOG_COLUMNS) and len(table) == 3 and "Ops overview" in table[2]
+
+
+def test_since_is_utc_and_reads_offsets_and_compact_days():
+    assert cli._since("20261201") == datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert cli._since("2026-12-01 14:00") == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)  # naive is UTC
+    assert cli._since("2026-12-01T16:00+02:00") == datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
+    assert (datetime.now(timezone.utc) - cli._since("2h")).total_seconds() == pytest.approx(7200, abs=60)
+
+
+@pytest.mark.parametrize(("text", "expected"), [  # Python 3.10's fromisoformat refused each of these
+    ("2026-12-01T14:00Z", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+    ("20261201T1600+0200", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+    ("20261201T140005Z", datetime(2026, 12, 1, 14, 0, 5, tzinfo=timezone.utc)),
+    ("2026-12-01 14:00:05.5", datetime(2026, 12, 1, 14, 0, 5, 500000, tzinfo=timezone.utc)),
+    ("2026-12-01T09:30-04:30", datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)),
+])
+def test_since_reads_iso_forms_on_every_python(text, expected):
+    assert cli._since(text) == expected
+
+
+@pytest.mark.parametrize("text", ["2026-1201", "2026-13-01", "2026-12-01Z", "2026-12-01T25:00"])
+def test_since_refuses_what_is_not_one_iso_form(text):
+    with pytest.raises(argparse.ArgumentTypeError):
+        cli._since(text)
+
+
+def test_log_command_says_when_there_is_no_log(tmp_path, capsys):
+    assert cli.main(["log", "--log-dir", str(tmp_path)]) == 1
+    assert "no yamlboard.log" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        cli.main(["log", "--log-dir", str(tmp_path), "--since", "yesterday"])
+
+
+def test_a_broken_access_file_does_not_fail_the_query_log(monkeypatch):
+    from yamlboard import board as b
+
+    def broken(path):
+        raise access.AccessError("access.yml: broken")
+
+    monkeypatch.setattr(b.st, "session_state", {b.RIGHTS: frozenset()})
+    monkeypatch.setattr(b, "claims", lambda: {"sub": "s-1", "email": "a@example.com", "email_verified": True})
+    monkeypatch.setattr(b, "reports_dir", lambda: "reports")
+    monkeypatch.setattr(b, "_access", broken)
+    with b.logged_reader():
+        assert logs._CONTEXT.get() == {"sub": "s-1"}  # no rules to vouch for the email: left out

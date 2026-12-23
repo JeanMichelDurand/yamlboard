@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 import pandas as pd
 import streamlit as st
 
-from yamlboard import access, uploads
+from yamlboard import access, logs, uploads
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
 from yamlboard.schema import Report
@@ -89,6 +89,17 @@ def _access(folder: str) -> access.Access | None:
 def claims() -> dict[str, Any] | None:
     """The signed-in reader's ID-token claims; None: nobody is signed in."""
     return st.user.to_dict() if st.user.is_logged_in else None
+
+
+def logged_reader() -> AbstractContextManager[None]:
+    """The runs in the block are logged with the reader ``gate`` signed in; without access control, with nobody.
+    The email is the one the access rules trust (``Access.reader``), never a claim taken as it is."""
+    signed = claims() if RIGHTS in st.session_state else None
+    try:  # a fragment rerun skips `gate`: a file broken since then fails the next full run, not this query
+        rules = _access(str(reports_dir())) if signed else None
+    except access.AccessError:
+        rules = None
+    return logs.context(**logs.reader_fields(signed, rules.reader(signed).email if rules else None))
 
 
 def _auth_secrets() -> Mapping[str, Any]:
@@ -276,8 +287,12 @@ def _fetch(url: str, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> 
 
 
 def fetch(url: str, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+    """The result, its run logged with the signed-in reader; a result the cache serves is logged too."""
     slot = cache_key()
-    return _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl())(url, sql, binds, slot)
+    with logged_reader(), logs.watch_runs() as fresh:
+        df = _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl())(url, sql, binds, slot)
+        logs.served(df.attrs.get("run_id"), fresh)
+    return df
 
 
 def _columns(url: str, definition: str, params: dict[str, Any]) -> dict[str, str]:
@@ -292,9 +307,10 @@ def resolved_columns(url: str, definition: str, params: dict[str, Any]) -> dict[
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit."""
     slot = cache_key()
-    if slot is None:
-        return _columns(url, definition, params)
-    return cached(_resolved_columns, cache_ttl())(url, definition, params, slot)
+    with logged_reader():
+        if slot is None:
+            return _columns(url, definition, params)
+        return cached(_resolved_columns, cache_ttl())(url, definition, params, slot)
 
 
 def auto_refresh(key: str, every: float | None) -> None:
