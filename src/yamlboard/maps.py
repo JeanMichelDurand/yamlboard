@@ -1,9 +1,9 @@
 """The Map view: a report's rows on a map, each a point or gathered by zoom.
 
 When nearly every row has a place of its own (``query.map_points_fit``, or ``map: {mode: points}``), each row is a
-point, sized or coloured by its own value of the measure, and nothing is gathered. Otherwise the database groups the rows into the cells of a grid (``query.map_cells``), as fine as ``query.MAX_CELLS`` cells
-allow: every distinct place when they are fewer. The browser then gathers the cells into clusters by zoom
-(MapLibre's own clustering): zoomed out, a circle per area; zoomed in, the cells, then the points. A cluster adds
+point, sized or coloured by its own value of the measure, and nothing is gathered. Otherwise the
+database groups the rows into the cells of a grid (``query.map_cells``), as fine as ``query.MAX_CELLS`` cells allow: every
+distinct place when they are fewer. The browser then gathers the cells into clusters by zoom (MapLibre's own clustering): zoomed out, a circle per area; zoomed in, the cells, then the points. A cluster adds
 its cells' parts up (rows, sums, counts, mins, maxes), so its measure is the one of its rows, an average included.
 
 A count or a sum sizes the circles; an average, a min or a max colours them, sized by their rows. A click on a
@@ -349,8 +349,8 @@ def map_chart(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, *, key: st
               color: str = "#2A78D6", signature: str = "", height: int | str = HEIGHT,
               points: bool = False, value_label: str = "") -> None:
     """``cells`` (``query.map_cells``' result) on a map, clustered by zoom; with ``points``, ``query.map_points``'
-    rows, each drawn. ``signature`` names the query: the
-    map keeps its zoom and place over reruns with the same one. ``height``: pixels, or a CSS length
+    rows, each drawn. ``signature`` names the query: the map keeps its zoom and place over reruns with the same
+    one. ``height``: pixels, or a CSS length
     (``calc(100vh - 200px)``)."""
     # Registered on each call, as sort_table: the registry is the runtime's (each AppTest has its own).
     component = st.components.v2.component("yamlboard_map", html=HTML, css=CSS, js=JS)

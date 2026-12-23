@@ -51,4 +51,4 @@ and the dashboard's variables (`Region: North, South`, `Amount: 10 to 50`, `City
 A cell of a report with a `map` section draws the report's map in place of a chart when its saved view was on the Map
 without the Chart (`"views": {"basic": ["Map"]}` in the cell's `view`), or when the view has no `rows`, as the Reports
 page opens it. The map shows the view's first measure (a count, sum, average, min or max) over the cell's period and
-filters, and has the cell's height. A view saved on both the Map and the Chart draws the chart: a cell is one picture.
+filters, as points or gathered by the report's `map.mode`, and has the cell's height. A view saved on both the Map and the Chart draws the chart: a cell is one picture.
