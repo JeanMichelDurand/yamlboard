@@ -1061,9 +1061,18 @@
       "type": "string"
     },
     "sql": {
-      "description": "The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`)",
+      "description": "The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet",
       "title": "Sql",
       "type": "string"
+    },
+    "snippets": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder",
+      "title": "Snippets",
+      "type": "object"
     },
     "parameters": {
       "default": [],

@@ -33,6 +33,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | Path | What it does |
 |---|---|
 | `src/yamlboard/schema.py` | The report YAML schema (pydantic): fields, permissions, view, map, graph |
+| `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads |
 | `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
 | `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
