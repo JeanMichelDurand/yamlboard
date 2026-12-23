@@ -604,7 +604,10 @@ dashboards' directory. The example is
 ## Run log
 
 Logging is compulsory. Each statement run on a database gets a UUID. The `yamlboard` logger writes it with the
-connection (password hidden), the SQL and its binds, then the rows and the time; a failed run is a `WARNING`.
+connection as `datasources.yml` writes it (`${VAR}` kept, password hidden), the SQL and its binds, then the rows and
+the time; a failed run is a `WARNING`. A `${VAR}` in the password or the query string (a token, a key) is a secret:
+its value is never written to the log or shown in an error, and a driver message that quotes it shows `${VAR}` in
+its place. A `${VAR}` elsewhere (a host, a port, a path) is not hidden.
 
 - **Where:** `logs/` in the directory you start yamlboard from (git-ignored), or another directory with
   `--log-dir DIR` (`YAMLBOARD_LOG_DIR`). The board writes `yamlboard.log`, the dev app `yamlboard-dev.log`,

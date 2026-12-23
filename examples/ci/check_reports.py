@@ -21,7 +21,7 @@ import sys
 import time
 
 from yamlboard import query as q
-from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, run
+from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
 
 
 def parse_params(items: list[str]) -> dict[str | None, dict[str, str]]:
@@ -54,7 +54,7 @@ def check(ws: Workspace, params: dict[str | None, dict[str, str]], probe_only: b
             if not probe_only:
                 run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
         except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
-            errors.append(f"report {report.id!r}: {e}")
+            errors.append(f"report {report.id!r}: {redact(str(e))}")  # no secret of the URL in the CI log
             continue
         print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
     return errors

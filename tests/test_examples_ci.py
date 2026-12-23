@@ -8,7 +8,6 @@ import duckdb
 import pytest
 
 from tests.conftest import EXAMPLES
-from yamlboard.engine import engine_for
 
 SCRIPT = Path(__file__).parents[1] / "examples" / "ci" / "check_reports.py"
 spec = importlib.util.spec_from_file_location("check_reports", SCRIPT)
@@ -20,17 +19,10 @@ TODAY = datetime.now(timezone.utc).date()
 
 @pytest.fixture
 def catalog(tmp_path, monkeypatch):
-    """The DuckDB file examples/reports/duckdb/catalog.yml reads.
-
-    ``engine_for`` caches by the URL as written, ``${YAMLBOARD_DUCKDB}`` unexpanded: cleared on both sides, so no
-    other test reads this file through a cached engine.
-    """
+    """The DuckDB file examples/reports/duckdb/catalog.yml reads."""
     path = tmp_path / "catalog.duckdb"
     duckdb.connect(str(path)).close()
     monkeypatch.setenv("YAMLBOARD_DUCKDB", str(path))
-    engine_for.cache_clear()
-    yield
-    engine_for.cache_clear()
 
 
 def _args(*extra: str) -> list[str]:
