@@ -37,7 +37,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (access.ReaderRule, "reader rules (reader.NAME[])", "reader-rules"),
 )
 # Set by the loader, never read from the file.
-INTERNAL = {(schema.Report, "folder"), (schema.Report, "filename")}
+INTERNAL = {(schema.Report, "folder"), (schema.Report, "path"), (schema.Report, "filename")}
 
 # The value lists, with their anchors (explicit, attr_list: a slug of `parameters[]` is not obvious).
 ENUMS: tuple[tuple[type[Enum], str, str], ...] = (

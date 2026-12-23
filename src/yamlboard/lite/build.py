@@ -13,6 +13,8 @@ import xml.etree.ElementTree as ET
 from html import escape
 from pathlib import Path
 
+from yamlboard.lite import gallery
+
 STLITE = "1.9.2"  # Streamlit 1.62 on Pyodide 0.29 (Python 3.13)
 REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"]  # pandas comes with stlite's Streamlit
 PACKAGE = Path(__file__).resolve().parent.parent
@@ -64,7 +66,7 @@ INDEX = """<!doctype html>
         <li>Chart, pivot, filter and sort the result, then draft a <a href="{repo}">yamlboard</a> report: a SQL
           query in YAML that says, per column, what its readers may filter, group and aggregate.</li>
       </ul>
-      <p>Open source (MIT): <a href="{repo}">source, documentation and releases on GitHub</a>,
+{examples}      <p>Open source (MIT): <a href="{repo}">source, documentation and releases on GitHub</a>,
         <a href="https://pypi.org/project/yamlboard/">pip install yamlboard</a>.</p>
     </main>
   </div>
@@ -76,7 +78,10 @@ INDEX = """<!doctype html>
       requirements: {requirements},
       entrypoint: "streamlit_app.py",
       streamlitConfig: {config},
-      files: Object.fromEntries(files.map((p) => [p, {{ url: url(p) }}])),
+      files: {{
+        ...Object.fromEntries(files.map((p) => [p, {{ url: url(p) }}])),
+        "gallery_base.txt": {{ data: new URL("gallery/", location.href).href }},
+      }},
     }}, document.getElementById("root"));
   </script>
 </body>
@@ -160,8 +165,46 @@ def sources() -> dict[str, Path]:
     return out
 
 
-def build(out_dir: str | Path, url: str | None = None) -> Path:
+GALLERY_FILES = ("report.yml", "README.md")  # a pack's files besides its data
+
+
+def copy_gallery(source: Path, out: Path) -> list[dict[str, str]]:
+    """Copy the packs listed in ``source/index.json`` (a pack: a folder with ``report.yml``, ``README.md`` and its
+    data file) to ``out/gallery/<id>/``, replacing it; the packs' entries for ``gallery.json``.
+
+    A pack that lacks a file stops the build: a link on the start page must open.
+    """
+    listed = json.loads((source / "index.json").read_text(encoding="utf-8"))
+    fields = {f for f in gallery.Pack.__dataclass_fields__}
+    target = out / "gallery"
+    if target.exists():
+        shutil.rmtree(target)
+    for entry in listed:
+        if set(entry) != fields:
+            raise ValueError(f"index.json, pack {entry.get('id')!r}: keys must be exactly {sorted(fields)}")
+        folder = source / entry["id"]
+        for name in (*GALLERY_FILES, entry["data"]):
+            if not (folder / name).is_file():
+                raise FileNotFoundError(f"gallery pack {entry['id']!r} has no {name} (looked in {folder})")
+            (target / entry["id"]).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(folder / name, target / entry["id"] / name)
+    return listed
+
+
+def _examples(packs: list[dict[str, str]]) -> str:
+    """The gallery as the page says it to a crawler (a link opens the pack, ``?example=<id>``)."""
+    if not packs:
+        return ""
+    items = "".join(f'        <li><a href="?example={escape(p["id"])}">{escape(p["title"])}</a>: '
+                    f'{escape(p["blurb"])}</li>\n' for p in packs)
+    return f"      <p>Examples, ready to open:</p>\n      <ul>\n{items}      </ul>\n"
+
+
+def build(out_dir: str | Path, url: str | None = None, gallery_dir: str | Path | None = None) -> Path:
     """Write the site into ``out_dir`` (its ``app/`` is replaced); the path of its ``index.html``.
+
+    ``gallery_dir``: the example packs (``examples/gallery``), copied to ``gallery/`` and offered on the start page;
+    none: no gallery.
 
     ``url``: where the site is published (``https://host/path/``). With it, the page names itself canonical, and
     ``sitemap.xml`` and ``llms.txt`` are written for search engines and AI assistants.
@@ -176,6 +219,10 @@ def build(out_dir: str | Path, url: str | None = None) -> Path:
     for rel, src in files.items():
         (app / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, app / rel)
+    packs = copy_gallery(Path(gallery_dir), out) if gallery_dir else []
+    if packs:
+        (app / gallery.MANIFEST).write_text(json.dumps(packs), encoding="utf-8")
+        files[gallery.MANIFEST] = app / gallery.MANIFEST
     (out / ".nojekyll").touch()  # GitHub Pages: serve the files as they are
     index = out / "index.html"
     located = (f'\n  <link rel="canonical" href="{escape(url)}">\n  <meta property="og:url" content="{escape(url)}">'
@@ -183,7 +230,7 @@ def build(out_dir: str | Path, url: str | None = None) -> Path:
     index.write_text(INDEX.format(stlite=STLITE, files=json.dumps(sorted(files)), config=json.dumps(streamlit_config()),
                                   requirements=json.dumps(REQUIREMENTS), title=escape(TITLE),
                                   description=escape(DESCRIPTION), image=IMAGE, repo=REPO, located=located,
-                                  ld=_ld(url)), encoding="utf-8")
+                                  ld=_ld(url), examples=_examples(packs)), encoding="utf-8")
     if url:
         _crawl_files(out, url)
     return index

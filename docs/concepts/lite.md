@@ -10,6 +10,9 @@ a CSV, JSON, Parquet, Excel, log or DuckDB file in; query it with SQL, chart and
 [stlite](https://github.com/whitphx/stlite) (Streamlit on Pyodide) and DuckDB-WASM, **entirely in the browser: the
 file never leaves the machine**.
 
+No file at hand? The start page opens one of three [example packs](../how-to/gallery.md): a small public dataset and
+its report, in one click.
+
 Build your own copy as a static site, for any static host:
 
 ```bash

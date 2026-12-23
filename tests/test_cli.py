@@ -195,3 +195,44 @@ def test_check_runs_a_row_level_security_report_as_a_reader_with_no_values(capsy
     """examples/rls binds :reader_regions: with no reader, it runs with IN (NULL) rather than failing."""
     assert main(["check", str(EXAMPLES.parent / "rls")]) == 0
     assert "ok     regional_sales" in capsys.readouterr().out
+
+
+def test_validate_format_github_annotates_the_report_file(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path.parent))   # the file= path is relative to the repository
+    (tmp_path / "bad.yml").write_text("id: x\ntitle: X\nsql: select 1\nfields: [{name: a, grains: [day]}]\n")
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n')
+    assert main(["validate", str(tmp_path), "--format", "github"]) == 1
+    out, err = capsys.readouterr()
+    assert f"::error file={tmp_path.name}/bad.yml,title=yamlboard error::" in out
+    assert "grains need a date" in err   # the text lines stay on stderr
+
+
+def test_check_format_github_annotates_a_loaded_report(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+    (tmp_path / "y.yml").write_text("id: y\ntitle: Y\nsql: select 1 as a\nfields: [{name: zz}]\n")
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n')
+    assert main(["check", str(tmp_path), "-p", "nobody:x=1", "--format", "github"]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("::error file=y.yml,") and "fields not in the SQL result" in line
+               for line in out)
+    assert "::error title=yamlboard error::-p nobody:...: no report 'nobody'" in out   # no file: no file=
+
+
+def test_github_escaping():
+    from yamlboard.cli import _escape
+    assert _escape("50% a\nb,c:d") == "50%25 a%0Ab,c:d"
+    assert _escape("C:/r,1.yml", prop=True) == "C%3A/r%2C1.yml"
+
+
+def test_text_format_prints_no_workflow_command(capsys):
+    assert main(["validate", str(EXAMPLES)]) == 0
+    assert "::" not in capsys.readouterr().out
+
+
+def test_github_file_outside_the_workspace_stays_absolute(tmp_path, monkeypatch):
+    from yamlboard.cli import _workspace_file
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path / "repo"))
+    assert _workspace_file(str(tmp_path / "other" / "x.yml")) == (tmp_path / "other" / "x.yml").as_posix()
+    monkeypatch.delenv("GITHUB_WORKSPACE")
+    monkeypatch.chdir(tmp_path)
+    assert _workspace_file("reports/x.yml") == "reports/x.yml"

@@ -11,6 +11,8 @@ what readers may do with it; yamlboard gives them a chart, a pivot and a table t
 fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite: CSV,
 Parquet, JSON and log files included.
 
+![A YAML report goes in, a dashboard comes out: the dev app edits a report, the board draws it, a JSON file lays out a dashboard](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/demo.gif)
+
 ![A yamlboard report: a weekly line chart of sales split by region, with its filters, grouping and measures](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/report.png)
 
 **[Try yamlboard lite in your browser](https://jeanmicheldurand.github.io/yamlboard/)** (nothing to install, your
@@ -76,6 +78,25 @@ yamlboard run reports                    # the board, on http://localhost:8501
 From a clone, `uv sync` then `uv run yamlboard run examples/reports` shows the examples. The
 [quickstart](https://jeanmicheldurand.github.io/yamlboard/docs/quickstart/) walks through it.
 
+### GitHub Action
+
+Check the reports on every pull request: the action validates each file, runs each report on its database, and
+annotates each error on its file.
+
+```yaml
+- uses: actions/checkout@v7
+- uses: JeanMichelDurand/yamlboard@v1.5.0
+  with:
+    reports: reports
+    extras: postgres,auth            # your database's driver; auth reads access.yml
+    params: |
+      start=2026-12-01
+      end=2026-12-07
+```
+
+Inputs, secrets and a complete workflow:
+[the GitHub Action](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/github-action/).
+
 ## Documentation
 
 **<https://jeanmicheldurand.github.io/yamlboard/docs/>**
@@ -93,8 +114,10 @@ From a clone, `uv sync` then `uv run yamlboard run examples/reports` shows the e
 - How-to guides: DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite,
   [Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/),
   [reports in CI](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/ci/),
+  [the GitHub Action](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/github-action/),
   [scheduled exports](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/export/),
   [the run log and `yamlboard log`](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/run-log/).
+- [yamlboard compared with Metabase, Evidence, Redash and Streamlit](https://jeanmicheldurand.github.io/yamlboard/docs/compare/).
 - Reference: [every key of a report file](https://jeanmicheldurand.github.io/yamlboard/docs/reference/report-yaml/),
   [the command line](https://jeanmicheldurand.github.io/yamlboard/docs/reference/cli/).
 

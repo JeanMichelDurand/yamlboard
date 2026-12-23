@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0 (unreleased)
+
+### Added
+- **A GitHub Action** (`action.yml` at the root, composite): `uses: JeanMichelDurand/yamlboard@v1.5.0` runs
+  `yamlboard validate` and `yamlboard check` on a reports directory and annotates each error on its file in the pull
+  request. Inputs: the reports path, the Python version, a datasources file, extras, parameters. See
+  `docs/how-to/github-action.md` and `examples/ci/github-action.yml`.
+- **`--format github`** for `validate` and `check`: each warning and error also as a GitHub workflow command on
+  stdout, pointing at the report's file.
+
 ## 1.4.0 (unreleased)
 
 ### Added
