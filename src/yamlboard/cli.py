@@ -388,6 +388,8 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     _chart_engine(env, args)
     if args.datasources:
         env["YAMLBOARD_DATASOURCES"] = str(Path(args.datasources).resolve())
+    # The board is for readers: no Deploy button, no developer menu. A variable or a --client.toolbarMode wins.
+    env.setdefault("STREAMLIT_CLIENT_TOOLBAR_MODE", "viewer")
     return _streamlit("app.py", env, extra, args.log_dir, "yamlboard.log")
 
 

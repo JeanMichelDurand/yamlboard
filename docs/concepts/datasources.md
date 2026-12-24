@@ -29,7 +29,7 @@ account**: yamlboard rolls back every transaction, but the report SQL runs as wr
 | Database | Extra | How-to | What differs |
 |---|---|---|---|
 | DuckDB | none | [DuckDB and files](../how-to/duckdb.md) | Everything; also reads Parquet, CSV, JSON and logs |
-| PostgreSQL | `postgres` | [PostgreSQL](../how-to/postgresql.md) | Everything |
+| PostgreSQL | `postgres` | [PostgreSQL](../how-to/postgresql.md) | Everything; also [TimescaleDB](../how-to/postgresql.md#timescaledb) |
 | Snowflake | `snowflake` | [Snowflake](../how-to/snowflake.md) | Unquoted names fold to upper case. Its SQL is only checked as text so far |
 | Databricks SQL | `databricks` | [Databricks SQL](../how-to/databricks.md) | Unity Catalog. Its SQL is only checked as text and on a mocked connection so far |
 | BigQuery | `bigquery` | [BigQuery](../how-to/bigquery.md) | No `median`; grains are UTC timestamps. Checked as text and on a mocked connection so far |

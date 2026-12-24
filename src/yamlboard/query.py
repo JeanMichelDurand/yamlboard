@@ -509,7 +509,7 @@ class _Builder:
 
     def group_expr(self, g: Group) -> str:
         col = self.col(g.field)
-        return self.d.trunc(g.grain, col) if g.grain else col
+        return self.d.bucket(g.grain, col, _field(self.report, g.field).type) if g.grain else col
 
     def measure_expr(self, m: Measure) -> str:
         if m.aggregation is Aggregation.MEDIAN and not self.d.has_median:

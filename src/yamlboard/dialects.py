@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from functools import cached_property
 from typing import Any
 
-from yamlboard.schema import Aggregation, Grain, Report
+from yamlboard.schema import Aggregation, FieldType, Grain, Report
 
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # Reserved words: a plain name that is one of them is quoted. DuckDB's from ``duckdb_keywords()``, PostgreSQL's
@@ -87,6 +87,10 @@ class Dialect:
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"date_trunc('{grain.value}', {expr})"
 
+    def bucket(self, grain: Grain, expr: str, ftype: FieldType) -> str:
+        """The start of ``expr``'s ``grain`` period, for a group of a field of type ``ftype``."""
+        return self.trunc(grain, expr)
+
     def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
         """``integer``: ``expr`` is an integer field, whose sum some databases keep in its own type."""
         if agg is Aggregation.COUNT:
@@ -161,9 +165,46 @@ class DuckDB(Dialect):
 class Postgres(Dialect):
     name = "postgresql"
     reserved = frozenset(_POSTGRES_WORDS.split())
+    # TimescaleDB's own schemas, its chunks among them, are left out too: 50 relations beside a one-hypertable,
+    # one-aggregate database (TimescaleDB 2.32.3, 2026-12-24).
+    system_schemas = (*Dialect.system_schemas, "_timescaledb_cache", "_timescaledb_catalog", "_timescaledb_config",
+                      "_timescaledb_internal", "timescaledb_experimental", "timescaledb_information")
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\'"
+
+
+# ``time_bucket``'s width for each grain. It returns what ``date_trunc`` does, in less time. Wall clock, median of 7
+# runs, 10 million rows over a year in a hypertable, grouped with a sum (TimescaleDB 2.32.3 on PostgreSQL 17,
+# 2026-12-24), date_trunc -> time_bucket: hour 1692 -> 1014 ms, day 1808 -> 1012, week 1973 -> 996, month
+# 1837 -> 1411, quarter 1813 -> 1389, year 1783 -> 1376; minute, on one month of rows, 185 -> 126. Compressed
+# chunks: 14 to 31 % less.
+_BUCKETS = {Grain.MINUTE: "1 minute", Grain.HOUR: "1 hour", Grain.DAY: "1 day", Grain.WEEK: "1 week",
+            Grain.MONTH: "1 month", Grain.QUARTER: "3 months", Grain.YEAR: "1 year"}
+
+
+# The first version whose ``time_bucket`` takes a width in months: 2.7.2 refuses '1 month', '3 months' and '1 year'
+# ("interval defined in terms of month, year, century etc. not supported"), 2.8.0 takes them (tests/test_timescale.py
+# on both images, 2026-12-24).
+_MONTHLY_SINCE = (2, 8)
+_MONTHLY = (Grain.MONTH, Grain.QUARTER, Grain.YEAR)
+
+
+class TimescaleDB(Postgres):
+    """A PostgreSQL database with the timescaledb extension, installed in ``schema`` (``engine.dialect_of``).
+    ``version``: the extension's, as ``pg_extension`` gives it; one that does not read as a number counts as old."""
+
+    def __init__(self, schema: str, version: str) -> None:
+        self.time_bucket = f"{self.quote(schema)}.time_bucket"
+        number = re.match(r"(\d+)\.(\d+)", version)
+        self.monthly = bool(number) and (int(number[1]), int(number[2])) >= _MONTHLY_SINCE
+
+    def bucket(self, grain: Grain, expr: str, ftype: FieldType) -> str:
+        # Timestamp fields only: on a date column time_bucket returns a date, date_trunc a timestamptz. Its default
+        # origins start weeks on Monday and quarters in January, April, July and October, as date_trunc does.
+        if ftype is FieldType.TIMESTAMP and (self.monthly or grain not in _MONTHLY):
+            return f"{self.time_bucket}(INTERVAL '{_BUCKETS[grain]}', {expr})"
+        return self.trunc(grain, expr)
 
 
 class Snowflake(Dialect):

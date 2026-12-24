@@ -10,6 +10,7 @@ edit_uri: edit/main/docs/
 copyright: MIT licence
 exclude_docs: |
   images/*.md
+  images/*.py
   # design notes are for the people who change the code, and link into the repository
   design/
 

@@ -4,10 +4,10 @@ import pandas as pd
 import pytest
 
 from yamlboard import query as q
-from yamlboard.dialects import DIALECTS, Dialect, as_offered, for_name
+from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.engine import columns_for, dialect_of, engine_for, run
 from yamlboard.schema import Aggregation as A
-from yamlboard.schema import ChartType, Grain, MeasureDef, Report, ViewFilter
+from yamlboard.schema import ChartType, FieldType, Grain, MeasureDef, Report, ViewFilter
 
 DUCK = DIALECTS["duckdb"]
 PG = DIALECTS["postgresql"]
@@ -556,3 +556,14 @@ def test_a_sqlite_without_median_offers_none_by_default(monkeypatch):
     monkeypatch.setattr(sqlite3, "connect", lambda *a: Without())
     dialect = type(for_name("sqlite"))()   # a fresh one: the answer is kept
     assert not dialect.default_median and dialect.has_median   # a listed median is still left to the database
+
+
+@pytest.mark.parametrize(("version", "monthly"), [("2.7.2", False), ("2.8.0", True), ("2.32.3", True),
+                                                  ("3.0.0-dev", True), ("unknown", False)])
+def test_timescale_buckets_by_version(version, monthly):
+    """Before 2.8, ``time_bucket`` refuses a width in months: those grains keep ``date_trunc``."""
+    d = TimescaleDB("public", version)
+    for grain in Grain:
+        sql = d.bucket(grain, "t", FieldType.TIMESTAMP)
+        by_month = grain in (Grain.MONTH, Grain.QUARTER, Grain.YEAR)
+        assert sql.startswith('"public".time_bucket(' if monthly or not by_month else "date_trunc(")

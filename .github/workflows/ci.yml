@@ -25,6 +25,7 @@ jobs:
           - {python: "3.10", duckdb: "<2"}  # DuckDB 2 needs Python 3.11+ (its PyPI requires_python, 2.0.1)
           - {python: "3.13", duckdb: "<2"}
           - {python: "3.13", duckdb: ">=2,<3"}
+          - {python: "3.14", duckdb: "<2"}
     name: test (Python ${{ matrix.python }}, duckdb${{ matrix.duckdb }})
     runs-on: ubuntu-latest                  # a server-side library: no desktop build to cover
     steps:
@@ -80,6 +81,15 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U yb" --health-interval 5s --health-timeout 5s --health-retries 20
+      timescale:
+        image: timescale/timescaledb:2.32.3-pg17
+        env:
+          POSTGRES_USER: yb
+          POSTGRES_PASSWORD: yb
+          POSTGRES_DB: yb
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U yb -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 20
       mariadb:
         image: mariadb:11.4
         env:
@@ -94,7 +104,8 @@ jobs:
     env:
       YAMLBOARD_TEST_PG_URL: postgresql+psycopg://yb:yb@127.0.0.1:5432/yb
       YAMLBOARD_TEST_MARIADB_URL: mariadb+pymysql://yb:yb@127.0.0.1:3306/yb
-      YAMLBOARD_TEST_REQUIRE: postgres,mariadb
+      YAMLBOARD_TEST_TIMESCALE_URL: postgresql+psycopg://yb:yb@127.0.0.1:5433/yb
+      YAMLBOARD_TEST_REQUIRE: postgres,mariadb,timescale
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
