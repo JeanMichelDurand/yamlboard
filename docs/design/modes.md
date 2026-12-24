@@ -46,7 +46,8 @@ dashboards work with it. A gap is listed in the documentation, never drawn with 
 | Streamlit in Snowflake | The board on the container runtime | Our custom components work there, but not in the warehouse runtime; scripts from other sites are blocked, so the map's library must ship in the package ([docs](https://docs.snowflake.com/en/developer-guide/streamlit/limitations)) |
 | Snowflake Native App | After Streamlit in Snowflake, with fewer features | Custom components are not supported ([docs](https://docs.snowflake.com/en/developer-guide/native-apps/adding-streamlit)): no map, sortable table, state kept in the browser or drag and drop as they are built today |
 
-None of these has been tried with yamlboard yet.
+The first has a design and a prototype ([embedding](embedding.md), proposed). The others have not been tried with
+yamlboard yet.
 
 ## Still to decide
 
