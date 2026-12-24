@@ -255,15 +255,15 @@ def _engine(full: str) -> Engine:
     return engine
 
 
-# The schema of the timescaledb extension per PostgreSQL engine that has connected, None without the extension.
-_TIMESCALE: weakref.WeakKeyDictionary[Engine, str | None] = weakref.WeakKeyDictionary()
+# The timescaledb extension's (schema, version) per PostgreSQL engine that has connected, None without it.
+_TIMESCALE: weakref.WeakKeyDictionary[Engine, tuple[str, str] | None] = weakref.WeakKeyDictionary()
 
 
 def _find_timescale(engine: Engine, dbapi_connection) -> None:
-    """Note in ``_TIMESCALE`` whether this PostgreSQL database has the timescaledb extension, and where."""
+    """Note in ``_TIMESCALE`` whether this PostgreSQL database has the timescaledb extension, where and which version."""
     cursor = dbapi_connection.cursor()
     try:
-        cursor.execute("SELECT n.nspname FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n "
+        cursor.execute("SELECT n.nspname, e.extversion FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n "
                        "ON n.oid = e.extnamespace WHERE e.extname = 'timescaledb'")
         found = cursor.fetchone()
     except Exception:  # noqa: BLE001 — a server speaking PostgreSQL's protocol without pg_extension: date_trunc
@@ -271,7 +271,7 @@ def _find_timescale(engine: Engine, dbapi_connection) -> None:
     finally:
         cursor.close()
         dbapi_connection.rollback()
-    _TIMESCALE[engine] = found[0] if found else None
+    _TIMESCALE[engine] = (found[0], found[1]) if found else None
 
 
 def _workbook(path: str, cursor) -> xlsx.Workbook:
@@ -381,8 +381,8 @@ def dialect_of(engine: Engine) -> Dialect:
     if engine.dialect.name == "postgresql" and engine not in _TIMESCALE:
         with suppress(SQLAlchemyError):
             engine.connect().close()
-    schema = _TIMESCALE.get(engine)
-    return TimescaleDB(schema) if schema else for_name(engine.dialect.name)
+    found = _TIMESCALE.get(engine)
+    return TimescaleDB(*found) if found else for_name(engine.dialect.name)
 
 
 def run(engine: Engine, statement: Statement) -> pd.DataFrame:

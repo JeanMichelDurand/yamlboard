@@ -14,7 +14,7 @@ from yamlboard import query as q
 from yamlboard.dialects import TimescaleDB, for_name
 from yamlboard.engine import columns_for, dialect_of, engine_for, run
 from yamlboard.schema import Aggregation as A
-from yamlboard.schema import Grain, Report
+from yamlboard.schema import FieldType, Grain, Report
 
 URL = os.environ.get("YAMLBOARD_TEST_TIMESCALE_URL")
 pytestmark = pytest.mark.db("timescale")  # skipped without the URL: tests/conftest.py
@@ -92,7 +92,9 @@ def test_buckets_equal_date_trunc(ts, grain):
                            columns_map=cmap)
 
     statement, plain = grouped(d), grouped(for_name("postgresql"))
-    assert "time_bucket" in statement.sql and "time_bucket" not in plain.sql
+    monthly = grain in (Grain.MONTH, Grain.QUARTER, Grain.YEAR)
+    assert ("time_bucket" in statement.sql) == (d.monthly or not monthly)
+    assert "time_bucket" not in plain.sql
     df = run(ts, statement)
     pd.testing.assert_frame_equal(df, run(ts, plain))
     assert df["sum_value"].sum() == ROWS
@@ -124,3 +126,13 @@ def test_a_date_keeps_date_trunc(ts):
     statement = q.aggregate(report, d, {}, rows=[q.Group("d", Grain.WEEK)], columns_map=columns_for(ts, report, {}))
     assert "date_trunc" in statement.sql and "time_bucket" not in statement.sql
     assert run(ts, statement)["d"].iloc[0] == pd.Timestamp("2025-12-29", tz="UTC")
+
+
+@pytest.mark.parametrize("kind", ["timestamptz", "timestamp"])
+@pytest.mark.parametrize("grain", list(Grain))
+def test_buckets_keep_infinity(ts, grain, kind):
+    """``date_trunc`` returns an infinity as it is. Compared as text: the driver reads no infinite timestamp."""
+    source = f"(SELECT CAST(v AS {kind}) AS t FROM (VALUES ('infinity'), ('-infinity')) i(v)) s"
+    bucketed = dialect_of(ts).bucket(grain, "t", FieldType.TIMESTAMP)
+    df = run(ts, q.Statement(f"SELECT CAST(t AS text) AS t, CAST({bucketed} AS text) AS b FROM {source}", {}))
+    assert df["b"].tolist() == df["t"].tolist() == ["infinity", "-infinity"]

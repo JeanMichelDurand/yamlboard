@@ -42,7 +42,8 @@ chunks among them.
 When the database has the extension, a `timestamp` field grouped by any period uses `time_bucket` instead of
 `date_trunc`, with the same results (UTC, weeks starting on Monday). On 10 million rows over a year, grouping by hour,
 day or week took 40 to 50 % less time, by month, quarter or year 23 % less; on compressed chunks, 14 to 31 % less
-(TimescaleDB 2.32.3 on PostgreSQL 17, 2026-12-24). `date` fields keep `date_trunc`.
+(TimescaleDB 2.32.3 on PostgreSQL 17, 2026-12-24). `date` fields keep `date_trunc`, and so do months, quarters and years before TimescaleDB 2.8, whose `time_bucket`
+refuses them. Tested on 2.7.2, 2.8.0 and 2.32.3; older versions have not been.
 
 The read-only role above also needs `select` on the continuous aggregates of its schema, which
 `grant select on all tables` includes for those that exist.

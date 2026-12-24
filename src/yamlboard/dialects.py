@@ -183,16 +183,26 @@ _BUCKETS = {Grain.MINUTE: "1 minute", Grain.HOUR: "1 hour", Grain.DAY: "1 day", 
             Grain.MONTH: "1 month", Grain.QUARTER: "3 months", Grain.YEAR: "1 year"}
 
 
-class TimescaleDB(Postgres):
-    """A PostgreSQL database with the timescaledb extension, installed in ``schema`` (``engine.dialect_of``)."""
+# The first version whose ``time_bucket`` takes a width in months: 2.7.2 refuses '1 month', '3 months' and '1 year'
+# ("interval defined in terms of month, year, century etc. not supported"), 2.8.0 takes them (tests/test_timescale.py
+# on both images, 2026-12-24).
+_MONTHLY_SINCE = (2, 8)
+_MONTHLY = (Grain.MONTH, Grain.QUARTER, Grain.YEAR)
 
-    def __init__(self, schema: str) -> None:
+
+class TimescaleDB(Postgres):
+    """A PostgreSQL database with the timescaledb extension, installed in ``schema`` (``engine.dialect_of``).
+    ``version``: the extension's, as ``pg_extension`` gives it; one that does not read as a number counts as old."""
+
+    def __init__(self, schema: str, version: str) -> None:
         self.time_bucket = f"{self.quote(schema)}.time_bucket"
+        number = re.match(r"(\d+)\.(\d+)", version)
+        self.monthly = bool(number) and (int(number[1]), int(number[2])) >= _MONTHLY_SINCE
 
     def bucket(self, grain: Grain, expr: str, ftype: FieldType) -> str:
         # Timestamp fields only: on a date column time_bucket returns a date, date_trunc a timestamptz. Its default
         # origins start weeks on Monday and quarters in January, April, July and October, as date_trunc does.
-        if ftype is FieldType.TIMESTAMP:
+        if ftype is FieldType.TIMESTAMP and (self.monthly or grain not in _MONTHLY):
             return f"{self.time_bucket}(INTERVAL '{_BUCKETS[grain]}', {expr})"
         return self.trunc(grain, expr)
 

@@ -26,7 +26,8 @@
   `dev`, `--charts plotly` on `lite`, with the `plotly` extra. Vega-Lite stays the default. With Plotly, a click on a
   pie's slice or on a legend entry does not filter. See `docs/how-to/plotly.md`.
 - **TimescaleDB** through the PostgreSQL datasource, tested on a hypertable and a continuous aggregate. A
-  `timestamp` field grouped by a period uses `time_bucket`: same results, less time. See
+  `timestamp` field grouped by a period uses `time_bucket` (by month, quarter or year from 2.8): same results, less
+  time. See
   `docs/how-to/postgresql.md`.
 
 ### Fixed
