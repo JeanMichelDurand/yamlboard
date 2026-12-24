@@ -3,6 +3,13 @@
 ## 1.7.0 (2026-12-24)
 
 ### Added
+- **SQL snippets.** `{{ snippet('name') }}` in a report's `sql` inserts a named piece of SQL when the report loads:
+  from the report's own `snippets:`, or from `snippets/<name>.sql` in the reports folder, shared by every report. A
+  snippet takes arguments (`{{ snippet('euros', amount='o.price_cents', digits=2) }}`). The dev app and yamlboard
+  lite expand a report's own `snippets:` only. See `docs/how-to/snippets.md`.
+- **Map points.** `map.mode` says what a circle is: `points` (each row, at its own place), `aggregate` (the rows
+  gathered by place, then by zoom) or `auto`, the default: points when nearly every row has a place of its own, else
+  aggregate. Past 50,000 rows the map always aggregates. See `docs/concepts/views.md`.
 - **Databricks SQL, BigQuery and SQL Server/Azure SQL datasources**, each a dialect class in `dialects.py` and an
   extra: `databricks` (databricks-sqlalchemy), `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, with Microsoft's
   ODBC Driver 18). BigQuery and SQL Server have no exact median aggregate: a report offering `median` is refused
