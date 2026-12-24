@@ -23,7 +23,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, times, xlsx
-from yamlboard.dialects import Dialect, for_name
+from yamlboard.dialects import Dialect, TimescaleDB, for_name
 from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
 from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, cache_seconds, load_reports
 
@@ -249,8 +249,32 @@ def _engine(full: str) -> Engine:
         finally:
             cursor.close()
         dbapi_connection.commit()  # else run()'s rollback would undo the SET on PostgreSQL
+        if engine.dialect.name == "postgresql":
+            _find_timescale(engine, dbapi_connection)
 
     return engine
+
+
+# The schema of the timescaledb extension, per PostgreSQL engine that has it.
+_TIMESCALE: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
+
+
+def _find_timescale(engine: Engine, dbapi_connection) -> None:
+    """Note in ``_TIMESCALE`` whether this PostgreSQL database has the timescaledb extension, and where."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("SELECT n.nspname FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n "
+                       "ON n.oid = e.extnamespace WHERE e.extname = 'timescaledb'")
+        found = cursor.fetchone()
+    except Exception:  # noqa: BLE001 — a server speaking PostgreSQL's protocol without pg_extension: date_trunc
+        found = None
+    finally:
+        cursor.close()
+        dbapi_connection.rollback()
+    if found:
+        _TIMESCALE[engine] = found[0]
+    else:
+        _TIMESCALE.pop(engine, None)
 
 
 def _workbook(path: str, cursor) -> xlsx.Workbook:
@@ -338,7 +362,9 @@ def _unsupported(report: Report, url: str) -> str | None:
 
 
 def dialect_of(engine: Engine) -> Dialect:
-    return for_name(engine.dialect.name)
+    """The engine's dialect. TimescaleDB is seen on its first connection: before it, plain PostgreSQL's."""
+    schema = _TIMESCALE.get(engine)
+    return TimescaleDB(schema) if schema else for_name(engine.dialect.name)
 
 
 def run(engine: Engine, statement: Statement) -> pd.DataFrame:

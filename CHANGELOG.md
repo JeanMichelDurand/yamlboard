@@ -11,6 +11,13 @@
 - **Alert channels**: the senders for email (SMTP), Slack (incoming webhook) and Microsoft Teams (Workflows webhook;
   the connector webhooks were retired in May 2026), defined in `channels.yml` with secrets from the environment. None
   has sent to a real mailbox or webhook yet: the tests use fake transports. See `docs/how-to/alert-channels.md`.
+- **TimescaleDB** through the PostgreSQL datasource, tested on a hypertable and a continuous aggregate. A
+  `timestamp` field grouped by a period uses `time_bucket`: same results, less time. See
+  `docs/how-to/postgresql.md`.
+
+
+### Fixed
+- The dev app's table list no longer shows TimescaleDB's internal schemas and chunks.
 
 ## 1.7.0 (2026-12-24)
 

@@ -12,8 +12,8 @@ uvx ruff@0.16.10 check src tests packaging examples        # the lint CI runs, p
 uv run yamlboard validate examples/reports
 ```
 
-A test that needs a database server is marked `@pytest.mark.db("postgres")` (or `mariadb`, `oracle`, `snowflake`) and
-skips unless that server's URL is set: `YAMLBOARD_TEST_PG_URL`, `YAMLBOARD_TEST_MARIADB_URL`,
+A test that needs a database server is marked `@pytest.mark.db("postgres")` (or `timescale`, `mariadb`, `oracle`, `snowflake`) and
+skips unless that server's URL is set: `YAMLBOARD_TEST_PG_URL`, `YAMLBOARD_TEST_TIMESCALE_URL`, `YAMLBOARD_TEST_MARIADB_URL`,
 `YAMLBOARD_TEST_ORACLE_URL`, `YAMLBOARD_TEST_SNOWFLAKE_URL`. `tests/test_sql_databases.py` runs the same report on
 SQLite and on each of them; `-m db` selects the marked tests only. `YAMLBOARD_TEST_REQUIRE=postgres,mariadb` makes a
 missing URL a failure instead of a skip, as CI does. PostgreSQL, MariaDB and Oracle run in
@@ -22,20 +22,22 @@ containers (images measured 2026-12-23: MariaDB 0.5 GB, Oracle Free 6.5 GB):
 ```bash
 uv sync --all-extras
 docker run -d --name yb-postgres -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=yb postgres:17-alpine
+docker run -d --name yb-timescale -p 127.0.0.1:55433:5432 -e POSTGRES_PASSWORD=yb timescale/timescaledb:2.32.3-pg17
 docker run -d --name yb-mariadb -p 127.0.0.1:53306:3306 -e MARIADB_ROOT_PASSWORD=yb -e MARIADB_DATABASE=yb \
   -e MARIADB_USER=yb -e MARIADB_PASSWORD=yb mariadb:11.4
 docker run -d --name yb-oracle -p 127.0.0.1:51521:1521 -e ORACLE_PASSWORD=yb -e APP_USER=yb \
   -e APP_USER_PASSWORD=yb gvenzl/oracle-free:23-slim-faststart
 YAMLBOARD_TEST_PG_URL=postgresql+psycopg://postgres:yb@127.0.0.1:55432/postgres \
+YAMLBOARD_TEST_TIMESCALE_URL=postgresql+psycopg://postgres:yb@127.0.0.1:55433/postgres \
 YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb \
 YAMLBOARD_TEST_ORACLE_URL='oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1' \
-YAMLBOARD_TEST_REQUIRE=postgres,mariadb,oracle \
+YAMLBOARD_TEST_REQUIRE=postgres,timescale,mariadb,oracle \
   uv run pytest -m db
 ```
 
 CI (`tests`) runs on every push and pull request: the lint; the tests on Python 3.10 and 3.13 with DuckDB 1.x, and on
 Python 3.13 with DuckDB 2.x; the tests on Python 3.10 with every dependency at the lowest version `pyproject.toml`
-allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreSQL 17 and MariaDB 11.4 as service
+allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreSQL 17, TimescaleDB 2.32 and MariaDB 11.4 as service
 containers, and on Oracle Free 23 in a job of its own; and `mkdocs build --strict` on these docs. Snowflake has no
 container: the `nightly` workflow runs its tests once a day on the account in the repository secret
 `YAMLBOARD_TEST_SNOWFLAKE_URL`, and passes without testing anything while that secret is not set. The tests drop and
