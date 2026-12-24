@@ -409,7 +409,13 @@ class _Run:
             for rid in list(self.state[kind]):
                 report = ws.reports.get(rid)
                 if report is None:
-                    if not ws.errors and not selected:
+                    # A file that did not load is noted under its name, never a report: kept until the operations
+                    # channel is told it works again.
+                    ops = self.channels.operations
+                    told = self.state[kind][rid].get("", {}).get(ops) if kind == "failures" else None
+                    if told:
+                        self.state[kind][rid] = {"": {ops: told}}
+                    elif not ws.errors and not selected:
                         del self.state[kind][rid]
                     continue
                 defined = {a.name: a.notify if kind == "alerts" else (self.channels.operations,)
