@@ -20,6 +20,131 @@
       ],
       "title": "Aggregation"
     },
+    "Alert": {
+      "additionalProperties": false,
+      "description": "A limit on a number of the report, checked by ``yamlboard alert``.",
+      "properties": {
+        "name": {
+          "description": "Its name in messages, unique in the report",
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "measure": {
+          "$ref": "#/$defs/MeasureDef",
+          "default": {
+            "field": "*",
+            "aggregation": "count",
+            "chart": null,
+            "axis": "primary"
+          },
+          "description": "The number checked; default: the row count"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A groupable field: one alert per value",
+          "title": "By"
+        },
+        "date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The date field `period` applies to; needed when the report has several",
+          "title": "Date"
+        },
+        "period": {
+          "anyOf": [
+            {
+              "enum": [
+                "last_hour",
+                "yesterday",
+                "last_7_days",
+                "last_week",
+                "last_month",
+                "last_quarter",
+                "last_year"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The complete period checked, such as `yesterday`; none: the whole result",
+          "title": "Period"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Values of the report's parameters; others keep their default",
+          "title": "Parameters",
+          "type": "object"
+        },
+        "when": {
+          "$ref": "#/$defs/Condition",
+          "description": "When the alert is on"
+        },
+        "notify": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          ],
+          "description": "Channels of `channels.yml`",
+          "title": "Notify"
+        },
+        "remind": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*([1-9]\\d*)\\s*([mhd])\\s*$",
+              "patternErrorMessage": "Write a duration (30m, 12h, 1d)",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Say it again while it lasts: `30m`, `12h`, `1d`",
+          "title": "Remind"
+        },
+        "message": {
+          "default": "",
+          "description": "A line added to each message",
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "when",
+        "notify"
+      ],
+      "title": "Alert",
+      "type": "object"
+    },
     "AxisDef": {
       "description": "A value axis's format (Excel's *Format axis*): its bounds (raw values; none: from the data), a log scale, its\nlabels' units, decimals (none: as the axis picks), and a text before and after them (``$``, `` €``).",
       "properties": {
@@ -119,6 +244,68 @@
       ],
       "title": "AxisSide"
     },
+    "Change": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "above": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "above"
+          ]
+        },
+        {
+          "properties": {
+            "below": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "below"
+          ]
+        }
+      ],
+      "description": "A change against the previous period, in percent.",
+      "properties": {
+        "above": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rose by more than this percentage",
+          "title": "Above"
+        },
+        "below": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fell by more than this percentage",
+          "title": "Below"
+        }
+      },
+      "title": "Change",
+      "type": "object"
+    },
     "ChartType": {
       "anyOf": [
         {
@@ -141,6 +328,160 @@
         }
       ],
       "title": "ChartType"
+    },
+    "Condition": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "above": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "above"
+          ]
+        },
+        {
+          "properties": {
+            "below": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "below"
+          ]
+        },
+        {
+          "properties": {
+            "outside": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "outside"
+          ]
+        },
+        {
+          "properties": {
+            "change": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "change"
+          ]
+        },
+        {
+          "properties": {
+            "no_data": {
+              "anyOf": [
+                {
+                  "const": true
+                },
+                {
+                  "const": 1
+                },
+                {
+                  "pattern": "^([Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]|[Tt]|[Yy]|1)$",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": [
+            "no_data"
+          ]
+        }
+      ],
+      "description": "When an alert is on: exactly one of the keys.",
+      "properties": {
+        "above": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The value is above this",
+          "title": "Above"
+        },
+        "below": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The value is below this",
+          "title": "Below"
+        },
+        "outside": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The value is outside `[low, high]`",
+          "title": "Outside"
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Change"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "It changed against the previous period"
+        },
+        "no_data": {
+          "default": false,
+          "description": "The period has no row",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "No Data",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "title": "Condition",
+      "type": "object"
     },
     "DataTest": {
       "description": "An assertion on the report's SQL result, run by `yamlboard test`. Write one kind per item.",
@@ -624,7 +965,7 @@
             }
           ],
           "default": [],
-          "description": "The aggregations readers may pick; sum, avg, min, max and median need an integer or number field",
+          "description": "The aggregations readers may pick; sum, avg, min, max and median need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which gets none. `[]`: none",
           "title": "Measures"
         },
         "exclude": {
@@ -2123,6 +2464,15 @@
         "$ref": "#/$defs/DataTest"
       },
       "title": "Tests",
+      "type": "array"
+    },
+    "alerts": {
+      "default": [],
+      "description": "Limits on the report's numbers, checked by `yamlboard alert`",
+      "items": {
+        "$ref": "#/$defs/Alert"
+      },
+      "title": "Alerts",
       "type": "array"
     },
     "view": {

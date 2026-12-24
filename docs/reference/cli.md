@@ -1,15 +1,17 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: validate, check, sql, schema, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: validate, check, sql, dbt, schema, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
 
 ```bash
 # exit 1 if a file does not load
-yamlboard validate DIR [--datasources FILE]
+yamlboard validate DIR [--datasources FILE] [--channels FILE]
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
 yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]...
+yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--select REPORT_ID]... [--dry-run]
+yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
@@ -35,7 +37,9 @@ to Streamlit.
 |---|---|
 | `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1 |
 | `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails: [reports in CI](../how-to/ci.md) |
+| `alert` | Checks the reports' [alerts](../how-to/alerts.md) and tells their channels what started or ended; exit codes there |
 | `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |
+| `dbt` | Drafts a report file per model of a dbt `manifest.json`; keeps what is already there: [reports from dbt](../how-to/dbt.md) |
 | `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
 | `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |
 | `lite` | Writes [yamlboard lite](../concepts/lite.md) as a static site into OUT (its `app/` is replaced); `--gallery`: the [example packs](../how-to/gallery.md) it offers |

@@ -124,12 +124,16 @@ PLACES = {
     "DataTest": (lambda n: {**BASE, "tests": [n]}, {"not_null": ["a"]}),
     "RowCount": (lambda n: {**BASE, "tests": [{"row_count": n}]}, {"min": 1}),
     "GraphDef": (lambda n: {**BASE, "graph": n}, {"source": "a", "target": "a"}),
+    "Alert": (lambda n: {**BASE, "alerts": [n]}, {"name": "a", "when": {"above": 1}, "notify": ["a"]}),
+    "Condition": (lambda n: {**BASE, "alerts": [{"name": "a", "when": n, "notify": ["a"]}]}, {"above": 1}),
+    "Change": (lambda n: {**BASE, "alerts": [{"name": "a", "when": {"change": n}, "notify": ["a"]}]}, {"above": 1}),
 }
 SCHEMA = report_schema.build()
 OBJECTS = {"Report": SCHEMA, **{k: v for k, v in SCHEMA["$defs"].items() if "properties" in v}}
 
 
-COMPARES = re.compile(r"grains need a|need a numeric field|the axis's min|a log scale's bounds|is above max")
+COMPARES = re.compile(r"grains need a|need a numeric field|the axis's min|a log scale's bounds|is above max"
+                      r"|takes only one condition|outside: ")
 
 
 def _loader_refuses(doc) -> list[str]:

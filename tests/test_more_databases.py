@@ -113,6 +113,25 @@ def test_a_median_report_is_refused(tmp_path, name):
     assert "orders" not in ws.reports and f"median is not available on {name}" in ws.errors["orders"]
 
 
+@pytest.mark.parametrize("asked", [None, "view", "alert"])
+def test_a_default_median_does_not_stop_a_report_unless_it_is_asked_for(tmp_path, asked):
+    report = {"id": "r", "title": "R", "datasource": "db", "sql": "SELECT 1 AS v",
+              "result_columns": [{"name": "v", "type": "number"}]}
+    measure = {"field": "v", "aggregation": "median"}
+    if asked == "view":
+        report["view"] = {"measures": [measure]}
+    elif asked == "alert":
+        report["alerts"] = [{"name": "a", "measure": measure, "when": {"above": 1}, "notify": "ops"}]
+    (tmp_path / "r.yml").write_text(yaml.safe_dump(report), encoding="utf-8")
+    (tmp_path / "datasources.yml").write_text('db: "bigquery://project/dataset"\n', encoding="utf-8")
+    ws = Workspace.open(tmp_path)
+    if asked:
+        assert "median is not available on bigquery (fields v)" in ws.errors["r"]
+    else:
+        offered = ws.reports["r"].fields[0].measures
+        assert A.MEDIAN not in offered and A.SUM in offered
+
+
 # --- a mocked connection: the engine yamlboard builds, on a fake driver --------
 
 

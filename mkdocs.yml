@@ -72,6 +72,7 @@ nav:
       - MariaDB and MySQL: how-to/mariadb.md
       - SQLite: how-to/sqlite.md
       - Excel workbooks: how-to/excel.md
+      - Reports from a dbt project: how-to/dbt.md
       - Run in Docker: how-to/docker.md
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
@@ -86,6 +87,8 @@ nav:
       - Share a report from lite: how-to/share-link.md
       - Edit with completion: how-to/editor.md
       - Data tests: how-to/data-tests.md
+      - Alerts: how-to/alerts.md
+      - Alert channels: how-to/alert-channels.md
   - Reference:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md

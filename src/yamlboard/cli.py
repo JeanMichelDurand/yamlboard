@@ -1,4 +1,4 @@
-"""``yamlboard validate | check | sql | run | dev | lite | fetch | cases | log``."""
+"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log``."""
 
 from __future__ import annotations
 
@@ -15,11 +15,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import access, cases, chart_engine, data_tests, logs, times
+from yamlboard import access, cases, chart_engine, data_tests, discover, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
-from yamlboard.schema import ReportError, load_report
+from yamlboard.schema import CHANNELS_FILE, ReportError, load_report, load_reports
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
             "The app does not start if it cannot write there")
@@ -79,9 +79,54 @@ def _validate(args: argparse.Namespace) -> int:
         elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
             msg = f"report {report.id!r}: reader values not defined in {access.ACCESS_FILE} `reader`: {', '.join(unknown)}"
             errors.append((report.path, msg))
+    _validate_alerts(ws, args, errors, warnings)
     if rules:
         print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
     return _problems(errors, warnings, args.format)
+
+
+def _channels_file(args: argparse.Namespace) -> Path:
+    return Path(args.channels) if args.channels else Path(args.reports) / CHANNELS_FILE
+
+
+def _validate_alerts(ws: Workspace, args: argparse.Namespace, errors: list[Problem], warnings: list[Problem]) -> None:
+    """Refuse an alert its report does not allow, and one naming a channel ``channels.yml`` does not define."""
+    from yamlboard import alerts, channels
+
+    path = _channels_file(args)
+    try:
+        found = channels.load(path)
+    except channels.ChannelError as e:
+        errors.append((str(path), str(e)))
+        return
+    errors += [(str(path), f"{CHANNELS_FILE}: {p}") for p in found.problems()]
+    for report in ws.reports.values():
+        errors += [(report.path, f"report {report.id!r}: {p}") for p in alerts.problems(report)]
+        for alert in report.alerts:
+            errors += [(report.path, f"report {report.id!r}: alert {alert.name!r}: unknown channel {c!r}")
+                       for c in alert.notify if c not in found.entries]
+    if found.operations is None and any(r.alerts for r in ws.reports.values()):
+        warnings.append((str(path), f"no `operations` channel in {CHANNELS_FILE}: a check that fails sends nothing"))
+
+
+def _alert(args: argparse.Namespace) -> int:
+    """Check every report's alerts and tell their channels what started or ended."""
+    from yamlboard import alerts, channels
+
+    if not Path(args.reports).is_dir():
+        print(f"error  {args.reports} is not a folder", file=sys.stderr)
+        return alerts.CHECK_FAILED
+    try:
+        ws = Workspace.open(args.reports, args.datasources)
+        found = channels.load(_channels_file(args))
+    except (OSError, ValueError) as e:
+        print(f"error  {redact(str(e))}", file=sys.stderr)
+        return alerts.CHECK_FAILED
+    try:
+        return alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select)
+    except OSError as e:
+        print(f"error  the state file: {e}", file=sys.stderr)
+        return alerts.CHECK_FAILED
 
 
 def _escape(text: str, prop: bool = False) -> str:
@@ -194,6 +239,34 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     if not ran and not errors:
         print("no data tests declared")
     return _problems(errors, warnings, args.format)
+
+
+def _dbt(args: argparse.Namespace) -> int:
+    """Write a report file per model of a dbt manifest; a file or a report already there is kept."""
+    from yamlboard import dbt
+
+    try:
+        drafted = dbt.draft(dbt.load(args.manifest), args.datasource, args.select)
+    except dbt.ManifestError as e:
+        print(f"yamlboard: {e}", file=sys.stderr)
+        return 1
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    there = load_reports(out)[0]
+    for report_id, report in drafted.reports.items():
+        path = out / f"{report_id}.yml"
+        if path.exists() or report_id in there:
+            print(f"kept   {there[report_id].path if report_id in there else path}  (already there)")
+            continue
+        path.write_text(discover.to_yaml(report), encoding="utf-8")
+        note = f"  (no data_type, drafted as string: {', '.join(u)})" if (u := drafted.untyped.get(report_id)) else ""
+        print(f"wrote  {path}{note}")
+    for model, why in drafted.skipped.items():
+        print(f"skip   {model}  ({why})")
+    if not drafted.reports:
+        print("yamlboard: no model to draft a report from", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _sql(args: argparse.Namespace) -> int:
@@ -574,6 +647,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
     p.add_argument("--format", choices=["text", "github"], default="text",
                    help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
+    p.add_argument("--channels", help="channels file of the alerts (default: <reports>/channels.yml)")
+
+    p = sub.add_parser("alert", help="check the reports' alerts and tell their channels what started or ended; exit "
+                       "1 if a check failed, 3 if a delivery failed, 4 if both")
+    p.add_argument("reports", help="directory of report YAML files")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--channels", help="channels file (default: <reports>/channels.yml)")
+    p.add_argument("--state", metavar="FILE", help="what each channel was last told (default: alerts-state.json "
+                   "here); keep it between runs")
+    p.add_argument("--select", action="append", default=[], metavar="REPORT_ID",
+                   help="only this report's alerts; repeat it")
+    p.add_argument("--dry-run", action="store_true",
+                   help="run the checks and show what would be sent: send nothing, keep the state as it is")
 
     p = sub.add_parser("check", help="run every report of a directory on its database: its SQL with no rows, then "
                        "its default view; exit 1 if any fails (a CI check on a staging database)")
@@ -598,6 +684,12 @@ def main(argv: list[str] | None = None) -> int:
                         "repeat it. A parameter given neither keeps its default")
     p.add_argument("--format", choices=["text", "github"], default="text",
                    help="github: also each failure as a GitHub Actions annotation on its file (the yamlboard action)")
+
+    p = sub.add_parser("dbt", help="draft a report file per model of a dbt manifest.json (dbt is not needed)")
+    p.add_argument("manifest", help="the manifest.json dbt writes in target/")
+    p.add_argument("out", help="directory to write the report files into; none is overwritten")
+    p.add_argument("--datasource", default="default", help="the datasources.yml name the reports read (default: default)")
+    p.add_argument("--select", action="append", default=[], metavar="MODEL", help="only this model; repeat it")
 
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
@@ -711,6 +803,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "lite":
         return _lite(args)
+    if args.command == "alert":
+        return _alert(args)
     if args.command == "test":
         try:
             params = check_params(args.param)
@@ -719,6 +813,8 @@ def main(argv: list[str] | None = None) -> int:
         return _test(args, params)
     if args.command == "schema":
         return _schema(args)
+    if args.command == "dbt":
+        return _dbt(args)
     if args.command == "export":
         return _export(args)
     if args.command == "fetch":
