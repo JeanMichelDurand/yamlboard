@@ -4,42 +4,154 @@ What comes next, in order. There are no dates: a version ships when its work is 
 with what users ask for, so open an issue or a discussion if something here matters to you, or if something
 is missing.
 
-Priority: P1 next version, P2 the one after, P3 on demand. Size: XS (an hour) to XXXL (a month or more).
+## The target
 
-## 1.6: faster start, cheaper queries
+**yamlboard is the open source tool a company adds, without hesitating, to give its people self-service access to SQL
+reports kept in Git.** Any company: it runs on the database they have, installs in minutes, passes their security
+review, and costs nothing to leave, since the reports are SQL and YAML files.
+
+We will have reached it when all of these are true:
+
+- 25 companies are listed, by their own choice, in an `ADOPTERS.md` file.
+- 10 people from outside the project have had a change merged, and at least two maintainers can release.
+- Someone new gets from `pip install` to a report on their own data in 10 minutes.
+
+It comes in three modes, from one code base ([design](docs/design/modes.md)):
+
+- **Lite**, in the browser, nothing to install.
+- **Light**, the default: files, one process, no storage.
+- **Full**, for a company portal: a database keeps each person's state and dashboards, and several replicas share the
+  load. Always optional.
+
+What does not change on the way: the MIT licence with no paid edition, reports as reviewed files, queries that run in
+the database, and readers who can do only what a report allows.
+
+## Milestones
+
+Each milestone removes one reason for a company to say no. It is reached when its proof is there, not when its features
+are merged.
+
+| Milestone | Versions | The company can say | Proof |
+|---|---|---|---|
+| 1. Safe to try | 1.7, 1.8 | "We tried it on our data, and the project looks serious" | Every database in the README has run on a real server; 5 newcomers timed from install to first report |
+| 2. Useful every day | 1.8 | "It tells us when a number is wrong, with the charts we know" | 3 companies use it every week, one of them in place of an earlier Dash or Plotly app |
+| 3. Replaces the reporting portal | 1.9 | "Everyone finds their reports and dashboards as they left them" | 1 company turns off its earlier reporting tool |
+| 4. Ready for production | 1.10 | "It stays up under load" | 1 company runs several replicas in production |
+| 5. Approved by security | 1.11 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
+| 6. Easy to adopt | 1.12 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
+
+Then the target. Versions after 1.12 are planned from what those companies ask for.
+
+## How to read the versions
+
+Priority: P1 the version waits for it, P2 it goes in if it is ready, P3 on demand. Size: XS (an hour) to XXXL (a
+month or more); sizes are estimates.
+
+## 1.7: more warehouses, reports checked in CI
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| Databricks SQL, BigQuery and SQL Server / Azure SQL datasources | The most common warehouses still missing | P1 | L | Merged; not yet run on a real account |
+| Data tests in reports, run by `yamlboard test` and the Action | CI catches broken data before readers do | P1 | M | Merged |
+| JSON Schema for report files | Autocompletion and inline errors in VS Code and JetBrains, no plugin | P1 | S | Merged |
+| Dashboard parity: maps in cells, shared date picker | Dashboards catch up with reports | P1 | L | Merged |
+| SQL snippets shared across reports | One definition of a metric, reused | P1 | M | Merged |
+| Streamlit's usage statistics off by default | The Docker image turns them off, a pip install does not | P1 | XS | Merged |
+
+## 1.8: alerts, Plotly, dbt
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
-| JSON Schema for report files, published to SchemaStore | Autocompletion and inline errors in VS Code and JetBrains, no plugin | P1 | S |
-| Data tests in reports (row count, not null, unique, range), run by `yamlboard check` and the Action | CI catches broken data before readers do | P1 | M |
-| Query result cache with a per-report time limit | Lower cost and wait on Snowflake and Databricks | P1 | M |
-| Filters in the URL | Share a link to a filtered report | P1 | S |
-| Dashboard parity: charts and maps in cells, shared date picker | Dashboards catch up with reports | P1 | L |
-
-## 1.7: more warehouses, more ways to share
-
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| Databricks SQL, BigQuery and SQL Server / Azure SQL datasources | The most common warehouses still missing | P1 | L |
-| Static HTML and PDF export of a report | A snapshot for people without access to the app | P2 | L |
-| dbt integration: read dbt models and their descriptions | dbt users write SQL as code already | P2 | M |
-| SQL snippets shared across reports | One definition of a metric, reused | P2 | M |
+| Alerts declared in a report's YAML, checked by a `yamlboard alert` command ([design](docs/design/alerts.md)) | Know that a number crossed a limit without opening the board | P1 | L |
+| Alerts by email, Slack and Microsoft Teams (Workflows webhook) | They arrive where people already look | P1 | M |
+| Plotly as a chart engine, chosen for the whole board | Teams that built on Plotly or Dash keep their charts. Charts use Vega-Lite today, which stays the default | P1 | L |
+| dbt integration: draft reports from a dbt project's models, with their descriptions | dbt users write SQL as code already | P1 | M |
+| Contributing guide, security policy, code of conduct, issue forms | The first files a company looks for | P1 | S |
+| JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
 | Share a report from the lite app through a link | The demo becomes a lightweight product | P2 | M |
-| conda-forge, Homebrew and winget packages | Easier installs | P2 | M |
+| Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
+| Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
+| Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
+
+- Alerts need no storage and no server of their own: cron, Kubernetes or CI runs the command.
+- A channel hears of a change (firing, resolved), not of every check.
+- What is not ready of the embedding work comes first in 1.9.
+- dbt is read from the `manifest.json` it writes, so yamlboard does not need dbt installed. The report selects from the
+  model's table; its SQL stays in the dbt project.
+
+## 1.9: full mode
+
+| Feature | Why | Priority | Size |
+|---|---|---|---|
+| Optional storage in PostgreSQL | What the rest of this version needs. Without it, the board works as today | P1 | L |
+| Each report reopens as its reader left it, on any machine | Today the state stays in one browser | P1 | M |
+| Personal and shared dashboards | People build their own, and share the good ones | P1 | L |
+| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
+| "Send to dashboard" on a report, into a worklist the editor opens | Collect charts while exploring, arrange them later | P1 | M |
+| Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
+
+- Reports stay files in Git. The storage holds people's states and dashboards, never a report's SQL or its results.
+- A shared dashboard shows each reader only the reports and rows they may see.
+
+## 1.10: cluster mode, sharing
+
+| Feature | Why | Priority | Size |
+|---|---|---|---|
+| Several board replicas behind a load balancer: supported, tested in CI, with a Kubernetes example | Many readers at once, and no outage when one replica stops | P1 | L |
+| Run log to standard output only | Replicas cannot share one rotating log file | P1 | S |
+| Load test, published: readers and queries per replica | A company sizes its cluster from a measure | P1 | M |
+| Compatibility promise: what a 1.x upgrade never breaks, with a test that loads the reports of older versions | A company upgrades without rereading its reports | P1 | M |
+| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P1 | L |
+| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P1 | L |
+| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
+| Prometheus metrics, which Datadog's Agent also reads; Datadog events for alerts | Watch yamlboard with the tools that watch everything else | P2 | M |
+| Static HTML and PDF export of a report | A snapshot for people without access to the app | P2 | L |
+| Result cache shared between replicas | Each replica has its own cache today; the load test says whether it is worth it | P2 | L |
+
+- A Streamlit session lives in one process, so the load balancer must keep a reader on the same replica. With storage
+  on, a reader whose replica stops finds their saved state on another.
+- A shared dashboard, or an alert a reader sets, is computed with the rights of the person who receives it. If that cannot be done, it is not
+  sent.
+
+## 1.11: security and governance
+
+| Feature | Why | Priority | Size |
+|---|---|---|---|
+| Audit trail: sign-ins, refusals, reports read and exported, as JSON lines | A security team feeds it to its own tools | P1 | M |
+| Signed releases and image, with a list of their components (SBOM) | Companies check what they install | P1 | M |
+| Security guide: threat model, hardening, answers to the usual review questions | A security team finds its answers without asking us | P1 | S |
+| Secrets from files and from the main cloud vaults | Many companies forbid passwords in environment variables | P2 | M |
+| Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L |
+| Theming: logo and colours | Company branding | P2 | S |
+
+## 1.12: easy to adopt
+
+| Feature | Why | Priority | Size |
+|---|---|---|---|
+| Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L |
+| `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M |
+| conda-forge and winget packages | Installs the way each company already does | P1 | M |
+| Report packs to copy: PostgreSQL activity, warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
+| UI translations, French first | Readers are not all English speakers | P2 | M |
+| Redshift, ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
 
 ## Later, on demand
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
-| Scheduled delivery by email or Slack | Needs a scheduler | P3 | XL |
+| Prometheus and Datadog as datasources | Chart their metrics next to SQL data. Neither is queried in SQL, which every report relies on: needs a design first | P3 | XL |
+| Snowflake Native App | One install from Snowflake, after Streamlit in Snowflake. Custom components are not supported there, so with fewer features | P3 | L |
 | Draft a report from a question with an AI model and your own key, in the dev app | Optional helper | P3 | L |
-| Theming: logo and colours | Company branding | P3 | S |
-| UI translations, French first | When there are users asking | P3 | M |
+| macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
 
 ## Not planned
 
-- A drag-and-drop report editor: reports are files someone writes, reviews and versions. The dev app drafts them.
-- Alerting on thresholds: other tools do it well.
+- A drag-and-drop report editor: reports are files someone writes, reviews and versions. The dev app drafts them. The
+  dashboard editor of 1.9 only arranges reports that exist.
+- Storage as a requirement: lite and light keep working with none.
+- On-call schedules, escalation and silences: yamlboard sends the alert, Alertmanager, Datadog and others manage it.
+
+How we make the project known, and where it stands today: [Adoption plan](docs/design/adoption.md).
 
 Released versions and their notes: [Releases](https://github.com/JeanMichelDurand/yamlboard/releases).
