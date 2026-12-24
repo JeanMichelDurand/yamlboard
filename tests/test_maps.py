@@ -6,7 +6,7 @@ from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import engine_for, run
 from yamlboard.schema import Aggregation as A
-from yamlboard.schema import ReportError, parse_report
+from yamlboard.schema import MapMode, ReportError, parse_report
 
 DUCK, PG = DIALECTS["duckdb"], DIALECTS["postgresql"]
 
@@ -118,3 +118,97 @@ def test_the_earthquake_example_offers_measures_and_groups_beyond_a_few():
         assert {A.AVG, A.MEDIAN, A.MIN, A.MAX} <= set(fields[name].measures)
     assert fields["region"].groupable_rows and fields["region"].measures == (A.COUNT_DISTINCT,)
     assert sum(f.groupable_rows for f in fields.values()) >= 5
+
+
+def _with_mode(report, mode):
+    return report.model_copy(update={"map": report.map.model_copy(update={"mode": MapMode(mode)})})
+
+
+@pytest.mark.parametrize("mode, rows, distinct, points", [
+    ("auto", 6397, 6396, True), ("auto", 100, 90, True), ("auto", 100, 89, False), ("auto", 0, 0, False),
+    ("points", 100, 1, True), ("aggregate", 100, 100, False),
+    ("points", q.MAX_CELLS + 1, 10, False), ("auto", q.MAX_CELLS + 1, q.MAX_CELLS + 1, False),
+])
+def test_points_or_cells_by_mode_and_by_how_unique_the_places_are(places, mode, rows, distinct, points):
+    assert q.map_points_fit(_with_mode(places, mode), {"yb_rows": rows, "yb_0": distinct}) is points
+
+
+def test_an_unknown_map_mode_is_refused():
+    with pytest.raises(ReportError, match="map.mode"):
+        parse_report(MAP_YAML + "map: {lat: lat, lon: lon, mode: dots}")
+    assert parse_report(MAP_YAML + "map: {lat: lat, lon: lon}").map.mode == "auto"
+
+
+@pytest.mark.parametrize("agg, column", [(A.SUM, "yb_s"), (A.AVG, "yb_s"), (A.MAX, "yb_max")])
+def test_points_are_the_filtered_rows_with_their_own_value(ws, places, agg, column):
+    flt = [q.Filter("city", "in", ("Lille",))]
+    m = q.Measure("power_kw", agg)
+    points = _run(ws, places, q.map_points(places, DUCK, {}, flt, m))
+    levels = _run(ws, places, q.map_levels(places, DUCK, {}, flt)).iloc[0]
+    whole = _run(ws, places, q.aggregate(places, DUCK, {}, flt, measures=[q.Measure("power_kw", A.SUM)]))
+    assert len(points) == levels["yb_rows"] and (points["yb_n"] == 1).all() and points["yb_label"].is_unique
+    assert points[column].sum() == pytest.approx(float(whole.iloc[0, -1]))
+
+
+def test_points_skip_rows_without_a_place_and_keep_those_without_a_value(ws):
+    report = parse_report("""
+id: m
+title: M
+sql: >
+  select * from (values (1.0, 2.0, 5.0), (1.0, 2.0, null), (null, 2.0, 7.0)) t(lat, lon, v)
+result_columns: [{name: lat, type: number}, {name: lon, type: number}, {name: v, type: number, measures: [avg]}]
+map: {lat: lat, lon: lon, mode: points}
+""")
+    m = q.Measure("v", A.AVG)
+    points = run(engine_for("duckdb:///:memory:"), q.map_points(report, DUCK, {}, measure=m))
+    data = maps.payload(points, report.map, maps.map_measure("v", A.AVG, "Average of v"), "Rows", "#2a78d6", "sig",
+                        points=True, value_label="v")
+    assert sorted(data["cells"]["s"], key=str) == [5.0, None] and sorted(data["cells"]["c"]) == [0, 1]
+    assert data["points"] and data["value_label"] == "v" and data["range"] == [5.0, 6.0]
+
+
+def test_points_refuse_what_the_map_refuses(places):
+    with pytest.raises(q.NotAllowed, match="cannot show a median"):
+        q.map_points(places, DUCK, {}, measure=q.Measure("power_kw", A.MEDIAN))
+
+
+def test_the_earthquake_example_draws_each_earthquake(monkeypatch):
+    from pathlib import Path
+
+    folder = Path(__file__).parent.parent / "examples" / "gallery" / "earthquakes"
+    monkeypatch.chdir(folder)
+    report = parse_report((folder / "report.yml").read_text(encoding="utf-8"))
+    engine = engine_for("duckdb:///:memory:")
+    levels = run(engine, q.map_levels(report, DUCK, {})).iloc[0].to_dict()
+    assert q.map_points_fit(report, levels)
+    assert len(run(engine, q.map_points(report, DUCK, {}))) == levels["yb_rows"] == 6397
+
+
+def test_points_held_as_text_are_placed_as_numbers():
+    # SQLite and MySQL may hold a number field as text; compared as text, 9.5 is past 48.85.
+    points = pd.DataFrame({"yb_lat": ["48.85", "9.5", "?"], "yb_lon": ["2.0", "10.0", "1"], "yb_n": [1, 1, 1],
+                           "yb_max": ["5", None, "7"]})
+    spec = parse_report(MAP_YAML + "map: {lat: lat, lon: lon}").map
+    data = maps.payload(points, spec, maps.map_measure("x", A.MAX, "Max of x"), "Rows", "#2a78d6", "s", points=True)
+    assert data["bounds"] == [[2.0, 9.5], [10.0, 48.85]]
+    assert data["cells"]["lat"] == [48.85, 9.5] and data["cells"]["mx"] == [5.0, None]
+
+
+def test_the_mode_reads_in_any_case_and_dumps_as_text():
+    spec = parse_report(MAP_YAML + "map: {lat: lat, lon: lon, mode: Points}").map
+    assert spec.mode is MapMode.POINTS
+    assert spec.model_dump(mode="json", exclude_defaults=True) == {"lat": "lat", "lon": "lon", "mode": "points"}
+
+
+def test_the_colour_below_zero_is_not_the_circles():
+    assert maps.negative("#2A78D6") == maps.negative("#174D98") == maps.NEGATIVES[0]
+    assert maps.negative("#EB6834")[1] == maps.negative("#e8590c")[1] == "purple"
+    assert maps.negative("#6a3d9a")[1] == "orange"
+
+
+def test_the_map_opens_on_the_places_that_exist():
+    cells = pd.DataFrame({"yb_lat": [45.0, 950.0], "yb_lon": [1.0, 2.0], "yb_n": [1, 1]})
+    spec = parse_report(MAP_YAML + "map: {lat: lat, lon: lon}").map
+    rows = maps.map_measure("*", A.COUNT, "Row count")
+    assert maps.payload(cells, spec, rows, "Rows", "#2a78d6", "s")["bounds"] == [[1.0, 45.0], [1.0, 45.0]]
+    assert maps.payload(cells[1:], spec, rows, "Rows", "#2a78d6", "s")["bounds"] == [[-10.0, 35.0], [30.0, 60.0]]

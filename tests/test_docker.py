@@ -41,9 +41,14 @@ def executable_extras() -> set[str]:
     return set(re.search(r'"\.\[([^\]]+)\]"', run).group(1).split(","))
 
 
+# Left out of the image, as the Docker page says: pyodbc is useless without Microsoft's ODBC driver (not in the
+# image), and the Databricks and BigQuery drivers' size was not measured yet. Added with --build-arg EXTRAS.
+NOT_IN_IMAGE = {"databricks", "bigquery", "mssql"}
+
+
 def test_the_image_has_every_extra():
-    """A new extra in pyproject.toml must be decided for the image too: the Docker page says the image has every one."""
-    assert image_extras() == set(metadata("yamlboard").get_all("Provides-Extra"))
+    """A new extra in pyproject.toml must be decided for the image too: the Docker page lists the ones left out."""
+    assert image_extras() == set(metadata("yamlboard").get_all("Provides-Extra")) - NOT_IN_IMAGE
 
 
 def test_the_image_has_what_the_executables_have_plus_snowflake():

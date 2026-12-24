@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import access, cases, logs, times
+from yamlboard import access, cases, data_tests, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
@@ -35,6 +35,19 @@ THEME = {
 
 
 Problem = tuple[str | None, str]  # (the file it is about, if any; the message)
+
+
+def _schema(args: argparse.Namespace) -> int:
+    from yamlboard import report_schema
+
+    text = report_schema.dumps()
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.flush()
+        sys.stdout.buffer.write(text.encode("utf-8"))  # not the console's encoding: a redirect on Windows is cp1252
+        sys.stdout.buffer.flush()
+    return 0
 
 
 def _validate(args: argparse.Namespace) -> int:
@@ -142,6 +155,44 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             continue
         print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
     return _problems(errors, [], args.format)
+
+
+def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
+    """Run every report's data tests: each as one query on its datasource that counts the rows breaking it."""
+    ws = Workspace.open(args.reports, args.datasources)
+    errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
+    warnings: list[Problem] = []
+    ran = 0
+    for report in ws.reports.values():
+        if not report.tests or (args.select and report.id not in args.select):
+            continue
+        if report.reader_values:  # with no reader it returns no rows: every test but row_count would pass on nothing
+            print(f"SKIP   {report.id}  {len(report.tests)} tests not run: it binds reader values (row-level security)")
+            warnings.append((report.path, f"report {report.id!r}: data tests skipped, the report binds reader values"))
+            continue
+        given = {**params.get(None, {}), **params.get(report.id, {})}
+        try:
+            no_reader = {n: () for n in report.reader_values}  # as `check`: no rows of a restricted report
+            values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
+            engine = engine_for(ws.url(report))
+            checks = data_tests.build(report, dialect_of(engine), values)
+        except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others
+            errors.append((report.path, f"report {report.id!r}: {redact(str(e))}"))
+            continue
+        for c in checks:
+            ran += 1
+            try:
+                n = int(run(engine, c.statement).iloc[0, 0])
+                ok, detail = data_tests.verdict(c, n)
+            except Exception as e:  # noqa: BLE001 — a query that fails is a failed test, with its reason
+                ok, detail = False, f"error: {redact(str(e))}"
+            print(f"{'PASS' if ok else 'FAIL'}   {report.id}  {c.label}  ({detail})")
+            if not ok:
+                errors.append((report.path, f"report {report.id!r}: test {c.label}: {detail}"))
+    if not ran and not errors:
+        print("no data tests declared")
+    return _problems(errors, warnings, args.format)
 
 
 def _sql(args: argparse.Namespace) -> int:
@@ -520,12 +571,27 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--format", choices=["text", "github"], default="text",
                    help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
 
+    p = sub.add_parser("test", help="run the data tests of the reports (their `tests:` lists) on their databases: one "
+                       "line per test, PASS or FAIL with the failing rows; exit 1 if any fails")
+    p.add_argument("reports", help="directory of report YAML files")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--select", action="append", default=[], metavar="REPORT_ID",
+                   help="only this report's tests; repeat it")
+    p.add_argument("-p", "--param", action="append", default=[], metavar="[REPORT_ID:]NAME=VALUE",
+                   help="a parameter value for every report that declares NAME, or for REPORT_ID only (wins); "
+                        "repeat it. A parameter given neither keeps its default")
+    p.add_argument("--format", choices=["text", "github"], default="text",
+                   help="github: also each failure as a GitHub Actions annotation on its file (the yamlboard action)")
+
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
     p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
     p.add_argument("--dialect", choices=sorted(DIALECTS), default="duckdb")
     p.add_argument("-r", "--reader", action="append", default=[], metavar="NAME=V1,V2",
                    help="a signed-in reader's value, for a report binding :reader_NAME (NAME= for none)")
+
+    p = sub.add_parser("schema", help="print the JSON Schema of a report file, for an editor (completion, errors)")
+    p.add_argument("-o", "--out", help="write it to this file instead of printing it")
 
     p = sub.add_parser("export", help="run a report's view with no browser and write a CSV or Excel file "
                        "(exit codes in yamlboard.export_cmd)")
@@ -623,6 +689,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "lite":
         return _lite(args)
+    if args.command == "test":
+        try:
+            params = check_params(args.param)
+        except ValueError as e:
+            parser.error(str(e))
+        return _test(args, params)
+    if args.command == "schema":
+        return _schema(args)
     if args.command == "export":
         return _export(args)
     if args.command == "fetch":

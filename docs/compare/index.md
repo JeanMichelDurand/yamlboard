@@ -30,7 +30,7 @@ Each claim about another tool links its documentation; the tools change, so chec
 ## What yamlboard does not try to be
 
 - A visual query builder: a report author writes the SQL.
-- A tool for sources beyond DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL, SQLite and files.
+- A tool for sources beyond DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server, Oracle, MariaDB/MySQL, SQLite and files.
 - A publishing system: it serves reports to readers who can reach the board. [`yamlboard export`](../how-to/export.md)
   writes CSV and Excel for a scheduler; there is no email subscription.
 

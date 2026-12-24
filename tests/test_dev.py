@@ -6,7 +6,7 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from yamlboard import query as q
-from yamlboard.schema import ChartType, parse_report
+from yamlboard.schema import ChartType, MapMode, parse_report
 
 DEV = Path(__file__).parents[1] / "src" / "yamlboard" / "dev.py"
 
@@ -250,6 +250,17 @@ def test_the_map_fields_apply_at_once_then_go_into_the_yaml(dev, monkeypatch):
     assert "Map" in dev.segmented_control(key="places:mode:basic").options
     button(dev, "Update the YAML").click().run()
     assert parse_report(dev.session_state["yaml_text"]).map.lon == "lon"
+
+
+def test_the_map_fields_keep_the_mode_written_in_the_yaml(dev, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_DEV_YAML", str(EXAMPLES / "places.yml"))
+    dev.run()
+    dev.switch_page("dev_pages/report.py").run()
+    next(s for s in dev.selectbox if s.key.startswith("map:places:label:")).set_value("city").run()
+    assert not dev.exception and not dev.error
+    button(dev, "Update the YAML").click().run()
+    placed = parse_report(dev.session_state["yaml_text"]).map
+    assert placed.label == "city" and placed.mode is MapMode.AGGREGATE
 
 
 def test_full_screen_leaves_the_editor_out(dev, monkeypatch):

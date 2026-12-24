@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: validate, check, sql, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: validate, check, sql, schema, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -9,10 +9,12 @@ description: "The yamlboard commands: validate, check, sql, run, dev, lite, log,
 # exit 1 if a file does not load
 yamlboard validate DIR [--datasources FILE]
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
+yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR]
+yamlboard schema [-o FILE]
 yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all]
 yamlboard cases [--delete NAME]
 # who ran what, from the run log
@@ -37,6 +39,8 @@ to Streamlit.
 | `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
 | `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |
 | `lite` | Writes [yamlboard lite](../concepts/lite.md) as a static site into OUT (its `app/` is replaced); `--gallery`: the [example packs](../how-to/gallery.md) it offers |
+| `test` | Runs the [data tests](../how-to/data-tests.md) of the reports on their databases; exit 1 if one fails |
+| `schema` | Prints the [JSON Schema](../how-to/editor.md) of a report file; `-o FILE` writes it |
 | `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
 | `export` | Runs a report headless and writes a CSV or Excel file: [scheduled exports](../how-to/export.md); exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |

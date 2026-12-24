@@ -264,3 +264,14 @@ def test_a_percent_chart_keeps_its_axis(sales, df):
 ])
 def test_axis_labels(axis, expected):
     assert charts.label_expr(axis) == expected
+
+
+def test_a_legend_wraps_to_fit_its_width():
+    from yamlboard import charts
+
+    few = charts.fit_legend(["East", "West"], 640).to_dict()
+    assert few["columns"] >= 2 and few["orient"] == "top"
+    many = charts.fit_legend([f"Product number {i}" for i in range(40)], 400).to_dict()
+    assert many["columns"] == 2                                            # 17 characters: 110 px and a symbol each
+    narrow = charts.fit_legend(["A very long value " * 6], 200).to_dict()
+    assert narrow["columns"] == 1 and narrow["labelLimit"] <= 80          # one entry a row, its label cut at a third

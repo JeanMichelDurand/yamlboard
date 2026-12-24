@@ -144,8 +144,8 @@ def _crawl_files(out: Path, url: str) -> None:
              + "".join(f"- [{title}]({u})\n" for u, title in docs[1:])) if docs else ""
     (out / "llms.txt").write_text(
         f"# yamlboard\n\n> SQL reports declared in YAML, served as a self-service Streamlit dashboard: a query, and per "
-        "column what readers may filter, group and aggregate. Python, MIT, on DuckDB, PostgreSQL, Snowflake, Oracle, "
-        "MariaDB and SQLite; CSV, Parquet, "
+        "column what readers may filter, group and aggregate. Python, MIT, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, "
+        "BigQuery, SQL Server, Oracle, MariaDB and SQLite; CSV, Parquet, "
         "JSON and log files too.\n\n"
         f"yamlboard lite ({url}) runs its file side in the browser: open a file, query it with SQL on DuckDB-WASM, "
         "chart it, draft a report.\n\n"

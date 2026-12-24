@@ -28,5 +28,6 @@ map:
   lat: lat
   lon: lon
   label: site_id
+  mode: aggregate   # gather the sites by zoom; the default, auto, would draw each: they all have a place of their own
 view:
   measures: [{field: power_kw, aggregation: sum}]

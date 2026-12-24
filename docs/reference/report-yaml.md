@@ -18,11 +18,13 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `description` | text | none | A line under the title |
 | `active` | boolean | `true` | `false` hides the report (also read as `actif`) |
 | `datasource` | text | `default` | A connection's name in `datasources.yml` |
-| `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`) |
+| `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet |
+| `snippets` | mapping of text to text | none | SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder |
 | `parameters` | list of [parameters[]](#parameters) | none | The values bound into the SQL (also read as `customParameters`) |
 | `ranges` | list of [ranges[]](#ranges) | none | Two date parameters entered as one period |
 | `rules` | list of [rules[]](#rules) | none | Checks on parameter values, run in the board and again before any SQL |
 | `result_columns` | list of [result_columns[]](#result_columns) | required | The columns of the SQL result, and what readers may do with each (also read as `fields`) |
+| `tests` | list of [tests[]](#tests) | none | Assertions on the SQL result, run by `yamlboard test` |
 | `view` | [view](#view) | its keys' defaults | What the report opens on |
 | `map` | [map](#map) | none | The fields that place a row on a map: offers the Map view |
 | `graph` | [graph](#graph) | none | The fields that link two nodes: offers the Graph view |
@@ -63,6 +65,28 @@ A check on a parameter value, or on the span between two parameters.
 | `other` | text | none | The span's other end, for `max_days` and `max_hours` (also read as `optionalParamsId`) |
 | `rule` | one of [rules](#rule-values) | required | The check; `max_days` and `max_hours` bound the span from `param` to `other` (also read as `type`) |
 | `value` | any | required | The bound: a number, a length, or a regular expression for `pattern` |
+
+## tests[] {#tests}
+
+An assertion on the report's SQL result, run by `yamlboard test`. Write one kind per item.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | text | none | What the test is called in the output; default: its kind and columns |
+| `not_null` | list of text | none | Columns that hold no NULL: each is a test; it fails on a NULL row |
+| `unique` | list of text | none | Columns that together identify a row: fails on a value that appears more than once (NULLs are not compared) |
+| `accepted_values` | mapping of text to list of any | none | Per column, the values it may hold: fails on any other value. A NULL is not checked here, use `not_null` |
+| `row_count` | [tests[].row_count](#rowcount) | none | The least and the most rows the result has |
+| `expression` | text | none | A SQL condition true for every row, written on the report's columns (it may use `:parameters`): a NULL or false row fails |
+
+## tests[].row_count {#rowcount}
+
+The bounds of a result's row count.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `min` | integer | none | At least this many rows |
+| `max` | integer | none | At most this many rows |
 
 ## result_columns[] {#result_columns}
 
@@ -144,6 +168,7 @@ Where a row is, for the Map view: its `lat` and `lon` fields (WGS84 degrees), an
 | `lat` | text | required | The latitude's number field, WGS84 degrees |
 | `lon` | text | required | The longitude's number field, WGS84 degrees |
 | `label` | text | none | A field a single point shows on hover |
+| `mode` | one of [map modes](#map-modes) | `auto` | `points`: each row a point. `aggregate`: the rows gathered by place, then by zoom. `auto`: points when nearly every row has a place of its own, else aggregate. Past 50,000 rows, always aggregate |
 | `tiles` | text | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}` |
 | `attribution` | text | `© OpenStreetMap contributors` | The tiles' credit line |
 
@@ -217,6 +242,10 @@ One rule of a reader value: the readers it matches get `values`.
 ### Rules {#rule-values}
 
 `min`, `max`, `min_length`, `max_length`, `pattern`, `max_days`, `max_hours`
+
+### Map modes {#map-modes}
+
+`auto`, `points`, `aggregate`
 
 ### Empty cells {#empty-cells}
 

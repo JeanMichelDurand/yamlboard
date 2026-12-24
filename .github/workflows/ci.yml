@@ -41,6 +41,7 @@ jobs:
           yamlboard validate examples/gallery   # the lite start page's example packs
           yamlboard validate examples/rls       # row-level security: access.yml and reader values
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
+          yamlboard test examples/reports -p start=2026-01-01 -p end=2026-06-30   # the data tests of sales.yml, on DuckDB
 
   docs:
     runs-on: ubuntu-latest

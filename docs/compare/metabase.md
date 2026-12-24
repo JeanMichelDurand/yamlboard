@@ -16,7 +16,7 @@ build charts step by step, besides SQL.
 | Who builds a question | The report's author: SQL and a permission per column | People using its graphical query builder or SQL |
 | Row-level access | `access.yml`, in the MIT-licensed package ([RLS](../concepts/row-level-security.md)) | [Row and column security](https://www.metabase.com/docs/latest/permissions/row-and-column-security) is only available on its Pro and Enterprise plans, per its docs |
 | Licence | MIT | Its [repository](https://github.com/metabase/metabase) says the Open Source edition is AGPL and the commercial editions have their own licence |
-| Databases | DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL, SQLite, files | See [its documentation](https://www.metabase.com/docs/latest/) |
+| Databases | DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server, Oracle, MariaDB/MySQL, SQLite, files | See [its documentation](https://www.metabase.com/docs/latest/) |
 
 ## Choose Metabase when
 

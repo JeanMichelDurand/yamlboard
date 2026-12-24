@@ -6,7 +6,7 @@ description: "A yamlboard dashboard is a JSON file that lays out charts from sev
 # Dashboards
 
 The *Dashboards* page of the board shows a grid of charts, each a report seen through a saved view: its chart,
-groups, measures, grains, colours, filters and period. Only charts: no detail, no pivot. A dashboard is a JSON file
+groups, measures, grains, colours, filters and period. Charts and maps: no detail, no pivot. A dashboard is a JSON file
 in the reports directory's `dashboards/` (and its sub-directories).
 
 ![A yamlboard dashboard: stacked monthly sales by region, orders by product as a donut, database activity by wait class](../images/dashboard.png)
@@ -30,7 +30,7 @@ in the reports directory's `dashboards/` (and its sub-directories).
 | `grid.columns`, `grid.height` | Charts per row, 1 to 6 (default 2); each chart's height in pixels, 150 to 1200 (default 320) |
 | `cells[]` | The charts, filling the grid row by row: `view` (a saved view file, or one report's part written in), `report`, `title`, `width`, `height`, `settings` |
 | `settings` | For every chart: `period`, `grain`, `chart`, `hide_partial`, `trim_empty`; a cell's own `settings` win |
-| `variables` | Filters on the whole dashboard: each chart whose report filters on the field is filtered on it |
+| `variables` | Filters on the whole dashboard: each chart whose report filters on the field is filtered on it. On a date field, `values` are its first and last day, and the page shows one date picker for all the charts |
 | `colors` | A value's colour on every chart, by field |
 
 On the page, readers change the period, the grain and one filter per variable; *Edit layout* moves, sizes and
@@ -39,3 +39,16 @@ put the file in `dashboards/` to make it everyone's. A cell that cannot be drawn
 file) says why; the others are drawn. The cells' queries run four at a time. With sign-in, a dashboard drops the
 charts of reports the reader may not see. The example is
 [`examples/reports/dashboards/overview.json`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/reports/dashboards/overview.json).
+
+## What a cell says
+
+Under its title a cell says what it shows: the chart, its period, and every filter it runs with, the saved view's
+and the dashboard's variables (`Region: North, South`, `Amount: 10 to 50`, `City is empty`; a long list reads
+`A, B, C, D +7`). A legend of many values wraps into rows to the cell's width.
+
+## Maps
+
+A cell of a report with a `map` section draws the report's map in place of a chart when its saved view was on the Map
+without the Chart (`"views": {"basic": ["Map"]}` in the cell's `view`), or when the view has no `rows`, as the Reports
+page opens it. The map shows the view's first measure (a count, sum, average, min or max) over the cell's period and
+filters, as points or gathered by the report's `map.mode`, and has the cell's height. A view saved on both the Map and the Chart draws the chart: a cell is one picture.

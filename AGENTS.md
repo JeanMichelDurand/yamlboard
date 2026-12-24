@@ -8,7 +8,7 @@ Instructions for coding agents (Codex, Copilot, Cursor, Claude Code, …) workin
 A report is a YAML file: a SQL query and, per result column, what a reader may do with it (filter, group on rows or
 columns, bucket by time, aggregate). `yamlboard run DIR` serves those reports as a Streamlit board, `yamlboard dev`
 is the app that drafts them from a database or a file, `yamlboard lite` writes the dev app's file side as a static
-site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite datasources.
+site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite datasources.
 
 ## Commands
 
@@ -33,6 +33,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | Path | What it does |
 |---|---|
 | `src/yamlboard/schema.py` | The report YAML schema (pydantic): fields, permissions, view, map, graph |
+| `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads |
 | `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
 | `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
