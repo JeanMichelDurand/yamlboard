@@ -66,7 +66,7 @@ month or more); sizes are estimates.
 | Alerts by email, Slack and Microsoft Teams (Workflows webhook) | They arrive where people already look | P1 | M |
 | Plotly as a chart engine, chosen for the whole board | Teams that built on Plotly or Dash keep their charts. Charts use Vega-Lite today, which stays the default | P1 | L |
 | dbt integration: draft reports from a dbt project's models, with their descriptions | dbt users write SQL as code already | P1 | M |
-| TimescaleDB, tested and documented | Asked for by users. It is a PostgreSQL extension, so the PostgreSQL datasource should reach it: to prove, then add its time buckets | P1 | S |
+| TimescaleDB, tested and documented | Needed by a team that had no connector for it. It is a PostgreSQL extension, so the PostgreSQL datasource should reach it: to prove, then add its time buckets | P1 | S |
 | Contributing guide, security policy, code of conduct, issue forms | The first files a company looks for | P1 | S |
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
 | Share a report from the lite app through a link | The demo becomes a lightweight product | P2 | M |
@@ -90,9 +90,9 @@ month or more); sizes are estimates.
 | Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
 | "Send to dashboard" on a report, into a worklist the editor opens | Collect charts while exploring, arrange them later | P1 | M |
 | Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
-| InfluxDB 3 datasource | Asked for by users: time series next to business data, queried in SQL | P1 | M |
-| REST API datasource | Asked for by users: call an API, chart its answer like any report | P1 | L |
-| InfluxDB 2 datasource | Asked for by users: many still run it. It has no SQL, so it uses the same route as the REST API | P1 | M |
+| InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
+| REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L |
+| InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
 | Amazon Redshift datasource | A common warehouse still missing | P2 | M |
 
 - Reports stay files in Git. The storage holds people's states and dashboards, never a report's SQL or its results.
