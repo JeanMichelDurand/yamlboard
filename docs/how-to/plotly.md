@@ -33,7 +33,27 @@ their own engines.
 | Tooltip with the value and its share | Yes | Yes |
 | Click a column or a bar: filter on its row group and split value | Yes | Yes |
 | Click a line or an area: filter on its split value | Yes | Yes, on one of its points |
-| Click a slice of a pie or a donut: filter | Yes | **No**: Streamlit does not report the click |
+| Click a slice of a pie or a donut: filter | Yes | **No**: Streamlit does not report the click (below) |
 | Click a legend entry: filter | Yes | **No**: it hides or shows the series |
 | Long legend labels shortened | Yes | **No**: the legend wraps |
 | Zoom, pan | No | Yes, from the chart's toolbar |
+
+## Why a slice or a legend entry does not filter
+
+This is a limit of Streamlit, not a setting. Streamlit reports a click on a Plotly chart when Plotly *selects* a
+point, and Plotly selects no slice of a pie. Its other handler
+[keeps only the clicks of treemaps and sunbursts](https://github.com/streamlit/streamlit/blob/1.64.0/frontend/lib/src/components/elements/PlotlyChart/utils.ts#L368),
+and it listens to no legend click. Seen in Chrome with Streamlit 1.64.0 on 2026-12-24: Plotly fires its click event on
+the slice and on the legend, and the page does not rerun.
+
+To filter by clicking, draw the report as columns or bars, or use the **Filters** button, which works with every chart.
+
+## What Plotly adds to a download
+
+Measured on Linux x86-64 on 2026-12-24, with the same build with and without the `plotly` extra:
+
+| | Without | With | Added |
+|---|---|---|---|
+| Executable (Python 3.12) | 172.6 MB | 185.7 MB | 13.0 MB (8%) |
+| Docker image, on disk | 1,077 MB | 1,158 MB | 81 MB (8%) |
+| Docker image, compressed | 251 MB | 263 MB | 12 MB (5%) |

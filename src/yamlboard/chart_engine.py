@@ -27,7 +27,8 @@ def engine() -> str:
 
 
 def reports_clicks(kind: Any) -> bool:
-    """Whether a click on a mark of a ``kind`` chart reaches the app: Streamlit reports none on a Plotly pie."""
+    """Whether a click on a mark of a ``kind`` chart reaches the app: Streamlit reports none on a Plotly pie, which
+    fires ``plotly_click`` but selects nothing (seen in Chrome, Streamlit 1.64.0, 2026-12-24)."""
     return engine() == VEGA or not kind.one_dimension
 
 

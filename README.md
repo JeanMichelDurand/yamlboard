@@ -36,7 +36,7 @@ Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `databricks` (
 SQLite and Streamlit (1.61 or later) come with the base package.
 
 **No Python?** From 1.2.0, each release also carries one standalone executable per system, with
-the extras built in but `snowflake` (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
+the extras built in but `snowflake` (about 186 MB on Linux: Python, Streamlit, DuckDB and pandas are inside):
 
 | System | File |
 |---|---|
