@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Alerts.** A report declares `alerts:`: a measure, optionally per value of `by`, over a complete `period`, on when
+  it is above, below, outside a range, changed against the period before, or without data. `yamlboard alert DIR`
+  checks them and tells each channel what started, is still on (`remind`) or ended; `--dry-run` sends nothing. A
+  failed delivery is sent again at the next check, a failed check is told to the `operations` channel, and both show
+  in the exit code. `validate` refuses an alert the report does not allow. See `docs/how-to/alerts.md`.
+- **Alert channels**: the senders for email (SMTP), Slack (incoming webhook) and Microsoft Teams (Workflows webhook;
+  the connector webhooks were retired in May 2026), defined in `channels.yml` with secrets from the environment. None
+  has sent to a real mailbox or webhook yet: the tests use fake transports. See `docs/how-to/alert-channels.md`.
+
 ## 1.7.0 (2026-12-24)
 
 ### Added
