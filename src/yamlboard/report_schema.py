@@ -1,17 +1,23 @@
 """The JSON Schema of a report YAML file, for editors (completion, hover text, errors as you type).
 
-Built from the ``Report`` model, so it cannot drift from what ``yamlboard validate`` reads: a test compares it with
-the copy published at ``docs/schema/report.json`` and runs every example report through it. The schema describes the
-canonical English keys; the legacy French keys still load and the schema does not flag them (unknown keys pass,
-as ``validate`` ignores them).
+Built from the ``Report`` model, then widened and narrowed to what its validators read, so that the schema and
+``yamlboard validate`` agree on each key's value: ``tests/test_report_schema.py`` runs the same values through both,
+key by key, and compares the copy published at ``docs/schema/report.json``. Left to ``validate``: what compares two
+keys (a measure on a text field, a name that is not a field). The older keys load, and are checked, but an editor
+does not offer them; unknown keys pass, as ``validate`` ignores them. ``doNotSuggest`` and ``patternErrorMessage`` are the
+YAML Language Server's own keywords, which other validators ignore.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from typing import Any
 
+from pydantic import AliasChoices
+
 from yamlboard import schema
+from yamlboard.query import OPS
 
 SCHEMA_URL = "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json"
 _INTERNAL = ("folder", "path", "filename")  # set by the loader, never written in a file
@@ -23,26 +29,109 @@ _ALIASES = {
     "Aggregation": schema._AGG_ALIASES,
     "ChartType": schema._CHART_ALIASES,
     "Rule": schema._RULE_ALIASES,
-    "MapMode": (),
+    "MapMode": {},
+    "AxisSide": {},
+    "Empty": {},
+    "Units": {},
 }
+_MODELS = {m.__name__: m for m in (schema.FieldDef, schema.Parameter, schema.ParamRange, schema.ParamRule,
+                                   schema.MeasureDef)}  # those with an older name for a key
+# The keys whose validator reads an empty value (``grains:`` and nothing after it) as the default.
+_EMPTY_IS_DEFAULT = {"FieldDef": ("grains", "measures", "colors"), "MeasureDef": ("axis",), "AxisDef": ("units",),
+                     "View": ("grains", "empty", "axes")}
 
 
-def _spellings(values: list[str]) -> list[str]:
-    """Each value as written, capitalised and upper case: a YAML file may use any of them."""
-    return sorted({s for v in values for s in (v, v.capitalize(), v.upper())})
+def _any_case(word: str) -> str:
+    """A pattern for ``word`` in any case: JSON Schema's have no flag for it."""
+    return "".join(f"[{c.upper()}{c}]" if c.isalpha() else c for c in word)
+
+
+# What pydantic reads as a boolean. An editor reads YAML 1.2, where ``yes`` and ``off`` are texts; PyYAML reads 1.1,
+# where they are booleans.
+_BOOLEAN = {"type": ["boolean", "string", "integer"], "minimum": 0, "maximum": 1, "pattern":
+            f"^({'|'.join(map(_any_case, ('true', 'false', 'yes', 'no', 'on', 'off', 't', 'f', 'y', 'n', '1', '0')))})$",
+            "patternErrorMessage": "Write true or false"}
+_NUMBER = r"^\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*$"
+_COLOR = r"^\s*#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})\s*$"
+_COLOR_ERROR = 'Write a colour as "#rrggbb" or "#rgb", in quotes'
+# ``cache_seconds``: a duration of ``MAX_CACHE``, a day, at most.
+_CACHE = (r"^\s*(0*([0-7]?\d{1,4}|8[0-5]\d{3}|86[0-3]\d\d|86400)\s*s?|0*(\d{1,3}|1[0-3]\d\d|14[0-3]\d|1440)\s*m"
+          r"|0*(1?\d|2[0-4])\s*h|0*[01]\s*d|" + "|".join(map(_any_case, ("off", "false", "no"))) + r")\s*$")
+
+
+def _words(values: list[str], aliases: Iterable[str] = ()) -> list[dict[str, Any]]:
+    """What ``schema._normalise`` reads as one of ``values``: the values, which an editor offers, then any case of
+    them and of their aliases, spaces around."""
+    words = sorted({*values, *aliases}, key=lambda w: (-len(w), w))
+    return [{"enum": list(values)}, {"type": "string", "pattern": rf"^\s*({'|'.join(map(_any_case, words))})\s*$"}]
 
 
 def _widen_enums(defs: dict[str, Any]) -> None:
     for name, aliases in _ALIASES.items():
-        node = defs[name]
-        node["enum"] = _spellings([*node["enum"], *aliases])
+        _retype(defs[name], anyOf=_words(defs[name]["enum"], aliases))
 
 
-def _either(node: dict[str, Any], key: str, legacy: str) -> None:
-    """``key`` is required, or its legacy name."""
-    node["required"] = [k for k in node["required"] if k != key]
-    node["anyOf"] = [{"required": [key]}, {"required": [legacy]}]
-    node["properties"][legacy] = {"type": "string", "description": f"The legacy name of `{key}`"}
+def _retype(node: dict[str, Any], **keys: Any) -> None:
+    """``node`` with ``keys`` for its type, its description and default kept."""
+    kept = {k: v for k, v in node.items() if k in ("default", "description", "title")}
+    node.clear()
+    node.update({**keys, **kept})
+
+
+def _booleans(node: dict[str, Any]) -> None:
+    for prop in node["properties"].values():
+        if prop.get("type") == "boolean":
+            _retype(prop, **_BOOLEAN)
+
+
+def _or_null(prop: dict[str, Any]) -> None:
+    _retype(prop, anyOf=[{k: v for k, v in prop.items() if k not in ("default", "description", "title")},
+                         {"type": "null"}])
+
+
+def _older(node: dict[str, Any], old: str, values: dict[str, Any], newer: Iterable[str], description: str) -> None:
+    """``old``, a key an editor does not offer. Its ``values`` are checked only when no key of ``newer`` is there:
+    the loader reads the first one present and ignores the others."""
+    node["properties"][old] = {"description": description, "doNotSuggest": True}
+    node.setdefault("allOf", []).append({"if": {"not": {"anyOf": [{"required": [k]} for k in newer]}},
+                                         "then": {"properties": {old: {**values, "doNotSuggest": True}}}})
+
+
+def _values(prop: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in prop.items() if k not in ("default", "description", "title")}
+
+
+def _older_names(node: dict[str, Any], model: type[schema._Model]) -> None:
+    """Every other name the model reads a key by, and ``required`` satisfied by any of them."""
+    for field, info in model.model_fields.items():
+        if not isinstance(info.validation_alias, AliasChoices):
+            continue
+        key, *others = dict.fromkeys([*info.validation_alias.choices, field])
+        newer = [key, "groupable"] if key.startswith("groupable_") else [key]  # the shortcut sets the newer name
+        for other in others:
+            _older(node, other, _values(node["properties"][key]), tuple(newer), f"The older name of `{key}`")
+            newer.append(other)
+        if key in node.get("required", ()):
+            node["required"] = [k for k in node["required"] if k != key]
+            node.setdefault("allOf", []).append({"anyOf": [{"required": [k]} for k in (key, *others)]})
+
+
+def _older_sections(out: dict[str, Any]) -> None:
+    """The older sections ``Report._from_legacy`` maps to ``ranges``, ``rules`` and ``view``."""
+    props, view = out["properties"], out["$defs"]["View"]["properties"]
+    kind = {"properties": {"type": {"type": "string", "pattern": f"^{_any_case('date_range')}$"}}, "required": ["type"]}
+    _older(out, "customParametersFormType", {"type": ["array", "null"], "items": {
+        "if": {"anyOf": [{"not": {"type": "object"}}, kind]}, "then": {"$ref": "#/$defs/ParamRange"}}},
+        ["ranges"], "The older name of `ranges`")
+    _older(out, "customParametersValidators", {**_values(props["rules"]), "type": ["array", "null"]},
+           ["rules"], "The older name of `rules`")
+    _older(out, "slice", {"type": ["object", "null"], "properties": {
+        k: {"anyOf": [_values(view[k]), {"type": "null"}]} for k in ("rows", "columns", "measures")}},
+        ["view"], "The older place of the view's rows, columns and measures")
+    chart = {"anyOf": [{"$ref": "#/$defs/ChartType"}, {"type": "null"}]}
+    _older(out, "options", {"type": ["object", "null"], "properties": {
+        "chart": {"type": ["object", "null"], "properties": {"type": chart}}}},
+        ["view"], "The older place of the view's chart, as `chart.type`")
 
 
 def _plain_refs(node: Any) -> Any:
@@ -62,37 +151,80 @@ def _plain_refs(node: Any) -> Any:
 
 
 def build() -> dict[str, Any]:
-    """The schema as a dict: the ``Report`` model's, widened to what a file may write."""
+    """The schema as a dict: the ``Report`` model's, made to agree with its validators."""
     out = _plain_refs(schema.Report.model_json_schema(mode="validation", by_alias=True))
     for key in _INTERNAL:
         out["properties"].pop(key, None)
-    defs = out["$defs"]
+    defs, props = out["$defs"], out["properties"]
     _widen_enums(defs)
-    axes = defs["View"]["properties"]["axes"]
-    axes["propertyNames"] = {"$ref": "#/$defs/AxisSide"}  # the keys' enum, which pydantic 2.6 leaves out
-    defs["View"]["properties"]["axes"] = dict(sorted(axes.items()))
-    grains = defs["FieldDef"]["properties"]["grains"]
-    grains["anyOf"] = [{"const": "all"}, {"const": "ALL"}, {k: grains.pop(k) for k in ("type", "items") if k in grains}]
-    defs["FieldDef"]["properties"]["groupable"] = {
-        "type": "boolean", "description": "Shortcut: sets both `groupable_rows` and `groupable_columns`"}
-    _either(defs["FieldDef"], "name", "mapping")  # the legacy key still names the column
-    out["required"] = [k for k in out["required"] if k != "result_columns"]
-    out["anyOf"] = [{"required": ["result_columns"]}, {"required": ["fields"]}]  # `fields` is the older name
-    out["properties"]["fields"] = {**out["properties"]["result_columns"], "title": "Fields",
-                                   "description": "The older name of `result_columns`"}
-    test = defs["DataTest"]  # one kind per item; not_null, unique and accepted_values may not be empty
+    for node in (out, *(d for d in defs.values() if "properties" in d)):
+        _booleans(node)
+
+    field, view, axis = (defs[n]["properties"] for n in ("FieldDef", "View", "AxisDef"))
+    _retype(field["grains"], anyOf=[*_words(["all"]), {"type": "array", "items": {"$ref": "#/$defs/Grain"}}])
+    field["groupable"] = {**_BOOLEAN, "description": "Shortcut: sets both `groupable_rows` and `groupable_columns`"}
+    field["colors"]["additionalProperties"] = {"type": "string", "pattern": _COLOR, "patternErrorMessage": _COLOR_ERROR}
+    _retype(defs["MeasureDef"]["properties"]["chart"],
+            anyOf=[*_words([c.value for c in schema.SERIES_CHARTS]), {"type": "null"}])
+    for key in ("min", "max"):
+        _retype(axis[key], type=["number", "string", "null"], pattern=_NUMBER,
+                 patternErrorMessage="Write a number")
+    _retype(axis["decimals"], type=["integer", "string", "null"], minimum=0, maximum=schema.MAX_DECIMALS,
+            pattern=rf"^\s*[0-{schema.MAX_DECIMALS}]\s*$")
+    name = {"type": "object", "anyOf": [{"properties": {"field": {"type": "string"}}, "required": ["field"]},
+                                        {"properties": {"uniqueName": {"type": "string"}, "field": False},
+                                         "required": ["uniqueName"]}]}
+    for key in ("rows", "columns"):
+        view[key]["items"] = {"anyOf": [{"type": "string"}, name]}
+    _retype(view["color"], type=["string", "null"], pattern=_COLOR, patternErrorMessage=_COLOR_ERROR)
+    view["axes"]["propertyNames"] = {"$ref": "#/$defs/AxisSide"}  # the keys' enum, which pydantic 2.6 leaves out
+    condition = defs["ViewFilter"]["properties"]
+    condition["op"]["enum"] = list(OPS)
+    _retype(condition["values"])  # a list, or one value alone
+    defs["MapDef"]["properties"]["tiles"]["pattern"] = (
+        r"^https?://(?=[\s\S]*\{z\})(?=[\s\S]*\{x\})(?=[\s\S]*\{y\})")
+    defs["MapDef"]["properties"]["tiles"]["patternErrorMessage"] = "Write an http(s) URL with {z}, {x} and {y}"
+    _retype(defs["GraphDef"]["properties"]["direction"], enum=["LR", "TB"])
+    _retype(defs["GraphDef"]["properties"]["wrap"],
+            anyOf=[{"type": "integer", "minimum": 2}, {"const": "auto"}, {"type": "null"}])
+    props["rights"]["items"] = {"type": ["string", "number", "boolean", "null"]}  # each is read as text
+    _retype(props["cache"], anyOf=[{"type": "string", "pattern": _CACHE,
+                                    "patternErrorMessage": "Write a duration of a day at most (90s, 10m, 2h) or off"},
+                                   {"type": "integer", "minimum": 0, "maximum": schema.MAX_CACHE}, {"const": False},
+                                   {"type": "null"}])
+    test, count = defs["DataTest"], defs["RowCount"]  # one kind per item, and it says something
     test["oneOf"] = [{"required": [k]} for k in schema.DATA_TEST_KINDS]
     for key in ("not_null", "unique"):
         test["properties"][key]["minItems"] = 1
-    test["properties"]["accepted_values"]["minProperties"] = 1
-    test["properties"]["accepted_values"]["additionalProperties"]["minItems"] = 1
-    cache = out["properties"]["cache"]  # a duration text or a number of seconds: the model reads both (`cache_seconds`)
-    cache["anyOf"] = [{"type": "string", "pattern": r"^\s*(\d+\s*[smhd]?|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\s*$"},
-                      {"type": "integer", "minimum": 0}, {"const": False}, {"type": "null"}]
+    accepted = test["properties"]["accepted_values"]
+    accepted["minProperties"] = 1
+    accepted["additionalProperties"] |= {"minItems": 1, "items": {"not": {"type": "null"}}}
+    _retype(test["properties"]["row_count"], **{"$ref": "#/$defs/RowCount"})
+    _retype(test["properties"]["expression"], type="string", pattern=r"\S")
+    for key in ("min", "max"):
+        _retype(count["properties"][key], type=["integer", "string", "null"], minimum=0, pattern=r"^\s*\d+\s*$")
+    count["anyOf"] = [{"properties": {k: {"not": {"type": "null"}}}, "required": [k]} for k in ("min", "max")]
+    for model, keys in _EMPTY_IS_DEFAULT.items():
+        for key in keys:
+            _or_null(defs[model]["properties"][key])
+    for model, cls in _MODELS.items():
+        _older_names(defs[model], cls)
+    _older_names(out, schema.Report)
+    _older_sections(out)
     out = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": SCHEMA_URL, **out}
     out["title"] = "yamlboard report"
     out["description"] = "A report file of the yamlboard board: its SQL and what readers may do with the result."
-    return out
+    return _sorted(out)
+
+
+def _sorted(node: Any) -> Any:
+    """``node`` with each schema's own keywords in order, whichever pydantic wrote them; properties keep theirs."""
+    if isinstance(node, list):
+        return [_sorted(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    return {k: {n: _sorted(p) for n, p in v.items()} if k in ("properties", "$defs") else v if k == "default"
+            else _sorted(v) for k, v in sorted(node.items())}
 
 
 def dumps() -> str:

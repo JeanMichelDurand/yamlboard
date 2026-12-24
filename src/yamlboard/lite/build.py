@@ -82,6 +82,7 @@ INDEX = """<!doctype html>
       files: {{
         ...Object.fromEntries(files.map((p) => [p, {{ url: url(p) }}])),
         "gallery_base.txt": {{ data: new URL("gallery/", location.href).href }},
+        "page_base.txt": {{ data: location.origin + location.pathname }},
       }},
     }}, document.getElementById("root"));
   </script>

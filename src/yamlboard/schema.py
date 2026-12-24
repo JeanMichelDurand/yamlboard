@@ -570,7 +570,7 @@ class MapDef(_Model):
     @field_validator("mode", mode="before")
     @classmethod
     def _mode(cls, v: Any) -> Any:
-        return v.lower() if isinstance(v, str) else v
+        return v.strip().lower() if isinstance(v, str) else v
 
     @field_validator("tiles")
     @classmethod
@@ -804,7 +804,7 @@ class Report(_Model):
                             f"(access.yml `reader`), not parameters: {', '.join(reserved)}")
         by_name = self.param_map
         for r in self.rules:
-            unknown = [n for n in (r.param, r.other) if n and n not in params]
+            unknown = [n for n in (r.param, *([r.other] if r.other else ())) if n not in params]
             problems += [f"rules: unknown parameter {n!r}" for n in unknown]
             if not unknown:
                 problems += _rule_problems(r, by_name)
