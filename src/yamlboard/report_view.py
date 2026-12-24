@@ -106,17 +106,18 @@ def key_class(key: str) -> str:
 
 
 def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
-         defaults: Mapping[str, Any] | None = None) -> None:
+         defaults: Mapping[str, Any] | None = None, on_address: Callable[[], None] | None = None) -> None:
     """``report`` on the database at ``url``, its queries run by ``source``; ``reports``: those an opened view
     may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
     report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored.
+    ``on_address``: called once the page address holds this run's filters, periods and parameters.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
     with logs.context(report=report.id):
-        _show(report, url, reports, advanced, source, defaults)
+        _show(report, url, reports, advanced, source, defaults, on_address)
 
 
 def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
-          defaults: Mapping[str, Any] | None) -> None:
+          defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None) -> None:
     rid = report.id
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
@@ -411,6 +412,8 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             st.query_params.pop(k, None)
         elif st.query_params.get(k) != v:
             st.query_params[k] = v
+    if on_address:
+        on_address()
 
 
     # --- views, grouping and measure ------------------------------------------------

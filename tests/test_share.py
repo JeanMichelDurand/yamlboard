@@ -1,6 +1,7 @@
 import base64
 import json
 import zlib
+from pathlib import Path
 
 import pytest
 
@@ -63,3 +64,83 @@ def test_a_link_cut_short_says_so():
     token = share.encode(YAML, QUERY)
     with pytest.raises(share.ShareError, match="cut short"):
         share.decode(token[: len(token) // 2])
+
+
+# --- the lite pages, run by AppTest --------------------------------------------
+
+REPORT_YAML = """\
+id: r
+title: R
+datasource: x
+sql: SELECT a FROM (VALUES (1), (2), (3)) v(a) WHERE a <= :k
+parameters:
+  - {name: k, type: integer, default: 3}
+fields:
+  - {name: a, type: integer, filterable: true, aggregations: [sum]}
+"""
+LINKED = {"r:filters": '[{"field":"a","op":"in","values":[1]}]', "r:param:k": "2"}
+# A lite page as AppTest can run it: its real source, compiled with the top-level await that stlite allows.
+RUNNER = """\
+import ast, inspect
+from pathlib import Path
+
+code = compile(Path({source!r}).read_text(encoding="utf-8"), {source!r}, "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+done = eval(code, {{"__name__": "__main__"}})
+if inspect.iscoroutine(done):  # the fakes never suspend: one step runs it (a page runs inside the entry's)
+    try:
+        done.send(None)
+    except StopIteration:
+        pass
+"""
+
+
+@pytest.fixture
+def lite_app(tmp_path, monkeypatch):
+    """yamlboard lite's entry script and report page, with no browser: DuckDB-WASM is Python's DuckDB."""
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    from tests.test_lite import _browser_like
+    from yamlboard import ui
+    from yamlboard.lite import duck, report_source
+
+    async def connect():
+        return "test"
+
+    async def query(sql, binds=None):
+        return _browser_like(sql)
+
+    monkeypatch.setattr(duck, "connect", connect)
+    monkeypatch.setattr(duck, "query", query)
+    # As Chrome and Edge do (JSPI): a statement is waited for, with no rerun that would draw the page a second time.
+    monkeypatch.setattr(report_source.make, "__defaults__", (lambda: True,))
+    monkeypatch.setattr(report_source, "_wait", _browser_like)
+    monkeypatch.setattr(report_source, "enable_components", lambda: None)
+    monkeypatch.setattr(ui, "logo", lambda path: None)
+    monkeypatch.setattr(st, "set_page_config", lambda **kwargs: None)
+    lite = Path(share.__file__).parent
+    (tmp_path / "lite_pages").mkdir()
+    for name in ("app.py", "lite_pages/file.py", "lite_pages/schema.py", "lite_pages/query.py", "lite_pages/report.py"):
+        stub = name not in ("app.py", "lite_pages/report.py")
+        (tmp_path / name).write_text("" if stub else RUNNER.format(source=str(lite / name)), encoding="utf-8")
+    return AppTest.from_file(str(tmp_path / "app.py"), default_timeout=30)
+
+
+def test_opening_a_link_keeps_its_filters_and_parameters(lite_app):
+    lite_app.query_params["share"] = share.encode(REPORT_YAML, LINKED)
+    at = lite_app.run()
+    assert not at.exception
+    assert at.session_state.yaml_text == REPORT_YAML
+    assert {k: at.query_params[k][0] for k in at.query_params} == LINKED
+
+
+def test_the_link_shown_follows_a_change(lite_app):
+    lite_app.query_params["share"] = share.encode(REPORT_YAML, {})
+    at = lite_app.run()
+    at.session_state.source = {"kind": "duckdb", "name": "t.duckdb"}
+    at.session_state.share_open = True
+    at.switch_page("lite_pages/report.py").run()  # AppTest does not stay on the page a script switched to
+    assert not at.exception
+    at.sidebar.number_input[0].set_value(2).run()
+    assert not at.exception
+    assert share.decode(at.code[0].value.split("share=", 1)[1])[1] == {"r:param:k": "2"}

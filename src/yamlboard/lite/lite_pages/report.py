@@ -27,6 +27,25 @@ def share_link(yaml_text: str) -> str:
     return share.link(base, yaml_text, {k: st.query_params[k] for k in st.query_params})
 
 
+share_panels = []  # the Share panel of this run, drawn again once the report has written the address
+
+
+def show_share(slot, yaml_text: str) -> None:
+    address = share_link(yaml_text)
+    with slot.container():
+        st.code(address, language=None, wrap_lines=True)
+        st.caption(":material/info: The link holds this report's YAML and its filters, nothing else: no data. A file "
+                   "you opened stays in this tab, so whoever opens the link opens the same file to run it.")
+        if share.too_long(address):
+            st.warning(f"This link is {len(address) / 1024:.1f} KB. Past about 8 KB, chat tools and mail clients may "
+                       "cut it; send the YAML file (Download) instead.", icon=":material/warning:")
+
+
+def refresh_share() -> None:
+    for slot, yaml_text in share_panels:
+        show_share(slot, yaml_text)
+
+
 def toolbar(report: Report, yaml_text: str) -> None:
     row = st.container(horizontal=True)
     row.download_button("Download", yaml_text, f"{report.id}.yml", "application/x-yaml", icon=":material/download:")
@@ -36,13 +55,9 @@ def toolbar(report: Report, yaml_text: str) -> None:
         lite_state.set_sql(localize(report.sql.strip()), {p.name: p.type for p in report.parameters})
         st.switch_page(lite_state.page("query"))
     if state.get("share_open"):
-        address = share_link(yaml_text)
-        st.code(address, language=None, wrap_lines=True)
-        st.caption(":material/info: The link holds this report's YAML and its filters, nothing else: no data. A file "
-                   "you opened stays in this tab, so whoever opens the link opens the same file to run it.")
-        if share.too_long(address):
-            st.warning(f"This link is {len(address) / 1024:.1f} KB. Past about 8 KB, chat tools and mail clients may "
-                       "cut it; send the YAML file (Download) instead.", icon=":material/warning:")
+        slot = st.empty()
+        share_panels.append((slot, yaml_text))
+        show_share(slot, yaml_text)  # now too: with no file open, no report runs
 
 
 if state.pop("shared", None):
@@ -53,4 +68,4 @@ report_page.draw(
     lite_state.set_yaml, toolbar, "duckdb" if src else None, report_source.make(localize),
     lambda: st.info("Open the report's file in the sidebar to run it.", icon=":material/upload_file:"),
     f"`{src['name']}` (a path in its SQL that names this file reads the copy opened here)" if src else "",
-    edit_fields=False)
+    edit_fields=False, on_address=refresh_share)

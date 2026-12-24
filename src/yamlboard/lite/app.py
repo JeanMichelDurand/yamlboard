@@ -193,10 +193,7 @@ if token is not None:
         state.open_error = str(e)
     else:
         lite_state.set_yaml(shared_yaml)
-        for key in [k for k in st.query_params if k not in shared_query]:
-            del st.query_params[key]
-        for key, value in shared_query.items():
-            st.query_params[key] = value
+        state.shared_query = shared_query  # the switch below clears the address, unless it is given one
         for key in [k for k in state if str(k).endswith(":link")]:
             del state[key]  # the report reads the address again
         state.shared = True
@@ -242,5 +239,5 @@ navigation = st.navigation([
     st.Page("lite_pages/report.py", title="Report", icon=":material/edit_document:"),
 ], position="top")
 if state.pop("show_report", None):
-    st.switch_page(lite_state.page("report"))
+    st.switch_page(lite_state.page("report"), query_params=state.pop("shared_query", None))
 navigation.run()

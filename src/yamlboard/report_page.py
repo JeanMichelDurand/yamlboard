@@ -72,10 +72,12 @@ def map_section(r: Report, slot: Any | None) -> dict[str, str] | None:
 
 
 def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None], url: str | None,
-         source: Source, no_url: Callable[[], None], runs_on: str, edit_fields: bool = True) -> None:
+         source: Source, no_url: Callable[[], None], runs_on: str, edit_fields: bool = True,
+         on_address: Callable[[], None] | None = None) -> None:
     """The page. ``set_yaml``: replaces the YAML in the app's state (``dev_state.set_yaml``…); ``toolbar``: draws
     the buttons under the check, for the report and the YAML text; ``url``: where the report runs, None for nowhere
     yet (``no_url`` says so, and the report is not shown); ``runs_on``: what the caption above the report names;
+    ``on_address``: ``report_view.show``'s, for a toolbar that shows the page address;
     ``edit_fields``: the fields table is an editor (not in lite: stlite's Arrow is a stub).
     The YAML is ``st.session_state.yaml_text``, its editor keyed by ``yaml_version``."""
     state = st.session_state
@@ -162,4 +164,5 @@ def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None]
             shown = parse_report(discover.with_section(yaml_text, "map", placed), "report")
         except ReportError as e:
             st.error("Map not applied: " + str(e).removeprefix("report: "), icon=":material/error:")
-    report_view.show(shown, url, {rid: shown}, advanced, source, defaults=state.tested_params)
+    report_view.show(shown, url, {rid: shown}, advanced, source, defaults=state.tested_params,
+                     on_address=on_address)
