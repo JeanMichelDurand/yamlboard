@@ -21,6 +21,7 @@ Priority: P1 next version, P2 the one after, P3 on demand. Size: XS (an hour) to
 | Feature | Why | Priority | Size |
 |---|---|---|---|
 | Databricks SQL, BigQuery and SQL Server / Azure SQL datasources | The most common warehouses still missing | P1 | L |
+| All standard aggregation functions by default, optional allow-list | A reader gets every common aggregate without the developer listing them; an allow-list still narrows it | P1 | S |
 | Static HTML and PDF export of a report | A snapshot for people without access to the app | P2 | L |
 | dbt integration: read dbt models and their descriptions | dbt users write SQL as code already | P2 | M |
 | SQL snippets shared across reports | One definition of a metric, reused | P2 | M |
@@ -36,6 +37,7 @@ Priority: P1 next version, P2 the one after, P3 on demand. Size: XS (an hour) to
 | Theming: logo and colours | Company branding | P3 | S |
 | UI translations, French first | When there are users asking | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
+| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## Not planned
 
