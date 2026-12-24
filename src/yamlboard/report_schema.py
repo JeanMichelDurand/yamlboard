@@ -205,6 +205,9 @@ def build() -> dict[str, Any]:
         _retype(count["properties"][key], type=["integer", "string", "null"], minimum=0, pattern=r"^\s*\d+\s*$")
     count["anyOf"] = [{"properties": {k: {"not": {"type": "null"}}}, "required": [k]} for k in ("min", "max")]
     alert = defs["Alert"]["properties"]
+    alert["parameters"]["additionalProperties"] = True  # left out by pydantic 2.6
+    for prop in defs["Change"]["properties"].values():
+        prop["anyOf"][0]["minimum"] = 0  # 0.0 from pydantic 2.6
     _retype(alert["period"], anyOf=[{"type": "string", "enum": list(schema.ALERT_PERIODS)}, {"type": "null"}])
     _retype(alert["notify"], anyOf=[{"type": "string"},
                                     {"type": "array", "items": {"type": "string"}, "minItems": 1}])
