@@ -27,11 +27,23 @@ import pandas as pd
 
 from yamlboard import times
 from yamlboard.dialects import Dialect
-from yamlboard.schema import Aggregation, FieldDef, FieldType, Grain, Report, Rule
+from yamlboard.schema import (
+    _BIND,
+    _LITERALS,
+    READER_PREFIX,
+    Aggregation,
+    FieldDef,
+    FieldType,
+    Grain,
+    MapMode,
+    Report,
+    Rule,
+)
 
 MAX_GROUPS = 10_000
 MAX_PAGE = 10_000
 MAX_IN_VALUES = 1_000  # far below the bind limits of every supported database
+READER_BIND = "yb_r_"  # the binds a reader value expands into; the run log shows them masked (engine.run)
 
 
 class NotAllowed(ValueError):
@@ -82,6 +94,20 @@ class Statement:
 
 
 # --- parameters -------------------------------------------------------------
+
+
+class ReaderValues(tuple):
+    """A signed-in reader's values for one ``:reader_<name>`` (access.yml ``reader``), as the board computed them.
+
+    The only way a ``reader_`` parameter gets in: ``coerce_parameters`` refuses that key with any other type, and a
+    URL, a form, a saved view or a dashboard file holds strings and lists, never this."""
+
+    __slots__ = ()
+
+
+def reader_params(values: Mapping[str, Sequence[Any]] | None) -> dict[str, ReaderValues]:
+    """The board's reader values (name -> values) as parameters: ``reader_<name>`` -> ``ReaderValues``."""
+    return {READER_PREFIX + k: ReaderValues(v) for k, v in (values or {}).items()}
 
 
 def coerce(ftype: FieldType, value: Any) -> Any:
@@ -167,8 +193,15 @@ def pick_filter(field: FieldDef, value: Any, grain: Grain | None = None) -> Filt
     return Filter(field.name, "between", (start.date(), (end - pd.Timedelta(days=1)).date()))
 
 
-def coerce_parameters(report: Report, raw: Mapping[str, Any]) -> dict[str, Any]:
-    """The report's parameters, typed and checked against ``required`` and its rules."""
+def coerce_parameters(report: Report, raw: Mapping[str, Any],
+                      reader: Mapping[str, Sequence[Any]] | None = None) -> dict[str, Any]:
+    """The report's parameters, typed and checked against ``required`` and its rules; then the signed-in reader's
+    values the report binds, from ``reader`` (name -> values) or already in ``raw`` as ``ReaderValues``.
+
+    A report binding a reader value that neither gives is refused (``NotAllowed``): it never runs for all rows."""
+    trusted = {k: v for k, v in raw.items() if k.startswith(READER_PREFIX) and isinstance(v, ReaderValues)}
+    raw = {k: v for k, v in raw.items() if k not in trusted}  # any other reader_ key is refused below, as unknown
+    trusted.update(reader_params(reader))
     values: dict[str, Any] = {}
     problems: list[str] = []
     for p in report.parameters:
@@ -188,7 +221,43 @@ def coerce_parameters(report: Report, raw: Mapping[str, Any]) -> dict[str, Any]:
         problems += check_rules(report, values)
     if problems:
         raise InvalidParameters(problems)
+    missing = [n for n in report.reader_values if READER_PREFIX + n not in trusted]
+    if missing:
+        raise NotAllowed(f"this report shows each signed-in reader their own rows ({', '.join(missing)}): "
+                         "it needs the board's sign-in (access.yml)")
+    if long := [n for n in report.reader_values if len(trusted[READER_PREFIX + n]) > MAX_IN_VALUES]:
+        raise NotAllowed(f"more than {MAX_IN_VALUES} values for the reader value(s) {', '.join(long)}: "
+                         "access.yml gives this account too many")
+    for n in report.reader_values:
+        values[READER_PREFIX + n] = trusted[READER_PREFIX + n]
     return values
+
+
+def _expand_reader(sql: str, binds: Mapping[str, Any], out: dict[str, Any]) -> str:
+    """``sql`` with each ``:reader_x`` turned into one bind per value (``:yb_r_x_0, :yb_r_x_1``) put in ``out``,
+    or ``NULL`` for none: ``IN (NULL)`` is true for no row on every database, so a reader without values gets no
+    rows. String literals and comments are left as they are."""
+
+    def code(part: str) -> str:
+        def one(m: re.Match[str]) -> str:
+            name = m.group(1)
+            if not name.startswith(READER_PREFIX):
+                return m.group(0)
+            values = binds[name]
+            if not values:
+                return "NULL"
+            short = name.removeprefix(READER_PREFIX)
+            names = [f"{READER_BIND}{short}_{i}" for i in range(len(values))]
+            out.update(zip(names, values, strict=True))
+            return ", ".join(":" + n for n in names)
+
+        return _BIND.sub(one, part)
+
+    pieces, last = [], 0
+    for m in _LITERALS.finditer(sql):
+        pieces += [code(sql[last:m.start()]), m.group(0)]
+        last = m.end()
+    return "".join([*pieces, code(sql[last:])])
 
 
 def _bound(ftype: FieldType, value: Any) -> Any:
@@ -324,6 +393,8 @@ class _Builder:
         self.d = dialect
         self.columns = columns
         self.binds: dict[str, Any] = coerce_parameters(report, params)
+        # The reader's lists never go to the driver as they are: ``source`` expands them, one bind per value.
+        self.reader = {k: self.binds.pop(k) for k in list(self.binds) if k.startswith(READER_PREFIX)}
         self._n = 0
 
     def col(self, name: str) -> str:
@@ -338,6 +409,8 @@ class _Builder:
 
     def source(self) -> str:
         base = self.report.sql.strip().rstrip(";").rstrip()
+        if self.reader:
+            base = _expand_reader(base, self.reader, self.binds)
         return f"FROM (\n{base}\n) yb_base"
 
     def where(self, filters: Sequence[Filter]) -> str:
@@ -387,7 +460,8 @@ class _Builder:
     def _contains(self, field: FieldDef, text: str, negate: bool) -> str:
         """The values holding ``text``, ignoring case; its ``%`` and ``_`` are plain characters. Negated, NULL rows
         are kept, as by every exclusion."""
-        pattern = "%" + re.sub(r"([\\%_])", r"\\\1", text) + "%"
+        specials = "[" + re.escape(self.d.like_specials) + "]"
+        pattern = "%" + re.sub(f"({specials})", r"\\\1", text) + "%"
         match = self.d.contains(self.col(field.name), self.bind(pattern))
         return f"({self.col(field.name)} IS NULL OR NOT {match})" if negate else match
 
@@ -438,7 +512,12 @@ class _Builder:
         return self.d.trunc(g.grain, col) if g.grain else col
 
     def measure_expr(self, m: Measure) -> str:
-        return self.d.aggregate(m.aggregation, "*" if m.field == "*" else self.col(m.field))
+        if m.aggregation is Aggregation.MEDIAN and not self.d.has_median:
+            raise NotAllowed(f"median is not available on {self.d.name}")
+        if m.field == "*":
+            return self.d.aggregate(m.aggregation, "*")
+        integer = _field(self.report, m.field).type is FieldType.INTEGER
+        return self.d.aggregate(m.aggregation, self.col(m.field), integer=integer)
 
 
 def aggregate(
@@ -472,8 +551,8 @@ def aggregate(
     select += [f"{b.measure_expr(m)} AS {dialect.quote(m.alias)}" for m in measures]
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
     if keys:
-        sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(keys)}"]
-    sql.append(dialect.limit(limit))
+        sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc(k) for k in keys)}"]
+    sql.append(dialect.limit(limit, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -492,8 +571,10 @@ def extents(
         raise NotAllowed(f"{group.field!r} by a grain is not a date period")
     b = _Builder(report, dialect, params, columns_map)
     key, col = b.group_expr(group), b.col(field.name)
-    sql = [f"SELECT {key} AS yb_start, min({col}) AS yb_lo, max({col}) AS yb_hi", b.source(), b.where(filters),
-           f"GROUP BY {key}", f"ORDER BY {key}", dialect.limit(MAX_GROUPS + 1)]
+    q = b.d.quote
+    sql = [f"SELECT {key} AS {q('yb_start')}, min({col}) AS {q('yb_lo')}, max({col}) AS {q('yb_hi')}", b.source(),
+           b.where(filters),
+           f"GROUP BY {key}", f"ORDER BY {dialect.asc(key)}", dialect.limit(MAX_GROUPS + 1, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -521,7 +602,7 @@ def detail(
     if keys:
         sql.append("ORDER BY " + ", ".join(f"{b.col(_field(report, f).name)} {'DESC' if d else 'ASC'}"
                                            for f, d in keys))
-    sql.append(dialect.limit(limit, offset))
+    sql.append(dialect.limit(limit, offset, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -533,7 +614,7 @@ def count(
     columns_map: Mapping[str, str] | None = None,
 ) -> Statement:
     b = _Builder(report, dialect, params, columns_map)
-    sql = ["SELECT count(*) AS n", b.source(), b.where(filters)]
+    sql = [f"SELECT {b.d.aggregate(Aggregation.COUNT, '*')} AS {b.d.quote('n')}", b.source(), b.where(filters)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -550,8 +631,9 @@ def distinct_values(
     _check_filter(report, Filter(field, "in", (None,)))
     b = _Builder(report, dialect, params, columns_map)
     col = b.col(field)
-    sql = [f"SELECT DISTINCT {col} AS {dialect.quote(field)}", b.source(), b.where(filters),
-           f"ORDER BY {col}", dialect.limit(limit)]
+    # GROUP BY, not DISTINCT: SQL Server orders a DISTINCT only by what it selects, and asc() adds a NULL key.
+    sql = [f"SELECT {col} AS {dialect.quote(field)}", b.source(), b.where(filters), f"GROUP BY {col}",
+           f"ORDER BY {dialect.asc(col)}", dialect.limit(limit, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -560,6 +642,7 @@ def distinct_values(
 # The map's grid: cell sizes in degrees, finest first. The finest (about 10 cm) keeps every distinct place.
 GRID = (0.000001, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0)
 MAX_CELLS = 50_000  # the cells sent to the browser at most, which clusters them by zoom
+NEAR_UNIQUE = 0.9  # distinct places per row from which `mode: auto` draws the rows themselves
 # A cluster of cells combines their measures: so can a count, a sum, a min, a max, and an average carried as a sum
 # and a count. A distinct count or a median of cells is not the one of their rows.
 MAP_AGGREGATIONS = (Aggregation.COUNT, Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX)
@@ -573,7 +656,7 @@ def _map_fields(report: Report) -> tuple[str, str]:
 
 def _cell_key(b: _Builder, lat: str, lon: str, size: float) -> tuple[str, str]:
     """A cell's row and column on the grid of ``size`` degrees: integers (sizes are constants, never data)."""
-    return (f"CAST(floor({b.col(lat)} / {size!r}) AS BIGINT)", f"CAST(floor({b.col(lon)} / {size!r}) AS BIGINT)")
+    return (b.d.integer(f"floor({b.col(lat)} / {size!r})"), b.d.integer(f"floor({b.col(lon)} / {size!r})"))
 
 
 def _placed(b: _Builder, report: Report, filters: Sequence[Filter]) -> str:
@@ -591,16 +674,26 @@ def map_levels(
     filters: Sequence[Filter] = (),
     columns_map: Mapping[str, str] | None = None,
 ) -> Statement:
-    """How many cells each grid of ``GRID`` holds: one row, ``yb_0``, ``yb_1``... What ``map_grid`` picks from."""
+    """How many cells each grid of ``GRID`` holds: one row, ``yb_0``, ``yb_1``..., and ``yb_rows``, the rows with a
+    place. What ``map_points_fit`` and ``map_grid`` pick from."""
     lat, lon = _map_fields(report)
     b = _Builder(report, dialect, params, columns_map)
-    counts = []
+    counts = [f"count(*) AS {b.d.quote('yb_rows')}"]
     for i, size in enumerate(GRID):
         y, x = _cell_key(b, lat, lon, size)
         # One number per cell: a row index times more columns than the grid has (360 / 1e-6 < 1e9).
-        counts.append(f"count(DISTINCT {y} * 1000000000 + {x}) AS yb_{i}")
+        counts.append(f"count(DISTINCT {y} * 1000000000 + {x}) AS {b.d.quote(f'yb_{i}')}")
     sql = [f"SELECT {', '.join(counts)}", b.source(), _placed(b, report, filters)]
     return Statement("\n".join(s for s in sql if s), b.binds)
+
+
+def map_points_fit(report: Report, levels: Mapping[str, Any]) -> bool:
+    """Whether the map draws each row (``map_points``) rather than cells, by its ``mode`` and ``map_levels``' row."""
+    _map_fields(report)
+    rows, places = int(levels.get("yb_rows") or 0), int(levels.get("yb_0") or 0)
+    if report.map.mode is MapMode.AGGREGATE or not 0 < rows <= MAX_CELLS:
+        return False
+    return report.map.mode is MapMode.POINTS or places >= NEAR_UNIQUE * rows
 
 
 def map_grid(levels: Mapping[str, Any]) -> float:
@@ -609,6 +702,43 @@ def map_grid(levels: Mapping[str, Any]) -> float:
         if int(levels.get(f"yb_{i}") or 0) <= MAX_CELLS:
             return size
     return GRID[-1]
+
+
+def _map_measure(report: Report, measure: Measure | None) -> Measure:
+    measure = measure or Measure()
+    _check_measure(report, measure)
+    if measure.aggregation not in MAP_AGGREGATIONS:
+        raise NotAllowed(f"a map cannot show a {measure.aggregation.value}: its clusters could not combine it")
+    return measure
+
+
+def map_points(
+    report: Report,
+    dialect: Dialect,
+    params: Mapping[str, Any],
+    filters: Sequence[Filter] = (),
+    measure: Measure | None = None,
+    columns_map: Mapping[str, str] | None = None,
+) -> Statement:
+    """One row per row with a place, in the columns of ``map_cells`` (``yb_n`` is 1, the measure's parts are the
+    row's own value), for a report whose rows ``map_points_fit``."""
+    lat, lon = _map_fields(report)
+    measure = _map_measure(report, measure)
+    b = _Builder(report, dialect, params, columns_map)
+    q = b.d.quote
+    select = [f"{b.col(lat)} AS {q('yb_lat')}", f"{b.col(lon)} AS {q('yb_lon')}", f"1 AS {q('yb_n')}"]
+    if measure.field != "*":
+        col, agg = b.col(measure.field), measure.aggregation
+        if agg in (Aggregation.SUM, Aggregation.AVG):
+            select.append(f"{col} AS {q('yb_s')}")
+        if agg in (Aggregation.COUNT, Aggregation.AVG):
+            select.append(f"CASE WHEN {col} IS NULL THEN 0 ELSE 1 END AS {q('yb_c')}")
+        if agg in (Aggregation.MIN, Aggregation.MAX):
+            select.append(f"{col} AS {q(f'yb_{agg.value}')}")
+    if report.map.label:
+        select.append(f"{b.col(report.map.label)} AS {q('yb_label')}")
+    sql = [f"SELECT {', '.join(select)}", b.source(), _placed(b, report, filters), dialect.limit(MAX_CELLS + 1)]
+    return Statement("\n".join(s for s in sql if s), b.binds)
 
 
 def map_cells(
@@ -624,25 +754,23 @@ def map_cells(
     ``yb_n`` (its rows), the measure's parts (``yb_s`` sum and ``yb_c`` count, ``yb_min``, ``yb_max``: what a
     cluster of cells adds up) and ``yb_label`` (the label of a cell of one row)."""
     lat, lon = _map_fields(report)
-    measure = measure or Measure()
+    measure = _map_measure(report, measure)
     if size not in GRID:
         raise NotAllowed(f"{size!r} is not a grid size of the map")
-    _check_measure(report, measure)
-    if measure.aggregation not in MAP_AGGREGATIONS:
-        raise NotAllowed(f"a map cannot show a {measure.aggregation.value}: its clusters could not combine it")
     b = _Builder(report, dialect, params, columns_map)
     y, x = _cell_key(b, lat, lon, size)
-    select = [f"avg({b.col(lat)}) AS yb_lat", f"avg({b.col(lon)}) AS yb_lon", "count(*) AS yb_n"]
+    q = b.d.quote
+    select = [f"avg({b.col(lat)}) AS {q('yb_lat')}", f"avg({b.col(lon)}) AS {q('yb_lon')}", f"count(*) AS {q('yb_n')}"]
     if measure.field != "*":
         col, agg = b.col(measure.field), measure.aggregation
         if agg in (Aggregation.SUM, Aggregation.AVG):
-            select.append(f"sum({col}) AS yb_s")
+            select.append(f"sum({col}) AS {b.d.quote('yb_s')}")
         if agg in (Aggregation.COUNT, Aggregation.AVG):
-            select.append(f"count({col}) AS yb_c")
+            select.append(f"count({col}) AS {b.d.quote('yb_c')}")
         if agg in (Aggregation.MIN, Aggregation.MAX):
-            select.append(f"{agg.value}({col}) AS yb_{agg.value}")
+            select.append(f"{agg.value}({col}) AS {b.d.quote(f'yb_{agg.value}')}")
     if report.map.label:
-        select.append(f"min({b.col(report.map.label)}) AS yb_label")
+        select.append(f"min({b.col(report.map.label)}) AS {b.d.quote('yb_label')}")
     sql = [f"SELECT {', '.join(select)}", b.source(), _placed(b, report, filters),
            f"GROUP BY {y}, {x}", dialect.limit(MAX_CELLS + 1)]
     return Statement("\n".join(s for s in sql if s), b.binds)
@@ -668,24 +796,32 @@ def graph_edges(
     _check_measure(report, measure)
     b = _Builder(report, dialect, params, columns_map)
     src, tgt = b.col(g.source), b.col(g.target)
-    select = [f"{src} AS yb_source", f"{tgt} AS yb_target", "count(*) AS yb_n", f"{b.measure_expr(measure)} AS yb_m"]
+    q = b.d.quote
+    select = [f"{src} AS {q('yb_source')}", f"{tgt} AS {q('yb_target')}", f"count(*) AS {q('yb_n')}",
+              f"{b.measure_expr(measure)} AS {q('yb_m')}"]
     for role in ("source_kind", "target_kind", "label"):
         if name := getattr(g, role):
-            select.append(f"min({b.col(name)}) AS yb_{role}")
+            select.append(f"min({b.col(name)}) AS {b.d.quote(f'yb_{role}')}")
     where = b.where(filters)
     linked = f"{src} IS NOT NULL AND {tgt} IS NOT NULL"
     sql = [f"SELECT {', '.join(select)}", b.source(), f"{where}\n  AND {linked}" if where else f"WHERE {linked}",
-           f"GROUP BY {src}, {tgt}", f"ORDER BY {b.measure_expr(measure)} DESC NULLS LAST", dialect.limit(MAX_EDGES + 1)]
+           f"GROUP BY {src}, {tgt}", f"ORDER BY {dialect.desc_nulls_last(b.measure_expr(measure))}",
+           dialect.limit(MAX_EDGES + 1, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
-def default_view(
-    report: Report,
-    dialect: Dialect,
-    params: Mapping[str, Any],
-    columns_map: Mapping[str, str] | None = None,
-) -> Statement:
-    """The aggregate of the report's ``view``: what the app sends before any user choice.
+@dataclass(frozen=True)
+class DefaultPlan:
+    """What the app sends before any user choice (``default_plan``): the view's filters, groups and measures."""
+
+    filters: list[Filter]
+    rows: list[Group]
+    columns: list[Group]
+    measures: list[Measure]
+
+
+def default_plan(report: Report, params: Mapping[str, Any]) -> DefaultPlan:
+    """The report's ``view`` as the app opens it.
 
     As in the app: the first row group, split by the first column field unless the chart has one
     dimension (a pie), the field is already the row group or the view has several measures, measured by its
@@ -697,8 +833,20 @@ def default_view(
     rows = [Group(f, default_grain(report, f, params, filters)) for f in view.rows[:1]]
     columns = [Group(f, default_grain(report, f, params, filters)) for f in view.columns[:1]
                if not view.chart.one_dimension and f not in view.rows[:1] and len(measures) == 1]
-    return aggregate(report, dialect, params, filters, rows=rows, columns=columns, measures=measures,
-                     columns_map=columns_map)
+    return DefaultPlan(filters, rows, columns, measures)
+
+
+def default_view(
+    report: Report,
+    dialect: Dialect,
+    params: Mapping[str, Any],
+    columns_map: Mapping[str, str] | None = None,
+    limit: int = MAX_GROUPS,
+) -> Statement:
+    """The aggregate of the report's ``view`` (``default_plan``): what the app sends before any user choice."""
+    plan = default_plan(report, params)
+    return aggregate(report, dialect, params, plan.filters, rows=plan.rows, columns=plan.columns,
+                     measures=plan.measures, limit=limit, columns_map=columns_map)
 
 
 def view_measures(report: Report) -> list[Measure]:
@@ -804,3 +952,9 @@ def probe(report: Report, dialect: Dialect, params: Mapping[str, Any]) -> Statem
     """No rows, only the SQL result's column names, for ``resolve_columns``."""
     b = _Builder(report, dialect, params, None)
     return Statement(f"SELECT *\n{b.source()}\nWHERE 1 = 0", b.binds)
+
+
+def base_query(report: Report, dialect: Dialect, params: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The report's SQL as ``FROM (...) yb_base`` and its binds: what a data test is written on."""
+    b = _Builder(report, dialect, params, None)
+    return b.source(), b.binds

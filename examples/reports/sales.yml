@@ -66,6 +66,13 @@ result_columns:               # the columns of the SQL result, and what users ma
   - name: order_id
     label: Order
     measures: [count_distinct]
+tests:                        # run by `yamlboard test`: each counts the rows that break it
+  - not_null: [order_id, region, amount]
+  - unique: [order_id]
+  - accepted_values: {region: [North, South, East, West]}
+  - row_count: {min: 1}
+  - name: no negative amount
+    expression: amount >= 0
 view:
   rows: [order_date]
   grains: {order_date: month}

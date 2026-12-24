@@ -9,6 +9,7 @@ report should be allowed to do, so review them before publishing the file.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 from collections.abc import Mapping
 from decimal import Decimal
@@ -17,16 +18,17 @@ from urllib.parse import parse_qsl, quote, urlencode
 
 import pandas as pd
 import yaml
-from sqlalchemy import Engine
+from sqlalchemy import Engine, make_url
 
 from yamlboard.charts import PALETTE
+from yamlboard.dialects import Dialect
 from yamlboard.engine import dialect_of, run
 from yamlboard.query import Statement
 from yamlboard.schema import FieldType, sql_binds
 
 PREVIEW_ROWS = 100
 MAX_PREVIEW_ROWS = 10_000
-SYSTEM_SCHEMAS = ("information_schema", "pg_catalog", "pg_toast")
+SYSTEM_SCHEMAS = Dialect.system_schemas  # DuckDB's and PostgreSQL's; each dialect has its own
 
 
 # --- connection -------------------------------------------------------------
@@ -37,9 +39,11 @@ def to_url(conn: str) -> str:
 
     ``jdbc:postgresql://host:5432/db?user=u&password=p`` -> ``postgresql+psycopg://u:p@host:5432/db``;
     ``jdbc:duckdb:/data/w.duckdb`` -> ``duckdb:////data/w.duckdb?access_mode=read_only`` (``jdbc:duckdb:``
-    alone is in memory); ``data/w.duckdb`` -> ``duckdb:///data/w.duckdb?access_mode=read_only``. A DuckDB
-    file given this way opens read-only; a SQLAlchemy URL is kept as written. ``${VAR}`` is kept for
-    ``engine.expand_env``.
+    alone is in memory); ``data/w.duckdb`` -> ``duckdb:///data/w.duckdb?access_mode=read_only``. A ``.db``,
+    ``.sqlite`` or ``.sqlite3`` file that starts with SQLite's header is SQLite:
+    ``app.db`` -> ``sqlite:///file:app.db?mode=ro&uri=true``. A workbook is Excel:
+    ``book.xlsx`` -> ``excel:///book.xlsx``, ``/data/book.xlsx`` -> ``excel:////data/book.xlsx``. A file given this way opens read-only; a
+    SQLAlchemy URL is kept as written. ``${VAR}`` is kept for ``engine.expand_env``.
     """
     conn = conn.strip()
     if not conn:
@@ -54,9 +58,45 @@ def to_url(conn: str) -> str:
                          "or a SQLAlchemy URL")
     if "://" in conn:
         return conn
+    if lower.endswith((".xlsx", ".xlsm")):
+        return f"excel:///{conn}"  # a workbook: a table per sheet (``engine``)
+    if conn.endswith((".db", ".sqlite", ".sqlite3")) and _is_sqlite(os.path.expanduser(conn)):
+        return _sqlite_url(os.path.expanduser(conn))
     if conn.endswith((".duckdb", ".db", ".ddb")) or conn == ":memory:":
         return _duckdb_file(conn)
     raise ValueError(f"not a connection URL: {conn!r}")
+
+
+SQLITE_HEADER = b"SQLite format 3\x00"  # the first 16 bytes of every SQLite database file
+
+
+def _is_sqlite(path: str) -> bool:
+    """The file starts with SQLite's header. A missing or unreadable file is not SQLite: DuckDB reports it."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(SQLITE_HEADER)) == SQLITE_HEADER
+    except OSError:
+        return False
+
+
+def _sqlite_url(path: str) -> str:
+    """A read-only SQLAlchemy URL for the SQLite file at ``path``. SQLite reads the name as a URI (``uri=true``):
+    ``?``, ``#`` and ``%`` are quoted, a Windows path becomes ``/C:/dir/a.db`` (``//server/share/a.db`` for a share).
+    Quoted twice where SQLAlchemy unquotes the URL's database part before SQLite sees it (2.1), once where it
+    does not (2.0, the newest on Python 3.10)."""
+    if os.sep == "\\" or re.match(r"[A-Za-z]:\\", path) or path.startswith("\\\\"):  # else a name's own \\
+        path = path.replace("\\", "/")
+    if re.match(r"[A-Za-z]:/", path):
+        path = "/" + path
+    elif path.startswith("//"):  # \\server\share: SQLite reads file://server as a host name it refuses
+        path = "//" + path
+    quoted = quote(path, safe="/:")
+    if _UNQUOTES_DATABASE:
+        quoted = quote(quoted, safe="/:")
+    return f"sqlite:///file:{quoted}?mode=ro&uri=true"
+
+
+_UNQUOTES_DATABASE = make_url("sqlite:///%41").database == "A"  # SQLAlchemy 2.1 does, 2.0 does not
 
 
 def _duckdb_file(path: str) -> str:
@@ -83,22 +123,13 @@ def _jdbc_postgres(conn: str) -> str:
 
 def tables(engine: Engine) -> pd.DataFrame:
     """Every table and view the connection can see: ``schema``, ``table``, ``type`` (table or view)."""
-    excluded = ", ".join(f"'{s}'" for s in SYSTEM_SCHEMAS)
-    sql = f"""SELECT table_schema AS "schema", table_name AS "table",
-       CASE WHEN table_type = 'VIEW' THEN 'view' ELSE 'table' END AS "type"
-FROM information_schema.tables
-WHERE table_schema NOT IN ({excluded})
-ORDER BY 1, 2"""
-    return run(engine, Statement(sql, {}))
+    return run(engine, Statement(dialect_of(engine).tables_sql(), {}))
 
 
 def columns(engine: Engine, schema: str, table: str) -> pd.DataFrame:
     """A table's columns in order: ``column``, ``type`` (the database's own name), ``nullable``."""
-    sql = """SELECT column_name AS "column", data_type AS "type", is_nullable = 'YES' AS "nullable"
-FROM information_schema.columns
-WHERE table_schema = :schema AND table_name = :table
-ORDER BY ordinal_position"""
-    return run(engine, Statement(sql, {"schema": schema, "table": table}))
+    df = run(engine, Statement(dialect_of(engine).columns_sql(), {"schema": schema, "table": table}))
+    return df.assign(nullable=df["nullable"].astype(bool))
 
 
 def select_all(engine: Engine, schema: str, table: str) -> str:
@@ -178,10 +209,11 @@ def _label(name: str) -> str:
     return words[:1].upper() + words[1:].lower()
 
 
-def draft_field(name: str, ftype: FieldType) -> dict[str, Any]:
+def draft_field(name: str, ftype: FieldType, has_median: bool = True) -> dict[str, Any]:
     """What a field of this type usually allows.
 
-    Text and booleans filter and group; dates filter and group by grain; numbers filter and aggregate.
+    Text and booleans filter and group; dates filter and group by grain; numbers filter and aggregate (no
+    ``median`` where the database has none: ``Dialect.has_median``).
     A number named as an identifier (``id``, ``customer_id``, ``customerId``, ``Identifiant``, ``uuid``…) filters
     and counts distinct, never sums.
     """
@@ -193,7 +225,7 @@ def draft_field(name: str, ftype: FieldType) -> dict[str, Any]:
     elif ftype.numeric and _is_identifier(name):
         field["measures"] = ["count_distinct"]
     elif ftype.numeric:
-        field["measures"] = NUMBER_MEASURES
+        field["measures"] = NUMBER_MEASURES if has_median else [m for m in NUMBER_MEASURES if m != "median"]
     else:
         field["groupable"] = True
     return field
@@ -210,8 +242,10 @@ def draft_report(
     params: Mapping[str, FieldType] | None = None,
     datasource: str = "default",
     report_id: str | None = None,
+    has_median: bool = True,
 ) -> dict[str, Any]:
-    """A report definition for ``sql``, one field per column of its ``result`` (a preview).
+    """A report definition for ``sql``, one field per column of its ``result`` (a preview). ``has_median``: the
+    database computes a median (``Dialect.has_median``); False drafts no ``median`` measure.
 
     Every ``:name`` of the SQL becomes a required parameter, typed by ``params`` (string otherwise).
     The view opens on the first date over time, split by the first text field with at most one value per
@@ -219,7 +253,7 @@ def draft_report(
     the first number, else a row count. Columns named as a latitude and a longitude make a ``map`` (see ``draft_map``).
     """
     params = dict(params or {})
-    fields = [draft_field(str(c), infer_type(result[c])) for c in result.columns]
+    fields = [draft_field(str(c), infer_type(result[c]), has_median) for c in result.columns]
     report: dict[str, Any] = {
         "id": report_id or _slug(title),
         "title": title,

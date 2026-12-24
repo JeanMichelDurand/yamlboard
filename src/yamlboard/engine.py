@@ -14,22 +14,25 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 import pandas as pd
 import yaml
 from sqlalchemy import Engine, TextClause, create_engine, event, make_url, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import times
+from yamlboard import logs, times, xlsx
 from yamlboard.dialects import Dialect, for_name
-from yamlboard.query import Statement, probe, resolve_columns
-from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Report, load_reports
+from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
+from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, cache_seconds, load_reports
 
 log = logging.getLogger("yamlboard")
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement.
 DB_ERRORS = (SQLAlchemyError, pd.errors.DatabaseError)
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+# A URL's password (``scheme://user:PW@``) and query string (``?Q``): where its secrets go.
+_SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
 # What SQLAlchemy's text() reads as a bind (``TextClause._bind_params_regex``), and its escape ``\:name``.
 _TEXT_BIND = re.compile(r"(?<![:\w\\]):(\w+)(?!:)")
 # A DuckDB file's statements, one at a time: the connections one process opens to a file share one database,
@@ -37,7 +40,17 @@ _TEXT_BIND = re.compile(r"(?<![:\w\\]):(\w+)(?!:)")
 # Keyed by the file, not the URL: two spellings of one file (relative, absolute) share its lock.
 _ONE_AT_A_TIME: weakref.WeakKeyDictionary[Engine, threading.Lock] = weakref.WeakKeyDictionary()
 _FILE_LOCKS: dict[str, threading.Lock] = {}
+# Each engine's URL as datasources.yml writes it, password hidden: what a log line shows, never the expanded one.
+_SHOWN: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
+# Every value a ``${VAR}`` expanded to, and its name: ``redact`` takes them out of a message.
+_SECRETS: dict[str, str] = {}
 _WANTED = threading.local()
+# An Excel datasource's sheets as ``xlsx.open_steps`` found them, for the file as it was (path, mtime, size): checking
+# a sheet reads it through, once, not at each connection.
+# A workbook that failed is kept too, as its error: a broken file is not read through again at each connection.
+_BOOKS: dict[tuple[str, int, int], xlsx.Workbook | xlsx.XlsxError] = {}
+_BOOK_LOCKS: dict[str, threading.Lock] = {}  # one a file: reading one workbook does not hold up another's datasource
+EXCEL_SCHEME = "excel"
 
 
 class Abandoned(Exception):
@@ -87,23 +100,112 @@ def expand_env(url: str) -> str:
     return _ENV.sub(sub, url)
 
 
+def redact(message: str) -> str:
+    """``message`` with every secret a ``${VAR}`` of a datasource URL expanded to put back as ``${VAR}``.
+
+    A driver's or SQLAlchemy's error can quote what it was given: a password, a token in a query parameter.
+    Longest values first, so one that contains another goes whole.
+    """
+    for value in sorted(_SECRETS, key=len, reverse=True):
+        message = message.replace(value, f"${{{_SECRETS[value]}}}")
+    return message
+
+
+def _placeholders(url: str) -> tuple[str, dict[str, str]]:
+    """``url`` with each ``${VAR}`` as a plain token that URL parsing and encoding leave as is, and the way back."""
+    back: dict[str, str] = {}
+
+    def token(m: re.Match[str]) -> str:
+        back[f"ybvar{len(back)}x{m.group(1)}"] = m.group(0)
+        return f"ybvar{len(back) - 1}x{m.group(1)}"
+
+    return _ENV.sub(token, url), back
+
+
+def _restore(text_: str, back: dict[str, str]) -> str:
+    for tok in sorted(back, key=len, reverse=True):
+        text_ = text_.replace(tok, back[tok])
+    return text_
+
+
+def shown_url(url: str) -> str:
+    """``url`` as written (``${VAR}`` kept), password hidden, for a log line or a caption."""
+    tokens, back = _placeholders(url)
+    try:
+        return _restore(make_url(tokens).render_as_string(hide_password=True), back)
+    except Exception:  # noqa: BLE001 — unparsable: keep only what follows the login
+        return url.split("://", 1)[0] + "://***@" + url.split("@")[-1] if "@" in url else url
+
+
 def load_datasources(path: str | Path) -> dict[str, str]:
     """``name: sqlalchemy-url`` pairs; ``${VAR}`` is expanded when the engine is created."""
+    return read_datasources(path)[0]
+
+
+def read_datasources(path: str | Path) -> tuple[dict[str, str], dict[str, int]]:
+    """Each datasource's URL, and the ``cache`` of those that set one (seconds). An entry is ``name: url``, or
+    ``name: {url: ..., cache: 10m}``: the cache its reports use unless they set their own."""
     path = Path(path)
     if not path.exists():
-        return {"default": "duckdb:///:memory:"}
+        return {"default": "duckdb:///:memory:"}, {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as e:
         raise ValueError(f"{path}: invalid YAML (quote URLs that contain ':'): {e}") from e
-    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
-        raise ValueError(f"{path}: expected 'name: url' pairs")
-    return data
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected 'name: url' pairs")  # noqa: TRY004 — a bad file, reported as ValueError
+    urls: dict[str, str] = {}
+    caches: dict[str, int] = {}
+    for name, entry in data.items():
+        if isinstance(entry, dict) and isinstance(entry.get("url"), str) and set(entry) <= {"url", "cache"}:
+            try:
+                if (seconds := cache_seconds(entry.get("cache"))) is not None:
+                    caches[str(name)] = seconds
+            except ValueError as e:
+                raise ValueError(f"{path}: datasource {name!r}: {e}") from None
+            entry = entry["url"]
+        if not isinstance(entry, str):
+            raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:' and 'cache:'")  # noqa: TRY004
+        urls[str(name)] = entry
+    return urls, caches
+
+
+def _secret_names(url: str) -> set[str]:
+    """The ``${VAR}`` names in the URL's password or query string: a host, a port or a path is no secret, and
+    redacting those would rewrite unrelated text (a port 1 in "LINE 1"). Read from the text, as a ``${VAR}``
+    port would not parse."""
+    m = _SECRET_PARTS.match(url)
+    return set(_ENV.findall((m.group("pw") or "") + "?" + (m.group("q") or ""))) if m else set(_ENV.findall(url))
+
+
+def _remember_secrets(url: str) -> None:
+    """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded."""
+    for name in _secret_names(url):
+        if value := os.environ.get(name):
+            for form in {value, unquote(value), unquote_plus(value), quote(value, safe=""), quote_plus(value)}:
+                _SECRETS[form] = name
+
+
+def engine_for(url: str) -> Engine:
+    """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded.
+
+    Cached on the expanded URL: a variable changed since the last call builds a new engine. An error while
+    building it quotes no secret (``redact``) and chains no exception that did; its type stays.
+    """
+    _remember_secrets(url)
+    full = expand_env(url)
+    try:
+        engine = _engine(full)
+    except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
+        e.args = tuple(redact(a) if isinstance(a, str) else a for a in e.args)
+        raise e.with_traceback(None) from None
+    _SHOWN.setdefault(engine, shown_url(url))
+    return engine
 
 
 @lru_cache(maxsize=16)
-def engine_for(url: str) -> Engine:
-    """An engine whose every connection runs in UTC.
+def _engine(full: str) -> Engine:
+    """``engine_for``'s engine for an expanded URL.
 
     A DuckDB file is opened per statement and closed after it (no pool): an open connection locks the file
     against every other process, so a pooled one would block a writer for as long as the app runs. Its
@@ -116,16 +218,28 @@ def engine_for(url: str) -> Engine:
     is kept in one between statements. Measured 2026-12-23, 16 threads × 30 statements: 74 failures and 0.95 s
     with the default, none and 0.42 s with a queue (none and 1.02 s with no pool, 8.4 ms a ``SELECT 1``, not 0.8).
     """
-    full = expand_env(url)
     parsed = make_url(full)
-    duck = parsed.get_backend_name() == "duckdb"
-    on_file = duck and parsed.database not in (None, "", ":memory:")
-    pool = {"poolclass": NullPool} if on_file else {"poolclass": QueuePool, "max_overflow": -1} if duck else {}
-    engine = create_engine(full, **pool)
+    excel = parsed.get_backend_name() == EXCEL_SCHEME
+    duck = excel or parsed.get_backend_name() == "duckdb"
+    on_file = duck and not excel and parsed.database not in (None, "", ":memory:")
+    # An Excel file's sheets are views on a connection's own memory database: one a statement (no pool), so that a
+    # file saved again shows at once, its views made in about 10 ms (``_workbook`` keeps what took a pass over the cells).
+    pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
+            if duck else {})
+    engine = create_engine("duckdb:///:memory:" if excel else full, **pool)
+    if excel:
+        _excel_sheets(engine, parsed.database)
     if on_file:
         _ONE_AT_A_TIME[engine] = _FILE_LOCKS.setdefault(str(Path(parsed.database).expanduser().resolve()),
                                                         threading.Lock())
+    # Oracle's and Snowflake's SQLAlchemy dialects turn an all upper-case result name into lower case: a field
+    # named KIND, quoted as its alias, would come back as kind. Names are kept as the database gives them.
+    engine.dialect.requires_name_normalize = False
+    if engine.dialect.name == "sqlite":
+        _sqlite_dates()
     utc = for_name(engine.dialect.name).utc_session()
+    if utc is None:
+        return engine
 
     @event.listens_for(engine, "connect")
     def _utc(dbapi_connection, _record) -> None:
@@ -139,12 +253,88 @@ def engine_for(url: str) -> Engine:
     return engine
 
 
+def _workbook(path: str, cursor) -> xlsx.Workbook:
+    """The workbook's sheets (``xlsx.open_steps``, run on ``cursor``), found again when the file changed."""
+    stat = Path(path).stat()
+    key = (path, stat.st_mtime_ns, stat.st_size)
+
+    def run(sql: str) -> dict:
+        cursor.execute(sql)
+        row = cursor.fetchone()
+        return dict(zip([d[0] for d in cursor.description], row, strict=True)) if row and cursor.description else {}
+
+    with _BOOK_LOCKS.setdefault(path, threading.Lock()):
+        if key not in _BOOKS:
+            if len(_BOOKS) >= 16:  # a file changed, or many workbooks: forget the oldest
+                _BOOKS.pop(next(iter(_BOOKS)), None)
+            try:
+                _BOOKS[key] = xlsx.drive(xlsx.open_steps(path, xlsx.sheet_names(path)), run)
+            except xlsx.XlsxError as e:
+                _BOOKS[key] = e
+            else:
+                for note in _BOOKS[key].notes:
+                    log.warning("excel %s: %s", path, note)
+        book = _BOOKS[key]
+    if isinstance(book, xlsx.XlsxError):
+        raise book
+    return book
+
+
+def _excel_sheets(engine: Engine, database: str | None) -> None:
+    """Each connection of an ``excel:///path/book.xlsx`` engine, an in-memory DuckDB, starts with a view per sheet
+    (``xlsx.view_statements``). A file that is missing, not a workbook, or whose extension DuckDB cannot download
+    fails the connection, as a refused login would: ``error_text`` gives the reason."""
+    if not database:
+        raise ValueError("an excel datasource names a file: excel:///path/to/book.xlsx")
+    path = str(Path(database).expanduser().absolute())
+
+    @event.listens_for(engine, "connect")
+    def _open(dbapi_connection, _record) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            book = _workbook(path, cursor)
+            cursor.execute("LOAD excel")
+            for sql in xlsx.view_statements(path, book):
+                cursor.execute(sql)
+        except Exception as e:  # noqa: BLE001 — whatever stops it is the datasource failing
+            first = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+            reason = e if isinstance(e, xlsx.XlsxError | FileNotFoundError) else RuntimeError(
+                first + (" (DuckDB downloads its excel extension on first use: it needs the network once)"
+                         if "xtension" in first else ""))
+            raise OperationalError(f"excel {path}", None, reason) from None
+        finally:
+            cursor.close()
+        dbapi_connection.commit()
+
+
+def _sqlite_dates() -> None:
+    """Dates and timestamps bound to SQLite as ``YYYY-MM-DD`` and ``YYYY-MM-DD HH:MM:SS[.ffffff]`` text, the form
+    SQLite's date functions write. Python's own adapters wrote the same, and are deprecated since 3.12."""
+    import sqlite3
+    from datetime import date, datetime
+
+    sqlite3.register_adapter(date, date.isoformat)
+    for kind in (datetime, pd.Timestamp):
+        sqlite3.register_adapter(kind, lambda v: v.isoformat(" "))
+
+
 def error_text(e: BaseException) -> str:
     """The driver's own message: pandas and SQLAlchemy wrap it in theirs, which quote the whole SQL."""
     while (inner := getattr(e, "orig", None) or e.__cause__) is not None:
         e = inner
-    text_ = str(e).strip()
+    text_ = redact(str(e)).strip()
     return text_.splitlines()[0] if text_ else type(e).__name__
+
+
+def _unsupported(report: Report, url: str) -> str | None:
+    """What the report asks of its datasource's database that it lacks, read from the URL (nothing connects)."""
+    try:
+        dialect = for_name(make_url(_ENV.sub("x", url)).get_backend_name())
+    except Exception:  # noqa: BLE001 — an unreadable URL or an unknown database fails, with its message, on first run
+        return None
+    if not dialect.has_median and (names := [f.name for f in report.fields if Aggregation.MEDIAN in f.measures]):
+        return f"median is not available on {dialect.name} (fields {', '.join(names)})"
+    return None
 
 
 def dialect_of(engine: Engine) -> Dialect:
@@ -158,21 +348,27 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     ``attrs["run_id"]`` (or a failure's ``run_id`` attribute), so a run on screen can be found in the log.
     """
     run_id = str(uuid.uuid4())
-    log.info("run %s on %s\n%s\n-- binds: %s", run_id, engine.url.render_as_string(hide_password=True),
-             statement.sql, statement.binds)
+    # A reader value (row-level security) is the reader's email or entitlement: not written to the log, which
+    # `yamlboard fetch` copies elsewhere. Their number and the SQL show which rows were asked for.
+    shown = {k: "<reader value>" if k.startswith(READER_BIND) else v for k, v in statement.binds.items()}
+    log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
+             statement.sql, shown)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):
         if (gone := getattr(_WANTED, "gone", None)) is not None and gone.is_set():
             log.info("run %s dropped: the page that asked for it was rerun", run_id)
             raise Abandoned(run_id)
         start = time.perf_counter()
+        logs.ran(run_id)
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
             with engine.connect() as con:
                 try:
-                    df = times.to_utc(pd.read_sql(sql_text(statement.sql), con, params=statement.binds))
+                    d = for_name(engine.dialect.name)
+                    binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
+                    df = times.to_utc(pd.read_sql(sql_text(statement.sql), con, params=binds))
                 finally:
                     con.rollback()
         except Exception as e:
-            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, e)
+            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, redact(str(e)))
             e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
             raise
     log.info("run %s: %d rows in %.3f s", run_id, len(df), time.perf_counter() - start)
@@ -192,15 +388,28 @@ class Workspace:
     reports: dict[str, Report]
     errors: dict[str, str]
     datasources: dict[str, str] = field(default_factory=dict)
+    files: dict[str, str] = field(default_factory=dict)  # every loaded report's file by id, refused ones included
 
     @classmethod
     def open(cls, reports_dir: str | Path, datasources_file: str | Path | None = None) -> Workspace:
         reports, errors = load_reports(reports_dir)
-        datasources = load_datasources(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
+        datasources, caches = read_datasources(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
+        # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
+        reports = {k: r.model_copy(update={"cache": caches[r.datasource]})
+                   if r.cache is None and r.datasource in caches else r for k, r in reports.items()}
         for report in reports.values():
             if report.datasource not in datasources:
                 errors[report.id] = f"report {report.id!r}: unknown datasource {report.datasource!r}"
-        return cls({k: r for k, r in reports.items() if k not in errors}, errors, datasources)
+            elif problem := _unsupported(report, datasources[report.datasource]):
+                errors[report.id] = f"report {report.id!r}: {problem}"
+        return cls({k: r for k, r in reports.items() if k not in errors}, errors, datasources,
+                   {k: r.path for k, r in reports.items()})
+
+    def file_of(self, key: str | None) -> str | None:
+        """The file behind an error key: a report id, a file that did not load, or None."""
+        if key is None:
+            return None
+        return self.files.get(key) or (key if Path(key).suffix in (".yml", ".yaml") else None)
 
     def url(self, report: Report) -> str:
         return self.datasources[report.datasource]

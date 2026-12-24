@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import functools
+import importlib.util
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
 
+from yamlboard import access, logs, uploads
 from yamlboard import query as q
-from yamlboard import uploads
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
 from yamlboard.schema import Report
 from yamlboard.source import Source
@@ -22,6 +24,7 @@ from yamlboard.source import Source
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
 
+SIGN_IN_DOCS = "https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/"  # docs/concepts/sign-in.md
 IMPORTED = "yb:imported"  # the folder imported in this session (import_folder): it replaces `yamlboard run`'s
 IMPORTS = "yb:imports"  # a counter moved on by each import, so the uploader starts empty again
 
@@ -45,13 +48,186 @@ def _workspace(reports: str, datasources: str | None) -> Workspace:
     return Workspace.open(reports, datasources)
 
 
+def _every(folder: Path) -> Workspace:
+    """Every report of ``folder``, whatever the reader may see."""
+    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
+    return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"))
+
+
 def workspace() -> Workspace:
+    """The reports of the folder this reader may see (``gate`` signed them in). With access control, the reports
+    that failed to load are not listed: their errors name files the reader may not see (``yamlboard validate``)."""
     folder = reports_dir()
     if folder is None:
         return Workspace({}, {})
-    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
-    datasources = None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES")
-    return _workspace(str(folder), datasources)
+    ws = _every(folder)
+    held = st.session_state.get(RIGHTS)
+    if held is None:  # nobody signed in: a report of each reader's own rows has no reader, so it is not offered
+        return Workspace({k: r for k, r in ws.reports.items() if not r.reader_values}, ws.errors, ws.datasources)
+    return Workspace({k: r for k, r in ws.reports.items() if access.can_see(r.rights, held)}, {}, ws.datasources)
+
+
+# --- sign-in: access.yml in the reports' folder (access.py) ----------------------------------------------------
+
+def hidden_reports() -> set[str]:
+    """The ids of the folder's reports this reader may not see: a dashboard drops their cells rather than show a
+    card naming a report the reader cannot open. Empty without access control."""
+    folder = reports_dir()
+    held = st.session_state.get(RIGHTS)
+    if folder is None:
+        return set()
+    if held is None:
+        return {k for k, r in _every(folder).reports.items() if r.reader_values}
+    return {k for k, r in _every(folder).reports.items() if not access.can_see(r.rights, held)}
+
+
+RIGHTS = "yb:rights"  # the signed-in reader's rights; absent: the board has no access control
+READER = "yb:reader"  # the signed-in reader's values (access.yml `reader`), name -> tuple; absent: nobody signed in
+
+
+def reader_values() -> dict[str, tuple[Any, ...]] | None:
+    """The signed-in reader's values, which the reports bind as ``:reader_<name>``; None: nobody signed in, and a
+    report binding one is refused (``query.coerce_parameters``)."""
+    return st.session_state.get(READER)
+
+
+@st.cache_resource(ttl=60)
+def _access(folder: str) -> access.Access | None:
+    return access.load(folder)
+
+
+def claims() -> dict[str, Any] | None:
+    """The signed-in reader's ID-token claims; None: nobody is signed in."""
+    return st.user.to_dict() if st.user.is_logged_in else None
+
+
+def logged_reader() -> AbstractContextManager[None]:
+    """The runs in the block are logged with the reader ``gate`` signed in; without access control, with nobody.
+    The email is the one the access rules trust (``Access.reader``), never a claim taken as it is."""
+    signed = claims() if RIGHTS in st.session_state else None
+    try:  # a fragment rerun skips `gate`: a file broken since then fails the next full run, not this query
+        rules = _access(str(reports_dir())) if signed else None
+    except access.AccessError:
+        rules = None
+    return logs.context(**logs.reader_fields(signed, rules.reader(signed).email if rules else None))
+
+
+def _auth_secrets() -> Mapping[str, Any]:
+    try:
+        return st.secrets.get("auth") or {}
+    except Exception:  # noqa: BLE001 — no secrets.toml at all (StreamlitSecretNotFoundError) or a malformed one
+        return {}
+
+
+def missing_providers(names: list[str]) -> list[str]:
+    """The providers ``access.yml`` names that ``secrets.toml`` does not configure (``[auth.<name>]``)."""
+    auth = _auth_secrets()
+    shared = ("redirect_uri", "cookie_secret")
+    if not all(auth.get(k) for k in shared):
+        return names
+    return [n for n in names if not isinstance(auth.get(n), Mapping) or not auth[n].get("client_id")]
+
+
+# Microsoft Entra ID's sign-in hosts: the global cloud, US Government, China (21Vianet)
+MICROSOFT_HOSTS = ("login.microsoftonline.com", "login.microsoftonline.us", "login.partner.microsoftonline.cn",
+                   "login.chinacloudapi.cn")
+
+
+def microsoft_providers(names: list[str]) -> list[str]:
+    """The providers among ``names`` that sign in with Microsoft Entra ID: their ``server_metadata_url`` in
+    ``secrets.toml`` is on a Microsoft sign-in host. ``access.Access.unbound_microsoft`` asks them for ``tenants``."""
+    auth = _auth_secrets()
+    found = []
+    for n in names:
+        section = auth.get(n)
+        url = str(section.get("server_metadata_url") or "") if isinstance(section, Mapping) else ""
+        if (urlsplit(url).hostname or "").lower() in MICROSOFT_HOSTS:
+            found.append(n)
+    return found
+
+
+AUTH_PACKAGES = ("authlib", "httpx")  # what st.login imports: the `auth` extra (pyproject.toml)
+
+
+def missing_auth_packages() -> list[str]:
+    return [m for m in AUTH_PACKAGES if importlib.util.find_spec(m) is None]
+
+
+def reader_without_access(folder: Path) -> list[str]:
+    """The reports of ``folder`` binding reader values although it has no ``access.yml``: refused, not listed."""
+    return sorted(r.id for r in _every(folder).reports.values() if r.reader_values)
+
+
+def rights_without_access(folder: Path) -> list[str]:
+    """The reports of ``folder`` naming ``rights`` although it has no ``access.yml``: they show to every reader."""
+    return sorted(r.id for r in _every(folder).reports.values() if r.rights)
+
+
+def gate() -> None:
+    """Sign the reader in when the reports' folder holds ``access.yml``; stop the page for a reader it refuses.
+    Without the file, nothing: every report shows, as before 1.3. A broken file or a provider missing from
+    ``secrets.toml`` stops the board: it never falls back to showing every report."""
+    folder = reports_dir()
+    try:
+        rules = _access(str(folder)) if folder is not None else None
+    except access.AccessError as e:
+        st.error(f"The board's access rules do not load, so it shows nothing. {e}", icon=":material/lock:")
+        st.stop()
+    if rules is None:
+        st.session_state.pop(RIGHTS, None)
+        st.session_state.pop(READER, None)
+        if folder is not None and (named := reader_without_access(folder)):
+            st.sidebar.warning(f"{len(named)} report(s) show each signed-in reader their own rows, but the folder has "
+                               f"no `{access.ACCESS_FILE}`: nobody signs in, so they are not offered "
+                               f"({', '.join(named)}). See the README, § Row-level security.", icon=":material/lock:")
+        if folder is not None and (named := rights_without_access(folder)):
+            st.sidebar.warning(f"{len(named)} report(s) name `rights` but the folder has no `{access.ACCESS_FILE}`: "
+                               f"every reader sees them ({', '.join(named)}). See {SIGN_IN_DOCS}",
+                               icon=":material/lock_open:")
+        return
+    if missing := missing_auth_packages():
+        st.error(f"`access.yml` asks readers to sign in, but {', '.join(missing)} is not installed: "
+                 '`pip install "yamlboard[auth]"`.', icon=":material/lock:")
+        st.stop()
+    if unbound := rules.unbound_microsoft(microsoft_providers(list(rules.providers))):
+        st.error(f"`access.yml` lists the Microsoft Entra ID provider(s) {', '.join(unbound)} without `tenants`: "
+                 "any organisation's accounts would sign in, with the app roles their own admin gives them. "
+                 f"Add `tenants: [<your tenant id>]`. See {SIGN_IN_DOCS}", icon=":material/lock:")
+        st.stop()
+    if missing := missing_providers(list(rules.providers)):
+        st.error("`access.yml` asks readers to sign in, but `.streamlit/secrets.toml` does not configure "
+                 f"`[auth]` (redirect_uri, cookie_secret) and `[auth.<name>]` for: {', '.join(missing)}. "
+                 f"See {SIGN_IN_DOCS}", icon=":material/lock:")
+        st.stop()
+    signed = claims()
+    if signed is None:
+        st.session_state.pop(RIGHTS, None)
+        st.session_state.pop(READER, None)
+        _sign_in(rules)
+        st.stop()
+    who = rules.reader(signed)
+    if why := rules.refusal(who):
+        st.session_state.pop(RIGHTS, None)
+        st.session_state.pop(READER, None)
+        st.warning(f"Signed in as {who.name or 'an unknown account'}, but {why}.", icon=":material/block:")
+        st.button("Sign out", on_click=st.logout, icon=":material/logout:")
+        st.stop()
+    st.session_state[RIGHTS] = rules.rights_of(who)
+    st.session_state[READER] = rules.reader_values(who)
+    with st.sidebar:
+        row = st.container(horizontal=True, vertical_alignment="center")
+        row.caption(who.name)
+        row.button("Sign out", on_click=st.logout, icon=":material/logout:", type="tertiary", key="yb:sign_out")
+
+
+def _sign_in(rules: access.Access) -> None:
+    _, middle, _ = st.columns([1, 2, 1])
+    with middle.container(border=True):
+        st.subheader("Sign in to yamlboard", anchor=False)
+        st.caption("This board shows each reader the reports their account allows.")
+        for name, label in rules.providers.items():
+            st.button(f"Sign in with {label}", key=f"yb:login:{name}", on_click=st.login, args=(name,),
+                      icon=":material/login:", width="stretch")
 
 
 def can_import() -> bool:
@@ -99,16 +275,19 @@ MAX_CACHE_TTL = 86400
 REFRESH = "yb:refresh"  # a counter in the session: auto-refresh and the refresh button move it on
 
 
-def cache_ttl(default: int = CACHE_TTL) -> int:
-    """``$YAMLBOARD_CACHE_TTL`` (``--cache-ttl``), read on every run; 0: no cache."""
+def cache_ttl(default: int = CACHE_TTL, own: int | None = None) -> int:
+    """``own``, the report's ``cache`` (else its datasource's); else ``$YAMLBOARD_CACHE_TTL`` (``--cache-ttl``), read
+    on every run. 0: no cache. ``--cache-ttl 0`` turns every cache off, the reports' own too: a switch to debug."""
     raw = os.environ.get("YAMLBOARD_CACHE_TTL")
-    return default if raw in (None, "") else min(int(raw), MAX_CACHE_TTL)
+    board = default if raw in (None, "") else min(int(raw), MAX_CACHE_TTL)
+    return board if own is None or board == 0 else min(own, MAX_CACHE_TTL)
 
 
-def cache_key(default: int = CACHE_TTL) -> tuple[int, int] | None:
+def cache_key(default: int = CACHE_TTL, own: int | None = None) -> tuple[int, int] | None:
     """What keys a cached result besides its query: the TTL's current slot (a result is at most ``ttl`` seconds
-    old) and the session's refresh count (a refresh runs the query again). None: no cache."""
-    ttl = cache_ttl(default)
+    old) and the session's refresh count (a refresh runs the query again). None: no cache. The reader's values are
+    in the query's binds already: a result is never shared between readers with different values."""
+    ttl = cache_ttl(default, own)
     if ttl <= 0:
         return None
     return int(time.time() // ttl), int(st.session_state.get(REFRESH, 0))
@@ -125,17 +304,28 @@ def _query(url: str, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
 @functools.cache
 def cached(fn: Callable[..., Any], ttl: int, max_entries: int = 256, show_spinner: bool | str = False) -> Any:
     """``fn`` under ``st.cache_data`` for ``ttl`` seconds. The TTL is read on every run (``cache_ttl``) and the
-    decorator takes it once: so the decorator is applied here, per TTL, and old slots expire with it."""
-    return st.cache_data(ttl=ttl, max_entries=max_entries, show_spinner=show_spinner)(fn)
+    decorator takes it once: so the decorator is applied here, per TTL, and old slots expire with it. Each TTL gets
+    its own cache: Streamlit keys a cache on the function's name, and clears it when the same function comes back
+    with another TTL, so two reports with different ``cache`` would empty each other's."""
+    def per_ttl(*args: Any) -> Any:
+        return fn(*args)
+
+    per_ttl.__qualname__ = f"{fn.__qualname__}_ttl{ttl}"
+    return st.cache_data(ttl=ttl, max_entries=max_entries, show_spinner=show_spinner)(per_ttl)
 
 
 def _fetch(url: str, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
     return _query(url, sql, binds)  # `slot` only keys the cache: not `_slot`, which st.cache_data would not hash
 
 
-def fetch(url: str, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
-    slot = cache_key()
-    return _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl())(url, sql, binds, slot)
+def fetch(url: str, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
+    """The result, its run logged with the signed-in reader; a result the cache serves is logged too. ``ttl``: the
+    report's ``cache``, None to use the board's."""
+    slot = cache_key(own=ttl)
+    with logged_reader(), logs.watch_runs() as fresh:
+        df = _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl(own=ttl))(url, sql, binds, slot)
+        logs.served(df.attrs.get("run_id"), fresh)
+    return df
 
 
 def _columns(url: str, definition: str, params: dict[str, Any]) -> dict[str, str]:
@@ -148,11 +338,13 @@ def _resolved_columns(url: str, definition: str, params: dict[str, Any], slot: t
 
 def resolved_columns(url: str, definition: str, params: dict[str, Any]) -> dict[str, str]:
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
-    minute, and the dev app's changes with each edit."""
-    slot = cache_key()
-    if slot is None:
-        return _columns(url, definition, params)
-    return cached(_resolved_columns, cache_ttl())(url, definition, params, slot)
+    minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
+    own = Report.model_validate_json(definition).cache
+    slot = cache_key(own=own)
+    with logged_reader():
+        if slot is None:
+            return _columns(url, definition, params)
+        return cached(_resolved_columns, cache_ttl(own=own))(url, definition, params, slot)
 
 
 def auto_refresh(key: str, every: float | None) -> None:
@@ -181,7 +373,7 @@ def db_error(e: Exception) -> None:
 
 
 SOURCE = Source(fetch, resolved_columns, lambda url: dialect_of(engine_for(url)), DB_ERRORS, db_error, refresh,
-                auto_refresh)
+                auto_refresh, reader=reader_values)
 
 
 def shown_errors() -> AbstractContextManager[None]:

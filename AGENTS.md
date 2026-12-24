@@ -8,40 +8,53 @@ Instructions for coding agents (Codex, Copilot, Cursor, Claude Code, …) workin
 A report is a YAML file: a SQL query and, per result column, what a reader may do with it (filter, group on rows or
 columns, bucket by time, aggregate). `yamlboard run DIR` serves those reports as a Streamlit board, `yamlboard dev`
 is the app that drafts them from a database or a file, `yamlboard lite` writes the dev app's file side as a static
-site run in the browser (stlite + DuckDB-WASM). DuckDB and PostgreSQL datasources.
+site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite datasources.
 
 ## Commands
 
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10, 3.13 and 3.14)
-uv run pytest                             # ~20 s, DuckDB only; PostgreSQL tests skip without YAMLBOARD_TEST_PG_URL
-uvx ruff@0.16.10 check src tests          # the lint CI runs, pinned: a newer ruff adds rules
+uv run pytest                             # ~20 s, DuckDB and SQLite; tests marked db("postgres"…) skip without their URL
+                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: docs/development.md)
+uvx ruff@0.16.10 check src tests packaging examples   # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
 uv run yamlboard lite site && python -m http.server -d site 8000   # lite, served locally
+uv run --group docs mkdocs build --strict  # the docs site into site/docs/ (CI's docs job); mkdocs serve previews it
 ```
 
 Run the tests and the lint before calling a change done. CI (`.github/workflows/ci.yml`) also runs
-`yamlboard validate examples/reports`.
+`yamlboard validate examples/reports`, the tests on DuckDB 1.x and 2.x, and the `db` tests on PostgreSQL, MariaDB and
+Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test that needs a server gets
+`@pytest.mark.db(name)` (`tests/conftest.py`), never its own skip.
 
 ## Where things are
 
 | Path | What it does |
 |---|---|
 | `src/yamlboard/schema.py` | The report YAML schema (pydantic): fields, permissions, view, map, graph |
+| `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads |
 | `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
 | `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, a CCv2 table) |
+| `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
 | `src/yamlboard/fetch.py`, `pull_script.py`, `cases.py` | `yamlboard fetch`: production logs over SSH, kept 24 h |
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
-| `examples/reports/` | Example reports, datasources and dashboards; CI validates them |
+| `examples/reports/` | Example reports, datasources and dashboards; CI validates them (and `examples/rls/`, row-level security) |
+| `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
+| `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
+| `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
+| `action.yml`, `.github/workflows/action.yml` | The yamlboard GitHub Action (composite: validate, check, `--format github` annotations) and the workflow that runs it on `examples/` |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+| `docs/`, `mkdocs.yml` | The documentation site (MkDocs Material), published by lite.yml under `docs/` of the lite site |
+| `src/yamlboard/reference.py` | Writes `docs/reference/report-yaml.md` from the schema's field descriptions; `tests/test_reference.py` fails on drift |
+| `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
 
 ## Rules
 
@@ -59,7 +72,10 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 - **The dev app listens on localhost** unless told otherwise: whoever reaches it runs SQL. Keep that default.
 - **Numbers in comments are measured.** A limit or a threshold cites the measurement behind it (what, where, when),
   as `report_view.EAGER_XLSX_CELLS` and `files.csv_options` do. Measure before and after a performance change.
-- **Docs follow the code.** A user-visible change updates README.md in the same commit.
+- **Docs follow the code.** A user-visible change updates the page of `docs/` that describes it in the same commit
+  (README.md only for what it still holds: install, the quickstart, the pointers). A new key of the report schema or
+  of `access.yml` takes a `Field(description=...)`; then `uv run python -m yamlboard.reference
+  docs/reference/report-yaml.md`.
 - **Dependencies** go in `pyproject.toml`, then `uv lock`. A new runtime dependency also needs a place in lite's
   `build.REQUIREMENTS` or a reason it stays server-side.
 
@@ -89,4 +105,5 @@ Run the tests and the lint before calling a change done. CI (`.github/workflows/
 
 Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, merge to `main`, push a
 tag `v<version>`. `release.yml` checks the tag, builds the wheel, the sdist and the executables, makes the GitHub
-release and uploads to PyPI (trusted publishing). Agents prepare the commit; a maintainer pushes and tags.
+release and uploads to PyPI (trusted publishing); once the repository variable `DOCKER_PUBLISH` is `true`, it also
+pushes the image to ghcr.io. Agents prepare the commit; a maintainer pushes and tags.

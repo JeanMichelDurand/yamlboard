@@ -6,8 +6,8 @@ Security fixes go into the latest minor release, published as a new patch versio
 
 | Version | Supported |
 |---|---|
-| 1.2.x | Yes |
-| 1.1.x and older | No: upgrade with `pip install -U yamlboard` |
+| 1.7.x | Yes |
+| 1.6.x and older | No: upgrade with `pip install -U yamlboard` |
 
 ## Reporting a vulnerability
 
@@ -24,6 +24,8 @@ yamlboard's promise is that a reader can do only what a report's YAML allows. Th
 - SQL injection, or any reader input that ends up in SQL text instead of a bound parameter.
 - A reader getting a filter, grouping, aggregate or column that the report does not allow, through the UI, the URL
   or a saved view.
+- With sign-in (`access.yml`): a reader getting in without signing in, or seeing a report, a dashboard cell or rows
+  that their rights or the report's row-level security do not give them.
 - The board running a statement that is not rolled back.
 - `yamlboard fetch` reading or writing outside the paths it was given.
 - Credentials from `datasources.yml` or `${VAR}` substitution reaching a reader, a log or the browser.
@@ -33,5 +35,5 @@ Out of scope, by design:
 - The **dev app** (`yamlboard dev`) runs any SQL typed into it and reads the machine's files: it is a tool for the
   report writer, listens on `localhost` by default, and is not meant to be exposed to readers.
 - The report's own SQL runs as written: it comes from the YAML file, which the deployer controls. Connect with a
-  read-only account (README § Datasources).
+  read-only account ([Datasources](docs/concepts/datasources.md)).
 - **yamlboard lite** runs entirely in the reader's browser, on files the reader opens.

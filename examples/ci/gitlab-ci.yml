@@ -1,0 +1,24 @@
+# Copy to .gitlab-ci.yml (or include it) in the repository that holds your reports.
+# https://jeanmicheldurand.github.io/yamlboard/docs/how-to/ci/ explains what `yamlboard check` runs.
+#
+# STAGING_DB_PASSWORD: Settings > CI/CD > Variables, masked and protected (protected variables reach protected
+# branches only, so a merge request from an unprotected branch gets none and its check fails: protect the
+# branches that may run it, or unprotect the variable knowingly). reports/datasources.yml reads it as
+# ${STAGING_DB_PASSWORD}.
+
+stages: [check]
+
+reports:
+  stage: check
+  image: python:3.13-slim
+  # The runner must reach the staging database: a runner inside its network (tags pick it).
+  # tags: [staging]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: ["reports/**/*", ".gitlab-ci.yml"]
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    # Pin the version the board runs, and the extra of your database (postgres, snowflake, oracle, mariadb).
+    - python -m pip install "yamlboard[postgres]==1.6.0"
+    - yamlboard validate reports
+    - yamlboard check reports -p start=$(date -u -d '-7 day' +%F) -p end=$(date -u +%F)

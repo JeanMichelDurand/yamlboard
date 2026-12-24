@@ -1,0 +1,26 @@
+[
+  {
+    "id": "earthquakes",
+    "title": "Earthquakes of 2024",
+    "blurb": "Every earthquake of magnitude 4.5 or more, by month, magnitude and depth, and on a map.",
+    "data": "earthquakes_2024.csv",
+    "licence": "Public domain (USGS)",
+    "source": "https://earthquake.usgs.gov/fdsnws/event/1/"
+  },
+  {
+    "id": "world-development",
+    "title": "World development indicators",
+    "blurb": "Population, income, life expectancy, fertility and internet use of 217 economies, 2000 to 2023.",
+    "data": "world_development.parquet",
+    "licence": "CC BY 4.0 (World Bank)",
+    "source": "https://data.worldbank.org/"
+  },
+  {
+    "id": "wikipedia-pageviews",
+    "title": "Wikipedia pageviews, languages and databases",
+    "blurb": "Daily views of twelve articles on programming languages and databases in 2024.",
+    "data": "pageviews_2024.csv",
+    "licence": "CC0 (Wikimedia)",
+    "source": "https://wikimedia.org/api/rest_v1/"
+  }
+]

@@ -1,0 +1,124 @@
+# The yamlboard GitHub Action: `uses: JeanMichelDurand/yamlboard@v1.5.0` in a workflow of the repository that holds
+# the reports. A composite action: it runs on the caller's runner, so `check` reaches whatever database that runner
+# reaches. Docs: docs/how-to/github-action.md. Tested by .github/workflows/action.yml.
+name: yamlboard report check
+description: Validate yamlboard report files and run each one on its database; errors are annotated on the pull request.
+author: JeanMichelDurand
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  reports:
+    description: The directory of report files, from the repository root.
+    default: reports
+  datasources:
+    description: The datasources file. Empty means <reports>/datasources.yml.
+    default: ""
+  python-version:
+    description: The Python that runs yamlboard (3.10 or later).
+    default: "3.13"
+  extras:
+    description: >-
+      yamlboard's extras, comma-separated: the database drivers (postgres, snowflake, oracle, mariadb) and auth
+      (validate reads access.yml with it).
+    default: auth
+  version:
+    description: >-
+      The yamlboard version to install from PyPI (1.5.0 or later). Empty means the code of the action's own ref,
+      so @v1.5.0 installs yamlboard 1.5.0.
+    default: ""
+  check:
+    description: >-
+      true runs `yamlboard check` after validate: each report's SQL on its datasource. false validates the YAML
+      only, with no database.
+    default: "true"
+  tests:
+    description: >-
+      true runs `yamlboard test` after check, when a report declares `tests:`: each failing test is annotated on
+      its report. false skips them. Needs a database like check.
+    default: "true"
+  params:
+    description: >-
+      check's parameter values, one per line: NAME=VALUE for every report that declares NAME, REPORT_ID:NAME=VALUE
+      for one report.
+    default: ""
+  probe-only:
+    description: true runs only the SQL with no rows (WHERE 1 = 0), not the default view's aggregate.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    # Every input reaches the scripts through env, never pasted into them with ${{ }}: no shell injection from a
+    # value.
+    - shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        EXTRAS: ${{ inputs.extras }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [ -n "$VERSION" ]; then spec="yamlboard"; else spec="$ACTION_PATH"; fi
+        if [ -n "$EXTRAS" ]; then spec="${spec}[${EXTRAS// /}]"; fi
+        if [ -n "$VERSION" ]; then spec="${spec}==${VERSION}"; fi
+        python -m pip install --disable-pip-version-check --quiet "$spec"
+        python -c "import importlib.metadata as m; print('yamlboard', m.version('yamlboard'))"
+
+    - name: yamlboard validate
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        DATASOURCES: ${{ inputs.datasources }}
+      run: |
+        set -euo pipefail
+        args=("$REPORTS" --format github)
+        if [ -n "$DATASOURCES" ]; then args+=(--datasources "$DATASOURCES"); fi
+        yamlboard validate "${args[@]}"
+
+    # Only once validate passed: check would annotate the same files that did not load a second time.
+    - name: yamlboard check
+      if: ${{ inputs.check == 'true' }}
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        DATASOURCES: ${{ inputs.datasources }}
+        PARAMS: ${{ inputs.params }}
+        PROBE_ONLY: ${{ inputs.probe-only }}
+      run: |
+        set -euo pipefail
+        args=("$REPORTS" --format github)
+        if [ -n "$DATASOURCES" ]; then args+=(--datasources "$DATASOURCES"); fi
+        if [ "$PROBE_ONLY" = "true" ]; then args+=(--probe-only); fi
+        while IFS= read -r line; do
+          line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"   # trim
+          if [ -n "$line" ]; then args+=(-p "$line"); fi
+        done <<< "$PARAMS"
+        yamlboard check "${args[@]}"
+
+    # Only reports that declare `tests:` do anything here: with none, `test` prints so and passes.
+    - name: yamlboard test
+      if: ${{ inputs.check == 'true' && inputs.tests == 'true' }}
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        DATASOURCES: ${{ inputs.datasources }}
+        PARAMS: ${{ inputs.params }}
+      run: |
+        set -euo pipefail
+        args=("$REPORTS" --format github)
+        if [ -n "$DATASOURCES" ]; then args+=(--datasources "$DATASOURCES"); fi
+        while IFS= read -r line; do
+          line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"   # trim
+          if [ -n "$line" ]; then args+=(-p "$line"); fi
+        done <<< "$PARAMS"
+        # `version` may name a release from before `test`: say so, do not fail every pull request on it
+        if ! yamlboard test --help > /dev/null 2>&1; then
+          echo "::notice::this yamlboard has no test command (1.6.0 or later has): data tests skipped"
+          exit 0
+        fi
+        yamlboard test "${args[@]}"

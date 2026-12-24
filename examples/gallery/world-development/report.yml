@@ -1,0 +1,28 @@
+# Gallery pack: five World Bank indicators for 217 economies, 2000-2023. README.md: source and licence.
+# The SQL names its file by name only. yamlboard lite opens the copy it holds; on a board, run it from this folder.
+id: world-development
+title: World development indicators
+description: Population, income, life expectancy, fertility and internet use, by region and income group
+sql: |
+  select iso3, country, region, income_group, year, population, gdp_per_capita_usd, life_expectancy, fertility_rate,
+    internet_users_pct
+  from read_parquet('world_development.parquet')
+result_columns:
+  - {name: year, type: integer, label: Year, filterable: true, groupable_rows: true}
+  - {name: region, label: Region, filterable: true, groupable: true}
+  - {name: income_group, label: Income group, filterable: true, groupable: true}
+  - {name: country, label: Country, filterable: true, groupable: true}
+  - {name: iso3, label: ISO code, filterable: true}
+  - {name: population, type: integer, label: Population, measures: [sum, avg, max]}
+  - {name: gdp_per_capita_usd, type: number, label: GDP per capita (current US$), measures: [avg, median, max]}
+  - {name: life_expectancy, type: number, label: Life expectancy (years), measures: [avg, median, min, max]}
+  - {name: fertility_rate, type: number, label: Fertility rate (births per woman), measures: [avg, median]}
+  - {name: internet_users_pct, type: number, label: Internet users (% of population), measures: [avg, median]}
+view:
+  rows: [year]
+  columns: [region]
+  measures: [{field: life_expectancy, aggregation: avg}]
+  chart: line
+readme: |
+  <p>One row per economy and year; regional aggregates are left out. A year without a value for an indicator is
+  empty, not zero. Averages are plain averages over economies, not weighted by population.</p>

@@ -1,20 +1,23 @@
-"""``yamlboard validate | sql | run | dev | lite | fetch | cases``."""
+"""``yamlboard validate | check | sql | run | dev | lite | fetch | cases | log``."""
 
 from __future__ import annotations
 
 import argparse
+import csv
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
-from datetime import datetime, timedelta
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import cases, logs, times
+from yamlboard import access, cases, data_tests, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
-from yamlboard.engine import Workspace
+from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
 from yamlboard.schema import ReportError, load_report
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
@@ -31,13 +34,165 @@ THEME = {
 }
 
 
+Problem = tuple[str | None, str]  # (the file it is about, if any; the message)
+
+
+def _schema(args: argparse.Namespace) -> int:
+    from yamlboard import report_schema
+
+    text = report_schema.dumps()
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.flush()
+        sys.stdout.buffer.write(text.encode("utf-8"))  # not the console's encoding: a redirect on Windows is cp1252
+        sys.stdout.buffer.flush()
+    return 0
+
+
 def _validate(args: argparse.Namespace) -> int:
     ws = Workspace.open(args.reports, args.datasources)
+    errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    access_file = str(Path(args.reports) / access.ACCESS_FILE)
+    broken = False
+    try:
+        rules = access.load(args.reports)
+    except access.AccessError as e:
+        rules, broken = None, True
+        errors.append((access_file, str(e)))
+    warnings: list[Problem] = [(access_file, w) for w in rules.warnings()] if rules else []
     for report in ws.reports.values():
-        print(f"ok     {report.id}")
-    for err in ws.errors.values():
-        print(f"error  {err}", file=sys.stderr)
-    return 1 if ws.errors else 0
+        undefined = rules.undefined(report.rights) if rules else []
+        if undefined:  # nobody holds such a right: the report would show to no reader
+            msg = f"report {report.id!r}: rights not defined in {access.ACCESS_FILE}: {', '.join(undefined)}"
+            errors.append((report.path, msg))
+        else:
+            print(f"ok     {report.id}")
+        if report.rights and rules is None and not broken:
+            msg = f"report {report.id!r} names rights but there is no {access.ACCESS_FILE}: every reader sees it"
+            warnings.append((report.path, msg))
+        if report.reader_values and rules is None and not broken:
+            msg = (f"report {report.id!r} binds reader values ({', '.join(report.reader_values)}) but there is no "
+                   f"{access.ACCESS_FILE}: nobody signs in, so the board refuses it")
+            errors.append((report.path, msg))
+        elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
+            msg = f"report {report.id!r}: reader values not defined in {access.ACCESS_FILE} `reader`: {', '.join(unknown)}"
+            errors.append((report.path, msg))
+    if rules:
+        print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
+    return _problems(errors, warnings, args.format)
+
+
+def _escape(text: str, prop: bool = False) -> str:
+    """A GitHub workflow command's escaping: its message, or (``prop``) a property such as ``file=``."""
+    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+
+
+def _workspace_file(file: str) -> str:
+    """``file`` as GitHub attaches an annotation to it: relative to the repository (``GITHUB_WORKSPACE``, else the
+    current directory) when it is inside, with forward slashes."""
+    path = Path(file)
+    base = Path(os.environ.get("GITHUB_WORKSPACE") or Path.cwd()).resolve()
+    try:
+        path = path.resolve().relative_to(base)
+    except ValueError:
+        pass
+    return path.as_posix()
+
+
+def _problems(errors: list[Problem], warnings: list[Problem], fmt: str) -> int:
+    """Print the warnings and errors on stderr; with ``--format github``, each also as a workflow command on stdout,
+    which GitHub Actions shows as an annotation on its file (on the pull request's diff when the file is in it).
+    Exit code 1 if any error."""
+    for level, items in (("warning", warnings), ("error", errors)):
+        for file, message in items:
+            print(f"{'warn' if level == 'warning' else level:<6} {message}", file=sys.stderr)
+            if fmt == "github":
+                where = f" file={_escape(_workspace_file(file), prop=True)}," if file else " "
+                print(f"::{level}{where}title={_escape(f'yamlboard {level}', prop=True)}::{_escape(message)}")
+    return 1 if errors else 0
+
+
+def check_params(items: list[str]) -> dict[str | None, dict[str, str]]:
+    """``check``'s ``-p``: ``NAME=VALUE`` under ``None`` (every report), ``ID:NAME=VALUE`` under ``ID``."""
+    out: dict[str | None, dict[str, str]] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise ValueError(f"expected [REPORT_ID:]NAME=VALUE: {item}")
+        rid, colon, name = key.rpartition(":")
+        out.setdefault(rid if colon else None, {})[name] = value
+    return out
+
+
+def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
+    """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
+    there and each field must be a column of its result), then the default view unless ``--probe-only``."""
+    ws = Workspace.open(args.reports, args.datasources)
+    errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
+    errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
+    for report in ws.reports.values():
+        if stray := set(params.get(report.id, {})) - set(report.param_map):  # a typo would test the default
+            errors.append((report.path, f"report {report.id!r}: no parameter {', '.join(sorted(stray))}"))
+            continue
+        given = {**params.get(None, {}), **params.get(report.id, {})}
+        start = time.perf_counter()
+        try:
+            # typed, defaults filled in: what the board sends
+            # A row-level security report runs as a reader with no values (IN (NULL), no rows): the SQL still
+            # compiles and resolves its columns, which is what CI checks.
+            no_reader = {n: () for n in report.reader_values}
+            values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
+            engine = engine_for(ws.url(report))
+            cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
+            if not args.probe_only:
+                run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
+        except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
+            message, prefix = redact(str(e)), f"report {report.id!r}: "  # no secret of the URL in a CI log
+            errors.append((report.path, message if message.startswith(prefix) else prefix + message))
+            continue
+        print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
+    return _problems(errors, [], args.format)
+
+
+def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
+    """Run every report's data tests: each as one query on its datasource that counts the rows breaking it."""
+    ws = Workspace.open(args.reports, args.datasources)
+    errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
+    warnings: list[Problem] = []
+    ran = 0
+    for report in ws.reports.values():
+        if not report.tests or (args.select and report.id not in args.select):
+            continue
+        if report.reader_values:  # with no reader it returns no rows: every test but row_count would pass on nothing
+            print(f"SKIP   {report.id}  {len(report.tests)} tests not run: it binds reader values (row-level security)")
+            warnings.append((report.path, f"report {report.id!r}: data tests skipped, the report binds reader values"))
+            continue
+        given = {**params.get(None, {}), **params.get(report.id, {})}
+        try:
+            no_reader = {n: () for n in report.reader_values}  # as `check`: no rows of a restricted report
+            values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
+            engine = engine_for(ws.url(report))
+            checks = data_tests.build(report, dialect_of(engine), values)
+        except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others
+            errors.append((report.path, f"report {report.id!r}: {redact(str(e))}"))
+            continue
+        for c in checks:
+            ran += 1
+            try:
+                n = int(run(engine, c.statement).iloc[0, 0])
+                ok, detail = data_tests.verdict(c, n)
+            except Exception as e:  # noqa: BLE001 — a query that fails is a failed test, with its reason
+                ok, detail = False, f"error: {redact(str(e))}"
+            print(f"{'PASS' if ok else 'FAIL'}   {report.id}  {c.label}  ({detail})")
+            if not ok:
+                errors.append((report.path, f"report {report.id!r}: test {c.label}: {detail}"))
+    if not ran and not errors:
+        print("no data tests declared")
+    return _problems(errors, warnings, args.format)
 
 
 def _sql(args: argparse.Namespace) -> int:
@@ -47,7 +202,11 @@ def _sql(args: argparse.Namespace) -> int:
     except ReportError as e:
         print(e, file=sys.stderr)
         return 1
-    params = dict(p.split("=", 1) for p in args.param)
+    params: dict[str, object] = dict(p.split("=", 1) for p in args.param)
+    # A reader's values, as the board would bind them for one signed-in reader: name=v1,v2 (name= for none).
+    reader = {name: tuple(v for v in values.split(",") if v)
+              for name, values in (r.split("=", 1) for r in args.reader)}
+    params.update(q.reader_params(reader))
     try:
         stmt = q.default_view(report, DIALECTS[args.dialect], params)
     except (q.InvalidParameters, q.NotAllowed) as e:
@@ -101,6 +260,8 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
     env["YAMLBOARD_LOG_DIR"] = str(d)
     for name, value in THEME.items():  # a default: a STREAMLIT_THEME_* variable or a --theme.* option wins
         env.setdefault(name, value)
+    # No usage statistics sent to Streamlit unless asked for, as in the Docker image: a variable or an option wins.
+    env.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
     if FROZEN:
         # Streamlit takes a package outside site-packages for a source checkout and serves its frontend
         # from a dev server on port 3000 instead of its bundled files.
@@ -198,12 +359,29 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     return _streamlit("dev.py", env, extra, args.log_dir, "yamlboard-dev.log")
 
 
+def _default_gallery() -> str | None:
+    """``examples/gallery`` of the folder yamlboard runs in (the repository's, when it builds the site), if any."""
+    return "examples/gallery" if (Path("examples/gallery") / "index.json").is_file() else None
+
+
 def _lite(args: argparse.Namespace) -> int:
     from yamlboard.lite.build import build
 
-    index = build(args.out, args.url)
+    index = build(args.out, args.url, args.gallery)
     print(f"wrote {index}; serve its directory (python -m http.server -d {args.out}) or publish it on GitHub Pages")
     return 0
+
+
+def _export(args: argparse.Namespace) -> int:
+    from yamlboard import export_cmd
+
+    if args.log_dir:
+        os.environ["YAMLBOARD_LOG_DIR"] = args.log_dir
+    try:
+        return export_cmd.main(args)
+    except logs.LogDirError as e:
+        print(f"yamlboard export: {e}", file=sys.stderr)
+        return export_cmd.USAGE
 
 
 def _fetch(args: argparse.Namespace) -> int:
@@ -303,6 +481,73 @@ def _cases(args: argparse.Namespace) -> int:
     return 0
 
 
+LOG_COLUMNS = ("time", "reader", "tid", "report", "view", "dashboard", "outcome", "rows", "seconds", "run_id")
+
+
+def _since(text: str) -> datetime:
+    """``2h``, ``7d`` back from now, or a day or a time (``2026-12-01``, ``2026-12-01 14:00``): in UTC, unless it
+    carries an offset (``+02:00``, ``Z``). Returned in UTC."""
+    from yamlboard.fetch import duration
+
+    text = text.strip()
+    if text[-1:].lower() in ("s", "m", "h", "d"):  # a bare number is not taken as seconds: 20261201 is a day
+        try:
+            return datetime.now(timezone.utc) - timedelta(seconds=duration(text))
+        except ValueError:
+            pass
+    m = _SINCE.fullmatch(text)
+    try:
+        if m is None:
+            raise ValueError(text)
+        zone = timezone.utc
+        if m["zone"] and m["zone"] != "Z":
+            sign = -1 if m["zone"][0] == "-" else 1
+            zone = timezone(sign * timedelta(hours=int(m["zh"]), minutes=int(m["zm"] or 0)))
+        at = datetime(int(m["y"]), int(m["mo"]), int(m["d"]), int(m["h"] or 0), int(m["mi"] or 0), int(m["s"] or 0),
+                      int((m["f"] or "0")[:6].ljust(6, "0")), tzinfo=zone)  # no zone: UTC
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a duration or a time: {text!r} (write 2h, 7d, 2026-12-01 or "
+                                         "2026-12-01 14:00)") from None
+    return at.astimezone(timezone.utc)
+
+
+# ISO 8601 parsed here, not by datetime.fromisoformat: Python 3.10's refuses 20261201, a Z and a fraction of other
+# than 3 or 6 digits, which 3.11 reads. Extended or basic form, T or a space, a zone only after a time.
+# An hour needs no minutes; a fraction past 6 digits is cut to microseconds.
+_SINCE = re.compile(r"(?P<y>\d{4})(-?)(?P<mo>\d{2})\2(?P<d>\d{2})"
+                    r"(?:[T ](?P<h>\d{2})(?:(:?)(?P<mi>\d{2})(?:\6(?P<s>\d{2})(?:[.,](?P<f>\d+))?)?)?"
+                    r"(?P<zone>Z|[+-](?P<zh>\d{2})(?::?(?P<zm>\d{2}))?)?)?")
+
+
+def _log(args: argparse.Namespace) -> int:
+    """Who ran what, when: the runs of the board's log, oldest first, filtered by start, reader and report."""
+    d = logs.log_dir(args.log_dir)
+    files = logs.log_files(d, args.file)
+    if not files:
+        print(f"yamlboard log: no {args.file} in {d}", file=sys.stderr)
+        return 1
+    reader = args.reader.strip().lower() if args.reader else None
+    rows = [
+        r for r in logs.read(files)
+        if (args.since is None or r.time >= args.since)
+        and (reader is None or reader in (r.fields.get("email", ""), r.fields.get("sub", "").lower()))
+        and (args.report is None or r.fields.get("report") == args.report)
+    ]
+    table = [[r.time.isoformat(timespec="seconds"), r.reader, r.fields.get("tid", ""),
+              r.fields.get("report", ""), r.fields.get("view", ""), r.fields.get("dashboard", ""), r.outcome,
+              "" if r.rows is None else str(r.rows), "" if r.seconds is None else f"{r.seconds:.3f}", r.run_id]
+             for r in rows]
+    if args.format == "csv":
+        out = csv.writer(sys.stdout, lineterminator="\n")
+        out.writerow(LOG_COLUMNS)
+        out.writerows(table)
+        return 0
+    widths = [max([len(c)] + [len(t[i]) for t in table]) for i, c in enumerate(LOG_COLUMNS)]
+    for line in [list(LOG_COLUMNS), *table]:
+        print("  ".join(v.ljust(w) for v, w in zip(line, widths, strict=True)).rstrip())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if FROZEN and argv[:1] == [STREAMLIT]:  # the executable calling itself back (_streamlit_cmd)
@@ -315,11 +560,57 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("validate", help="load every report of a directory and report errors")
     p.add_argument("reports", help="directory of report YAML files")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--format", choices=["text", "github"], default="text",
+                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
+
+    p = sub.add_parser("check", help="run every report of a directory on its database: its SQL with no rows, then "
+                       "its default view; exit 1 if any fails (a CI check on a staging database)")
+    p.add_argument("reports", help="directory of report YAML files")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("-p", "--param", action="append", default=[], metavar="[REPORT_ID:]NAME=VALUE",
+                   help="a parameter value for every report that declares NAME, or for REPORT_ID only (wins); "
+                        "repeat it. A parameter given neither keeps its default")
+    p.add_argument("--probe-only", action="store_true",
+                   help="only the SQL with no rows: skip the default view's aggregate")
+    p.add_argument("--format", choices=["text", "github"], default="text",
+                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
+
+    p = sub.add_parser("test", help="run the data tests of the reports (their `tests:` lists) on their databases: one "
+                       "line per test, PASS or FAIL with the failing rows; exit 1 if any fails")
+    p.add_argument("reports", help="directory of report YAML files")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--select", action="append", default=[], metavar="REPORT_ID",
+                   help="only this report's tests; repeat it")
+    p.add_argument("-p", "--param", action="append", default=[], metavar="[REPORT_ID:]NAME=VALUE",
+                   help="a parameter value for every report that declares NAME, or for REPORT_ID only (wins); "
+                        "repeat it. A parameter given neither keeps its default")
+    p.add_argument("--format", choices=["text", "github"], default="text",
+                   help="github: also each failure as a GitHub Actions annotation on its file (the yamlboard action)")
 
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
     p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
     p.add_argument("--dialect", choices=sorted(DIALECTS), default="duckdb")
+    p.add_argument("-r", "--reader", action="append", default=[], metavar="NAME=V1,V2",
+                   help="a signed-in reader's value, for a report binding :reader_NAME (NAME= for none)")
+
+    p = sub.add_parser("schema", help="print the JSON Schema of a report file, for an editor (completion, errors)")
+    p.add_argument("-o", "--out", help="write it to this file instead of printing it")
+
+    p = sub.add_parser("export", help="run a report's view with no browser and write a CSV or Excel file "
+                       "(exit codes in yamlboard.export_cmd)")
+    p.add_argument("report", help="a report id of the reports folder, or a report file in it")
+    p.add_argument("--reports", required=True, metavar="DIR", help="directory of report YAML files, with its "
+                   "datasources.yml and access.yml")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--view", default="aggregate", metavar="NAME", help="aggregate (default: the report's opening "
+                   "view) or detail (its rows, 10,000 at most)")
+    p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
+    p.add_argument("--format", required=True, choices=["csv", "xlsx"])
+    p.add_argument("-o", "--output", required=True, metavar="PATH")
+    p.add_argument("--rights", action="append", default=[], metavar="NAME[,NAME]",
+                   help="export as a holder of these access.yml rights, needed for a report that names rights; the command line is the only proof asked, whoever can run it can name any right")
+    p.add_argument("--log-dir", help=LOG_HELP)
 
     p = sub.add_parser("run", help="open the reports in the Streamlit app (extra args go to streamlit)")
     p.add_argument("reports", nargs="?", help="directory of report YAML files (none: start empty and import a "
@@ -346,6 +637,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("out", help="directory to write the site into (its app/ is replaced)")
     p.add_argument("--url", help="where the site is published (https://host/path/): adds a canonical link, sitemap.xml "
                                  "and llms.txt for search engines and AI assistants")
+    p.add_argument("--gallery", metavar="DIR", default=_default_gallery(),
+                   help="the example packs to offer on the start page (default: examples/gallery, when it exists "
+                        "here; none: --gallery '')")
 
     p = sub.add_parser("fetch", help="pull a time window of a rotated log set from VMs over SSH into a case (24 h max)")
     p.add_argument("hosts", nargs="*", metavar="HOST", help="[user@]host[:port], or an alias of ~/.ssh/config")
@@ -376,6 +670,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("cases", help="list the cases fetch made; expired ones are deleted by every command")
     p.add_argument("--delete", metavar="NAME", help="delete a case now")
 
+    p = sub.add_parser("log", help="who ran what, when: the runs of the board's log (reader, report, view, rows)")
+    p.add_argument("--log-dir", help="the log directory (default: $YAMLBOARD_LOG_DIR, else logs/ here)")
+    p.add_argument("--file", default="yamlboard.log",
+                   help="the log file, read with its rotated copies (default: yamlboard.log, the board's; "
+                        "yamlboard-dev.log is the dev app's)")
+    p.add_argument("--since", type=_since, metavar="WHEN",
+                   help="runs started since: 2h, 7d, 2026-12-01, 2026-12-01 14:00 (UTC unless an offset is given)")
+    p.add_argument("--reader", help="a reader's email or subject id (sub), case ignored")
+    p.add_argument("--report", help="a report's id")
+    p.add_argument("--format", choices=["table", "csv"], default="table", help="output format (default: table)")
+
     args, extra = parser.parse_known_args(argv)
     for name in cases.purge():
         print(f"yamlboard: deleted the expired case {name}", file=sys.stderr)
@@ -388,10 +693,28 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command == "lite":
         return _lite(args)
+    if args.command == "test":
+        try:
+            params = check_params(args.param)
+        except ValueError as e:
+            parser.error(str(e))
+        return _test(args, params)
+    if args.command == "schema":
+        return _schema(args)
+    if args.command == "export":
+        return _export(args)
     if args.command == "fetch":
         return _fetch(args)
     if args.command == "cases":
         return _cases(args)
+    if args.command == "log":
+        return _log(args)
+    if args.command == "check":
+        try:
+            params = check_params(args.param)
+        except ValueError as e:
+            parser.error(str(e))
+        return _check(args, params)
     return _validate(args) if args.command == "validate" else _sql(args)
 
 

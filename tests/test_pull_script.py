@@ -219,7 +219,7 @@ def _gz(tmp_path):
     (b"Oct  8 14:02:11 vm1 sshd[123]: Accepted", "syslog"),
 ])
 def test_formats_are_detected(line, name):
-    parser = ps.detect([line] * 3 + [b"    at continuation"], datetime(2026, 10, 9).timestamp())
+    parser = ps.detect([line] * 3 + [b"    at continuation"], datetime(2026, 10, 9).timestamp())  # no offset: local time
     assert parser.name == name
 
 
@@ -282,3 +282,10 @@ def test_a_failure_goes_to_stderr_with_code_2(tmp_path):
     stdin = SCRIPT.read_text() + f"\nmain({json.dumps(json.dumps({'path': str(tmp_path / 'nope')}))})\n"
     done = subprocess.run([PY310, "-"], input=stdin.encode(), capture_output=True, check=False)
     assert done.returncode == 2 and b"cannot list" in done.stderr and done.stdout == b""
+
+
+def test_yamlboard_log_times_old_and_new():  # asctime before 1.4 (local time), UTC ISO with an offset since
+    new = ps.Iso().parse(b"2026-12-23T11:21:04.123+00:00 INFO yamlboard run x on y", 0)
+    assert new == pytest.approx(datetime(2026, 12, 23, 11, 21, 4, 123000, tzinfo=timezone.utc).timestamp())
+    old = ps.Iso().parse(b"2026-12-23 11:21:04,123 INFO yamlboard run x on y", 0)
+    assert old == pytest.approx(datetime(2026, 12, 23, 11, 21, 4, 123000).timestamp())  # no offset: local time

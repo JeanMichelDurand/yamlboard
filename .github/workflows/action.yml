@@ -1,0 +1,73 @@
+# Runs the repository's own GitHub Action (action.yml, `uses: ./`) on examples/: a passing run, a validate-only
+# run, and a broken report that must fail. The action installs yamlboard from this checkout, so a change to the
+# CLI and a change to the action are tested together.
+name: action
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rls:
+    name: check examples/rls (Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]          # oldest supported and newest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./
+        with:
+          reports: examples/rls
+          datasources: examples/rls/datasources.yml
+          python-version: ${{ matrix.python }}
+
+  validate-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # check: false: some example reports read PostgreSQL or a DuckDB file that this job does not have
+      - uses: ./
+        with:
+          reports: examples/reports
+          check: "false"
+
+  params:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # sales.yml needs dates; places.yml needs none. The other examples need a server or a DuckDB file.
+      - run: |
+          mkdir ci-reports
+          cp examples/reports/sales.yml examples/reports/places.yml examples/reports/datasources.yml ci-reports/
+      - uses: ./
+        with:
+          reports: ci-reports
+          extras: ""
+          params: |
+            start=2026-01-01
+            sales:end=2026-06-30
+
+  must-fail:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir -p broken
+          printf 'default: "duckdb:///:memory:"\n' > broken/datasources.yml
+          printf 'id: x\ntitle: X\nsql: select 1 as a\nfields: [{name: zz}]\n' > broken/x.yml
+      - id: action
+        uses: ./
+        continue-on-error: true
+        with:
+          reports: broken
+          probe-only: "true"      # the probe alone catches a field that is no column
+      - name: the action failed
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: test "$OUTCOME" = failure

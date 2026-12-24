@@ -1,6 +1,6 @@
 [project]
 name = "yamlboard"
-version = "1.2.0"
+version = "1.7.0"
 description = "Declare a SQL report in YAML; get a chart and a table you can filter and aggregate, on the fields the report allows."
 readme = "README.md"
 license = "MIT"
@@ -33,20 +33,20 @@ classifiers = [
 ]
 dependencies = [
     "altair>=5",
-    "duckdb>=1.1",
+    "duckdb>=1.5",       # 1.1 to 1.4.4 fail 8 to 15 tests (Python 3.10, every floor at once, 2026-12-23)
     "duckdb-engine>=0.13",
     "openpyxl>=3.1",
-    "pandas>=2",
+    "pandas>=2.2.2",     # the first built for numpy 2: 2.0 does not import beside it (2026-12-23)
     "pydantic>=2.6",
     "pytz>=2023",
     "pyyaml>=6",
     "sqlalchemy>=2",
-    "streamlit>=1.45",
+    "streamlit>=1.61",    # the oldest the tests pass on: 1.58 has no persist_state, the dev app fails on 1.60 (2026-12-23)
 ]
 
 [project.urls]
 Homepage = "https://github.com/JeanMichelDurand/yamlboard"
-Documentation = "https://github.com/JeanMichelDurand/yamlboard#readme"
+Documentation = "https://jeanmicheldurand.github.io/yamlboard/docs/"
 "Try it in the browser" = "https://jeanmicheldurand.github.io/yamlboard/"
 Source = "https://github.com/JeanMichelDurand/yamlboard"
 Issues = "https://github.com/JeanMichelDurand/yamlboard/issues"
@@ -56,6 +56,28 @@ Changelog = "https://github.com/JeanMichelDurand/yamlboard/releases"
 postgres = [
     "psycopg[binary]>=3.1",
 ]
+snowflake = [
+    "snowflake-sqlalchemy>=1.7",
+]
+databricks = [
+    "databricks-sqlalchemy>=2",
+]
+bigquery = [
+    "sqlalchemy-bigquery>=1.11",
+]
+mssql = [               # SQL Server and Azure SQL; needs Microsoft's ODBC Driver 18 on the machine
+    "pyodbc>=5",
+]
+oracle = [
+    "oracledb>=2",
+]
+mariadb = [
+    "pymysql>=1.1",
+]
+auth = [                # sign-in with Microsoft Entra ID, Google or any OpenID Connect provider (access.yml)
+    "Authlib>=1.3.2",
+    "httpx>=0.24.1",    # Authlib's client on Streamlit's server, as streamlit[auth] lists it
+]
 ssh = [
     "paramiko>=3.4",
 ]
@@ -64,7 +86,16 @@ ssh = [
 yamlboard = "yamlboard.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=9.1",      # 8.0.0 and 9.0.0 miss the log records three tests read, 9.1.0 does not (2026-12-23)
+    "yamlboard[auth]",  # the sign-in tests: a bare `uv sync` runs the whole suite (a lean install skips them)
+    "sqlglot>=25",      # parses the SQL of the dialects no CI job runs (tests/test_more_databases.py)
+    "jsonschema>=4",    # tests/test_report_schema.py imports it: streamlit and altair bring it, a lean install must not rely on that
+]
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocs<2",     # MkDocs 2.0 drops the plugin and theme system Material builds on (it warns on every build)
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -72,6 +103,9 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "db(name): needs a database server, run when its YAMLBOARD_TEST_*_URL is set (tests/conftest.py DB_URLS)",
+]
 
 [tool.ruff]
 line-length = 120

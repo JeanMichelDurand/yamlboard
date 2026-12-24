@@ -39,21 +39,21 @@ body:
     attributes:
       label: yamlboard version
       description: "`pip show yamlboard`, or the executable's file name"
-      placeholder: "1.2.0"
+      placeholder: "1.7.0"
     validations:
       required: true
   - type: dropdown
     id: install
     attributes:
       label: Installed from
-      options: [PyPI (pip or uv), Standalone executable, yamlboard lite (in the browser), From a clone]
+      options: [PyPI (pip or uv), Standalone executable, Docker image, yamlboard lite (in the browser), From a clone]
     validations:
       required: true
   - type: dropdown
     id: database
     attributes:
       label: Datasource
-      options: [DuckDB, DuckDB on files (CSV, Parquet, JSON, logs), PostgreSQL, Other]
+      options: [DuckDB, "DuckDB on files (CSV, Parquet, JSON, Excel, logs)", PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server or Azure SQL, Oracle, MariaDB or MySQL, SQLite, Other]
   - type: input
     id: system
     attributes:

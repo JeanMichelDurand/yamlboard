@@ -2,8 +2,7 @@
 
 Upload the result under the repository's Settings, General, Social preview. Run from the repository root:
 
-    uv run python docs/images/social_preview.py                  # the databases 1.2 ships
-    uv run python docs/images/social_preview.py --all-databases  # once 1.3 is released
+    uv run python docs/images/social_preview.py
 
 That needs only Pillow and Streamlit, both installed with yamlboard: the font is the Source Sans that Streamlit
 bundles, the one the app shows. The picture on the right is docs/images/social-preview-board.png, committed. To
@@ -44,8 +43,8 @@ BACKGROUND = "#EEF3F8"  # the app's light blue-grey
 BLUE = "#174D98"  # the app's blue
 GREY = "#4A5A70"
 
-DATABASES_1_2 = ["DuckDB", "PostgreSQL"]
-DATABASES_1_3 = DATABASES_1_2 + ["Snowflake", "Oracle", "MariaDB", "SQLite"]
+DATABASES = ["DuckDB", "PostgreSQL", "Snowflake", "Databricks SQL", "BigQuery", "SQL Server", "Oracle", "MariaDB",
+             "SQLite"]
 
 PICTURE_LEFT, PICTURE_WIDTH = 660, 580
 RADIUS = 8
@@ -202,13 +201,12 @@ def build(databases: list[str]) -> Image.Image:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--all-databases", action="store_true", help="list the 1.3 databases too (after 1.3.0 ships)")
     parser.add_argument("--shoot", action="store_true", help="take the board picture again (needs Playwright)")
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
     if args.shoot:
         shoot()
-    image = build(DATABASES_1_3 if args.all_databases else DATABASES_1_2)
+    image = build(DATABASES)
     image.save(args.out, optimize=True)
     print(f"{args.out}: {image.size[0]}x{image.size[1]}, {args.out.stat().st_size / 1024:.0f} KiB")
 

@@ -102,6 +102,20 @@ def test_the_executable_without_arguments_opens_the_empty_board(monkeypatch, tmp
     assert seen["env"]["YAMLBOARD_IMPORT"] == "1" and seen["env"]["STREAMLIT_SERVER_ADDRESS"] == "localhost"
 
 
+@pytest.mark.parametrize("argv", [["run", str(EXAMPLES)], ["dev"]])
+def test_usage_statistics_are_off_unless_asked_for(monkeypatch, tmp_path, argv):
+    from yamlboard import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    monkeypatch.delenv("STREAMLIT_BROWSER_GATHER_USAGE_STATS", raising=False)
+    assert main([*argv, "--log-dir", str(tmp_path)]) == 0
+    assert seen["env"]["STREAMLIT_BROWSER_GATHER_USAGE_STATS"] == "false"
+    monkeypatch.setenv("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "true")
+    assert main([*argv, "--log-dir", str(tmp_path)]) == 0
+    assert seen["env"]["STREAMLIT_BROWSER_GATHER_USAGE_STATS"] == "true"
+
+
 def test_only_a_run_without_a_folder_imports_one(monkeypatch, tmp_path, capsys):
     from yamlboard import cli
 
@@ -144,3 +158,137 @@ def test_readers_get_the_viewer_toolbar_the_dev_app_keeps_its_own(monkeypatch, t
     monkeypatch.setenv("STREAMLIT_CLIENT_TOOLBAR_MODE", "minimal")
     assert main(["run", str(EXAMPLES / "reports"), "--log-dir", str(tmp_path)]) == 0
     assert seen["env"]["STREAMLIT_CLIENT_TOOLBAR_MODE"] == "minimal"
+
+
+# --- yamlboard check -----------------------------------------------------------
+
+
+@pytest.fixture
+def catalog(tmp_path, monkeypatch):
+    """The DuckDB file examples/reports/duckdb/catalog.yml reads."""
+    import duckdb
+
+    path = tmp_path / "catalog.duckdb"
+    duckdb.connect(str(path)).close()
+    monkeypatch.setenv("YAMLBOARD_DUCKDB", str(path))
+
+
+def _check_args(*extra: str) -> list[str]:
+    from datetime import datetime, timedelta, timezone
+
+    today = datetime.now(timezone.utc).date()
+    week, day = (str(today - timedelta(days=n)) for n in (7, 1))
+    return ["check", str(EXAMPLES), "-p", f"start={week}", "-p", f"end={today}", "-p", f"pg-activity:start={day}",
+            "-p", f"ash-activity:datedeb={day}", "-p", f"ash-activity:datefin={today}", *extra]
+
+
+def test_check_runs_every_example_report(catalog, capsys):
+    assert main(_check_args()) == 0
+    out = capsys.readouterr().out
+    assert out.count("ok     ") == 6 and "ok     sales" in out
+    assert main(_check_args("--probe-only")) == 0
+
+
+def test_check_a_report_param_wins_and_a_typo_fails(catalog, capsys):
+    from yamlboard.cli import check_params
+
+    assert check_params(["a=1", "r:a=2", "s:t=x=y"]) == {None: {"a": "1"}, "r": {"a": "2"}, "s": {"t": "x=y"}}
+    assert main(_check_args("-p", "sales:nope=1", "-p", "ghost:a=1")) == 1
+    err = capsys.readouterr().err
+    assert "report 'sales': no parameter nope" in err and "no report 'ghost'" in err
+    with pytest.raises(SystemExit) as bad:
+        main(["check", str(EXAMPLES), "-p", "novalue"])
+    assert bad.value.code == 2 and "expected [REPORT_ID:]NAME=VALUE: novalue" in capsys.readouterr().err
+
+
+def test_check_fails_on_a_missing_parameter_or_column(tmp_path, capsys):
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n', encoding="utf-8")
+    (tmp_path / "r.yml").write_text(
+        "id: r\ntitle: R\nparameters: [{name: n, type: integer, required: true}]\n"
+        "sql: select :n as a\nfields: [{name: a, type: integer}]\n", encoding="utf-8")
+    (tmp_path / "gone.yml").write_text(
+        "id: gone\ntitle: Gone\nsql: select 1 as a\nfields: [{name: b, type: integer}]\n", encoding="utf-8")
+    assert main(["check", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "report 'r':" in err and "required" in err
+    assert "report 'gone':" in err and "b" in err
+    assert main(["check", str(tmp_path), "-p", "r:n=3"]) == 1  # gone still fails
+    assert "report 'r'" not in capsys.readouterr().err
+
+
+def test_check_uses_a_parameter_default(tmp_path, capsys):
+    """A parameter given no -p keeps its default, as on the board."""
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n', encoding="utf-8")
+    (tmp_path / "r.yml").write_text(
+        "id: r\ntitle: R\nparameters: [{name: n, type: integer, required: true, default: 4}]\n"
+        "sql: select :n as a\nfields: [{name: a, type: integer, measures: [sum]}]\n", encoding="utf-8")
+    assert main(["check", str(tmp_path)]) == 0 and "ok     r" in capsys.readouterr().out
+
+
+def test_check_runs_a_row_level_security_report_as_a_reader_with_no_values(capsys):
+    """examples/rls binds :reader_regions: with no reader, it runs with IN (NULL) rather than failing."""
+    assert main(["check", str(EXAMPLES.parent / "rls")]) == 0
+    assert "ok     regional_sales" in capsys.readouterr().out
+
+
+def test_validate_format_github_annotates_the_report_file(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path.parent))   # the file= path is relative to the repository
+    (tmp_path / "bad.yml").write_text("id: x\ntitle: X\nsql: select 1\nfields: [{name: a, grains: [day]}]\n")
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n')
+    assert main(["validate", str(tmp_path), "--format", "github"]) == 1
+    out, err = capsys.readouterr()
+    assert f"::error file={tmp_path.name}/bad.yml,title=yamlboard error::" in out
+    assert "grains need a date" in err   # the text lines stay on stderr
+
+
+def test_check_format_github_annotates_a_loaded_report(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+    (tmp_path / "y.yml").write_text("id: y\ntitle: Y\nsql: select 1 as a\nfields: [{name: zz}]\n")
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n')
+    assert main(["check", str(tmp_path), "-p", "nobody:x=1", "--format", "github"]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("::error file=y.yml,") and "fields not in the SQL result" in line
+               for line in out)
+    assert "::error title=yamlboard error::-p nobody:...: no report 'nobody'" in out   # no file: no file=
+
+
+def test_github_escaping():
+    from yamlboard.cli import _escape
+    assert _escape("50% a\nb,c:d") == "50%25 a%0Ab,c:d"
+    assert _escape("C:/r,1.yml", prop=True) == "C%3A/r%2C1.yml"
+
+
+def test_text_format_prints_no_workflow_command(capsys):
+    assert main(["validate", str(EXAMPLES)]) == 0
+    assert "::" not in capsys.readouterr().out
+
+
+def test_github_file_outside_the_workspace_stays_absolute(tmp_path, monkeypatch):
+    from yamlboard.cli import _workspace_file
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path / "repo"))
+    assert _workspace_file(str(tmp_path / "other" / "x.yml")) == (tmp_path / "other" / "x.yml").as_posix()
+    monkeypatch.delenv("GITHUB_WORKSPACE")
+    monkeypatch.chdir(tmp_path)
+    assert _workspace_file("reports/x.yml") == "reports/x.yml"
+
+
+def test_report_cache_and_datasource_default(tmp_path):
+    from yamlboard.engine import Workspace
+    from yamlboard.schema import cache_seconds
+
+    assert [cache_seconds(v) for v in ("10m", "90s", 45, "off", False, None, "1d")] == [600, 90, 45, 0, 0, None, 86400]
+    for bad in ("2d", "soon", True, "-5"):
+        with pytest.raises(ValueError):
+            cache_seconds(bad)
+    (tmp_path / "datasources.yml").write_text(
+        "default:\n  url: 'duckdb:///:memory:'\n  cache: 5m\nother: 'duckdb:///:memory:'\n", encoding="utf-8")
+    report = "id: {id}\ntitle: T\ndatasource: {ds}\nsql: select 1 as n\nresult_columns: [{{name: n, type: number}}]\n"
+    (tmp_path / "plain.yml").write_text(report.format(id="plain", ds="default"), encoding="utf-8")
+    (tmp_path / "own.yml").write_text(report.format(id="own", ds="default") + "cache: off\n", encoding="utf-8")
+    (tmp_path / "unset.yml").write_text(report.format(id="unset", ds="other"), encoding="utf-8")
+    ws = Workspace.open(tmp_path)
+    assert not ws.errors and ws.url(ws.reports["plain"]) == "duckdb:///:memory:"
+    assert {k: r.cache for k, r in ws.reports.items()} == {"plain": 300, "own": 0, "unset": None}
+    (tmp_path / "datasources.yml").write_text("default:\n  url: 'duckdb:///:memory:'\n  cache: later\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="datasource 'default'"):
+        Workspace.open(tmp_path)

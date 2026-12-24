@@ -5,21 +5,102 @@ the working directory, or ``YAMLBOARD_LOG_DIR`` (``yamlboard run|dev --log-dir``
 ``yamlboard.log``, the dev app ``yamlboard-dev.log``: two processes never rotate the same file. Records go to
 stderr too. ``YAMLBOARD_LOG_LEVEL`` sets the level (default ``INFO``; ``WARNING`` keeps only the failed runs).
 An app whose log directory is not writable does not start: ``check_dir`` raises ``LogDirError``.
+
+A record logged inside ``context(...)`` carries its fields between the logger's name and the message, as
+``[key=value ...]``, values percent-encoded (``FIELDS`` sets the order): who reads (the ID token's ``sub``, ``tid``
+on Microsoft Entra ID, the email only when the provider vouches for it), which report and which view. A record
+logged outside any context carries none, as before 1.3. ``read`` parses the files back: ``yamlboard log``.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Any
+from urllib.parse import quote, unquote
 
 LOGGER = "yamlboard"
-FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+FORMAT = "%(asctime)s %(levelname)s %(name)s%(context)s %(message)s"
+FIELDS = ("sub", "tid", "email", "report", "view", "dashboard")  # a record's context, in this order
 DEFAULT_DIR = "logs"
 MAX_BYTES = 10 * 1024 * 1024
 BACKUPS = 5
+
+
+_DATED = re.compile(r"^\d{4}-\d{2}-\d{2}")
+_CONTEXT: ContextVar[Mapping[str, str] | None] = ContextVar("yamlboard_log_context", default=None)
+_RUNS: ContextVar[list[str] | None] = ContextVar("yamlboard_log_runs", default=None)
+
+
+@contextmanager
+def context(**fields: Any) -> Iterator[None]:
+    """The records logged in the block, in this thread, carry ``fields`` over the enclosing context's. A None or
+    empty value leaves the enclosing one. A thread pool does not copy the context: a worker opens its own."""
+    token = _CONTEXT.set({**(_CONTEXT.get() or {}), **{k: str(v) for k, v in fields.items() if v not in (None, "")}})
+    try:
+        yield
+    finally:
+        _CONTEXT.reset(token)
+
+
+def reader_fields(claims: Mapping[str, Any] | None, email: str | None = None) -> dict[str, str]:
+    """What the log keeps of a signed-in reader's ID-token ``claims``: the subject (``sub``, stable per provider
+    and app), the Entra ID tenant (``tid``), and ``email``, the one ``access.reader`` trusts (verified by the
+    provider), never the claims' own. None: nobody is signed in, nothing."""
+    if not claims:
+        return {}
+    out = {"sub": str(claims["sub"])} if claims.get("sub") else {}
+    if claims.get("tid"):
+        out["tid"] = str(claims["tid"])
+    if email:
+        out["email"] = email
+    return out
+
+
+def ran(run_id: str) -> None:
+    """``engine.run`` ran ``run_id`` on the database (``watch_runs``)."""
+    if (runs := _RUNS.get()) is not None:
+        runs.append(run_id)
+
+
+@contextmanager
+def watch_runs() -> Iterator[list[str]]:
+    """The ids of the runs started on the database in the block: a result whose run is not among them came from
+    the cache (``served``)."""
+    runs: list[str] = []
+    token = _RUNS.set(runs)
+    try:
+        yield runs
+    finally:
+        _RUNS.reset(token)
+
+
+def served(run_id: str | None, fresh: list[str]) -> None:
+    """Log a result of run ``run_id`` that the cache served, not the database: the reader is logged too."""
+    if run_id and run_id not in fresh:
+        logging.getLogger(LOGGER).info("run %s served from the cache", run_id)
+
+
+def _encode(fields: Mapping[str, str]) -> str:
+    keys = [k for k in FIELDS if k in fields] + sorted(set(fields) - set(FIELDS))
+    return " [" + " ".join(f"{k}={quote(fields[k], safe='@:._-/+')}" for k in keys) + "]" if keys else ""
+
+
+class _Context(logging.Filter):
+    """Puts the record's context in ``%(context)s``."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.context = _encode(_CONTEXT.get() or {})
+        return True
 
 
 class LogDirError(RuntimeError):
@@ -54,8 +135,28 @@ def check_dir(path: str | os.PathLike[str] | None = None, filename: str = "yamlb
     return d
 
 
-def setup(filename: str = "yamlboard.log") -> logging.Logger:
-    """Configure the logger once per process: Streamlit reruns the app script, which calls this every time."""
+class _Formatter(logging.Formatter):
+    """yamlboard's format, its time in UTC with its offset (``2026-12-23T11:21:04.123+00:00``). A line after a record's first that starts like a record (a date) is indented: text a
+    reader controls (a database error quoting a value) cannot pass for a run of someone else's in ``read``."""
+
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        return datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
+
+    def format(self, record: logging.LogRecord) -> str:
+        first, *rest = super().format(record).split("\n")
+        return "\n".join([first, *("  " + line if _DATED.match(line) else line for line in rest)])
+
+
+def prepare(handler: logging.Handler) -> logging.Handler:
+    """``handler`` writing yamlboard's format, each record's context included."""
+    handler.setFormatter(_Formatter(FORMAT))
+    handler.addFilter(_Context())
+    return handler
+
+
+def setup(filename: str = "yamlboard.log", stderr: bool = True) -> logging.Logger:
+    """Configure the logger once per process: Streamlit reruns the app script, which calls this every time.
+    ``stderr`` False: the file only (``yamlboard export``, whose scheduler mails what reaches stderr)."""
     log = logging.getLogger(LOGGER)
     if getattr(log, "_yamlboard_setup", False):
         return log
@@ -64,11 +165,104 @@ def setup(filename: str = "yamlboard.log") -> logging.Logger:
     log.propagate = False  # not twice through Streamlit's own root handler
     handlers: list[logging.Handler] = [
         RotatingFileHandler(d / filename, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8"),
-        logging.StreamHandler(sys.stderr),
+        *([logging.StreamHandler(sys.stderr)] if stderr else []),
     ]
     for h in handlers:
-        h.setFormatter(logging.Formatter(FORMAT))
-        log.addHandler(h)
+        log.addHandler(prepare(h))
     log._yamlboard_setup = True  # type: ignore[attr-defined]
     log.info("logging to %s", d / filename)
     return log
+
+
+# --- reading the log back: ``yamlboard log`` -------------------------------------------------------------------
+
+# A record's head: its time in UTC with an offset (1.3 on), or asctime's local time (``2026-12-01 09:00:01,000``).
+_HEAD = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[.,]\d{3}(?:Z|[+-]\d{2}:\d{2})?) (?P<level>[A-Z]+) "
+                   + re.escape(LOGGER) + r"(?: \[(?P<context>[^\]]*)\])? (?P<message>.*)$")
+_RUN = re.compile(r"^run (?P<id>[0-9a-f-]{36})(?P<rest>.*)$")
+_DONE = re.compile(r"^: (?P<rows>\d+) rows in (?P<seconds>[\d.]+) s$")
+_FAILED = re.compile(r"^ failed after (?P<seconds>[\d.]+) s: (?P<error>.*)$")
+
+
+@dataclass
+class Run:
+    """One run of a statement as the log tells it, or one result the cache served (``outcome`` ``cached``)."""
+
+    time: datetime  # when it started, in UTC
+    run_id: str
+    fields: dict[str, str] = field(default_factory=dict)
+    outcome: str = "unfinished"  # ok, failed, dropped, cached; unfinished: no end in the files read
+    rows: int | None = None
+    seconds: float | None = None
+    error: str = ""
+
+    @property
+    def reader(self) -> str:
+        return self.fields.get("email") or self.fields.get("sub", "")
+
+
+def _when(text: str) -> datetime:
+    """A record's time in UTC. One without an offset is asctime's, before 1.3: the local time of the machine that
+    wrote it, taken as this machine's."""
+    at = datetime.fromisoformat(text.replace(",", ".").replace("Z", "+00:00"))
+    return (at if at.tzinfo else at.astimezone()).astimezone(timezone.utc)
+
+
+def _decode(text: str | None) -> dict[str, str]:
+    out = {}
+    for pair in (text or "").split():
+        key, _, value = pair.partition("=")
+        out[key] = unquote(value)
+    return out
+
+
+def log_files(directory: str | os.PathLike[str], filename: str = "yamlboard.log") -> list[Path]:
+    """The rotated set of ``filename`` in ``directory``, oldest first: ``.5`` … ``.1``, then the live file."""
+    d = Path(directory)
+    rotated = sorted(d.glob(f"{filename}.*"), key=lambda p: -int(p.suffix[1:]) if p.suffix[1:].isdigit() else 0)
+    return [p for p in rotated if p.suffix[1:].isdigit()] + ([d / filename] if (d / filename).is_file() else [])
+
+
+def read(files: list[Path]) -> list[Run]:
+    """The runs the log ``files`` record, in the order they started: one per ``run <id> on``, its end (rows,
+    failure, drop) joined by id, plus one per result the cache served. Lines that are not record heads (the SQL,
+    the binds) and records about anything else are skipped."""
+
+    def lines() -> Iterator[str]:
+        for path in files:
+            with path.open(encoding="utf-8", errors="replace") as f:
+                yield from f
+
+    return _read_lines(lines())
+
+
+def _read_lines(lines: Iterable[str]) -> list[Run]:
+    runs: dict[str, Run] = {}
+    out: list[Run] = []
+    for line in lines:
+        head = _HEAD.match(line.rstrip("\n"))
+        if not head or not (run := _RUN.match(head["message"])):
+            continue
+        at = _when(head["time"])
+        rid, rest = run["id"], run["rest"]
+        if rest.startswith(" on "):
+            runs[rid] = Run(at, rid, _decode(head["context"]))
+            out.append(runs[rid])
+        elif rest == " served from the cache":
+            out.append(Run(at, rid, _decode(head["context"]), outcome="cached"))
+        elif failed := _FAILED.match(rest):  # its start may be missing: YAMLBOARD_LOG_LEVEL=WARNING, or rotated out
+            if (r := runs.get(rid)) is None:
+                r = runs[rid] = Run(at, rid, _decode(head["context"]))
+                out.append(r)
+            r.outcome, r.seconds, r.error = "failed", float(failed["seconds"]), failed["error"]
+        elif (r := runs.get(rid)) is None:
+            continue  # its start is in an older file than those read
+        elif done := _DONE.match(rest):
+            r.outcome, r.rows, r.seconds = "ok", int(done["rows"]), float(done["seconds"])
+        elif rest.startswith(" dropped"):
+            r.outcome = "dropped"
+    return out
+
+def read_text(text: str) -> list[Run]:
+    """``read`` on log text rather than files."""
+    return _read_lines(text.splitlines())

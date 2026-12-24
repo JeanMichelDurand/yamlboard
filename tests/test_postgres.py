@@ -11,7 +11,7 @@ from yamlboard.schema import Aggregation as A
 from yamlboard.schema import Grain, Report
 
 URL = os.environ.get("YAMLBOARD_TEST_PG_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="YAMLBOARD_TEST_PG_URL not set")
+pytestmark = pytest.mark.db("postgres")  # skipped without the URL: tests/conftest.py
 
 REPORT = Report.model_validate({
     "id": "pg", "title": "PG", "datasource": "pg",
@@ -69,3 +69,17 @@ def test_sessions_stay_in_utc(pg):
     for _ in range(2):  # the SET must survive run()'s rollback on a pooled connection
         df = run(engine, q.Statement("select current_setting('TimeZone') as tz, now() as t", {}))
         assert df["tz"].iloc[0] == "UTC" and str(df["t"].dt.tz) == "UTC"
+
+
+def test_reader_values_bind_one_by_one(pg):
+    """Row-level security: ``IN (:reader_kinds)`` becomes one bind per value, ``IN (NULL)`` for none."""
+    engine, d, _ = pg
+    report = Report.model_validate({**REPORT.model_dump(by_alias=False, exclude={"folder"}),
+                                    "sql": REPORT.sql + " and (array['a','b',null])[1 + i % 3] in (:reader_kinds)"})
+
+    def n(*kinds):
+        params = {**P, **q.reader_params({"kinds": kinds})}
+        return int(run(engine, q.count(report, d, params, columns_map=columns_for(engine, report, params)))["n"].iloc[0])
+
+    assert (n("a"), n("a", "b"), n()) == (30, 60, 0)
+    assert n("a' or 'x'='x") == 0   # a value, not SQL

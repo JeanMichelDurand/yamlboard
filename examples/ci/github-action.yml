@@ -1,0 +1,43 @@
+# Copy to .github/workflows/reports.yml in the repository that holds your reports: the yamlboard action validates
+# them and runs each on the staging database, and annotates each error on its file in the pull request.
+# https://jeanmicheldurand.github.io/yamlboard/docs/how-to/github-action/ lists the inputs.
+name: reports
+
+on:
+  pull_request:
+    paths: ["reports/**", ".github/workflows/reports.yml"]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  reports:
+    # The runner must reach the staging database: a self-hosted runner inside its network, or a hosted one if the
+    # database accepts GitHub's addresses.
+    runs-on: ubuntu-latest
+    # The job runs the pull request's own code (the reports' SQL, the workflow) with the staging password:
+    # whoever can open a pull request from a branch of this repository can read it or run any SQL as that login.
+    # So: a read-only login, and required reviewers on this environment (Settings > Environments > staging), so
+    # that a maintainer approves each run after reading the change. Pull requests from forks get no secret.
+    environment: staging
+    env:
+      # reports/datasources.yml reads it as ${STAGING_DB_PASSWORD}: no credential is written in the repository.
+      STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      # The last seven days, for the reports that take a period.
+      - id: dates
+        run: |
+          echo "start=$(date -u -d '-7 day' +%F)" >> "$GITHUB_OUTPUT"
+          echo "end=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      # Pin a release tag; extras: your database's driver (postgres, snowflake, oracle, mariadb), and auth if the
+      # reports have an access.yml.
+      - uses: JeanMichelDurand/yamlboard@v1.6.0
+        with:
+          reports: reports
+          extras: postgres,auth
+          params: |
+            start=${{ steps.dates.outputs.start }}
+            end=${{ steps.dates.outputs.end }}

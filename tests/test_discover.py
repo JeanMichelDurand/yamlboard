@@ -16,6 +16,8 @@ from yamlboard.schema import FieldType, parse_report
     ("jdbc:duckdb:", "duckdb:///:memory:"),
     ("data/w.duckdb", "duckdb:///data/w.duckdb?access_mode=read_only"),
     (":memory:", "duckdb:///:memory:"),
+    ("/data/Sales.XLSX", "excel:////data/Sales.XLSX"),
+    ("book.xlsm", "excel:///book.xlsm"),
     ("jdbc:postgresql://db:5432/wh", "postgresql+psycopg://db:5432/wh"),
     ("jdbc:postgresql://db/wh?user=rep&password=${PGPASSWORD}&sslmode=require",
      "postgresql+psycopg://rep:${PGPASSWORD}@db/wh?sslmode=require"),
@@ -206,3 +208,82 @@ def test_with_section_none_takes_the_section_out():
     text = "a: 1\nmap:\n  lat: x\n  lon: y\n# about b\nb: 2\n"
     assert discover.with_section(text, "map", None) == "a: 1\n# about b\nb: 2\n"
     assert discover.with_section("a: 1\n", "map", None) == "a: 1\n"
+
+
+def test_to_url_opens_a_sqlite_db_file_as_sqlite_read_only(tmp_path):
+    # Before 1.3, any `.db` path opened as DuckDB, so a SQLite app.db failed to open.
+    import sqlite3
+
+    import sqlalchemy as sa
+
+    path = tmp_path / "app.db"
+    with sqlite3.connect(path) as con:
+        con.execute("create table t (x integer)")
+        con.execute("insert into t values (1)")
+    con.close()
+    url = discover.to_url(str(path))
+    assert url == f"sqlite:///file:{path}?mode=ro&uri=true"
+    engine = sa.create_engine(url)
+    with engine.connect() as c:
+        assert c.execute(sa.text("select x from t")).scalar() == 1
+        with pytest.raises(sa.exc.OperationalError, match="readonly"):
+            c.execute(sa.text("insert into t values (2)"))
+    engine.dispose()
+
+
+def test_to_url_keeps_a_duckdb_db_file_and_a_missing_one_on_duckdb(tmp_path):
+    import duckdb
+
+    path = tmp_path / "w.db"
+    duckdb.connect(str(path)).close()
+    assert discover.to_url(str(path)).startswith("duckdb:///")
+    assert discover.to_url(str(tmp_path / "missing.db")).startswith("duckdb:///")
+
+
+def test_draft_offers_no_median_where_the_database_has_none():
+    df = pd.DataFrame({"amount": [1.5, 2.0], "region": ["a", "b"]})
+    with_median = discover.draft_report("select 1", df, "R")
+    without = discover.draft_report("select 1", df, "R", has_median=False)
+    measures = {f["name"]: f.get("measures") for f in without["result_columns"]}
+    assert "median" in {f["name"]: f.get("measures") for f in with_median["result_columns"]}["amount"]
+    assert measures["amount"] == ["sum", "avg", "min", "max"]
+
+
+@pytest.mark.parametrize("name", ["a?b.db", "a#b.db", "a%41b.db", "a b.db"])
+def test_to_url_opens_a_sqlite_file_whose_path_needs_quoting(tmp_path, name):
+    # Before the fix the raw path went into the URI: `?` and `#` cut it, `%41` read as `A`, another file opened.
+    import sqlite3
+
+    import sqlalchemy as sa
+
+    folder = tmp_path / "x#y"
+    folder.mkdir()
+    with sqlite3.connect(folder / name) as con:
+        con.execute("create table t (x text)")
+        con.execute("insert into t values (?)", (name,))
+    con.close()
+    engine = sa.create_engine(discover.to_url(str(folder / name)))
+    with engine.connect() as c:
+        assert c.execute(sa.text("select x from t")).scalar() == name
+    engine.dispose()
+
+
+def test_to_url_expands_the_home_directory_of_a_sqlite_path(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    sqlite3.connect(tmp_path / "app.db").execute("create table t (x)").connection.close()
+    assert discover.to_url("~/app.db") == f"sqlite:///file:{tmp_path}/app.db?mode=ro&uri=true"
+
+
+def test_sqlite_url_of_windows_paths():
+    pct = "%25" if discover._UNQUOTES_DATABASE else "%"  # quoted twice for SQLAlchemy 2.1, once for 2.0
+    assert discover._sqlite_url(r"C:\data\my app.db") == f"sqlite:///file:/C:/data/my{pct}20app.db?mode=ro&uri=true"
+    assert discover._sqlite_url(r"\\srv\share\a.db") == "sqlite:///file:////srv/share/a.db?mode=ro&uri=true"
+    assert discover._sqlite_url("/home/a\\b.db") == f"sqlite:///file:/home/a{pct}5Cb.db?mode=ro&uri=true"  # POSIX name
+
+
+def test_sqlite_quoting_follows_sqlalchemy():  # SQLAlchemy 2.0 (Python 3.10) leaves the database part as written
+    import sqlalchemy as sa
+
+    assert discover._UNQUOTES_DATABASE is (sa.make_url("sqlite:///%41").database == "A")

@@ -115,3 +115,87 @@ def test_in_memory_engine_serves_many_threads():
 
     with ThreadPoolExecutor(16) as pool:
         assert set(pool.map(work, range(320))) == {sum(range(100000))}
+
+
+# --- ${VAR} in a datasource URL ------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def no_secrets_from_other_tests(monkeypatch):
+    monkeypatch.setattr(engine_module, "_SECRETS", {})
+
+
+def test_a_changed_variable_builds_a_new_engine(tmp_path, monkeypatch):
+    """The cache keys on the URL once expanded: the same ``${VAR}`` URL reaches the file the variable names now."""
+    url = "duckdb:///${YB_TEST_FILE}?access_mode=READ_ONLY"
+    for name, value in (("a", 1), ("b", 2)):
+        path = tmp_path / f"{name}.duckdb"
+        duckdb.connect(str(path)).execute(f"create table t as select {value} as v").close()
+    monkeypatch.setenv("YB_TEST_FILE", str(tmp_path / "a.duckdb"))
+    first = engine_for(url)
+    assert run(first, Statement("select v from t", {}))["v"].tolist() == [1]
+    monkeypatch.setenv("YB_TEST_FILE", str(tmp_path / "b.duckdb"))
+    second = engine_for(url)
+    assert second is not first
+    assert run(second, Statement("select v from t", {}))["v"].tolist() == [2]
+    monkeypatch.setenv("YB_TEST_FILE", str(tmp_path / "a.duckdb"))
+    assert engine_for(url) is first  # unchanged: still one engine a URL
+
+
+def test_no_secret_in_a_log_line_or_an_error(monkeypatch, caplog):
+    """A query value is a secret (SQLAlchemy's hide_password covers only the password): DuckDB quotes the one it
+    cannot cast, and the shown error, the log and the INFO line's URL say ``${VAR}``."""
+    monkeypatch.setenv("YB_TEST_SECRET", "abcS3cret")
+    caplog.set_level("INFO", logger="yamlboard")
+    engine = engine_for("duckdb:///:memory:?threads=${YB_TEST_SECRET}")
+    with pytest.raises(DB_ERRORS) as failed:
+        run(engine, Statement("select 1", {}))
+    assert "abcS3cret" in str(failed.value)  # the driver's own message quotes it...
+    assert "abcS3cret" not in error_text(failed.value) and "${YB_TEST_SECRET}" in error_text(failed.value)
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines and not [m for m in lines if "abcS3cret" in m]
+    assert "?threads=${YB_TEST_SECRET}\n" in lines[0]  # the URL as written
+
+
+def test_a_secret_is_caught_decoded_too(monkeypatch):
+    """SQLAlchemy URL-decodes a query value before the driver sees it, and quotes."""
+    monkeypatch.setenv("YB_TEST_SECRET", "ab%40cS3cret")
+    with pytest.raises(DB_ERRORS) as failed:
+        run(engine_for("duckdb:///:memory:?threads=${YB_TEST_SECRET}"), Statement("select 1", {}))
+    assert "ab@cS3cret" in str(failed.value) and "ab@cS3cret" not in error_text(failed.value)
+
+
+def test_a_host_or_port_variable_is_no_secret(monkeypatch):
+    """Only the password and query values are redacted: a port of 1 must not rewrite "LINE 1" in every error."""
+    monkeypatch.setenv("YB_TEST_PORT", "1")
+    monkeypatch.setenv("YB_TEST_HOST", "localhost")
+    monkeypatch.setenv("YB_TEST_PW", "pw")
+    monkeypatch.setenv("YB_TEST_TOKEN", "t0k")
+    engine_module._remember_secrets("postgresql://u:${YB_TEST_PW}@${YB_TEST_HOST}:${YB_TEST_PORT}/db?t=${YB_TEST_TOKEN}")
+    assert engine_module.redact("LINE 1: localhost") == "LINE 1: localhost"
+    assert engine_module.redact("pw t0k") == "${YB_TEST_PW} ${YB_TEST_TOKEN}"
+    assert engine_module._secret_names("duckdb:///${DIR}/w.duckdb") == set()
+
+
+def test_an_engine_that_cannot_be_built_keeps_its_error_type(monkeypatch):
+    """SQLAlchemy's error quoting the URL it could not use: the same type (in DB_ERRORS, which the board catches),
+    no secret, no chained original."""
+    from sqlalchemy.exc import ArgumentError
+
+    def refuse(full):
+        raise ArgumentError(f"Could not use {full}")
+
+    monkeypatch.setattr(engine_module, "_engine", refuse)
+    monkeypatch.setenv("YB_TEST_KEY", "k3yS3cret")
+    with pytest.raises(ArgumentError) as bad:
+        engine_for("postgresql://u:${YB_TEST_KEY}@h/db")
+    assert str(bad.value) == "Could not use postgresql://u:${YB_TEST_KEY}@h/db"
+    assert bad.value.__cause__ is None and bad.value.__suppress_context__
+
+
+def test_a_url_shown_keeps_its_variables_and_hides_its_password():
+    shown = engine_module.shown_url
+    assert shown("postgresql://u:pw@h/db") == "postgresql://u:***@h/db"
+    assert shown("duckdb:///${DIR}/w.duckdb") == "duckdb:///${DIR}/w.duckdb"
+    assert shown("snowflake://${U}:${P}@acct/db?token=${T}") == "snowflake://${U}:***@acct/db?token=${T}"
+    assert shown("postgresql://u:pw@h:${PORT}/db") == "postgresql://***@h:${PORT}/db"

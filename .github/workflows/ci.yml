@@ -5,6 +5,9 @@ on:
     branches: [main]            # a pull request's branch is tested by the pull_request event
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -18,25 +21,119 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.13", "3.14"]    # oldest (requires-python), the build jobs', newest
+        include:                            # oldest supported Python (requires-python) and newest, on DuckDB 1.x;
+          - {python: "3.10", duckdb: "<2"}  # DuckDB 2 needs Python 3.11+ (its PyPI requires_python, 2.0.1)
+          - {python: "3.13", duckdb: "<2"}
+          - {python: "3.13", duckdb: ">=2,<3"}
+          - {python: "3.14", duckdb: "<2"}
+    name: test (Python ${{ matrix.python }}, duckdb${{ matrix.duckdb }})
     runs-on: ubuntu-latest                  # a server-side library: no desktop build to cover
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install . pytest
-      - run: python -m pytest              # DuckDB only: the PostgreSQL tests skip without YAMLBOARD_TEST_PG_URL
+      - run: python -m pip install ".[auth]" "pytest>=9.1" "duckdb${{ matrix.duckdb }}"   # auth: the sign-in tests need st.login's packages
+      - run: python -c "import duckdb; print('duckdb', duckdb.__version__)"
+      - run: python -m pytest              # no server: the tests marked db skip without their URL
       - name: package installs and runs
         run: |
           yamlboard validate examples/reports
+          yamlboard validate examples/gallery   # the lite start page's example packs
+          yamlboard validate examples/rls       # row-level security: access.yml and reader values
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
+          yamlboard test examples/reports -p start=2026-01-01 -p end=2026-06-30   # the data tests of sales.yml, on DuckDB
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --upgrade pip    # --group needs pip 25.1
+      - run: python -m pip install . --group docs
+      - run: mkdocs build --strict          # a broken link or anchor fails here, before lite.yml publishes it
+
+  # The lowest versions pyproject.toml claims, on the oldest Python: each direct dependency at its floor
+  # (Streamlit, DuckDB, pandas, SQLAlchemy...), the others resolved as usual.
+  floor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2   # no floating v10 tag: only v10.x.y
+      - run: uv venv --python 3.10
+      - run: uv pip install --resolution lowest-direct . "pytest>=9.1"
+      - run: uv pip list
+      - run: .venv/bin/python -m pytest
+
+  # The tests marked db (tests/conftest.py) on real servers. YAMLBOARD_TEST_REQUIRE makes a missing URL a
+  # failure, not a skip: a job whose service is not wired must not go green.
+  databases:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: yb
+          POSTGRES_PASSWORD: yb
+          POSTGRES_DB: yb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U yb" --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: yb
+          MARIADB_DATABASE: yb
+          MARIADB_USER: yb
+          MARIADB_PASSWORD: yb
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s
+          --health-retries 30
+    env:
+      YAMLBOARD_TEST_PG_URL: postgresql+psycopg://yb:yb@127.0.0.1:5432/yb
+      YAMLBOARD_TEST_MARIADB_URL: mariadb+pymysql://yb:yb@127.0.0.1:3306/yb
+      YAMLBOARD_TEST_REQUIRE: postgres,mariadb
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ".[postgres,mariadb]" pytest
+      - run: python -m pytest -m db -rs    # Oracle's and Snowflake's skip here: no URL
+
+  # Oracle Free in its own job: its image is the largest (6.5 GB unpacked, README, measured 2026-12-23) and the
+  # slowest to start, so it runs beside the others rather than holding them up.
+  oracle:
+    runs-on: ubuntu-latest
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: yb
+          APP_USER: yb
+          APP_USER_PASSWORD: yb
+        ports: ["1521:1521"]
+        options: >-
+          --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 30
+    env:
+      YAMLBOARD_TEST_ORACLE_URL: oracle+oracledb://yb:yb@127.0.0.1:1521/?service_name=FREEPDB1
+      YAMLBOARD_TEST_REQUIRE: oracle
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ".[oracle]" pytest
+      - run: python -m pytest -m db -rs
 
   # The one check branch protection requires (.github/rulesets/main.json): green only when every
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test]
+    needs: [lint, test, floor, databases, oracle, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

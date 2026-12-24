@@ -1,7 +1,7 @@
 name: lite
 
-# Publishes yamlboard lite (`yamlboard lite site/`) on GitHub Pages. Needs Settings > Pages > Source:
-# GitHub Actions, once.
+# Publishes yamlboard lite (`yamlboard lite site/`) on GitHub Pages, with the documentation under docs/. Needs
+# Settings > Pages > Source: GitHub Actions, once.
 on:
   push:
     branches: [main]
@@ -21,8 +21,15 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install .
+      - run: python -m pip install --upgrade pip    # --group needs pip 25.1
+      - run: python -m pip install . --group docs
+      # The docs first, into site/docs/ (mkdocs.yml): one Pages artifact holds both, and the lite build lists the
+      # docs' pages in its sitemap.xml and llms.txt.
+      - run: python -m yamlboard.reference docs/reference/report-yaml.md   # never publish a stale reference
+      - run: mkdocs build --strict
       - run: yamlboard lite site --url https://jeanmicheldurand.github.io/yamlboard/
+      # Files served as they are at the site root (static/: the Google Search Console verification file).
+      - run: cp static/* site/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

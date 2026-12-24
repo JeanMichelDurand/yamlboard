@@ -1,0 +1,61 @@
+---
+title: "Command line"
+description: "The yamlboard commands: validate, check, sql, schema, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
+---
+
+# Command line
+
+```bash
+# exit 1 if a file does not load
+yamlboard validate DIR [--datasources FILE]
+yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
+yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]...
+yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
+yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
+yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS]
+yamlboard lite OUT [--url https://host/path/] [--gallery DIR]
+yamlboard schema [-o FILE]
+yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all]
+yamlboard cases [--delete NAME]
+# who ran what, from the run log
+yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv]
+              [--log-dir DIR] [--file NAME]
+# a report to a file, no browser
+yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
+                 [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
+                 [--datasources FILE] [--log-dir DIR]
+```
+
+`--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
+to Streamlit.
+
+`yamlboard COMMAND --help` lists every option.
+
+| Command | What it does |
+|---|---|
+| `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1 |
+| `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails: [reports in CI](../how-to/ci.md) |
+| `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |
+| `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
+| `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |
+| `lite` | Writes [yamlboard lite](../concepts/lite.md) as a static site into OUT (its `app/` is replaced); `--gallery`: the [example packs](../how-to/gallery.md) it offers |
+| `test` | Runs the [data tests](../how-to/data-tests.md) of the reports on their databases; exit 1 if one fails |
+| `schema` | Prints the [JSON Schema](../how-to/editor.md) of a report file; `-o FILE` writes it |
+| `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
+| `export` | Runs a report headless and writes a CSV or Excel file: [scheduled exports](../how-to/export.md); exit codes there |
+| `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
+
+## Options and environment
+
+| Option | Variable | Meaning |
+|---|---|---|
+| `--log-dir DIR` | `YAMLBOARD_LOG_DIR` | Where the [run log](../how-to/run-log.md) is written (default `logs/`) |
+| | `YAMLBOARD_LOG_LEVEL` | `WARNING` keeps only the failures |
+| `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
+| `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
+| `--datasources FILE` | | Default: `datasources.yml` in the reports folder |
+| | `YAMLBOARD_CASES` | Where `fetch` keeps its cases (default `~/yamlboard-cases`) |
+| `--server.address`, `--theme.*`, … | `STREAMLIT_*` | Streamlit's own options, passed through by `run` and `dev` |
+
+`dev` and a `run` without a folder listen on `localhost` unless `--server.address` says otherwise, with a warning:
+whoever reaches them runs SQL.

@@ -6,6 +6,7 @@ readers will see it.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -14,7 +15,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
-from yamlboard import charts, export, graphs, local_settings, maps, settings, times
+from yamlboard import charts, export, graphs, local_settings, logs, maps, settings, times, url_state
 from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.schema import (
@@ -25,6 +26,7 @@ from yamlboard.schema import (
     Empty,
     FieldDef,
     FieldType,
+    MapMode,
     Parameter,
     Report,
     Units,
@@ -108,15 +110,36 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
          defaults: Mapping[str, Any] | None = None) -> None:
     """``report`` on the database at ``url``, its queries run by ``source``; ``reports``: those an opened view
     may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
-    report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored."""
+    report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored.
+    Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
+    with logs.context(report=report.id):
+        _show(report, url, reports, advanced, source, defaults)
+
+
+def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
+          defaults: Mapping[str, Any] | None) -> None:
     rid = report.id
-    fetch, shown_errors = source.fetch, source.shown_errors
+    fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
     def data(build: Callable[[], Any]) -> Any:
         """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""
         return build if source.deferred_downloads else build()
 
-    def default_of(p: Parameter) -> Any:
+    # The page address, read once a session per report: its filters, periods and parameters (``url_state``). Kept
+    # in the session, so the widgets' first values stay the same on every run.
+    link_key = f"{rid}:link"
+    if link_key not in st.session_state:
+        link = url_state.read(report, {k: st.query_params[k] for k in st.query_params})
+        if link.filters is not None:
+            st.session_state[f"{rid}:filters"] = link.filters
+        st.session_state[link_key] = (link.periods, link.params)
+        if link.skipped:
+            st.session_state[f"{rid}:link_skipped"] = link.skipped
+    link_periods, link_params = st.session_state[link_key]
+
+    def default_of(p: Parameter, linked: bool = True) -> Any:
+        if linked and p.name in link_params:
+            return link_params[p.name]
         try:
             value = q.coerce(p.type, (defaults or {}).get(p.name))
         except (TypeError, ValueError):
@@ -154,6 +177,15 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
             return st.checkbox(label, value=bool(default), key=key)
         return st.text_input(label, value=default or "", key=key)
 
+    def first_value(p: Parameter) -> Any:
+        """``p``'s widget's value when the report opens, the link aside: only a value that differs goes in it."""
+        default = default_of(p, linked=False)
+        if p.type.temporal:
+            return default or times.today()
+        if p.type is FieldType.BOOLEAN:
+            return bool(default)
+        return "" if default is None and p.type is FieldType.STRING else default
+
 
     raw_params: dict[str, Any] = {}
     if report.parameters:
@@ -168,7 +200,7 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
             offered = settings.periods(report, rg)
             options = [*offered, CUSTOM]
             period = st.sidebar.selectbox(
-                f"{start.title} – {end.title}", options, index=options.index(settings.default_period(report, rg, offered)),
+                f"{start.title} – {end.title}", options, index=options.index(link_periods.get(rg.start) or settings.default_period(report, rg, offered)),
                 format_func=lambda n: times.PERIODS[n][0] if n in times.PERIODS else "Custom dates",
                 key=f"{rid}:period:{rg.start}", **KEEP,
             )
@@ -186,7 +218,9 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
             for rg, bounds in chosen:
                 start, end = params[rg.start], params[rg.end]
                 if bounds is None:
-                    picked = st.date_input(f"{start.title} – {end.title} (UTC)", value=settings.default_range(report, start),
+                    linked = (link_params.get(rg.start), link_params.get(rg.end))
+                    picked = st.date_input(f"{start.title} – {end.title} (UTC)",
+                                           value=linked if None not in linked else settings.default_range(report, start),
                                            key=f"{rid}:range:{rg.start}")
                     bounds = (picked[0] if len(picked) > 0 else None, picked[1] if len(picked) > 1 else None)
                 raw_params[rg.start], raw_params[rg.end] = bounds
@@ -228,10 +262,15 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         getattr(st, msg[0])(msg[1], icon=":material/bookmark:")
 
     try:
-        params = q.coerce_parameters(report, raw_params)
+        params = q.coerce_parameters(report, raw_params, source.reader() if source.reader else None)
     except q.InvalidParameters as e:
         st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
         st.stop()
+    except q.NotAllowed as e:
+        st.error(str(e), icon=":material/lock:")
+        st.stop()
+    if any(not params[k] for k in params if k.startswith(q.READER_PREFIX)):  # IN (NULL): no row can show
+        st.info("Your account gives you no rows in this report.", icon=":material/lock:")
 
     dialect = source.dialect(url)
     fields = report.field_map
@@ -360,6 +399,19 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
             st.caption("This report has no filterable field.")
     if filters:  # what applies, readable with the expander closed
         st.caption(":material/filter_alt: " + " · ".join(describe(f) for f in filters))
+    if skipped := st.session_state.pop(f"{rid}:link_skipped", None):
+        st.warning("Left out of the link, not valid for this report:\n"
+                   + "\n".join(f"- {s}" for s in skipped), icon=":material/link_off:")
+    # The page address follows the filters, periods and parameters: a copied link reopens this view.
+    periods = {rg.start: st.session_state.get(f"{rid}:period:{rg.start}") for rg in report.ranges}
+    wanted = url_state.write(report, filters, periods, raw_params, {p.name: first_value(p) for p in report.parameters})
+    for k in [k for k in st.query_params if url_state.is_link_key(k) and k not in wanted]:
+        del st.query_params[k]  # another report's, opened before: a copied link carries only this one's
+    for k, v in wanted.items():
+        if v is None:
+            st.query_params.pop(k, None)
+        elif st.query_params.get(k) != v:
+            st.query_params[k] = v
 
 
     # --- views, grouping and measure ------------------------------------------------
@@ -693,7 +745,11 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
                                    "not drawn. Use a coarser grain.")
                     mine = st.session_state.get(f"{rid}:colors", {}).get(dim or charts.SERIES)
                     split = None if kind.one_dimension else color
-                    chart_key = f"{rid}:chart_pick"
+                    # A click is consumed once: the chart's key changes after each one, so its selection starts empty
+                    # on the next run. Kept, it would be reported again whenever the chart is drawn anew (a filter
+                    # removed) and would bring back a filter the user had removed.
+                    picks_key = f"{rid}:chart_picks"
+                    chart_key = f"{rid}:chart_pick:{st.session_state.get(picks_key, 0)}"
 
                     def pick() -> None:  # a click on a mark or on the legend: a filter on the whole report
                         state = st.session_state[chart_key].selection
@@ -704,6 +760,7 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
                         if added:  # the next run flags the Filters button
                             st.session_state[f"{rid}:filters_added"] = added
                         st.session_state[f"{rid}:page"] = 1
+                        st.session_state[picks_key] = st.session_state.get(picks_key, 0) + 1  # last: taken once
 
                     clickable = [f for fs in charts.selections(kind, x.field, split and split.field, drawn).values()
                                  for f in fs]  # none on a line with one series
@@ -730,7 +787,8 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 
 
     def map_view() -> None:
-        """The rows on a map: the database groups them by cell of a grid, the browser gathers cells by zoom."""
+        """The rows on a map: each a point, or grouped by the database into the cells of a grid that the browser
+        gathers by zoom (``q.map_points_fit``)."""
         if not chosen:
             st.info("Pick a measure.", icon=":material/functions:")
             return
@@ -744,28 +802,46 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         levels_stmt = q.map_levels(report, dialect, params, filters, columns_map=cmap)
         with st.spinner("Placing the rows…"):
             levels = fetch(url, levels_stmt.sql, levels_stmt.binds).iloc[0].to_dict()
+        points = q.map_points_fit(report, levels)
         size = q.map_grid(levels)
-        stmt = q.map_cells(report, dialect, params, size, filters, m, columns_map=cmap)
+        stmt = (q.map_points(report, dialect, params, filters, m, columns_map=cmap) if points
+                else q.map_cells(report, dialect, params, size, filters, m, columns_map=cmap))
         with st.spinner("Running query…"):
             cells = fetch(url, stmt.sql, stmt.binds)
         truncated = len(cells) > q.MAX_CELLS
         cells = cells.head(q.MAX_CELLS)
         total = int(pd.to_numeric(cells["yb_n"]).sum()) if len(cells) else 0
-        where = f"{len(cells):,} places" if size == q.GRID[0] else f"{len(cells):,} cells of {size:g}°"
-        subtitle = f"{total:,} rows in {where}" + (f" · {len(filters)} filters" if filters else "")
+        subtitle = (f"{total:,} rows, each a point" if points
+                    else f"{total:,} rows in {len(cells):,} cells of {size:g}°" if size != q.GRID[0]
+                    else f"{total:,} rows at {len(cells):,} locations")
+        subtitle += f" · {len(filters)} filters" if filters else ""
         shown = cells.rename(columns={"yb_lat": "lat", "yb_lon": "lon", "yb_n": "rows", "yb_s": "sum", "yb_c": "count",
                                       "yb_min": "min", "yb_max": "max", "yb_label": "label"})
         with st.container(border=True):
             card_header(f"{label} by place", subtitle, shown, "map", st, view="Map")
+            if report.map.mode is MapMode.POINTS and int(levels["yb_rows"] or 0) > q.MAX_CELLS:
+                st.caption(f"Too many rows to draw each ({q.MAX_CELLS:,} at most): gathered by place. Add a filter.")
             if truncated:
                 st.warning(f"More than {q.MAX_CELLS:,} cells even on a {size:g}° grid: showing {q.MAX_CELLS:,}. "
                            "Add a filter.", icon=":material/warning:")
             if len(chosen) > 1:
                 st.caption(f"A map shows one measure: {label}.")
             measure = maps.map_measure(m.field, m.aggregation, label)
-            maps.map_chart(cells, report.map, measure, key=f"{rid}:map", color=view.color or charts.PALETTE[0],
+            value_label = "" if m.field == "*" else report.field_map[m.field].title
+            circles = view.color or charts.PALETTE[0]
+            maps.map_chart(cells, report.map, measure, key=f"{rid}:map", color=circles,
                            signature=f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}",
-                           height=FOCUS_HEIGHT if focus else maps.HEIGHT)
+                           height=FOCUS_HEIGHT if focus else maps.HEIGHT,
+                           points=points, value_label=value_label)
+            if points:
+                sized = ("" if measure.kind == "count" else f", grey without a {value_label}"
+                         if measure.kind == "count_field" else f", sized by its {value_label}"
+                         + (f" ({maps.negative(circles)[1]}: below zero)" if maps.below_zero(cells) else "")
+                         if measure.additive else f", sized and coloured by its {value_label} "
+                         "(light: low, dark: high; grey: none)")
+                st.caption(f"Each row is a point{sized}.")
+                show_sql(stmt, shown)
+                return
             sized = "Circles are sized by the" + (f" {named}." if measure.additive else
                                                   f" rows, coloured by the {named} (light: low, dark: high).")
             st.caption(f"{sized} Zoomed out, nearby places are gathered; zoom in, or click a group, to split it.")
@@ -846,6 +922,10 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 
     @st.fragment  # the pager, the page size, the sort and the columns rerun this card only, not the chart above
     def detail_view() -> None:
+        with logs.context(report=rid, view="Detail"):  # a fragment rerun calls this alone, outside show's context
+            detail_rows()
+
+    def detail_rows() -> None:
         page_key = f"{rid}:page"
         order_key, sorted_key = f"{rid}:order", f"{rid}:sorted"  # the sort keys; set by a header click
         refilter_key = f"{rid}:refilter"
@@ -961,13 +1041,13 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
 
 
     if "Chart" in modes or "Pivot" in modes:
-        with shown_errors():
+        with shown_errors(), logs.context(view="+".join(m for m in modes if m in ("Chart", "Pivot"))):
             aggregate_views()
     if "Map" in modes:
-        with shown_errors():
+        with shown_errors(), logs.context(view="Map"):
             map_view()
     if "Graph" in modes:
-        with shown_errors():
+        with shown_errors(), logs.context(view="Graph"):
             graph_view()
     if "Detail" in modes:
         detail_view()

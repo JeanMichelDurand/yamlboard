@@ -19,6 +19,7 @@ import yaml
 from pydantic import AliasChoices, BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 from pydantic import Field as F
 
+from yamlboard import snippets as sn
 from yamlboard import times
 
 
@@ -203,6 +204,27 @@ def _mapping(value: Any, key: str) -> dict:
     return value
 
 
+MAX_CACHE = 86400  # a day: the longest a query result is reused
+_CACHE = re.compile(r"^\s*(\d+)\s*([smhd]?)\s*$")
+_CACHE_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def cache_seconds(value: Any) -> int | None:
+    """A ``cache`` setting in seconds: ``10m``, ``90s``, ``2h``, ``1d`` or a bare number of seconds; ``0``, ``off``
+    or ``false``: never from the cache. None: not set."""
+    if value is None:
+        return None
+    if value is False or (isinstance(value, str) and value.strip().lower() in ("off", "false", "no")):
+        return 0
+    m = None if isinstance(value, bool) else _CACHE.match(str(value))
+    if not m:
+        raise ValueError(f"cache: not a duration: {value!r} (write 90s, 10m, 2h or off)")
+    seconds = int(m.group(1)) * _CACHE_UNITS[m.group(2)]
+    if seconds > MAX_CACHE:
+        raise ValueError(f"cache: {value!r} is over a day, the longest a result is reused")
+    return seconds
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True, frozen=True)
 
@@ -210,19 +232,28 @@ class _Model(BaseModel):
 class FieldDef(_Model):
     """A column of the report's SQL result, and what users may do with it."""
 
-    name: str = F(validation_alias=AliasChoices("name", "mapping"))
-    type: FieldType = FieldType.STRING
-    label: str | None = None
-    visible: bool = F(True, validation_alias=AliasChoices("visible", "affichageDefaut"))
-    filterable: bool = F(False, validation_alias=AliasChoices("filterable", "filtrage"))
-    groupable_rows: bool = F(False, validation_alias=AliasChoices("groupable_rows", "agregationLigne"))
+    name: str = F(validation_alias=AliasChoices("name", "mapping"),
+                  description="The SQL column, matched ignoring case; output keys use it exactly as written")
+    type: FieldType = F(FieldType.STRING, description="The value type: dates and timestamps are ISO-8601, UTC")
+    label: str | None = F(None, description="What the board shows; default: the name")
+    visible: bool = F(True, validation_alias=AliasChoices("visible", "affichageDefaut"),
+                      description="Shown in the detail table")
+    filterable: bool = F(False, validation_alias=AliasChoices("filterable", "filtrage"),
+                         description="Readers may filter on it")
+    groupable_rows: bool = F(False, validation_alias=AliasChoices("groupable_rows", "agregationLigne"),
+                             description="Readers may group rows by it")
     groupable_columns: bool = F(
-        False, validation_alias=AliasChoices("groupable_columns", "agregationColone", "agregationColonne")
+        False, validation_alias=AliasChoices("groupable_columns", "agregationColone", "agregationColonne"),
+        description="Readers may split columns by it. `groupable: true` sets both groupable keys",
     )
-    grains: tuple[Grain, ...] = F((), validation_alias=AliasChoices("grains", "availableGroupingDateType"))
-    measures: tuple[Aggregation, ...] = ()
-    exclude: bool = False
-    colors: dict[str, str] = {}  # a value's colour in a chart, by the value as text: {"CPU": "#00cc00"}
+    grains: tuple[Grain, ...] = F((), validation_alias=AliasChoices("grains", "availableGroupingDateType"),
+                                  description="The time buckets a date or timestamp is grouped by; `all`: every "
+                                              "grain the type allows (minute to year, day to year on a date)")
+    measures: tuple[Aggregation, ...] = F((), description="The aggregations readers may pick; sum, avg, min, max "
+                                                          "and median need an integer or number field")
+    exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
+    colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
+                                               '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
 
     @model_validator(mode="before")
     @classmethod
@@ -284,11 +315,11 @@ class FieldDef(_Model):
 class Parameter(_Model):
     """A value bound into the report's SQL as ``:name``."""
 
-    name: str = F(validation_alias=AliasChoices("name", "mapping"))
-    type: FieldType = FieldType.STRING
-    label: str | None = None
-    required: bool = False
-    default: Any = None
+    name: str = F(validation_alias=AliasChoices("name", "mapping"), description="Bound in the SQL as `:name`")
+    type: FieldType = F(FieldType.STRING, description="The value type the board asks for and binds")
+    label: str | None = F(None, description="What the board shows; default: the name")
+    required: bool = F(False, description="The report does not run without a value")
+    default: Any = F(None, description="The value the board opens with")
 
     @field_validator("type", mode="before")
     @classmethod
@@ -308,18 +339,21 @@ class ParamRange(_Model):
     SQL does not mention the two parameters.
     """
 
-    start: str = F(validation_alias=AliasChoices("start", "paramsId"))
-    end: str = F(validation_alias=AliasChoices("end", "optionalParamsId"))
-    field: str | None = None
+    start: str = F(validation_alias=AliasChoices("start", "paramsId"), description="The start's parameter")
+    end: str = F(validation_alias=AliasChoices("end", "optionalParamsId"), description="The end's parameter")
+    field: str | None = F(None, description="A date or timestamp field yamlboard applies the range to, around the "
+                                            "SQL, which then does not mention the two parameters")
 
 
 class ParamRule(_Model):
     """A check on a parameter value, or on the span between two parameters."""
 
-    param: str = F(validation_alias=AliasChoices("param", "paramsId"))
-    other: str | None = F(None, validation_alias=AliasChoices("other", "optionalParamsId"))
-    rule: Rule = F(validation_alias=AliasChoices("rule", "type"))
-    value: Any
+    param: str = F(validation_alias=AliasChoices("param", "paramsId"), description="The parameter checked")
+    other: str | None = F(None, validation_alias=AliasChoices("other", "optionalParamsId"),
+                          description="The span's other end, for `max_days` and `max_hours`")
+    rule: Rule = F(validation_alias=AliasChoices("rule", "type"),
+                   description="The check; `max_days` and `max_hours` bound the span from `param` to `other`")
+    value: Any = F(description="The bound: a number, a length, or a regular expression for `pattern`")
 
     @field_validator("rule", mode="before")
     @classmethod
@@ -327,13 +361,65 @@ class ParamRule(_Model):
         return _normalise(v, _RULE_ALIASES)
 
 
+class RowCount(_Model):
+    """The bounds of a result's row count."""
+
+    min: int | None = F(None, ge=0, description="At least this many rows")
+    max: int | None = F(None, ge=0, description="At most this many rows")
+
+    @model_validator(mode="after")
+    def _bounded(self) -> RowCount:
+        if self.min is None and self.max is None:
+            raise ValueError("row_count needs min, max or both")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError(f"row_count: min {self.min} is above max {self.max}")
+        return self
+
+
+DATA_TEST_KINDS = ("not_null", "unique", "accepted_values", "row_count", "expression")
+
+
+class DataTest(_Model):
+    """An assertion on the report's SQL result, run by `yamlboard test`. Write one kind per item."""
+
+    name: str | None = F(None, description="What the test is called in the output; default: its kind and columns")
+    not_null: tuple[str, ...] = F((), description="Columns that hold no NULL: each is a test; it fails on a NULL row")
+    unique: tuple[str, ...] = F((), description="Columns that together identify a row: fails on a value that "
+                                                "appears more than once (NULLs are not compared)")
+    accepted_values: dict[str, tuple[Any, ...]] = F(
+        {}, description="Per column, the values it may hold: fails on any other value. A NULL is not checked "
+                        "here, use `not_null`")
+    row_count: RowCount | None = F(None, description="The least and the most rows the result has")
+    expression: str | None = F(None, description="A SQL condition true for every row, written on the report's "
+                                                 "columns (it may use `:parameters`): a NULL or false row fails")
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> DataTest:
+        given = [k for k in DATA_TEST_KINDS if getattr(self, k)]
+        if len(given) != 1:
+            raise ValueError("a test has exactly one of " + ", ".join(DATA_TEST_KINDS)
+                             + (f" (found {', '.join(given)})" if given else ""))
+        if self.accepted_values and not all(self.accepted_values.values()):
+            raise ValueError("accepted_values: every column needs at least one value")
+        if any(v is None for values in self.accepted_values.values() for v in values):
+            raise ValueError("accepted_values: a NULL is not a value to accept, use not_null to refuse it")
+        if self.expression is not None and not self.expression.strip():
+            raise ValueError("expression is empty")
+        return self
+
+    @property
+    def kind(self) -> str:
+        return next(k for k in DATA_TEST_KINDS if getattr(self, k))
+
+
 class MeasureDef(_Model):
     """A measure of the view; ``chart`` and ``axis`` place it in a chart of several measures (a combo)."""
 
-    field: str = F("*", validation_alias=AliasChoices("field", "uniqueName"))
-    aggregation: Aggregation = Aggregation.COUNT
-    chart: ChartType | None = None  # column, line or area; None: the view's chart
-    axis: AxisSide = AxisSide.PRIMARY
+    field: str = F("*", validation_alias=AliasChoices("field", "uniqueName"),
+                   description="The field aggregated; `*`: the row count")
+    aggregation: Aggregation = F(Aggregation.COUNT, description="One of the field's `measures`")
+    chart: ChartType | None = F(None, description="Its own chart in a combo: column, line or area; none: the view's")
+    axis: AxisSide = F(AxisSide.PRIMARY, description="The value axis it is drawn on")
 
     @field_validator("aggregation", mode="before")
     @classmethod
@@ -362,13 +448,13 @@ class AxisDef(_Model):
     """A value axis's format (Excel's *Format axis*): its bounds (raw values; none: from the data), a log scale, its
     labels' units, decimals (none: as the axis picks), and a text before and after them (``$``, `` €``)."""
 
-    min: float | None = None
-    max: float | None = None
-    log: bool = False
-    units: Units = Units.NONE
-    decimals: int | None = F(None, ge=0, le=MAX_DECIMALS)
-    prefix: str = F("", max_length=8)
-    suffix: str = F("", max_length=8)
+    min: float | None = F(None, description="The lowest value shown (raw); none: from the data")
+    max: float | None = F(None, description="The highest value shown (raw), above `min`; none: from the data")
+    log: bool = F(False, description="A log scale: zero and negative values are left out")
+    units: Units = F(Units.NONE, description="How the labels read the values")
+    decimals: int | None = F(None, ge=0, le=MAX_DECIMALS, description="0 to 6; none: as the axis picks")
+    prefix: str = F("", max_length=8, description="A text before each label, 8 characters at most")
+    suffix: str = F("", max_length=8, description="A text after each label, 8 characters at most")
 
     @field_validator("units", mode="before")
     @classmethod
@@ -388,9 +474,10 @@ class ViewFilter(_Model):
     """A filter the view opens with: ``{field: region, op: in, values: [North]}``. The operators are
     ``query.OPS``; dates as ISO text or YAML dates."""
 
-    field: str
-    op: str = "in"
-    values: tuple[Any, ...] = ()
+    field: str = F(description="A filterable field")
+    op: str = F("in", description="The operator: in, not_in, between, not_between, is_null, not_null, contains, "
+                                  "not_contains")
+    values: tuple[Any, ...] = F((), description="Its values; dates as ISO text or YAML dates")
 
     @field_validator("values", mode="before")
     @classmethod
@@ -401,17 +488,21 @@ class ViewFilter(_Model):
 class View(_Model):
     """The view a report opens on."""
 
-    rows: tuple[str, ...] = ()
-    columns: tuple[str, ...] = ()
-    measures: tuple[MeasureDef, ...] = (MeasureDef(),)
-    chart: ChartType = ChartType.COLUMN
-    grains: dict[str, Grain] = {}
-    color: str | None = None  # the colour of a chart with one series (no split)
-    filters: tuple[ViewFilter, ...] = ()
-    hide_partial: bool = False  # leave out the periods the result holds only part of
-    empty: Empty = Empty.GAPS  # how the chart shows an empty cell
-    trim_empty: bool = False  # the time axis runs from the first period with data to the last, not the range's
-    axes: dict[AxisSide, AxisDef] = {}  # the format of each value axis
+    rows: tuple[str, ...] = F((), description="The fields rows are grouped by (`groupable_rows`); the board opens "
+                                              "on the first")
+    columns: tuple[str, ...] = F((), description="The fields columns are split by (`groupable_columns`); the board "
+                                                 "opens on the first")
+    measures: tuple[MeasureDef, ...] = F((MeasureDef(),), description="The measures shown; several: not split")
+    chart: ChartType = F(ChartType.COLUMN, description="The chart type")
+    grains: dict[str, Grain] = F({}, description="A grain per date field, by field name; none: picked from the "
+                                                 "period shown")
+    color: str | None = F(None, description="The colour of a chart with one series (no split), `#rrggbb` or `#rgb`")
+    filters: tuple[ViewFilter, ...] = F((), description="The filters the board opens with; readers can remove them")
+    hide_partial: bool = F(False, description="Leave out the periods the result holds only part of")
+    empty: Empty = F(Empty.GAPS, description="How the chart shows an empty cell")
+    trim_empty: bool = F(False, description="The time axis runs from the first period with data to the last, not "
+                                            "over the whole range")
+    axes: dict[AxisSide, AxisDef] = F({}, description="The format of each value axis, by side")
 
     @field_validator("rows", "columns", mode="before")
     @classmethod
@@ -451,6 +542,14 @@ class View(_Model):
                                         for m in self.measures}, dict(self.axes), self.trim_empty)
 
 
+class MapMode(str, Enum):
+    """What a circle of the map is: ``auto`` picks by how many rows have a place of their own."""
+
+    AUTO = "auto"
+    POINTS = "points"
+    AGGREGATE = "aggregate"
+
+
 class MapDef(_Model):
     """Where a row is, for the Map view: its ``lat`` and ``lon`` fields (WGS84 degrees), and a ``label`` field a
     single point shows. ``tiles``: the background's raster tiles (``{z}/{x}/{y}``), with their ``attribution``.
@@ -458,11 +557,20 @@ class MapDef(_Model):
     The default, OpenStreetMap's own tiles, is for light use (its tile usage policy): a board many people read sets
     a tile service of its own. CARTO's free basemaps now need an API key."""
 
-    lat: str
-    lon: str
-    label: str | None = None
-    tiles: str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-    attribution: str = "© OpenStreetMap contributors"
+    lat: str = F(description="The latitude's number field, WGS84 degrees")
+    lon: str = F(description="The longitude's number field, WGS84 degrees")
+    label: str | None = F(None, description="A field a single point shows on hover")
+    mode: MapMode = F(MapMode.AUTO, description=(
+        "`points`: each row a point. `aggregate`: the rows gathered by place, then by zoom. `auto`: points when nearly "
+        "every row has a place of its own, else aggregate. Past 50,000 rows, always aggregate"))
+    tiles: str = F("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                   description="The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}`")
+    attribution: str = F("© OpenStreetMap contributors", description="The tiles' credit line")
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _mode(cls, v: Any) -> Any:
+        return v.lower() if isinstance(v, str) else v
 
     @field_validator("tiles")
     @classmethod
@@ -480,13 +588,14 @@ class GraphDef(_Model):
     before the next one starts under it (beside it, top to bottom), for a long chain; ``auto``: as many as fill the
     card best; none: one line. The reader can change it in the view."""
 
-    source: str
-    target: str
-    source_kind: str | None = None
-    target_kind: str | None = None
-    label: str | None = None
-    direction: str = "LR"
-    wrap: int | str | None = None
+    source: str = F(description="The field of the node a row starts from")
+    target: str = F(description="The field of the node a row goes to")
+    source_kind: str | None = F(None, description="A field whose value colours the source node")
+    target_kind: str | None = F(None, description="A field whose value colours the target node")
+    label: str | None = F(None, description="A field an edge of a single row shows")
+    direction: str = F("LR", description="`LR` (left to right) or `TB` (top to bottom)")
+    wrap: int | str | None = F(None, description="Steps per line for a long chain, from 2, or `auto`; none: one "
+                                                 "line")
 
     @field_validator("wrap")
     @classmethod
@@ -545,26 +654,66 @@ def sql_binds(sql: str) -> set[str]:
     return set(_BIND.findall(_LITERALS.sub(" ", sql)))
 
 
+# Row-level security: ``:reader_<name>`` binds the signed-in reader's values (access.yml ``reader``), a list, and
+# only as ``IN (:reader_x)`` or ``NOT IN (:reader_x)``: the query builder expands it into one bind per value.
+READER_PREFIX = "reader_"
+_READER_IN = re.compile(r"\bIN\s*\(\s*:(reader_\w+)\s*\)", re.IGNORECASE)
+
+
+def reader_binds(sql: str) -> list[str]:
+    """The reader value names (without ``reader_``) ``sql`` binds, once each, in order."""
+    code = _LITERALS.sub(" ", sql)
+    return list(dict.fromkeys(b.removeprefix(READER_PREFIX) for b in _BIND.findall(code)
+                              if b.startswith(READER_PREFIX)))
+
+
+def _reader_outside_in(sql: str) -> list[str]:
+    """The reader binds ``sql`` uses other than as ``IN (:reader_x)``."""
+    code = _LITERALS.sub(" ", sql)
+    used = [b for b in _BIND.findall(code) if b.startswith(READER_PREFIX)]
+    inside = _READER_IN.findall(code)
+    return sorted({b for b in used if used.count(b) > inside.count(b)})
+
+
 class Report(_Model):
-    id: str
-    title: str
-    description: str = ""
+    id: str = F(description="The report's identifier: dashboards and saved views name it")
+    title: str = F(description="Its name in the sidebar and on its page")
+    description: str = F("", description="A line under the title")
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
-    active: bool = F(True, validation_alias=AliasChoices("active", "actif"))
-    datasource: str = "default"
-    sql: str
-    parameters: tuple[Parameter, ...] = F((), validation_alias=AliasChoices("parameters", "customParameters"))
-    ranges: tuple[ParamRange, ...] = ()
-    rules: tuple[ParamRule, ...] = ()
+    path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
+    active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
+    datasource: str = F("default", description="A connection's name in `datasources.yml`")
+    sql: str = F(description="The query: its columns are the result columns; `:name` binds a parameter "
+                             "(write `cast(:name as date)`, not `:name::date`), "
+                             "`{{ snippet('name') }}` inserts a snippet")
+    snippets: dict[str, str] = F({}, description="SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` "
+                                                 "inserts it, `{{ arg }}` in its text is an argument. Those shared by "
+                                                 "every report are files, `snippets/<name>.sql` in the reports folder")
+    parameters: tuple[Parameter, ...] = F((), validation_alias=AliasChoices("parameters", "customParameters"),
+                                          description="The values bound into the SQL")
+    ranges: tuple[ParamRange, ...] = F((), description="Two date parameters entered as one period")
+    rules: tuple[ParamRule, ...] = F((), description="Checks on parameter values, run in the board and again "
+                                                     "before any SQL")
     # The columns of the SQL result and what users may do with each. ``fields`` is the older name.
-    fields: tuple[FieldDef, ...] = F(validation_alias=AliasChoices("result_columns", "fields"))
-    view: View = View()
-    map: MapDef | None = None  # the fields that place a row on a map: the Map view
-    graph: GraphDef | None = None  # the fields that link two nodes: the Graph view
-    rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"))  # parsed, not enforced yet
-    formats: tuple[str, ...] = ()
-    readme: str = ""
+    fields: tuple[FieldDef, ...] = F(validation_alias=AliasChoices("result_columns", "fields"),
+                                     description="The columns of the SQL result, and what readers may do with each")
+    tests: tuple[DataTest, ...] = F((), description="Assertions on the SQL result, run by `yamlboard test`")
+    view: View = F(View(), description="What the report opens on")
+    map: MapDef | None = F(None, description="The fields that place a row on a map: offers the Map view")
+    graph: GraphDef | None = F(None, description="The fields that link two nodes: offers the Graph view")
+    rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"),
+                                description="The rights of `access.yml` a reader needs to see it, any one of them")
+    formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel); none: all three")
+    readme: str = F("", description="HTML shown under *About this report*")
+    cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
+                                            "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
+                                            "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
+
+    @field_validator("cache", mode="before")
+    @classmethod
+    def _cache(cls, value: Any) -> int | None:
+        return cache_seconds(value)
 
     @model_validator(mode="before")
     @classmethod
@@ -649,6 +798,10 @@ class Report(_Model):
         reserved = sorted(p for p in params if p.lower().startswith("yb_"))
         if reserved:
             problems.append(f"parameter names starting with yb_ are reserved: {', '.join(reserved)}")
+        reserved = sorted(p for p in params if p.lower().startswith(READER_PREFIX))
+        if reserved:
+            problems.append(f"parameter names starting with {READER_PREFIX} are the signed-in reader's values "
+                            f"(access.yml `reader`), not parameters: {', '.join(reserved)}")
         by_name = self.param_map
         for r in self.rules:
             unknown = [n for n in (r.param, r.other) if n and n not in params]
@@ -656,7 +809,10 @@ class Report(_Model):
             if not unknown:
                 problems += _rule_problems(r, by_name)
 
-        used = sql_binds(self.sql)
+        used = {b for b in sql_binds(self.sql) if not b.startswith(READER_PREFIX)}
+        if outside := _reader_outside_in(self.sql):
+            problems.append(f"reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
+                            f"{', '.join(':' + b for b in outside)}")
         if used - params:
             problems.append(f"sql uses undeclared parameters: {', '.join(sorted(used - params))}")
         if params - used - applied:
@@ -676,6 +832,11 @@ class Report(_Model):
     @property
     def field_map(self) -> dict[str, FieldDef]:
         return {f.name: f for f in self.fields if not f.exclude}
+
+    @property
+    def reader_values(self) -> list[str]:
+        """The signed-in reader's values the SQL binds (``:reader_<name>``): the board's row-level security."""
+        return reader_binds(self.sql)
 
     @property
     def param_map(self) -> dict[str, Parameter]:
@@ -728,16 +889,43 @@ def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
 
 
 DATASOURCES_FILE = "datasources.yml"
+ACCESS_FILE = "access.yml"  # who may read what (access.py): not a report either
+ACCESS_FILES = (ACCESS_FILE, "access.yaml")  # access.py reads either, as the reports' loader skips either
 
 
-def parse_report(text: str, source: str = "<text>") -> Report:
-    """A report from YAML text; ``source`` names it in error messages."""
+def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mapping[str, sn.Snippet]) -> dict[str, Any]:
+    """``data`` with the snippets of its ``sql`` expanded. A shape the model refuses is left for it to report."""
+    sql, own = data.get("sql"), data.get("snippets") or {}
+    if (not isinstance(sql, str) or not isinstance(own, dict)
+            or not all(isinstance(x, str) for item in own.items() for x in item)):
+        return data
+    try:
+        return {**data, "sql": sn.expand(sql, {**shared, **{k: sn.Snippet(f"snippets.{k}", v) for k, v in own.items()}})}
+    except sn.SnippetError as e:
+        line = _sql_line(text, e.line)
+        where = f"sql line {e.line}" if line is None else f"line {line}"
+        raise ReportError(f"{source}: {where}: {e}") from e
+
+
+def _sql_line(text: str, line: int) -> int | None:
+    """The line of the file, from 1, of ``line`` of ``sql``; where ``sql`` starts when YAML folded its lines (any
+    style but ``|``); None when it is not a key of its own."""
+    root = yaml.compose(text, yaml.SafeLoader)
+    for key, value in root.value if isinstance(root, yaml.MappingNode) else ():
+        if key.value == "sql":  # a block's text starts on the line after its mark
+            return value.start_mark.line + 1 + (line if value.style == "|" else 0)
+    return None
+
+
+def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snippet] | None = None) -> Report:
+    """A report from YAML text; ``source`` names it in error messages, ``shared`` are the snippets of its folder."""
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as e:
         raise ReportError(f"{source}: invalid YAML: {e}") from e
     if not isinstance(data, dict):
         raise ReportError(f"{source}: expected a mapping at the top level")
+    data = _expand_snippets(data, text, source, shared or {})
     try:
         return Report.model_validate(data)
     except ValidationError as e:
@@ -747,9 +935,13 @@ def parse_report(text: str, source: str = "<text>") -> Report:
         raise ReportError(f"{source}: malformed report: {e}") from e
 
 
-def load_report(path: str | Path) -> Report:
+def load_report(path: str | Path, root: str | Path | None = None) -> Report:
+    """The report of a file. ``root``: the reports folder, whose ``snippets/`` it may call; by default the nearest
+    folder above the file with a ``datasources.yml``, else the file's own."""
     path = Path(path)
-    return parse_report(path.read_text(encoding="utf-8"), str(path))
+    if root is None:
+        root = next((d for d in path.resolve().parents if (d / DATASOURCES_FILE).is_file()), path.parent)
+    return parse_report(path.read_text(encoding="utf-8"), str(path), sn.shared(Path(root)))
 
 
 def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, str]]:
@@ -761,11 +953,12 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
     for path in sorted(root.rglob("*.y*ml")):
         rel = path.relative_to(root)
         top = rel.parent == Path()
-        if (path.suffix not in (".yml", ".yaml") or (top and path.stem == Path(DATASOURCES_FILE).stem)
+        if (path.suffix not in (".yml", ".yaml") or (top and path.stem in (Path(DATASOURCES_FILE).stem, Path(ACCESS_FILE).stem))
                 or any(part.startswith(".") for part in rel.parts)):
             continue
         try:
-            report = load_report(path).model_copy(update={"folder": "" if top else rel.parent.as_posix()})
+            report = load_report(path, root).model_copy(update={"folder": "" if top else rel.parent.as_posix(),
+                                                              "path": str(path)})
         except ReportError as e:
             errors[str(path)] = str(e)
             continue

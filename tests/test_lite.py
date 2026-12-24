@@ -5,16 +5,20 @@ from __future__ import annotations
 import ast
 import json
 import re
+import shutil
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import duckdb
 import pandas as pd
 import pytest
+import yaml
 
 from yamlboard import cli
-from yamlboard.lite import build, duck
+from yamlboard.lite import build, duck, gallery
 from yamlboard.lite.state import localize
+from yamlboard.schema import Report
 
 
 def _browser_like(sql: str) -> pd.DataFrame:
@@ -145,6 +149,28 @@ def test_build_for_search_engines(tmp_path):
     assert f"<loc>{url}/</loc>" in (site / "sitemap.xml").read_text()
     assert (site / "llms.txt").read_text().startswith("# yamlboard\n\n> ")
     assert cli.main(["lite", str(tmp_path / "cli"), "--url", url]) == 0 and (tmp_path / "cli" / "llms.txt").exists()
+    assert "/docs/" not in (site / "sitemap.xml").read_text()   # no docs built: none listed
+
+
+def test_the_crawl_files_list_the_docs_built_beside_the_app(tmp_path):
+    """lite.yml builds the docs into site/docs/ first (one Pages artifact): the root sitemap and llms.txt list them."""
+    url, docs = "https://example.org/yamlboard/", tmp_path / "docs"
+    (docs / "search").mkdir(parents=True)
+    (docs / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"<url><loc>{url}docs/</loc><lastmod>2026-12-23</lastmod></url>\n"
+        f"<url><loc>{url}docs/quickstart/</loc></url>\n<url><loc>{url}docs/how-to/oracle/</loc></url>\n</urlset>\n")
+    (docs / "search" / "search_index.json").write_text(json.dumps({"docs": [
+        {"location": "", "title": "yamlboard"}, {"location": "quickstart/", "title": "Quickstart"},
+        {"location": "quickstart/#install", "title": "Install"}]}))
+    assert build.docs_pages(tmp_path) == [(f"{url}docs/", "yamlboard"), (f"{url}docs/quickstart/", "Quickstart"),
+                                          (f"{url}docs/how-to/oracle/", "how-to/oracle")]
+    build.build(tmp_path, url)
+    sitemap = (tmp_path / "sitemap.xml").read_text()
+    assert sitemap.index(f"<loc>{url}</loc>") < sitemap.index(f"<loc>{url}docs/quickstart/</loc>")
+    llms = (tmp_path / "llms.txt").read_text()
+    assert f"- [Documentation]({url}docs/)" in llms and f"- [Quickstart]({url}docs/quickstart/)" in llms
+    assert "#install" not in llms and (docs / "sitemap.xml").exists()   # the docs' own files are left alone
 
 
 def test_lite_scripts_compile():
@@ -300,3 +326,70 @@ def test_enable_components_points_runtime_at_stlite_s_functions(monkeypatch):
         assert Runtime.exists() is True and Runtime.instance() == "live"
     finally:
         del Runtime.exists, Runtime.instance  # monkeypatch puts Streamlit's back
+
+
+GALLERY = Path(__file__).resolve().parent.parent / "examples" / "gallery"
+PACKS = [p["id"] for p in json.loads((GALLERY / "index.json").read_text(encoding="utf-8"))]
+
+
+def test_build_with_the_gallery(tmp_path):
+    html = build.build(tmp_path / "site", gallery_dir=GALLERY).read_text(encoding="utf-8")
+    site = tmp_path / "site"
+    packs = gallery.load(site / "app")
+    assert [p.id for p in packs] == PACKS
+    for pack in packs:
+        assert all((site / "gallery" / pack.id / name).is_file() for name in ("report.yml", "README.md", pack.data))
+        assert f'href="?example={pack.id}"' in html  # what a crawler reads before the app starts
+    assert gallery.MANIFEST in json.loads(re.search(r"const files = (\[.*?\]);", html).group(1))
+    assert "gallery_base.txt" in html
+    assert gallery.url("https://h/p/gallery/", packs[0], "report.yml") == f"https://h/p/gallery/{packs[0].id}/report.yml"
+
+
+def test_build_without_the_gallery(tmp_path):
+    html = build.build(tmp_path / "site").read_text(encoding="utf-8")
+    assert not (tmp_path / "site" / "gallery").exists() and gallery.load(tmp_path / "site" / "app") == []
+    assert "?example=" not in html
+
+
+def test_a_pack_missing_a_file_stops_the_build(tmp_path):
+    source = tmp_path / "gallery"
+    shutil.copytree(GALLERY, source)
+    (source / PACKS[0] / "report.yml").unlink()
+    with pytest.raises(FileNotFoundError, match="report.yml"):
+        build.build(tmp_path / "site", gallery_dir=source)
+
+
+def test_a_manifest_entry_with_other_keys_stops_the_build(tmp_path):
+    source = tmp_path / "gallery"
+    shutil.copytree(GALLERY, source)
+    (source / "index.json").write_text('[{"id": "earthquakes", "title": "T"}]', encoding="utf-8")
+    with pytest.raises(ValueError, match="keys must be exactly"):
+        build.build(tmp_path / "site", gallery_dir=source)
+
+
+@pytest.mark.parametrize("pack", PACKS)
+def test_a_pack_runs_on_its_own_data(pack, monkeypatch):
+    """The report validates, its SQL reads the data file by name from the pack's folder, and every column it
+    declares is in the result: what the start page promises when it opens one."""
+    monkeypatch.chdir(GALLERY / pack)
+    report = Report.model_validate(yaml.safe_load(Path("report.yml").read_text(encoding="utf-8")))
+    assert report.id == pack
+    entry = next(p for p in json.loads((GALLERY / "index.json").read_text(encoding="utf-8")) if p["id"] == pack)
+    assert Path(entry["data"]).stat().st_size < 3_000_000
+    assert entry["data"] in report.sql and "licence" in Path("README.md").read_text(encoding="utf-8").lower()
+    con = duckdb.connect()
+    cols = [d[0] for d in con.execute(f"select * from ({report.sql}) limit 0").description]
+    assert {f.name for f in report.fields} <= set(cols)
+    assert con.execute(f"select count(*) from ({report.sql})").fetchone()[0] > 1000
+
+
+def test_the_search_console_file_is_published_byte_for_byte(tmp_path):
+    """static/ holds files served as they are at the site root: Google checks this one's 53 bytes, no newline."""
+    root = Path(__file__).resolve().parent.parent
+    token = root / "static" / "googlead260c1202b382e2.html"
+    assert token.read_bytes() == b"google-site-verification: googlead260c1202b382e2.html"
+    assert "cp static/* site/" in (root / ".github" / "workflows" / "lite.yml").read_text(encoding="utf-8")
+    build.build(tmp_path, "https://example.org/yamlboard/")   # the build leaves a file at the root alone
+    shutil.copy(token, tmp_path)
+    build.build(tmp_path, "https://example.org/yamlboard/")
+    assert (tmp_path / token.name).read_bytes() == token.read_bytes()

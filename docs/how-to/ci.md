@@ -1,0 +1,72 @@
+---
+title: "Check yamlboard reports in CI"
+description: "Check report files in a CI pipeline: yamlboard validate reads the YAML, yamlboard check runs each report on a staging database, with GitHub Actions and GitLab templates."
+---
+
+# Check reports in CI
+
+Reports are files, so they are reviewed and tested like code. Three commands, from the cheapest up:
+
+```bash
+yamlboard validate reports/       # reads the YAML only; exit 1 if a file does not load
+yamlboard sql reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
+yamlboard check reports/          # runs each report on its datasource; exit 1 if any fails
+```
+
+## validate and sql: no database
+
+`validate` reports unknown or unused `:parameters`, duplicate names, a view that uses a field in a way the field does
+not allow, grains on a non-date field, a sum or a max on a non-numeric field, and rights not defined in `access.yml`.
+`sql` prints the SQL of the report's default view for a dialect (`duckdb`, `postgresql`, `snowflake`, `oracle`,
+`mariadb`, `sqlite`), so a change to a report shows up as a diff; `-r NAME=V1,V2` gives the reader values of a
+[row-level security](../concepts/row-level-security.md) report.
+
+## check: on a staging database
+
+`validate` reads the YAML only: a column renamed in the database, or SQL another database does not accept, shows only
+when a reader opens the report. `check` runs each report on its datasource, in two steps:
+
+1. A **probe**: the report's SQL wrapped in `WHERE 1 = 0`, so no row comes back. It fails when the SQL does not
+   compile there or a field names no column of the result.
+2. The **default view**, the aggregate a reader sees first. `--probe-only` skips it.
+
+```bash
+yamlboard check reports/ -p start=2026-12-01 -p end=2026-12-07 -p ash-activity:datedeb=2026-12-06
+```
+
+`-p NAME=VALUE` goes to every report that declares `NAME`, and `-p REPORT_ID:NAME=VALUE` to one report only. A
+parameter given neither keeps its `default`; a required one without a default fails its report, as does a
+`REPORT_ID:NAME` the report does not declare. A report that binds a reader's values runs as a reader with none
+(`IN (NULL)`, no rows), but its SQL and columns are checked. The exit code is 1 when any report fails.
+
+Every statement is rolled back, as on the board, but give CI a **read-only login** all the same. The password comes
+from a CI secret through `${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the
+GitHub template asks for required reviewers on its `staging` environment, the GitLab one for a protected variable. The
+runner must reach the staging database: in practice a runner inside its network.
+
+## Templates
+
+On GitHub, the [yamlboard GitHub Action](github-action.md) runs both commands and annotates each error on
+its file. Or copy a template from [`examples/ci/`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/ci):
+
+| File | Copy it to |
+|---|---|
+| [`github-action.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/ci/github-action.yml) | `.github/workflows/reports.yml`, with the action |
+| [`github-actions.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/ci/github-actions.yml) | `.github/workflows/reports.yml` |
+| [`gitlab-ci.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/ci/gitlab-ci.yml) | `.gitlab-ci.yml`, or include it |
+
+For `validate` alone, no secret is needed:
+
+```yaml
+name: reports
+on: [pull_request]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - run: pip install "yamlboard[auth]"          # auth: validate reads access.yml
+      - run: yamlboard validate reports
+```

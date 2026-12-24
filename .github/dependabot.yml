@@ -11,3 +11,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  - package-ecosystem: docker      # the Dockerfile's base image
+    directory: /
+    schedule:
+      interval: monthly

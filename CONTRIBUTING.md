@@ -22,7 +22,7 @@ uv run yamlboard dev --file some.csv      # the dev app on a file (or --url for 
 ## Before you open a pull request
 
 ```bash
-uv run pytest                                              # about 20 s, DuckDB only, no server needed
+uv run pytest                                              # about 20 s, DuckDB and SQLite, no server needed
 uvx ruff@0.16.10 check src tests packaging examples        # the lint CI runs
 uv run yamlboard validate examples/reports                 # every example still loads
 ```
@@ -30,16 +30,21 @@ uv run yamlboard validate examples/reports                 # every example still
 The ruff version is pinned: a newer ruff adds rules, and CI must not turn red on its own. Settings are in
 `pyproject.toml` (`[tool.ruff]`, 120 columns).
 
-The PostgreSQL tests skip unless their URL is set. Set it when your change touches SQL generation:
+The tests that need a database server skip unless its URL is set. Run them when your change touches SQL generation:
+for PostgreSQL,
 
 ```bash
-YAMLBOARD_TEST_PG_URL=postgresql+psycopg://user:pw@localhost/db uv run pytest tests/test_postgres.py
+uv sync --all-extras
+YAMLBOARD_TEST_PG_URL=postgresql+psycopg://user:pw@localhost/db uv run pytest -m db
 ```
+
+The other databases and their containers are in [docs/development.md](docs/development.md).
 
 ## What a change needs
 
 - **A test.** A bug fix comes with the test that failed before it. One `tests/test_<module>.py` per module.
-- **The README**, when users see the change: it is the manual, and it changes in the same pull request.
+- **The documentation**, when users see the change: the pages of [docs/](docs/) are the manual, and they change in
+  the same pull request. `uv run --group docs mkdocs build --strict` must pass.
 - **The rules in [AGENTS.md](AGENTS.md)**, written for coding agents and just as true for people: the YAML is the
   contract, values are always bound parameters, everything runs in the database, pure modules import no
   Streamlit. Read them before touching `query.py`, `dialects.py` or `engine.py`.
@@ -52,18 +57,17 @@ on the scope.
 
 ## Commits and pull requests
 
-- One topic per pull request, against `main`. CI runs the lint and the tests on Python 3.10, 3.13 and 3.14.
+- One topic per pull request, against `main`. CI runs the lint, the tests on Python 3.10, 3.13 and 3.14, the database tests and the docs build.
 - Commit subjects say what changed for a user, in plain English, without a type prefix: `Wide CSV files: find the
   dialect once, not on every statement`, `Fix three review bugs: mixed-type span rules, [:2] read as a bind`.
   The body, when there is one, says why.
-- The pull request's description is the release note's raw material: the release notes are built from the merged
-  pull requests.
+- The pull request's title matters: GitHub builds the release notes from the titles of the merged pull requests.
 
 ## Releases
 
 A maintainer sets the version, merges to `main` and pushes a `v<version>` tag; the `release` workflow builds the
 wheel, the sdist and the standalone executables, publishes the GitHub release and uploads to PyPI. Details in
-[README.md § Development](README.md#development). Releases ship when a set of changes is ready, not on a fixed
+[docs/development.md](docs/development.md#a-release). Releases ship when a set of changes is ready, not on a fixed
 calendar; [ROADMAP.md](ROADMAP.md) says what comes next.
 
 ## License

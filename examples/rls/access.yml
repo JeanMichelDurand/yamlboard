@@ -1,0 +1,14 @@
+# Row-level security (README.md § Row-level security): one report, each reader's regions.
+# Sign-in providers: [auth.<name>] of .streamlit/secrets.toml, where `yamlboard run` starts.
+providers:
+  google: Google
+allow:
+  domains: [example.com, hq.example.com]
+reader:                       # a report binds these as :reader_regions
+  regions:
+    - values: [North]
+      emails: [ana@example.com]
+    - values: [South, East]
+      emails: [bob@example.com]
+    - values: [North, South, East, West]
+      domains: [hq.example.com]

@@ -8,3 +8,5 @@ dist/
 build/
 .ruff_cache/
 logs/
+packaging/winget/out/
+site/

@@ -1,0 +1,132 @@
+# Changelog
+
+## 1.7.0 (2026-12-24)
+
+### Added
+- **SQL snippets.** `{{ snippet('name') }}` in a report's `sql` inserts a named piece of SQL when the report loads:
+  from the report's own `snippets:`, or from `snippets/<name>.sql` in the reports folder, shared by every report. A
+  snippet takes arguments (`{{ snippet('euros', amount='o.price_cents', digits=2) }}`). The dev app and yamlboard
+  lite expand a report's own `snippets:` only. See `docs/how-to/snippets.md`.
+- **Map points.** `map.mode` says what a circle is: `points` (each row, at its own place), `aggregate` (the rows
+  gathered by place, then by zoom) or `auto`, the default: points when nearly every row has a place of its own, else
+  aggregate. Past 50,000 rows the map always aggregates. See `docs/concepts/views.md`.
+- **Databricks SQL, BigQuery and SQL Server/Azure SQL datasources**, each a dialect class in `dialects.py` and an
+  extra: `databricks` (databricks-sqlalchemy), `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, with Microsoft's
+  ODBC Driver 18). BigQuery and SQL Server have no exact median aggregate: a report offering `median` is refused
+  there, as on MariaDB. SQL Server needs 2022 or later (`DATETRUNC`) and sums integers and counts as `BIGINT`. None has run on a real account yet: their SQL
+  is parsed by sqlglot and sent through a mocked connection in the tests. See the three new how-to pages.
+- **Data tests.** A report declares `tests:`: `not_null`, `unique`, `accepted_values`, `row_count` and `expression`
+  (a SQL condition true for every row). `yamlboard test DIR` runs each as one query on the datasource that counts
+  the rows breaking it, prints PASS or FAIL per test and exits 1 on a failure (`--select REPORT`, `-p`,
+  `--format github`). The GitHub Action runs it after `check` (input `tests`) and annotates each failure. The JSON
+  Schema knows `tests`. See `docs/how-to/data-tests.md`.
+- **A JSON Schema for report files**, published at `docs/schema/report.json` and printed by `yamlboard schema`
+  (`-o FILE` writes it). An editor with the YAML Language Server completes keys, shows each description and flags a
+  wrong value as you type. Built from the model `validate` reads; a test keeps the published copy in step and runs
+  every example report through it. See `docs/how-to/editor.md`.
+- **Maps on dashboards.** A cell of a report that has a `map` section draws its map when its view was saved on the
+  Map (without the Chart), or was never given rows, as the Reports page opens it. See `docs/concepts/dashboards.md`.
+- **A cell says its filters.** Under a chart's title: every filter it runs with, its view's and the dashboard's
+  variables (`Region: North, South`, `Amount: 10 to 50`), not only the variables.
+
+- **One date picker for the cells.** A dashboard filter (`variables`) can be on a date field: a from-to picker above
+  the grid filters every chart whose report has that field, in place of its own filter on it. In the file:
+  `{"field": "order_date", "values": ["2026-01-01", "2026-03-31"]}`.
+
+### Changed
+- **Streamlit's usage statistics are off by default** with `yamlboard run` and `yamlboard dev`, from a pip install
+  and from the executables, as in the Docker image. `STREAMLIT_BROWSER_GATHER_USAGE_STATS=true` or
+  `--browser.gatherUsageStats=true` turns them on.
+- **No macOS executable** in this release: install the PyPI package on macOS.
+- The values a filter picks from are read with `GROUP BY`, not `SELECT DISTINCT` (same rows): SQL Server orders a
+  `DISTINCT` only by what it selects.
+
+### Fixed
+- **Legends fit.** A legend of many values wraps into rows to the chart's width, where it ran in one row past the
+  edge of the chart and was cut. A long label is shortened (the tooltip has it whole). Reports page and dashboards.
+
+## 1.6.0 (2026-12-23)
+
+### Added
+- **`cache:` per report and per datasource** (`10m`, `90s`, `2h`, `off`): how long the board reuses a result. A
+  report's own wins, then its datasource's (`name: {url: ..., cache: 5m}` in `datasources.yml`), then
+  `--cache-ttl`; `--cache-ttl 0` still turns every cache off. Each duration has its own cache, so reports with different ones do not clear each other. Results
+  stay keyed by the reader's values. See `docs/how-to/cache.md`.
+- **A link reopens the filtered view.** The page address now holds each report's filters, period and parameters
+  (`<id>:filters`, `<id>:period:<start>`, `<id>:param:<name>`), written as they change. A value the report no longer
+  allows is left out, with a notice. Row-level security values never come from the address. See
+  `docs/how-to/share-a-link.md`.
+
+### Fixed
+- The release workflow runs on `v*.*.*` tags only, so moving the floating `v1` tag no longer starts a release.
+- **A filter removed from the Filters list no longer comes back.** The chart kept its last click and reported it again
+  when a removed filter redrew it; a click is now taken once.
+- **The map draws one world**, not three side by side when zoomed out on a wide window.
+- The map's subtitle says "rows at N locations" at the finest grid, not "places that add up".
+- The earthquake example offers more: average, median, min and max of magnitude and depth, a region to group by, and
+  the distinct count of regions and events.
+
+## 1.5.0 (2026-12-23)
+
+### Added
+- **A GitHub Action** (`action.yml` at the root, composite): `uses: JeanMichelDurand/yamlboard@v1.5.0` runs
+  `yamlboard validate` and `yamlboard check` on a reports directory and annotates each error on its file in the pull
+  request. Inputs: the reports path, the Python version, a datasources file, extras, parameters. See
+  `docs/how-to/github-action.md` and `examples/ci/github-action.yml`.
+- **`--format github`** for `validate` and `check`: each warning and error also as a GitHub workflow command on
+  stdout, pointing at the report's file.
+- **Excel workbooks.** yamlboard lite opens an `.xlsx` (up to 100 MB): each sheet is a table, queried like a CSV.
+  On the board, a datasource `excel:///path/book.xlsx` does the same, one table per sheet. Both read with DuckDB's
+  `read_xlsx` (about ten times faster than openpyxl, measured). A column that mixes numbers and text reads the sheet
+  as text, and says so. See `docs/how-to/excel.md`.
+- **An examples gallery** on the start page of yamlboard lite: three report packs on small public datasets
+  (earthquakes, World Bank indicators, Wikipedia pageviews), each opened in one click or with `?example=<pack>`.
+  See `docs/how-to/gallery.md`.
+- **A demo GIF** in the README and the docs home page, and **pages comparing yamlboard** with Metabase, Evidence,
+  Redash and plain Streamlit (`docs/compare/`), each claim linked to the other tool's own documentation.
+
+## 1.4.0 (2026-12-23)
+
+### Added
+- **Row-level security.** `access.yml` gets `reader`: named lists of values for the signed-in reader, matched like
+  `rights` (emails, domains, groups, roles). A report binds them as `IN (:reader_<name>)` or
+  `NOT IN (:reader_<name>)`. A reader with no values sees no rows, never all of them. The cache never shares a
+  result between readers, and the run log masks reader values. `yamlboard sql -r name=v1,v2` shows the SQL.
+  See `docs/design/row-level-security.md` and `examples/rls`.
+- **`yamlboard export`** runs a report's view without the board and writes a CSV or Excel file, for a scheduler.
+  Exit codes 0 to 5 say whether it was written, cut, refused by the access rules or failed. A report that binds
+  reader values is always refused. It logs to `yamlboard-export.log`.
+- **`yamlboard check DIR`** runs each report on its database: the SQL wrapped in `WHERE 1 = 0`, then the default
+  view. The GitHub Actions and GitLab CI templates in `examples/ci` call it. A report with row-level security runs as
+  a reader with no values.
+- **A documentation site** (MkDocs Material, built beside yamlboard lite): quickstart, concepts, a how-to per
+  datasource, Docker, CI, the run log and a reference generated from the schema. The README is a landing page.
+
+### Changed
+- CI runs on PostgreSQL 17, MariaDB 11.4 and Oracle Free 23 service containers, on Python 3.10 and 3.13 with
+  DuckDB 1.x and on 3.13 with DuckDB 2.x, and on the lowest versions the package claims. Snowflake runs nightly
+  when the repository secret is set.
+- Minimum versions raised to what the tests pass on: DuckDB 1.5 (1.1 to 1.4.4 fail 8 to 15 tests), pandas 2.2.2,
+  pytest 9.1 for development.
+- `yamlboard log --since` accepts an hour without minutes (`2026-12-01T14`) and fractions of a second past six
+  digits (cut to microseconds).
+
+### Fixed
+- A datasource URL with `${VAR}` is cached on its expanded form: a variable changed after the first call no longer
+  keeps reaching the old database. A `${VAR}` secret in the URL is kept out of log lines and error messages.
+
+## 1.3.0
+
+### Added
+- **Sign-in** with Microsoft Entra ID or Google (Streamlit's `st.login`). `access.yml` names the providers, who may
+  open the board and who holds each right. A report's `rights` are enforced: the board lists, opens and draws on
+  dashboards only the reports a reader may see. `yamlboard validate` checks `access.yml`.
+- **Run log**: each line names the reader, the report and the view; `yamlboard log` lists who ran what, when, and
+  how it ended. Times are ISO 8601 in UTC; old logs are still read.
+- Snowflake, Oracle, MariaDB/MySQL and SQLite datasources. A SQLite `.db` file opens read-only.
+- A Docker image of the board (`Dockerfile`; the release pushes it to ghcr.io when the repository variable
+  `DOCKER_PUBLISH` is `true`) and winget manifests (`WINGET_SUBMIT`). Neither ran for 1.3.0.
+
+### Known gaps
+- The 1.3.0 release has no macOS executable: its build never got a runner.
+- No Docker image was published for 1.3.0: the release's `docker` job was skipped.
