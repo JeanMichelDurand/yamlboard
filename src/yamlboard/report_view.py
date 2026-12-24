@@ -15,7 +15,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
-from yamlboard import charts, export, graphs, local_settings, logs, maps, settings, times, url_state
+from yamlboard import chart_engine, charts, export, graphs, local_settings, logs, maps, settings, times, url_state
 from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.dialects import as_offered
@@ -756,8 +756,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                     picks_key = f"{rid}:chart_picks"
                     chart_key = f"{rid}:chart_pick:{st.session_state.get(picks_key, 0)}"
 
-                    def pick() -> None:  # a click on a mark or on the legend: a filter on the whole report
-                        state = st.session_state[chart_key].selection
+                    def pick(state: Any) -> None:  # a click on a mark or on the legend: a filter on the whole report
                         added = [f for name, value, grain in charts.picked(chart_df, report, state, x.field,
                                                                            split and split.field, x.grain,
                                                                            split and split.grain)
@@ -769,14 +768,14 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
 
                     clickable = [f for fs in charts.selections(kind, x.field, split and split.field, drawn).values()
                                  for f in fs]  # none on a line with one series
-                    selectable = bool(clickable) and all(fields[f].filterable for f in clickable)
-                    st.altair_chart(charts.build(chart_df, kind, report, x.field, shown, color and color.field,
-                                                 x.grain, color and color.grain, mine, selectable=selectable, fmt=fmt),
-                                    key=chart_key, on_select=pick if selectable else "ignore",
-                                    height=FOCUS_CHART_HEIGHT if focus else "content")
+                    selectable = (chart_engine.reports_clicks(kind) and bool(clickable)
+                                  and all(fields[f].filterable for f in clickable))
+                    chart_engine.show(chart_df, kind, report, x.field, shown, color and color.field, x.grain,
+                                      color and color.grain, mine, fmt=fmt, key=chart_key,
+                                      on_pick=pick if selectable else None,
+                                      height=FOCUS_CHART_HEIGHT if focus else "content")
                     if selectable:
-                        st.caption("Click a column or a bar to filter the report on its row group." if drawn else
-                                   "Click a bar, a slice, a line or a legend entry to filter the report on it.")
+                        st.caption(chart_engine.click_hint(bool(drawn)))
             if "Pivot" in modes:
                 index = [g.field for g in rows]
                 if columns and index:  # one measure: several are never split

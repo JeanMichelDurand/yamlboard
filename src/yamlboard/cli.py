@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import importlib.util
 import os
 import re
 import shutil
@@ -14,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import access, cases, data_tests, discover, logs, times
+from yamlboard import access, cases, chart_engine, data_tests, discover, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
@@ -361,6 +362,17 @@ def _option_value_back(argv: list[str], args: argparse.Namespace, extra: list[st
         args.reports = None
 
 
+def _chart_engine(env: dict[str, str], args: argparse.Namespace) -> None:
+    """``--charts``, else ``$YAMLBOARD_CHARTS``, into the app's environment; a name or a Plotly install that is
+    missing stops here, not on the first chart."""
+    name = args.charts or env.get(chart_engine.VAR) or chart_engine.VEGA
+    if name not in chart_engine.ENGINES:
+        raise SystemExit(f"yamlboard: {chart_engine.VAR}={name!r}: one of {', '.join(chart_engine.ENGINES)}")
+    if name == chart_engine.PLOTLY and importlib.util.find_spec("plotly") is None:
+        raise SystemExit("yamlboard: the plotly chart engine needs Plotly: pip install 'yamlboard[plotly]'")
+    env[chart_engine.VAR] = name
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
     env = dict(os.environ)
     for name in ("YAMLBOARD_REPORTS", IMPORT_VAR):  # set from the arguments only, whatever the shell says
@@ -373,6 +385,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         env[IMPORT_VAR] = "1"
         _loopback_or_warn(env, extra, "the board started without a folder")
     _clock_and_cache(env, args)
+    _chart_engine(env, args)
     if args.datasources:
         env["YAMLBOARD_DATASOURCES"] = str(Path(args.datasources).resolve())
     return _streamlit("app.py", env, extra, args.log_dir, "yamlboard.log")
@@ -421,6 +434,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     env = dict(os.environ)
     _loopback_or_warn(env, extra, "the dev app")
     _clock_and_cache(env, args)
+    _chart_engine(env, args)
     if args.url:
         env["YAMLBOARD_DEV_URL"] = args.url
     if args.file:
@@ -438,7 +452,7 @@ def _default_gallery() -> str | None:
 def _lite(args: argparse.Namespace) -> int:
     from yamlboard.lite.build import build
 
-    index = build(args.out, args.url, args.gallery)
+    index = build(args.out, args.url, args.gallery, args.charts or chart_engine.VEGA)
     print(f"wrote {index}; serve its directory (python -m http.server -d {args.out}) or publish it on GitHub Pages")
     return 0
 
@@ -711,6 +725,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="how long a query result is reused (default 600; 0: never)")
     p.add_argument("--today", type=_day, metavar="DAY",
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
+    p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
+                   "$YAMLBOARD_CHARTS, else vega)")
 
     p = sub.add_parser("dev", help="open the dev app: browse a database or a file, test a query, draft a report YAML")
     source = p.add_mutually_exclusive_group()
@@ -722,6 +738,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="how long a query result is reused (default: 600 for reports, 60 for a file; 0: never)")
     p.add_argument("--today", type=_day, metavar="DAY",
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
+    p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
+                   "$YAMLBOARD_CHARTS, else vega)")
 
     p = sub.add_parser("lite", help="write yamlboard lite, the dev app's file side as a static site run in the browser")
     p.add_argument("out", help="directory to write the site into (its app/ is replaced)")
@@ -730,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--gallery", metavar="DIR", default=_default_gallery(),
                    help="the example packs to offer on the start page (default: examples/gallery, when it exists "
                         "here; none: --gallery '')")
+    p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
+                   "vega)")
 
     p = sub.add_parser("fetch", help="pull a time window of a rotated log set from VMs over SSH into a case (24 h max)")
     p.add_argument("hosts", nargs="*", metavar="HOST", help="[user@]host[:port], or an alias of ~/.ssh/config")

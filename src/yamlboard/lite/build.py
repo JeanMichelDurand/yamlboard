@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from html import escape
 from pathlib import Path
 
+from yamlboard import chart_engine
 from yamlboard.lite import gallery
 
 STLITE = "1.9.2"  # Streamlit 1.62 on Pyodide 0.29 (Python 3.13)
@@ -202,11 +203,14 @@ def _examples(packs: list[dict[str, str]]) -> str:
     return f"      <p>Examples, ready to open:</p>\n      <ul>\n{items}      </ul>\n"
 
 
-def build(out_dir: str | Path, url: str | None = None, gallery_dir: str | Path | None = None) -> Path:
+def build(out_dir: str | Path, url: str | None = None, gallery_dir: str | Path | None = None,
+          charts: str = chart_engine.VEGA) -> Path:
     """Write the site into ``out_dir`` (its ``app/`` is replaced); the path of its ``index.html``.
 
     ``gallery_dir``: the example packs (``examples/gallery``), copied to ``gallery/`` and offered on the start page;
     none: no gallery.
+
+    ``charts``: the engine that draws the page's charts (``chart_engine``); Plotly is loaded only when chosen.
 
     ``url``: where the site is published (``https://host/path/``). With it, the page names itself canonical, and
     ``sitemap.xml`` and ``llms.txt`` are written for search engines and AI assistants.
@@ -225,12 +229,18 @@ def build(out_dir: str | Path, url: str | None = None, gallery_dir: str | Path |
     if packs:
         (app / gallery.MANIFEST).write_text(json.dumps(packs), encoding="utf-8")
         files[gallery.MANIFEST] = app / gallery.MANIFEST
+    requirements = REQUIREMENTS
+    if charts != chart_engine.VEGA:
+        marker = f"yamlboard/{chart_engine.MARKER}"
+        (app / marker).write_text(charts, encoding="utf-8")
+        files[marker] = app / marker
+        requirements = [*REQUIREMENTS, charts]
     (out / ".nojekyll").touch()  # GitHub Pages: serve the files as they are
     index = out / "index.html"
     located = (f'\n  <link rel="canonical" href="{escape(url)}">\n  <meta property="og:url" content="{escape(url)}">'
                if url else "")
     index.write_text(INDEX.format(stlite=STLITE, files=json.dumps(sorted(files)), config=json.dumps(streamlit_config()),
-                                  requirements=json.dumps(REQUIREMENTS), title=escape(TITLE),
+                                  requirements=json.dumps(requirements), title=escape(TITLE),
                                   description=escape(DESCRIPTION), image=IMAGE, repo=REPO, located=located,
                                   ld=_ld(url), examples=_examples(packs)), encoding="utf-8")
     if url:

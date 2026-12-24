@@ -25,7 +25,7 @@ Python 3.10 or later, from [PyPI](https://pypi.org/project/yamlboard/):
 
 ```bash
 pip install yamlboard                    # or: uv tool install yamlboard
-pip install "yamlboard[postgres,auth]"   # with extras: postgres, snowflake, oracle, mariadb, auth (sign-in), ssh
+pip install "yamlboard[postgres,auth]"   # with extras: postgres, snowflake, oracle, mariadb, auth (sign-in), ssh, plotly
 pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"   # the code not yet released
 ```
 
@@ -36,7 +36,7 @@ Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `databricks` (
 SQLite and Streamlit (1.61 or later) come with the base package.
 
 **No Python?** From 1.2.0, each release also carries one standalone executable per system, with
-the extras built in but `snowflake` (about 160 MB: Python, Streamlit, DuckDB and pandas are inside):
+the extras built in but `snowflake` (about 186 MB on Linux: Python, Streamlit, DuckDB and pandas are inside):
 
 | System | File |
 |---|---|

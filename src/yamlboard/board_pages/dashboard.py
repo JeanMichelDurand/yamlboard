@@ -24,7 +24,7 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
-from yamlboard import charts, dashboards, logs, maps, settings, times
+from yamlboard import chart_engine, charts, dashboards, logs, maps, settings, times
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
@@ -626,10 +626,9 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         df = df[keep]
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
-    chart = charts.build(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
-                         color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt,
-                         legend_width=p.width)
-    st.altair_chart(chart.properties(height=p.height))
+    chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
+                      color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt,
+                      legend_width=p.width, height=p.height)
     return (dim, values) if dim else None
 
 

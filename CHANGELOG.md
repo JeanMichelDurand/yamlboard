@@ -22,6 +22,9 @@
 - **Reports drafted from a dbt project.** `yamlboard dbt target/manifest.json reports/` writes a report file per model
   that has a table and documented columns, typed by their `data_type`, with the model's and columns' descriptions.
   dbt is not needed, and a file already there is kept. See `docs/how-to/dbt.md`.
+- **Charts drawn with Plotly**, for the whole board: `--charts plotly` (or `YAMLBOARD_CHARTS=plotly`) on `run` and
+  `dev`, `--charts plotly` on `lite`, with the `plotly` extra. Vega-Lite stays the default. With Plotly, a click on a
+  pie's slice or on a legend entry does not filter. See `docs/how-to/plotly.md`.
 
 ## 1.7.0 (2026-12-24)
 

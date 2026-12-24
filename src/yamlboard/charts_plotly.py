@@ -1,0 +1,325 @@
+"""The chart of ``charts.build``, drawn with Plotly: the same data, colours, order, axis formats and clicks. What
+differs is listed in ``docs/how-to/plotly.md``.
+
+Plotly reads a few HTML tags in every label it draws, so each text that comes from the data or the report is escaped.
+"""
+
+from __future__ import annotations
+
+import html
+import math
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+import pandas as pd
+import plotly.graph_objects as go
+
+from yamlboard import charts, times
+from yamlboard import query as q
+from yamlboard.schema import EMPTY, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Units
+
+HEIGHT = 350  # pixels: Vega-Lite's chart on the page is about as high; Plotly's own default is 450
+MARKERS_BELOW = 60  # as charts._build: a line of fewer rows has its points
+LINES = (ChartType.LINE, ChartType.AREA)
+
+
+def _escape(value: Any) -> str:
+    return html.escape(str(value), quote=False)
+
+
+def _numbers(values: pd.Series) -> list[float | None]:
+    return [None if pd.isna(v) else float(v) for v in values]
+
+
+def _shown(values: pd.Series) -> list[str]:
+    """Values as a tooltip shows them."""
+    return [_escape(v) for v in charts._text(values, False, None)]
+
+
+def _shares(values: pd.Series, groups: pd.Series | None) -> pd.Series:
+    """Each value's share of its group's sum (none: of the whole)."""
+    total = values.sum() if groups is None else values.groupby(groups, dropna=False).transform("sum")
+    return values / total
+
+
+def _with_share(values: pd.Series, shares: pd.Series) -> list[str]:
+    return [t if pd.isna(s) else f"{t} ({s:.1%})" for t, s in zip(_shown(values), shares, strict=True)]
+
+
+def _hover(titles: Sequence[str]) -> str:
+    """One tooltip line per title, from ``customdata[2:]``: the first two are what a click picks."""
+    return "<br>".join(f"{_escape(t)}: %{{customdata[{i + 2}]}}" for i, t in enumerate(titles)) + "<extra></extra>"
+
+
+def _custom(pick_x: list[Any], pick_color: list[Any], lines: Sequence[list[str]]) -> list[list[Any]]:
+    return [list(row) for row in zip(pick_x, pick_color, *lines, strict=True)]
+
+
+def _value_axis(a: AxisDef, title: str, percent: bool) -> tuple[dict[str, Any], float]:
+    """A value axis's settings, and what its values are divided by (display units: Plotly has no label expression,
+    so the values themselves are scaled and the tooltip keeps them as they are)."""
+    out: dict[str, Any] = {"title": {"text": _escape(title)}, "rangemode": "tozero"}
+    if percent:
+        return out | {"tickformat": ".0%"}, 1
+    divisor, unit = charts.UNITS.get(a.units, (1, ""))
+    d = a.decimals
+    if a.units is Units.PERCENT:
+        out["tickformat"] = f".{d}%" if d is not None else ".2~%"
+    elif d is not None:
+        out["tickformat"] = f",.{d}f"
+    elif unit:
+        out["tickformat"] = ",.2~f"
+    else:  # 10,000 as Vega-Lite writes it, where Plotly would write 10k
+        out["tickformat"] = ",.12~g"
+    if a.prefix:
+        out["tickprefix"] = _escape(a.prefix)
+    if unit or a.suffix:
+        out["ticksuffix"] = _escape(unit + (a.suffix or ""))
+    lo, hi = (None if v is None else v / divisor for v in (a.min, a.max))
+    if a.log:
+        out["type"] = "log"
+        out["dtick"] = "D2"  # labels at 1, 2 and 5: at every digit they overlap on a chart this high
+        del out["rangemode"]
+        lo, hi = (math.log10(v) if v is not None and v > 0 else None for v in (lo, hi))
+    # As limits of the autorange, not as a ``range``: with one, 1 load in 5 of the page lost it and autoranged
+    # (headless Chrome, 2026-12-24).
+    bounds = {k: v for k, v in (("minallowed", lo), ("maxallowed", hi)) if v is not None}
+    if bounds:
+        out["autorangeoptions"] = bounds | {"include": list(bounds.values())}
+    return out, divisor
+
+
+def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
+              banded: bool) -> tuple[pd.DataFrame, list[Any], dict[str, Any]]:
+    """The rows in the row group's order, each one's position on its axis, and the axis: a band per value or per
+    period, or a time axis in UTC (naive strings: Plotly then keeps the browser's zone out)."""
+    field = report.field_map[x]
+    axis: dict[str, Any] = {"title": {"text": _escape(field.title)}}
+    if field.type.temporal and not banded:
+        stamps = pd.to_datetime(df[x], utc=True)
+        rows = df.assign(**{x: stamps}).dropna(subset=[x]).sort_values(x, kind="stable")
+        positions = rows[x].dt.strftime("%Y-%m-%d %H:%M:%S").tolist()
+        axis |= {"type": "date"}
+        if x_grain:
+            ticks = rows[x].drop_duplicates()
+            if len(ticks) <= charts.MAX_TICKS:
+                axis |= {"tickvals": ticks.dt.strftime("%Y-%m-%d %H:%M:%S").tolist(),
+                         "ticktext": times.period_label(ticks, x_grain).tolist()}
+            else:
+                axis["tickformat"] = charts.AXIS_FORMATS[x_grain]
+        return rows, positions, axis
+    rows = df.sort_values(x, na_position="last", kind="stable")
+    labels = charts._text(rows[x], field.type.temporal, x_grain)
+    if field.type.temporal and x_grain:  # the periods' labels sort in time order, the empty one last
+        order = sorted(set(labels) - {EMPTY}) + ([EMPTY] if EMPTY in set(labels) else [])
+    else:
+        order = labels.drop_duplicates().tolist()
+    positions = [_escape(v) for v in labels]
+    axis |= {"type": "category", "categoryorder": "array", "categoryarray": [_escape(v) for v in order]}
+    return rows, positions, axis
+
+
+def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
+          color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
+          colors: Mapping[str, str] | None = None, fmt: ChartFormat | None = None) -> go.Figure:
+    """``charts.build``'s chart as a Plotly figure. Each point's ``customdata`` starts with the row group and the
+    split value a click on it picks (see ``clicked``; a pie's
+    picks nothing)."""
+    measures = charts._measures(measure)
+    fmt = fmt or ChartFormat()
+    if charts.several(kind, measures):
+        figure = _combo(df, kind, report, x, measures, x_grain, colors, fmt)
+    elif kind.one_dimension:
+        figure = _pie(df, kind, report, x, measures[0], x_grain, color_grain, colors)
+    else:
+        figure = _series(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt)
+    figure.update_layout(height=HEIGHT, margin={"l": 0, "r": 0, "t": 30, "b": 0}, clickmode="event+select",
+                         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0, "title": None,
+                                 "traceorder": "normal"})
+    return figure
+
+
+def _pie(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure, x_grain: Grain | None,
+         color_grain: Grain | None, colors: Mapping[str, str] | None) -> go.Figure:
+    dim, values = charts.legend(df, kind, report, x, None, x_grain, color_grain)
+    hues = charts.palette(report, dim, values, colors)
+    rows = df.sort_values(x, na_position="last", kind="stable")
+    labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain).tolist()
+    y = rows[measure.alias]
+    custom = _custom([None] * len(labels), [None] * len(labels), [[_escape(v) for v in labels], _with_share(y, _shares(y, None))])
+    return go.Figure(go.Pie(
+        labels=[_escape(v) for v in labels], values=_numbers(y), sort=False, direction="clockwise",
+        hole=0.5 if kind is ChartType.DONUT else 0, marker={"colors": [hues[v] for v in labels]},
+        customdata=custom, textinfo="none",
+        hovertemplate=_hover([report.field_map[x].title, charts.measure_label(report, measure)])))
+
+
+def _trace(mark: ChartType, across: bool, positions: list[Any], values: list[float | None], name: str, hue: str,
+           empty: Empty, markers: bool, **options: Any) -> go.Bar | go.Scatter:
+    """One series as a bar, a line or an area."""
+    if mark in (ChartType.COLUMN, ChartType.BAR):
+        x, y = (values, positions) if across else (positions, values)
+        return go.Bar(x=x, y=y, name=name, orientation="h" if across else "v", marker={"color": hue}, **options)
+    if mark is ChartType.AREA and "stackgroup" not in options:
+        options |= {"fill": "tozeroy"}
+    # A click selects points: a line without markers would report none, so a long one has them, not drawn.
+    return go.Scatter(x=positions, y=values, name=name, mode="lines+markers", line={"color": hue},
+                      marker={"color": hue, "opacity": 1 if markers else 0}, connectgaps=empty is Empty.CONNECT,
+                      **options)
+
+
+def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure, color: str | None,
+            x_grain: Grain | None, color_grain: Grain | None, colors: Mapping[str, str] | None,
+            fmt: ChartFormat) -> go.Figure:
+    """One measure over ``x``: a trace per split value."""
+    fields = report.field_map
+    banded = kind in charts.BANDED
+    across = kind in charts.BARS
+    percent = kind in charts.PERCENT
+    mark = charts.family(kind)
+    y_title = charts.measure_label(report, measure)
+    dim, values = charts.legend(df, kind, report, x, color, x_grain, color_grain)
+    hues = charts.palette(report, dim, values, colors)
+    axis = fmt.axis(AxisSide.PRIMARY)
+    rows, positions, category = _category(df, report, x, x_grain, banded)
+    rows = rows.reset_index(drop=True)
+    y = pd.to_numeric(rows[measure.alias])
+    x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain)
+    split = charts._text(rows[color], fields[color].type.temporal, color_grain) if color else None
+    title = f"Share of {y_title[0].lower()}{y_title[1:]}" if percent else y_title
+    value, divisor = _value_axis(axis, title, percent)
+    drawn = _shares(y, x_labels) if percent else y / divisor
+    if axis.log and not percent:
+        drawn = charts._positive(drawn)
+    shared = color and (kind.stacked or kind is ChartType.AREA)
+    y_shown = _with_share(y, _shares(y, x_labels)) if shared else _shown(y)
+    lines = [[_escape(v) for v in x_labels], *([[_escape(v) for v in split]] if color else []), y_shown]
+    custom = _custom(x_labels.tolist(), split.tolist() if color else [None] * len(rows), lines)
+    hover = _hover([fields[x].title, *([fields[color].title] if color else []), y_title])
+
+    figure = go.Figure()
+    piled = kind.stacked or mark is ChartType.AREA
+    # Vega-Lite stacks the first value on top of a column or an area, and at the start of a bar that runs across.
+    for series in reversed(values) if piled and not across else values:
+        at = [i for i in range(len(rows)) if not color or split.iat[i] == series]
+        options: dict[str, Any] = {"customdata": [custom[i] for i in at], "hovertemplate": hover,
+                                   "showlegend": bool(color), "legendrank": values.index(series) + 1}
+        if mark is ChartType.AREA and color:
+            options["stackgroup"] = "area"
+        figure.add_trace(_trace(mark, across, [positions[i] for i in at], _numbers(drawn.iloc[at]), _escape(series),
+                                hues[series], fmt.empty, len(df) < MARKERS_BELOW, **options))
+    figure.update_layout(barmode="relative" if kind.stacked else "group")
+    if across:
+        figure.update_layout(xaxis=value, yaxis=category | {"autorange": "reversed"})  # the first on top
+    else:
+        figure.update_layout(xaxis=category, yaxis=value)
+    return figure
+
+
+def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: list[q.Measure],
+           x_grain: Grain | None, colors: Mapping[str, str] | None, fmt: ChartFormat) -> go.Figure:
+    """``charts._combo``: several measures, each a series on the primary or the secondary axis."""
+    fields = report.field_map
+    across = kind in charts.BARS
+    percent = kind in charts.PERCENT
+    names = {m.alias: charts.measure_label(report, m) for m in measures}
+    hues = charts.palette(report, charts.MEASURE, list(names.values()), colors)
+    drawn = charts.marks(kind, measures, fmt)
+    sides = {a: fmt.axis_of(a) for a in names}
+    if len(set(sides.values())) < 2:  # a secondary axis needs a primary one
+        sides = dict.fromkeys(names, AxisSide.PRIMARY)
+    rows, positions, category = _category(df, report, x, x_grain, kind in charts.BANDED)
+    rows = rows.reset_index(drop=True)
+    x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain).tolist()
+    x_shown = [_escape(v) for v in x_labels]
+    nothing = [None] * len(rows)
+    bars = (ChartType.COLUMN, ChartType.BAR)
+    data = {a: pd.to_numeric(rows[a]) for a in names}
+
+    axes: dict[AxisSide, dict[str, Any]] = {}
+    divisors: dict[AxisSide, float] = {}
+    for side in AxisSide:
+        on_side = [a for a in names if sides[a] is side]
+        if not on_side:
+            continue
+        shares = percent and all(drawn[a] in bars for a in on_side)
+        title = charts._and([names[a] for a in on_side])
+        if shares:
+            title = f"Share of {title[0].lower()}{title[1:]}"
+        axes[side], divisors[side] = _value_axis(fmt.axis(side), title, shares)
+
+    figure = go.Figure()
+    ranks = {a: i + 1 for i, a in enumerate(names)}
+    # Stacked as in ``_series``: the first measure on top of a column, at the start of a bar that runs across.
+    for alias in reversed(names) if kind.stacked and not across else names:
+        name = names[alias]
+        side, mark = sides[alias], drawn[alias]
+        y = data[alias]
+        if percent and mark in bars:  # of the columns of its axis
+            total = sum(data[a].fillna(0) for a in names if sides[a] is side and drawn[a] in bars)
+            values = y / total
+        else:
+            values = y / divisors[side]
+        if fmt.axis(side).log and not percent:
+            values = charts._positive(values)
+        pick = x_labels if mark in bars else nothing
+        options: dict[str, Any] = {
+            "customdata": _custom(pick, nothing, [x_shown, [_escape(name)] * len(rows), _shown(y)]),
+            "hovertemplate": _hover([fields[x].title, "Measure", "Value"]), "legendrank": ranks[alias]}
+        if side is AxisSide.SECONDARY:
+            options["xaxis" if across else "yaxis"] = "x2" if across else "y2"
+        if mark in bars and not kind.stacked:
+            options["offsetgroup"] = alias  # side by side even across the two axes
+        if mark is ChartType.AREA:  # measures of different things: overlaid, not stacked
+            options["opacity"] = 0.5
+        figure.add_trace(_trace(mark, across, positions, _numbers(values), _escape(name), hues[name], fmt.empty,
+                                len(df) < MARKERS_BELOW, **options))
+
+    value = "xaxis" if across else "yaxis"
+    layout: dict[str, Any] = {value: axes[AxisSide.PRIMARY], "yaxis" if across else "xaxis": category,
+                              "barmode": "relative" if kind.stacked else "group"}
+    if across:
+        layout["yaxis"] = category | {"autorange": "reversed"}
+    if AxisSide.SECONDARY in axes:
+        layout[f"{value}2"] = axes[AxisSide.SECONDARY] | {
+            "overlaying": value[0], "side": "top" if across else "right", "showgrid": False,
+            "tickmode": "auto"}  # its own round ticks, not the primary axis's positions
+    figure.update_layout(**layout)
+    return figure
+
+
+def clicked(points: Sequence[Mapping[str, Any]], fields: Sequence[str], x: str,
+            color: str | None) -> dict[str, list[dict[str, Any]]]:
+    """A Plotly selection as ``charts.picked`` reads one: of each point, the values of ``fields`` (those a click on
+    this chart picks, ``charts.selections``), from its ``customdata``."""
+    out: list[dict[str, Any]] = []
+    for point in points:
+        custom = point.get("customdata") or [None, None]
+        values = {x: custom[0], **({color: custom[1]} if color else {})}
+        picked = {f: values[f] for f in fields if values.get(f) is not None}
+        if picked:
+            out.append(picked)
+    return {charts.CLICK: out}
+
+
+def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
+         color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
+         colors: Mapping[str, str] | None = None, fmt: ChartFormat | None = None, *, key: str | None = None,
+         on_pick: Callable[[Any], None] | None = None, height: int | str = "content") -> None:
+    """Draw it on the page; ``on_pick`` on a click (see ``chart_engine.show``)."""
+    import streamlit as st
+
+    figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt)
+    options: dict[str, Any] = {"height": height}
+    if key:
+        options["key"] = key
+    if on_pick and key:
+        split = None if kind.one_dimension else color
+        drawn = charts.marks(kind, charts._measures(measure), fmt)
+        fields = charts.selections(kind, x, split, drawn).get(charts.CLICK, [])
+
+        def pick() -> None:
+            on_pick(clicked(st.session_state[key].selection["points"], fields, x, split))
+
+        options |= {"on_select": pick, "selection_mode": "points"}
+    st.plotly_chart(figure, **options)

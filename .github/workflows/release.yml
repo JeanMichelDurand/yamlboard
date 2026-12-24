@@ -60,7 +60,7 @@ jobs:
       # No pytest here: the tests run on Linux (ci.yml), and 8 of them assume POSIX paths, line ends and SSH config
       # (seen on Windows 11, 2026-10-21). The smoke test below is what checks the executable.
       - if: steps.spec.outputs.present
-        run: python -m pip install ".[postgres,oracle,mariadb,ssh,auth]" pyinstaller==6.22.3
+        run: python -m pip install ".[postgres,oracle,mariadb,ssh,auth,plotly]" pyinstaller==6.22.3
       - if: steps.spec.outputs.present
         run: pyinstaller --noconfirm packaging/yamlboard.spec
       - name: smoke test the executable, outside the repository and its Python

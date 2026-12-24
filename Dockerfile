@@ -4,12 +4,13 @@
 # Extras: those of the standalone executables (release.yml, job `executable`) plus snowflake; tests/test_docker.py
 # keeps them in step. The executables leave snowflake out because it roughly doubles the file; here it adds 21 MB to
 # 230 (+9%, measured with `docker image inspect` on 2026-12-23), as pyarrow, its big dependency, is already in for
-# Streamlit. Another set: `docker build --build-arg EXTRAS="postgres auth" .`
+# Streamlit. plotly adds 12 MB compressed to 251, 81 MB on disk to 1,077 (Docker 29.10, 2026-12-24).
+# Another set: `docker build --build-arg EXTRAS="postgres auth" .`
 #
 # Plain `docker build` (no BuildKit-only syntax), so a machine without buildx builds it too.
 
 ARG PYTHON_VERSION=3.13
-ARG EXTRAS="postgres oracle mariadb snowflake ssh auth"
+ARG EXTRAS="postgres oracle mariadb snowflake ssh auth plotly"
 
 # ---- build: the locked dependencies and yamlboard into /opt/venv -----------------------------------------------
 FROM python:${PYTHON_VERSION}-slim AS build
