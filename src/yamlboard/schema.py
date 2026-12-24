@@ -68,6 +68,11 @@ class Aggregation(str, Enum):
 NUMERIC_ONLY = frozenset({Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX, Aggregation.MEDIAN})
 
 
+def default_measures(ftype: FieldType) -> tuple[Aggregation, ...]:
+    """What readers may pick on a shown field that lists no ``measures``: all its type allows."""
+    return tuple(a for a in Aggregation if ftype.numeric or a not in NUMERIC_ONLY)
+
+
 class ChartType(str, Enum):
     COLUMN = "column"
     COLUMN_STACKED = "column-stacked"
@@ -249,8 +254,9 @@ class FieldDef(_Model):
     grains: tuple[Grain, ...] = F((), validation_alias=AliasChoices("grains", "availableGroupingDateType"),
                                   description="The time buckets a date or timestamp is grouped by; `all`: every "
                                               "grain the type allows (minute to year, day to year on a date)")
-    measures: tuple[Aggregation, ...] = F((), description="The aggregations readers may pick; sum, avg, min, max "
-                                                          "and median need an integer or number field")
+    measures: tuple[Aggregation, ...] = F((), description=(
+        "The aggregations readers may pick; sum, avg, min, max and median need an integer or number field. Not given: "
+        "all the type allows, except on a `visible: false` field, which gets none. `[]`: none"))
     exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
     colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
                                                '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
@@ -263,6 +269,14 @@ class FieldDef(_Model):
             flag = data.pop("groupable")
             data.setdefault("groupable_rows", flag)
             data.setdefault("groupable_columns", flag)
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_measures(cls, data: Any) -> Any:
+        """``measures:`` with nothing after it is not a list: the same as no key."""
+        if isinstance(data, dict) and "measures" in data and data["measures"] is None:
+            return {k: v for k, v in data.items() if k != "measures"}
         return data
 
     @model_validator(mode="before")
@@ -305,6 +319,8 @@ class FieldDef(_Model):
         if numeric_only and not self.type.numeric:
             names = ", ".join(sorted(a.value for a in numeric_only))
             raise ValueError(f"field {self.name!r}: {names} need a numeric field, not {self.type.value}")
+        if "measures" not in self.model_fields_set and self.visible:  # not marked as set: ``dialects.as_offered``
+            self.__dict__["measures"] = default_measures(self.type)
         return self
 
     @property

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+- **Every aggregation by default.** A field that lists no `measures` now offers all its type allows: `count` and
+  `count_distinct`, and on `integer` and `number` fields `sum`, `avg`, `min`, `max` and `median`. **On upgrade, such
+  fields of a 1.7 report gain these for its readers** (and its alerts may use them). To keep the old behaviour, write
+  `measures: []` on each of them. A field with a list keeps exactly that list. A `visible: false` field gains nothing.
+  A database without a median offers none by default. The dev app now drafts no `measures` list, except
+  `count_distinct` on identifiers. See `docs/concepts/fields.md`.
+
 ### Added
 - **Alerts.** A report declares `alerts:`: a measure, optionally per value of `by`, over a complete `period`, on when
   it is above, below, outside a range, changed against the period before, or without data. `yamlboard alert DIR`
@@ -11,6 +19,12 @@
 - **Alert channels**: the senders for email (SMTP), Slack (incoming webhook) and Microsoft Teams (Workflows webhook;
   the connector webhooks were retired in May 2026), defined in `channels.yml` with secrets from the environment. None
   has sent to a real mailbox or webhook yet: the tests use fake transports. See `docs/how-to/alert-channels.md`.
+- **Reports drafted from a dbt project.** `yamlboard dbt target/manifest.json reports/` writes a report file per model
+  that has a table and documented columns, typed by their `data_type`, with the model's and columns' descriptions.
+  dbt is not needed, and a file already there is kept. See `docs/how-to/dbt.md`.
+- **Charts drawn with Plotly**, for the whole board: `--charts plotly` (or `YAMLBOARD_CHARTS=plotly`) on `run` and
+  `dev`, `--charts plotly` on `lite`, with the `plotly` extra. Vega-Lite stays the default. With Plotly, a click on a
+  pie's slice or on a legend entry does not filter. See `docs/how-to/plotly.md`.
 - **TimescaleDB** through the PostgreSQL datasource, tested on a hypertable and a continuous aggregate. A
   `timestamp` field grouped by a period uses `time_bucket`: same results, less time. See
   `docs/how-to/postgresql.md`.

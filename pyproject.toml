@@ -73,6 +73,9 @@ oracle = [
 mariadb = [
     "pymysql>=1.1",
 ]
+plotly = [              # charts drawn with Plotly instead of Vega-Lite (--charts plotly)
+    "plotly>=5.24",
+]
 auth = [                # sign-in with Microsoft Entra ID, Google or any OpenID Connect provider (access.yml)
     "Authlib>=1.3.2",
     "httpx>=0.24.1",    # Authlib's client on Streamlit's server, as streamlit[auth] lists it
@@ -87,6 +90,7 @@ yamlboard = "yamlboard.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=9.1",      # 8.0.0 and 9.0.0 miss the log records three tests read, 9.1.0 does not (2026-12-23)
+    "yamlboard[plotly]",  # the Plotly engine's tests
     "yamlboard[auth]",  # the sign-in tests: a bare `uv sync` runs the whole suite (a lean install skips them)
     "sqlglot>=25",      # parses the SQL of the dialects no CI job runs (tests/test_more_databases.py)
     "jsonschema>=4",    # tests/test_report_schema.py imports it: streamlit and altair bring it, a lean install must not rely on that

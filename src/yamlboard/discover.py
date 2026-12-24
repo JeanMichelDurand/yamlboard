@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode
@@ -24,7 +24,7 @@ from yamlboard.charts import PALETTE
 from yamlboard.dialects import Dialect
 from yamlboard.engine import dialect_of, run
 from yamlboard.query import Statement
-from yamlboard.schema import FieldType, sql_binds
+from yamlboard.schema import Aggregation, FieldDef, FieldType, sql_binds
 
 PREVIEW_ROWS = 100
 MAX_PREVIEW_ROWS = 10_000
@@ -194,7 +194,6 @@ def infer_type(values: pd.Series) -> FieldType:
 
 DATE_GRAINS = ["day", "week", "month", "quarter", "year"]
 TIMESTAMP_GRAINS = ["minute", "hour", "day", "week", "month", "quarter", "year"]
-NUMBER_MEASURES = ["sum", "avg", "min", "max", "median"]
 # A number named by one of these words is an identifier: ``id``, ``customer_id``, ``customerId``, ``Identifiant``.
 _ID_WORDS = {"id", "identifiant", "identifier", "uuid", "guid"}
 
@@ -209,12 +208,12 @@ def _label(name: str) -> str:
     return words[:1].upper() + words[1:].lower()
 
 
-def draft_field(name: str, ftype: FieldType, has_median: bool = True) -> dict[str, Any]:
+def draft_field(name: str, ftype: FieldType) -> dict[str, Any]:
     """What a field of this type usually allows.
 
-    Text and booleans filter and group; dates filter and group by grain; numbers filter and aggregate (no
-    ``median`` where the database has none: ``Dialect.has_median``).
-    A number named as an identifier (``id``, ``customer_id``, ``customerId``, ``Identifiant``, ``uuid``…) filters
+    Text and booleans filter and group; dates filter and group by grain; numbers filter. No ``measures`` are
+    listed, so a field offers all its type allows (``schema.default_measures``), except one:
+    a number named as an identifier (``id``, ``customer_id``, ``customerId``, ``Identifiant``, ``uuid``…) filters
     and counts distinct, never sums.
     """
     field: dict[str, Any] = {"name": name, "type": ftype.value, "label": _label(name), "filterable": True}
@@ -224,9 +223,7 @@ def draft_field(name: str, ftype: FieldType, has_median: bool = True) -> dict[st
         field |= {"groupable_rows": True, "grains": TIMESTAMP_GRAINS}
     elif ftype.numeric and _is_identifier(name):
         field["measures"] = ["count_distinct"]
-    elif ftype.numeric:
-        field["measures"] = NUMBER_MEASURES if has_median else [m for m in NUMBER_MEASURES if m != "median"]
-    else:
+    elif not ftype.numeric:
         field["groupable"] = True
     return field
 
@@ -244,8 +241,8 @@ def draft_report(
     report_id: str | None = None,
     has_median: bool = True,
 ) -> dict[str, Any]:
-    """A report definition for ``sql``, one field per column of its ``result`` (a preview). ``has_median``: the
-    database computes a median (``Dialect.has_median``); False drafts no ``median`` measure.
+    """A report definition for ``sql``, one field per column of its ``result`` (a preview). ``has_median``: unused,
+    kept for 1.7's callers (a database without a median offers none: ``dialects.as_offered``).
 
     Every ``:name`` of the SQL becomes a required parameter, typed by ``params`` (string otherwise).
     The view opens on the first date over time, split by the first text field with at most one value per
@@ -253,7 +250,7 @@ def draft_report(
     the first number, else a row count. Columns named as a latitude and a longitude make a ``map`` (see ``draft_map``).
     """
     params = dict(params or {})
-    fields = [draft_field(str(c), infer_type(result[c]), has_median) for c in result.columns]
+    fields = [draft_field(str(c), infer_type(result[c])) for c in result.columns]
     report: dict[str, Any] = {
         "id": report_id or _slug(title),
         "title": title,
@@ -270,17 +267,23 @@ def draft_report(
     report["sql"] = sql.strip().rstrip(";").rstrip() + "\n"
     report["result_columns"] = fields
 
+    columns = {str(c): result[c] for c in result.columns}
+    return with_opening(report, lambda name: 0 < columns[name].dropna().astype(str).nunique() <= len(PALETTE))  # as text: a list cell is unhashable
+
+
+def with_opening(report: dict[str, Any], splits: Callable[[str], bool] = lambda name: False) -> dict[str, Any]:
+    """``report`` with the ``view`` (and ``map``) its drafted ``result_columns`` open on (see ``draft_report``).
+    ``splits``: whether a text field has few enough values to split by; never, with no rows to tell."""
+    fields = report["result_columns"]
     temporal = next((f for f in fields if "grains" in f), None)
     text = next((f for f in fields if f.get("groupable")), None)
     place = draft_map(fields)
     coordinates = {place["lat"], place["lon"]} if place else set()  # never the measure: a sum of latitudes
-    number = next((f for f in fields if "sum" in f.get("measures", ()) and f["name"] not in coordinates), None)
+    number = next((f for f in fields if FieldType(f["type"]).numeric and "measures" not in f and f["name"] not in coordinates), None)
     view: dict[str, Any] = {}
     if temporal:
         view |= {"rows": [temporal["name"]], "grains": {temporal["name"]: "month"}}
-        columns = {str(c): result[c] for c in result.columns}
-        split = next((f for f in fields if f.get("groupable")   # as text: a list cell (an array) is unhashable
-                      and 0 < columns[f["name"]].dropna().astype(str).nunique() <= len(PALETTE)), None)
+        split = next((f for f in fields if f.get("groupable") and splits(f["name"])), None)
         if split:
             view["columns"] = [split["name"]]
     elif text:
@@ -385,8 +388,20 @@ def _field_entry(item: Mapping[str, Any], edit: Mapping[str, Any]) -> dict[str, 
         out["groupable"] = True
     else:
         out |= {k: True for k in ("groupable_rows", "groupable_columns") if edit[k]}
-    out |= {k: list(edit[k]) for k in ("grains", "measures") if edit[k]}
+    if edit["grains"]:
+        out["grains"] = list(edit["grains"])
+    if "measures" in item or not _follows_default(item, edit):
+        out["measures"] = list(edit["measures"])
     return out | {k: v for k, v in item.items() if k not in out and k not in replaced}
+
+
+def _follows_default(item: Mapping[str, Any], edit: Mapping[str, Any]) -> bool:
+    """Whether the edit leaves a field that lists no ``measures`` with what it had, or with its new type's default:
+    then none are written. A median may be missing from both, where the database has none."""
+    had = FieldDef.model_validate(dict(item)).measures
+    now = FieldDef.model_validate({"name": "x", "type": edit["type"], "visible": edit["visible"]}).measures
+    picked = set(edit["measures"]) - {Aggregation.MEDIAN.value}
+    return any(picked == {a.value for a in kept} - {Aggregation.MEDIAN.value} for kept in (had, now))
 
 
 def with_fields(text: str, edits: Mapping[str, Mapping[str, Any]]) -> str:

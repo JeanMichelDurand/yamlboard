@@ -23,7 +23,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, times, xlsx
-from yamlboard.dialects import Dialect, TimescaleDB, for_name
+from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
 from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, cache_seconds, load_reports
 
@@ -347,13 +347,30 @@ def error_text(e: BaseException) -> str:
     return text_.splitlines()[0] if text_ else type(e).__name__
 
 
-def _unsupported(report: Report, url: str) -> str | None:
-    """What the report asks of its datasource's database that it lacks, read from the URL (nothing connects)."""
+def _url_dialect(url: str) -> Dialect | None:
+    """The dialect of a datasource, read from its URL (nothing connects)."""
     try:
-        dialect = for_name(make_url(_ENV.sub("x", url)).get_backend_name())
+        return for_name(make_url(_ENV.sub("x", url)).get_backend_name())
     except Exception:  # noqa: BLE001 — an unreadable URL or an unknown database fails, with its message, on first run
         return None
-    if not dialect.has_median and (names := [f.name for f in report.fields if Aggregation.MEDIAN in f.measures]):
+
+
+def _offered(report: Report, url: str) -> Report:
+    dialect = _url_dialect(url)
+    return as_offered(report, dialect) if dialect else report
+
+
+def _unsupported(report: Report, url: str) -> str | None:
+    """What the report asks of its datasource's database that it lacks."""
+    if not (dialect := _url_dialect(url)):
+        return None
+    if dialect.has_median:
+        return None
+    listed = [f.name for f in report.fields
+              if "measures" in f.model_fields_set and Aggregation.MEDIAN in f.measures]
+    asked = [m.field for m in (*report.view.measures, *(a.measure for a in report.alerts))
+             if m.aggregation is Aggregation.MEDIAN]
+    if names := list(dict.fromkeys(listed + asked)):
         return f"median is not available on {dialect.name} (fields {', '.join(names)})"
     return None
 
@@ -429,8 +446,8 @@ class Workspace:
                 errors[report.id] = f"report {report.id!r}: unknown datasource {report.datasource!r}"
             elif problem := _unsupported(report, datasources[report.datasource]):
                 errors[report.id] = f"report {report.id!r}: {problem}"
-        return cls({k: r for k, r in reports.items() if k not in errors}, errors, datasources,
-                   {k: r.path for k, r in reports.items()})
+        return cls({k: _offered(r, datasources[r.datasource]) for k, r in reports.items() if k not in errors},
+                   errors, datasources, {k: r.path for k, r in reports.items()})
 
     def file_of(self, key: str | None) -> str | None:
         """The file behind an error key: a report id, a file that did not load, or None."""

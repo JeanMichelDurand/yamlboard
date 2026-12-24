@@ -72,12 +72,14 @@ nav:
       - MariaDB and MySQL: how-to/mariadb.md
       - SQLite: how-to/sqlite.md
       - Excel workbooks: how-to/excel.md
+      - Reports from a dbt project: how-to/dbt.md
       - Run in Docker: how-to/docker.md
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
       - Schedule exports: how-to/export.md
       - Share a filtered view: how-to/share-a-link.md
+      - Draw charts with Plotly: how-to/plotly.md
       - Cache query results: how-to/cache.md
       - Read the run log: how-to/run-log.md
       - Pull production logs: how-to/fetch.md

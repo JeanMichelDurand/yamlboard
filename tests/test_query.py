@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from yamlboard import query as q
-from yamlboard.dialects import DIALECTS, Dialect, for_name
+from yamlboard.dialects import DIALECTS, Dialect, as_offered, for_name
 from yamlboard.engine import columns_for, dialect_of, engine_for, run
 from yamlboard.schema import Aggregation as A
 from yamlboard.schema import ChartType, Grain, MeasureDef, Report, ViewFilter
@@ -503,3 +503,56 @@ def test_a_set_clock_s_day_is_whole(monkeypatch):
     assert q.complete_periods(days, TS_RANGE, "ts", Grain.DAY, MARCH).all()
     hours = pd.Series(pd.date_range("2026-03-31", periods=24, freq="h"))
     assert q.complete_periods(hours, TS_RANGE, "ts", Grain.HOUR, MARCH).all()   # 23:00 too
+
+
+ALL = ("count", "count_distinct", "sum", "avg", "min", "max", "median")
+
+
+@pytest.mark.parametrize(("field", "measures"), [
+    ({"type": "number"}, ALL),
+    ({"type": "integer", "filterable": False}, ALL),
+    ({"type": "string"}, ALL[:2]),
+    ({"type": "date"}, ALL[:2]),
+    ({"type": "boolean"}, ALL[:2]),
+    ({"type": "number", "measures": None}, ALL),             # ``measures:`` with nothing after it
+    ({"type": "number", "measures": []}, ()),
+    ({"type": "number", "measures": ["sum"]}, ("sum",)),
+    ({"type": "number", "visible": False}, ()),
+    ({"type": "number", "affichageDefaut": False}, ()),
+    ({"type": "number", "visible": "no"}, ()),
+    ({"type": "number", "visible": False, "measures": ["max"]}, ("max",)),
+])
+def test_a_field_listing_no_measures_allows_all_its_type_does_unless_hidden(field, measures):
+    report = Report(id="r", title="R", sql="SELECT 1 AS v", fields=[{"name": "v", **field}])
+    assert tuple(a.value for a in report.fields[0].measures) == measures
+    for agg in A:
+        build = lambda agg=agg: q.aggregate(report, DUCK, {}, measures=[q.Measure("v", agg)])
+        if agg.value in measures:
+            build()
+        else:
+            with pytest.raises(q.NotAllowed, match="not allowed"):
+                build()
+
+
+@pytest.mark.parametrize("dialect", [d for d in DIALECTS.values() if not d.has_median], ids=lambda d: d.name)
+def test_a_database_without_a_median_offers_none_by_default(dialect):
+    report = Report(id="r", title="R", sql="SELECT 1 AS v, 2 AS w",
+                    fields=[{"name": "v", "type": "number"}, {"name": "w", "type": "number", "measures": ["median"]}])
+    v, w = as_offered(report, dialect).fields
+    assert A.MEDIAN not in v.measures and A.SUM in v.measures
+    assert w.measures == (A.MEDIAN,)                         # listed: kept, and refused with its own message
+
+
+def test_a_sqlite_without_median_offers_none_by_default(monkeypatch):
+    import sqlite3
+
+    class Without:
+        def execute(self, sql):
+            raise sqlite3.OperationalError("no such function: median")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a: Without())
+    dialect = type(for_name("sqlite"))()   # a fresh one: the answer is kept
+    assert not dialect.default_median and dialect.has_median   # a listed median is still left to the database

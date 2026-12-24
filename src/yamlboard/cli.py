@@ -1,9 +1,10 @@
-"""``yamlboard validate | check | sql | run | dev | lite | fetch | cases | log``."""
+"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log``."""
 
 from __future__ import annotations
 
 import argparse
 import csv
+import importlib.util
 import os
 import re
 import shutil
@@ -14,11 +15,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import access, cases, data_tests, logs, times
+from yamlboard import access, cases, chart_engine, data_tests, discover, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
-from yamlboard.schema import CHANNELS_FILE, ReportError, load_report
+from yamlboard.schema import CHANNELS_FILE, ReportError, load_report, load_reports
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
             "The app does not start if it cannot write there")
@@ -240,6 +241,34 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     return _problems(errors, warnings, args.format)
 
 
+def _dbt(args: argparse.Namespace) -> int:
+    """Write a report file per model of a dbt manifest; a file or a report already there is kept."""
+    from yamlboard import dbt
+
+    try:
+        drafted = dbt.draft(dbt.load(args.manifest), args.datasource, args.select)
+    except dbt.ManifestError as e:
+        print(f"yamlboard: {e}", file=sys.stderr)
+        return 1
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    there = load_reports(out)[0]
+    for report_id, report in drafted.reports.items():
+        path = out / f"{report_id}.yml"
+        if path.exists() or report_id in there:
+            print(f"kept   {there[report_id].path if report_id in there else path}  (already there)")
+            continue
+        path.write_text(discover.to_yaml(report), encoding="utf-8")
+        note = f"  (no data_type, drafted as string: {', '.join(u)})" if (u := drafted.untyped.get(report_id)) else ""
+        print(f"wrote  {path}{note}")
+    for model, why in drafted.skipped.items():
+        print(f"skip   {model}  ({why})")
+    if not drafted.reports:
+        print("yamlboard: no model to draft a report from", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _sql(args: argparse.Namespace) -> int:
     """Print the SQL of a report's default view: what the app sends before any user choice."""
     try:
@@ -333,6 +362,17 @@ def _option_value_back(argv: list[str], args: argparse.Namespace, extra: list[st
         args.reports = None
 
 
+def _chart_engine(env: dict[str, str], args: argparse.Namespace) -> None:
+    """``--charts``, else ``$YAMLBOARD_CHARTS``, into the app's environment; a name or a Plotly install that is
+    missing stops here, not on the first chart."""
+    name = args.charts or env.get(chart_engine.VAR) or chart_engine.VEGA
+    if name not in chart_engine.ENGINES:
+        raise SystemExit(f"yamlboard: {chart_engine.VAR}={name!r}: one of {', '.join(chart_engine.ENGINES)}")
+    if name == chart_engine.PLOTLY and importlib.util.find_spec("plotly") is None:
+        raise SystemExit("yamlboard: the plotly chart engine needs Plotly: pip install 'yamlboard[plotly]'")
+    env[chart_engine.VAR] = name
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
     env = dict(os.environ)
     for name in ("YAMLBOARD_REPORTS", IMPORT_VAR):  # set from the arguments only, whatever the shell says
@@ -345,6 +385,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         env[IMPORT_VAR] = "1"
         _loopback_or_warn(env, extra, "the board started without a folder")
     _clock_and_cache(env, args)
+    _chart_engine(env, args)
     if args.datasources:
         env["YAMLBOARD_DATASOURCES"] = str(Path(args.datasources).resolve())
     return _streamlit("app.py", env, extra, args.log_dir, "yamlboard.log")
@@ -393,6 +434,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     env = dict(os.environ)
     _loopback_or_warn(env, extra, "the dev app")
     _clock_and_cache(env, args)
+    _chart_engine(env, args)
     if args.url:
         env["YAMLBOARD_DEV_URL"] = args.url
     if args.file:
@@ -410,7 +452,7 @@ def _default_gallery() -> str | None:
 def _lite(args: argparse.Namespace) -> int:
     from yamlboard.lite.build import build
 
-    index = build(args.out, args.url, args.gallery)
+    index = build(args.out, args.url, args.gallery, args.charts or chart_engine.VEGA)
     print(f"wrote {index}; serve its directory (python -m http.server -d {args.out}) or publish it on GitHub Pages")
     return 0
 
@@ -643,6 +685,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--format", choices=["text", "github"], default="text",
                    help="github: also each failure as a GitHub Actions annotation on its file (the yamlboard action)")
 
+    p = sub.add_parser("dbt", help="draft a report file per model of a dbt manifest.json (dbt is not needed)")
+    p.add_argument("manifest", help="the manifest.json dbt writes in target/")
+    p.add_argument("out", help="directory to write the report files into; none is overwritten")
+    p.add_argument("--datasource", default="default", help="the datasources.yml name the reports read (default: default)")
+    p.add_argument("--select", action="append", default=[], metavar="MODEL", help="only this model; repeat it")
+
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
     p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
@@ -677,6 +725,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="how long a query result is reused (default 600; 0: never)")
     p.add_argument("--today", type=_day, metavar="DAY",
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
+    p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
+                   "$YAMLBOARD_CHARTS, else vega)")
 
     p = sub.add_parser("dev", help="open the dev app: browse a database or a file, test a query, draft a report YAML")
     source = p.add_mutually_exclusive_group()
@@ -688,6 +738,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="how long a query result is reused (default: 600 for reports, 60 for a file; 0: never)")
     p.add_argument("--today", type=_day, metavar="DAY",
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
+    p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
+                   "$YAMLBOARD_CHARTS, else vega)")
 
     p = sub.add_parser("lite", help="write yamlboard lite, the dev app's file side as a static site run in the browser")
     p.add_argument("out", help="directory to write the site into (its app/ is replaced)")
@@ -696,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--gallery", metavar="DIR", default=_default_gallery(),
                    help="the example packs to offer on the start page (default: examples/gallery, when it exists "
                         "here; none: --gallery '')")
+    p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
+                   "vega)")
 
     p = sub.add_parser("fetch", help="pull a time window of a rotated log set from VMs over SSH into a case (24 h max)")
     p.add_argument("hosts", nargs="*", metavar="HOST", help="[user@]host[:port], or an alias of ~/.ssh/config")
@@ -759,6 +813,8 @@ def main(argv: list[str] | None = None) -> int:
         return _test(args, params)
     if args.command == "schema":
         return _schema(args)
+    if args.command == "dbt":
+        return _dbt(args)
     if args.command == "export":
         return _export(args)
     if args.command == "fetch":

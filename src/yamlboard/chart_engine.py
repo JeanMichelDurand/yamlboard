@@ -1,0 +1,62 @@
+"""Which engine draws the board's charts, chosen for the whole board (``--charts``, ``$YAMLBOARD_CHARTS``), and the
+one place a page draws a chart through it. Vega-Lite (``charts``) is the default; ``charts_plotly`` draws the same
+chart with Plotly.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+VEGA, PLOTLY = "vega", "plotly"
+ENGINES = (VEGA, PLOTLY)
+VAR = "YAMLBOARD_CHARTS"
+# yamlboard lite has no environment to set: its build writes the engine into this file of the page.
+MARKER = "chart_engine.txt"
+
+
+def engine() -> str:
+    """``$YAMLBOARD_CHARTS``, else the lite build's choice, else Vega-Lite."""
+    marker = Path(__file__).with_name(MARKER)
+    name = os.environ.get(VAR) or (marker.read_text(encoding="utf-8").strip() if marker.is_file() else VEGA)
+    if name not in ENGINES:
+        raise ValueError(f"{VAR}={name!r}: one of {', '.join(ENGINES)}")
+    return name
+
+
+def reports_clicks(kind: Any) -> bool:
+    """Whether a click on a mark of a ``kind`` chart reaches the app: Streamlit reports none on a Plotly pie, which
+    fires ``plotly_click`` but selects nothing (seen in Chrome, Streamlit 1.64.0, 2026-12-24)."""
+    return engine() == VEGA or not kind.one_dimension
+
+
+def click_hint(drawn: bool) -> str:
+    """What the page says a click filters on; ``drawn``: a chart of several measures."""
+    if drawn:
+        return "Click a column or a bar to filter the report on its row group."
+    if engine() == PLOTLY:  # a click on its legend hides the series, in the browser only
+        return "Click a bar or a point of a line to filter the report on it."
+    return "Click a bar, a slice, a line or a legend entry to filter the report on it."
+
+
+def show(*args: Any, key: str | None = None, on_pick: Callable[[Any], None] | None = None,
+         height: int | str = "content", legend_width: int | None = None, **kwargs: Any) -> None:
+    """Draw the chart of ``charts.build(*args, **kwargs)`` on the page. ``on_pick``: called on a click with what it
+    picked, as ``charts.picked`` reads it; none: the chart reports no click."""
+    import streamlit as st
+
+    from yamlboard import charts  # here: the CLI reads this module and needs no pandas or Altair
+
+    if engine() == PLOTLY:
+        from yamlboard import charts_plotly
+
+        charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, **kwargs)
+        return
+    chart = charts.build(*args, selectable=on_pick is not None, legend_width=legend_width or charts.LEGEND_WIDTH, **kwargs)
+    if key is None:  # a chart alone, or a dashboard's cell: its height is part of the chart
+        st.altair_chart(chart if height == "content" else chart.properties(height=height))
+        return
+    st.altair_chart(chart, key=key, height=height,
+                    on_select=(lambda: on_pick(st.session_state[key].selection)) if on_pick else "ignore")

@@ -39,10 +39,12 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, a CCv2 table) |
+| `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/alerts.py`, `channels.py`, `senders/` | `yamlboard alert`: conditions, state, `channels.yml` and the sender interface (`docs/design/alerts-delivery.md`); server-only |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
+| `src/yamlboard/dbt.py` | `yamlboard dbt`: draft reports from a dbt `manifest.json` |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
 | `src/yamlboard/fetch.py`, `pull_script.py`, `cases.py` | `yamlboard fetch`: production logs over SSH, kept 24 h |
@@ -66,7 +68,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back: no `SELECT *`
   loaded into pandas to filter there.
 - **UTC inside** (`times.py`): ISO-8601 in and out, naive datetimes are UTC.
-- **Pure modules stay pure.** `schema`, `query`, `dialects`, `discover`, `files`, `dashboards`, `settings`, `charts`
+- **Pure modules stay pure.** `schema`, `query`, `dialects`, `discover`, `files`, `dbt`, `dashboards`, `settings`, `charts`
   import no Streamlit at module level and are tested without it. Streamlit code lives in the pages and `report_view`.
 - **Lite has no Python DuckDB and no real pyarrow.** Code that lite imports (everything outside `build.SERVER_ONLY`)
   must not import `duckdb`, nor need `st.data_editor` or Arrow. Results travel as JS arrays (`lite/duck.py`).
