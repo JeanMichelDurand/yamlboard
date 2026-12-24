@@ -9,7 +9,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from yamlboard import charts, settings, times
+from yamlboard import chart_engine, charts, settings, times
 from yamlboard import query as q
 from yamlboard.schema import Aggregation, FieldType, Grain, Parameter, Report
 
@@ -89,7 +89,7 @@ def view_chart(report: Report, df: pd.DataFrame, params: dict[str, Any]) -> None
         fmt = view.chart_format()
         span = q.timeframe(report, x, params, filters) if x_grain else None
         filled = charts.fill(df, view.chart, report, x, shown, color, x_grain, fmt.empty, span, trim=fmt.trim_empty)
-        st.altair_chart(charts.build(df if filled is None else filled, view.chart, report, x, shown, color, x_grain,
-                                     color and q.default_grain(report, color, params, filters), fmt=fmt))
+        chart_engine.show(df if filled is None else filled, view.chart, report, x, shown, color, x_grain,
+                                     color and q.default_grain(report, color, params, filters), fmt=fmt)
     elif not view.rows:
         st.caption("No `view.rows`: the board opens on the pivot, not a chart.")

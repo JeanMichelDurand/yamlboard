@@ -39,6 +39,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, a CCv2 table) |
+| `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |

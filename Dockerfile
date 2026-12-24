@@ -9,7 +9,7 @@
 # Plain `docker build` (no BuildKit-only syntax), so a machine without buildx builds it too.
 
 ARG PYTHON_VERSION=3.13
-ARG EXTRAS="postgres oracle mariadb snowflake ssh auth"
+ARG EXTRAS="postgres oracle mariadb snowflake ssh auth plotly"
 
 # ---- build: the locked dependencies and yamlboard into /opt/venv -----------------------------------------------
 FROM python:${PYTHON_VERSION}-slim AS build
