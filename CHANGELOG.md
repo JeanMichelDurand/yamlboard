@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- **Databricks SQL, BigQuery and SQL Server/Azure SQL datasources**, each a dialect class in `dialects.py` and an
+  extra: `databricks` (databricks-sqlalchemy), `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, with Microsoft's
+  ODBC Driver 18). BigQuery and SQL Server have no exact median aggregate: a report offering `median` is refused
+  there, as on MariaDB. SQL Server needs 2022 or later (`DATETRUNC`) and sums integers and counts as `BIGINT`. None has run on a real account yet: their SQL
+  is parsed by sqlglot and sent through a mocked connection in the tests. See the three new how-to pages.
 - **Data tests.** A report declares `tests:`: `not_null`, `unique`, `accepted_values`, `row_count` and `expression`
   (a SQL condition true for every row). `yamlboard test DIR` runs each as one query on the datasource that counts
   the rows breaking it, prints PASS or FAIL per test and exits 1 on a failure (`--select REPORT`, `-p`,
@@ -20,6 +25,10 @@
 - **One date picker for the cells.** A dashboard filter (`variables`) can be on a date field: a from-to picker above
   the grid filters every chart whose report has that field, in place of its own filter on it. In the file:
   `{"field": "order_date", "values": ["2026-01-01", "2026-03-31"]}`.
+
+### Changed
+- The values a filter picks from are read with `GROUP BY`, not `SELECT DISTINCT` (same rows): SQL Server orders a
+  `DISTINCT` only by what it selects.
 
 ### Fixed
 - **Legends fit.** A legend of many values wraps into rows to the chart's width, where it ran in one row past the

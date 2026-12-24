@@ -548,7 +548,8 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
 
 
 def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.DataFrame, dict]:
-    """A map cell's places (``q.map_cells`` on the grid ``q.map_levels`` picks), and what draws them."""
+    """A map cell's places (``q.map_points``, or ``q.map_cells`` on the grid ``q.map_levels`` picks), and
+    what draws them."""
     if not p.plan.measures:
         return pd.DataFrame(), {"map": None, "measure": None}
     m = p.plan.measures[0]
@@ -556,11 +557,12 @@ def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.D
         return pd.DataFrame(), {"map": None, "measure": m}
     probe = q.map_levels(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
     levels = fetch(p.url, probe.sql, probe.binds).iloc[0].to_dict()
-    size = q.map_grid(levels)
-    stmt = q.map_cells(p.report, dialect, p.params, size, p.plan.filters, m, columns_map=cmap)
+    points, size = q.map_points_fit(p.report, levels), q.map_grid(levels)
+    stmt = (q.map_points(p.report, dialect, p.params, p.plan.filters, m, columns_map=cmap) if points
+            else q.map_cells(p.report, dialect, p.params, size, p.plan.filters, m, columns_map=cmap))
     cells = fetch(p.url, stmt.sql, stmt.binds)
     signature = f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}"
-    return cells, {"map": size, "measure": m, "signature": signature}
+    return cells, {"map": size, "measure": m, "signature": signature, "points": points}
 
 
 def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
@@ -578,7 +580,8 @@ def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
     cells = cells.head(q.MAX_CELLS)
     measure = maps.map_measure(m.field, m.aggregation, label)
     maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:c{p.key}:map",
-                   color=report.view.color or charts.PALETTE[0], signature=info["signature"], height=p.height)
+                   color=report.view.color or charts.PALETTE[0], signature=info["signature"], height=p.height,
+                   points=info["points"], value_label="" if m.field == "*" else report.field_map[m.field].title)
 
 
 def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:

@@ -19,6 +19,7 @@ import yaml
 from pydantic import AliasChoices, BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 from pydantic import Field as F
 
+from yamlboard import snippets as sn
 from yamlboard import times
 
 
@@ -541,6 +542,14 @@ class View(_Model):
                                         for m in self.measures}, dict(self.axes), self.trim_empty)
 
 
+class MapMode(str, Enum):
+    """What a circle of the map is: ``auto`` picks by how many rows have a place of their own."""
+
+    AUTO = "auto"
+    POINTS = "points"
+    AGGREGATE = "aggregate"
+
+
 class MapDef(_Model):
     """Where a row is, for the Map view: its ``lat`` and ``lon`` fields (WGS84 degrees), and a ``label`` field a
     single point shows. ``tiles``: the background's raster tiles (``{z}/{x}/{y}``), with their ``attribution``.
@@ -551,9 +560,17 @@ class MapDef(_Model):
     lat: str = F(description="The latitude's number field, WGS84 degrees")
     lon: str = F(description="The longitude's number field, WGS84 degrees")
     label: str | None = F(None, description="A field a single point shows on hover")
+    mode: MapMode = F(MapMode.AUTO, description=(
+        "`points`: each row a point. `aggregate`: the rows gathered by place, then by zoom. `auto`: points when nearly "
+        "every row has a place of its own, else aggregate. Past 50,000 rows, always aggregate"))
     tiles: str = F("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
                    description="The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}`")
     attribution: str = F("© OpenStreetMap contributors", description="The tiles' credit line")
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _mode(cls, v: Any) -> Any:
+        return v.strip().lower() if isinstance(v, str) else v
 
     @field_validator("tiles")
     @classmethod
@@ -667,7 +684,11 @@ class Report(_Model):
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
     datasource: str = F("default", description="A connection's name in `datasources.yml`")
     sql: str = F(description="The query: its columns are the result columns; `:name` binds a parameter "
-                             "(write `cast(:name as date)`, not `:name::date`)")
+                             "(write `cast(:name as date)`, not `:name::date`), "
+                             "`{{ snippet('name') }}` inserts a snippet")
+    snippets: dict[str, str] = F({}, description="SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` "
+                                                 "inserts it, `{{ arg }}` in its text is an argument. Those shared by "
+                                                 "every report are files, `snippets/<name>.sql` in the reports folder")
     parameters: tuple[Parameter, ...] = F((), validation_alias=AliasChoices("parameters", "customParameters"),
                                           description="The values bound into the SQL")
     ranges: tuple[ParamRange, ...] = F((), description="Two date parameters entered as one period")
@@ -872,14 +893,39 @@ ACCESS_FILE = "access.yml"  # who may read what (access.py): not a report either
 ACCESS_FILES = (ACCESS_FILE, "access.yaml")  # access.py reads either, as the reports' loader skips either
 
 
-def parse_report(text: str, source: str = "<text>") -> Report:
-    """A report from YAML text; ``source`` names it in error messages."""
+def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mapping[str, sn.Snippet]) -> dict[str, Any]:
+    """``data`` with the snippets of its ``sql`` expanded. A shape the model refuses is left for it to report."""
+    sql, own = data.get("sql"), data.get("snippets") or {}
+    if (not isinstance(sql, str) or not isinstance(own, dict)
+            or not all(isinstance(x, str) for item in own.items() for x in item)):
+        return data
+    try:
+        return {**data, "sql": sn.expand(sql, {**shared, **{k: sn.Snippet(f"snippets.{k}", v) for k, v in own.items()}})}
+    except sn.SnippetError as e:
+        line = _sql_line(text, e.line)
+        where = f"sql line {e.line}" if line is None else f"line {line}"
+        raise ReportError(f"{source}: {where}: {e}") from e
+
+
+def _sql_line(text: str, line: int) -> int | None:
+    """The line of the file, from 1, of ``line`` of ``sql``; where ``sql`` starts when YAML folded its lines (any
+    style but ``|``); None when it is not a key of its own."""
+    root = yaml.compose(text, yaml.SafeLoader)
+    for key, value in root.value if isinstance(root, yaml.MappingNode) else ():
+        if key.value == "sql":  # a block's text starts on the line after its mark
+            return value.start_mark.line + 1 + (line if value.style == "|" else 0)
+    return None
+
+
+def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snippet] | None = None) -> Report:
+    """A report from YAML text; ``source`` names it in error messages, ``shared`` are the snippets of its folder."""
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as e:
         raise ReportError(f"{source}: invalid YAML: {e}") from e
     if not isinstance(data, dict):
         raise ReportError(f"{source}: expected a mapping at the top level")
+    data = _expand_snippets(data, text, source, shared or {})
     try:
         return Report.model_validate(data)
     except ValidationError as e:
@@ -889,9 +935,13 @@ def parse_report(text: str, source: str = "<text>") -> Report:
         raise ReportError(f"{source}: malformed report: {e}") from e
 
 
-def load_report(path: str | Path) -> Report:
+def load_report(path: str | Path, root: str | Path | None = None) -> Report:
+    """The report of a file. ``root``: the reports folder, whose ``snippets/`` it may call; by default the nearest
+    folder above the file with a ``datasources.yml``, else the file's own."""
     path = Path(path)
-    return parse_report(path.read_text(encoding="utf-8"), str(path))
+    if root is None:
+        root = next((d for d in path.resolve().parents if (d / DATASOURCES_FILE).is_file()), path.parent)
+    return parse_report(path.read_text(encoding="utf-8"), str(path), sn.shared(Path(root)))
 
 
 def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, str]]:
@@ -907,7 +957,7 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
                 or any(part.startswith(".") for part in rel.parts)):
             continue
         try:
-            report = load_report(path).model_copy(update={"folder": "" if top else rel.parent.as_posix(),
+            report = load_report(path, root).model_copy(update={"folder": "" if top else rel.parent.as_posix(),
                                                               "path": str(path)})
         except ReportError as e:
             errors[str(path)] = str(e)

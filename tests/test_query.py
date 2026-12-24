@@ -153,8 +153,8 @@ def test_identifiers(sales):
     assert PG.ref("Show") == "Show" and DUCK.ref("user") == "user"   # reserved in the other database only
     assert DUCK.quote('a"b') == '"a""b"'
     assert dialect_of(engine_for("duckdb:///:memory:")) is DUCK
-    with pytest.raises(ValueError, match="unsupported database 'mssql'"):
-        for_name("mssql")
+    with pytest.raises(ValueError, match="unsupported database 'informix'"):
+        for_name("informix")
 
 
 def test_trailing_semicolon_is_dropped(sales, sales_params):

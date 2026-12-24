@@ -1,6 +1,6 @@
 ---
 title: "Datasources"
-description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL and SQLite: datasources.yml, SQLAlchemy URLs, drivers and what differs between databases."
+description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite: datasources.yml, SQLAlchemy URLs, drivers and what differs between databases."
 ---
 
 # Datasources
@@ -15,6 +15,9 @@ default: "duckdb:///data/warehouse.duckdb"
 files: "duckdb:///:memory:"      # then: sql: select * from 'data/*.parquet'
 pg: "postgresql+psycopg://reporting:${PGPASSWORD}@db:5432/warehouse"
 sf: "snowflake://reporting:${SF_PASSWORD}@myorg-myaccount/SALES/PUBLIC?warehouse=REPORTING_WH&role=REPORTER"
+dbx: "databricks://token:${DATABRICKS_TOKEN}@adb-123.7.azuredatabricks.net?http_path=/sql/1.0/warehouses/abc&catalog=sales&schema=reporting"
+bq: "bigquery://my-project/sales"
+sqlsrv: "mssql+pyodbc://reporting:${MSSQL_PASSWORD}@db:1433/warehouse?driver=ODBC+Driver+18+for+SQL+Server"
 ora: "oracle+oracledb://reporting:${ORA_PASSWORD}@db:1521/?service_name=ORCLPDB1"
 maria: "mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/warehouse"   # mysql+pymysql:// for MySQL
 lite: "sqlite:///data/app.sqlite"
@@ -28,6 +31,9 @@ account**: yamlboard rolls back every transaction, but the report SQL runs as wr
 | DuckDB | none | [DuckDB and files](../how-to/duckdb.md) | Everything; also reads Parquet, CSV, JSON and logs |
 | PostgreSQL | `postgres` | [PostgreSQL](../how-to/postgresql.md) | Everything |
 | Snowflake | `snowflake` | [Snowflake](../how-to/snowflake.md) | Unquoted names fold to upper case. Its SQL is only checked as text so far |
+| Databricks SQL | `databricks` | [Databricks SQL](../how-to/databricks.md) | Unity Catalog. Its SQL is only checked as text and on a mocked connection so far |
+| BigQuery | `bigquery` | [BigQuery](../how-to/bigquery.md) | No `median`; grains are UTC timestamps. Checked as text and on a mocked connection so far |
+| SQL Server, Azure SQL | `mssql` | [SQL Server and Azure SQL](../how-to/sql-server.md) | 2022 or later; no `median`; no `WITH` in the report SQL. Checked as text and on a mocked connection so far |
 | Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case |
 | MariaDB, MySQL | `mariadb` | [MariaDB and MySQL](../how-to/mariadb.md) | No `median` |
 | SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 |

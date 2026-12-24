@@ -15,7 +15,7 @@ from the README.
 | Unit of work | A report file: SQL plus what readers may do with each column | A query, visualised, put on dashboards ([README](https://github.com/getredash/redash)) |
 | Where it lives | YAML files in your repository | Its web interface |
 | What a reader can change | Filters, groups, grain and measures on the fields the YAML allows | What the query's author exposes |
-| Data sources | DuckDB, PostgreSQL, Snowflake, Oracle, MariaDB/MySQL, SQLite, files | More than 35, per its README |
+| Data sources | DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server, Oracle, MariaDB/MySQL, SQLite, files | More than 35, per its README |
 | Licence | MIT | BSD-2-Clause |
 
 yamlboard's repository has an [example](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/redash) that

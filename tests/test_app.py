@@ -466,6 +466,52 @@ def test_a_report_with_a_map_opens_on_it(app):
     assert "**Sum of Power (kW) by place**" in [m.value for m in app.main.markdown]
 
 
+def test_a_report_whose_rows_each_have_a_place_draws_them_as_points(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    (tmp_path / "r.yml").write_text("""
+id: spots
+title: Spots
+sql: select i / 10.0 as lat, i / 5.0 as lon, i as power from range(50) t(i)
+result_columns: [{name: lat, type: number}, {name: lon, type: number}, {name: power, type: number, measures: [avg]}]
+map: {lat: lat, lon: lon}
+view: {measures: [{field: power, aggregation: avg}]}
+""", encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception and not at.error
+    data = map_of(at)
+    assert data["points"] and data["cells"]["n"] == [1] * 50 and data["value_label"] == "power"
+    assert any(c.value.startswith("Each row is a point, sized and coloured by its power") for c in at.caption)
+
+
+def test_a_point_whose_number_is_text_has_no_value(tmp_path, monkeypatch):
+    import sqlite3
+
+    from streamlit.testing.v1 import AppTest
+
+    con = sqlite3.connect(tmp_path / "s.db")
+    con.execute("create table spots (lat, lon, v)")
+    con.executemany("insert into spots values (?, ?, ?)", [(i, i, "n/a" if i == 3 else i - 10) for i in range(20)])
+    con.commit()
+    con.close()
+    (tmp_path / "datasources.yml").write_text(f"default: sqlite:///{(tmp_path / 's.db').as_posix()}", encoding="utf-8")
+    (tmp_path / "r.yml").write_text("""
+id: spots
+title: Spots
+sql: select lat, lon, v from spots
+result_columns: [{name: lat, type: number}, {name: lon, type: number}, {name: v, type: number, measures: [sum]}]
+map: {lat: lat, lon: lon}
+view: {measures: [{field: v, aggregation: sum}]}
+""", encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception and not at.error
+    data = map_of(at)
+    assert data["points"] and data["cells"]["s"].count(None) == 1
+    assert any("(orange: below zero)" in c.value for c in at.caption)
+
+
 def test_a_median_is_not_mapped(app):
     app.session_state["report"] = "places"
     app.run()

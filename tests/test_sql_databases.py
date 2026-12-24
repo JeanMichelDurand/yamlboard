@@ -227,7 +227,11 @@ def test_periods_map_and_graph(db):
     spans = run(engine, q.extents(report, d, {}, q.Group("orderDate", Grain.MONTH), columns_map=cmap))
     assert list(spans.columns) == ["yb_start", "yb_lo", "yb_hi"] and len(spans) == 4
     levels = run(engine, q.map_levels(report, d, {}, columns_map=cmap))
-    assert list(levels.columns) == [f"yb_{i}" for i in range(len(q.GRID))]
+    assert list(levels.columns) == ["yb_rows", *(f"yb_{i}" for i in range(len(q.GRID)))]
+    assert levels["yb_rows"].iloc[0] == 90
+    points = run(engine, q.map_points(report, d, {}, measure=q.Measure("qty", A.SUM), columns_map=cmap))
+    assert list(points.columns) == ["yb_lat", "yb_lon", "yb_n", "yb_s", "yb_label"] and len(points) == 90
+    assert points["yb_s"].sum() == sum(range(1, 91)) and points["yb_n"].sum() == 90
     cells = run(engine, q.map_cells(report, d, {}, q.GRID[0], measure=q.Measure("qty", A.SUM), columns_map=cmap))
     assert {"yb_lat", "yb_lon", "yb_n", "yb_s", "yb_label"} <= set(cells.columns) and cells["yb_n"].sum() == 90
     assert cells["yb_s"].sum() == sum(range(1, 91))

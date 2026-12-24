@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
+from typing import Any
 
 from yamlboard.schema import Aggregation, Grain
 
@@ -25,6 +27,30 @@ localtimestamp natural new not notnull null of off offset old on only or order o
 references returning right select session_user similar some symmetric table then to trailing true union unique user
 using variadic verbose when where window with
 """
+_BIGQUERY_WORDS = """
+all and any array as asc assert_rows_modified at between by case cast collate contains create cross cube current
+default define desc distinct else end enum escape except exclude exists extract false fetch following for from full
+group grouping groups hash having if ignore in inner intersect interval into is join lateral left like limit lookup
+merge natural new no not null nulls of on or order outer over partition preceding proto qualify range recursive
+respect right rollup rows select set some struct tablesample then to treat true unbounded union unnest using when
+where window with within
+"""
+# SQL Server's reserved keywords (Transact-SQL), from its documentation's list.
+_TSQL_WORDS = """
+add all alter and any as asc authorization backup begin between break browse bulk by cascade case check checkpoint
+close clustered coalesce collate column commit compute constraint contains containstable continue convert create
+cross current current_date current_time current_timestamp current_user cursor database dbcc deallocate declare
+default delete deny desc disk distinct distributed double drop dump else end errlvl escape except exec execute exists
+exit external fetch file fillfactor for foreign freetext freetexttable from full function goto grant group having
+holdlock identity identity_insert identitycol if in index inner insert intersect into is join key kill left like
+lineno load merge national nocheck nonclustered not null nullif of off offsets on open opendatasource openquery
+openrowset openxml option or order outer over percent pivot plan precision primary print proc procedure public
+raiserror read readtext reconfigure references replication restore restrict return revert revoke right rollback
+rowcount rowguidcol rule save schema securityaudit select semantickeyphrasetable semanticsimilaritydetailstable
+semanticsimilaritytable session_user set setuser shutdown some statistics system_user table tablesample textsize then
+to top tran transaction trigger truncate try_convert tsequal union unique unpivot update updatetext use user values
+varying view waitfor when where while with within writetext
+"""
 
 
 class Dialect:
@@ -35,6 +61,8 @@ class Dialect:
     has_median = True
     # Left out of the dev app's table list, compared in lower case.
     system_schemas: tuple[str, ...] = ("information_schema", "pg_catalog", "pg_toast")
+    # The characters a LIKE pattern treats as special, escaped with a backslash in a ``contains`` filter.
+    like_specials = "\\%_"
 
     def quote(self, ident: str) -> str:
         return '"' + ident.replace('"', '""') + '"'
@@ -51,7 +79,8 @@ class Dialect:
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"date_trunc('{grain.value}', {expr})"
 
-    def aggregate(self, agg: Aggregation, expr: str) -> str:
+    def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
+        """``integer``: ``expr`` is an integer field, whose sum some databases keep in its own type."""
         if agg is Aggregation.COUNT:
             return f"count({expr})"
         if agg is Aggregation.COUNT_DISTINCT:
@@ -63,6 +92,10 @@ class Dialect:
     def median(self, expr: str) -> str:
         return f"percentile_cont(0.5) WITHIN GROUP (ORDER BY {expr})"
 
+    def bind_value(self, value: Any) -> Any:
+        """A bind value as this database's driver should receive it (``engine.run``)."""
+        return value
+
     def utc_session(self) -> str | None:
         """Run on every new connection: the session computes in UTC (``times``). None: nothing to set."""
         return "SET TimeZone = 'UTC'"
@@ -71,7 +104,8 @@ class Dialect:
         """``col`` matches the LIKE ``pattern``, ignoring case; ``\\`` escapes its wildcards."""
         return f"lower(CAST({col} AS VARCHAR)) LIKE lower({pattern}) ESCAPE '\\'"
 
-    def limit(self, limit: int, offset: int = 0) -> str:
+    def limit(self, limit: int, offset: int = 0, ordered: bool = False) -> str:
+        """The row limit closing a statement; ``ordered``: the statement has its ORDER BY (SQL Server needs one)."""
         return f"LIMIT {int(limit)}" + (f" OFFSET {int(offset)}" if offset else "")
 
     def asc(self, expr: str) -> str:
@@ -141,6 +175,143 @@ class Snowflake(Dialect):
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\\\'"
 
 
+class Databricks(Dialect):
+    """Databricks SQL, on a SQL warehouse or a cluster (Unity Catalog). Names are quoted with backticks and match
+    ignoring case. ``\\`` in a string literal is an escape, as in Snowflake. Not run on a workspace: its SQL is
+    checked as text and through a mocked connection only."""
+
+    name = "databricks"
+    system_schemas = ("information_schema",)
+
+    def quote(self, ident: str) -> str:
+        return "`" + ident.replace("`", "``") + "`"
+
+    def median(self, expr: str) -> str:
+        return f"median({expr})"
+
+    def utc_session(self) -> str:
+        return "SET TIME ZONE 'UTC'"
+
+    def contains(self, col: str, pattern: str) -> str:
+        return f"CAST({col} AS STRING) ILIKE {pattern} ESCAPE '\\\\'"
+
+    def asc(self, expr: str) -> str:
+        return f"{expr} NULLS LAST"  # NULL sorts first ascending here
+
+
+# BigQuery's TIMESTAMP_TRUNC parts; ISOWEEK starts the week on Monday, as date_trunc does.
+_BIGQUERY_GRAINS = {Grain.MINUTE: "MINUTE", Grain.HOUR: "HOUR", Grain.DAY: "DAY", Grain.WEEK: "ISOWEEK",
+                    Grain.MONTH: "MONTH", Grain.QUARTER: "QUARTER", Grain.YEAR: "YEAR"}
+
+
+class BigQuery(Dialect):
+    """Google BigQuery (GoogleSQL). Names are quoted with backticks; column names match ignoring case. A grain is a
+    TIMESTAMP, truncated in UTC, whatever the column's type; a date-time value is bound as a TIMESTAMP. BigQuery has no exact median aggregate
+    (``PERCENTILE_CONT`` is a window function, ``APPROX_QUANTILES`` an estimate): a report asking for one is
+    refused. Not run on a project: its SQL is checked as text and through a mocked connection only."""
+
+    name = "bigquery"
+    reserved = frozenset(_BIGQUERY_WORDS.split())
+    has_median = False
+    system_schemas = ("information_schema",)
+
+    def quote(self, ident: str) -> str:
+        return "`" + ident.replace("\\", "\\\\").replace("`", "\\`") + "`"
+
+    def trunc(self, grain: Grain, expr: str) -> str:
+        return f"TIMESTAMP_TRUNC(CAST({expr} AS TIMESTAMP), {_BIGQUERY_GRAINS[grain]})"
+
+    def median(self, expr: str) -> str:
+        raise ValueError("BigQuery has no exact median aggregate")
+
+    def bind_value(self, value: Any) -> Any:
+        # The driver sends a naive datetime as DATETIME, which BigQuery does not compare with a TIMESTAMP column:
+        # yamlboard's naive datetimes are UTC (``times``), sent as TIMESTAMP.
+        if isinstance(value, datetime) and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+    def utc_session(self) -> None:
+        return None  # BigQuery computes in UTC unless a statement names a time zone
+
+    def contains(self, col: str, pattern: str) -> str:
+        # LIKE takes no ESCAPE clause: a backslash escapes its wildcards already.
+        return f"lower(CAST({col} AS STRING)) LIKE lower({pattern})"
+
+    def asc(self, expr: str) -> str:
+        return f"{expr} NULLS LAST"  # NULL sorts first ascending here
+
+    def integer(self, expr: str) -> str:
+        return f"CAST({expr} AS INT64)"
+
+    def tables_sql(self) -> str:
+        # INFORMATION_SCHEMA of the URL's dataset (the connection's default dataset).
+        return """SELECT table_schema AS `schema`, table_name AS `table`,
+       CASE WHEN table_type = 'VIEW' THEN 'view' ELSE 'table' END AS `type`
+FROM INFORMATION_SCHEMA.TABLES
+ORDER BY 1, 2"""
+
+    def columns_sql(self) -> str:
+        return """SELECT column_name AS `column`, data_type AS `type`,
+       CASE WHEN is_nullable = 'YES' THEN 1 ELSE 0 END AS `nullable`
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE table_schema = :schema AND table_name = :table
+ORDER BY ordinal_position"""
+
+
+class SQLServer(Dialect):
+    """SQL Server 2022 and later, Azure SQL Database and Azure SQL Managed Instance (``DATETRUNC``). Names are
+    quoted with brackets. ``[`` is a LIKE wildcard here too, escaped in a ``contains`` filter. SQL Server has no
+    median aggregate (``PERCENTILE_CONT`` is a window function): a report asking for one is refused. An average
+    is computed as a float (``avg`` of integers is an integer here), an integer's sum and a count as BIGINT. No session time zone: ``SYSDATETIME()`` is the
+    server's time, UTC on Azure SQL. Not run on a server: its SQL is checked as text and through a mocked
+    connection only."""
+
+    name = "mssql"
+    reserved = frozenset(_TSQL_WORDS.split())
+    has_median = False
+    system_schemas = ("information_schema", "sys")
+    like_specials = "\\%_["
+
+    def quote(self, ident: str) -> str:
+        return "[" + ident.replace("]", "]]") + "]"
+
+    def trunc(self, grain: Grain, expr: str) -> str:
+        return f"DATETRUNC({'iso_week' if grain is Grain.WEEK else grain.value}, {expr})"
+
+    def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
+        # An INT's sum and a count are INT here, past 2^31 an overflow error: BIGINT instead.
+        if agg is Aggregation.AVG:
+            return f"avg(CAST({expr} AS FLOAT))"
+        if agg is Aggregation.SUM and integer:
+            return f"sum(CAST({expr} AS BIGINT))"
+        if agg is Aggregation.COUNT:
+            return f"count_big({expr})"
+        if agg is Aggregation.COUNT_DISTINCT:
+            return f"count_big(DISTINCT {expr})"
+        return super().aggregate(agg, expr, integer)
+
+    def median(self, expr: str) -> str:
+        raise ValueError("SQL Server has no median aggregate")
+
+    def utc_session(self) -> None:
+        return None
+
+    def contains(self, col: str, pattern: str) -> str:
+        return f"lower(CAST({col} AS NVARCHAR(MAX))) LIKE lower({pattern}) ESCAPE '\\'"
+
+    def limit(self, limit: int, offset: int = 0, ordered: bool = False) -> str:
+        # OFFSET ... FETCH needs an ORDER BY: an unordered statement gets one that keeps the server's order.
+        return (("" if ordered else "ORDER BY (SELECT NULL) ")
+                + f"OFFSET {int(offset)} ROWS FETCH NEXT {int(limit)} ROWS ONLY")
+
+    def asc(self, expr: str) -> str:
+        return f"CASE WHEN {expr} IS NULL THEN 1 ELSE 0 END, {expr}"  # NULL sorts first ascending here
+
+    def desc_nulls_last(self, expr: str) -> str:
+        return f"{expr} DESC"  # NULL sorts first ascending, so last descending
+
+
 # Oracle's TRUNC formats; IW starts the week on Monday, as date_trunc does.
 _ORACLE_GRAINS = {Grain.MINUTE: "MI", Grain.HOUR: "HH24", Grain.DAY: "DD", Grain.WEEK: "IW", Grain.MONTH: "MM",
                   Grain.QUARTER: "Q", Grain.YEAR: "YYYY"}
@@ -163,7 +334,7 @@ class Oracle(Dialect):
     def contains(self, col: str, pattern: str) -> str:
         return f"lower(TO_CHAR({col})) LIKE lower({pattern}) ESCAPE '\\'"
 
-    def limit(self, limit: int, offset: int = 0) -> str:
+    def limit(self, limit: int, offset: int = 0, ordered: bool = False) -> str:
         return (f"OFFSET {int(offset)} ROWS " if offset else "") + f"FETCH NEXT {int(limit)} ROWS ONLY"
 
     def integer(self, expr: str) -> str:
@@ -277,7 +448,8 @@ FROM pragma_table_info(:table, :schema)
 ORDER BY cid"""
 
 
-DIALECTS: dict[str, Dialect] = {n: d for d in (DuckDB(), Postgres(), Snowflake(), Oracle(), MariaDB(), SQLite())
+DIALECTS: dict[str, Dialect] = {n: d for d in (DuckDB(), Postgres(), Snowflake(), Databricks(), BigQuery(),
+                                          SQLServer(), Oracle(), MariaDB(), SQLite())
                                 for n in (d.names or (d.name,))}
 
 

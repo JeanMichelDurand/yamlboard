@@ -57,11 +57,21 @@ map:
   lat: lat          # number fields
   lon: lon
   label: site_id    # optional: what a single point shows on hover
+  # mode: auto      # auto (default), points or aggregate
   # tiles: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"   # raster tiles, the default
 ```
 
-The database groups the rows into the cells of a grid (at most 50,000 cells); the browser gathers them into
-clusters by zoom. A count or a sum sizes the circles, an average, min or max colours them. The browser needs the
+`mode` says what a circle is:
+
+- `points`: each row is a point, at its own place. A sum sizes the points by the row's value (below zero, in another colour the caption names); an
+  average, min or max sizes and colours them; with a row count they are all alike, and a count of a field greys the
+  rows without it.
+- `aggregate`: the database groups the rows into the cells of a grid (at most 50,000 cells) and the browser gathers
+  them into clusters by zoom. A count or a sum sizes the circles, an average, min or max colours them.
+- `auto`, the default: `points` when nearly every row has a place of its own (at least 9 distinct places for 10 rows),
+  as earthquakes do, else `aggregate`. It is decided on the rows the filters keep.
+
+Past 50,000 rows the map aggregates, whatever the mode. It opens on the area its rows cover. The browser needs the
 internet for the library and the tiles; the server does not. OpenStreetMap's own tiles are for light use: a board
 many people read sets its own `tiles`.
 

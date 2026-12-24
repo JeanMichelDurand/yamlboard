@@ -95,7 +95,7 @@ def test_a_cache_the_model_refuses_fails_the_schema(cache):
 # --- the schema and the loader agree -----------------------------------------------------------------------------
 
 VALUES = [None, True, False, 0, 1, 2, 7, -1, 1.5, 86401, "", "x", "a", "yes", "Off", "TRUE", "1", "2", "7", "auto", "all",
-          "All", "date", "Date", "int", "count", "Average", "distinctCount", " dateTime ", "HEURES", "Stacked_Column", "pie", "line", "Column", "stacked_bar", "zero", "Zero",
+          "All", "date", "Date", "int", "count", "Average", "distinctCount", " dateTime ", "HEURES", "Stacked_Column", "pie", "line", "Column", "stacked_bar", " points ", "zero", "Zero",
           "primary", "Secondary", "percent", "max", "day_between", "mois", "LR", "lr", "red", "#abc", " #A1B2C3 ",
           "#abcd", "10m", "1440m", "1441m", "24h", "25h", "1d", "2d", "86400", "86401", "1.5", "1e3", "ninechars",
           "https://t/{z}/{x}/{y}", "https://t/{z}/{x}", "ftp://t/{z}/{x}/{y}", [], ["a"], [1], [None], ["count"],

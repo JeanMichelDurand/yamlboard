@@ -855,6 +855,11 @@
           "description": "A field a single point shows on hover",
           "title": "Label"
         },
+        "mode": {
+          "$ref": "#/$defs/MapMode",
+          "default": "auto",
+          "description": "`points`: each row a point. `aggregate`: the rows gathered by place, then by zoom. `auto`: points when nearly every row has a place of its own, else aggregate. Past 50,000 rows, always aggregate"
+        },
         "tiles": {
           "default": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
           "description": "The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}`",
@@ -876,6 +881,23 @@
       ],
       "title": "MapDef",
       "type": "object"
+    },
+    "MapMode": {
+      "anyOf": [
+        {
+          "enum": [
+            "auto",
+            "points",
+            "aggregate"
+          ]
+        },
+        {
+          "pattern": "^\\s*([Aa][Gg][Gg][Rr][Ee][Gg][Aa][Tt][Ee]|[Pp][Oo][Ii][Nn][Tt][Ss]|[Aa][Uu][Tt][Oo])\\s*$",
+          "type": "string"
+        }
+      ],
+      "description": "What a circle of the map is: ``auto`` picks by how many rows have a place of their own.",
+      "title": "MapMode"
     },
     "MeasureDef": {
       "allOf": [
@@ -2046,9 +2068,18 @@
       "type": "string"
     },
     "sql": {
-      "description": "The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`)",
+      "description": "The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet",
       "title": "Sql",
       "type": "string"
+    },
+    "snippets": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder",
+      "title": "Snippets",
+      "type": "object"
     },
     "parameters": {
       "default": [],

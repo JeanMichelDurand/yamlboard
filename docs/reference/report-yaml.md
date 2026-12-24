@@ -18,7 +18,8 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `description` | text | none | A line under the title |
 | `active` | boolean | `true` | `false` hides the report (also read as `actif`) |
 | `datasource` | text | `default` | A connection's name in `datasources.yml` |
-| `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`) |
+| `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet |
+| `snippets` | mapping of text to text | none | SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder |
 | `parameters` | list of [parameters[]](#parameters) | none | The values bound into the SQL (also read as `customParameters`) |
 | `ranges` | list of [ranges[]](#ranges) | none | Two date parameters entered as one period |
 | `rules` | list of [rules[]](#rules) | none | Checks on parameter values, run in the board and again before any SQL |
@@ -167,6 +168,7 @@ Where a row is, for the Map view: its `lat` and `lon` fields (WGS84 degrees), an
 | `lat` | text | required | The latitude's number field, WGS84 degrees |
 | `lon` | text | required | The longitude's number field, WGS84 degrees |
 | `label` | text | none | A field a single point shows on hover |
+| `mode` | one of [map modes](#map-modes) | `auto` | `points`: each row a point. `aggregate`: the rows gathered by place, then by zoom. `auto`: points when nearly every row has a place of its own, else aggregate. Past 50,000 rows, always aggregate |
 | `tiles` | text | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | The background's raster tiles: an http(s) URL with `{z}`, `{x}` and `{y}` |
 | `attribution` | text | `© OpenStreetMap contributors` | The tiles' credit line |
 
@@ -240,6 +242,10 @@ One rule of a reader value: the readers it matches get `values`.
 ### Rules {#rule-values}
 
 `min`, `max`, `min_length`, `max_length`, `pattern`, `max_days`, `max_hours`
+
+### Map modes {#map-modes}
+
+`auto`, `points`, `aggregate`
 
 ### Empty cells {#empty-cells}
 
