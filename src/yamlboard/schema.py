@@ -891,6 +891,7 @@ def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
 DATASOURCES_FILE = "datasources.yml"
 ACCESS_FILE = "access.yml"  # who may read what (access.py): not a report either
 ACCESS_FILES = (ACCESS_FILE, "access.yaml")  # access.py reads either, as the reports' loader skips either
+CHANNELS_FILE = "channels.yml"  # where alerts go (channels.py): not a report either
 
 
 def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mapping[str, sn.Snippet]) -> dict[str, Any]:
@@ -953,7 +954,7 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
     for path in sorted(root.rglob("*.y*ml")):
         rel = path.relative_to(root)
         top = rel.parent == Path()
-        if (path.suffix not in (".yml", ".yaml") or (top and path.stem in (Path(DATASOURCES_FILE).stem, Path(ACCESS_FILE).stem))
+        if (path.suffix not in (".yml", ".yaml") or (top and path.stem in {Path(f).stem for f in (DATASOURCES_FILE, ACCESS_FILE, CHANNELS_FILE)})
                 or any(part.startswith(".") for part in rel.parts)):
             continue
         try:
