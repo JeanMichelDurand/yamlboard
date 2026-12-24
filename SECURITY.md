@@ -14,8 +14,10 @@ Security fixes go into the latest minor release, published as a new patch versio
 Please do not open a public issue. Report it privately through GitHub:
 [Security, Report a vulnerability](https://github.com/JeanMichelDurand/yamlboard/security/advisories/new).
 
-Say what an attacker can do, the version, and the steps or the report YAML that show it. The maintainer aims to
-answer within a week. Once a fix is released, the advisory is published with credit to you, unless you prefer otherwise.
+Say what an attacker can do, the version, and the steps or the report YAML that show it. Once a fix is released, the
+advisory is published with credit to you, unless you prefer otherwise.
+
+The same form takes [code of conduct](CODE_OF_CONDUCT.md) reports.
 
 ## What counts
 

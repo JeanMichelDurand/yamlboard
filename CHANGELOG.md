@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **`yamlboard run` shows readers Streamlit's viewer toolbar**, without the Deploy button and the developer options.
+  `STREAMLIT_CLIENT_TOOLBAR_MODE` or `--client.toolbarMode` overrides it; `yamlboard dev` keeps the default toolbar.
+
 ## 1.7.0 (2026-12-24)
 
 ### Added
