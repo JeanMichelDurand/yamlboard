@@ -204,6 +204,22 @@ def build() -> dict[str, Any]:
     for key in ("min", "max"):
         _retype(count["properties"][key], type=["integer", "string", "null"], minimum=0, pattern=r"^\s*\d+\s*$")
     count["anyOf"] = [{"properties": {k: {"not": {"type": "null"}}}, "required": [k]} for k in ("min", "max")]
+    alert = defs["Alert"]["properties"]
+    alert["parameters"]["additionalProperties"] = True  # left out by pydantic 2.6
+    for prop in defs["Change"]["properties"].values():
+        prop["anyOf"][0]["minimum"] = 0  # 0.0 from pydantic 2.6
+    _retype(alert["period"], anyOf=[{"type": "string", "enum": list(schema.ALERT_PERIODS)}, {"type": "null"}])
+    _retype(alert["notify"], anyOf=[{"type": "string"},
+                                    {"type": "array", "items": {"type": "string"}, "minItems": 1}])
+    _retype(alert["remind"], anyOf=[{"type": "string", "pattern": schema._REMIND.pattern,
+                                     "patternErrorMessage": "Write a duration (30m, 12h, 1d)"}, {"type": "null"}])
+    given = [{"properties": {k: {"not": {"type": "null"}}}, "required": [k]}
+             for k in ("above", "below", "outside", "change")]
+    yes = {"anyOf": [{"const": True}, {"const": 1},
+                     {"type": "string", "pattern": f"^({'|'.join(map(_any_case, ('true', 'yes', 'on', 't', 'y', '1')))})$"}]}
+    defs["Condition"]["anyOf"] = [*given, {"properties": {"no_data": yes}, "required": ["no_data"]}]
+    defs["Change"]["anyOf"] = [{"properties": {k: {"not": {"type": "null"}}}, "required": [k]}
+                               for k in ("above", "below")]
     for model, keys in _EMPTY_IS_DEFAULT.items():
         for key in keys:
             _or_null(defs[model]["properties"][key])
