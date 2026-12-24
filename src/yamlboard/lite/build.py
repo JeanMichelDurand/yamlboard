@@ -20,7 +20,8 @@ REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"
 PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
 SERVER_ONLY = {"__main__.py", "access.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py",
-               "export_cmd.py", "reference.py"}  # reference.py: the docs' reference page, written at build time
+               "export_cmd.py", "reference.py", "channels.py",
+               "alerts.py"}  # reference.py: the docs' reference page, written at build time
 
 
 def streamlit_config() -> dict[str, str]:
@@ -81,6 +82,7 @@ INDEX = """<!doctype html>
       files: {{
         ...Object.fromEntries(files.map((p) => [p, {{ url: url(p) }}])),
         "gallery_base.txt": {{ data: new URL("gallery/", location.href).href }},
+        "page_base.txt": {{ data: location.origin + location.pathname }},
       }},
     }}, document.getElementById("root"));
   </script>

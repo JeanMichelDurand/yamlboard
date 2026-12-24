@@ -1,0 +1,214 @@
+"""Where alerts go: the channels of ``channels.yml``, and the interface a sender implements
+(``docs/design/alerts-delivery.md``). Server-only: lite has no ``alert`` command.
+
+A sender is a ``Channel`` subclass registered under its ``type``, in a module of ``yamlboard.senders``::
+
+    @register("email")
+    class Email(Channel):
+        to: list[str]
+        password: str = ""
+
+        def send(self, message: Message) -> None: ...
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
+
+import yaml
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from yamlboard.engine import _ENV, expand_env
+
+_KEYS = ("operations", "url", "channels")
+
+
+class ChannelError(ValueError):
+    """``channels.yml``, or one of its channels, is not usable."""
+
+
+class DeliveryError(RuntimeError):
+    """A message did not reach its channel. Its text holds no secret."""
+
+
+@dataclass(frozen=True)
+class Line:
+    """What changed for one group of an alert, or for the whole alert (``group`` None)."""
+
+    event: str  # "start", "reminder" or "end"
+    group: str | None  # "region: North"
+    value: str  # as text, such as "42" or "no data"; "" for a failed check
+    since: str  # when the channel was first told, ISO-8601 UTC
+    link: str | None = None  # the report filtered to this group; None without `url` in channels.yml
+
+
+@dataclass(frozen=True)
+class Message:
+    """One alert's changes for one channel. A sender may format the parts, or send ``subject()`` and ``text()``."""
+
+    kind: str  # "alert", or "failure": the check itself failed
+    report: str  # the report's id, or its file when it did not load
+    title: str  # the report's title
+    alert: str  # the alert's name; "" when the report did not load
+    lines: tuple[Line, ...]
+    limit: str = ""  # "below 100"
+    period: str = ""  # "2026-12-23", "2026-12-14 to 2026-12-20"; "" for the whole result
+    note: str = ""  # the author's `message`
+    link: str | None = None  # the report with the alert's period
+    error: str = ""  # a failed check's reason
+
+    def subject(self) -> str:
+        name = self.alert or self.title
+        if self.kind == "failure":
+            word = {"start": "failed", "reminder": "still fails", "end": "works again"}[self.lines[0].event]
+            return f"[yamlboard] Check {word}: {name}"
+        counts = [(sum(x.event == e for x in self.lines), word)
+                  for e, word in (("start", "started"), ("reminder", "still on"), ("end", "ended"))]
+        return f"[yamlboard] {name}: " + ", ".join(f"{n} {word}" for n, word in counts if n)
+
+    def text(self) -> str:
+        """The whole message as plain text."""
+        out = [f"{self.alert} (report {self.title})" if self.alert else f"Report {self.title}"]
+        out += [f"{label}: {value}" for label, value in
+                (("Limit", self.limit), ("Period", self.period), ("Error", self.error)) if value]
+        if self.kind == "alert":
+            for x in self.lines:
+                what = {"start": "started", "reminder": "still on", "end": "ended"}[x.event]
+                line = f"- {what}: {x.group + ': ' if x.group else ''}{x.value} (since {x.since})"
+                out.append(line + (f"\n  {x.link}" if x.link and x.group else ""))
+        if self.note:
+            out.append(self.note)
+        if self.link:
+            out.append(f"Open the report: {self.link}")
+        return "\n".join(out)
+
+
+class Channel(BaseModel):
+    """A sender's settings, the keys of its entry besides ``type``, and how it sends."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    def send(self, message: Message) -> None:
+        """Deliver ``message``; raise on any failure. Set a timeout on every network call and do not retry: the
+        next check sends again. Log nothing that holds a setting."""
+        raise NotImplementedError
+
+
+TYPES: dict[str, type[Channel]] = {}
+
+
+def register(name: str) -> Callable[[type[Channel]], type[Channel]]:
+    def add(cls: type[Channel]) -> type[Channel]:
+        TYPES[name] = cls
+        return cls
+
+    return add
+
+
+@dataclass(frozen=True)
+class Channels:
+    """``channels.yml``. Values keep their ``${VAR}`` until a message is sent."""
+
+    entries: dict[str, dict[str, Any]] = field(default_factory=dict)
+    operations: str | None = None  # the channel told when a check fails
+    url: str | None = None  # the board's address, for links
+
+    def problems(self) -> list[str]:
+        """What ``validate`` refuses, read without the environment's secrets."""
+        import yamlboard.senders  # noqa: F401 — registers the types
+
+        out = []
+        for name, entry in self.entries.items():
+            cls = TYPES.get(str(entry.get("type")))
+            if cls is None:
+                out.append(f"channel {name!r}: unknown type {entry.get('type')!r} "
+                           f"(known: {', '.join(sorted(TYPES)) or 'none'})")
+                continue
+            settings = {k: v for k, v in entry.items() if k != "type"}
+            unknown = sorted(set(settings) - set(cls.model_fields))
+            missing = sorted(k for k, f in cls.model_fields.items() if f.is_required() and k not in settings)
+            out += [f"channel {name!r}: unknown key {k!r}" for k in unknown]
+            out += [f"channel {name!r}: {k!r} is missing" for k in missing]
+            if not unknown and not missing and not _ENV.search(str(settings)):
+                try:
+                    cls.model_validate(settings)
+                except ValidationError as e:
+                    out.append(f"channel {name!r}: {_details(e)}")
+        if self.operations is not None and self.operations not in self.entries:
+            out.append(f"operations: unknown channel {self.operations!r}")
+        return out
+
+    def deliver(self, name: str, message: Message) -> None:
+        """Send ``message`` to channel ``name``, its ``${VAR}`` replaced from the environment; DeliveryError if it
+        could not be, with those values taken out of the reason."""
+        import yamlboard.senders  # noqa: F401 — registers the types
+
+        secrets: dict[str, str] = {}
+        try:
+            entry = dict(self.entries[name])
+            cls = TYPES[str(entry.pop("type", None))]
+        except KeyError as e:
+            raise DeliveryError(f"channel {name!r}: unknown channel or type {e}") from None
+        try:
+            cls.model_validate(_expanded(entry, secrets)).send(message)
+        except Exception as e:  # noqa: BLE001 — whatever a sender raises is a failed delivery
+            reason = _details(e) if isinstance(e, ValidationError) else f"{type(e).__name__}: {e}"
+            for value in sorted(secrets, key=len, reverse=True):
+                reason = reason.replace(value, f"${{{secrets[value]}}}")
+            raise DeliveryError(f"channel {name!r}: {reason}") from None
+
+
+def _details(e: ValidationError) -> str:
+    """Pydantic's reasons without the values it was given, which may be secrets."""
+    return "; ".join(f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors())
+
+
+def _expanded(value: Any, secrets: dict[str, str]) -> Any:
+    """``value`` with every ``${VAR}`` of its texts replaced, each replacement noted in ``secrets``."""
+    if isinstance(value, dict):
+        return {k: _expanded(v, secrets) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expanded(v, secrets) for v in value]
+    if not isinstance(value, str):
+        return value
+    out = expand_env(value)  # raises, naming the variable, when one is not set
+    for var in _ENV.findall(value):
+        for form in _forms(expand_env(f"${{{var}}}")):
+            secrets[form] = var
+    return out
+
+
+def _forms(secret: str) -> set[str]:
+    """``secret`` as an error may quote it: whole, URL-encoded or decoded, and, when it is a URL, the parts an HTTP
+    library names alone (a webhook's token is its path)."""
+    found = {secret}
+    try:
+        url = urlsplit(secret)
+    except ValueError:  # not a URL after all
+        url = None
+    if url and url.scheme and url.netloc:
+        found |= {url.path, url.query, url.password or "", f"{url.path}?{url.query}" if url.query else ""}
+        found |= set(url.path.split("/")[-1:])  # the last segment alone: the token of most webhooks
+    found |= {form(v) for v in found for form in (unquote, unquote_plus, quote_plus, lambda x: quote(x, safe=""))}
+    return found - {"", "/"}
+
+
+def load(path: str | Path) -> Channels:
+    """The channels of a file; none when there is no file."""
+    path = Path(path)
+    if not path.exists():
+        return Channels()
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise ChannelError(f"{path}: invalid YAML: {e}") from e
+    entries = data.get("channels", {}) if isinstance(data, dict) else None
+    if (not isinstance(entries, dict) or set(data) - set(_KEYS)
+            or not all(isinstance(v, dict) for v in entries.values())):
+        raise ChannelError(f"{path}: expected the keys {', '.join(_KEYS)}, each of `channels` a mapping with a `type`")
+    return Channels({str(k): v for k, v in entries.items()}, data.get("operations"), data.get("url"))
+

@@ -1,0 +1,81 @@
+---
+title: "Alert channels: email, Slack and Teams"
+description: "Define in channels.yml where yamlboard's alerts go: an SMTP server, a Slack incoming webhook or a Microsoft Teams Workflows webhook, with secrets taken from the environment."
+---
+
+# Alert channels: email, Slack and Teams
+
+An alert names the channels it goes to (`notify`). The channels are defined once, in `channels.yml` in the reports
+folder (or the file `--channels` names):
+
+```yaml
+url: https://board.example.com   # optional: the board's address, for the links in messages
+operations: ops                  # optional: the channel told when a check fails
+channels:
+  sales-team:                    # the name `notify` gives
+    type: email
+    host: smtp.example.com
+    sender: board@example.com
+    to: [sales@example.com]
+    user: board@example.com
+    password: ${SMTP_PASSWORD}
+  shops:
+    type: teams
+    webhook: ${TEAMS_WEBHOOK}
+  ops:
+    type: slack
+    webhook: ${SLACK_WEBHOOK}
+```
+
+`${VAR}` is replaced from the environment when a message is sent, so the file can be committed. A webhook address is
+a secret, as a password is: whoever has it can post.
+
+## What a message holds
+
+The alert's name and its report, the limit, the period, each group that changed with its value and since when, the
+author's message, and links that open the report with the same filters (when `url` is set). One message lists every
+group of an alert that changed.
+
+`operations` names the channel that is told when a check fails, so that silence means all is well. It can be of any
+type, and its message gives the error.
+
+Slack and Teams limit the size of a message (40,000 characters, 28 KB). A longer list is cut: the message says how
+many groups it leaves out, and the subject still counts them all. In those two, an error or an author's
+message over 2,000 characters is shortened too. An email is never cut.
+
+A delivery that fails is not retried at once: the next check sends the message again.
+
+## Email
+
+| Key | Value |
+|---|---|
+| `host` | the SMTP server |
+| `sender` | the `From` address |
+| `to` | a list of addresses, or one text with commas between them (`${ALERT_TO}`) |
+| `security` | `starttls` (default, port 587), `ssl` (TLS from the start, 465) or `none` (25) |
+| `port` | when the server does not use the usual one |
+| `user`, `password` | to sign in; both or neither, and never with `security: none` |
+
+Messages are plain text. The server's certificate is verified. When the server refuses one of the addresses, the
+delivery fails although the others received the message, and they receive it again at each check until the address
+is corrected.
+
+## Slack
+
+[Create an incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) for the
+channel (a Slack app with *Incoming Webhooks* on), and give its address as `webhook`.
+
+## Microsoft Teams
+
+Use a webhook of the **Workflows** app. The older connector webhooks (*Incoming Webhook* under *Connectors*) were
+[retired by Microsoft in May 2026](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook)
+and no longer work.
+
+1. In Teams, open the channel's **More options (…)**, then **Workflows**.
+2. Choose the template **Send webhook alerts to a channel** (or *to a chat*). yamlboard does not sign in, so the
+   templates limited to specific people or to your organisation do not fit.
+3. Save, copy the webhook address, and give it as `webhook`.
+
+The message is an Adaptive Card, posted under the Workflows bot's name. A workflow belongs to the person who created
+it: add a co-owner, so that it outlives their account. yamlboard learns that the workflow accepted the message, not
+that the card was posted; the workflow's run history shows that.

@@ -9,7 +9,7 @@ import pytest
 
 from yamlboard import dbt
 from yamlboard.cli import main
-from yamlboard.schema import FieldType, load_report
+from yamlboard.schema import Aggregation, FieldType, load_report
 
 
 def model(name, columns, **node):
@@ -67,7 +67,9 @@ def test_drafted_reports_validate_and_run(tmp_path, monkeypatch, capsys):
     fields = report.field_map
     assert fields["order_id"].measures == ("count_distinct",)
     assert fields["amount"].type is FieldType.NUMBER
+    assert fields["amount"].measures == tuple(Aggregation)  # none listed: all its type allows
     assert not fields["tags"].filterable and not fields["tags"].groupable_rows
+    assert fields["tags"].measures == ()  # nor counted: not every database can count an array distinct
     assert report.view.rows == ("ordered_on",) and report.view.measures[0].field == "amount"
     assert report.description == "One row per order."
     assert "Refunds: excluded." in report.readme
@@ -80,10 +82,12 @@ def test_what_cannot_be_drafted():
         model("bare", {}),
         model("nested", {"address": {"data_type": "struct"}, "address.city": {}, "a:b": {}}),
         model("access", {"a": {}}),
+        model("channels", {"a": {}}),
     ))
     assert sorted(drafted.skipped) == ["model.shop.bare", "model.shop.eph"]
     assert [f["name"] for f in drafted.reports["nested"]["result_columns"]] == ["address"]
     assert "access-report" in drafted.reports  # access.yml is the folder's sign-in file
+    assert "channels-report" in drafted.reports  # channels.yml says where alerts go
 
 
 def test_same_name_in_two_packages_and_selection():
@@ -95,9 +99,30 @@ def test_same_name_in_two_packages_and_selection():
         dbt.draft(data, select=["nope"])
 
 
+def test_an_alert_on_a_drafted_report(tmp_path, monkeypatch, capsys):
+    with duckdb.connect(str(tmp_path / "warehouse.duckdb")) as con:
+        con.execute("CREATE SCHEMA marts; CREATE TABLE marts.sales (country VARCHAR, amount DECIMAL(10,2))")
+        con.execute("INSERT INTO marts.sales VALUES ('FR', 10), ('DE', 1)")
+    monkeypatch.chdir(tmp_path)  # the run log and the alert state
+    sales = model("sales", {"country": {"data_type": "varchar"}, "amount": {"data_type": "decimal(10,2)"}})
+    assert written(tmp_path, manifest(sales)) == 0
+    reports = tmp_path / "reports"
+    (reports / "datasources.yml").write_text(f'default: "duckdb:///{(tmp_path / "warehouse.duckdb").as_posix()}"\n')
+    (reports / "channels.yml").write_text(
+        'channels:\n  team: {type: slack, webhook: "https://hooks.slack.invalid/x"}\n')
+    with (reports / "sales.yml").open("a", encoding="utf-8") as f:
+        f.write("alerts:\n  - name: High sales\n    measure: {field: amount, aggregation: sum}\n"
+                "    by: country\n    when: {above: 5}\n    notify: [team]\n")
+    assert main(["validate", str(reports)]) == 0
+    capsys.readouterr()
+    assert main(["alert", str(reports), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "High sales" in out and "FR" in out and "DE" not in out
+
+
 def test_adapter_without_median():
     data = manifest(model("m", {"x": {"data_type": "int"}}), adapter="bigquery")
-    assert "median" not in dbt.draft(data).reports["m"]["result_columns"][0]["measures"]
+    assert "measures" not in dbt.draft(data).reports["m"]["result_columns"][0]  # ``dialects.as_offered`` trims them
 
 
 def test_existing_files_and_reports_are_kept(tmp_path, capsys):

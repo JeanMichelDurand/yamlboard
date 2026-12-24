@@ -40,7 +40,7 @@ _TYPES = {
 _BY_WORD = {word: ftype for ftype, words in _TYPES.items() for word in words}
 _COMPLEX = re.compile(r"\[|<|^\s*(array|struct|map|record|variant|object|json|jsonb|super)\b", re.IGNORECASE)
 # Top-level files the reports folder reads as settings, not reports (``schema.load_reports``).
-_RESERVED = {"datasources", "access"}
+_RESERVED = {"datasources", "access", "channels"}
 
 
 class ManifestError(ValueError):
@@ -112,9 +112,9 @@ def draft(manifest: Mapping[str, Any], datasource: str = "default", select: Iter
         fields = []
         for column, info in columns:
             data_type = info.get("data_type")
-            drafted = discover.draft_field(column, field_type(data_type), dialect.has_median)
-            if _COMPLEX.search(data_type or ""):  # an array or a struct: shown, not filtered or grouped
-                drafted = {k: drafted[k] for k in ("name", "type", "label")}
+            drafted = discover.draft_field(column, field_type(data_type))
+            if _COMPLEX.search(data_type or ""):  # an array or a struct: shown, not filtered, grouped or counted
+                drafted = {k: drafted[k] for k in ("name", "type", "label")} | {"measures": []}
             fields.append(drafted)
         selected = ",\n".join(f"  {dialect.quote(c) if info.get('quote') else dialect.ref(c)}" for c, info in columns)
         report: dict[str, Any] = {

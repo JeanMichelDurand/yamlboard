@@ -10,7 +10,7 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
-from yamlboard.schema import ACCESS_FILE, DATASOURCES_FILE
+from yamlboard.schema import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE
 
 _made: set[Path] = set()
 
@@ -44,7 +44,7 @@ def write(files: Iterable[tuple[str, bytes]]) -> Path:
             dest = root.joinpath(*parts)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
-        if not any(p.is_file() and p.suffix in (".yml", ".yaml") and p.relative_to(root) not in (Path(DATASOURCES_FILE), Path(ACCESS_FILE))
+        if not any(p.is_file() and p.suffix in (".yml", ".yaml") and p.relative_to(root) not in (Path(DATASOURCES_FILE), Path(ACCESS_FILE), Path(CHANNELS_FILE))
                    for p in root.rglob("*")):
             raise UploadError("no report (.yml or .yaml file) in this folder")
     except BaseException:

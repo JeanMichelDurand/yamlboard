@@ -7,7 +7,7 @@ import streamlit as st
 
 from yamlboard import dev_state, discover
 from yamlboard import query as q
-from yamlboard.engine import dialect_of, engine_for
+from yamlboard.engine import engine_for
 from yamlboard.schema import FieldType, sql_binds
 
 url = st.session_state.url
@@ -77,7 +77,6 @@ with st.container(border=True):
         if st.form_submit_button("Draft the YAML", icon=":material/edit_document:", type="primary", disabled=stale):
             report = discover.draft_report(res["sql"], df, title.strip() or "New report",
                                            {name: types[name] for name in sql_binds(res["sql"])},
-                                           datasource.strip() or "default",
-                                           has_median=dialect_of(engine_for(url)).has_median)
+                                           datasource.strip() or "default")
             dev_state.set_yaml(discover.to_yaml(report))
             st.switch_page(dev_state.page("report"))
