@@ -82,6 +82,8 @@ def field_type(data_type: str | None) -> FieldType:
 def draft(manifest: Mapping[str, Any], datasource: str = "default", select: Iterable[str] = ()) -> Draft:
     """Draft a report per model. ``select``: only these models, by name or unique id."""
     models = {key: node for key, node in manifest["nodes"].items() if node.get("resource_type") == "model"}
+    # Counted over every model, not the selection: a model's file name does not depend on ``--select``.
+    names = Counter(discover._slug(m["name"]) for m in models.values())
     wanted = set(select)
     if wanted:
         unknown = wanted - set(models) - {m["name"] for m in models.values()}
@@ -90,7 +92,6 @@ def draft(manifest: Mapping[str, Any], datasource: str = "default", select: Iter
         models = {k: m for k, m in models.items() if k in wanted or m["name"] in wanted}
     adapter = (manifest.get("metadata") or {}).get("adapter_type") or ""
     dialect = DIALECTS.get(_ADAPTERS.get(adapter, adapter), Dialect())
-    names = Counter(discover._slug(m["name"]) for m in models.values())
 
     out = Draft()
     for key, model in sorted(models.items()):

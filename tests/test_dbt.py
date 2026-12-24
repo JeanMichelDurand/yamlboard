@@ -90,7 +90,7 @@ def test_same_name_in_two_packages_and_selection():
     data = manifest(model("users", {"a": {}}), model("other", {"a": {}}))
     data["nodes"]["model.crm.users"] = model("users", {"a": {}})
     assert set(dbt.draft(data).reports) == {"shop-users", "crm-users", "other"}
-    assert set(dbt.draft(data, select=["model.crm.users"]).reports) == {"users"}
+    assert set(dbt.draft(data, select=["model.crm.users"]).reports) == {"crm-users"}
     with pytest.raises(dbt.ManifestError, match="no such model: nope"):
         dbt.draft(data, select=["nope"])
 
