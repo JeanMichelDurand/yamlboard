@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 (2026-12-24)
 
 ### Added
 - **Databricks SQL, BigQuery and SQL Server/Azure SQL datasources**, each a dialect class in `dialects.py` and an
@@ -27,6 +27,10 @@
   `{"field": "order_date", "values": ["2026-01-01", "2026-03-31"]}`.
 
 ### Changed
+- **Streamlit's usage statistics are off by default** with `yamlboard run` and `yamlboard dev`, from a pip install
+  and from the executables, as in the Docker image. `STREAMLIT_BROWSER_GATHER_USAGE_STATS=true` or
+  `--browser.gatherUsageStats=true` turns them on.
+- **No macOS executable** in this release: install the PyPI package on macOS.
 - The values a filter picks from are read with `GROUP BY`, not `SELECT DISTINCT` (same rows): SQL Server orders a
   `DISTINCT` only by what it selects.
 

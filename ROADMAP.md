@@ -56,7 +56,7 @@ month or more); sizes are estimates.
 | JSON Schema for report files | Autocompletion and inline errors in VS Code and JetBrains, no plugin | P1 | S | Merged |
 | Dashboard parity: maps in cells, shared date picker | Dashboards catch up with reports | P1 | L | Merged |
 | SQL snippets shared across reports | One definition of a metric, reused | P1 | M | Merged |
-| Streamlit's usage statistics off by default | The Docker image turns them off, a pip install does not | P1 | XS | To do |
+| Streamlit's usage statistics off by default | The Docker image turns them off, a pip install does not | P1 | XS | Merged |
 
 ## 1.8: alerts, Plotly, dbt
 
