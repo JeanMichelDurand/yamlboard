@@ -40,7 +40,7 @@ are merged.
 | 5. Approved by security | 1.11 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
 | 6. Easy to adopt | 1.12 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
 
-Then the target. Versions after 1.12 are planned from what those companies ask for.
+Then the target. 1.13 opens yamlboard to sources beyond SQL; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
@@ -89,6 +89,8 @@ month or more); sizes are estimates.
 | Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
 | "Send to dashboard" on a report, into a worklist the editor opens | Collect charts while exploring, arrange them later | P1 | M |
 | Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
+| Amazon Redshift datasource | A common warehouse still missing | P2 | M |
+| TimescaleDB, tested and documented | It is a PostgreSQL extension, so the PostgreSQL datasource should reach it: to prove, then add its time buckets | P2 | S |
 
 - Reports stay files in Git. The storage holds people's states and dashboards, never a report's SQL or its results.
 - A shared dashboard shows each reader only the reports and rows they may see.
@@ -133,13 +135,25 @@ month or more); sizes are estimates.
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
 | Report packs to copy: PostgreSQL activity, warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
 | UI translations, French first | Readers are not all English speakers | P2 | M |
-| Redshift, ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
+| InfluxDB 3 datasource | Time series next to business data. Version 3 is queried in SQL; versions 1 and 2 are not, and are left out | P2 | M |
+| ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
+
+## 1.13: beyond SQL
+
+| Feature | Why | Priority | Size |
+|---|---|---|---|
+| Design: a report on a source that is not queried in SQL | Every report relies on SQL today: the filters, groups and rights are added around the query. The same guarantees are needed without it | P1 | M |
+| Neo4j datasource (Cypher) | Explore a graph with the graph view that reports already have | P1 | XL |
+| ArangoDB datasource (AQL) | The same, for ArangoDB users | P2 | L |
+| Prometheus and Datadog as datasources | Chart their metrics next to SQL data | P3 | XL |
+
+- One graph database first, to prove the design; the second reuses it.
+- A source is added only if a reader can still do no more than the report allows, with every value bound.
 
 ## Later, on demand
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
-| Prometheus and Datadog as datasources | Chart their metrics next to SQL data. Neither is queried in SQL, which every report relies on: needs a design first | P3 | XL |
 | Snowflake Native App | One install from Snowflake, after Streamlit in Snowflake. Custom components are not supported there, so with fewer features | P3 | L |
 | Draft a report from a question with an AI model and your own key, in the dev app | Optional helper | P3 | L |
 | macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |
