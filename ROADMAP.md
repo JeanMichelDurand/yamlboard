@@ -60,24 +60,19 @@ month or more); sizes are estimates.
 
 ## 1.8: alerts, Plotly, dbt
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| Alerts declared in a report's YAML, checked by a `yamlboard alert` command ([design](docs/design/alerts.md)) | Know that a number crossed a limit without opening the board | P1 | L |
-| Alerts by email, Slack and Microsoft Teams (Workflows webhook) | They arrive where people already look | P1 | M |
-| All standard aggregation functions by default, optional allow-list | A reader gets every common aggregate without the developer listing them; an allow-list still narrows it | P1 | S |
-| Plotly as a chart engine, chosen for the whole board | Teams that built on Plotly or Dash keep their charts. Charts use Vega-Lite today, which stays the default | P1 | L |
-| dbt integration: draft reports from a dbt project's models, with their descriptions | dbt users write SQL as code already | P1 | M |
-| TimescaleDB, tested and documented | Needed by a team that had no connector for it. It is a PostgreSQL extension, so the PostgreSQL datasource should reach it: to prove, then add its time buckets | P1 | S |
-| Contributing guide, security policy, code of conduct, issue forms | The first files a company looks for | P1 | S |
-| JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
-| Share a report from the lite app through a link | The demo becomes a lightweight product | P2 | M |
-| Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
-| Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
-| Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| Alerts declared in a report's YAML, checked by a `yamlboard alert` command ([design](docs/design/alerts.md)) | Know that a number crossed a limit without opening the board | P1 | L | Merged |
+| Alerts by email, Slack and Microsoft Teams (Workflows webhook) | They arrive where people already look | P1 | M | Merged; not yet sent for real |
+| All standard aggregation functions by default, optional allow-list | A reader gets every common aggregate without the developer listing them; an allow-list still narrows it | P1 | S | Merged |
+| Plotly as a chart engine, chosen for the whole board | Teams that built on Plotly or Dash keep their charts. Charts use Vega-Lite today, which stays the default | P1 | L | Merged |
+| dbt integration: draft reports from a dbt project's models, with their descriptions | dbt users write SQL as code already | P1 | M | Merged |
+| TimescaleDB, tested and documented | Needed by a team that had no connector for it. It is a PostgreSQL extension, so the PostgreSQL datasource should reach it: to prove, then add its time buckets | P1 | S | Merged |
+| Contributing guide, security policy, code of conduct, issue forms | The first files a company looks for | P1 | S | Merged |
+| Share a report from the lite app through a link | The demo becomes a lightweight product | P2 | M | Merged |
 
 - Alerts need no storage and no server of their own: cron, Kubernetes or CI runs the command.
 - A channel hears of a change (firing, resolved), not of every check.
-- What is not ready of the embedding work comes first in 1.9.
 - dbt is read from the `manifest.json` it writes, so yamlboard does not need dbt installed. The report selects from the
   model's table; its SQL stays in the dbt project.
 
@@ -95,7 +90,12 @@ month or more); sizes are estimates.
 | REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L |
 | InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
 | Amazon Redshift datasource | A common warehouse still missing | P2 | M |
+| JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
+| Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
+| Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
+| Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
 
+- Embedding, left from 1.8, comes first, with the reader identity and the Snowflake and Databricks apps.
 - Reports stay files in Git. The storage holds people's states and dashboards, never a report's SQL or its results.
 - A shared dashboard shows each reader only the reports and rows they may see.
 - A source without SQL is called with the author's own request; its answer, limited in size, is loaded into DuckDB, as

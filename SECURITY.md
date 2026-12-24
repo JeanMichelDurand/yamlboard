@@ -6,8 +6,8 @@ Security fixes go into the latest minor release, published as a new patch versio
 
 | Version | Supported |
 |---|---|
-| 1.7.x | Yes |
-| 1.6.x and older | No: upgrade with `pip install -U yamlboard` |
+| 1.8.x | Yes |
+| 1.7.x and older | No: upgrade with `pip install -U yamlboard` |
 
 ## Reporting a vulnerability
 
