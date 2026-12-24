@@ -42,6 +42,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
+| `src/yamlboard/dbt.py` | `yamlboard dbt`: draft reports from a dbt `manifest.json` |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
 | `src/yamlboard/fetch.py`, `pull_script.py`, `cases.py` | `yamlboard fetch`: production logs over SSH, kept 24 h |
@@ -65,7 +66,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back: no `SELECT *`
   loaded into pandas to filter there.
 - **UTC inside** (`times.py`): ISO-8601 in and out, naive datetimes are UTC.
-- **Pure modules stay pure.** `schema`, `query`, `dialects`, `discover`, `files`, `dashboards`, `settings`, `charts`
+- **Pure modules stay pure.** `schema`, `query`, `dialects`, `discover`, `files`, `dbt`, `dashboards`, `settings`, `charts`
   import no Streamlit at module level and are tested without it. Streamlit code lives in the pages and `report_view`.
 - **Lite has no Python DuckDB and no real pyarrow.** Code that lite imports (everything outside `build.SERVER_ONLY`)
   must not import `duckdb`, nor need `st.data_editor` or Arrow. Results travel as JS arrays (`lite/duck.py`).

@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode
@@ -270,6 +270,14 @@ def draft_report(
     report["sql"] = sql.strip().rstrip(";").rstrip() + "\n"
     report["result_columns"] = fields
 
+    columns = {str(c): result[c] for c in result.columns}
+    return with_opening(report, lambda name: 0 < columns[name].dropna().astype(str).nunique() <= len(PALETTE))  # as text: a list cell is unhashable
+
+
+def with_opening(report: dict[str, Any], splits: Callable[[str], bool] = lambda name: False) -> dict[str, Any]:
+    """``report`` with the ``view`` (and ``map``) its drafted ``result_columns`` open on (see ``draft_report``).
+    ``splits``: whether a text field has few enough values to split by; never, with no rows to tell."""
+    fields = report["result_columns"]
     temporal = next((f for f in fields if "grains" in f), None)
     text = next((f for f in fields if f.get("groupable")), None)
     place = draft_map(fields)
@@ -278,9 +286,7 @@ def draft_report(
     view: dict[str, Any] = {}
     if temporal:
         view |= {"rows": [temporal["name"]], "grains": {temporal["name"]: "month"}}
-        columns = {str(c): result[c] for c in result.columns}
-        split = next((f for f in fields if f.get("groupable")   # as text: a list cell (an array) is unhashable
-                      and 0 < columns[f["name"]].dropna().astype(str).nunique() <= len(PALETTE)), None)
+        split = next((f for f in fields if f.get("groupable") and splits(f["name"])), None)
         if split:
             view["columns"] = [split["name"]]
     elif text:

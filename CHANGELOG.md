@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **Reports drafted from a dbt project.** `yamlboard dbt target/manifest.json reports/` writes a report file per model
+  that has a table and documented columns, typed by their `data_type`, with the model's and columns' descriptions.
+  dbt is not needed, and a file already there is kept. See `docs/how-to/dbt.md`.
 - **Databricks SQL, BigQuery and SQL Server/Azure SQL datasources**, each a dialect class in `dialects.py` and an
   extra: `databricks` (databricks-sqlalchemy), `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, with Microsoft's
   ODBC Driver 18). BigQuery and SQL Server have no exact median aggregate: a report offering `median` is refused
