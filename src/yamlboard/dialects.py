@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+from contextlib import closing
 from datetime import datetime, timezone
+from functools import cached_property
 from typing import Any
 
-from yamlboard.schema import Aggregation, Grain
+from yamlboard.schema import Aggregation, Grain, Report
 
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # Reserved words: a plain name that is one of them is quoted. DuckDB's from ``duckdb_keywords()``, PostgreSQL's
@@ -59,6 +61,12 @@ class Dialect:
     names: tuple[str, ...] = ()
     reserved = frozenset(_DUCKDB_WORDS.split()) | frozenset(_POSTGRES_WORDS.split())
     has_median = True
+
+    @property
+    def default_median(self) -> bool:
+        """Whether a field that lists no ``measures`` is offered a median (``as_offered``)."""
+        return self.has_median
+
     # Left out of the dev app's table list, compared in lower case.
     system_schemas: tuple[str, ...] = ("information_schema", "pg_catalog", "pg_toast")
     # The characters a LIKE pattern treats as special, escaped with a backslash in a ``contains`` filter.
@@ -427,6 +435,18 @@ class SQLite(Dialect):
     def median(self, expr: str) -> str:
         return f"median({expr})"
 
+    @cached_property
+    def default_median(self) -> bool:
+        """Asked of this Python's SQLite, which may lack the function: a listed median is left to fail there."""
+        import sqlite3
+
+        with closing(sqlite3.connect(":memory:")) as connection:
+            try:
+                connection.execute("SELECT median(1)")
+            except sqlite3.OperationalError:
+                return False
+        return True
+
     def utc_session(self) -> None:
         return None
 
@@ -451,6 +471,18 @@ ORDER BY cid"""
 DIALECTS: dict[str, Dialect] = {n: d for d in (DuckDB(), Postgres(), Snowflake(), Databricks(), BigQuery(),
                                           SQLServer(), Oracle(), MariaDB(), SQLite())
                                 for n in (d.names or (d.name,))}
+
+
+def as_offered(report: Report, dialect: Dialect) -> Report:
+    """``report`` as ``dialect`` offers it: no median on the fields that list no ``measures`` where the database has
+    none. A listed one stays, and is refused (``engine``, ``query``)."""
+    if dialect.default_median:
+        return report
+    fields = tuple(
+        f if "measures" in f.model_fields_set or Aggregation.MEDIAN not in f.measures else
+        f.model_copy(update={"measures": tuple(a for a in f.measures if a is not Aggregation.MEDIAN)})
+        for f in report.fields)
+    return report.model_copy(update={"fields": fields})
 
 
 def for_name(name: str) -> Dialect:

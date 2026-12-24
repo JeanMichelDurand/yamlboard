@@ -2,6 +2,7 @@ from datetime import date
 
 import pandas as pd
 import pytest
+import yaml
 
 from yamlboard import discover
 from yamlboard import query as q
@@ -84,15 +85,15 @@ def test_infer_type(warehouse):
 
 def test_draft_yaml_has_no_aliases():
     """Fields drafted alike share one list: the YAML writes it out each time, not as &id001 / *id001."""
-    df = pd.DataFrame({"a": [1.5], "b": [2.5], "c": [3.5]})
+    df = pd.DataFrame({"a_id": [1], "b_id": [2], "c_id": [3]})
     text = discover.to_yaml(discover.draft_report("SELECT 1", df, "T"))
     assert "&id" not in text and "*id" not in text
-    assert text.count("measures: [sum, avg, min, max, median]") == 3
+    assert text.count("measures: [count_distinct]") == 3
 
 
 def test_draft_field_permissions():
     assert discover.draft_field("customer_id", FieldType.INTEGER)["measures"] == ["count_distinct"]
-    assert discover.draft_field("valid", FieldType.INTEGER)["measures"] == discover.NUMBER_MEASURES
+    assert "measures" not in discover.draft_field("valid", FieldType.INTEGER)   # none listed: all its type allows
     assert discover.draft_field("region", FieldType.STRING)["groupable"] is True
     assert discover.draft_field("CreatedAt", FieldType.TIMESTAMP)["label"] == "Created at"
 
@@ -105,7 +106,7 @@ def test_identifiers_count_distinct(name):
 
 @pytest.mark.parametrize("name", ["valid", "paid", "rapid_count", "idle_minutes", "guidance", "amount"])
 def test_words_holding_id_still_sum(name):
-    assert discover.draft_field(name, FieldType.INTEGER)["measures"] == discover.NUMBER_MEASURES
+    assert "measures" not in discover.draft_field(name, FieldType.INTEGER)
 
 
 def test_draft_splits_only_by_a_text_the_palette_can_colour():
@@ -240,15 +241,6 @@ def test_to_url_keeps_a_duckdb_db_file_and_a_missing_one_on_duckdb(tmp_path):
     assert discover.to_url(str(tmp_path / "missing.db")).startswith("duckdb:///")
 
 
-def test_draft_offers_no_median_where_the_database_has_none():
-    df = pd.DataFrame({"amount": [1.5, 2.0], "region": ["a", "b"]})
-    with_median = discover.draft_report("select 1", df, "R")
-    without = discover.draft_report("select 1", df, "R", has_median=False)
-    measures = {f["name"]: f.get("measures") for f in without["result_columns"]}
-    assert "median" in {f["name"]: f.get("measures") for f in with_median["result_columns"]}["amount"]
-    assert measures["amount"] == ["sum", "avg", "min", "max"]
-
-
 @pytest.mark.parametrize("name", ["a?b.db", "a#b.db", "a%41b.db", "a b.db"])
 def test_to_url_opens_a_sqlite_file_whose_path_needs_quoting(tmp_path, name):
     # Before the fix the raw path went into the URI: `?` and `#` cut it, `%41` read as `A`, another file opened.
@@ -287,3 +279,21 @@ def test_sqlite_quoting_follows_sqlalchemy():  # SQLAlchemy 2.0 (Python 3.10) le
     import sqlalchemy as sa
 
     assert discover._UNQUOTES_DATABASE is (sa.make_url("sqlite:///%41").database == "A")
+
+
+def test_the_dev_app_does_not_write_a_default_into_the_file():
+    text = discover.to_yaml(discover.draft_report("select 1", pd.DataFrame({"region": ["a"], "amount": [1.5]}), "R"))
+    report = parse_report(text)
+    edits = {f.name: {"type": f.type.value, "visible": f.visible, "filterable": f.filterable,
+                      "groupable_rows": f.groupable_rows, "groupable_columns": f.groupable_columns,
+                      "grains": [], "measures": [a.value for a in f.measures]} for f in report.fields}
+
+    def written(**amount):
+        new = discover.with_fields(text, edits | {"amount": edits["amount"] | amount})
+        return {f["name"]: f for f in yaml.safe_load(new)["result_columns"]}["amount"]
+
+    assert "measures" not in written(filterable=False)
+    assert "measures" not in written(measures=["count", "count_distinct", "sum", "avg", "min", "max"])  # no median
+    assert "measures" not in written(visible=False)          # untouched: hiding the field takes them away
+    assert written(measures=["sum"])["measures"] == ["sum"]
+    assert written(measures=[])["measures"] == []            # none, which no key would not say

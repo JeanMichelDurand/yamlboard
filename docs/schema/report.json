@@ -965,7 +965,7 @@
             }
           ],
           "default": [],
-          "description": "The aggregations readers may pick; sum, avg, min, max and median need an integer or number field",
+          "description": "The aggregations readers may pick; sum, avg, min, max and median need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which gets none. `[]`: none",
           "title": "Measures"
         },
         "exclude": {

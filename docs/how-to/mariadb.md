@@ -16,6 +16,6 @@ mysql: "mysql+pymysql://reporting:${MYSQL_PASSWORD}@db:3306/warehouse"
 ```
 
 - **No `median`.** MariaDB's `MEDIAN` is a window function only, so a report that offers `median` on a MariaDB or
-  MySQL datasource is refused when the board loads. Offer `avg` instead.
+  MySQL datasource is refused when the board loads; a field that lists no `measures` offers none. Offer `avg` instead.
 - Sessions run in UTC (`SET time_zone = '+00:00'`).
 - Use an account with `select` only.
