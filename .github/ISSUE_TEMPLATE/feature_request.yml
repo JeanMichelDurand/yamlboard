@@ -1,0 +1,24 @@
+name: Feature request
+description: A report you cannot declare, or something the board should let readers do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check ROADMAP.md first: it may be planned already. A use case helps more than a solution.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you are trying to do
+      description: Who reads the report, what they need to see or change, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: yaml
+    attributes:
+      label: How you would write it in the report YAML, if you have an idea
+      render: yaml
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do instead today

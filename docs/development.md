@@ -35,7 +35,7 @@ YAMLBOARD_TEST_REQUIRE=postgres,timescale,mariadb,oracle \
   uv run pytest -m db
 ```
 
-CI (`tests`) runs on every push and pull request: the lint; the tests on Python 3.10 and 3.13 with DuckDB 1.x, and on
+CI (`tests`) runs on every push and pull request: the lint; the tests on Python 3.10, 3.13 and 3.14 with DuckDB 1.x, and on
 Python 3.13 with DuckDB 2.x; the tests on Python 3.10 with every dependency at the lowest version `pyproject.toml`
 allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreSQL 17, TimescaleDB 2.32 and MariaDB 11.4 as service
 containers, and on Oracle Free 23 in a job of its own; and `mkdocs build --strict` on these docs. Snowflake has no

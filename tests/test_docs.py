@@ -1,10 +1,13 @@
 """The docs' pages: each has a title and a description (the search engines' snippet) in valid front matter, and
 mkdocs.yml lists every page. (`mkdocs build --strict` checks the links; CI's `docs` job runs it.)"""
 
+import importlib.util
 import re
 from pathlib import Path
 
 import yaml
+
+from yamlboard import dialects
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = sorted(p for p in (ROOT / "docs").rglob("*.md") if "design" not in p.relative_to(ROOT / "docs").parts)   # mkdocs.yml leaves design/ out
@@ -31,3 +34,10 @@ def test_every_page_is_in_the_navigation():
     nav = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
     for page in PAGES:
         assert page.relative_to(ROOT / "docs").as_posix() in nav, f"{page.relative_to(ROOT)} is not in mkdocs.yml's nav"
+
+
+def test_the_social_preview_card_lists_every_database():
+    spec = importlib.util.spec_from_file_location("social_preview", ROOT / "docs" / "images" / "social_preview.py")
+    card = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(card)
+    assert len(card.DATABASES) == len(dialects.Dialect.__subclasses__())

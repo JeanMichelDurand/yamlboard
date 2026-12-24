@@ -3,7 +3,7 @@
 [![tests](https://github.com/JeanMichelDurand/yamlboard/actions/workflows/ci.yml/badge.svg)](https://github.com/JeanMichelDurand/yamlboard/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/JeanMichelDurand/yamlboard)](https://github.com/JeanMichelDurand/yamlboard/releases/latest)
 [![PyPI](https://img.shields.io/pypi/v/yamlboard)](https://pypi.org/project/yamlboard/)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/JeanMichelDurand/yamlboard/blob/main/pyproject.toml)
+[![Python](https://img.shields.io/pypi/pyversions/yamlboard)](https://pypi.org/project/yamlboard/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/JeanMichelDurand/yamlboard/blob/main/LICENSE)
 
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
@@ -172,6 +172,12 @@ uvx ruff@0.16.10 check src tests packaging examples        # the lint CI runs
 The other databases' tests, the containers they use and the release steps are in the
 [development page](https://jeanmicheldurand.github.io/yamlboard/docs/development/). Agents: read
 [AGENTS.md](AGENTS.md).
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) (setup, tests, commits), [ROADMAP.md](ROADMAP.md) (what comes next),
+[SECURITY.md](SECURITY.md) (report a vulnerability privately), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+The repository's social preview card is built by `docs/images/social_preview.py`.
 
 ## License
 

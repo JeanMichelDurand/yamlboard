@@ -46,6 +46,9 @@ a folder, the one you serve to others, never offers the import.
   such as an export.
 - **Theme.** The board starts on a light theme, navy for selected controls. A `STREAMLIT_THEME_*` variable or a
   `--theme.*` option overrides it.
+- **Toolbar.** `yamlboard run` shows readers Streamlit's viewer toolbar, without the *Deploy* button and the developer
+  options. `STREAMLIT_CLIENT_TOOLBAR_MODE` or `--client.toolbarMode` overrides it. `yamlboard dev` keeps Streamlit's
+  default.
 - **Usage statistics.** `yamlboard run` and `yamlboard dev` turn Streamlit's usage statistics off.
   `STREAMLIT_BROWSER_GATHER_USAGE_STATS=true` or `--browser.gatherUsageStats=true` turns them on.
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back to the server.
