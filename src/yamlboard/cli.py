@@ -1,4 +1,4 @@
-"""``yamlboard validate | check | sql | run | dev | lite | fetch | cases | log``."""
+"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log``."""
 
 from __future__ import annotations
 
@@ -14,11 +14,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import access, cases, data_tests, logs, times
+from yamlboard import access, cases, data_tests, discover, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
-from yamlboard.schema import CHANNELS_FILE, ReportError, load_report
+from yamlboard.schema import CHANNELS_FILE, ReportError, load_report, load_reports
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
             "The app does not start if it cannot write there")
@@ -238,6 +238,34 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     if not ran and not errors:
         print("no data tests declared")
     return _problems(errors, warnings, args.format)
+
+
+def _dbt(args: argparse.Namespace) -> int:
+    """Write a report file per model of a dbt manifest; a file or a report already there is kept."""
+    from yamlboard import dbt
+
+    try:
+        drafted = dbt.draft(dbt.load(args.manifest), args.datasource, args.select)
+    except dbt.ManifestError as e:
+        print(f"yamlboard: {e}", file=sys.stderr)
+        return 1
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    there = load_reports(out)[0]
+    for report_id, report in drafted.reports.items():
+        path = out / f"{report_id}.yml"
+        if path.exists() or report_id in there:
+            print(f"kept   {there[report_id].path if report_id in there else path}  (already there)")
+            continue
+        path.write_text(discover.to_yaml(report), encoding="utf-8")
+        note = f"  (no data_type, drafted as string: {', '.join(u)})" if (u := drafted.untyped.get(report_id)) else ""
+        print(f"wrote  {path}{note}")
+    for model, why in drafted.skipped.items():
+        print(f"skip   {model}  ({why})")
+    if not drafted.reports:
+        print("yamlboard: no model to draft a report from", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _sql(args: argparse.Namespace) -> int:
@@ -643,6 +671,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--format", choices=["text", "github"], default="text",
                    help="github: also each failure as a GitHub Actions annotation on its file (the yamlboard action)")
 
+    p = sub.add_parser("dbt", help="draft a report file per model of a dbt manifest.json (dbt is not needed)")
+    p.add_argument("manifest", help="the manifest.json dbt writes in target/")
+    p.add_argument("out", help="directory to write the report files into; none is overwritten")
+    p.add_argument("--datasource", default="default", help="the datasources.yml name the reports read (default: default)")
+    p.add_argument("--select", action="append", default=[], metavar="MODEL", help="only this model; repeat it")
+
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
     p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
@@ -759,6 +793,8 @@ def main(argv: list[str] | None = None) -> int:
         return _test(args, params)
     if args.command == "schema":
         return _schema(args)
+    if args.command == "dbt":
+        return _dbt(args)
     if args.command == "export":
         return _export(args)
     if args.command == "fetch":

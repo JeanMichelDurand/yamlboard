@@ -19,6 +19,9 @@
 - **Alert channels**: the senders for email (SMTP), Slack (incoming webhook) and Microsoft Teams (Workflows webhook;
   the connector webhooks were retired in May 2026), defined in `channels.yml` with secrets from the environment. None
   has sent to a real mailbox or webhook yet: the tests use fake transports. See `docs/how-to/alert-channels.md`.
+- **Reports drafted from a dbt project.** `yamlboard dbt target/manifest.json reports/` writes a report file per model
+  that has a table and documented columns, typed by their `data_type`, with the model's and columns' descriptions.
+  dbt is not needed, and a file already there is kept. See `docs/how-to/dbt.md`.
 
 ## 1.7.0 (2026-12-24)
 
