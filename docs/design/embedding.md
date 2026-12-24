@@ -103,7 +103,8 @@ rely on the browser for that: each query checks the end too, a cached one includ
 run again without passing through `gate`.
 
 Each renewal reads `access.yml` again: a right withdrawn, or an email changed by the application, counts within one
-renewal even if nobody touches the page.
+renewal even if nobody touches the page. `board.py` reads missing rights as "no access control", so the real version
+needs an explicit "refused" state: a query must not run between a refused renewal and the next pass through `gate`.
 
 When the reader signs out of the application, the board empties at the next renewal: 2.5 minutes at most with 5-minute
 tokens. The application can also send `yamlboard:end`, or remove the frame, for an immediate end. If another reader
@@ -122,7 +123,7 @@ application and the board on two different sites (`portal.test`, `board.test`).
 | From the sign-in link to Ana's chart, both pages loading | 2.6 to 3.3 s (5 runs, other checks running beside) |
 | Token in the addresses the board is opened with, the logs or the session state | None found |
 | Tokens of 14 s, page left open for 18 s | Renewed, the page's queries not run again |
-| `access.yml` changed while the page is open | Applied at the next renewal |
+| `access.yml` changed while the page is open | Applied at the next renewal, a refusal too |
 | Signed out of the application, tokens of 14 s | Emptied after 7 s |
 | Application silent | Emptied at the token's end |
 | Browser timers disabled, then a click after the end | The query is refused by the server |

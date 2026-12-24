@@ -156,6 +156,13 @@ def life(browser: Browser) -> None:
           until(lambda: regions(page) == {"West"}, LIFETIME + 5))
     rules.write_text(rules.read_text().replace("- values: [West]\n", "- values: [North]\n"))
 
+    allowed = rules.read_text()
+    rules.write_text(allowed.replace("domains: [example.com, hq.example.com]", "domains: [hq.example.com]"))
+    check("no longer allowed by access.yml: the renewal empties the board",
+          until(lambda: "your account is not allowed here" in text(page) and not regions(page), LIFETIME + 5))
+    rules.write_text(allowed)
+    check("allowed again: the renewal opens it", until(lambda: regions(page) == {"North"}, LIFETIME + 5))
+
     page.context.add_cookies([{"name": "host_session", "value": "bob", "url": PORTAL}])
     check("another reader in the same tab: their rows, not a mix",
           until(lambda: regions(page) == {"South", "East"}, LIFETIME + 5))

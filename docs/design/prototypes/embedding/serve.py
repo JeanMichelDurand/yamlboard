@@ -157,6 +157,10 @@ def logged_reader() -> contextlib.AbstractContextManager[None]:
     """Around every query of the board, a cached one too: a fragment's rerun skips `gate`, not this."""
     if _session() is None:
         raise NotAllowed("Your session in the application has ended.")
+    state = st.session_state
+    # board.py reads absent rights as "no access control": refused at a renewal, or its answer not yet applied by `gate`
+    if board.RIGHTS not in state or board.READER not in state or state.get(CHANGED):
+        raise NotAllowed("Your rights have changed: the page is about to reload.")
     return _logged_reader()
 
 
