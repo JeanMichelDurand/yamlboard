@@ -22,7 +22,6 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from yamlboard.engine import _ENV, expand_env
-from yamlboard.schema import CHANNELS_FILE
 
 _KEYS = ("operations", "url", "channels")
 
@@ -197,6 +196,3 @@ def load(path: str | Path) -> Channels:
         raise ChannelError(f"{path}: expected the keys {', '.join(_KEYS)}, each of `channels` a mapping with a `type`")
     return Channels({str(k): v for k, v in entries.items()}, data.get("operations"), data.get("url"))
 
-
-__all__ = ["CHANNELS_FILE", "Channel", "ChannelError", "Channels", "DeliveryError", "Line", "Message", "TYPES",
-           "load", "register"]
