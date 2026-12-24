@@ -69,7 +69,7 @@ month or more); sizes are estimates.
 | Contributing guide, security policy, code of conduct, issue forms | The first files a company looks for | P1 | S |
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
 | Share a report from the lite app through a link | The demo becomes a lightweight product | P2 | M |
-| Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
+| Embed a report or a dashboard in a web application, with an Angular example ([design](docs/design/embedding.md), proposed) | Readers stay in the application they already use | P2 | L |
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
 
