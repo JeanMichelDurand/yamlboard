@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Charts drawn with Plotly**, for the whole board: `--charts plotly` (or `YAMLBOARD_CHARTS=plotly`) on `run` and
+  `dev`, `--charts plotly` on `lite`, with the `plotly` extra. Vega-Lite stays the default. With Plotly, a click on a
+  pie's slice or on a legend entry does not filter. See `docs/how-to/plotly.md`.
+
 ## 1.7.0 (2026-12-24)
 
 ### Added

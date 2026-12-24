@@ -198,10 +198,12 @@ def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: 
     hover = _hover([fields[x].title, *([fields[color].title] if color else []), y_title])
 
     figure = go.Figure()
-    for series in values:
+    piled = kind.stacked or mark is ChartType.AREA
+    # Vega-Lite stacks the first value on top of a column or an area, and at the start of a bar that runs across.
+    for series in reversed(values) if piled and not across else values:
         at = [i for i in range(len(rows)) if not color or split.iat[i] == series]
         options: dict[str, Any] = {"customdata": [custom[i] for i in at], "hovertemplate": hover,
-                                   "showlegend": bool(color)}
+                                   "showlegend": bool(color), "legendrank": values.index(series) + 1}
         if mark is ChartType.AREA and color:
             options["stackgroup"] = "area"
         figure.add_trace(_trace(mark, across, [positions[i] for i in at], _numbers(drawn.iloc[at]), _escape(series),
@@ -247,7 +249,10 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
         axes[side], divisors[side] = _value_axis(fmt.axis(side), title, shares)
 
     figure = go.Figure()
-    for alias, name in names.items():
+    ranks = {a: i + 1 for i, a in enumerate(names)}
+    # Stacked as in ``_series``: the first measure on top of a column, at the start of a bar that runs across.
+    for alias in reversed(names) if kind.stacked and not across else names:
+        name = names[alias]
         side, mark = sides[alias], drawn[alias]
         y = data[alias]
         if percent and mark in bars:  # of the columns of its axis
@@ -260,7 +265,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
         pick = x_labels if mark in bars else nothing
         options: dict[str, Any] = {
             "customdata": _custom(pick, nothing, [x_shown, [_escape(name)] * len(rows), _shown(y)]),
-            "hovertemplate": _hover([fields[x].title, "Measure", "Value"])}
+            "hovertemplate": _hover([fields[x].title, "Measure", "Value"]), "legendrank": ranks[alias]}
         if side is AxisSide.SECONDARY:
             options["xaxis" if across else "yaxis"] = "x2" if across else "y2"
         if mark in bars and not kind.stacked:

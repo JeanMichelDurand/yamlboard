@@ -1,3 +1,8 @@
+---
+title: Draw charts with Plotly
+description: Choose Plotly instead of Vega-Lite for every chart of a yamlboard board, the dev app or a lite site, and see what each engine does.
+---
+
 # Draw charts with Plotly
 
 A board draws its charts with Vega-Lite. If your team knows Plotly, or moves from a Dash application, choose Plotly for

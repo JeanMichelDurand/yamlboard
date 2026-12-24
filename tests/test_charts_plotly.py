@@ -42,9 +42,25 @@ def test_a_column_chart_groups_one_trace_per_split_value_in_period_order():
 
 def test_percent_bars_run_across_and_share_their_row():
     fig = build(ChartType.BAR_PERCENT)
-    assert fig.data[0].orientation == "h" and list(fig.data[0].x) == [0.25, 1.0]
+    north = next(t for t in fig.data if t.name == "North")
+    assert north.orientation == "h" and list(north.x) == [0.25, 1.0]
     assert fig.layout.xaxis.tickformat == ".0%" and fig.layout.yaxis.autorange == "reversed"
-    assert fig.data[0].customdata[0][-1] == "10 (25.0%)"
+    assert north.customdata[0][-1] == "10 (25.0%)"
+
+
+@pytest.mark.parametrize("kind", [ChartType.COLUMN_STACKED, ChartType.AREA])
+def test_a_stack_has_its_first_value_on_top_and_first_in_the_legend(kind):
+    assert [(t.name, t.legendrank) for t in build(kind).data] == [("South", 2), ("North", 1)]
+
+
+@pytest.mark.parametrize("kind, order", [(ChartType.COLUMN_STACKED, ["avg", "sum"]), (ChartType.BAR_STACKED, ["sum", "avg"])])
+def test_stacked_measures_keep_the_vega_order(kind, order):
+    avg = q.Measure("amount", Aggregation.AVG)
+    df = ROWS.drop_duplicates("day").assign(**{avg.alias: [3.0, 1.0]})
+    names = {"sum": charts.measure_label(REPORT, AMOUNT), "avg": charts.measure_label(REPORT, avg)}
+    fig = build(kind, df, [AMOUNT, avg], None)
+    assert [t.name for t in fig.data] == [names[o] for o in order]
+    assert min(fig.data, key=lambda t: t.legendrank).name == names["sum"]
 
 
 def test_a_line_keeps_a_time_axis_in_utc_and_breaks_or_connects_at_an_empty_cell():
