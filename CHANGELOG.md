@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **Alert channels**: the senders for email (SMTP), Slack (incoming webhook) and Microsoft Teams (Workflows webhook;
+  the connector webhooks were retired in May 2026), defined in `channels.yml` with secrets from the environment. None
+  has sent to a real mailbox or webhook yet: the tests use fake transports. See `docs/how-to/alert-channels.md`.
 - **Databricks SQL, BigQuery and SQL Server/Azure SQL datasources**, each a dialect class in `dialects.py` and an
   extra: `databricks` (databricks-sqlalchemy), `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, with Microsoft's
   ODBC Driver 18). BigQuery and SQL Server have no exact median aggregate: a report offering `median` is refused
