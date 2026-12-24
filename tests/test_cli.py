@@ -102,6 +102,20 @@ def test_the_executable_without_arguments_opens_the_empty_board(monkeypatch, tmp
     assert seen["env"]["YAMLBOARD_IMPORT"] == "1" and seen["env"]["STREAMLIT_SERVER_ADDRESS"] == "localhost"
 
 
+@pytest.mark.parametrize("argv", [["run", str(EXAMPLES)], ["dev"]])
+def test_usage_statistics_are_off_unless_asked_for(monkeypatch, tmp_path, argv):
+    from yamlboard import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    monkeypatch.delenv("STREAMLIT_BROWSER_GATHER_USAGE_STATS", raising=False)
+    assert main([*argv, "--log-dir", str(tmp_path)]) == 0
+    assert seen["env"]["STREAMLIT_BROWSER_GATHER_USAGE_STATS"] == "false"
+    monkeypatch.setenv("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "true")
+    assert main([*argv, "--log-dir", str(tmp_path)]) == 0
+    assert seen["env"]["STREAMLIT_BROWSER_GATHER_USAGE_STATS"] == "true"
+
+
 def test_only_a_run_without_a_folder_imports_one(monkeypatch, tmp_path, capsys):
     from yamlboard import cli
 

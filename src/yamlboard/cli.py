@@ -288,6 +288,8 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
     env["YAMLBOARD_LOG_DIR"] = str(d)
     for name, value in THEME.items():  # a default: a STREAMLIT_THEME_* variable or a --theme.* option wins
         env.setdefault(name, value)
+    # No usage statistics sent to Streamlit unless asked for, as in the Docker image: a variable or an option wins.
+    env.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
     if FROZEN:
         # Streamlit takes a package outside site-packages for a source checkout and serves its frontend
         # from a dev server on port 3000 instead of its bundled files.
