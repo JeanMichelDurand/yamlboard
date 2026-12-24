@@ -205,6 +205,28 @@ def test_a_report_that_does_not_load(folder):
     assert [m.lines[0].event for _, m in SENT] == ["end"]
 
 
+def test_works_again_is_retried_for_a_report_that_did_not_load(folder):
+    (folder.root / "broken.yml").write_text("id: [")
+    folder.run("2026-03-02")
+    (folder.root / "broken.yml").unlink()
+    DOWN.add("ops")
+    assert folder.run("2026-03-02") == alerts.DELIVERY_FAILED
+    DOWN.clear()
+    assert folder.run("2026-03-02") == 0
+    assert [m.lines[0].event for _, m in SENT] == ["end"]
+    assert folder.run("2026-03-02") == 0 and not SENT  # said once, then forgotten
+    assert "broken.yml" not in json.loads((folder.root / "state" / "a.json").read_text())["failures"]
+
+
+def test_a_file_that_did_not_load_is_forgotten_without_operations(folder):
+    (folder.root / "broken.yml").write_text("id: [")
+    folder.run("2026-03-02")
+    (folder.root / "broken.yml").unlink()
+    folder.write("channels.yml", {k: v for k, v in CHANNELS.items() if k != "operations"})
+    assert folder.run("2026-03-02") == 0 and not SENT
+    assert "broken.yml" not in json.loads((folder.root / "state" / "a.json").read_text())["failures"]
+
+
 def test_dry_run_sends_and_keeps_nothing(folder, monkeypatch, capsys):
     folder.orders("2026-03-01", North=1)
     monkeypatch.delenv("ALERT_TOKEN")  # a dry run needs no secret
