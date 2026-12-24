@@ -160,6 +160,16 @@ class Reading:
     value: str
 
 
+# Characters of a group's value shown in a message: chosen, not measured.
+_GROUP_MAX = 200
+
+
+def _one_line(value: Any) -> str:
+    """A database's value as one line of a message: a line break in it could pass for another group's line."""
+    text = " ".join("".join(c if c.isprintable() else " " for c in str(value)).split())
+    return text if len(text) <= _GROUP_MAX else text[:_GROUP_MAX] + "…"
+
+
 def _number(value: float) -> str:
     return str(int(value)) if value == int(value) else f"{value:.6g}"
 
@@ -390,7 +400,7 @@ class _Run:
     def _label(report: Report, alert: Alert, group: Any) -> str | None:
         if not alert.by:
             return None
-        return f"{report.field_map[alert.by].title}: {'(empty)' if group is None else times.iso(group)}"
+        return f"{report.field_map[alert.by].title}: {'(empty)' if group is None else _one_line(times.iso(group))}"
 
     def prune(self, ws: Workspace, selected: list[str]) -> None:
         """Forget the alerts, channels and reports that are gone. A file that does not load hides its report's id,

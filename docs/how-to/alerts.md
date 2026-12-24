@@ -8,10 +8,6 @@ description: "Say when a number of a report crosses a limit: alerts in the repor
 An alert says that a number of a report crossed a limit, without anyone opening the board. It is written in the
 report's YAML, reviewed like the rest of it, and checked by `yamlboard alert DIR`, which you run on a schedule.
 
-!!! note
-    This release checks alerts and keeps their state. The email, Slack and Teams channels are not in it yet:
-    `--dry-run` shows what would be sent.
-
 ## In a report
 
 ```yaml
@@ -65,11 +61,11 @@ at all is checked too, the first time it goes missing. `no_data` with `by` needs
 url: https://board.example.com   # for the links that open the report with the alert's period
 operations: ops                  # told when a check fails
 channels:
-  sales-team: {type: ...}
-  ops: {type: ...}
+  sales-team: {type: email, host: smtp.example.com, sender: board@example.com, to: [sales@example.com]}
+  ops: {type: slack, webhook: "${SLACK_WEBHOOK}"}
 ```
 
-The format and the interface of a channel type: [delivery](https://github.com/JeanMichelDurand/yamlboard/blob/main/docs/design/alerts-delivery.md).
+The keys of each type (`email`, `slack`, `teams`): [alert channels](alert-channels.md).
 
 ## When it speaks
 

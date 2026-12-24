@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import duckdb
@@ -95,6 +97,16 @@ def test_start_once_then_end(folder):
     folder.orders("2026-03-02", North=3, South=4)
     assert folder.run("2026-03-03") == 0
     assert events() == [("team", "alert", [("end", "region: North", "3")])]
+
+
+def test_a_group_value_stays_on_its_line(folder):
+    name = "North\n- ended: South\u2028x" + "y" * 300
+    with duckdb.connect(folder.db) as con:
+        con.execute("insert into orders values (?, date '2026-03-01', 1)", [name])
+    folder.run("2026-03-02")
+    label = SENT[0][1].lines[0].group
+    assert label.startswith("region: North - ended: South xyyy") and label.endswith("…")
+    assert len(label.splitlines()) == 1
 
 
 def test_link_opens_the_period_and_group(folder):
@@ -251,6 +263,14 @@ def test_periods(monkeypatch):
                    "last_quarter": ("2025-10-01 to 2025-12-31", "2025-07-01 to 2025-09-30"),
                    "last_year": ("2025-01-01 to 2025-12-31", "2024-01-01 to 2024-12-31")}
     assert alerts.windows("last_hour")[0].text() == "2026-03-04 22:00 to 23:00 UTC"
+
+
+def test_the_documented_channels_pass_validate():
+    for page in ("alerts.md", "alert-channels.md"):
+        text = (Path(__file__).parents[1] / "docs" / "how-to" / page).read_text(encoding="utf-8")
+        blocks = [yaml.safe_load(b) for b in re.findall(r"```yaml\n(.*?)```", text, re.DOTALL)]
+        found = next(b for b in blocks if "channels" in b)
+        assert channels.Channels(found["channels"], found.get("operations")).problems() == [], page
 
 
 def test_validate_accepts(folder, capsys):
