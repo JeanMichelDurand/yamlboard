@@ -12,7 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 from yamlboard import files, ui, xlsx
-from yamlboard.lite import duck, gallery, report_source
+from yamlboard.lite import duck, gallery, report_source, share
 from yamlboard.lite import state as lite_state
 
 DUCKDB = "duckdb"
@@ -182,6 +182,23 @@ if wanted:
         with st.spinner(f"Opening the example {pack.title}…"):
             await open_example(pack)  # noqa: F704, PLE1142
 
+# A share link (``?share=``, see ``share``) opens its report once: the YAML, then the filters in the address, which
+# the report page reads when it first draws. It runs nothing by itself: a report needs its file opened here.
+token = st.query_params.get(share.PARAM)
+if token is not None:
+    del st.query_params[share.PARAM]
+    try:
+        shared_yaml, shared_query = share.decode(token)
+    except share.ShareError as e:
+        state.open_error = str(e)
+    else:
+        lite_state.set_yaml(shared_yaml)
+        state.shared_query = shared_query  # the switch below clears the address, unless it is given one
+        for key in [k for k in state if str(k).endswith(":link")]:
+            del state[key]  # the report reads the address again
+        state.shared = True
+        state.show_report = True
+
 with st.sidebar:
     st.header(":material/construction: yamlboard lite")
     uploaded = st.file_uploader(
@@ -222,5 +239,5 @@ navigation = st.navigation([
     st.Page("lite_pages/report.py", title="Report", icon=":material/edit_document:"),
 ], position="top")
 if state.pop("show_report", None):
-    st.switch_page(lite_state.page("report"))
+    st.switch_page(lite_state.page("report"), query_params=state.pop("shared_query", None))
 navigation.run()

@@ -82,6 +82,7 @@ nav:
       - Read the run log: how-to/run-log.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
+      - Share a report from lite: how-to/share-link.md
       - Edit with completion: how-to/editor.md
       - Data tests: how-to/data-tests.md
       - Alerts: how-to/alerts.md
