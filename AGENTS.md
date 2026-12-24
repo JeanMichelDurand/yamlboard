@@ -39,6 +39,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, a CCv2 table) |
+| `src/yamlboard/alerts.py`, `channels.py`, `senders/` | `yamlboard alert`: conditions, state, `channels.yml` and the sender interface (`docs/design/alerts-delivery.md`); server-only |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |

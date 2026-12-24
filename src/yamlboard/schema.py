@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import AliasChoices, BaseModel, ConfigDict, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, StrictFloat, ValidationError, field_validator, model_validator
 from pydantic import Field as F
 
 from yamlboard import snippets as sn
@@ -470,6 +470,90 @@ class AxisDef(_Model):
         return self
 
 
+# The complete periods an alert can check: each ends before the running hour or day.
+ALERT_PERIODS = ("last_hour", "yesterday", "last_7_days", "last_week", "last_month", "last_quarter", "last_year")
+
+
+class _Strict(_Model):
+    """An alert's mappings refuse unknown keys: a misspelt ``remind`` would otherwise be silently dropped."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, frozen=True)
+
+
+class Change(_Strict):
+    """A change against the previous period, in percent."""
+
+    above: float | None = F(None, ge=0, strict=True, description="Rose by more than this percentage")
+    below: float | None = F(None, ge=0, strict=True, description="Fell by more than this percentage")
+
+    @model_validator(mode="after")
+    def _bounded(self) -> Change:
+        if self.above is None and self.below is None:
+            raise ValueError("change needs above, below or both")
+        return self
+
+
+class Condition(_Strict):
+    """When an alert is on: exactly one of the keys."""
+
+    above: float | None = F(None, strict=True, description="The value is above this")
+    below: float | None = F(None, strict=True, description="The value is below this")
+    outside: tuple[StrictFloat, StrictFloat] | None = F(None, description="The value is outside `[low, high]`")
+    change: Change | None = F(None, description="It changed against the previous period")
+    no_data: bool = F(False, description="The period has no row")
+
+    @model_validator(mode="after")
+    def _one(self) -> Condition:
+        given = [k for k in ("above", "below", "outside", "change") if getattr(self, k) is not None]
+        if not given and not self.no_data:
+            raise ValueError("`when` needs one of above, below, outside, change, no_data: true")
+        if len(given) + self.no_data > 1:
+            raise ValueError("`when` takes only one condition")
+        if self.outside and self.outside[0] > self.outside[1]:
+            raise ValueError(f"outside: {self.outside[0]:g} is above {self.outside[1]:g}")
+        return self
+
+
+_REMIND = re.compile(r"^\s*([1-9]\d*)\s*([mhd])\s*$")
+
+
+class Alert(_Strict):
+    """A limit on a number of the report, checked by ``yamlboard alert``."""
+
+    name: str = F(min_length=1, description="Its name in messages, unique in the report")
+    measure: MeasureDef = F(MeasureDef(), description="The number checked; default: the row count")
+    by: str | None = F(None, description="A groupable field: one alert per value")
+    date: str | None = F(None, description="The date field `period` applies to; needed when the report has several")
+    period: str | None = F(None, description="The complete period checked, such as `yesterday`; none: the whole result")
+    parameters: dict[str, Any] = F({}, description="Values of the report's parameters; others keep their default")
+    when: Condition = F(description="When the alert is on")
+    notify: tuple[str, ...] = F(min_length=1, description="Channels of `channels.yml`")
+    remind: int | None = F(None, description="Say it again while it lasts: `30m`, `12h`, `1d`")
+    message: str = F("", description="A line added to each message")
+
+    @field_validator("period")
+    @classmethod
+    def _period(cls, v: str | None) -> str | None:
+        if v is not None and v not in ALERT_PERIODS:
+            raise ValueError(f"unknown period {v!r} (one of {', '.join(ALERT_PERIODS)})")
+        return v
+
+    @field_validator("notify", mode="before")
+    @classmethod
+    def _notify(cls, v: Any) -> Any:
+        return (v,) if isinstance(v, str) else v
+
+    @field_validator("remind", mode="before")
+    @classmethod
+    def _remind(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        m = _REMIND.match(v) if isinstance(v, str) else None
+        if not m:
+            raise ValueError(f"remind: not a duration: {v!r} (write 30m, 12h or 1d)")
+        return int(m.group(1)) * _CACHE_UNITS[m.group(2)]
+
+
 class ViewFilter(_Model):
     """A filter the view opens with: ``{field: region, op: in, values: [North]}``. The operators are
     ``query.OPS``; dates as ISO text or YAML dates."""
@@ -698,6 +782,7 @@ class Report(_Model):
     fields: tuple[FieldDef, ...] = F(validation_alias=AliasChoices("result_columns", "fields"),
                                      description="The columns of the SQL result, and what readers may do with each")
     tests: tuple[DataTest, ...] = F((), description="Assertions on the SQL result, run by `yamlboard test`")
+    alerts: tuple[Alert, ...] = F((), description="Limits on the report's numbers, checked by `yamlboard alert`")
     view: View = F(View(), description="What the report opens on")
     map: MapDef | None = F(None, description="The fields that place a row on a map: offers the Map view")
     graph: GraphDef | None = F(None, description="The fields that link two nodes: offers the Graph view")
@@ -747,6 +832,10 @@ class Report(_Model):
             dupes = sorted({n for n in names if names.count(n) > 1})
             if dupes:
                 problems.append(f"duplicate {kind} names: {', '.join(dupes)}")
+
+        alert_names = [a.name for a in self.alerts]
+        if dupes := sorted({n for n in alert_names if alert_names.count(n) > 1}):
+            problems.append(f"duplicate alert names: {', '.join(dupes)}")
 
         fields = self.field_map
         for name in self.view.rows:

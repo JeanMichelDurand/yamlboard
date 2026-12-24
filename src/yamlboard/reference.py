@@ -28,6 +28,9 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.DataTest, "tests[]", "tests"),
     (schema.RowCount, "tests[].row_count", "rowcount"),
     (schema.FieldDef, "result_columns[]", "result_columns"),
+    (schema.Alert, "alerts[]", "alerts"),
+    (schema.Condition, "alerts[].when", "alertswhen"),
+    (schema.Change, "alerts[].when.change", "alertschange"),
     (schema.View, "view", "view"),
     (schema.MeasureDef, "view.measures[]", "viewmeasures"),
     (schema.ViewFilter, "view.filters[]", "viewfilters"),
@@ -73,6 +76,8 @@ def keys(model: type[BaseModel]) -> list[tuple[str, tuple[str, ...], Any]]:
 
 
 def _type(t: Any) -> str:
+    if typing.get_origin(t) is typing.Annotated:  # a strict number
+        t = typing.get_args(t)[0]
     origin, args = typing.get_origin(t), typing.get_args(t)
     if origin in (typing.Union, types.UnionType):
         return " or ".join(_type(a) for a in args if a is not type(None))
@@ -97,6 +102,8 @@ def _default(info: Any) -> str:
         return f"`{str(d).lower()}`"
     if isinstance(d, Enum):
         return f"`{d.value}`"
+    if isinstance(d, schema.MeasureDef) and d == schema.MeasureDef():
+        return "the row count"
     if isinstance(d, BaseModel):
         return "its keys' defaults"
     if isinstance(d, tuple) and d == (schema.MeasureDef(),):
@@ -137,8 +144,8 @@ def render() -> str:
         "",
         "# Report YAML and access.yml reference",
         "",
-        ("Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report and refused in "
-         "`access.yml`. The older French key names a report may use are listed with each key."),
+        ("Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in "
+         "its `alerts` and in `access.yml`. The older French key names a report may use are listed with each key."),
         "",
     ]
     for model, title, anchor in MODELS:

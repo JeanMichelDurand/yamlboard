@@ -1,0 +1,296 @@
+"""``yamlboard alert`` on a DuckDB file, with a channel type that keeps what it is sent."""
+
+from __future__ import annotations
+
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import duckdb
+import pytest
+import yaml
+
+from yamlboard import alerts, channels, url_state
+from yamlboard.cli import main
+from yamlboard.schema import ReportError, parse_report
+
+SENT: list[tuple[str, channels.Message]] = []
+DOWN: set[str] = set()
+
+
+@channels.register("memory")
+class Memory(channels.Channel):
+    box: str
+    token: str = ""
+
+    def send(self, message: channels.Message) -> None:
+        if self.box in DOWN:
+            raise ConnectionError(f"refused with {self.token}")
+        SENT.append((self.box, message))
+
+
+CHANNELS = {
+    "url": "https://board.example.com/",
+    "operations": "ops",
+    "channels": {"team": {"type": "memory", "box": "team", "token": "${ALERT_TOKEN}"},
+                 "boss": {"type": "memory", "box": "boss"}, "ops": {"type": "memory", "box": "ops"}},
+}
+ALERT = {"name": "Too few", "by": "region", "period": "yesterday", "when": {"below": 2}, "notify": ["team"]}
+
+
+def report(*found, **more):
+    return {"id": "orders", "title": "Orders", "datasource": "db", "sql": "select * from orders", "fields": [
+        {"name": "region", "groupable": True, "filterable": True},
+        {"name": "day", "type": "date", "filterable": True},
+        {"name": "amount", "type": "number", "measures": ["sum", "avg"]}],
+        "alerts": list(found), **more}
+
+
+class Folder:
+    def __init__(self, root, monkeypatch):
+        self.root, self.monkeypatch = root, monkeypatch
+        self.db = str(root / "orders.duckdb")
+        self.sql("create table orders(region text, day date, amount double)")
+        (root / "datasources.yml").write_text(yaml.safe_dump({"db": f"duckdb:///{self.db}"}))
+        self.write("channels.yml", CHANNELS)
+        self.report(ALERT)
+
+    def sql(self, statement):
+        with duckdb.connect(self.db) as con:
+            con.execute(statement)
+
+    def write(self, name, data):
+        (self.root / name).write_text(yaml.safe_dump(data))
+
+    def report(self, *found, **more):
+        self.write("orders.yml", report(*found, **more))
+
+    def orders(self, day, **counts):
+        for region, n in counts.items():
+            self.sql(f"insert into orders select '{region}', date '{day}', 10 from range({n})")
+
+    def run(self, today, *args):
+        SENT.clear()
+        self.monkeypatch.setenv("YAMLBOARD_TODAY", today)
+        return main(["alert", str(self.root), "--state", str(self.root / "state" / "a.json"), *args])
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    DOWN.clear()
+    monkeypatch.setenv("ALERT_TOKEN", "s3cret-token")
+    return Folder(tmp_path, monkeypatch)
+
+
+def events():
+    return [(box, m.kind, [(x.event, x.group, x.value) for x in m.lines]) for box, m in SENT]
+
+
+def test_start_once_then_end(folder):
+    folder.orders("2026-03-01", North=1, South=5)
+    assert folder.run("2026-03-02") == 0
+    assert events() == [("team", "alert", [("start", "region: North", "1")])]
+    message = SENT[0][1]
+    assert (message.limit, message.period) == ("below 2", "2026-03-01")
+    assert folder.run("2026-03-02") == 0 and not SENT  # still on: said once
+    folder.orders("2026-03-02", North=3, South=4)
+    assert folder.run("2026-03-03") == 0
+    assert events() == [("team", "alert", [("end", "region: North", "3")])]
+
+
+def test_link_opens_the_period_and_group(folder):
+    folder.orders("2026-03-01", North=1)
+    folder.run("2026-03-02")
+    address = urlsplit(SENT[0][1].lines[0].link)
+    query = {k: v[0] for k, v in parse_qs(address.query).items()}
+    assert address.netloc == "board.example.com" and query["report"] == "orders"
+    read = url_state.read(parse_report(yaml.safe_dump(report(ALERT))), query)
+    assert [(f.field, f.op) for f in read.filters] == [("day", "between"), ("region", "in")] and not read.skipped
+
+
+def test_a_group_with_no_row_left_counts_as_zero(folder):
+    folder.orders("2026-02-28", North=5)
+    assert folder.run("2026-03-02") == 0
+    assert events() == [("team", "alert", [("start", "region: North", "0")])]
+    assert folder.run("2026-03-09") == 0 and not SENT  # gone from both periods, but remembered
+    folder.orders("2026-03-09", North=5)
+    folder.run("2026-03-10")
+    assert events() == [("team", "alert", [("end", "region: North", "5")])]
+
+
+def test_reminder(folder):
+    folder.report({**ALERT, "remind": "2d"})
+    for day in ("01", "02", "03"):
+        folder.orders(f"2026-03-{day}", North=1)
+    folder.run("2026-03-02")
+    folder.run("2026-03-03")
+    assert not SENT
+    folder.run("2026-03-04")
+    assert events() == [("team", "alert", [("reminder", "region: North", "1")])]
+
+
+def test_failed_delivery_is_retried_and_hides_secrets(folder, capsys):
+    folder.report({**ALERT, "notify": ["team", "boss"]})
+    folder.orders("2026-03-01", North=1)
+    DOWN.add("team")
+    assert folder.run("2026-03-02") == alerts.DELIVERY_FAILED
+    assert [box for box, _ in SENT] == ["boss"]
+    err = capsys.readouterr().err
+    assert "s3cret-token" not in err and "${ALERT_TOKEN}" in err
+    DOWN.clear()
+    assert folder.run("2026-03-02") == 0
+    assert [box for box, _ in SENT] == ["team"]  # only the one that had not been told
+
+
+@pytest.mark.parametrize("quoted", ["/services/T1/B2/XyZsecret?sig=a%2Fb", "XyZsecret", "/services/T1/B2/XyZsecret"])
+def test_a_webhook_quoted_in_part_is_redacted(monkeypatch, quoted):
+    @channels.register("hook")
+    class Hook(channels.Channel):
+        url: str
+
+        def send(self, message):
+            raise ConnectionError(f"POST {quoted} failed")
+
+    monkeypatch.setenv("HOOK", "https://hooks.example.com/services/T1/B2/XyZsecret?sig=a%2Fb")
+    found = channels.Channels({"x": {"type": "hook", "url": "${HOOK}"}})
+    with pytest.raises(channels.DeliveryError) as e:
+        found.deliver("x", channels.Message("alert", "r", "R", "a", ()))
+    assert "XyZsecret" not in str(e.value) and "${HOOK}" in str(e.value)
+    del channels.TYPES["hook"]
+
+
+def test_unset_secret_fails_the_delivery(folder, monkeypatch):
+    folder.orders("2026-03-01", North=1)
+    monkeypatch.delenv("ALERT_TOKEN")
+    assert folder.run("2026-03-02") == alerts.DELIVERY_FAILED
+
+
+def test_failed_check_tells_operations_once_and_keeps_the_state(folder):
+    folder.orders("2026-03-01", North=1)
+    folder.run("2026-03-02")
+    folder.sql("alter table orders rename to gone")
+    assert folder.run("2026-03-02") == alerts.CHECK_FAILED
+    assert [(box, m.kind, m.lines[0].event) for box, m in SENT] == [("ops", "failure", "start")]
+    assert "gone" in SENT[0][1].error or "orders" in SENT[0][1].error
+    assert folder.run("2026-03-02") == alerts.CHECK_FAILED and not SENT
+    folder.sql("alter table gone rename to orders")
+    assert folder.run("2026-03-02") == 0
+    assert [(box, m.lines[0].event) for box, m in SENT] == [("ops", "end")]  # the alert itself is not said again
+
+
+def test_report_limited_by_rights_sends_no_database_text(folder):
+    folder.report(ALERT, rights=["dba"])
+    folder.sql("drop table orders")
+    folder.run("2026-03-02")
+    assert "orders" not in SENT[0][1].error
+
+
+def test_a_report_that_does_not_load(folder):
+    (folder.root / "broken.yml").write_text("id: [")
+    assert folder.run("2026-03-02") == alerts.CHECK_FAILED
+    assert [(box, m.report) for box, m in SENT] == [("ops", "broken.yml")]
+    (folder.root / "broken.yml").unlink()
+    assert folder.run("2026-03-02") == 0
+    assert [m.lines[0].event for _, m in SENT] == ["end"]
+
+
+def test_dry_run_sends_and_keeps_nothing(folder, monkeypatch, capsys):
+    folder.orders("2026-03-01", North=1)
+    monkeypatch.delenv("ALERT_TOKEN")  # a dry run needs no secret
+    assert folder.run("2026-03-02", "--dry-run") == 0
+    assert not SENT and not (folder.root / "state").exists()
+    assert "would send to team: [yamlboard] Too few: 1 started" in capsys.readouterr().out
+
+
+def test_lost_state_sends_again(folder):
+    folder.orders("2026-03-01", North=1)
+    folder.run("2026-03-02")
+    (folder.root / "state" / "a.json").write_text("{")
+    folder.run("2026-03-02")
+    assert len(SENT) == 1
+    assert json.loads((folder.root / "state" / "a.json").read_text())["alerts"]["orders"]["Too few"]["team"]
+
+
+@pytest.mark.parametrize(("extra", "when", "today", "expected"), [
+    ({}, {"above": 2}, "2026-03-02", [("start", None, "3")]),
+    ({}, {"outside": [4, 9]}, "2026-03-02", [("start", None, "3")]),
+    ({}, {"no_data": True}, "2026-03-05", [("start", None, "no data")]),
+    ({}, {"change": {"above": 40}}, "2026-03-02", [("start", None, "3 (+50.0% from 2)")]),
+    ({}, {"change": {"below": 40}}, "2026-03-03", [("start", None, "0 (-100.0% from 3)")]),
+    ({"measure": {"field": "amount", "aggregation": "sum"}}, {"below": 1}, "2026-03-05", [("start", None, "0")]),
+    ({"measure": {"field": "amount", "aggregation": "avg"}}, {"below": 1}, "2026-03-05", []),
+    ({"period": None}, {"above": 4}, "2026-03-02", [("start", None, "5")]),
+])
+def test_conditions(folder, extra, when, today, expected):
+    folder.report({"name": "a", "period": "yesterday", "notify": "team", "when": when, **extra})
+    folder.orders("2026-02-28", North=2)
+    folder.orders("2026-03-01", North=3)
+    assert folder.run(today) == 0
+    assert [(x.event, x.group, x.value) for _, m in SENT for x in m.lines] == expected
+
+
+def test_period_through_the_ranges_of_the_sql(folder):
+    folder.report({"name": "a", "period": "yesterday", "notify": "team", "when": {"below": 2}},
+                  sql="select * from orders where day between :a and :b",
+                  parameters=[{"name": "a", "type": "date", "default": "2000-01-01"},
+                              {"name": "b", "type": "date", "default": "2000-01-31"}],
+                  ranges=[{"start": "a", "end": "b"}])
+    folder.orders("2026-03-01", North=3)
+    assert folder.run("2026-03-02") == 0 and not SENT
+    assert folder.run("2026-03-03") == 0 and len(SENT) == 1
+    assert "period%3Aa=custom" in SENT[0][1].link
+
+
+def test_periods(monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_TODAY", "2026-03-04")  # a Wednesday
+    got = {p: tuple(w.text() for w in alerts.windows(p))
+           for p in ("yesterday", "last_7_days", "last_week", "last_month", "last_quarter", "last_year")}
+    assert got == {"yesterday": ("2026-03-03", "2026-03-02"),
+                   "last_7_days": ("2026-02-25 to 2026-03-03", "2026-02-18 to 2026-02-24"),
+                   "last_week": ("2026-02-23 to 2026-03-01", "2026-02-16 to 2026-02-22"),
+                   "last_month": ("2026-02-01 to 2026-02-28", "2026-01-01 to 2026-01-31"),
+                   "last_quarter": ("2025-10-01 to 2025-12-31", "2025-07-01 to 2025-09-30"),
+                   "last_year": ("2025-01-01 to 2025-12-31", "2024-01-01 to 2024-12-31")}
+    assert alerts.windows("last_hour")[0].text() == "2026-03-04 22:00 to 23:00 UTC"
+
+
+def test_validate_accepts(folder, capsys):
+    assert main(["validate", str(folder.root)]) == 0
+    assert "ok     orders" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ({"notify": ["nobody"]}, "unknown channel 'nobody'"),
+    ({"by": "amount"}, "cannot be grouped"),
+    ({"measure": {"field": "amount", "aggregation": "max"}}, "max of 'amount' is not allowed"),
+    ({"date": "region"}, "not a date"),
+    ({"period": "last_hour"}, "needs timestamps"),
+    ({"period": None, "when": {"change": {"above": 1}}}, "needs `period`"),
+    ({"parameters": {"x": 1}}, "unknown parameters: x"),
+])
+def test_validate_refuses(folder, capsys, change, message):
+    folder.report({**ALERT, **change})
+    assert main(["validate", str(folder.root)]) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_validate_refuses_reader_values_and_bad_channels(folder, capsys):
+    folder.report(ALERT, sql="select * from orders where region in (:reader_regions)")
+    folder.write("channels.yml", {"channels": {"team": {"type": "pigeon"}, "x": {"type": "memory", "colour": 1}}})
+    assert main(["validate", str(folder.root)]) == 1
+    err = capsys.readouterr().err
+    for message in ("depend on the reader", "unknown type 'pigeon'", "unknown key 'colour'", "'box' is missing"):
+        assert message in err
+
+
+@pytest.mark.parametrize("bad", [
+    {"when": {"above": 1, "below": 0}}, {"when": {}}, {"when": {"abvoe": 1}}, {"remind": "soon"},
+    {"period": "today"}, {"notify": []}, {"remnid": "1d"},
+])
+def test_shape_is_refused_at_load(bad):
+    with pytest.raises(ReportError):
+        parse_report(yaml.safe_dump(report({**ALERT, **bad})))
+
+
+def test_alert_names_are_unique():
+    with pytest.raises(ReportError, match="duplicate alert names"):
+        parse_report(yaml.safe_dump(report(ALERT, ALERT)))

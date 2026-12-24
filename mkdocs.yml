@@ -84,6 +84,7 @@ nav:
       - Examples gallery: how-to/gallery.md
       - Edit with completion: how-to/editor.md
       - Data tests: how-to/data-tests.md
+      - Alerts: how-to/alerts.md
   - Reference:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md

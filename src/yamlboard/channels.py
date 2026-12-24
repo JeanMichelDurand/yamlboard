@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -176,9 +177,24 @@ def _expanded(value: Any, secrets: dict[str, str]) -> Any:
         return value
     out = expand_env(value)  # raises, naming the variable, when one is not set
     for var in _ENV.findall(value):
-        if secret := expand_env(f"${{{var}}}"):
-            secrets[secret] = var
+        for form in _forms(expand_env(f"${{{var}}}")):
+            secrets[form] = var
     return out
+
+
+def _forms(secret: str) -> set[str]:
+    """``secret`` as an error may quote it: whole, URL-encoded or decoded, and, when it is a URL, the parts an HTTP
+    library names alone (a webhook's token is its path)."""
+    found = {secret}
+    try:
+        url = urlsplit(secret)
+    except ValueError:  # not a URL after all
+        url = None
+    if url and url.scheme and url.netloc:
+        found |= {url.path, url.query, url.password or "", f"{url.path}?{url.query}" if url.query else ""}
+        found |= set(url.path.split("/")[-1:])  # the last segment alone: the token of most webhooks
+    found |= {form(v) for v in found for form in (unquote, unquote_plus, quote_plus, lambda x: quote(x, safe=""))}
+    return found - {"", "/"}
 
 
 def load(path: str | Path) -> Channels:

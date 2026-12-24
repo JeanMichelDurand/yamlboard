@@ -7,7 +7,7 @@ description: "Every key of a yamlboard report file and of access.yml, with its t
 
 # Report YAML and access.yml reference
 
-Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report and refused in `access.yml`. The older French key names a report may use are listed with each key.
+Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `alerts` and in `access.yml`. The older French key names a report may use are listed with each key.
 
 ## Report {#report}
 
@@ -25,6 +25,7 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `rules` | list of [rules[]](#rules) | none | Checks on parameter values, run in the board and again before any SQL |
 | `result_columns` | list of [result_columns[]](#result_columns) | required | The columns of the SQL result, and what readers may do with each (also read as `fields`) |
 | `tests` | list of [tests[]](#tests) | none | Assertions on the SQL result, run by `yamlboard test` |
+| `alerts` | list of [alerts[]](#alerts) | none | Limits on the report's numbers, checked by `yamlboard alert` |
 | `view` | [view](#view) | its keys' defaults | What the report opens on |
 | `map` | [map](#map) | none | The fields that place a row on a map: offers the Map view |
 | `graph` | [graph](#graph) | none | The fields that link two nodes: offers the Graph view |
@@ -105,6 +106,44 @@ A column of the report's SQL result, and what users may do with it.
 | `measures` | list of one of [aggregations](#aggregations) | none | The aggregations readers may pick; sum, avg, min, max and median need an integer or number field |
 | `exclude` | boolean | `false` | Left out of the report: the board neither shows nor uses it |
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
+
+## alerts[] {#alerts}
+
+A limit on a number of the report, checked by `yamlboard alert`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | text | required | Its name in messages, unique in the report |
+| `measure` | [view.measures[]](#viewmeasures) | the row count | The number checked; default: the row count |
+| `by` | text | none | A groupable field: one alert per value |
+| `date` | text | none | The date field `period` applies to; needed when the report has several |
+| `period` | text | none | The complete period checked, such as `yesterday`; none: the whole result |
+| `parameters` | mapping of text to any | none | Values of the report's parameters; others keep their default |
+| `when` | [alerts[].when](#alertswhen) | required | When the alert is on |
+| `notify` | list of text | required | Channels of `channels.yml` |
+| `remind` | integer | none | Say it again while it lasts: `30m`, `12h`, `1d` |
+| `message` | text | none | A line added to each message |
+
+## alerts[].when {#alertswhen}
+
+When an alert is on: exactly one of the keys.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `above` | number | none | The value is above this |
+| `below` | number | none | The value is below this |
+| `outside` | list of number | none | The value is outside `[low, high]` |
+| `change` | [alerts[].when.change](#alertschange) | none | It changed against the previous period |
+| `no_data` | boolean | `false` | The period has no row |
+
+## alerts[].when.change {#alertschange}
+
+A change against the previous period, in percent.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `above` | number | none | Rose by more than this percentage |
+| `below` | number | none | Fell by more than this percentage |
 
 ## view {#view}
 
