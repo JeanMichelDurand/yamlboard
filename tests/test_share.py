@@ -131,7 +131,9 @@ def test_opening_a_link_keeps_its_filters_and_parameters(lite_app):
     at = lite_app.run()
     assert not at.exception
     assert at.session_state.yaml_text == REPORT_YAML
-    assert {k: at.query_params[k][0] for k in at.query_params} == LINKED
+    # AppTest gives a value as a list up to Streamlit 1.64, as text on 1.69.
+    params = {k: at.query_params[k] for k in at.query_params}
+    assert {k: v if isinstance(v, str) else v[0] for k, v in params.items()} == LINKED
 
 
 def test_the_link_shown_follows_a_change(lite_app):
@@ -141,6 +143,8 @@ def test_the_link_shown_follows_a_change(lite_app):
     at.session_state.share_open = True
     at.switch_page("lite_pages/report.py").run()  # AppTest does not stay on the page a script switched to
     assert not at.exception
-    at.sidebar.number_input[0].set_value(2).run()
+    at.sidebar.number_input[0].set_value(2)
+    # The parameter is in the sidebar's form: on Streamlit 1.69 AppTest keeps the old value until it is submitted.
+    next(b for b in at.sidebar.button if b.label == "Run").click().run()
     assert not at.exception
     assert share.decode(at.code[0].value.split("share=", 1)[1])[1] == {"r:param:k": "2"}
