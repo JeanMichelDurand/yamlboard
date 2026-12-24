@@ -341,7 +341,7 @@ def test_build_with_the_gallery(tmp_path):
         assert all((site / "gallery" / pack.id / name).is_file() for name in ("report.yml", "README.md", pack.data))
         assert f'href="?example={pack.id}"' in html  # what a crawler reads before the app starts
     assert gallery.MANIFEST in json.loads(re.search(r"const files = (\[.*?\]);", html).group(1))
-    assert "gallery_base.txt" in html
+    assert "gallery_base.txt" in html and "page_base.txt" in html  # the addresses the app reads
     assert gallery.url("https://h/p/gallery/", packs[0], "report.yml") == f"https://h/p/gallery/{packs[0].id}/report.yml"
 
 
