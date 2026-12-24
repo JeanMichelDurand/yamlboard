@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, text
 
 from yamlboard import discover
 from yamlboard import query as q
-from yamlboard.dialects import for_name
+from yamlboard.dialects import TimescaleDB, for_name
 from yamlboard.engine import columns_for, dialect_of, engine_for, run
 from yamlboard.schema import Aggregation as A
 from yamlboard.schema import Grain, Report
@@ -53,6 +53,12 @@ def ts():
 def drafted(engine, table: str) -> Report:
     sql = discover.select_all(engine, "yb_ts", table)
     return Report.model_validate(discover.draft_report(sql, discover.preview(engine, sql), table))
+
+
+def test_seen_before_the_first_statement(ts):
+    """The board asks for the dialect before it runs anything: a new engine must already answer TimescaleDB's."""
+    fresh = engine_for(URL + ("&" if "?" in URL else "?") + "application_name=yb_fresh")
+    assert isinstance(dialect_of(fresh), TimescaleDB)
 
 
 def test_browse(ts):

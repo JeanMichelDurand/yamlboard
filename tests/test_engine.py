@@ -12,7 +12,8 @@ import pytest
 from sqlalchemy.pool import NullPool
 
 from yamlboard import engine as engine_module
-from yamlboard.engine import DB_ERRORS, engine_for, error_text, run, sql_text
+from yamlboard.dialects import for_name
+from yamlboard.engine import DB_ERRORS, dialect_of, engine_for, error_text, run, sql_text
 from yamlboard.query import Statement
 
 WRITER = "import duckdb, sys; duckdb.connect(sys.argv[1]).close(); print('opened')"
@@ -199,3 +200,11 @@ def test_a_url_shown_keeps_its_variables_and_hides_its_password():
     assert shown("duckdb:///${DIR}/w.duckdb") == "duckdb:///${DIR}/w.duckdb"
     assert shown("snowflake://${U}:${P}@acct/db?token=${T}") == "snowflake://${U}:***@acct/db?token=${T}"
     assert shown("postgresql://u:pw@h:${PORT}/db") == "postgresql://***@h:${PORT}/db"
+
+
+def test_dialect_of_an_unreachable_postgres():
+    """Asking for the dialect connects (TimescaleDB is read from the server); a server that is down must fail at the
+    statement, where the pages catch it, not here."""
+    pytest.importorskip("psycopg")
+    engine = engine_for("postgresql+psycopg://nobody@127.0.0.1:1/none")
+    assert dialect_of(engine) is for_name("postgresql")

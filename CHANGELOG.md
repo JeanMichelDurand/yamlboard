@@ -15,7 +15,6 @@
   `timestamp` field grouped by a period uses `time_bucket`: same results, less time. See
   `docs/how-to/postgresql.md`.
 
-
 ### Fixed
 - The dev app's table list no longer shows TimescaleDB's internal schemas and chunks.
 

@@ -10,7 +10,7 @@ import time
 import uuid
 import weakref
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -255,8 +255,8 @@ def _engine(full: str) -> Engine:
     return engine
 
 
-# The schema of the timescaledb extension, per PostgreSQL engine that has it.
-_TIMESCALE: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
+# The schema of the timescaledb extension per PostgreSQL engine that has connected, None without the extension.
+_TIMESCALE: weakref.WeakKeyDictionary[Engine, str | None] = weakref.WeakKeyDictionary()
 
 
 def _find_timescale(engine: Engine, dbapi_connection) -> None:
@@ -271,10 +271,7 @@ def _find_timescale(engine: Engine, dbapi_connection) -> None:
     finally:
         cursor.close()
         dbapi_connection.rollback()
-    if found:
-        _TIMESCALE[engine] = found[0]
-    else:
-        _TIMESCALE.pop(engine, None)
+    _TIMESCALE[engine] = found[0] if found else None
 
 
 def _workbook(path: str, cursor) -> xlsx.Workbook:
@@ -362,7 +359,11 @@ def _unsupported(report: Report, url: str) -> str | None:
 
 
 def dialect_of(engine: Engine) -> Dialect:
-    """The engine's dialect. TimescaleDB is seen on its first connection: before it, plain PostgreSQL's."""
+    """The engine's dialect. A PostgreSQL engine not yet connected connects, to see whether it is TimescaleDB; a server
+    out of reach gives PostgreSQL's, and fails at the statement, where the pages report it."""
+    if engine.dialect.name == "postgresql" and engine not in _TIMESCALE:
+        with suppress(SQLAlchemyError):
+            engine.connect().close()
     schema = _TIMESCALE.get(engine)
     return TimescaleDB(schema) if schema else for_name(engine.dialect.name)
 
