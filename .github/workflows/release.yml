@@ -40,8 +40,6 @@ jobs:
             asset: yamlboard-linux-x86_64
           - os: windows-latest
             asset: yamlboard-windows-x86_64.exe
-          - os: macos-latest
-            asset: yamlboard-macos-arm64
     runs-on: ${{ matrix.os }}
     defaults:
       run:
