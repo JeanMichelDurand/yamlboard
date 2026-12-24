@@ -46,6 +46,8 @@ a folder, the one you serve to others, never offers the import.
   such as an export.
 - **Theme.** The board starts on a light theme, navy for selected controls. A `STREAMLIT_THEME_*` variable or a
   `--theme.*` option overrides it.
+- **Usage statistics.** `yamlboard run` and `yamlboard dev` turn Streamlit's usage statistics off.
+  `STREAMLIT_BROWSER_GATHER_USAGE_STATS=true` or `--browser.gatherUsageStats=true` turns them on.
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back to the server.
 - **Connect with a read-only account.** yamlboard rolls back every transaction, but the report SQL comes from the
   YAML file and runs as written.

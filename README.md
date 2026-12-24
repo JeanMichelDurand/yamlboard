@@ -42,12 +42,11 @@ the extras built in but `snowflake` (about 160 MB: Python, Streamlit, DuckDB and
 |---|---|
 | Linux x86-64 (glibc 2.35 or later) | `yamlboard-linux-x86_64` |
 | Windows x86-64 | `yamlboard-windows-x86_64.exe` |
-| macOS Apple silicon | `yamlboard-macos-arm64` |
 
-It takes the same commands (`yamlboard-linux-x86_64 run examples/reports`). On Linux and macOS, `chmod +x` it first.
+It takes the same commands (`yamlboard-linux-x86_64 run examples/reports`). On Linux, `chmod +x` it first. There is no macOS
+executable: install the wheel there.
 The files are not signed: Windows SmartScreen asks to confirm (More info → Run anyway), Smart App Control (Windows
-11) or an IT policy blocks the executable outright (install the wheel instead), and macOS blocks a
-downloaded one until `xattr -d com.apple.quarantine yamlboard-macos-arm64`. The first start unpacks it into a
+11) or an IT policy blocks the executable outright (install the wheel instead). The first start unpacks it into a
 temporary folder and takes a few seconds.
 
 ### Docker

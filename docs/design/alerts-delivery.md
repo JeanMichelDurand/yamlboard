@@ -1,7 +1,7 @@
 # Alerts: delivery
 
-The interface between the alert checks (`yamlboard alert`) and the senders (email, Slack, Teams). How alerts behave is
-in [the how-to](../how-to/alerts.md). Code: `src/yamlboard/channels.py`.
+The interface between the alert checks (`yamlboard alert`) and the senders (email, Slack, Teams). The design of the
+alerts themselves is [alerts](alerts.md), how to use them [the how-to](../how-to/alerts.md). Code: `src/yamlboard/channels.py`.
 
 ## channels.yml
 
