@@ -18,6 +18,7 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 from yamlboard import charts, export, graphs, local_settings, logs, maps, settings, times, url_state
 from yamlboard import query as q
 from yamlboard.charts import measure_label
+from yamlboard.dialects import as_offered
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -274,6 +275,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         st.info("Your account gives you no rows in this report.", icon=":material/lock:")
 
     dialect = source.dialect(url)
+    report = as_offered(report, dialect)
     fields = report.field_map
 
 

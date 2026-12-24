@@ -103,7 +103,7 @@ A column of the report's SQL result, and what users may do with it.
 | `groupable_rows` | boolean | `false` | Readers may group rows by it (also read as `agregationLigne`) |
 | `groupable_columns` | boolean | `false` | Readers may split columns by it. `groupable: true` sets both groupable keys (also read as `agregationColone`, `agregationColonne`) |
 | `grains` | list of one of [grains](#grains) | none | The time buckets a date or timestamp is grouped by; `all`: every grain the type allows (minute to year, day to year on a date) (also read as `availableGroupingDateType`) |
-| `measures` | list of one of [aggregations](#aggregations) | none | The aggregations readers may pick; sum, avg, min, max and median need an integer or number field |
+| `measures` | list of one of [aggregations](#aggregations) | none | The aggregations readers may pick; sum, avg, min, max and median need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which gets none. `[]`: none |
 | `exclude` | boolean | `false` | Left out of the report: the board neither shows nor uses it |
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
 

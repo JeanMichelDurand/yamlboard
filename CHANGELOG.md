@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+- **Every aggregation by default.** A field that lists no `measures` now offers all its type allows: `count` and
+  `count_distinct`, and on `integer` and `number` fields `sum`, `avg`, `min`, `max` and `median`. **On upgrade, such
+  fields of a 1.7 report gain these for its readers** (and its alerts may use them). To keep the old behaviour, write
+  `measures: []` on each of them. A field with a list keeps exactly that list. A `visible: false` field gains nothing.
+  A database without a median offers none by default. The dev app now drafts no `measures` list, except
+  `count_distinct` on identifiers. See `docs/concepts/fields.md`.
+
 ### Added
 - **Alerts.** A report declares `alerts:`: a measure, optionally per value of `by`, over a complete `period`, on when
   it is above, below, outside a range, changed against the period before, or without data. `yamlboard alert DIR`

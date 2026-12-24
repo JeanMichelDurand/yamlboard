@@ -12,12 +12,22 @@ Each entry of `result_columns` names a column of the SQL result and what a reade
 | `filterable: true` | Filtering on the field |
 | `groupable_rows`, `groupable_columns` | Grouping rows by it, splitting columns by it. `groupable: true` sets both |
 | `grains` | The time buckets of a date or timestamp field (see [Dates, times and grains](time.md)) |
-| `measures` | The aggregations a reader may pick: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median` on `integer` and `number` fields only. A row count (`*`) is always available |
+| `measures` | The aggregations a reader may pick: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median` on `integer` and `number` fields only. Not listed: all of these the type allows (see [Measures](#measures)). A row count (`*`) is always available |
 | `visible`, `label`, `exclude` | Shown in the detail table, its name, left out altogether |
 | `colors` | A value's colour in a chart, keyed by the value as text (`CPU: "#00cc00"`, `"(empty)"` for NULL) |
 
 Types: `string`, `integer`, `number`, `boolean`, `date`, `timestamp`. A number named as an identifier (`id`,
 `customer_id`, `uuid`, …) is best left to `count_distinct`: summing it means nothing.
+
+## Measures
+
+A field that lists no `measures` offers every aggregation its type allows. To offer fewer, list them; `measures: []`
+offers none.
+
+- A `visible: false` field offers only what it lists. This is not access control: a reader can still add the column to
+  the detail table. `exclude: true` leaves a field out altogether.
+- A database without a median (MariaDB and MySQL, BigQuery, SQL Server, a SQLite without its percentile functions)
+  offers none on such a field.
 
 ## Filters
 

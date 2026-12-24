@@ -11,7 +11,7 @@ from yamlboard import query as q
 from yamlboard.access import Access
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import columns_for, dialect_of, engine_for, run
-from yamlboard.schema import Report
+from yamlboard.schema import Aggregation, Report
 
 RLS = Path(__file__).resolve().parents[1] / "examples" / "rls"
 TENANT = "11111111-2222-3333-4444-555555555555"
@@ -160,6 +160,16 @@ def test_on_duckdb_each_reader_gets_their_rows(sales):
     excluded = report("select region from sales where region not in (:reader_regions)")
     assert rows(sales, excluded, values_of(ANA)) == ["East", "South", "West"]
     assert rows(sales, excluded, values_of(EVE)) == []   # NOT IN (NULL) is true for no row: fail closed too
+
+
+def test_a_default_measure_counts_only_the_readers_rows(sales):
+    r = Report(id="r", title="R", sql="select region, i from sales where region in (:reader_regions)",
+               fields=[{"name": "region"}, {"name": "i", "type": "integer"}])
+    engine = engine_for(sales)
+    params = q.reader_params(values_of(ANA))   # North: i = 0, 4, ... 36
+    stmt = q.aggregate(r, dialect_of(engine), params, measures=[q.Measure("i", Aggregation.MAX)],
+                       columns_map=columns_for(engine, r, params))
+    assert run(engine, stmt)["max_i"].tolist() == [36]
 
 
 def test_an_injection_through_a_claim_value_stays_a_value(sales):
