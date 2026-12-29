@@ -23,6 +23,14 @@ maria: "mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/warehouse"   # m
 lite: "sqlite:///data/app.sqlite"
 ```
 
+An API has an address and a sign-in in place of a URL:
+
+```yaml
+crm:
+  api: https://crm.example.com/v2
+  auth: {type: bearer, token: "${CRM_TOKEN}"}
+```
+
 Each database but DuckDB and SQLite needs its driver, an extra of the package. Connect with a **read-only
 account**: yamlboard rolls back every transaction, but the report SQL runs as written.
 
@@ -38,6 +46,9 @@ account**: yamlboard rolls back every transaction, but the report SQL runs as wr
 | MariaDB, MySQL | `mariadb` | [MariaDB and MySQL](../how-to/mariadb.md) | No `median` |
 | SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 |
 | Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does |
+| REST APIs | none | [REST APIs](../how-to/rest-api.md), [ServiceNow](../how-to/servicenow.md), [GraphQL](../how-to/graphql.md) | An entry with `api`, read through `sources`. Tested on a stand-in server only so far |
+
+A report can also [join several datasources](../how-to/join-datasources.md): a query on each, joined in DuckDB.
 
 A new database means one small class in `dialects.py`, the SQL fragments that differ.
 

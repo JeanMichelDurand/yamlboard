@@ -6,7 +6,7 @@ description: "yamlboard dev is the report writer's tool: browse a database or op
 # The dev app
 
 ```bash
-yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
+yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
 ```
 
 A local web page in three tabs, on a database (`--url`) or a file (`--file`).
@@ -18,7 +18,24 @@ A local web page in three tabs, on a database (`--url`) or a file (`--file`).
 - **Report**: edit a report YAML, see whether it loads and what each field allows, and below it the report **as
   `yamlboard run` shows it**. The fields table is editable, and *Update the YAML* writes it back, with the chart,
   groups, measures, grains and filters into `view`. *Save* writes the file on this machine; *Download* sends it to
-  the browser.
+  the browser. A report with [`sources`](../how-to/join-datasources.md) runs on its own datasources, not on the page's
+  connection: from `--datasources`, else the nearest `datasources.yml` above `--yaml`.
+
+*Save* also puts the page's connection in `datasources.yml`, so `yamlboard run` finds it: the file given by
+`--datasources`, else the nearest one in the report's folder or above, else a new one beside the report.
+
+- **The connection is not there:** a line is added at the end, under the report's `datasource`. The other lines never
+  change. Two URLs that differ only by their password are the same connection.
+- **A database file** is written with its whole path (`shop.duckdb` becomes `/data/shop.duckdb`), so it is found from any
+  directory. On another machine, change that path.
+- **A new file:** other reports of the folder that name no datasource ran on an in-memory DuckDB, so `default` stays
+  that for them and the connection gets a name of its own. `yamlboard run FOLDER` reads only `FOLDER/datasources.yml`:
+  move the file up if the report was the first in a sub-folder.
+- **That name is another connection's:** the line takes a free name, such as `oracle`. A new report reads that name; a
+  report file that existed keeps its own, and the page says what to change.
+- **A password typed in the connection** is written as a variable, `${ORACLE_PASSWORD}`: the page names the one to
+  set. Its value goes into the URL as it is, so its special characters are written `%40` for `@`, `%2B` for `+`.
+- Nothing is added for a report with `sources`, or when no database or file is open.
 
 The draft's permissions follow the column types: text and booleans filter and group; dates and timestamps group by
 grain; numbers sum, average and so on; a number named as an identifier only counts distinct values; columns named

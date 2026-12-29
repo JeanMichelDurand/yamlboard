@@ -61,6 +61,7 @@ class Dialect:
     names: tuple[str, ...] = ()
     reserved = frozenset(_DUCKDB_WORDS.split()) | frozenset(_POSTGRES_WORDS.split())
     has_median = True
+    timed_dates = False  # whether a DATE column can hold a time of day
 
     @property
     def default_median(self) -> bool:
@@ -83,6 +84,15 @@ class Dialect:
         had to quote it too.
         """
         return ident if _PLAIN.match(ident) and ident.lower() not in self.reserved else self.quote(ident)
+
+    def zoned(self, driver_type: Any) -> bool:
+        """Whether the driver hands over a column of this type (its code in ``cursor.description``) without its time
+        zone, hours off and with no error: its values are then read through ``in_utc``."""
+        return False
+
+    def in_utc(self, expr: str) -> str:
+        """A timestamp that has a zone, as one without, in UTC."""
+        return expr
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"date_trunc('{grain.value}', {expr})"
@@ -127,6 +137,10 @@ class Dialect:
     def asc(self, expr: str) -> str:
         """Ascending, NULL last: DuckDB's, PostgreSQL's, Oracle's and Snowflake's own order."""
         return expr
+
+    def asc_group(self, key: str) -> str:
+        """``asc`` of one of the statement's own ``GROUP BY`` keys."""
+        return self.asc(key)
 
     def desc_nulls_last(self, expr: str) -> str:
         return f"{expr} DESC NULLS LAST"
@@ -374,6 +388,16 @@ class Oracle(Dialect):
     """Oracle 12c and later (``FETCH NEXT``, ``oracle_maintained``). Unquoted names fold to upper case."""
 
     name = "oracle"
+    timed_dates = True
+
+    def zoned(self, driver_type: Any) -> bool:
+        # WITH LOCAL TIME ZONE is not one: it comes in the session's zone, UTC.
+        return getattr(driver_type, "name", "") == "DB_TYPE_TIMESTAMP_TZ"
+
+    def in_utc(self, expr: str) -> str:
+        # Not sys_extract_utc: grouped by its month beside its minimum, over rows made in the query, it fails on
+        # Oracle 23.26 (ORA-30175).
+        return f"CAST({expr} AT TIME ZONE 'UTC' AS TIMESTAMP(9))"
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"TRUNC({expr}, '{_ORACLE_GRAINS[grain]}')"
@@ -435,6 +459,9 @@ class MariaDB(Dialect):
     def quote(self, ident: str) -> str:
         return "`" + ident.replace("`", "``") + "`"
 
+    def ref(self, ident: str) -> str:
+        return self.quote(ident)  # a column's name ignores case here, and MySQL reserves more words (rank, groups)
+
     def trunc(self, grain: Grain, expr: str) -> str:
         return _MARIADB_GRAINS[grain].format(x=expr)
 
@@ -453,6 +480,11 @@ class MariaDB(Dialect):
 
     def asc(self, expr: str) -> str:
         return f"{expr} IS NULL, {expr}"  # NULL sorts first ascending here
+
+    def asc_group(self, key: str) -> str:
+        # MySQL's default sql_mode (ONLY_FULL_GROUP_BY) does not see that `key IS NULL` is a grouped value when the key
+        # is an expression, as a grain is (error 1055). A group's rows all have the same key: min() is that key.
+        return f"min({key}) IS NULL, {key}"
 
     def integer(self, expr: str) -> str:
         return f"CAST({expr} AS SIGNED)"

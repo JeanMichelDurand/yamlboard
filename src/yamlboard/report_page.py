@@ -9,7 +9,7 @@ are written. Full screen leaves the report alone on the page, as on the board.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import streamlit as st
@@ -71,12 +71,15 @@ def map_section(r: Report, slot: Any | None) -> dict[str, str] | None:
     return out | ({"label": picked["label"]} if picked["label"] else {})
 
 
-def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None], url: str | None,
+def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None], url: str | Mapping[str, str] | None,
          source: Source, no_url: Callable[[], None], runs_on: str, edit_fields: bool = True,
-         on_address: Callable[[], None] | None = None) -> None:
+         on_address: Callable[[], None] | None = None,
+         joined: Callable[[Report], Mapping[str, str]] | None = None) -> None:
     """The page. ``set_yaml``: replaces the YAML in the app's state (``dev_state.set_yaml``…); ``toolbar``: draws
     the buttons under the check, for the report and the YAML text; ``url``: where the report runs, None for nowhere
     yet (``no_url`` says so, and the report is not shown); ``runs_on``: what the caption above the report names;
+    ``joined``: the URLs of a report's ``sources`` (``engine.source_urls``), or a ``ValueError`` that says why not;
+    None: this page cannot run such a report, and says so;
     ``on_address``: ``report_view.show``'s, for a toolbar that shows the page address;
     ``edit_fields``: the fields table is an editor (not in lite: stlite's Arrow is a stub).
     The YAML is ``st.session_state.yaml_text``, its editor keyed by ``yaml_version``."""
@@ -146,16 +149,29 @@ def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None]
             if msg := state.pop("update_msg", None):
                 st.success(msg, icon=":material/sync_alt:")
 
-            if url is None:
+            if url is None and not report.sources:
                 no_url()
                 st.stop()
-            st.caption(f"Below: the report as `yamlboard run` shows it, on {runs_on}, whatever the report's "
-                       f"datasource (`{report.datasource}`). Change its view there, then *Update the YAML*.")
+            where = (f"its own datasources ({', '.join(f'`{s.datasource}`' for s in report.sources.values())})"
+                     if report.sources else f"{runs_on}, whatever the report's datasource (`{report.datasource}`)")
+            st.caption(f"Below: the report as `yamlboard run` shows it, on {where}. Change its view there, then "
+                       "*Update the YAML*.")
 
     # The report as its readers will see it: the board's own view, every control included, full width.
     if not focus:
         st.divider()
     advanced = st.sidebar.toggle("Advanced mode", key="advanced", help="Adds the pivot view and the SQL of each result.")
+    if report.sources:
+        if joined is None:
+            st.info("This report reads its datasources through `sources`. yamlboard lite runs in your browser, which "
+                    "cannot reach them: open the report with `yamlboard run` or `yamlboard dev`.",
+                    icon=":material/link_off:")
+            st.stop()
+        try:
+            url = joined(report)
+        except ValueError as e:
+            st.error(str(e), icon=":material/link_off:")
+            st.stop()
     if url is None:
         st.stop()
     shown = report

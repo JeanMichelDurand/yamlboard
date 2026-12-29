@@ -13,7 +13,7 @@ parameters are not kept: they are about the day the file was written.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
@@ -22,7 +22,7 @@ from typing import Any
 from yamlboard import times
 from yamlboard.graphs import ONE_LINE
 from yamlboard.query import OPS as QUERY_OPS
-from yamlboard.query import Filter, Measure, _check_filter, check_rules, coerce_value, view_measures
+from yamlboard.query import Filter, Measure, _check_filter, check_rules, coerce_value, same_as, view_measures
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -38,7 +38,10 @@ from yamlboard.schema import (
     Report,
     Rule,
     Series,
+    Share,
+    ShareDef,
     color_hex,
+    value_key,
 )
 
 VERSION = 1
@@ -99,6 +102,11 @@ def _value(v: Any) -> Any:
     return v.item() if hasattr(v, "item") else v  # numpy scalars from a result
 
 
+def plain(field: FieldDef, v: Any) -> Any:
+    """A result's value as a setting keeps it: an integer field's 3.0 (a column with empty values) is 3."""
+    return _typed(field, _value(v))
+
+
 def export(state: Mapping[str, Any], reports: Mapping[str, Report], current: str | None = None) -> dict[str, Any]:
     """Every report's settings found in ``state``; a report never opened has none."""
     out: dict[str, Any] = {}
@@ -121,6 +129,12 @@ def export(state: Mapping[str, Any], reports: Mapping[str, Report], current: str
                   for a in sorted(_series_aliases(state, rid)) if (c := fmt.series.get(a))}
         if series:
             s["series"] = series
+        prefix = f"{rid}:share:"
+        shares = {f: [_value(x) for x in v] for k, v in state.items()
+                  if str(k).startswith(prefix) and v is not None
+                  and not _as_authored(state, report, f := str(k).removeprefix(prefix))}
+        if shares:  # an empty list: no line, whatever the report's view says when it is opened again
+            s["share"] = shares
         axes = {side.value: _axis_dict(a) for side, a in fmt.axes.items() if _axis_dict(a)}
         if any(str(k).startswith(f"{rid}:axis:") for k in state):
             s["axes"] = axes
@@ -182,7 +196,93 @@ def format_of(state: Mapping[str, Any], report: Report) -> tuple[ChartFormat, li
         if axis != AxisDef():
             axes[side] = axis
     trim = state.get(f"{rid}:trim_empty", view.trim_empty)
-    return ChartFormat(Empty(empty), series, axes, bool(trim)), problems
+    split = state.get(f"{rid}:col", report.view.columns[0] if report.view.columns else None)
+    return ChartFormat(Empty(empty), series, axes, bool(trim), _share_of(state, report, split)), problems
+
+
+def _share_of(state: Mapping[str, Any], report: Report, split: str | None) -> Share | None:
+    """The share line of a chart split by ``split``: the reader's values, else the view's; its name is the view's
+    while its values are."""
+    if split not in report.field_map:
+        return None
+    own = report.view.chart_format().share
+    own = own if own and own.field == split else None
+    values = state.get(f"{report.id}:share:{split}")
+    held = _held(state, report).get(split)
+    if values is None or (held and _same(report, split, values, held["shown"])):  # the author's list
+        values = held["given"] if held else None
+        if values is None:
+            return own
+    if own and _same(report, split, values, own.values):
+        return own
+    return Share(split, tuple(values)) if values else None
+
+
+# In a report with row-level security, the values an author listed (the YAML's, or a dashboard cell's opened on the
+# Reports page: ``given``) may name what the reader's rows do not hold. The picker then holds only the ones they do
+# hold, ``shown``; while it does, the line is the author's list, whole, and a saved view does not write its own.
+
+def _held(state: Mapping[str, Any], report: Report) -> dict[str, dict[str, Any]]:
+    """By split field: what the picker was ``shown`` of the author's values, and the cell's list if one was
+    ``given``. Empty in a report without row-level security."""
+    return (state.get(f"{report.id}:share_held") or {}) if report.reader_values else {}
+
+
+def _same(report: Report, field: str, a: Iterable[Any], b: Iterable[Any]) -> bool:
+    ftype = report.field_map[field].type
+    return {same_as(ftype, v) for v in a} == {same_as(ftype, v) for v in b}
+
+
+def _as_authored(state: Mapping[str, Any], report: Report, field: str) -> bool:
+    """The picker holds what it was shown of the report's own list: the reader chose nothing."""
+    held, share = _held(state, report).get(field), report.view.share
+    return bool(held and held.get("given") is None and share and report.view.columns[0] == field
+                and _same(report, field, state[f"{report.id}:share:{field}"], held["shown"]))
+
+
+def share_choices(state: MutableMapping[str, Any], report: Report, field: str, found: Iterable[Any]) -> list[Any]:
+    """What the share line's picker offers: the values ``found`` in the rows, and those chosen that they no longer
+    hold. Sets the state it opens on, each value as the rows have it (a boolean may be 0 or 1). In a report with
+    row-level security, an author's value the rows do not hold is neither offered nor in that state."""
+    key, ftype = f"{report.id}:share:{field}", report.field_map[field].type
+    offered = {same_as(ftype, v): v for v in found}
+    held = _held(state, report)
+    entry = held.get(field)
+    authored = report.reader_values and (state.get(key) is None
+                                         or (entry and _same(report, field, state[key], entry["shown"])))
+    share = _share_of(state, report, field)
+    chosen = [offered.get(same_as(ftype, v), v) for v in (share.values if share else ())]
+    if authored:
+        chosen = [v for v in chosen if same_as(ftype, v) in offered]
+        given = entry.get("given") if entry else None
+        state[f"{report.id}:share_held"] = {**held, field: {"shown": chosen, "given": given}}
+    elif entry:  # changed: the reader's own from now on, an empty list too
+        state[f"{report.id}:share_held"] = {f: e for f, e in held.items() if f != field}
+    if state.get(key) is None or list(map(repr, state[key])) != list(map(repr, chosen)):
+        state[key] = chosen
+    return list({**offered, **{same_as(ftype, v): v for v in chosen}}.values())
+
+
+def over_page(keys: Mapping[str, Any], reports: Iterable[Report]) -> dict[str, Any]:
+    """Restored state ``keys`` to put over the page's. A view that says nothing of the share line, as one saved
+    before 1.9, opens on its report's own, not on the line the page shows; one saved without a line holds an empty
+    list, and opens without."""
+    out: dict[str, Any] = {}
+    for r in reports:
+        if any(str(k).startswith(f"{r.id}:") for k in keys):
+            out |= {k: v for k, v in format_keys(r).items() if k.startswith(f"{r.id}:share")}
+    return out | dict(keys)
+
+
+def given_by_author(keys: Mapping[str, Any], report: Report) -> dict[str, Any]:
+    """The state ``keys`` of a dashboard's cell, to open on the Reports page: in a report with row-level security,
+    its share values are the author's, not the reader's (see ``share_choices``)."""
+    if not report.reader_values:
+        return dict(keys)
+    prefix = f"{report.id}:share:"
+    given = {k.removeprefix(prefix): v for k, v in keys.items() if k.startswith(prefix) and v is not None}
+    return {**keys, **{prefix + f: None for f in given},
+            f"{report.id}:share_held": {f: {"shown": [], "given": v} for f, v in given.items()}}
 
 
 def _reason(e: ValueError) -> str:
@@ -198,6 +298,11 @@ def format_keys(report: Report) -> dict[str, Any]:
     keys: dict[str, Any] = {f"{rid}:empty": view.empty, f"{rid}:trim_empty": view.trim_empty}
     for a, c in view.series.items():
         keys[f"{rid}:series_chart:{a}"], keys[f"{rid}:series_axis:{a}"] = c.chart, c.axis
+    for f in report.fields:  # none: the view's (``share_choices``)
+        if f.groupable_columns and not f.type.temporal:
+            keys[f"{rid}:share:{f.name}"] = None
+    if report.reader_values:
+        keys[f"{rid}:share_held"] = {}
     for side in AxisSide:
         axis = view.axes.get(side) or AxisDef()
         keys |= {f"{rid}:axis:{side.value}:{p}": getattr(axis, p) for p in AXIS_PROPS}
@@ -207,7 +312,7 @@ def format_keys(report: Report) -> dict[str, Any]:
 def view_filters(report: Report) -> list[Filter]:
     """The filters ``report``'s view opens with, their values of the field's type."""
     fields = report.field_map
-    return [Filter(f.field, f.op, tuple(_typed(fields[f.field], v) for v in f.values)) for f in report.view.filters]
+    return [Filter(f.field, f.op, _typed_values(fields[f.field], f.op, f.values)) for f in report.view.filters]
 
 
 def view_keys(report: Report) -> dict[str, Any]:
@@ -273,7 +378,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
     filters = state[f"{rid}:filters"] if f"{rid}:filters" in state else view_filters(report)
     if filters:
         out["filters"] = [{"field": f.field, "op": f.op}
-                          | ({"values": [_yaml_value(fields[f.field], x) for x in f.values]} if f.values else {})
+                          | ({"values": [x if f.op == "period" else _yaml_value(fields[f.field], x) for x in f.values]}
+                             if f.values else {})
                           for f in filters]
     if s.get("hide_partial", v.hide_partial):
         out["hide_partial"] = True
@@ -284,7 +390,19 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
     axes = {side.value: _axis_dict(a) for side, a in fmt.axes.items() if _axis_dict(a)}
     if axes:
         out["axes"] = axes
+    if fmt.share and "columns" in out:
+        split = fields[col]
+        out["share"] = ({"values": [_share_value(split, x) for x in fmt.share.values]}
+                        | ({"label": fmt.share.label} if fmt.share.label else {}))
     return out
+
+
+def _share_value(field: FieldDef, v: Any) -> Any:
+    """A share line's value as the YAML must write it: a boolean field's true, though its database has 1; a text
+    field's "True", which unquoted would be refused."""
+    if v is not None and field.type is FieldType.BOOLEAN:
+        return same_as(field.type, v)
+    return value_key(v) if isinstance(v, bool) else _yaml_value(field, v)
 
 
 def dumps(doc: Mapping[str, Any]) -> str:
@@ -303,6 +421,11 @@ def _typed(field: FieldDef, v: Any) -> Any:
     if field.type is FieldType.INTEGER and isinstance(v, float) and v.is_integer():
         return int(v)
     return v
+
+
+def _typed_values(field: FieldDef, op: str, values: Iterable[Any]) -> tuple[Any, ...]:
+    """A filter's values of its field's type; a period keeps its name."""
+    return tuple(values) if op == "period" else tuple(_typed(field, v) for v in values)
 
 
 def filter_entries(filters: list[Filter]) -> list[dict[str, Any]]:
@@ -326,9 +449,9 @@ def checked_filters(report: Report, entries: Any) -> tuple[list[Filter], list[st
             skipped.append(f"filter {f!r} is not allowed")
             continue
         try:
-            new = Filter(name, op, tuple(_typed(fields[name], v) for v in values))
+            new = Filter(name, op, _typed_values(fields[name], op, values))
             _check_filter(report, new)  # its number of values: a between has two
-            for v in new.values:  # a value of the field's type: "abc" on a number would fail the query
+            for v in () if op == "period" else new.values:  # a value of the field's type: "abc" on a number would fail the query
                 if not (v == "" and fields[name].type is FieldType.STRING):
                     coerce_value(fields[name].type, v, name)
         except (TypeError, ValueError) as e:  # NotAllowed is one
@@ -424,6 +547,15 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
             continue
         keys[f"{rid}:series_chart:{alias}"] = ChartType(chart) if chart else None
         keys[f"{rid}:series_axis:{alias}"] = AxisSide(side)
+    for f, values in _items(s, "share", skipped, rid):
+        try:
+            if f not in fields or not fields[f].groupable_columns or fields[f].type.temporal or not isinstance(values, list):
+                raise ValueError(f"{f!r} is not a field the chart can be split by, with a list of values")
+            for v in ShareDef(values=values).values if values else ():
+                coerce_value(fields[f].type, v, f)
+            keys[f"{rid}:share:{f}"] = values
+        except ValueError as e:  # pydantic's ValidationError and NotAllowed are ones
+            skipped.append(f"{rid}: share: {_reason(e)}")
     if "axes" in s:
         for side in AxisSide:  # a side the file leaves out is the default
             keys |= {f"{rid}:axis:{side.value}:{p}": getattr(AxisDef(), p) for p in AXIS_PROPS}

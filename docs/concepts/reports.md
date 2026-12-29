@@ -53,6 +53,7 @@ view:                            # what the report opens on
 |---|---|
 | `id`, `title`, `description` | Identity. The sidebar lists reports by folder, then title: a report in a sub-directory shows as `audit - Cost`. Hidden directories are skipped |
 | `datasource` | A connection of `datasources.yml` (see [Datasources](datasources.md)) |
+| `sources` | Instead of `datasource`: a query on each of several datasources, or a request to an [API](../how-to/rest-api.md), joined by `sql`. See [Join several datasources](../how-to/join-datasources.md) |
 | `sql` | The query. Its columns are the result columns. `:name` binds a parameter; write `cast(:name as date)`, not `:name::date` |
 | `snippets` | SQL to reuse in `sql`, inserted by `{{ snippet('name') }}`: see [Reuse SQL with snippets](../how-to/snippets.md) |
 | `parameters`, `ranges`, `rules` | Values bound into the SQL; two dates entered as one period; limits such as `max_days`, a guard that keeps a query from scanning too much data (checked in the board and again before any SQL runs) |

@@ -3,21 +3,79 @@
 ## Unreleased
 
 ### Added
+- **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
+  tables that will keep each person's report settings and dashboards, and `yamlboard store
+  upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
+  on PostgreSQL 17 on one machine only. See `docs/how-to/storage.md`.
+
+## 1.9.0 (2026-12-29)
+
+### Added
+- **Project activity report pack**, `examples/project-activity`: missing timesheets (with its alerts), time logged
+  against estimate, progress of the backlog, schedule, and a dashboard of the four. It runs with no setup on made-up
+  data; the files of `snippets/` are what to replace with your tables. Hours off (whole or part days), and each person's
+  first and last day, are not counted as missing. Only the timesheets name people. Its queries were tried on DuckDB,
+  SQLite, Oracle 23 and MySQL; its joined example only on stand-ins. See `docs/how-to/project-activity.md`.
 - **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each
   row on its line, coloured by a field, over what was planned, with a line for now. In reports and in dashboard cells,
   with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
+- **Reports that join several datasources.** `sources:` gives a query per datasource, each run in its own database;
+  their rows are loaded into an in-memory DuckDB, where the report's `sql` joins them. Parameters and reader values
+  (row-level security) bind in each source, and rows loaded for one reader never serve another. A source past 200,000
+  rows (`max_rows`) or 100 MB fails, and so do a report's sources past 300 MB together: rows are never cut. Works in the
+  board, dashboards, `check`, `test`, `alert`, `export`, `sql` and `dev`; yamlboard lite refuses it. Tested on real
+  MariaDB, PostgreSQL and Oracle servers, never on a real Snowflake, Databricks, BigQuery or SQL Server. See
+  `docs/how-to/join-datasources.md`.
+- **Reports on a REST API.** An entry of `datasources.yml` with `api` holds the address and the sign-in (bearer, API
+  key, basic, OAuth2 client credentials), and a source's `request` the call: parameters sent as encoded values, five
+  kinds of paging, typed columns. It works alone or joined with databases, wherever a report opens except yamlboard
+  lite. The whole answer or an error: limits of rows, bytes, pages and time, a next page on another host refused, a
+  total that does not match reported. A reader without a value for a `:reader_<name>` sends no request. **Tested on a
+  stand-in server, never on a real API.** See `docs/how-to/rest-api.md`.
+- **ServiceNow tickets**, through the same datasource: sign-in, paging, dates and an example joined with a time log,
+  written from ServiceNow's documentation. **Never tried on a real ServiceNow instance.** See
+  `docs/how-to/servicenow.md` and `examples/api`.
+- **GraphQL APIs**, through the same datasource: `graphql` and its `variables`, cursor paging, errors in a 200 answer.
+  **Never tried on a real GraphQL API.** See `docs/how-to/graphql.md`.
+- `yamlboard check` and `yamlboard test` show what an API's answer leaves in doubt as warnings.
+- `yamlboard dev --datasources FILE`: where a report with `sources` finds its connections (default: the nearest
+  `datasources.yml` above `--yaml`).
 - **Alerts to the person a row is about.** `send_to` names the field that holds an address: each person gets an email
   about their own rows, with a limited number of reminders, only in the mail domains the channel's `domains` lists.
   An address written in two ways (`Ann@`, `ann@`) is not written to, and `operations` is told.
   `yamlboard alert --send-people-to ADDRESS` sends them all to one address, as a test. See `docs/how-to/alerts.md` and
   `examples/timesheets`.
 - `reply_to` in an email channel.
-- **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
-  tables that will keep each person's report settings and dashboards, and `yamlboard store
-  upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
-  on PostgreSQL 17 on one machine only. See `docs/how-to/storage.md`.
+- **Relative dates in filters.** A filter on a date or timestamp field offers *Last 7 days*, *Last month*… before the
+  custom dates, in the board, `dev` and lite. In YAML: `{field: order_date, op: period, values: [last_7_days]}`. It is
+  kept by name in views and links, and ends now on every run. See `docs/concepts/fields.md`.
+- **A share line over columns.** `view.share` names values of the split field, and the chart draws their percentage of
+  each column as a line, on a second axis from 0 to 100%. Readers pick the values in the chart's format. In reports and
+  dashboard cells, with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
+- *Put … on a second axis*, under the measures: one click gives the last measure its own scale,
+  as a line over the columns.
+- **`yamlboard dev`: *Save* writes the connection too.** It creates `datasources.yml`, or adds a line to it when the
+  connection is not there. Existing lines are never changed, and a password typed in is written as `${VAR}`. A database
+  file is written with its whole path. See
+  `docs/concepts/dev-app.md`.
 
 ### Fixed
+- The board and the dashboards failed on every report with an alert that has a `remind` (`remind: not a duration`), since
+  1.8.0.
+- **MySQL with its default settings: every chart grouped by a date failed** (error 1055, `only_full_group_by`). The tests
+  ran on MariaDB alone, which allows it; they now run on MySQL 8.4 too.
+- MySQL and MariaDB: `yamlboard test` failed on a column named by a word they reserve, such as `rank` or `key`.
+- **Oracle: a `TIMESTAMP WITH TIME ZONE` field was hours off**, in every view, export and alert, with no error: the driver
+  drops its zone. It is now converted to UTC by the database, so **such a field shows other hours, and some rows move to
+  another day**. A report whose SQL already converts it does not change.
+- **A dashboard's period was ignored without a word by reports that have no `ranges`.** It now filters the date the
+  chart is grouped by, else the report's only filterable date, and a chart it cannot filter says why. **A dashboard
+  saved with a period shows fewer rows in such charts**. Reports with `ranges` do not change.
+- Oracle: dates on a `date` field lost the rows of the last day after midnight, as Oracle's `DATE` has a time of day.
+- A map in a dashboard cell follows its report's own `cache`, not the board's.
+- The refresh button could show what another reader's refresh had found earlier in the same cache period, not the
+  database's rows of now. In every report. After the cache period the reader shares everybody's results again, and
+  viewers on the same auto-refresh interval share one run.
 - A reminder was skipped when a run started a minute earlier than the one before: a run early by up to 5 minutes, or
   by a tenth of `remind` when that is less, now sends it.
 - Two `yamlboard alert` at once on the same state file sent messages twice, or crashed. The second one now stops with exit

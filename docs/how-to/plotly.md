@@ -27,6 +27,7 @@ their own engines.
 | Lines, areas, pies, donuts | Yes | Yes |
 | Gantt charts, with the plan and now | Yes | Yes |
 | Several measures, each a column, a line or an area, on two axes | Yes | Yes |
+| A share line over columns | Yes | Yes |
 | Axis bounds, log scale, units, decimals, text before and after | Yes | Yes |
 | Empty cells: gap, zero, connected | Yes | Yes; in a stacked area, a gap is drawn as zero |
 | Periods labelled by grain (`2026-W09`, `2026-Q1`), in UTC | Yes | Yes |

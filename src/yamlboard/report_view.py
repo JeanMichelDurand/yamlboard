@@ -6,6 +6,7 @@ readers will see it.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import re
 from collections.abc import Callable, Mapping
@@ -68,6 +69,10 @@ def refresh_label(every: int | None) -> str:
     return "Off" if every is None else f"{every} s" if every < 60 else f"{every // 60} min"
 
 
+def period_label(name: str) -> str:
+    return times.PERIODS[name][0] if name in times.PERIODS else "Custom dates"
+
+
 KEEP = {"persist_state": "session"}
 EMPTY_LABELS = {Empty.GAPS: "Gaps", Empty.ZERO: "Zero", Empty.CONNECT: "Connect"}
 UNIT_LABELS = {Units.NONE: "None", Units.THOUSANDS: "Thousands (k)", Units.MILLIONS: "Millions (M)",
@@ -119,10 +124,10 @@ def key_class(key: str) -> str:
 # --- report and parameters ---------------------------------------------------
 
 
-def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
+def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
          defaults: Mapping[str, Any] | None = None, on_address: Callable[[], None] | None = None) -> None:
-    """``report`` on the database at ``url``, its queries run by ``source``; ``reports``: those an opened view
-    may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
+    """``report`` on the database at ``url`` (each source's with ``sources``: ``Workspace.url``), its
+    queries run by ``source``; ``reports``: those an opened view may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
     report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored.
     ``on_address``: called once the page address holds this run's filters, periods and parameters.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
@@ -130,7 +135,7 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         _show(report, url, reports, advanced, source, defaults, on_address)
 
 
-def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
+def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
           defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None) -> None:
     rid = report.id
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
@@ -172,7 +177,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         except settings.SettingsError as e:
             state["settings_msg"] = ("error", f"{upload.name}: {e}")
             return
-        state.update(keys)
+        state.update(settings.over_page(keys, reports.values()))
         state["settings_msg"] = ("warning" if skipped else "success",
                                  f"Imported {upload.name}." + "".join(f"\n- skipped {s}" for s in skipped))
 
@@ -215,7 +220,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             options = [*offered, CUSTOM]
             period = st.sidebar.selectbox(
                 f"{start.title} – {end.title}", options, index=options.index(link_periods.get(rg.start) or settings.default_period(report, rg, offered)),
-                format_func=lambda n: times.PERIODS[n][0] if n in times.PERIODS else "Custom dates",
+                format_func=period_label,
                 key=f"{rid}:period:{rg.start}", **KEEP,
             )
             bounds = None if period == CUSTOM else times.period_bounds(period, days)
@@ -286,13 +291,15 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
     if any(not params[k] for k in params if k.startswith(q.READER_PREFIX)):  # IN (NULL): no row can show
         st.info("Your account gives you no rows in this report.", icon=":material/lock:")
 
-    dialect = source.dialect(url)
+    place = q.place(report, url, params)  # where every query below runs
+    dialect = source.dialect(place)
     report = as_offered(report, dialect)
     fields = report.field_map
 
 
     try:
-        cmap = source.resolved_columns(url, report.model_dump_json(), params)
+        with st.spinner("Loading the sources…") if report.sources else contextlib.nullcontext():
+            cmap = source.resolved_columns(place, report.model_dump_json(), params)
     except q.ColumnMismatch as e:
         st.error(str(e), icon=":material/error:")
         st.stop()
@@ -310,6 +317,8 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
 
 
     def describe(f: q.Filter) -> str:
+        if f.op == "period":
+            return f"{fields[f.field].title}: {times.PERIODS[f.values[0]][0]}"
         values = ", ".join("(empty)" if v is None else str(v) for v in f.values)
         if f.op in ("between", "not_between"):
             lo, hi = f.values
@@ -320,7 +329,8 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
     def filter_builder(field: FieldDef) -> q.Filter | None:
         """Widgets for one new filter on ``field``; the filter once complete, else None.
 
-        Dates and numbers take a range, other fields a list of values, a text field a text its values contain, any
+        Dates take a period ending now or a range, numbers a range, other fields a list of values, a text field a
+        text its values contain, any
         field can match empty (NULL) values; each one can be negated.
         """
         key = f"{rid}:new:{field.name}"
@@ -329,8 +339,8 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         exclude = row.segmented_control("Keep", ["Include", "Exclude"], default="Include", key=f"{key}:not",
                                         label_visibility="collapsed") == "Exclude"
         texts = ["Contains"] if field.type is FieldType.STRING else []
-        match = row.segmented_control("Match", ["Range" if ranged else "Values", *texts, "Empty"],
-                                      default="Range" if ranged else "Values", key=f"{key}:match",
+        first = "Period" if field.type.temporal else "Range" if ranged else "Values"
+        match = row.segmented_control("Match", [first, *texts, "Empty"], default=first, key=f"{key}:match",
                                       label_visibility="collapsed")
         if match is None:
             return None
@@ -339,6 +349,11 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         if match == "Contains":
             text = st.text_input("Text", key=f"{key}:text", placeholder="Any case", width=260)
             return q.Filter(field.name, "not_contains" if exclude else "contains", (text,)) if text else None
+        if field.type.temporal and not exclude:  # a period is kept by its name: leaving one out takes its dates
+            period = st.selectbox("Period", [*q.period_names(field.type), CUSTOM], key=f"{key}:period", width=260,
+                                  index=q.period_names(field.type).index("last_7_days"), format_func=period_label)
+            if period != CUSTOM:
+                return q.Filter(field.name, "period", (period,))
         if ranged:
             row = st.container(horizontal=True)
             if field.type.temporal:  # UTC days; a timestamp keeps the whole "To" day
@@ -357,7 +372,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         others = [f for f in filters if f.field != field.name]  # this field's own filters would hide its values
         stmt = q.distinct_values(report, dialect, params, field.name, others, limit=limit + 1, columns_map=cmap)
         with st.spinner("Loading values…"):
-            values = fetch(url, stmt.sql, stmt.binds)[field.name].tolist()
+            values = fetch(place, stmt.sql, stmt.binds)[field.name].tolist()
         if len(values) > limit:
             st.caption(f"First {limit} values only: add another filter first to reach the others.")
             values = values[:limit]
@@ -369,9 +384,14 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
 
     def add_filter(new: q.Filter) -> bool:
         """Append ``new``, or merge its values into the list filter of the same kind on its field; False if it
-        changed nothing."""
+        changed nothing. A period and other dates of its field replace each other: as alternatives, a click on a bar
+        of the last 7 days would show the 7 days."""
         if new in filters:
             return False
+        dates = ("in", "between", "period")
+        if new.op in dates:
+            filters[:] = [f for f in filters if f.field != new.field or f.op not in dates
+                          or "period" not in (f.op, new.op)]
         for i, f in enumerate(filters):
             if f.op in ("in", "not_in") and (f.field, f.op) == (new.field, new.op):
                 merged = q.Filter(f.field, f.op, tuple(dict.fromkeys(f.values + new.values)))
@@ -409,7 +429,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                 st.rerun()
             if len(filters) > 1:
                 st.caption("Filters on different fields must all match. On one field, a row matches any inclusion "
-                           "and no exclusion.")
+                           "and no exclusion; a period and other dates replace each other.")
         else:
             st.caption("This report has no filterable field.")
     if filters:  # what applies, readable with the expander closed
@@ -512,6 +532,18 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             columns = [q.Group(col_picked, grains.get(col_picked))]
         elif col_picked:
             st.caption(f"{title(col_picked)} is already the row group: not split on columns.")
+        if kind in charts.COMBO and len(chosen) > 1:
+            fmt, _ = settings.format_of(st.session_state, report)
+            if all(fmt.axis_of(m.alias) is AxisSide.PRIMARY for m in chosen):
+                second, first = chosen[-1], charts.marks(kind, chosen, fmt)
+                solid = first[second.alias] in (ChartType.COLUMN, ChartType.AREA)  # on another scale, it would hide them
+                to = {f"{rid}:series_axis:{second.alias}": AxisSide.SECONDARY}
+                if solid:
+                    to[f"{rid}:series_chart:{second.alias}"] = ChartType.LINE
+                st.button(f"Put {measure_label(report, second)} on a second axis{', as a line' if solid else ''}", icon=":material/straighten:",
+                          key=f"{rid}:second_axis", type="tertiary", on_click=st.session_state.update,
+                          args=(to,),
+                          help="Its own scale, on the other side. The chart's format (:material/tune:) changes it back.")
         if kind and kind.one_dimension and len(chosen) > 1:
             st.caption(f"A {kind.value} shows one measure: {measure_label(report, chosen[0])}.")
         if any(g.grain for g in rows + columns):
@@ -626,16 +658,24 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                       type="tertiary", on_click=lambda: mine.pop(key, None))
 
 
-    def format_chart(shown: list[q.Measure], drawn: Mapping[str, ChartType]) -> None:
-        """The chart's format: empty cells; with several measures, each one's chart and axis; each axis's bounds,
-        scale and labels. Opens on the view's own (``view.empty``, ``view.measures``, ``view.axes``)."""
+    def format_chart(shown: list[q.Measure], drawn: Mapping[str, ChartType], split: str | None,
+                     split_values: list[Any]) -> None:
+        """The chart's format: the share line of some of the ``split`` field's values; empty cells; with several
+        measures, each one's chart and axis; each axis's bounds, scale and labels. Opens on the view's own (``view.empty``, ``view.measures``, ``view.axes``)."""
         state = st.session_state
         defaults = settings.format_keys(report)
         for m in shown:
             defaults.setdefault(f"{rid}:series_chart:{m.alias}", None)
             defaults.setdefault(f"{rid}:series_axis:{m.alias}", AxisSide.PRIMARY)
+        share_key = f"{rid}:share:{split}"
+        can_share = charts.no_share(report, kind, shown, split) is None
         for k, v in defaults.items():
             state.setdefault(k, v)  # not each widget's `value`: an opened view or a YAML edit sets them
+        if can_share:
+            offered = settings.share_choices(state, report, split, split_values)
+            st.multiselect(f"Share line: {title(split)}", offered, key=share_key, placeholder="No line", **KEEP,
+                           format_func=lambda v: "(empty)" if v is None else str(v),
+                           help="A line over the columns: the share of these values, added up, in each one's total.")
         st.segmented_control(
             "Empty cells", list(Empty), format_func=EMPTY_LABELS.get, key=f"{rid}:empty", **KEEP,
             help="A period with no rows, or a split value missing at a row group. **Gaps**: nothing drawn, a line "
@@ -664,18 +704,26 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             fmt, _ = settings.format_of(state, report)
             if {fmt.axis_of(m.alias) for m in shown} == set(AxisSide):
                 sides.append(AxisSide.SECONDARY)
+        shares = can_share and settings.format_of(state, report)[0].share is not None and kind not in charts.PERCENT  # its axis is the second one
+        if shares:
+            sides.append(AxisSide.SECONDARY)
         for side in sides:
             st.markdown(f":material/straighten: **{side.value.capitalize()} axis**")
             if side is AxisSide.PRIMARY and kind in charts.PERCENT:
                 st.caption("A 100% chart's axis runs from 0 to 100%.")
                 continue
             k = f"{rid}:axis:{side.value}:"
+            percent_axis = shares and side is AxisSide.SECONDARY  # the share line's: no log scale, no units
             row = st.container(horizontal=True, vertical_alignment="bottom")
-            row.number_input("Minimum", value=None, key=k + "min", placeholder="Auto", width=120, **KEEP)
-            row.number_input("Maximum", value=None, key=k + "max", placeholder="Auto", width=120, **KEEP)
-            row.checkbox("Log scale", key=k + "log", help="Zero and negative values are left out.", **KEEP)
+            row.number_input("Minimum", value=None, key=k + "min", placeholder="0" if percent_axis else "Auto", width=120,
+                             **KEEP)
+            row.number_input("Maximum", value=None, key=k + "max", placeholder="100" if percent_axis else "Auto", width=120,
+                             **KEEP)
+            if not percent_axis:
+                row.checkbox("Log scale", key=k + "log", help="Zero and negative values are left out.", **KEEP)
             row = st.container(horizontal=True, vertical_alignment="bottom")
-            row.selectbox("Display units", list(Units), format_func=UNIT_LABELS.get, key=k + "units", width=160, **KEEP)
+            if not percent_axis:
+                row.selectbox("Display units", list(Units), format_func=UNIT_LABELS.get, key=k + "units", width=160, **KEEP)
             row.selectbox("Decimals", [None, *range(MAX_DECIMALS + 1)], key=k + "decimals", width=90,
                           format_func=lambda d: "Auto" if d is None else str(d), placeholder="Auto", **KEEP)
             row.text_input("Before", key=k + "prefix", max_chars=8, placeholder="$", width=75, **KEEP)
@@ -693,7 +741,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         stmt = q.aggregate(report, dialect, params, filters, rows, columns, chosen, limit=q.MAX_GROUPS + 1,
                            columns_map=cmap)
         with st.spinner("Running query…"):
-            df = fetch(url, stmt.sql, stmt.binds)
+            df = fetch(place, stmt.sql, stmt.binds)
         truncated = len(df) > q.MAX_GROUPS
         df = df.head(q.MAX_GROUPS)
         # PostgreSQL returns sum and avg of integers as NUMERIC, which pandas keeps as Decimal objects.
@@ -704,17 +752,19 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         fmt, _ = settings.format_of(st.session_state, report)
         # The chart's rows: the result and its empty cells (a day with no rows, a region with no Gizmo).
         chart_df, unfilled = df, False
+        said: list[str] = []
         if charted:
+            chart_df, said = charts.add_share(df, kind, report, x.field, shown, color and color.field, fmt, truncated)
             span = q.timeframe(report, x.field, params, filters) if x.grain and fields[x.field].type.temporal else None
-            filled = charts.fill(df, kind, report, x.field, shown, color and color.field, x.grain, fmt.empty, span,
+            filled = charts.fill(chart_df, kind, report, x.field, shown, color and color.field, x.grain, fmt.empty, span,
                                  trim=fmt.trim_empty)
-            chart_df, unfilled = (df, True) if filled is None else (filled, False)
+            chart_df, unfilled = (chart_df, True) if filled is None else (filled, False)
         hidden = 0
         if hide_partial:
             spans = {}
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
                 span_stmt = q.extents(report, dialect, params, g, filters, columns_map=cmap)
-                spans[g] = fetch(url, span_stmt.sql, span_stmt.binds)
+                spans[g] = fetch(place, span_stmt.sql, span_stmt.binds)
 
             def whole(frame: pd.DataFrame) -> pd.Series:
                 keep = pd.Series(True, index=frame.index)
@@ -736,9 +786,11 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             with slot.popover(":material/palette:", help="Colours", type="tertiary", key=f"{rid}:colors_open"):
                 color_picker(dim, values)
             if not kind.one_dimension:
-                with slot.popover(":material/tune:", help="Format the chart: empty cells, each measure's chart and "
+                with slot.popover(":material/tune:", help="Format the chart: a share line, empty cells, each measure's chart and "
                                   "axis, the axes' bounds, scale and labels", type="tertiary", key=f"{rid}:format_open"):
-                    format_chart(shown, drawn)
+                    found = df[color.field].drop_duplicates().sort_values(na_position="last") if color else ()
+                    format_chart(shown, drawn, color and color.field,
+                                 [None if pd.isna(v) else settings.plain(fields[color.field], v) for v in found])
             return df
 
         with st.container(border=True):
@@ -772,7 +824,8 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                         added = [f for name, value, grain in charts.picked(chart_df, report, state, x.field,
                                                                            split and split.field, x.grain,
                                                                            split and split.grain)
-                                 if add_filter(f := q.pick_filter(fields[name], value, grain))]
+                                 if add_filter(f := q.within_period(
+                                     fields[name], q.pick_filter(fields[name], value, grain), filters))]
                         if added:  # the next run flags the Filters button
                             st.session_state[f"{rid}:filters_added"] = added
                         st.session_state[f"{rid}:page"] = 1
@@ -787,7 +840,9 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
                                       on_pick=pick if selectable else None,
                                       height=FOCUS_CHART_HEIGHT if focus else "content")
                     if selectable:
-                        st.caption(chart_engine.click_hint(bool(drawn)))
+                        st.caption(chart_engine.click_hint(bool(drawn), charts.LINE in chart_df))
+                    for note in said:
+                        st.caption(note)
             if "Pivot" in modes:
                 index = [g.field for g in rows]
                 if columns and index:  # one measure: several are never split
@@ -817,13 +872,13 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             return
         levels_stmt = q.map_levels(report, dialect, params, filters, columns_map=cmap)
         with st.spinner("Placing the rows…"):
-            levels = fetch(url, levels_stmt.sql, levels_stmt.binds).iloc[0].to_dict()
+            levels = fetch(place, levels_stmt.sql, levels_stmt.binds).iloc[0].to_dict()
         points = q.map_points_fit(report, levels)
         size = q.map_grid(levels)
         stmt = (q.map_points(report, dialect, params, filters, m, columns_map=cmap) if points
                 else q.map_cells(report, dialect, params, size, filters, m, columns_map=cmap))
         with st.spinner("Running query…"):
-            cells = fetch(url, stmt.sql, stmt.binds)
+            cells = fetch(place, stmt.sql, stmt.binds)
         truncated = len(cells) > q.MAX_CELLS
         cells = cells.head(q.MAX_CELLS)
         total = int(pd.to_numeric(cells["yb_n"]).sum()) if len(cells) else 0
@@ -874,7 +929,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         g = report.graph
         stmt = q.graph_edges(report, dialect, params, filters, m, columns_map=cmap)
         with st.spinner("Running query…"):
-            edges = fetch(url, stmt.sql, stmt.binds)
+            edges = fetch(place, stmt.sql, stmt.binds)
         truncated = len(edges) > q.MAX_EDGES
         edges = edges.head(q.MAX_EDGES)
         nodes = len(set(edges["yb_source"].astype(str)) | set(edges["yb_target"].astype(str))) if len(edges) else 0
@@ -929,7 +984,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         g = report.gantt
         stmt = q.gantt_rows(report, dialect, params, filters, columns_map=cmap)
         with st.spinner("Running query…"):
-            df = fetch(url, stmt.sql, stmt.binds)
+            df = fetch(place, stmt.sql, stmt.binds)
         truncated = len(df) > q.MAX_BARS
         df = df.head(q.MAX_BARS)
         bars = gantt.bars(df, report, times.now())
@@ -982,13 +1037,13 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             size = st.session_state.get(f"{rid}:page_size", DEFAULT_PAGE_SIZE)  # its widget is on the pager line
             count_stmt = q.count(report, dialect, params, filters, columns_map=cmap)
             with st.spinner("Counting rows…"):
-                total = int(fetch(url, count_stmt.sql, count_stmt.binds)["n"].iloc[0])
+                total = int(fetch(place, count_stmt.sql, count_stmt.binds)["n"].iloc[0])
             pages = max(1, -(-total // size))
             page = min(max(st.session_state.get(page_key, 1), 1), pages)  # a new filter can shrink the result
             st.session_state[page_key] = page
             stmt = q.detail(report, dialect, params, filters, order=order, limit=size, offset=(page - 1) * size, columns_map=cmap)
             with st.spinner("Running query…"):
-                df = fetch(url, stmt.sql, stmt.binds)
+                df = fetch(place, stmt.sql, stmt.binds)
 
             def set_order(new: list[tuple[str, bool]]) -> None:
                 st.session_state.update({order_key: new, page_key: 1})

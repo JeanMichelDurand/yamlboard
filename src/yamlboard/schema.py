@@ -16,11 +16,20 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import AliasChoices, BaseModel, ConfigDict, StrictFloat, ValidationError, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    StrictFloat,
+    ValidationError,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 from pydantic import Field as F
 
+from yamlboard import rest, times
 from yamlboard import snippets as sn
-from yamlboard import times
 
 
 class ReportError(ValueError):
@@ -210,6 +219,7 @@ def _mapping(value: Any, key: str) -> dict:
 
 
 MAX_CACHE = 86400  # a day: the longest a query result is reused
+CACHE_TTL = 600  # seconds a query result is reused on the board, unless --cache-ttl says otherwise
 _CACHE = re.compile(r"^\s*(\d+)\s*([smhd]?)\s*$")
 _CACHE_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -573,6 +583,11 @@ class Alert(_Strict):
             raise ValueError(f"remind: not a duration: {v!r} (write 30m, 12h or 1d)")
         return int(m.group(1)) * _CACHE_UNITS[m.group(2)]
 
+    @field_serializer("remind", when_used="json-unless-none")
+    def _remind_text(self, v: int) -> str:
+        """As the YAML writes it: the board hands a report over as JSON, and reads it again."""
+        return f"{v // 60}m"
+
 
 class ViewFilter(_Model):
     """A filter the view opens with: ``{field: region, op: in, values: [North]}``. The operators are
@@ -580,8 +595,24 @@ class ViewFilter(_Model):
 
     field: str = F(description="A filterable field")
     op: str = F("in", description="The operator: in, not_in, between, not_between, is_null, not_null, contains, "
-                                  "not_contains")
-    values: tuple[Any, ...] = F((), description="Its values; dates as ISO text or YAML dates")
+                                  "not_contains, period")
+    values: tuple[Any, ...] = F((), description="Its values; dates as ISO text or YAML dates. For `period`, one name: "
+                                                "last_hour (a timestamp only), last_day, last_7_days, last_month, "
+                                                "last_3_months or last_year, ending now")
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def _values(cls, v: Any) -> Any:
+        return () if v is None else v if isinstance(v, list | tuple) else (v,)
+
+
+class ShareDef(_Strict):
+    """A line over the chart's columns: at each row group, the share in percent of the listed ``values`` of the split
+    field in the chart's measure. Its axis is the secondary one, 0 to 100%."""
+
+    values: tuple[str | int | float | bool | None, ...] = F(
+        min_length=1, description="Values of the first `view.columns` field, added up; `null` for the empty ones")
+    label: str = F("", max_length=60, description="The line's name; default: `Share of A, B`")
 
     @field_validator("values", mode="before")
     @classmethod
@@ -607,6 +638,7 @@ class View(_Model):
     trim_empty: bool = F(False, description="The time axis runs from the first period with data to the last, not "
                                             "over the whole range")
     axes: dict[AxisSide, AxisDef] = F({}, description="The format of each value axis, by side")
+    share: ShareDef | None = F(None, description="A line over the columns: the share of some values of the split field")
 
     @field_validator("rows", "columns", mode="before")
     @classmethod
@@ -642,8 +674,9 @@ class View(_Model):
         """The format the view's chart opens with."""
         from yamlboard.query import Measure  # query imports this module
 
+        share = Share(self.columns[0], self.share.values, self.share.label) if self.share and self.columns else None
         return ChartFormat(self.empty, {Measure(m.field, m.aggregation).alias: Series(m.chart, m.axis)
-                                        for m in self.measures}, dict(self.axes), self.trim_empty)
+                                        for m in self.measures}, dict(self.axes), self.trim_empty, share)
 
 
 class MapMode(str, Enum):
@@ -740,16 +773,27 @@ class Series:
 
 
 @dataclass(frozen=True)
+class Share:
+    """The share line of a chart split by ``field``: its ``values`` added up (None: the empty ones), over them all."""
+
+    field: str
+    values: tuple[Any, ...]
+    label: str = ""
+
+
+@dataclass(frozen=True)
 class ChartFormat:
     """A chart's format (Excel's *Format* pane): how it shows ``empty`` cells; in a chart of several measures, each
     one's ``series`` (by measure alias); each value axis's ``axes`` format; ``trim_empty``: the time axis runs over
-    the data's periods only, without the empty ones before the first and after the last. What is not given is the
-    default: gaps, the chart's own mark, the primary axis, axes from the data, the whole range."""
+    the data's periods only, without the empty ones before the first and after the last; ``share``: the share line over
+    its columns. What is not given is the default: gaps, the chart's own mark, the primary axis, axes from the data, the
+    whole range, no line."""
 
     empty: Empty = Empty.GAPS
     series: Mapping[str, Series] = dc_field(default_factory=dict)
     axes: Mapping[AxisSide, AxisDef] = dc_field(default_factory=dict)
     trim_empty: bool = False
+    share: Share | None = None
 
     def chart_of(self, alias: str) -> ChartType | None:
         s = self.series.get(alias)
@@ -794,6 +838,62 @@ def _reader_outside_in(sql: str) -> list[str]:
     return sorted({b for b in used if used.count(b) > inside.count(b)})
 
 
+# The most rows a source loads unless it sets ``max_rows``. The bytes have a limit of their own, which ``max_rows``
+# does not move (``sources.MAX_BYTES``, where both are measured).
+SOURCE_ROWS = 200_000
+_SOURCE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,62}")
+
+
+class SourceDef(_Strict):
+    """A table of a report with ``sources``: a query on a database, or a ``request`` to an API, one of them. Its rows
+    are loaded into the in-memory DuckDB where the report's ``sql`` reads them. Aggregate and filter here, not after:
+    every row it returns is loaded."""
+
+    datasource: str = F(description="A connection's name in `datasources.yml`")
+    sql: str | None = F(None, description="The query, in that database's SQL; `:name` binds a parameter of the report, "
+                                          "`:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` "
+                                          "inserts a snippet")
+    request: rest.Request | None = F(None, description="What to ask of a REST or GraphQL API, in place of `sql`")
+    types: dict[str, FieldType] = F({}, description="The type of a column its datasource does not say, by column name: "
+                                                    "a date SQLite keeps as text, a column that can be all empty")
+    max_rows: int = F(SOURCE_ROWS, gt=0, strict=True,
+                      description="The most rows it may return: past it, the report fails, it is never cut")
+
+    @field_validator("types", mode="before")
+    @classmethod
+    def _types(cls, v: Any) -> Any:
+        return ({k: _normalise(t, _TYPE_ALIASES) for k, t in v.items()} if isinstance(v, dict)
+                else {} if v is None else v)
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> SourceDef:
+        if (self.sql is None) == (self.request is None):
+            raise ValueError("write `sql` for a database, or `request` for an API: one of them")
+        if self.request is None:
+            return self
+        if listed := sorted(b for b in self.request.in_path if b.startswith(READER_PREFIX)):
+            raise ValueError(f"request.path: :{listed[0]} is a list, the signed-in reader's values: use it in `query`, "
+                             "`body` or `variables`")
+        if (columns := self.request.columns) is not None:
+            if unknown := sorted(set(self.types) - set(columns)):
+                raise ValueError(f"types: not in the request's `fields`: {', '.join(unknown)}")
+            if twice := sorted(n for n in self.types if columns[n]):
+                raise ValueError(f"types: already typed in the request's `fields`: {', '.join(twice)}")
+        return self
+
+    @property
+    def binds(self) -> set[str]:
+        """The names of the parameters and reader values it takes."""
+        return set(self.request.parameters) if self.request is not None else sql_binds(self.sql or "")
+
+    @property
+    def reader_values(self) -> list[str]:
+        """The signed-in reader's values it takes, without ``reader_``."""
+        if self.request is None:
+            return reader_binds(self.sql or "")
+        return sorted(b.removeprefix(READER_PREFIX) for b in self.binds if b.startswith(READER_PREFIX))
+
+
 class Report(_Model):
     id: str = F(description="The report's identifier: dashboards and saved views name it")
     title: str = F(description="Its name in the sidebar and on its page")
@@ -801,7 +901,10 @@ class Report(_Model):
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
     path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
-    datasource: str = F("default", description="A connection's name in `datasources.yml`")
+    datasource: str = F("default", description="A connection's name in `datasources.yml`; not with `sources`")
+    sources: dict[str, SourceDef] = F({}, description="Queries on several datasources, or requests to APIs, by table "
+                                                      "name: `sql` then runs in an in-memory DuckDB that holds each "
+                                                      "one's rows as a table")
     sql: str = F(description="The query: its columns are the result columns; `:name` binds a parameter "
                              "(write `cast(:name as date)`, not `:name::date`), "
                              "`{{ snippet('name') }}` inserts a snippet")
@@ -843,6 +946,12 @@ class Report(_Model):
         if not isinstance(data, dict):
             return data
         data = dict(data)
+        if data.get("sources"):
+            if data.get("datasource"):
+                raise ValueError("datasource and sources: write one of them (each source names its own datasource)")
+            data["datasource"] = ""  # none: never the default connection by mistake
+        elif data.get("sources", 0) is None:  # `sources:` with nothing after it
+            del data["sources"]
         if "customParametersFormType" in data and "ranges" not in data:
             forms = data.pop("customParametersFormType") or []
             data["ranges"] = ([f for f in forms if not isinstance(f, dict) or str(f.get("type", "")).upper() == "DATE_RANGE"]
@@ -880,6 +989,12 @@ class Report(_Model):
         for name in self.view.columns:
             if name not in fields or not fields[name].groupable_columns:
                 problems.append(f"view.columns: {name!r} is not a field with groupable_columns")
+        if self.view.share:
+            split = fields.get(self.view.columns[0]) if self.view.columns else None
+            if not self.view.columns:
+                problems.append("view.share: the chart has no split: name its field in view.columns")
+            elif split and split.type.temporal:
+                problems.append(f"view.share: {split.name!r} is a date, the values of a share are not dates")
         for name, grain in self.view.grains.items():
             if name not in fields or grain not in fields[name].grains:
                 problems.append(f"view.grains: {grain.value!r} is not a grain of field {name!r}")
@@ -915,7 +1030,17 @@ class Report(_Model):
                 problems.append("gantt: planned_start and planned_end go together")
 
         if not problems:  # the filter checks read the fields: only once they are sound
-            from yamlboard.query import Filter, NotAllowed, _check_filter  # query imports this module
+            from yamlboard.query import Filter, NotAllowed, _check_filter, coerce_value  # query imports this module
+
+            for v in self.view.share.values if self.view.share else ():
+                try:
+                    coerce_value(fields[self.view.columns[0]].type, v, self.view.columns[0])
+                except NotAllowed as e:
+                    problems.append(f"view.share: {e}")
+                if isinstance(v, bool) and fields[self.view.columns[0]].type is FieldType.STRING:
+                    word = "Yes" if v else "No"
+                    problems.append(f"view.share: YAML reads an unquoted Yes, No, On, Off, True or False as true or false: "
+                                    f"quote it (values: [\"{word}\"]), or give {self.view.columns[0]!r} `type: boolean`")
 
             for vf in self.view.filters:
                 try:
@@ -945,12 +1070,16 @@ class Report(_Model):
             if not unknown:
                 problems += _rule_problems(r, by_name)
 
-        used = {b for b in sql_binds(self.sql) if not b.startswith(READER_PREFIX)}
-        if outside := _reader_outside_in(self.sql):
-            problems.append(f"reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
-                            f"{', '.join(':' + b for b in outside)}")
+        problems += _source_problems(self.sources)
+        used = {b for b in sql_binds(self.sql).union(*(s.binds for s in self.sources.values()))
+                if not b.startswith(READER_PREFIX)}
+        for where, sql in (("", self.sql), *((f"sources.{n}: ", s.sql or "") for n, s in self.sources.items())):
+            if outside := _reader_outside_in(sql):
+                problems.append(f"{where}reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
+                                f"{', '.join(':' + b for b in outside)}")
         if used - params:
-            problems.append(f"sql uses undeclared parameters: {', '.join(sorted(used - params))}")
+            where = "sql or a request" if any(s.request for s in self.sources.values()) else "sql"
+            problems.append(f"{where} uses undeclared parameters: {', '.join(sorted(used - params))}")
         if params - used - applied:
             problems.append(f"parameters never used in sql: {', '.join(sorted(params - used - applied))}")
         if used & applied:
@@ -971,8 +1100,10 @@ class Report(_Model):
 
     @property
     def reader_values(self) -> list[str]:
-        """The signed-in reader's values the SQL binds (``:reader_<name>``): the board's row-level security."""
-        return reader_binds(self.sql)
+        """The signed-in reader's values the SQL, or a source's, binds (``:reader_<name>``): the board's row-level
+        security."""
+        return list(dict.fromkeys([*(n for s in self.sources.values() for n in s.reader_values),
+                                   *reader_binds(self.sql)]))
 
     @property
     def param_map(self) -> dict[str, Parameter]:
@@ -988,6 +1119,17 @@ class Report(_Model):
             return self.view.grains[name]
         return field.grains[0] if field and field.grains else None
 
+
+
+def _source_problems(sources: Mapping[str, SourceDef]) -> list[str]:
+    """The names no table of the joining DuckDB can have."""
+    problems = [f"sources: {n!r} is not a table name (letters, digits and _, a letter first, 63 at most)"
+                for n in sources if not _SOURCE_NAME.fullmatch(n)]
+    problems += [f"sources: names starting with yb_ are reserved: {n!r}" for n in sources if n.lower().startswith("yb_")]
+    lower = [n.lower() for n in sources]
+    if dupes := sorted({n for n in lower if lower.count(n) > 1}):
+        problems.append(f"sources: the same table name in another case: {', '.join(dupes)}")
+    return problems
 
 
 def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
@@ -1031,27 +1173,38 @@ CHANNELS_FILE = "channels.yml"  # where alerts go (channels.py): not a report ei
 
 
 def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mapping[str, sn.Snippet]) -> dict[str, Any]:
-    """``data`` with the snippets of its ``sql`` expanded. A shape the model refuses is left for it to report."""
-    sql, own = data.get("sql"), data.get("snippets") or {}
-    if (not isinstance(sql, str) or not isinstance(own, dict)
-            or not all(isinstance(x, str) for item in own.items() for x in item)):
+    """``data`` with the snippets of its ``sql``, and of each source's, expanded. A shape the model refuses is left
+    for it to report."""
+    own = data.get("snippets") or {}
+    if not isinstance(own, dict) or not all(isinstance(x, str) for item in own.items() for x in item):
         return data
-    try:
-        return {**data, "sql": sn.expand(sql, {**shared, **{k: sn.Snippet(f"snippets.{k}", v) for k, v in own.items()}})}
-    except sn.SnippetError as e:
-        line = _sql_line(text, e.line)
-        where = f"sql line {e.line}" if line is None else f"line {line}"
-        raise ReportError(f"{source}: {where}: {e}") from e
+    known = {**shared, **{k: sn.Snippet(f"snippets.{k}", v) for k, v in own.items()}}
+
+    def expanded(node: dict[str, Any], *keys: str) -> dict[str, Any]:
+        """``node``, the mapping under ``keys``, its ``sql`` expanded."""
+        if not isinstance(node, dict) or not isinstance(node.get("sql"), str):
+            return node
+        try:
+            return {**node, "sql": sn.expand(node["sql"], known)}
+        except sn.SnippetError as e:
+            line = _sql_line(text, e.line, *keys)
+            where = f"{'.'.join((*keys, 'sql'))} line {e.line}" if line is None else f"line {line}"
+            raise ReportError(f"{source}: {where}: {e}") from e
+
+    data = expanded(data)
+    if isinstance(data.get("sources"), dict):
+        data = {**data, "sources": {k: expanded(v, "sources", str(k)) for k, v in data["sources"].items()}}
+    return data
 
 
-def _sql_line(text: str, line: int) -> int | None:
-    """The line of the file, from 1, of ``line`` of ``sql``; where ``sql`` starts when YAML folded its lines (any
-    style but ``|``); None when it is not a key of its own."""
-    root = yaml.compose(text, yaml.SafeLoader)
-    for key, value in root.value if isinstance(root, yaml.MappingNode) else ():
-        if key.value == "sql":  # a block's text starts on the line after its mark
-            return value.start_mark.line + 1 + (line if value.style == "|" else 0)
-    return None
+def _sql_line(text: str, line: int, *keys: str) -> int | None:
+    """The line of the file, from 1, of ``line`` of the ``sql`` under ``keys``; where ``sql`` starts when YAML folded
+    its lines (any style but ``|``); None when it is not a key of its own."""
+    node = yaml.compose(text, yaml.SafeLoader)
+    for name in (*keys, "sql"):
+        node = next((v for k, v in node.value if k.value == name), None) if isinstance(node, yaml.MappingNode) else None
+    # a block's text starts on the line after its mark
+    return None if node is None else node.start_mark.line + 1 + (line if node.style == "|" else 0)
 
 
 def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snippet] | None = None) -> Report:

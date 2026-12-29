@@ -25,8 +25,9 @@ from yamlboard import query as q
 from yamlboard import settings, times, url_state
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message, People, address
 from yamlboard.dialects import DIALECTS
-from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, error_text, redact, run
+from yamlboard.engine import Workspace, columns_for, dialect_of, error_text, redact, run
 from yamlboard.schema import Aggregation, Alert, FieldType, Report
+from yamlboard.sources import engine_at
 
 try:
     import fcntl
@@ -289,17 +290,17 @@ def _key(group: Any) -> str:
     return json.dumps(times.iso(group), default=str, ensure_ascii=False)
 
 
-def evaluate(report: Report, alert: Alert, url: str, known: Mapping[str, Any]) -> dict[str, Reading]:
+def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: Mapping[str, Any]) -> dict[str, Reading]:
     """Each group's reading. The groups are those of the period, of the one before it, and ``known`` (key -> value,
     those a channel was told are on): a group with no row left is read as none, not forgotten. A person is the
     exception: whoever the result no longer lists has left or is away, and is not written to."""
-    engine = engine_for(url)
     spans = windows(alert.period) if alert.period else (None,)
     if not (alert.when.change or alert.by and not alert.send_to):
         spans = spans[:1]
     results, columns_map = [], None
     for window in spans:
         at = scope(report, alert, window)
+        engine = engine_at(q.place(report, url, at.params))  # a joined report's sources, loaded for this period
         if columns_map is None:
             columns_map = columns_for(engine, report, q.coerce_parameters(report, at.params))
         results.append(_groups(alert, run(engine, _statement(report, alert, dialect_of(engine), at, columns_map))))
@@ -519,7 +520,7 @@ class _Run:
         message = Message("failure", report, title, alert, (Line(events[""], None, "", since),), error=sent)
         self.tell("failures", report, alert, channel, events, message, {"": {"kinds": sorted(kinds)}}, remind)
 
-    def alert(self, report: Report, alert: Alert, url: str) -> None:
+    def alert(self, report: Report, alert: Alert, url: str | Mapping[str, str]) -> None:
         known = {k: v.get("group") for channel in alert.notify
                  for k, v in self.told("alerts", report.id, alert.name, channel).items()}
         try:

@@ -80,13 +80,13 @@ month or more); sizes are estimates.
 
 | Feature | Why | Priority | Size | Status |
 |---|---|---|---|---|
-| REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L | |
-| Join several datasources in one report | Needed by a project team whose time log is in MySQL, its business data in Oracle 19c and its tickets in ServiceNow: compare them without an Excel file in between | P1 | L | |
-| ServiceNow, through the REST API datasource: sign-in, paging and a documented example | The backlog and the tickets of that team | P1 | M | |
-| GraphQL API datasource | Many tools publish their data only this way. The same route as the REST API: a query instead of an address | P2 | S | |
+| REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L | Merged; not yet tried on a real API |
+| Join several datasources in one report | Needed by a project team whose time log is in MySQL, its business data in Oracle 19c and its tickets in ServiceNow: compare them without an Excel file in between | P1 | L | Merged |
+| ServiceNow, through the REST API datasource: sign-in, paging and a documented example | The backlog and the tickets of that team | P1 | M | Merged; not yet tried on a real instance |
+| GraphQL API datasource | Many tools publish their data only this way. The same route as the REST API: a query instead of an address | P2 | S | Merged; not yet tried on a real API |
 | Gantt chart: a bar per row from its start to its end, coloured by a field, on both chart engines | Show a schedule, and what was planned against what was done | P1 | M | Merged |
 | Alerts sent to the person a row is about, by email ([design](docs/design/alerts-to-people.md)) | Remind each person who has not filled in their timesheet, instead of sending their manager a list | P1 | M | Merged; not yet sent for real |
-| Report pack: project activity (missing timesheets, time logged against estimate, progress of the backlog, schedule) | A project leader starts from working reports instead of a spreadsheet. By team and project; per person only where the author adds it | P2 | M | |
+| Report pack: project activity (missing timesheets, time logged against estimate, progress of the backlog, schedule) | A project leader starts from working reports instead of a spreadsheet. By team and project; per person only where the author adds it | P2 | M | Merged; not yet tried on real data |
 
 - A source without SQL is called with the author's own request; its answer, limited in size, is loaded into DuckDB, as
   an Excel workbook is today. Readers then filter and group in SQL, with the same rights. The author writes the
@@ -102,10 +102,11 @@ month or more); sizes are estimates.
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
+| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
+| Edit a report from its own page, in a popup of `yamlboard dev`, with forms for its fields and chart | Change a report where it is read, without going to its YAML | P1 | L |
 | Optional storage in PostgreSQL | What the rest of this version needs. Without it, the board works as today | P1 | L |
 | Each report reopens as its reader left it, on any machine | Today the state stays in one browser | P1 | M |
 | Personal and shared dashboards | People build their own, and share the good ones | P1 | L |
-| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
 | "Send to dashboard" on a report, into a worklist the editor opens | Collect charts while exploring, arrange them later | P1 | M |
 | Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
 | InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
@@ -116,7 +117,9 @@ month or more); sizes are estimates.
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
 
-- Embedding, left from 1.8, comes first, with the reader identity and the Snowflake and Databricks apps.
+- The dashboard editor and the report popup come first: creating and setting up reports and dashboards by hand is the
+  weakest part of yamlboard today.
+- Embedding, left from 1.8, comes next, with the reader identity and the Snowflake and Databricks apps.
 - Reports stay files in Git. The storage holds people's states and dashboards, never a report's SQL or its results.
 - A shared dashboard shows each reader only the reports and rows they may see.
 - Storage and datasources are separate work: neither waits for the other.
@@ -151,6 +154,7 @@ month or more); sizes are estimates.
 | Secrets from files and from the main cloud vaults | Many companies forbid passwords in environment variables | P2 | M |
 | Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L |
 | Theming: logo and colours | Company branding | P2 | S |
+| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## 1.13: easy to adopt
 
@@ -182,7 +186,6 @@ month or more); sizes are estimates.
 | Draft a report from a question with an AI model and your own key, in the dev app | Optional helper | P3 | L |
 | macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
-| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## Not planned
 

@@ -46,6 +46,19 @@ cannot be defined.
 A reader no rule matches gets **no rows**, never all of them: the list is empty and `IN (NULL)` matches nothing. The
 report says so: "Your account gives you no rows in this report."
 
+## A share line
+
+[`view.share`](views.md#a-share-line) lists values in the YAML, and a reader's rows may not hold them all. The page
+does not name the missing ones: it says how many ("2 of its values are not in these rows"), leaves them out of the
+picker and of the line's default name, and a saved view does not write them. As long as the reader does not change the
+values, the line, the saved view included, follows the report's list; once changed, it is the reader's own.
+
+Two things still show what you write: the `label`, which every reader sees, and a dashboard's JSON file, which holds
+the values its author picked, for whoever downloads or edits it.
+
+If none of the listed values is in a reader's rows, the picker is empty and the line stays at 0%: the reader cannot
+take it away, except by picking a value and removing it.
+
 ## Checks and limits
 
 | Case | `yamlboard validate` | Board |
@@ -58,6 +71,10 @@ report says so: "Your account gives you no rows in this report."
 | [`yamlboard export`](../how-to/export.md) | | refused (exit 4): no signed-in reader |
 
 - Results are cached per query and binds, so one reader's rows are never served to another.
+- A report that [joins several datasources](../how-to/join-datasources.md) binds `:reader_x` in each source that needs
+  it. The rows loaded for one reader serve only readers with the same values.
+- A request to an [API](../how-to/rest-api.md#a-readers-own-rows) sends `:reader_x` as a value: the API filters, not
+  yamlboard. A reader without a value gets no row, and nothing is sent.
 - Dashboards and saved views run the report with the same reader's values; neither can set one.
 - The [run log](../how-to/run-log.md) writes the values as `<reader value>`, since they are the reader's email or
   entitlements.

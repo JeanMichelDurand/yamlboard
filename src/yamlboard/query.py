@@ -9,10 +9,11 @@ real column names, ``resolve_columns`` maps each field onto one, and the builder
 that exact name. Output columns always carry the field name as written in the YAML.
 
 Filters combine the same way everywhere: filters on different fields must all match; on one
-field, the inclusions (``in``, ``between``, ``is_null``, ``contains``) are alternatives and the exclusions
+field, the inclusions (``in``, ``between``, ``period``, ``is_null``, ``contains``) are alternatives and the exclusions
 (``not_in``, ``not_between``, ``not_null``, ``not_contains``) all apply. An exclusion keeps NULL rows unless NULL
 is one of its values or ``not_null`` is set. ``contains`` matches a text field's values holding a text, ignoring
-case.
+case. ``period`` is a ``between`` whose value is a name of ``times.PERIODS`` (``last_7_days``), ending now: the name is
+kept everywhere, and becomes two bounds when the SQL is written.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from datetime import datetime, time, timedelta
 from typing import Any
 
@@ -27,6 +29,7 @@ import pandas as pd
 
 from yamlboard import times
 from yamlboard.dialects import Dialect
+from yamlboard.rest import ApiSource, Request
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -38,6 +41,7 @@ from yamlboard.schema import (
     MapMode,
     Report,
     Rule,
+    value_key,
 )
 
 MAX_GROUPS = 10_000
@@ -60,7 +64,7 @@ class InvalidParameters(ValueError):
         self.problems = problems
 
 
-OPS = ("in", "not_in", "between", "not_between", "is_null", "not_null", "contains", "not_contains")
+OPS = ("in", "not_in", "between", "not_between", "is_null", "not_null", "contains", "not_contains", "period")
 NEGATED = {"not_in": "in", "not_between": "between", "not_null": "is_null", "not_contains": "contains"}
 
 
@@ -139,6 +143,27 @@ def coerce_value(ftype: FieldType, value: Any, field: str) -> Any:
         raise NotAllowed(f"{value!r} is not a valid {ftype.value} for {field!r}") from None
 
 
+def same_as(ftype: FieldType, value: Any) -> Any:
+    """``value`` as what it is compared by: a value listed in a report, or picked, and a result's are the same when
+    this is, whatever type the database has for its field's (a boolean read as 0 or 1, a number as a Decimal or a text).
+    None: an empty one."""
+    if value is None or (not isinstance(value, str | bytes) and pd.isna(value)):
+        return None
+    v = value.item() if hasattr(value, "item") else value
+    try:
+        if ftype is FieldType.BOOLEAN:
+            if isinstance(v, bytes):  # MySQL's bit(1)
+                return any(v)
+            return coerce(ftype, v) if isinstance(v, str) else v == 1
+        if ftype.numeric:
+            if isinstance(v, str):
+                v = coerce(ftype, v)
+            return int(v) if v == int(v) else float(v)
+    except (TypeError, ValueError, ArithmeticError):
+        pass  # not of its field's type: compared as text
+    return value_key(int(v) if isinstance(v, float) and v.is_integer() else v)
+
+
 def search_filter(field: FieldDef, text: str) -> Filter:
     """The filter a search typed on ``field`` means: a text field's values containing it; on a number or a date,
     the value (a date: that whole day), or a range: ``a..b``, ``>=a``, ``<=b``, bounds included. A number may
@@ -191,6 +216,36 @@ def pick_filter(field: FieldDef, value: Any, grain: Grain | None = None) -> Filt
         return Filter(field.name, "between", (start.to_pydatetime(), last.to_pydatetime()))
     # Whole days: a timestamp field keeps the whole of its last one (see _between).
     return Filter(field.name, "between", (start.date(), (end - pd.Timedelta(days=1)).date()))
+
+
+def period_names(ftype: FieldType) -> tuple[str, ...]:
+    """The periods a ``period`` filter takes on a field of this type: none but on a date."""
+    return tuple(times.PERIODS) if ftype is FieldType.TIMESTAMP else times.DAY_PERIODS if ftype is FieldType.DATE else ()
+
+
+def dated(field: FieldDef, f: Filter) -> Filter:
+    """``f`` with a period's two bounds, as of now, in place of its name."""
+    if f.op != "period":
+        return f
+    return Filter(f.field, "between", times.period_bounds(f.values[0], field.type is FieldType.DATE))
+
+
+def within_period(field: FieldDef, pick: Filter, filters: Sequence[Filter]) -> Filter:
+    """A click's dates (``pick_filter``) cut to the period the field is filtered on, if any: the first month of the
+    last 7 days has only the days its bar shows."""
+    period = next((dated(field, f) for f in filters if f.field == pick.field and f.op == "period"), None)
+    if period is None or pick.op != "between":
+        return pick
+    (lo, hi), (first, last) = pick.values, period.values
+    if field.type is FieldType.TIMESTAMP and times.is_day(lo):  # whole days, against instants
+        start, end = datetime.combine(lo, time()), datetime.combine(hi + timedelta(days=1), time())
+    else:
+        start, end = lo, hi
+    lo, hi = first if start < first else lo, last if end > last else hi
+    if times.is_day(lo) != times.is_day(hi):  # one kind for both bounds, as a filter's chip and its link keep them
+        lo = start if times.is_day(lo) else lo
+        hi = end - timedelta(microseconds=1) if times.is_day(hi) else hi
+    return Filter(pick.field, "between", (lo, hi))
 
 
 def coerce_parameters(report: Report, raw: Mapping[str, Any],
@@ -298,11 +353,95 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
     return problems
 
 
+# --- where a report's statements run ----------------------------------------
+
+
+@dataclass(frozen=True)
+class SourceQuery:
+    """What loads one source of a joined report: its statement on its own datasource, its values in ``binds``."""
+
+    name: str  # the table it becomes
+    datasource: str
+    url: str
+    sql: str
+    binds: tuple[tuple[str, Any], ...]
+    types: tuple[tuple[str, FieldType], ...]
+    max_rows: int
+
+
+@dataclass(frozen=True)
+class ApiQuery:
+    """What loads one source that is an API: its request, and the values of its ``binds``, a reader's as a tuple."""
+
+    name: str
+    datasource: str
+    source: ApiSource | None = dc_field(repr=False)  # None: only shown (`yamlboard sql`)
+    # The datasource with its secrets, by ``ApiSource.identity``: neither its repr nor Streamlit's hash tells two apart.
+    identity: str
+    request: Request
+    binds: tuple[tuple[str, Any], ...]
+    types: tuple[tuple[str, FieldType], ...]
+    max_rows: int
+
+
+@dataclass(frozen=True)
+class Joined:
+    """The rows a joined report's statements read: every source's statement, with one reader's values.
+
+    Two are the same rows only when all of it is equal: this is what keeps a reader's rows from another
+    (``sources.engine_at``)."""
+
+    sources: tuple[SourceQuery | ApiQuery, ...]
+    # When it was asked for: the cache's seconds, the number of the slot of that length, and the session's last refresh
+    # in that slot, else 0 (``board.cache_key``). None: outside the board.
+    slot: tuple[int, int, int] | None = None
+
+    @property
+    def key(self) -> tuple[str, ...]:
+        """Equal only for the same statements on the same values, each compared with its type (``1`` is not ``True``)."""
+        return tuple(repr(s) for s in self.sources)
+
+
+Place = str | Joined
+
+
+def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapping[str, Any]) -> Place:
+    """Where the report's statements run with these parameters, for ``sources.engine_at``: ``url``, or, for a report
+    with ``sources``, their statements and requests; ``url`` is then each one's, by table name (``Workspace.url``).
+
+    ``params`` are checked as for any statement: a source binding a reader value not given is refused."""
+    if isinstance(url, str):
+        if report.sources:
+            raise ValueError(f"report {report.id!r} joins several datasources: it does not run on one")
+        return url
+    values = coerce_parameters(report, params)
+    out = []
+    for name, source in report.sources.items():
+        used, types = source.binds, tuple(source.types.items())
+        if source.request is not None:
+            api = url[name] if isinstance(url[name], ApiSource) else None
+            out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
+                                tuple((k, values[k]) for k in sorted(used)), types, source.max_rows))
+            continue
+        binds = {k: v for k, v in values.items() if k in used and not k.startswith(READER_PREFIX)}
+        sql = _expand_reader(source.sql.strip().rstrip(";").rstrip(), values, binds)
+        out.append(SourceQuery(name, source.datasource, url[name], sql, tuple(sorted(binds.items())),
+                               types, source.max_rows))
+    return Joined(tuple(out))
+
+
 # --- column names -----------------------------------------------------------
 
 
+class ZonedColumn(str):
+    """The name of a column whose time zone the driver drops (``Dialect.zoned``): the database converts its values to
+    UTC before they are read or grouped."""
+
+    __slots__ = ()
+
+
 def resolve_columns(report: Report, actual: Sequence[str]) -> dict[str, str]:
-    """Each field's column in the SQL result, matched ignoring case."""
+    """Each field's column in the SQL result, matched ignoring case. A ``ZonedColumn`` stays one."""
     by_lower: dict[str, list[str]] = {}
     for col in actual:
         by_lower.setdefault(col.lower(), []).append(col)
@@ -347,6 +486,13 @@ def _check_filter(report: Report, f: Filter) -> FieldDef:
             raise NotAllowed(f"{f.op} needs a text field, {field.name!r} is {field.type.value}")
         if len(f.values) != 1 or not isinstance(f.values[0], str) or not f.values[0]:
             raise NotAllowed(f"{f.op} on {field.name!r} takes one non-empty text")
+    elif f.op == "period":
+        names = period_names(field.type)
+        if not names:
+            raise NotAllowed(f"period needs a date or timestamp field, {field.name!r} is {field.type.value}")
+        if len(f.values) != 1 or f.values[0] not in names:
+            raise NotAllowed(f"period on {field.name!r} takes one of {', '.join(names)}, got "
+                             f"{', '.join(map(str, f.values)) or 'nothing'}")
     elif NEGATED.get(f.op, f.op) == "between":
         if len(f.values) != 2:
             raise NotAllowed(f"{f.op} on {field.name!r} takes 2 values, got {len(f.values)}")
@@ -397,9 +543,15 @@ class _Builder:
         self.reader = {k: self.binds.pop(k) for k in list(self.binds) if k.startswith(READER_PREFIX)}
         self._n = 0
 
-    def col(self, name: str) -> str:
+    def raw(self, name: str) -> str:
         """The column of field ``name``: its resolved name, quoted, or else the name as the SQL folds it."""
         return self.d.quote(self.columns[name]) if self.columns else self.d.ref(name)
+
+    def col(self, name: str) -> str:
+        """The value of field ``name``: its column, in UTC when it has a zone the driver would drop. A comparison or a
+        sort takes ``raw``: the database does those on the instant, and an index on the column can serve."""
+        raw = self.raw(name)
+        return self.d.in_utc(raw) if self.columns and isinstance(self.columns[name], ZonedColumn) else raw
 
     def bind(self, value: Any) -> str:
         name = f"yb_{self._n}"
@@ -419,7 +571,7 @@ class _Builder:
         by_field: dict[str, tuple[FieldDef, list[Filter]]] = {}
         for f in filters:
             field = _check_filter(self.report, f)
-            by_field.setdefault(field.name, (field, []))[1].append(f)
+            by_field.setdefault(field.name, (field, []))[1].append(dated(field, f))
         for field, fs in by_field.values():
             clauses += self._field_clauses(field, fs)
         return "WHERE " + "\n  AND ".join(clauses) if clauses else ""
@@ -466,7 +618,7 @@ class _Builder:
         return f"({self.col(field.name)} IS NULL OR NOT {match})" if negate else match
 
     def _in(self, field: FieldDef, raw: Sequence[Any], negate: bool) -> str:
-        col = self.col(field.name)
+        col = self.raw(field.name)
         # '' is a value of a text column, picked from its values: only a typed field reads it as empty.
         values = _union(v if v == "" and field.type is FieldType.STRING else coerce_value(field.type, v, field.name)
                         for v in raw)
@@ -487,16 +639,20 @@ class _Builder:
         """``col BETWEEN lo AND hi``, bounds included, either one optional.
 
         A timestamp field given a date as its upper bound keeps the whole of that day:
-        ``col < day + 1``, since ``col <= day`` stops at midnight.
+        ``col < day + 1``, since ``col <= day`` stops at midnight. So does a date field where the database's dates
+        have a time of day (Oracle).
         """
-        col = self.col(field.name)
-        whole_day = field.type is FieldType.TIMESTAMP and times.is_day(hi)
+        col = self.raw(field.name)
+        date_type = field.type is FieldType.DATE
+        whole_day = hi is not None and hi != "" if date_type and self.d.timed_dates else (
+            field.type is FieldType.TIMESTAMP and times.is_day(hi))
         lo = coerce_value(field.type, lo, field.name)
         hi = coerce_value(FieldType.DATE if whole_day else field.type, hi, field.name)
-        if lo is not None and hi is not None and lo > (datetime.combine(hi, time()) if whole_day else hi):
+        if lo is not None and hi is not None and lo > (datetime.combine(hi, time()) if whole_day and not date_type else hi):
             raise NotAllowed(f"between on {field.name!r}: {lo} is after {hi}")
         if whole_day:
-            hi = datetime.combine(hi + timedelta(days=1), time())
+            hi += timedelta(days=1)
+            hi = hi if date_type else datetime.combine(hi, time())
         if lo is not None and hi is not None and not whole_day:
             expr = f"{col} BETWEEN {self.bind(lo)} AND {self.bind(hi)}"
         else:
@@ -551,7 +707,7 @@ def aggregate(
     select += [f"{b.measure_expr(m)} AS {dialect.quote(m.alias)}" for m in measures]
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
     if keys:
-        sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc(k) for k in keys)}"]
+        sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc_group(k) for k in keys)}"]
     sql.append(dialect.limit(limit, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
 
@@ -574,7 +730,7 @@ def extents(
     q = b.d.quote
     sql = [f"SELECT {key} AS {q('yb_start')}, min({col}) AS {q('yb_lo')}, max({col}) AS {q('yb_hi')}", b.source(),
            b.where(filters),
-           f"GROUP BY {key}", f"ORDER BY {dialect.asc(key)}", dialect.limit(MAX_GROUPS + 1, ordered=True)]
+           f"GROUP BY {key}", f"ORDER BY {dialect.asc_group(key)}", dialect.limit(MAX_GROUPS + 1, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -600,7 +756,7 @@ def detail(
     keys = [(order_by, descending)] if order_by else []
     keys += [(f, d) for f, d in order if f != order_by]
     if keys:
-        sql.append("ORDER BY " + ", ".join(f"{b.col(_field(report, f).name)} {'DESC' if d else 'ASC'}"
+        sql.append("ORDER BY " + ", ".join(f"{b.raw(_field(report, f).name)} {'DESC' if d else 'ASC'}"
                                            for f, d in keys))
     sql.append(dialect.limit(limit, offset, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
@@ -633,7 +789,7 @@ def distinct_values(
     col = b.col(field)
     # GROUP BY, not DISTINCT: SQL Server orders a DISTINCT only by what it selects, and asc() adds a NULL key.
     sql = [f"SELECT {col} AS {dialect.quote(field)}", b.source(), b.where(filters), f"GROUP BY {col}",
-           f"ORDER BY {dialect.asc(col)}", dialect.limit(limit, ordered=True)]
+           f"ORDER BY {dialect.asc_group(col)}", dialect.limit(limit, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -895,7 +1051,7 @@ def timeframe(report: Report, name: str, params: Mapping[str, Any],
     """The first and last instants a date field can hold in the result; None when either end is open.
 
     The report's range on that field, else its range written in the SQL (``ranges`` with no ``field``),
-    narrowed by a ``between`` filter on the field when it is the field's only inclusion (several
+    narrowed by a ``between`` or ``period`` filter on the field when it is the field's only inclusion (several
     inclusions are alternatives, which can only widen the period).
     """
     lo, hi = _ends(report, name, params, filters)
@@ -909,7 +1065,8 @@ def _ends(report: Report, name: str, params: Mapping[str, Any],
     lo = hi = None
     if ranges:
         lo, hi = _instant(params.get(ranges[0].start), False), _instant(params.get(ranges[0].end), True)
-    inclusions = [f for f in filters if f.field == name and f.op in ("in", "between", "is_null")]
+    inclusions = [dated(report.field_map[name], f) for f in filters
+                  if f.field == name and f.op in ("in", "between", "period", "is_null")]
     if len(inclusions) == 1 and inclusions[0].op == "between":
         f_lo, f_hi = _instant(inclusions[0].values[0], False), _instant(inclusions[0].values[1], True)
         lo = max((x for x in (lo, f_lo) if x is not None), default=None)

@@ -16,14 +16,26 @@ def test_cache_ttl_comes_from_the_environment(monkeypatch):
 
 def test_the_slot_moves_with_time_and_refreshes(monkeypatch):
     monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "30")
-    monkeypatch.setattr(board.time, "time", lambda: 95.0)
+    now = [95.0]
+    monkeypatch.setattr(board.time, "time", lambda: now[0])
+    monkeypatch.setattr(board.time, "time_ns", lambda: int(now[0] * 1e9))
     state = {}
     monkeypatch.setattr(board.st, "session_state", state)
     assert board.cache_key() == (3, 0)
     board.refresh()
-    assert board.cache_key() == (3, 1)
-    monkeypatch.setattr(board.time, "time", lambda: 125.0)
-    assert board.cache_key() == (4, 1)
+    first = int(95e9)
+    assert board.cache_key() == (3, first)
+    now[0] = 94.0  # the clock went back: a new refresh all the same
+    board.refresh()
+    assert board.cache_key() == (3, first + 1)
+    now[0] = 119.0
+    board.refresh(10)  # a timer: rounded down, the same for every viewer
+    assert board.cache_key() == (3, int(110e9))
+    now[0] = 125.0
+    assert board.cache_key() == (4, 0)  # the next slot is newer than the refresh: shared again
+    board.refresh()
+    board.refresh(30)
+    assert board.cache_key() == (4, int(125e9))  # a timer does not go back before the button
 
 
 def test_cli_passes_the_cache_ttl(monkeypatch, tmp_path):
@@ -75,12 +87,53 @@ def _counted(monkeypatch):
         return df
 
     monkeypatch.setattr(board, "run", run)
-    monkeypatch.setattr(board, "engine_for", lambda url: None)
+    monkeypatch.setattr(board, "engine_at", lambda place: None)
     monkeypatch.setattr(board.st, "session_state", {})
     monkeypatch.delenv("YAMLBOARD_CACHE_TTL", raising=False)
     board.cached.cache_clear()
     board.st.cache_data.clear()
     return calls
+
+
+def _clock(monkeypatch, start):
+    now = [start]
+    monkeypatch.setattr(board.time, "time", lambda: now[0])
+    monkeypatch.setattr(board.time, "time_ns", lambda: int(now[0] * 1e9))
+    return now
+
+
+def test_viewers_on_auto_refresh_share_one_run(monkeypatch):
+    calls, now = _counted(monkeypatch), _clock(monkeypatch, 6000.0)
+    for viewers in (1, 10):
+        sessions, seen = [{} for _ in range(viewers)], []
+        for _ in range(3):
+            now[0] = (now[0] // 600 + 1) * 600 + 100
+            for tick in range(5):
+                calls.clear()
+                for s in sessions:
+                    monkeypatch.setattr(board.st, "session_state", s)
+                    now[0] += 1
+                    board.refresh(30)
+                    board.fetch("x://", "select 1", {}, 600)
+                seen.append(len(calls))
+                now[0] += 30 - viewers + (30 if tick == 2 else 0)
+        assert seen == [1] * 15, viewers
+
+
+def test_a_refresh_separates_two_readers_for_the_slot_only(monkeypatch):
+    calls, now = _counted(monkeypatch), _clock(monkeypatch, 6000.0)
+    a, b = {}, {}
+
+    def look(session):
+        monkeypatch.setattr(board.st, "session_state", session)
+        return board.fetch("x://", "select 1", {}, 60).attrs["run_id"]
+
+    assert look(a) == look(b) == "r1"
+    now[0] += 5
+    board.refresh()  # b
+    assert look(b) == "r2" and look(a) == "r1" and look(b) == "r2"
+    now[0] += 60
+    assert look(a) == look(b) == "r3" and len(calls) == 3
 
 
 def test_the_cache_never_serves_one_reader_another_readers_rows(monkeypatch, caplog):

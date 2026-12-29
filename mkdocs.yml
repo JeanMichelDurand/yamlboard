@@ -73,6 +73,9 @@ nav:
       - MariaDB and MySQL: how-to/mariadb.md
       - SQLite: how-to/sqlite.md
       - Excel workbooks: how-to/excel.md
+      - REST APIs: how-to/rest-api.md
+      - GraphQL APIs: how-to/graphql.md
+      - ServiceNow: how-to/servicenow.md
       - Reports from a dbt project: how-to/dbt.md
       - Run in Docker: how-to/docker.md
       - Reuse SQL with snippets: how-to/snippets.md
@@ -81,6 +84,8 @@ nav:
       - Schedule exports: how-to/export.md
       - Share a filtered view: how-to/share-a-link.md
       - Draw charts with Plotly: how-to/plotly.md
+      - Join several datasources: how-to/join-datasources.md
+      - Project activity report pack: how-to/project-activity.md
       - Cache query results: how-to/cache.md
       - Read the run log: how-to/run-log.md
       - "Storage (being built)": how-to/storage.md

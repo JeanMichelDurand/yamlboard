@@ -25,6 +25,8 @@ python -m http.server -d site 8000                  # a browser will not run it 
 It has the *File*, *Query* and *Report* tabs of the [dev app](dev-app.md). What differs:
 
 - **No database server**: a browser cannot open a PostgreSQL connection; a DuckDB file is opened read-only.
+  A report that [joins several datasources](../how-to/join-datasources.md) or reads an [API](../how-to/rest-api.md) is
+  refused.
 - **A copy, not a path**: the page reads its own copy of the file, so *Draft the YAML* asks for the file's path on
   your machine and writes that into the report. One file at a time, no glob.
 - **Report tab**: the fields table is read-only (edit `result_columns` in the YAML); no auto-refresh; Excel
