@@ -46,6 +46,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
+| `src/yamlboard/init_cmd.py` | `yamlboard init`: the files of a new project, as texts in the module |
 | `src/yamlboard/dbt.py` | `yamlboard dbt`: draft reports from a dbt `manifest.json` |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
