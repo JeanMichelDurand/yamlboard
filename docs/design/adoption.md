@@ -35,10 +35,10 @@ see.**
 |---|---|---|
 | 1. Safe to try (1.7) | Post in the Streamlit forum and the DuckDB community; ask 5 people to try it while we watch | Fix what stopped those 5 people; answer each issue within 2 working days |
 | 2. Useful every day (1.8) | "Alerts on your SQL, reviewed in Git"; "From a Dash app to YAML reports"; "Explore your dbt models in ten minutes"; Show HN with the lite demo | Guides for alerts, Dash, Plotly and dbt; `ADOPTERS.md` opens |
-| 3. Replaces the reporting portal (1.9) | A demo of full mode; the story of a company that switched, if it agrees | One Compose file that starts the board and its database |
-| 4. Ready for production (1.10) | An article on running it on Kubernetes, with the load test | Upgrade notes in each release; issues marked for a first contribution |
-| 5. Approved by security (1.11) | Publish the security guide; a talk at a Python or data meetup | Invite a regular contributor to become a maintainer |
-| 6. Easy to adopt (1.12) | A migration story told by the company that did it | Migration guides from Metabase and Redash |
+| 3. Replaces the reporting portal (1.10) | A demo of full mode; the story of a company that switched, if it agrees | One Compose file that starts the board and its database |
+| 4. Ready for production (1.11) | An article on running it on Kubernetes, with the load test | Upgrade notes in each release; issues marked for a first contribution |
+| 5. Approved by security (1.12) | Publish the security guide; a talk at a Python or data meetup | Invite a regular contributor to become a maintainer |
+| 6. Easy to adopt (1.13) | A migration story told by the company that did it | Migration guides from Metabase and Redash |
 
 Show HN waits for 1.8: a launch gets one good try, and alerts, Plotly and dbt give visitors a
 reason to stay.
