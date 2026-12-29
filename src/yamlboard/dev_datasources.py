@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import posixpath
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -118,16 +117,18 @@ def _harmless(odbc: str) -> Any:
 def absolute(url: str) -> str:
     """``url`` with the whole path of the database file it names: a relative one is read from the directory yamlboard
     is started in, so elsewhere it is missing, or another file of the same name. Kept as written: ``~``, a path that
-    starts with a ``${VAR}``, no file (in memory, MotherDuck)."""
+    starts with a ``${VAR}``, no file of this machine (in memory, MotherDuck, ``s3://``)."""
     m = re.match(r"((?:duckdb|sqlite|excel)(?:\+\w+)?:///)(file:)?([^?]*)", url)
-    if not m or not m[3] or m[3].startswith((":", "/", "~", "$", "md:", "motherduck:")) or os.path.isabs(m[3]):
+    if not m or not m[3] or m[3].startswith((":", "/", "~", "$")) or os.path.isabs(m[3]) or (
+            re.match(r"[A-Za-z][\w+.-]+:", m[3])):
         return url
+    name = re.sub(r"^(\./+)+", "", m[3])  # a ``..`` stays: what it follows may be a link
     if m[2]:
         here = _sqlite_url(os.getcwd()).removeprefix("sqlite:///file:").partition("?")[0]
-        path = posixpath.normpath(f"{here}/{m[3]}")
+        path = f"{here.rstrip('/')}/{name}"
     else:
         here = os.getcwd()
-        path = os.path.normpath(os.path.join(quote(here, safe="/:\\") if _UNQUOTES_DATABASE else here, m[3]))
+        path = os.path.join(quote(here, safe="/:\\") if _UNQUOTES_DATABASE else here, name)
     return url if "?" in path else f"{m[1]}{m[2] or ''}{path}{url[m.end():]}"
 
 

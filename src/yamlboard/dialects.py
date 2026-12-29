@@ -459,6 +459,9 @@ class MariaDB(Dialect):
     def quote(self, ident: str) -> str:
         return "`" + ident.replace("`", "``") + "`"
 
+    def ref(self, ident: str) -> str:
+        return self.quote(ident)  # a column's name ignores case here, and MySQL reserves more words (rank, groups)
+
     def trunc(self, grain: Grain, expr: str) -> str:
         return _MARIADB_GRAINS[grain].format(x=expr)
 
