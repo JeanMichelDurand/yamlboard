@@ -719,6 +719,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"yamlboard {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p = sub.add_parser("init", help="write a ready project: a report on sample data, datasources, sign-in example, "
+                       "CI and Docker files")
+    p.add_argument("folder", nargs="?", default=".", help="where to write it (default: here); no file is overwritten")
+
     p = sub.add_parser("validate", help="load every report of a directory and report errors")
     p.add_argument("reports", help="directory of report YAML files")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
@@ -884,6 +888,10 @@ def main(argv: list[str] | None = None) -> int:
         return _dev(args, extra)
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
+    if args.command == "init":
+        from yamlboard import init_cmd
+
+        return init_cmd.init(args.folder)
     if args.command == "lite":
         return _lite(args)
     if args.command == "alert":

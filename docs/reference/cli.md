@@ -1,11 +1,13 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: validate, check, sql, dbt, schema, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: init, validate, check, sql, dbt, schema, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
 
 ```bash
+# a ready project that runs at once
+yamlboard init [FOLDER]
 # exit 1 if a file does not load
 yamlboard validate DIR [--datasources FILE] [--channels FILE]
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
@@ -36,6 +38,7 @@ to Streamlit.
 
 | Command | What it does |
 |---|---|
+| `init` | [Writes a new project](../how-to/new-project.md) into FOLDER (default: here); overwrites nothing |
 | `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1 |
 | `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails: [reports in CI](../how-to/ci.md) |
 | `alert` | Checks the reports' [alerts](../how-to/alerts.md) and tells their channels what started or ended; exit codes there |
