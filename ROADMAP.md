@@ -76,7 +76,7 @@ month or more); sizes are estimates.
 - dbt is read from the `manifest.json` it writes, so yamlboard does not need dbt installed. The report selects from the
   model's table; its SQL stays in the dbt project.
 
-## 1.9: full mode
+## 1.9: full mode, sources joined together
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
@@ -88,6 +88,11 @@ month or more); sizes are estimates.
 | Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
 | InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
 | REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L |
+| Join several datasources in one report | Needed by a project team whose time log is in MySQL, its business data in Oracle 19c and its tickets in ServiceNow: compare them without an Excel file in between | P1 | L |
+| ServiceNow, through the REST API datasource: sign-in, paging and a documented example | The backlog and the tickets of that team | P1 | M |
+| GraphQL API datasource | Many tools publish their data only this way. The same route as the REST API: a query instead of an address | P2 | S |
+| Gantt chart: a bar per row from its start to its end, coloured by a field, on both chart engines | Show a schedule, and what was planned against what was done | P1 | M |
+| Alerts sent to the person a row is about, by email | Remind each person who has not filled in their timesheet, instead of sending their manager a list | P1 | M |
 | InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
 | Amazon Redshift datasource | A common warehouse still missing | P2 | M |
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
@@ -101,7 +106,12 @@ month or more); sizes are estimates.
 - A source without SQL is called with the author's own request; its answer, limited in size, is loaded into DuckDB, as
   an Excel workbook is today. Readers then filter and group in SQL, with the same rights. The author writes the
   address and the request; a reader only fills the parameters the report declares.
-- Storage and datasources are separate work: neither waits for the other.
+- A join across datasources runs each one's own SQL or request first, in its own database, with a limit on its size.
+  Only those results are loaded into DuckDB, which joins them: aggregate or filter in each query, not after.
+- The Gantt chart displays a schedule, read-only: planning stays in the tool that owns it.
+- An alert sent to a person takes the address from a column the author names, only in the mail domains `channels.yml`
+  allows. Each person's message holds their own rows and nobody else's.
+- Storage, datasources, the Gantt chart and alerts to a person are separate work: none waits for the others.
 
 ## 1.10: cluster mode, sharing
 
@@ -142,6 +152,7 @@ month or more); sizes are estimates.
 | `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
 | Report packs to copy: PostgreSQL activity, warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
+| Report pack: project activity (missing timesheets, time logged against estimate, progress of the backlog, schedule) | A project leader starts from working reports instead of a spreadsheet. By team and project; per person only where the author adds it. After the joins and the Gantt chart of 1.9 | P2 | M |
 | UI translations, French first | Readers are not all English speakers | P2 | M |
 | ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
 
