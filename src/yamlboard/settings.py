@@ -13,7 +13,7 @@ parameters are not kept: they are about the day the file was written.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
@@ -207,7 +207,7 @@ def format_keys(report: Report) -> dict[str, Any]:
 def view_filters(report: Report) -> list[Filter]:
     """The filters ``report``'s view opens with, their values of the field's type."""
     fields = report.field_map
-    return [Filter(f.field, f.op, tuple(_typed(fields[f.field], v) for v in f.values)) for f in report.view.filters]
+    return [Filter(f.field, f.op, _typed_values(fields[f.field], f.op, f.values)) for f in report.view.filters]
 
 
 def view_keys(report: Report) -> dict[str, Any]:
@@ -273,7 +273,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
     filters = state[f"{rid}:filters"] if f"{rid}:filters" in state else view_filters(report)
     if filters:
         out["filters"] = [{"field": f.field, "op": f.op}
-                          | ({"values": [_yaml_value(fields[f.field], x) for x in f.values]} if f.values else {})
+                          | ({"values": [x if f.op == "period" else _yaml_value(fields[f.field], x) for x in f.values]}
+                             if f.values else {})
                           for f in filters]
     if s.get("hide_partial", v.hide_partial):
         out["hide_partial"] = True
@@ -305,6 +306,11 @@ def _typed(field: FieldDef, v: Any) -> Any:
     return v
 
 
+def _typed_values(field: FieldDef, op: str, values: Iterable[Any]) -> tuple[Any, ...]:
+    """A filter's values of its field's type; a period keeps its name."""
+    return tuple(values) if op == "period" else tuple(_typed(field, v) for v in values)
+
+
 def filter_entries(filters: list[Filter]) -> list[dict[str, Any]]:
     """Filters as a saved view and a link write them."""
     return [{"field": f.field, "op": f.op, "values": [_value(v) for v in f.values]} for f in filters]
@@ -326,9 +332,9 @@ def checked_filters(report: Report, entries: Any) -> tuple[list[Filter], list[st
             skipped.append(f"filter {f!r} is not allowed")
             continue
         try:
-            new = Filter(name, op, tuple(_typed(fields[name], v) for v in values))
+            new = Filter(name, op, _typed_values(fields[name], op, values))
             _check_filter(report, new)  # its number of values: a between has two
-            for v in new.values:  # a value of the field's type: "abc" on a number would fail the query
+            for v in () if op == "period" else new.values:  # a value of the field's type: "abc" on a number would fail the query
                 if not (v == "" and fields[name].type is FieldType.STRING):
                     coerce_value(fields[name].type, v, name)
         except (TypeError, ValueError) as e:  # NotAllowed is one

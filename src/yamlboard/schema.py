@@ -581,8 +581,10 @@ class ViewFilter(_Model):
 
     field: str = F(description="A filterable field")
     op: str = F("in", description="The operator: in, not_in, between, not_between, is_null, not_null, contains, "
-                                  "not_contains")
-    values: tuple[Any, ...] = F((), description="Its values; dates as ISO text or YAML dates")
+                                  "not_contains, period")
+    values: tuple[Any, ...] = F((), description="Its values; dates as ISO text or YAML dates. For `period`, one name: "
+                                                "last_hour (a timestamp only), last_day, last_7_days, last_month, "
+                                                "last_3_months or last_year, ending now")
 
     @field_validator("values", mode="before")
     @classmethod

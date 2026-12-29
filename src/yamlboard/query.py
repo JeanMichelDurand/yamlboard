@@ -9,10 +9,11 @@ real column names, ``resolve_columns`` maps each field onto one, and the builder
 that exact name. Output columns always carry the field name as written in the YAML.
 
 Filters combine the same way everywhere: filters on different fields must all match; on one
-field, the inclusions (``in``, ``between``, ``is_null``, ``contains``) are alternatives and the exclusions
+field, the inclusions (``in``, ``between``, ``period``, ``is_null``, ``contains``) are alternatives and the exclusions
 (``not_in``, ``not_between``, ``not_null``, ``not_contains``) all apply. An exclusion keeps NULL rows unless NULL
 is one of its values or ``not_null`` is set. ``contains`` matches a text field's values holding a text, ignoring
-case.
+case. ``period`` is a ``between`` whose value is a name of ``times.PERIODS`` (``last_7_days``), ending now: the name is
+kept everywhere, and becomes two bounds when the SQL is written.
 """
 
 from __future__ import annotations
@@ -60,7 +61,7 @@ class InvalidParameters(ValueError):
         self.problems = problems
 
 
-OPS = ("in", "not_in", "between", "not_between", "is_null", "not_null", "contains", "not_contains")
+OPS = ("in", "not_in", "between", "not_between", "is_null", "not_null", "contains", "not_contains", "period")
 NEGATED = {"not_in": "in", "not_between": "between", "not_null": "is_null", "not_contains": "contains"}
 
 
@@ -191,6 +192,36 @@ def pick_filter(field: FieldDef, value: Any, grain: Grain | None = None) -> Filt
         return Filter(field.name, "between", (start.to_pydatetime(), last.to_pydatetime()))
     # Whole days: a timestamp field keeps the whole of its last one (see _between).
     return Filter(field.name, "between", (start.date(), (end - pd.Timedelta(days=1)).date()))
+
+
+def period_names(ftype: FieldType) -> tuple[str, ...]:
+    """The periods a ``period`` filter takes on a field of this type: none but on a date."""
+    return tuple(times.PERIODS) if ftype is FieldType.TIMESTAMP else times.DAY_PERIODS if ftype is FieldType.DATE else ()
+
+
+def dated(field: FieldDef, f: Filter) -> Filter:
+    """``f`` with a period's two bounds, as of now, in place of its name."""
+    if f.op != "period":
+        return f
+    return Filter(f.field, "between", times.period_bounds(f.values[0], field.type is FieldType.DATE))
+
+
+def within_period(field: FieldDef, pick: Filter, filters: Sequence[Filter]) -> Filter:
+    """A click's dates (``pick_filter``) cut to the period the field is filtered on, if any: the first month of the
+    last 7 days has only the days its bar shows."""
+    period = next((dated(field, f) for f in filters if f.field == pick.field and f.op == "period"), None)
+    if period is None or pick.op != "between":
+        return pick
+    (lo, hi), (first, last) = pick.values, period.values
+    if field.type is FieldType.TIMESTAMP and times.is_day(lo):  # whole days, against instants
+        start, end = datetime.combine(lo, time()), datetime.combine(hi + timedelta(days=1), time())
+    else:
+        start, end = lo, hi
+    lo, hi = first if start < first else lo, last if end > last else hi
+    if times.is_day(lo) != times.is_day(hi):  # one kind for both bounds, as a filter's chip and its link keep them
+        lo = start if times.is_day(lo) else lo
+        hi = end - timedelta(microseconds=1) if times.is_day(hi) else hi
+    return Filter(pick.field, "between", (lo, hi))
 
 
 def coerce_parameters(report: Report, raw: Mapping[str, Any],
@@ -411,6 +442,13 @@ def _check_filter(report: Report, f: Filter) -> FieldDef:
             raise NotAllowed(f"{f.op} needs a text field, {field.name!r} is {field.type.value}")
         if len(f.values) != 1 or not isinstance(f.values[0], str) or not f.values[0]:
             raise NotAllowed(f"{f.op} on {field.name!r} takes one non-empty text")
+    elif f.op == "period":
+        names = period_names(field.type)
+        if not names:
+            raise NotAllowed(f"period needs a date or timestamp field, {field.name!r} is {field.type.value}")
+        if len(f.values) != 1 or f.values[0] not in names:
+            raise NotAllowed(f"period on {field.name!r} takes one of {', '.join(names)}, got "
+                             f"{', '.join(map(str, f.values)) or 'nothing'}")
     elif NEGATED.get(f.op, f.op) == "between":
         if len(f.values) != 2:
             raise NotAllowed(f"{f.op} on {field.name!r} takes 2 values, got {len(f.values)}")
@@ -489,7 +527,7 @@ class _Builder:
         by_field: dict[str, tuple[FieldDef, list[Filter]]] = {}
         for f in filters:
             field = _check_filter(self.report, f)
-            by_field.setdefault(field.name, (field, []))[1].append(f)
+            by_field.setdefault(field.name, (field, []))[1].append(dated(field, f))
         for field, fs in by_field.values():
             clauses += self._field_clauses(field, fs)
         return "WHERE " + "\n  AND ".join(clauses) if clauses else ""
@@ -557,16 +595,20 @@ class _Builder:
         """``col BETWEEN lo AND hi``, bounds included, either one optional.
 
         A timestamp field given a date as its upper bound keeps the whole of that day:
-        ``col < day + 1``, since ``col <= day`` stops at midnight.
+        ``col < day + 1``, since ``col <= day`` stops at midnight. So does a date field where the database's dates
+        have a time of day (Oracle).
         """
         col = self.raw(field.name)
-        whole_day = field.type is FieldType.TIMESTAMP and times.is_day(hi)
+        date_type = field.type is FieldType.DATE
+        whole_day = hi is not None and hi != "" if date_type and self.d.timed_dates else (
+            field.type is FieldType.TIMESTAMP and times.is_day(hi))
         lo = coerce_value(field.type, lo, field.name)
         hi = coerce_value(FieldType.DATE if whole_day else field.type, hi, field.name)
-        if lo is not None and hi is not None and lo > (datetime.combine(hi, time()) if whole_day else hi):
+        if lo is not None and hi is not None and lo > (datetime.combine(hi, time()) if whole_day and not date_type else hi):
             raise NotAllowed(f"between on {field.name!r}: {lo} is after {hi}")
         if whole_day:
-            hi = datetime.combine(hi + timedelta(days=1), time())
+            hi += timedelta(days=1)
+            hi = hi if date_type else datetime.combine(hi, time())
         if lo is not None and hi is not None and not whole_day:
             expr = f"{col} BETWEEN {self.bind(lo)} AND {self.bind(hi)}"
         else:
@@ -965,7 +1007,7 @@ def timeframe(report: Report, name: str, params: Mapping[str, Any],
     """The first and last instants a date field can hold in the result; None when either end is open.
 
     The report's range on that field, else its range written in the SQL (``ranges`` with no ``field``),
-    narrowed by a ``between`` filter on the field when it is the field's only inclusion (several
+    narrowed by a ``between`` or ``period`` filter on the field when it is the field's only inclusion (several
     inclusions are alternatives, which can only widen the period).
     """
     lo, hi = _ends(report, name, params, filters)
@@ -979,7 +1021,8 @@ def _ends(report: Report, name: str, params: Mapping[str, Any],
     lo = hi = None
     if ranges:
         lo, hi = _instant(params.get(ranges[0].start), False), _instant(params.get(ranges[0].end), True)
-    inclusions = [f for f in filters if f.field == name and f.op in ("in", "between", "is_null")]
+    inclusions = [dated(report.field_map[name], f) for f in filters
+                  if f.field == name and f.op in ("in", "between", "period", "is_null")]
     if len(inclusions) == 1 and inclusions[0].op == "between":
         f_lo, f_hi = _instant(inclusions[0].values[0], False), _instant(inclusions[0].values[1], True)
         lo = max((x for x in (lo, f_lo) if x is not None), default=None)
