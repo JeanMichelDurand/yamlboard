@@ -159,6 +159,38 @@ def test_an_odbc_variable_in_braces_is_kept(tmp_path):
     assert saved(tmp_path / "datasources.yml", "default", url).variables == ()
 
 
+@pytest.mark.parametrize("folder", ["work", "a b%20c"])
+@pytest.mark.parametrize("typed", ["shop.duckdb", "./shop.duckdb", "shop.db", "duckdb:///shop.duckdb", "sqlite:///shop.db"])
+def test_a_file_is_found_from_any_directory(tmp_path, monkeypatch, folder, typed):
+    import sqlite3
+
+    import duckdb
+
+    from yamlboard.discover import to_url
+    from yamlboard.engine import engine_for
+    work = tmp_path / folder
+    work.mkdir()
+    monkeypatch.chdir(work)
+    with sqlite3.connect("shop.db") as c:
+        c.execute("create table here (n int)")
+    duckdb.connect("shop.duckdb").execute("create table here (n int)").close()
+    f = work / "datasources.yml"
+    url = to_url(typed)
+    change = saved(f, "default", url)
+    assert dd.works(change, url) and saved(f, "default", url).line is None  # a second Save adds nothing
+    monkeypatch.chdir(tmp_path)
+    engine = engine_for(read_datasources(f)[0]["default"])
+    with engine.connect() as c:
+        c.exec_driver_sql("select * from here")
+    engine.dispose()
+
+
+@pytest.mark.parametrize("url", ["duckdb:///:memory:", "duckdb:///md:db", "duckdb:///~/a.duckdb", "duckdb:///${DIR}/a.duckdb",
+                                 "duckdb:////data/a.duckdb", "sqlite://", "duckdb://", "sqlite:///file:/data/a.db?mode=ro&uri=true", ORA])
+def test_a_url_without_a_relative_file_is_kept(url):
+    assert dd.absolute(url) == url
+
+
 def test_an_api_beside_it_is_left_alone(tmp_path):
     f = tmp_path / "datasources.yml"
     old = "default: {api: 'https://h.example.com/${ORACLE_PASSWORD}'}\n"
