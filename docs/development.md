@@ -38,7 +38,7 @@ YAMLBOARD_TEST_REQUIRE=postgres,timescale,mariadb,oracle \
 CI (`tests`) runs on every push and pull request: the lint; the tests on Python 3.10, 3.13 and 3.14 with DuckDB 1.x, and on
 Python 3.13 with DuckDB 2.x; the tests on Python 3.10 with every dependency at the lowest version `pyproject.toml`
 allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreSQL 17, TimescaleDB 2.32 and MariaDB 11.4 as service
-containers, and on Oracle Free 23 in a job of its own; and `mkdocs build --strict` on these docs. Snowflake has no
+containers, MariaDB's again on MySQL 8.4, and on Oracle Free 23 in a job of its own; and `mkdocs build --strict` on these docs. Snowflake has no
 container: the `nightly` workflow runs its tests once a day on the account in the repository secret
 `YAMLBOARD_TEST_SNOWFLAKE_URL`, and passes without testing anything while that secret is not set. The tests drop and
 create a table `yb_orders` in the URL's schema: give them a scratch schema.
