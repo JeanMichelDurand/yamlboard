@@ -223,3 +223,20 @@ def test_a_view_of_several_measures_with_its_chart_format():
 def test_a_bad_chart_format_is_refused(view, message):
     with pytest.raises(ValidationError, match=message):
         _report(view=view)
+
+
+@pytest.mark.parametrize("path", sorted(p for p in EXAMPLES.parent.rglob("*.yml")
+                                        if p.name != "datasources.yml" and "sql:" in p.read_text()
+                                        and p.parent.name != "redash"),
+                         ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_a_report_comes_back_from_json(path):
+    """The board hands a report to its cached functions as JSON: one that cannot be read again is a page that fails."""
+    report = load_report(path)
+    assert type(report).model_validate_json(report.model_dump_json()) == report
+
+
+def test_an_alerts_reminder_comes_back_from_json():
+    for remind, seconds in (("30m", 1800), ("12h", 43200), ("1d", 86400)):
+        report = _report(alerts=[{"name": "a", "when": {"above": 1}, "notify": ["c"], "remind": remind}])
+        assert report.alerts[0].remind == seconds
+        assert type(report).model_validate_json(report.model_dump_json()) == report
