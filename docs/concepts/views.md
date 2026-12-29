@@ -67,7 +67,8 @@ Problem`). Readers pick the values in the chart's format (the sliders icon), *Sh
   `prefix` and `suffix`; `log` and `units` do not apply. In a 100% chart, the line uses the chart's own axis.
 
 - Values are compared as the split field's type: `true` is also the `1` of a database without booleans. Quote a text
-  value that YAML reads as a boolean (`"No"`, `"Yes"`, `"On"`): unquoted, it is refused. Whole numbers over 2^53 in a
+  value that YAML reads as a boolean (`"No"`, `"Yes"`, `"On"`): unquoted, it is refused. Quote one that looks like a decimal number too (`"1.0"`):
+  unquoted, it is the text `1`. Whole numbers over 2^53 in a
   split that also has empty values are not matched: such a column is read as floating-point numbers.
 - A view saved without a line opens without one. A saved view that says nothing of it, as one saved before 1.9, opens
   on the report's own line.

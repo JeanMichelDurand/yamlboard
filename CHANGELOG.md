@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-29)
 
 ### Added
 - **Project activity report pack**, `examples/project-activity`: missing timesheets (with its alerts), time logged
@@ -47,7 +47,8 @@
 - *Put … on a second axis*, under the measures: one click gives the last measure its own scale,
   as a line over the columns.
 - **`yamlboard dev`: *Save* writes the connection too.** It creates `datasources.yml`, or adds a line to it when the
-  connection is not there. Existing lines are never changed, and a password typed in is written as `${VAR}`. See
+  connection is not there. Existing lines are never changed, and a password typed in is written as `${VAR}`. A database
+  file is written with its whole path. See
   `docs/concepts/dev-app.md`.
 
 ### Fixed
