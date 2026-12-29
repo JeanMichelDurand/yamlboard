@@ -20,15 +20,20 @@ import yaml
 from sqlalchemy import make_url
 
 from yamlboard.discover import _UNQUOTES_DATABASE, _sqlite_url
-from yamlboard.engine import _ENV, _placeholders, _restore, expand_env, read_datasources
+from yamlboard.engine import (
+    _ENV,
+    SECRET_KEY,
+    SECRET_VALUE,
+    _misread_password,
+    _placeholders,
+    _restore,
+    expand_env,
+    read_datasources,
+)
 from yamlboard.schema import DATASOURCES_FILE
 
 MEMORY = "duckdb:///:memory:"
 MAX_ENTRIES, MAX_READ = 5000, 300  # the files and folders looked at for other reports, the YAML files read
-# A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
-_SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
-                         r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$", re.IGNORECASE)
-_SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]", re.IGNORECASE)
 # One ``key=value;`` of an ODBC string: a value in braces can hold a ``;``.
 _PAIR = re.compile(r"(\s*([^;={}]+?)\s*=\s*)(\{(?:[^}]|\}\})*\}|[^;]*?)(\s*(?:;|\Z))|(\s*;)")
 # What is written of it: any other key's value becomes a variable, as drivers have many names for a secret.
@@ -94,7 +99,7 @@ def _values(value: Any) -> list[str]:
 
 
 def _is_secret(key: str, value: Any) -> bool:
-    return key != "odbc_connect" and bool(_SECRET_KEY.search(key) or any(map(_SECRET_VALUE.search, _values(value))))
+    return key != "odbc_connect" and bool(SECRET_KEY.search(key) or any(map(SECRET_VALUE.search, _values(value))))
 
 
 def _pairs(odbc: str) -> list[re.Match[str]] | None:
@@ -142,7 +147,9 @@ def _parts(url: str) -> tuple[Any, dict[str, str]]:
         return url, {}
     database = u.database
     if database and u.get_backend_name() in ("duckdb", "sqlite", "excel") and not database.startswith((":", "file:", "md:")):
-        database = os.path.abspath(database)
+        # The file it opens: the system follows a link before the ``..`` after it, where SQLAlchemy has already taken
+        # that ``..`` out of a plain SQLite path, as text.
+        database = os.path.abspath(database) if u.get_backend_name() == "sqlite" else os.path.realpath(database)
     query, tokens = [], {}
     for key, value in sorted(u.query.items()):
         if key.lower() == "motherduck_token":
@@ -162,6 +169,8 @@ def without_secrets(url: str, name: str, used: Collection[str] = ()) -> tuple[st
     """``url`` with ``${VAR}`` in place of each secret typed in it, and those variables, none of ``used``.
     ``ValueError``: it cannot be read, so what it holds is unknown."""
     tokens, back = _placeholders(url)
+    if _misread_password(tokens):
+        raise ValueError("its URL has an '@' or a '/' that may belong to its password: write them %40 and %2F")
     try:
         u = make_url(tokens)
     except Exception:  # noqa: BLE001 — the message must not quote the URL

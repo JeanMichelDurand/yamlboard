@@ -38,7 +38,7 @@ yamlboard store forget --email ADDRESS [--shared-too] [--yes] [--store URL]
 `--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
 to Streamlit.
 
-`yamlboard COMMAND --help` lists every option.
+`yamlboard COMMAND --help` lists every option; `yamlboard --version` prints the version.
 
 | Command | What it does |
 |---|---|

@@ -185,6 +185,28 @@ def test_a_file_is_found_from_any_directory(tmp_path, monkeypatch, folder, typed
     engine.dispose()
 
 
+@pytest.mark.parametrize("kind, opened, other", [("duckdb", "real", "here"), ("sqlite", "here", "real")])
+def test_a_path_through_a_link_is_the_file_it_opens(tmp_path, kind, opened, other):
+    """``lnk/..`` is the parent of the folder the link leads to for DuckDB; SQLite's plain form drops it as text."""
+    from yamlboard.engine import engine_for
+
+    (tmp_path / "real" / "deep").mkdir(parents=True)
+    (tmp_path / "here").mkdir()
+    try:
+        (tmp_path / "here" / "lnk").symlink_to(tmp_path / "real" / "deep", target_is_directory=True)
+    except OSError:
+        pytest.skip("this account cannot make a symbolic link")
+    url = f"{kind}:///{tmp_path}/here/lnk/../a.{kind}"
+    engine = engine_for(url)
+    with engine.connect() as c:
+        c.exec_driver_sql("create table t (n int)")
+        c.commit()
+    engine.dispose()
+    assert (tmp_path / opened / f"a.{kind}").exists() and not (tmp_path / other / f"a.{kind}").exists()
+    assert dd._same(url, f"{kind}:///{tmp_path}/{opened}/a.{kind}")
+    assert not dd._same(url, f"{kind}:///{tmp_path}/{other}/a.{kind}")
+
+
 @pytest.mark.parametrize("url", ["duckdb:///:memory:", "duckdb:///md:db", "duckdb:///s3://b/a.duckdb", "duckdb:///~/a.duckdb", "duckdb:///${DIR}/a.duckdb",
                                  "duckdb:////data/a.duckdb", "sqlite://", "duckdb://", "sqlite:///file:/data/a.db?mode=ro&uri=true", ORA])
 def test_a_url_without_a_relative_file_is_kept(url):
@@ -329,3 +351,10 @@ def test_nothing_opened_adds_nothing(opened, tmp_path):
     opened.session_state.url = dd.MEMORY
     save(opened, tmp_path / "r.yml")
     assert not (tmp_path / "datasources.yml").exists()
+
+
+@pytest.mark.parametrize("url", ["postgresql+psycopg://u:S3cr@tail@h/db", "postgresql+psycopg://DOM/u:S3cr@h/db"])
+def test_a_password_that_may_be_misread_is_not_written(url):
+    with pytest.raises(ValueError, match="%40") as refused:
+        dd.without_secrets(url, "default")
+    assert "S3cr" not in str(refused.value) and "tail" not in str(refused.value)
