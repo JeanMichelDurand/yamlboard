@@ -19,7 +19,7 @@ from pathlib import Path
 from yamlboard import __version__, access, cases, chart_engine, data_tests, discover, logs, rest, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
-from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run
+from yamlboard.engine import Workspace, columns_for, dialect_of, error_text, redact, run
 from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, FieldType, Report, ReportError, load_report, load_reports
 from yamlboard.sources import engine_at, notes_of
 
@@ -207,6 +207,21 @@ def _param_values(report: Report, given: dict[str, str]) -> dict[str, object]:
         raise q.InvalidParameters([*e.problems, f"add, with your values: {options}"]) from None
 
 
+def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: bool) -> list[str]:
+    """What is wrong with each of the report's own ``aggregations``, run once each: a missing one, or one the login may
+    not run, would else show only when a reader picks it."""
+    out = []
+    for name, declared in report.aggregations.items():
+        try:
+            problem = q.aggregation_problem(report, name, run(engine, q.try_aggregation(
+                report, dialect_of(engine), values, name, columns_map=cmap, rows=rows)))
+        except Exception as e:  # noqa: BLE001 — the function's failure, reported with the others
+            problem = error_text(e)
+        if problem:
+            out.append(f"aggregations.{name} ({declared.function}): {problem}")
+    return out
+
+
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
@@ -228,9 +243,13 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if not args.probe_only:
                 run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
+            failed = _aggregation_errors(report, engine, values, cmap, rows=not args.probe_only)
         except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
             message, prefix = redact(str(e)), f"report {report.id!r}: "  # no secret of the URL in a CI log
             errors.append((report.path, message if message.startswith(prefix) else prefix + message))
+            continue
+        if failed:
+            errors += [(report.path, f"report {report.id!r}: {e}") for e in failed]
             continue
         print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
     return _problems(errors, warnings, args.format)

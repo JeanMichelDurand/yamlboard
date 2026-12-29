@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from functools import cached_property
 from typing import Any
 
-from yamlboard.schema import Aggregation, FieldType, Grain, Report
+from yamlboard.schema import Aggregation, FieldType, Grain, Report, function_parts
 
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # Reserved words: a plain name that is one of them is quoted. DuckDB's from ``duckdb_keywords()``, PostgreSQL's
@@ -61,6 +61,7 @@ class Dialect:
     names: tuple[str, ...] = ()
     reserved = frozenset(_DUCKDB_WORDS.split()) | frozenset(_POSTGRES_WORDS.split())
     has_median = True
+    has_functions = False  # whether a report's own ``aggregations`` run here
     timed_dates = False  # whether a DATE column can hold a time of day
 
     @property
@@ -84,6 +85,17 @@ class Dialect:
         had to quote it too.
         """
         return ident if _PLAIN.match(ident) and ident.lower() not in self.reserved else self.quote(ident)
+
+    def fold(self, ident: str) -> str:
+        """An unquoted name as the database stores it: quoted, it still names the same thing."""
+        return ident
+
+    def custom_aggregate(self, function: str, expr: str) -> str:
+        """A report's own aggregation: ``function``, a name or schema.name, every part of it quoted."""
+        if not self.has_functions:
+            raise ValueError(f"a report's own aggregations are not available on {self.name}")
+        name = ".".join(self.quote(p if exact else self.fold(p)) for p, exact in function_parts(function))
+        return f"{name}({expr})"
 
     def zoned(self, driver_type: Any) -> bool:
         """Whether the driver hands over a column of this type (its code in ``cursor.description``) without its time
@@ -171,6 +183,7 @@ ORDER BY ordinal_position"""
 
 class DuckDB(Dialect):
     name = "duckdb"
+    has_functions = True  # an aggregate macro; names ignore case, quoted or not
     reserved = frozenset(_DUCKDB_WORDS.split())
 
     def median(self, expr: str) -> str:
@@ -182,11 +195,15 @@ class DuckDB(Dialect):
 
 class Postgres(Dialect):
     name = "postgresql"
+    has_functions = True
     reserved = frozenset(_POSTGRES_WORDS.split())
     # TimescaleDB's own schemas, its chunks among them, are left out too: 50 relations beside a one-hypertable,
     # one-aggregate database (TimescaleDB 2.32.3, 2026-12-24).
     system_schemas = (*Dialect.system_schemas, "_timescaledb_cache", "_timescaledb_catalog", "_timescaledb_config",
                       "_timescaledb_internal", "timescaledb_experimental", "timescaledb_information")
+
+    def fold(self, ident: str) -> str:
+        return ident.lower()
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\'"
@@ -388,7 +405,11 @@ class Oracle(Dialect):
     """Oracle 12c and later (``FETCH NEXT``, ``oracle_maintained``). Unquoted names fold to upper case."""
 
     name = "oracle"
+    has_functions = True
     timed_dates = True
+
+    def fold(self, ident: str) -> str:
+        return ident.upper()
 
     def zoned(self, driver_type: Any) -> bool:
         # WITH LOCAL TIME ZONE is not one: it comes in the session's zone, UTC.

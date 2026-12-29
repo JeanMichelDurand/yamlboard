@@ -25,7 +25,7 @@ from yamlboard.charts import PALETTE
 from yamlboard.dialects import Dialect
 from yamlboard.engine import dialect_of, run
 from yamlboard.query import Statement
-from yamlboard.schema import Aggregation, FieldDef, FieldType, sql_binds
+from yamlboard.schema import Aggregation, AggregationDef, FieldDef, FieldType, custom_measures, sql_binds
 
 PREVIEW_ROWS = 100
 MAX_PREVIEW_ROWS = 10_000
@@ -404,7 +404,8 @@ _FIELD_KEYS = {"type": (), "visible": ("affichageDefaut",), "filterable": ("filt
                "grains": ("availableGroupingDateType",), "measures": ()}
 
 
-def _field_entry(item: Mapping[str, Any], edit: Mapping[str, Any]) -> dict[str, Any]:
+def _field_entry(item: Mapping[str, Any], edit: Mapping[str, Any],
+                 declared: Mapping[str, AggregationDef]) -> dict[str, Any]:
     """A ``result_columns`` entry with ``edit``'s permissions, in canonical keys; its other keys as they were.
 
     Defaults are left out: a string type, visible, not filterable, no grain… ``groupable`` when both are true.
@@ -423,18 +424,20 @@ def _field_entry(item: Mapping[str, Any], edit: Mapping[str, Any]) -> dict[str, 
         out |= {k: True for k in ("groupable_rows", "groupable_columns") if edit[k]}
     if edit["grains"]:
         out["grains"] = list(edit["grains"])
-    if "measures" in item or not _follows_default(item, edit):
+    if "measures" in item or not _follows_default(item, edit, declared):
         out["measures"] = list(edit["measures"])
     return out | {k: v for k, v in item.items() if k not in out and k not in replaced}
 
 
-def _follows_default(item: Mapping[str, Any], edit: Mapping[str, Any]) -> bool:
+def _follows_default(item: Mapping[str, Any], edit: Mapping[str, Any],
+                     declared: Mapping[str, AggregationDef]) -> bool:
     """Whether the edit leaves a field that lists no ``measures`` with what it had, or with its new type's default:
     then none are written. A median may be missing from both, where the database has none."""
-    had = FieldDef.model_validate(dict(item)).measures
-    now = FieldDef.model_validate({"name": "x", "type": edit["type"], "visible": edit["visible"]}).measures
+    had = FieldDef.model_validate(dict(item))
+    now = FieldDef.model_validate({"name": had.name, "type": edit["type"], "visible": edit["visible"]})
     picked = set(edit["measures"]) - {Aggregation.MEDIAN.value}
-    return any(picked == {a.value for a in kept} - {Aggregation.MEDIAN.value} for kept in (had, now))
+    return any(picked == {a.value for a in (*f.measures, *custom_measures(declared, f))} - {Aggregation.MEDIAN.value}
+               for f in (had, now))
 
 
 def with_fields(text: str, edits: Mapping[str, Mapping[str, Any]]) -> str:
@@ -442,6 +445,7 @@ def with_fields(text: str, edits: Mapping[str, Mapping[str, Any]]) -> str:
     section (``fields`` in an older file) is written again, the rest as written."""
     doc = yaml.safe_load(text)
     key = "result_columns" if "result_columns" in doc else "fields"
-    items = [_field_entry(i, edits[name]) if isinstance(i, dict) and (name := i.get("name", i.get("mapping"))) in edits
+    declared = {k: AggregationDef.model_validate(d) for k, d in (doc.get("aggregations") or {}).items()}
+    items = [_field_entry(i, edits[name], declared) if isinstance(i, dict) and (name := i.get("name", i.get("mapping"))) in edits
              else i for i in doc.get(key) or []]
     return with_section(text, key, items)

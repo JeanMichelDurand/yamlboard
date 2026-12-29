@@ -35,6 +35,9 @@ from yamlboard.schema import (
     _LITERALS,
     READER_PREFIX,
     Aggregation,
+    ChartFormat,
+    ChartType,
+    CustomAggregation,
     FieldDef,
     FieldType,
     Grain,
@@ -84,7 +87,7 @@ class Group:
 @dataclass(frozen=True)
 class Measure:
     field: str = "*"
-    aggregation: Aggregation = Aggregation.COUNT
+    aggregation: Aggregation | CustomAggregation = Aggregation.COUNT
 
     @property
     def alias(self) -> str:
@@ -519,7 +522,8 @@ def _check_measure(report: Report, m: Measure) -> None:
             raise NotAllowed(f"'*' only supports count, not {m.aggregation.value}")
         return
     field = _field(report, m.field)
-    if m.aggregation not in field.measures:
+    if m.aggregation not in field.measures or (  # a declared name, whatever built the measure
+            not isinstance(m.aggregation, Aggregation) and m.aggregation not in report.aggregations):
         raise NotAllowed(f"{m.aggregation.value} of {field.name!r} is not allowed")
 
 
@@ -672,6 +676,10 @@ class _Builder:
             raise NotAllowed(f"median is not available on {self.d.name}")
         if m.field == "*":
             return self.d.aggregate(m.aggregation, "*")
+        if not isinstance(m.aggregation, Aggregation):
+            if not self.d.has_functions:
+                raise NotAllowed(f"{m.aggregation!s}: a report's own aggregations are not available on {self.d.name}")
+            return self.d.custom_aggregate(self.report.aggregations[m.aggregation].function, self.col(m.field))
         integer = _field(self.report, m.field).type is FieldType.INTEGER
         return self.d.aggregate(m.aggregation, self.col(m.field), integer=integer)
 
@@ -708,8 +716,48 @@ def aggregate(
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
     if keys:
         sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc_group(k) for k in keys)}"]
+    elif any(not isinstance(m.aggregation, Aggregation) for m in measures):
+        # One row, whatever the function is: without it, one that does not aggregate would return a row per row.
+        sql.append("HAVING count(*) >= 0")
     sql.append(dialect.limit(limit, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
+
+
+def try_aggregation(
+    report: Report,
+    dialect: Dialect,
+    params: Mapping[str, Any],
+    name: str,
+    columns_map: Mapping[str, str] | None = None,
+    rows: bool = True,
+) -> Statement:
+    """What ``yamlboard check`` runs for one of the report's ``aggregations``: over each field that offers it, beside a
+    row count, which a function that does not aggregate cannot stand next to. ``rows=False``: on none, which the
+    database still refuses for a function that is missing or not the login's to run."""
+    b = _Builder(report, dialect, params, columns_map)
+    measures = [Measure(f.name, CustomAggregation(name)) for f in report.field_map.values() if name in f.measures]
+    select = [f"count(*) AS {dialect.quote('yb_n')}"]
+    select += [f"{b.measure_expr(m)} AS {dialect.quote(f'yb_{i}')}" for i, m in enumerate(measures)]
+    return Statement("\n".join([f"SELECT {', '.join(select)}", b.source(), *([] if rows else ["WHERE 1 = 0"])]), b.binds)
+
+
+def aggregation_problem(report: Report, name: str, result: pd.DataFrame) -> str | None:
+    """What is wrong with ``try_aggregation``'s result: not what the report says the function returns."""
+    if len(result) != 1:
+        return f"returned {len(result)} rows, not one: it is not an aggregate"
+    returns = report.aggregations[name].returns
+    for value in result.iloc[0, 1:]:
+        if value is None or pd.isna(value):  # no row, or nothing to say of them
+            continue
+        try:
+            number = None if isinstance(value, str | bool) else float(value)
+        except (TypeError, ValueError):
+            number = None
+        if number is None:
+            return f"returned {type(value).__name__}, not the {returns.value} it declares"
+        if returns is FieldType.INTEGER and not number.is_integer():
+            return f"returned {number:g}, not the integer it declares"
+    return None
 
 
 def extents(
@@ -1036,6 +1084,39 @@ def default_view(
 def view_measures(report: Report) -> list[Measure]:
     """The measures of ``report``'s view, each once, in order."""
     return list(dict.fromkeys(Measure(m.field, m.aggregation) for m in report.view.measures))
+
+
+PERCENT_CHARTS = (ChartType.COLUMN_PERCENT, ChartType.BAR_PERCENT)
+
+
+def adds_up(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: ChartFormat | None = None) -> Measure | None:
+    """The first measure of the report's own ``aggregations`` that a ``kind`` chart would add up with others, as the
+    slices of a whole or the parts of a stack: nothing says that the function's results can be. None: none."""
+    if kind.one_dimension:
+        parts = measures[:1]
+    elif len(measures) > 1:  # each a series: the bars of a stacked chart are its parts, not its lines and areas
+        upright = kind in (ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
+        own = {m: fmt.chart_of(m.alias) if fmt and upright else None for m in measures}
+        bars = [m for m in measures if own[m] in (None, ChartType.COLUMN)] if kind.stacked else []
+        parts = bars if kind in PERCENT_CHARTS or len(bars) > 1 else []
+    else:
+        parts = measures if kind in PERCENT_CHARTS or (split and (kind.stacked or kind is ChartType.AREA)) else []
+    return next((m for m in parts if not isinstance(m.aggregation, Aggregation)), None)
+
+
+def view_problem(report: Report) -> str | None:
+    """Why the report's view cannot open on its chart: it adds up a measure that cannot be."""
+    view = report.view
+    if not view.rows or not report.aggregations:  # no row group: numbers, not a chart
+        return None
+    measures = view_measures(report)
+    split = bool(view.columns) and view.columns[0] != view.rows[0] and len(measures) == 1
+    if m := adds_up(view.chart, measures, split, view.chart_format()):
+        return (f"view.chart: a {view.chart.value} chart{' with a split' if split else ''} adds up its parts, which "
+                f"{m.aggregation.value} of {m.field!r} cannot be: use column, bar or line")
+    if view.share and split and not isinstance(measures[0].aggregation, Aggregation):
+        return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} cannot be added up"
+    return None
 
 
 def _instant(value: Any, end: bool) -> datetime | None:

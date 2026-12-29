@@ -55,7 +55,7 @@ def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
         "columns": st.column_config.CheckboxColumn("Columns"),
         "grains": st.column_config.MultiselectColumn("Grains", options=[g.value for g in Grain],
                                                      help="Dates: day to year; timestamps: minute to year"),
-        "measures": st.column_config.MultiselectColumn("Measures", options=[a.value for a in Aggregation],
+        "measures": st.column_config.MultiselectColumn("Measures", options=[*(a.value for a in Aggregation), *report.aggregations],
                                                        help="Sum, avg, min, max, median: numbers only"),
     }
     if key is None:  # lists as text, no type picker: the lite app runs on stlite, whose Arrow is a stub

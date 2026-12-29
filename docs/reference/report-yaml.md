@@ -7,7 +7,7 @@ description: "Every key of a yamlboard report file and of access.yml, with its t
 
 # Report YAML and access.yml reference
 
-Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
+Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
 
 ## Report {#report}
 
@@ -25,6 +25,7 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `ranges` | list of [ranges[]](#ranges) | none | Two date parameters entered as one period |
 | `rules` | list of [rules[]](#rules) | none | Checks on parameter values, run in the board and again before any SQL |
 | `result_columns` | list of [result_columns[]](#result_columns) | required | The columns of the SQL result, and what readers may do with each (also read as `fields`) |
+| `aggregations` | mapping of text to [aggregations.NAME](#aggregation-functions) | none | Aggregate functions of the database readers may pick beside the standard ones, by the name `measures`, `view.measures` and saved views use; not with `sources` |
 | `tests` | list of [tests[]](#tests) | none | Assertions on the SQL result, run by `yamlboard test` |
 | `alerts` | list of [alerts[]](#alerts) | none | Limits on the report's numbers, checked by `yamlboard alert` |
 | `view` | [view](#view) | its keys' defaults | What the report opens on |
@@ -213,9 +214,21 @@ A column of the report's SQL result, and what users may do with it.
 | `groupable_rows` | boolean | `false` | Readers may group rows by it (also read as `agregationLigne`) |
 | `groupable_columns` | boolean | `false` | Readers may split columns by it. `groupable: true` sets both groupable keys (also read as `agregationColone`, `agregationColonne`) |
 | `grains` | list of one of [grains](#grains) | none | The time buckets a date or timestamp is grouped by; `all`: every grain the type allows (minute to year, day to year on a date) (also read as `availableGroupingDateType`) |
-| `measures` | list of one of [aggregations](#aggregations) | none | The aggregations readers may pick; sum, avg, min, max and median need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which gets none. `[]`: none |
+| `measures` | list of one of [aggregations](#aggregations) or a name of [`aggregations`](#aggregation-functions) | none | The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max and median need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which gets none. `[]`: none |
 | `exclude` | boolean | `false` | Left out of the report: the board neither shows nor uses it |
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
+
+## aggregations.NAME {#aggregation-functions}
+
+An aggregate function of the report's database that readers may pick beside sum and avg, by its name here. It takes one argument, the field's values, and returns one number. PostgreSQL, Oracle and DuckDB.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `function` | text | required | Its name in the database: `name` or `schema.name`. A part in double quotes keeps its case; another is folded as the database does |
+| `label` | text | none | What the board shows, as in `Weighted margin of Amount`; default: its name here |
+| `returns` | one of [types](#types) | `number` | The type of its result: `number` or `integer` |
+| `fields` | list of text | none | The fields it applies to. One that lists its `measures` must list it too |
+| `types` | list of one of [types](#types) | none | The field types it applies to: every shown field of the type that lists no `measures`, or lists it |
 
 ## alerts[] {#alerts}
 
@@ -283,7 +296,7 @@ A measure of the view; `chart` and `axis` place it in a chart of several measure
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `field` | text | `*` | The field aggregated; `*`: the row count (also read as `uniqueName`) |
-| `aggregation` | one of [aggregations](#aggregations) | `count` | One of the field's `measures` |
+| `aggregation` | one of [aggregations](#aggregations) or a name of [`aggregations`](#aggregation-functions) | `count` | One of the field's `measures` |
 | `chart` | one of [charts](#charts) | none | Its own chart in a combo: column, line or area; none: the view's |
 | `axis` | one of [axis sides](#axis-sides) | `primary` | The value axis it is drawn on |
 

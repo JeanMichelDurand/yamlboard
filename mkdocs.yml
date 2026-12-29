@@ -92,6 +92,7 @@ nav:
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md
       - Edit with completion: how-to/editor.md
+      - Your database's own aggregates: how-to/aggregations.md
       - Data tests: how-to/data-tests.md
       - Alerts: how-to/alerts.md
       - Alert channels: how-to/alert-channels.md

@@ -28,6 +28,8 @@ offers none.
   the detail table. `exclude: true` leaves a field out altogether.
 - A database without a median (MariaDB and MySQL, BigQuery, SQL Server, a SQLite without its percentile functions)
   offers none on such a field.
+- A report can add an aggregate function of its own database to these, under `aggregations`: see
+  [Your database's own aggregates](../how-to/aggregations.md).
 
 ## Filters
 

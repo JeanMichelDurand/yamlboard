@@ -25,6 +25,7 @@ import pandas as pd
 from yamlboard import query as q
 from yamlboard import times
 from yamlboard.schema import (
+    AGG_LABELS,
     EMPTY,
     Aggregation,
     AxisDef,
@@ -40,10 +41,6 @@ from yamlboard.schema import (
     value_key,
 )
 
-AGG_LABELS = {
-    Aggregation.COUNT: "Count", Aggregation.COUNT_DISTINCT: "Distinct count", Aggregation.SUM: "Sum",
-    Aggregation.AVG: "Average", Aggregation.MIN: "Min", Aggregation.MAX: "Max", Aggregation.MEDIAN: "Median",
-}
 # Series colours on a light background, contrast-checked: #1baf7a, #eda100 and #e87ba4 are under 3:1, so the
 # tooltip and the pivot carry the numbers. No red: red means an error or a warning in the app, unless a report
 # or a user picks it for a value (an ASH chart shows row lock contention in red).
@@ -96,7 +93,19 @@ def swatch(hex_color: str) -> str:
 def measure_label(report: Report, m: q.Measure) -> str:
     if m.field == "*":
         return "Row count"
-    return f"{AGG_LABELS[m.aggregation]} of {report.field_map[m.field].title}"
+    name = AGG_LABELS.get(m.aggregation) or report.aggregations[m.aggregation].label or m.aggregation.value
+    return f"{name} of {report.field_map[m.field].title}"
+
+
+def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Measure], color: str | None,
+            fmt: ChartFormat | None = None) -> str | None:
+    """Why a page draws no chart: it would add up a measure of the report's own ``aggregations`` (``query.adds_up``)."""
+    if not (m := q.adds_up(kind, _measures(measures), color is not None, fmt)):
+        return None
+    shape = {ChartType.PIE: "A pie", ChartType.DONUT: "A donut", ChartType.AREA: "A split area chart"}.get(
+        kind, "A percent chart" if kind in PERCENT else "A stacked chart")
+    return (f"{shape} adds up its parts, and the {measure_label(report, m)} cannot be added up: pick a column, a bar or a "
+            "line chart.")
 
 
 def _measures(measure: q.Measure | Sequence[q.Measure]) -> list[q.Measure]:

@@ -455,6 +455,9 @@ def _unsupported(report: Report, url: str) -> str | None:
     """What the report asks of its datasource's database that it lacks."""
     if not (dialect := _url_dialect(url)):
         return None
+    if report.aggregations and not dialect.has_functions:
+        return (f"aggregations: a report's own aggregations are not available on {dialect.name}, only on PostgreSQL, "
+                "Oracle and DuckDB")
     if dialect.has_median:
         return None
     listed = [f.name for f in report.fields
