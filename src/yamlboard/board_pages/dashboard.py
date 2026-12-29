@@ -40,8 +40,9 @@ from yamlboard.board import (
 from yamlboard.charts import measure_label
 from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings, Variable
 from yamlboard.dialects import Dialect
-from yamlboard.engine import DB_ERRORS, abandoned_when, dialect_of, engine_for
+from yamlboard.engine import DB_ERRORS, abandoned_when
 from yamlboard.schema import ChartType, Grain, Report
+from yamlboard.sources import dialect_at
 
 UPLOADED = "\0opened"  # the option of a dashboard opened from the reader's disk; no file is named so
 WORKERS = 4  # the cells' queries running at once; a DuckDB file's still run one at a time (engine.run)
@@ -309,9 +310,10 @@ def values_of(name: str) -> list[Any]:
         try:
             p = dashboards.plan(c, report, shared())
             params = q.coerce_parameters(report, p.raw_params, reader_values())
-            stmt = q.distinct_values(report, dialect_of(engine_for(ws.url(report))), params, name, limit=VALUES_LIMIT,
-                                     columns_map=resolved_columns(ws.url(report), report.model_dump_json(), params))
-            found |= {v for v in fetch(ws.url(report), stmt.sql, stmt.binds, report.cache)[name].tolist() if not pd.isna(v)}
+            place = q.place(report, ws.url(report), params)
+            stmt = q.distinct_values(report, dialect_at(place), params, name, limit=VALUES_LIMIT,
+                                     columns_map=resolved_columns(place, report.model_dump_json(), params))
+            found |= {v for v in fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist() if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
             continue
     found |= set(state.get(P + f"var:{name}") or ())  # a value picked stays, though no longer in the data
@@ -418,7 +420,7 @@ class Pending:
     report: Report
     plan: Plan
     params: dict[str, Any]
-    url: str
+    place: q.Place
     height: int
     dashboard: str  # its label, for the run log
     width: int = charts.LEGEND_WIDTH  # pixels its legend may take (see ``charts.fit_legend``)
@@ -522,7 +524,8 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
     slot = st.empty()
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
-    return Pending(slot, report, plan, params, ws.url(report), cell.height, dashboard.label, cell_px, cell.key)
+    return Pending(slot, report, plan, params, q.place(report, ws.url(report), params), cell.height, dashboard.label,
+                   cell_px, cell.key)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -531,22 +534,22 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
     session's refresh count are the page's; dropped before it starts once ``gone``."""
     add_script_run_ctx(threading.current_thread(), ctx)
     with abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard):
-        cmap = resolved_columns(p.url, p.report.model_dump_json(), p.params)
+        cmap = resolved_columns(p.place, p.report.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
-        dialect = dialect_of(engine_for(p.url))
+        dialect = dialect_at(p.place)
         if p.plan.mode == "Map":
             return map_result(p, dialect, cmap)
         if p.plan.mode == "Gantt":
             stmt = q.gantt_rows(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
-            return fetch(p.url, stmt.sql, stmt.binds, p.report.cache), {}
+            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
                            limit=q.MAX_GROUPS + 1, columns_map=cmap)
-        df = fetch(p.url, stmt.sql, stmt.binds, p.report.cache)
+        df = fetch(p.place, stmt.sql, stmt.binds, p.report.cache)
         spans = {}
         if p.plan.hide_partial:
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
                 span = q.extents(p.report, dialect, p.params, g, p.plan.filters, columns_map=cmap)
-                spans[g] = fetch(p.url, span.sql, span.binds, p.report.cache)
+                spans[g] = fetch(p.place, span.sql, span.binds, p.report.cache)
         return df, spans
 
 
@@ -559,11 +562,11 @@ def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.D
     if m.aggregation not in q.MAP_AGGREGATIONS:
         return pd.DataFrame(), {"map": None, "measure": m}
     probe = q.map_levels(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
-    levels = fetch(p.url, probe.sql, probe.binds).iloc[0].to_dict()
+    levels = fetch(p.place, probe.sql, probe.binds, p.report.cache).iloc[0].to_dict()
     points, size = q.map_points_fit(p.report, levels), q.map_grid(levels)
     stmt = (q.map_points(p.report, dialect, p.params, p.plan.filters, m, columns_map=cmap) if points
             else q.map_cells(p.report, dialect, p.params, size, p.plan.filters, m, columns_map=cmap))
-    cells = fetch(p.url, stmt.sql, stmt.binds)
+    cells = fetch(p.place, stmt.sql, stmt.binds, p.report.cache)
     signature = f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}"
     return cells, {"map": size, "measure": m, "signature": signature, "points": points}
 

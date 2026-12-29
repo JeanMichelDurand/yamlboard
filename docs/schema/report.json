@@ -1837,6 +1837,51 @@
       ],
       "title": "Rule"
     },
+    "SourceDef": {
+      "additionalProperties": false,
+      "description": "A table of a joined report: a query run on its own datasource, its rows loaded into the in-memory DuckDB where\nthe report's ``sql`` joins them. Aggregate and filter here, not after: every row it returns is loaded.",
+      "properties": {
+        "datasource": {
+          "description": "A connection's name in `datasources.yml`",
+          "title": "Datasource",
+          "type": "string"
+        },
+        "sql": {
+          "description": "The query, in that database's SQL; `:name` binds a parameter of the report, `:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a snippet",
+          "title": "Sql",
+          "type": "string"
+        },
+        "types": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/FieldType"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": {},
+          "description": "The type of a column its database does not say, by column name: a date SQLite keeps as text, a column that can be all empty",
+          "title": "Types"
+        },
+        "max_rows": {
+          "default": 200000,
+          "description": "The most rows it may return: past it, the report fails, it is never cut",
+          "exclusiveMinimum": 0,
+          "title": "Max Rows",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "datasource",
+        "sql"
+      ],
+      "title": "SourceDef",
+      "type": "object"
+    },
     "Units": {
       "anyOf": [
         {
@@ -2497,9 +2542,28 @@
     },
     "datasource": {
       "default": "default",
-      "description": "A connection's name in `datasources.yml`",
+      "description": "A connection's name in `datasources.yml`; not with `sources`",
       "title": "Datasource",
       "type": "string"
+    },
+    "sources": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/SourceDef"
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,62}$"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": {},
+      "description": "Queries on several datasources, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table",
+      "title": "Sources"
     },
     "sql": {
       "description": "The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet",

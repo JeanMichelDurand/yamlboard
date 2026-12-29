@@ -37,6 +37,7 @@ dependencies = [
     "duckdb-engine>=0.13",
     "openpyxl>=3.1",
     "pandas>=2.2.2",     # the first built for numpy 2: 2.0 does not import beside it (2026-12-23)
+    "pyarrow>=16",       # the first built for numpy 2, like pandas above; Streamlit has it anyway (2026-12-29)
     "pydantic>=2.6",
     "pytz>=2023",
     "pyyaml>=6",

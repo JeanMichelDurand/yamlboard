@@ -18,8 +18,9 @@ from pathlib import Path
 from yamlboard import access, cases, chart_engine, data_tests, discover, logs, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
-from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
-from yamlboard.schema import CHANNELS_FILE, ReportError, load_report, load_reports
+from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run
+from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, ReportError, load_report, load_reports
+from yamlboard.sources import engine_at
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
             "The app does not start if it cannot write there")
@@ -202,7 +203,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             # compiles and resolves its columns, which is what CI checks.
             no_reader = {n: () for n in report.reader_values}
             values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
-            engine = engine_for(ws.url(report))
+            engine = engine_at(q.place(report, ws.url(report), values))
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if not args.probe_only:
                 run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
@@ -232,7 +233,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
         try:
             no_reader = {n: () for n in report.reader_values}  # as `check`: no rows of a restricted report
             values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
-            engine = engine_for(ws.url(report))
+            engine = engine_at(q.place(report, ws.url(report), values))
             checks = data_tests.build(report, dialect_of(engine), values)
         except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others
             errors.append((report.path, f"report {report.id!r}: {redact(str(e))}"))
@@ -292,11 +293,20 @@ def _sql(args: argparse.Namespace) -> int:
     reader = {name: tuple(v for v in values.split(",") if v)
               for name, values in (r.split("=", 1) for r in args.reader)}
     params.update(q.reader_params(reader))
+    if report.sources and args.dialect != "duckdb":
+        print(f"report {report.id!r} joins its sources in DuckDB: --dialect {args.dialect} does not apply",
+              file=sys.stderr)
+        return 1
     try:
+        place = q.place(report, dict.fromkeys(report.sources, "") if report.sources else "", params)
         stmt = q.default_view(report, DIALECTS[args.dialect], params)
     except (q.InvalidParameters, q.NotAllowed) as e:
         print(e, file=sys.stderr)
         return 1
+    for s in place.sources if isinstance(place, q.Joined) else ():
+        print(f"-- source {s.name}, on the datasource {s.datasource}\n{s.sql}\n-- binds: {dict(s.binds)}\n")
+    if report.sources:
+        print("-- the report, on the sources' rows (DuckDB)")
     print(stmt.sql)
     print(f"-- binds: {stmt.binds}")
     return 0
@@ -454,6 +464,12 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
         env["YAMLBOARD_DEV_FILE"] = str(Path(args.file).expanduser().absolute())
     if args.yaml:
         env["YAMLBOARD_DEV_YAML"] = str(Path(args.yaml).resolve())
+    # Where the `datasource` of each of a report's `sources` is: the nearest file above the report, as `run` reads the
+    # one of its folder.
+    env.pop("YAMLBOARD_DEV_DATASOURCES", None)
+    above = [folder / DATASOURCES_FILE for folder in Path(args.yaml).resolve().parents] if args.yaml else []
+    if found := args.datasources or next((f for f in above if f.is_file()), None):
+        env["YAMLBOARD_DEV_DATASOURCES"] = str(Path(found).expanduser().resolve())
     return _streamlit("dev.py", env, extra, args.log_dir, "yamlboard-dev.log")
 
 
@@ -749,6 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--url", help="connection: SQLAlchemy URL, JDBC URL or DuckDB file (default: in-memory DuckDB)")
     source.add_argument("--file", help="a CSV, JSON, Parquet or log file to open instead (a glob reads several)")
     p.add_argument("--yaml", help="report YAML file to open on the Report page")
+    p.add_argument("--datasources", metavar="FILE", help="the datasources.yml a report with `sources` names its "
+                   "connections in (default: the nearest one above --yaml)")
     p.add_argument("--log-dir", help=LOG_HELP)
     p.add_argument("--cache-ttl", type=_seconds, metavar="SECONDS",
                    help="how long a query result is reused (default: 600 for reports, 60 for a file; 0: never)")

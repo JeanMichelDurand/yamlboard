@@ -6,6 +6,7 @@ import errno
 import json
 import smtplib
 import socketserver
+import sqlite3
 import threading
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import duckdb
 import pytest
 import yaml
 
-from yamlboard import alerts, channels
+from yamlboard import alerts, channels, sources
 from yamlboard.cli import main
 from yamlboard.engine import Workspace
 
@@ -375,6 +376,65 @@ def test_an_empty_test_address_is_refused_by_the_function_too(folder):
 def test_a_failed_check_writes_to_nobody_but_operations(folder):
     folder.sql("drop table hours")
     assert folder.run("2026-03-02") == (1, ["it@example.com"])
+
+
+@pytest.fixture
+def joined(folder):
+    """The people in a SQLite file, their hours in the DuckDB one, and a report whose ``sources`` join them."""
+    people = folder.root / "people.db"
+    with sqlite3.connect(people) as con:
+        con.execute("create table person (code text, email text)")
+        con.executemany("insert into person values (?, ?)", [(x, f"{x}@example.com") for x in ("ann", "bob", "cid")])
+    con.close()
+    folder.sql("create table entry(code text, project text, day date, hours double)")
+    folder.sql("""insert into entry values ('ann', 'Bridge', '2026-02-24', 12), ('ann', 'Tunnel', '2026-02-25', 3),
+                  ('bob', 'Bridge', '2026-02-24', 7), ('cid', 'Tunnel', '2026-02-24', 40),
+                  ('bob', 'Bridge', '2026-02-17', 40)""")
+    (folder.root / "datasources.yml").write_text(yaml.safe_dump({
+        "db": f"duckdb:///{folder.db}", "staff": f"sqlite:///{people}"}))
+
+    def report(**hours):
+        sources.forget()  # a load is reused for 10 seconds: each run here reads again
+        (folder.root / "hours.yml").write_text(yaml.safe_dump({
+            "id": "hours", "title": "Hours",
+            "parameters": [{"name": "since", "type": "date"}, {"name": "until", "type": "date"}],
+            "ranges": [{"start": "since", "end": "until", "label": "Period"}],
+            "sources": {
+                "person": {"datasource": "staff", "sql": "select code, email from person"},
+                "logged": {"datasource": "db", "sql": "select code, project, hours from entry "
+                                                      "where day between :since and :until", **hours}},
+            "sql": "select p.email, l.project, l.hours from person p left join logged l on l.code = p.code",
+            "fields": [{"name": "email", "groupable": True},
+                       {"name": "project", "label": "Project", "groupable": True},
+                       {"name": "hours", "label": "Hours", "type": "number", "measures": ["sum"]}],
+            "alerts": [{**ALERT, "by": "project"}]}))
+
+    report()
+    folder.report = report
+    return folder
+
+
+def test_a_report_that_joins_datasources_writes_to_each_person_their_own_rows(joined):
+    assert joined.run("2026-03-02") == (0, ["ann@example.com", "bob@example.com"])
+    text = {m["To"]: m.get_content() for m in joined.server.sent}
+    ann, bob = text["ann@example.com"], text["bob@example.com"]
+    assert "Project: Bridge" in ann and "Hours: 12 " in ann and "Project: Tunnel" in ann and "Hours: 3 " in ann
+    assert "Hours: 7 " not in ann and "Hours: 40 " not in ann and "bob" not in ann
+    assert bob.count("Hours: ") == 1 and "Project: Bridge" in bob and "Hours: 7 " in bob  # last week's, not 40
+    assert "Tunnel" not in bob and "ann" not in bob
+    assert joined.run("2026-03-02") == (0, [])
+
+
+@pytest.mark.parametrize(("broken", "message"), [
+    ({"sql": "select * from gone where :since < :until"}, "gone"),  # one source answers, the other does not
+    ({"max_rows": 2}, "2 rows")])  # its first rows are not enough to write to anyone
+def test_a_source_that_fails_writes_to_nobody_but_operations(joined, broken, message):
+    joined.report(**broken)
+    assert joined.run("2026-03-02") == (1, ["it@example.com"])
+    told = joined.server.sent[0].get_content()
+    assert "source 'logged'" in told and message in told
+    joined.report()
+    assert joined.run("2026-03-02") == (0, ["ann@example.com", "bob@example.com", "it@example.com"])
 
 
 @pytest.mark.parametrize(("change", "message"), [

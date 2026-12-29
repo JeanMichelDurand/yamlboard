@@ -6,6 +6,15 @@
 - **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each
   row on its line, coloured by a field, over what was planned, with a line for now. In reports and in dashboard cells,
   with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
+- **Reports that join several datasources.** `sources:` gives a query per datasource, each run in its own database;
+  their rows are loaded into an in-memory DuckDB, where the report's `sql` joins them. Parameters and reader values
+  (row-level security) bind in each source, and rows loaded for one reader never serve another. A source past 200,000
+  rows (`max_rows`) or 100 MB fails, and so do a report's sources past 300 MB together: rows are never cut. Works in the
+  board, dashboards, `check`, `test`, `alert`, `export`, `sql` and `dev`; yamlboard lite refuses it. Tested on real
+  MariaDB, PostgreSQL and Oracle servers, never on a real Snowflake, Databricks, BigQuery or SQL Server. See
+  `docs/how-to/join-datasources.md`.
+- `yamlboard dev --datasources FILE`: where a report with `sources` finds its connections (default: the nearest
+  `datasources.yml` above `--yaml`).
 - **Alerts to the person a row is about.** `send_to` names the field that holds an address: each person gets an email
   about their own rows, with a limited number of reminders, only in the mail domains the channel's `domains` lists.
   An address written in two ways (`Ann@`, `ann@`) is not written to, and `operations` is told.
@@ -16,6 +25,13 @@
 ### Fixed
 - The board and the dashboards failed on every report with an alert that has a `remind` (`remind: not a duration`), since
   1.8.0.
+- **Oracle: a `TIMESTAMP WITH TIME ZONE` field was hours off**, in every view, export and alert, with no error: the driver
+  drops its zone. It is now converted to UTC by the database, so **such a field shows other hours, and some rows move to
+  another day**. A report whose SQL already converts it does not change.
+- A map in a dashboard cell follows its report's own `cache`, not the board's.
+- The refresh button could show what another reader's refresh had found earlier in the same cache period, not the
+  database's rows of now. In every report. After the cache period the reader shares everybody's results again, and
+  viewers on the same auto-refresh interval share one run.
 - A reminder was skipped when a run started a minute earlier than the one before: a run early by up to 5 minutes, or
   by a tenth of `remind` when that is less, now sends it.
 - Two `yamlboard alert` at once on the same state file sent messages twice, or crashed. The second one now stops with exit

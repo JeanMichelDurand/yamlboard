@@ -7,7 +7,7 @@ description: "Every key of a yamlboard report file and of access.yml, with its t
 
 # Report YAML and access.yml reference
 
-Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `alerts` and in `access.yml`. The older French key names a report may use are listed with each key.
+Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources` and `alerts` and in `access.yml`. The older French key names a report may use are listed with each key.
 
 ## Report {#report}
 
@@ -17,7 +17,8 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `title` | text | required | Its name in the sidebar and on its page |
 | `description` | text | none | A line under the title |
 | `active` | boolean | `true` | `false` hides the report (also read as `actif`) |
-| `datasource` | text | `default` | A connection's name in `datasources.yml` |
+| `datasource` | text | `default` | A connection's name in `datasources.yml`; not with `sources` |
+| `sources` | mapping of text to [sources.NAME](#sources) | none | Queries on several datasources, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table |
 | `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet |
 | `snippets` | mapping of text to text | none | SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder |
 | `parameters` | list of [parameters[]](#parameters) | none | The values bound into the SQL (also read as `customParameters`) |
@@ -34,6 +35,17 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `formats` | list of text | none | The downloads offered: CSV, JSON, XLSX (or Excel); none: all three |
 | `readme` | text | none | HTML shown under *About this report* |
 | `cache` | integer | none | How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes) |
+
+## sources.NAME {#sources}
+
+A table of a joined report: a query run on its own datasource, its rows loaded into the in-memory DuckDB where the report's `sql` joins them. Aggregate and filter here, not after: every row it returns is loaded.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `datasource` | text | required | A connection's name in `datasources.yml` |
+| `sql` | text | required | The query, in that database's SQL; `:name` binds a parameter of the report, `:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a snippet |
+| `types` | mapping of text to one of [types](#types) | none | The type of a column its database does not say, by column name: a date SQLite keeps as text, a column that can be all empty |
+| `max_rows` | integer | `200000` | The most rows it may return: past it, the report fails, it is never cut |
 
 ## parameters[] {#parameters}
 

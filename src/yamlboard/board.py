@@ -8,6 +8,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -17,9 +18,10 @@ import streamlit as st
 
 from yamlboard import access, logs, uploads
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
-from yamlboard.schema import Report
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, error_text, run
+from yamlboard.schema import CACHE_TTL, Report
 from yamlboard.source import Source
+from yamlboard.sources import dialect_at, engine_at, refreshed_at
 
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
@@ -270,9 +272,8 @@ def import_folder() -> None:
     st.rerun()
 
 
-CACHE_TTL = 600  # seconds a query result is reused, unless --cache-ttl says otherwise
 MAX_CACHE_TTL = 86400
-REFRESH = "yb:refresh"  # a counter in the session: auto-refresh and the refresh button move it on
+REFRESH = "yb:refresh"  # in the session: when auto-refresh or the refresh button last asked for new rows (ns); 0: never
 
 
 def cache_ttl(default: int = CACHE_TTL, own: int | None = None) -> int:
@@ -285,20 +286,41 @@ def cache_ttl(default: int = CACHE_TTL, own: int | None = None) -> int:
 
 def cache_key(default: int = CACHE_TTL, own: int | None = None) -> tuple[int, int] | None:
     """What keys a cached result besides its query: the TTL's current slot (a result is at most ``ttl`` seconds
-    old) and the session's refresh count (a refresh runs the query again). None: no cache. The reader's values are
-    in the query's binds already: a result is never shared between readers with different values."""
+    old) and the session's last refresh in that slot, else 0: what the others found in a later slot is newer than the
+    refresh, and shared again. None: no cache. The reader's values are in the query's binds already: a result is never
+    shared between readers with different values."""
     ttl = cache_ttl(default, own)
     if ttl <= 0:
         return None
-    return int(time.time() // ttl), int(st.session_state.get(REFRESH, 0))
+    slot, refreshed = int(time.time() // ttl), int(st.session_state.get(REFRESH, 0))
+    return slot, refreshed if refreshed > slot * ttl * 10**9 else 0
 
 
-def refresh() -> None:
-    st.session_state[REFRESH] = int(st.session_state.get(REFRESH, 0)) + 1
+def refresh(every: float | None = None) -> None:
+    """Run the queries of this session again. The time, not a count: a count is the same in two sessions, and the
+    second to refresh would get what the first one's refresh found. ``every``, the seconds of an auto-refresh: the time
+    is rounded down to it, so that the viewers of one report share what the first of them finds."""
+    last, now = int(st.session_state.get(REFRESH, 0)), time.time_ns()
+    if every:
+        step = int(every * 10**9)
+        at = max(now // step * step, last)  # not before what the button found
+    else:
+        at = max(now, last + 1)
+    st.session_state[REFRESH] = at
+    refreshed_at(at)
 
 
-def _query(url: str, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
-    return run(engine_for(url), q.Statement(sql, binds))
+def _now(place: q.Place, ttl: int, slot: tuple[int, int] | None) -> q.Place:
+    """``place`` as this result asks for it: a joined report's rows are loaded once for the results of a slot, and
+    again with each refresh, as the results themselves (``sources.engine_at``)."""
+    if isinstance(place, str):
+        return place
+    number, refreshed = slot or (0, int(st.session_state.get(REFRESH, 0)))
+    return replace(place, slot=(ttl if slot else 0, number, refreshed))
+
+
+def _query(place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+    return run(engine_at(place), q.Statement(sql, binds))
 
 
 @functools.cache
@@ -314,43 +336,47 @@ def cached(fn: Callable[..., Any], ttl: int, max_entries: int = 256, show_spinne
     return st.cache_data(ttl=ttl, max_entries=max_entries, show_spinner=show_spinner)(per_ttl)
 
 
-def _fetch(url: str, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
-    return _query(url, sql, binds)  # `slot` only keys the cache: not `_slot`, which st.cache_data would not hash
+def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
+    return _query(place, sql, binds)  # `slot` only keys the cache: not `_slot`, which st.cache_data would not hash
 
 
-def fetch(url: str, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
-    """The result, its run logged with the signed-in reader; a result the cache serves is logged too. ``ttl``: the
-    report's ``cache``, None to use the board's."""
+def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
+    """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
+    is logged too. ``ttl``: the report's ``cache``, None to use the board's."""
     slot = cache_key(own=ttl)
+    place = _now(place, cache_ttl(own=ttl), slot)
     with logged_reader(), logs.watch_runs() as fresh:
-        df = _query(url, sql, binds) if slot is None else cached(_fetch, cache_ttl(own=ttl))(url, sql, binds, slot)
+        df = (_query(place, sql, binds) if slot is None
+              else cached(_fetch, cache_ttl(own=ttl))(place, sql, binds, slot))
         logs.served(df.attrs.get("run_id"), fresh)
     return df
 
 
-def _columns(url: str, definition: str, params: dict[str, Any]) -> dict[str, str]:
-    return columns_for(engine_for(url), Report.model_validate_json(definition), params)
+def _columns(place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
+    return columns_for(engine_at(place), Report.model_validate_json(definition), params)
 
 
-def _resolved_columns(url: str, definition: str, params: dict[str, Any], slot: tuple[int, int]) -> dict[str, str]:
-    return _columns(url, definition, params)
+def _resolved_columns(place: q.Place, definition: str, params: dict[str, Any],
+                      slot: tuple[int, int]) -> dict[str, str]:
+    return _columns(place, definition, params)
 
 
-def resolved_columns(url: str, definition: str, params: dict[str, Any]) -> dict[str, str]:
+def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
     own = Report.model_validate_json(definition).cache
     slot = cache_key(own=own)
+    place = _now(place, cache_ttl(own=own), slot)
     with logged_reader():
         if slot is None:
-            return _columns(url, definition, params)
-        return cached(_resolved_columns, cache_ttl(own=own))(url, definition, params, slot)
+            return _columns(place, definition, params)
+        return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
 
 
 def auto_refresh(key: str, every: float | None) -> None:
     """Rerun the whole page every ``every`` seconds, its queries anew. A fragment's timer reruns only the fragment:
-    on a timer run (not one the page started, which sets ``key`` first) it moves the refresh count on and reruns the
-    page."""
+    on a timer run (not one the page started, which sets ``key`` first) it asks for new rows (``refresh``) and
+    reruns the page."""
     if not every:
         return
     st.session_state[key] = True
@@ -359,7 +385,7 @@ def auto_refresh(key: str, every: float | None) -> None:
     def tick() -> None:
         if st.session_state.pop(key, False):
             return
-        refresh()
+        refresh(every)
         st.rerun(scope="app")
 
     tick()
@@ -372,8 +398,8 @@ def db_error(e: Exception) -> None:
              + (f"\n\nRun `{run_id}` in the log." if run_id else ""), icon=":material/error:")
 
 
-SOURCE = Source(fetch, resolved_columns, lambda url: dialect_of(engine_for(url)), DB_ERRORS, db_error, refresh,
-                auto_refresh, reader=reader_values)
+SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
+                reader=reader_values)
 
 
 def shown_errors() -> AbstractContextManager[None]:

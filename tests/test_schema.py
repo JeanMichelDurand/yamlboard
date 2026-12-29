@@ -226,7 +226,8 @@ def test_a_bad_chart_format_is_refused(view, message):
 
 
 @pytest.mark.parametrize("path", sorted(p for p in EXAMPLES.parent.rglob("*.yml")
-                                        if "sql:" in p.read_text() and p.parent.name != "redash"),
+                                        if p.name != "datasources.yml" and "sql:" in p.read_text()
+                                        and p.parent.name != "redash"),
                          ids=lambda p: f"{p.parent.name}/{p.name}")
 def test_a_report_comes_back_from_json(path):
     """The board hands a report to its cached functions as JSON: one that cannot be read again is a page that fails."""

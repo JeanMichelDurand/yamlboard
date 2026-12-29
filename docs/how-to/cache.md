@@ -32,6 +32,11 @@ live:
   cache: off
 ```
 
+A report that [joins several datasources](join-datasources.md) takes the shortest `cache` among them, the board's own
+counting for a datasource that sets none. The rows it loaded are kept as long as its results, and for 10 seconds at
+least, because one page runs several queries on them. So with `cache: off` or `--cache-ttl 0`, the report's own SQL runs
+every time, on rows loaded up to 10 seconds before. The refresh button always loads them again.
+
 ## What keys a cached result
 
 A result is reused only for the same datasource, the same SQL and the same bound values: the report's parameters,
@@ -39,8 +44,9 @@ its filters and, with [row-level security](../concepts/row-level-security.md), t
 (`:reader_<name>`). Two readers with different values never share a result. Two readers with the same values may:
 they would see the same rows anyway.
 
-The refresh button and the auto-refresh timer run the queries again for that reader's session. A report edited
-on disk is read again within a minute, and its new SQL is a new key.
+The refresh button runs the queries again for that reader's session, until the current cache period ends: then the
+reader shares everybody's results again. The auto-refresh timer runs them again once per interval, for all the viewers
+of a report on that interval. A report edited on disk is read again within a minute, and its new SQL is a new key.
 
 ## In the run log
 
