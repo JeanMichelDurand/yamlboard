@@ -133,17 +133,25 @@ def range_frame(report: Report) -> pd.DataFrame:
                         columns=["start", "end", "field"]).astype("string")
 
 
-def with_ranges(items: Sequence[Mapping[str, Any]], before: pd.DataFrame, after: pd.DataFrame) -> list[Doc]:
+def with_ranges(doc: Mapping[str, Any], before: pd.DataFrame, after: pd.DataFrame) -> Doc:
+    """``doc`` with the periods as the table has them, under the key the file uses: ``customParametersFormType``, the
+    older one, lists other things too, which stay."""
+    key = key_of(doc, "ranges", "customParametersFormType")
+    items, others = list(doc.get(key) or []), []
+    if key != "ranges":  # the rows are those `schema` reads
+        others = [r for r in items if str(r.get("type", "")).upper() != "DATE_RANGE"]
+        items = [r for r in items if r not in others]
     was, out = dict(_rows(before)), []
     for i, row in _rows(after):
         if not any(row.values()):
             continue
-        item = dict(items[i]) if i in was else {}
+        item = dict(items[i]) if i in was else {} if key == "ranges" else {"type": "DATE_RANGE"}
         for names in (("start", "paramsId"), ("end", "optionalParamsId"), ("field",)):
             if row[names[0]] != was.get(i, {}).get(names[0]):
                 _put(item, names, row[names[0]])
         out.append(item)
-    return out
+    out += others
+    return {**doc, key: out} if out else {k: v for k, v in doc.items() if k != key}
 
 
 def with_view(doc: Mapping[str, Any], view: Mapping[str, Any]) -> Doc:

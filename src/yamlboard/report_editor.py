@@ -9,6 +9,8 @@ its query runs. The page then opens on the new report (``after_save``).
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,7 @@ STATE = "yb:edit"  # the dialog: what it edits; absent: it is closed
 SAVED = "yb:edit_saved"  # the report just saved, for the page's next run
 TEST_ROWS = 50
 KINDS = [t.value for t in FieldType]
+log = logging.getLogger("yamlboard")
 
 
 # --- on the page ------------------------------------------------------------------------------------------------------
@@ -55,7 +58,7 @@ def _open(report: Report) -> None:
 
 def _state(rid: str | None, path: str, base: str, saved: str, version: str | None) -> dict[str, Any]:
     return {"draft": True, "id": rid, "path": path, "base": base, "saved": saved, "version": version, "turn": 0,
-            "lost": [], "test": None}
+            "lost": [], "test": None, "periods": None, "redraw": False, "saving": False}
 
 
 def after_save(reports: Mapping[str, Report]) -> None:
@@ -85,10 +88,22 @@ def dialog(ws: Workspace, report: Report | None) -> None:
         del st.session_state[STATE]  # another report was opened
         return
     if not edit["draft"]:
-        st.dialog("New report", width="large", dismissible=False)(_start)(ws)
+        st.dialog("New report", width="large", dismissible=False)(_guarded)(_start, ws)
         return
     title = f"Edit {report.title}" if edit["id"] and report else "New report"
-    st.dialog(title, width="large", dismissible=False)(_editor)(ws, report if edit["id"] else None)
+    st.dialog(title, width="large", dismissible=False)(_guarded)(_editor, ws, report if edit["id"] else None)
+
+
+def _guarded(form: Callable[..., None], *args: Any) -> None:
+    """``form``; should it raise, what happened and the way out: the dialog closes by its own buttons only."""
+    try:
+        form(*args)
+    except Exception as e:
+        log.exception("the report editor")
+        st.error(f"This report cannot be edited here: the form met something it does not know ({type(e).__name__}: {e}). "
+                 "Its file is as it was. *Cancel*, then change the file itself.", icon=":material/error:")
+        if st.button("Cancel", key="yb:edit_cancel"):
+            _close()
 
 
 def _again() -> None:
@@ -118,7 +133,6 @@ def _editor(ws: Workspace, page: Report | None) -> None:
     st.caption(f"`{Path(edit['path']).name}` · nothing is written before *Save*.")
     tabs = dict(zip(TABS, st.tabs([f":material/{i}: {t}" for i, t in zip(
         ("table_rows", "bar_chart", "tune", "terminal", "code"), TABS, strict=True)]), strict=True))
-    slots = {name: tab.container() for name, tab in tabs.items()}  # each tab's mistakes, above its form
     new, problems = dict(doc or {}), []
     if drawn is None or doc is None:
         for name in (FIELDS, CHART, SETTINGS, SQL):
@@ -130,6 +144,8 @@ def _editor(ws: Workspace, page: Report | None) -> None:
             _settings(new, doc, drawn, edit)
         with tabs[SQL]:
             new["sql"] = _sql(doc, edit)
+    # Each tab's mistakes, under what is typed there: above, they would push it down
+    slots = {name: tabs[name].container() for name in (FIELDS, CHART, SETTINGS, SQL)}
     fields_changed = doc is not None and not yaml_edit.same(new.get(forms.fields_key(new)), doc.get(forms.fields_key(doc)))
     draft = base
     if doc is not None:
@@ -156,6 +172,7 @@ def _editor(ws: Workspace, page: Report | None) -> None:
         st.caption("The whole file. What the other tabs do not show is here: colours, tests, alerts, a map…")
         typed = st.text_area("YAML", value=draft, height=460, key=f"yb:edit:yaml:{edit['turn']}:{hash(draft)}",
                              label_visibility="collapsed")
+        slots[YAML] = st.container()
         if typed != draft:  # what is typed here is meant: no comment taken out is told
             turn(typed, lost)
 
@@ -167,26 +184,34 @@ def _editor(ws: Workspace, page: Report | None) -> None:
         _chart(new, report, page, apply, any(p.startswith("view") for p in found))
     with tabs[SQL]:
         params = _test(new, found, ws, shared, edit, apply)
-    where = {p: forms.tab_of(p, fields_changed) for p in problems}
+    where = {_plain(p): forms.tab_of(p, fields_changed) for p in problems}
     for p, tab in where.items():
-        slots[tab].error(_plain(p), icon=":material/error:")
+        slots[tab].error(p, icon=":material/error:")
 
     changed = draft != edit["saved"]
     if lost and changed:
         st.warning("Saving takes these comments out of the file, their lines being written again:\n"
                    + "\n".join(f"- `{c}`" for c in dict.fromkeys(lost)), icon=":material/comments_disabled:")
     if where:
-        st.error("Not ready to save. " + " ".join(f"**{tab}**: {_plain(p)}" for p, tab in where.items()),
-                 icon=":material/error:")
+        named = " and ".join(f"**{tab}**" for tab in TABS if tab in where.values())
+        st.error(f"Not ready to save: see what to correct in {named}.", icon=":material/error:")
     said = st.container()
     row = st.container(horizontal=True, vertical_alignment="center")
-    if row.button("Save", type="primary", icon=":material/save:", key="yb:edit_save",
-                  disabled=not changed or bool(problems)) and report is not None:
-        _save(draft, report, page, ws, params, edit, said)
+    # Never disabled, and kept over a redraw: the click that leaves a text box is the one that saves what it holds.
+    row.button("Save", type="primary", icon=":material/save:", key="yb:edit_save",
+               on_click=lambda: edit.update(saving=True))
     if row.button("Cancel", key="yb:edit_cancel"):
         _close()
     if not where:
         row.caption("Unsaved changes" if changed else "No change yet")
+    if edit["redraw"]:
+        edit["redraw"] = False
+        _again()
+    saving, edit["saving"] = edit["saving"], False
+    if saving and not changed:
+        said.info("Nothing to save: nothing was changed.", icon=":material/info:")
+    elif saving and report is not None and not problems:
+        _save(draft, report, page, ws, params, edit, said)
 
 
 def _parsed(text: str, shared: Mapping[str, snippets.Snippet]) -> tuple[Report | None, list[str]]:
@@ -215,7 +240,14 @@ def _plain(problem: str) -> str:
     if problem.startswith("sql uses undeclared parameters"):
         return problem.replace("sql uses undeclared parameters", "The SQL uses parameters the report does not declare")
     if problem.startswith("parameters never used in sql"):
-        return problem.replace("parameters never used in sql", "The SQL no longer uses these parameters")
+        return problem.replace("parameters never used in sql", "The SQL does not use these parameters")
+    if re.match(r"(ranges|customParametersFormType)\.\d+\.(start|end|paramsId|optionalParamsId): Field required", problem):
+        return "A period needs both its start and its end: choose the missing one in Periods."
+    if m := re.match(r"ranges: unknown parameter '(.*)'", problem):
+        return (f"A period uses `{m[1]}`, which is not the name of a parameter (renamed or removed?): choose another in "
+                "Periods, or delete the period.")
+    if re.match(r"(parameters|customParameters)\.\d+\.(name|mapping): Field required", problem):
+        return "A parameter has no name: type it in Parameters, as in the SQL, without the colon."
     return problem
 
 
@@ -229,7 +261,7 @@ def _fields(new: dict[str, Any], report: Report, edit: Mapping[str, Any]) -> Non
         new[key] = forms.with_fields(new[key], before, after)
 
 
-def _settings(new: dict[str, Any], doc: Mapping[str, Any], report: Report, edit: Mapping[str, Any]) -> None:
+def _settings(new: dict[str, Any], doc: Mapping[str, Any], report: Report, edit: dict[str, Any]) -> None:
     turn = edit["turn"]
     title = st.text_input("Title", value=report.title, key=f"yb:edit:title:{turn}").strip()
     about = st.text_area("Description", value=report.description, height=80, key=f"yb:edit:description:{turn}",
@@ -250,16 +282,27 @@ def _settings(new: dict[str, Any], doc: Mapping[str, Any], report: Report, edit:
         _set(new, key, now)
     st.markdown("**Periods**", help="Two date parameters readers pick as one period, such as *Last 7 days*. With a "
                                     "field, yamlboard applies the period to it: the SQL does not name the two")
-    names = [p["name"] for p in now if isinstance(p.get("name"), str)]
-    before = forms.range_frame(report)
-    after = st.data_editor(before, num_rows="dynamic", hide_index=True, key=f"yb:edit:ranges:{turn}", column_config={
-        "start": st.column_config.SelectboxColumn("Start", options=names),
-        "end": st.column_config.SelectboxColumn("End", options=names),
+    names = [n for p in now if isinstance(n := p.get(forms.key_of(p, "name", "mapping")), str)]
+    before, table = forms.range_frame(report), edit["periods"]
+    if table is None or table["turn"] != turn:
+        table = edit["periods"] = {"turn": turn, "drawn": 0, "names": names, "rows": before, "places": list(before.index)}
+    # Streamlit forgets what was typed in a table whose choices change: it is drawn with those it had, then once more
+    # with the new ones, from its rows as they are now.
+    after = st.data_editor(table["rows"], num_rows="dynamic", hide_index=True,
+                           key=f"yb:edit:ranges:{turn}:{table['drawn']}", column_config={
+        "start": st.column_config.SelectboxColumn("Start", options=table["names"]),
+        "end": st.column_config.SelectboxColumn("End", options=table["names"]),
         "field": st.column_config.SelectboxColumn("Applied to the field", options=[
             f.name for f in report.fields if f.type.temporal])})
+    after.index = [table["places"][i] if i < len(table["places"]) else -1 - i for i in after.index]  # those in the file
     if not after.equals(before):
-        _set(new, "ranges", forms.with_ranges(doc.get("ranges") or [], before, after))
-        new.pop("customParametersFormType", None)  # what an older file says them with
+        changed = forms.with_ranges(doc, before, after)
+        key = forms.key_of(doc, "ranges", "customParametersFormType")
+        _set(new, key, changed.get(key) or [])
+    if names != table["names"]:
+        table.update(drawn=table["drawn"] + 1, names=names, places=list(after.index),
+                     rows=after.reset_index(drop=True))
+        edit["redraw"] = True
 
 
 def _set(new: dict[str, Any], key: str, items: list[Any]) -> None:
@@ -414,7 +457,10 @@ def _start(ws: Workspace) -> None:
     except Exception as e:  # noqa: BLE001 — a database that does not answer
         st.error(_failed(e), icon=":material/error:")
     said, row = st.container(), st.container(horizontal=True)
-    if row.button("Continue", type="primary", key="yb:edit_continue", disabled=not (title.strip() and sql.strip())):
+    if row.button("Continue", type="primary", key="yb:edit_continue"):
+        if not (title.strip() and sql.strip()):
+            said.info("Give the report a title, and choose a table or write a query.", icon=":material/info:")
+            return
         try:
             params = {n: q.coerce(types[n], raw[n]) for n in raw}
             result = discover.preview(engine_for(sources[name]), sql, params)

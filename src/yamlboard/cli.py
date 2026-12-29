@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import importlib.util
+import ipaddress
 import os
 import re
 import shutil
@@ -425,7 +426,9 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
         if args.edit:
             env[editing.EDIT_VAR] = "1"
-            _loopback_or_warn(env, extra, "the board started with --edit")
+            if why := _loopback_only(env, extra):
+                print(f"yamlboard run --edit: {why}", file=sys.stderr)
+                return 2
     else:
         # No folder named: the board starts empty and imports one. An imported folder's reports run their SQL here
         # and its datasources.yml reads this machine's files and ${VAR}: on this machine only, as `dev`.
@@ -453,26 +456,49 @@ def _seconds(text: str) -> int:
     return value
 
 
-LOOPBACK = ("localhost", "127.0.0.1", "::1")
 IMPORT_VAR = "YAMLBOARD_IMPORT"  # set: the board offers to import a folder (board.import_folder)
 
 
-def _address(env: dict[str, str], extra: list[str]) -> str | None:
-    """The address Streamlit is told to listen on: a ``--server.address`` option, else its variable, else none."""
-    for i, arg in enumerate(extra):
-        if arg.startswith("--server.address="):
-            return arg.split("=", 1)[1]
-        if arg == "--server.address" and i + 1 < len(extra):
-            return extra[i + 1]
-    return env.get("STREAMLIT_SERVER_ADDRESS")
+def _address(extra: list[str]) -> str | None:
+    """The address Streamlit is told to listen on, as its own command line reads it: the last ``--server.address``
+    option, else its variable, else none."""
+    import click
+    from streamlit.web import cli as stcli
+
+    top = click.Context(stcli.main, info_name="streamlit", **stcli.main.context_settings)
+    # resilient: a mistake in the other options is Streamlit's to tell, when it starts
+    run = stcli.main_run.make_context("run", ["app.py", *extra], parent=top, resilient_parsing=True)
+    return run.params.get("server_address")
+
+
+def _is_loopback(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return address.lower() == "localhost"
+
+
+def _loopback_only(env: dict[str, str], extra: list[str]) -> str | None:
+    """Listen on this machine only; else why it cannot: an option, a variable or Streamlit's config file says so."""
+    from streamlit import config
+
+    address = _address(extra)
+    if address is None:
+        address = config.get_config_options(force_reparse=True)["server.address"].value or "localhost"
+        env["STREAMLIT_SERVER_ADDRESS"] = str(address)
+    if _is_loopback(str(address)):
+        return None
+    return (f"the board would listen on {address or 'every address'}, and whoever reaches it could write the reports and "
+            "run SQL. Editing is for this machine only: take out server.address (the --server.address option, "
+            "STREAMLIT_SERVER_ADDRESS or Streamlit's config.toml), or set it to localhost")
 
 
 def _loopback_or_warn(env: dict[str, str], extra: list[str], what: str) -> None:
     """Listen on this machine only, unless told otherwise; then warn: whoever reaches it runs SQL."""
-    address = _address(env, extra)
+    address = _address(extra)
     if address is None:
         env["STREAMLIT_SERVER_ADDRESS"] = "localhost"
-    elif address not in LOOPBACK:
+    elif not _is_loopback(address):
         print(f"yamlboard: warning: {what} listens on {address}. Whoever reaches it runs SQL, reads this "
               "machine's files and its environment variables (${VAR}): keep it on localhost.", file=sys.stderr)
 

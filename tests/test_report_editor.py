@@ -1,5 +1,6 @@
 """The report editor (report_editor.py, report_forms.py): a report changed from its own page, and a new one."""
 
+import json
 import shutil
 from pathlib import Path
 
@@ -8,7 +9,7 @@ import pytest
 import yaml
 
 from tests.conftest import EXAMPLES
-from yamlboard import board, page_parts, yaml_edit
+from yamlboard import board, editing, page_parts, report_editor, yaml_edit
 from yamlboard import report_forms as forms
 from yamlboard.schema import ChartType, ReportError, load_report, parse_report
 
@@ -27,11 +28,12 @@ def folder(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def app(folder):
+def app(folder, monkeypatch):
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(APP), default_timeout=60)
     at.session_state["report"] = "sales"
+    at._patch = monkeypatch
     return at.run()
 
 
@@ -42,6 +44,32 @@ def keys(at, kind="button"):
 def errors(at):
     assert not at.exception, at.exception
     return [e.value for e in at.error]
+
+
+def edit_table(at, key, **edits):
+    """A table changed as the browser says it (``edited_rows``, ``added_rows``, ``deleted_rows``), and the page run.
+    AppTest has no data_editor: its state is added to those AppTest sends, for this run and the next ones."""
+    if not hasattr(at, "_tables"):
+        at._tables, send = {}, type(at._tree).get_widget_states
+
+        def states(tree):
+            out = send(tree)
+            for wid, state in at._tables.items():
+                w = out.widgets.add()
+                w.id, w.string_value = wid, json.dumps(state)
+            return out
+        at._patch.setattr(type(at._tree), "get_widget_states", states)
+    wid = next(e.proto.id for e in at.dataframe if f"yb:edit:{key}:" in e.proto.id)
+    at._tables[wid] = {"edited_rows": {}, "added_rows": [], "deleted_rows": []} | at._tables.get(wid, {}) | edits
+    return at.run()
+
+
+def not_saved(at):
+    """*Save* writes nothing, and the dialog stays."""
+    root = Path(editing.root())
+    before = {p: p.read_bytes() for p in root.rglob("*.yml")}
+    at.button(key="yb:edit_save").click().run()
+    return "yb:edit_save" in keys(at) and {p: p.read_bytes() for p in root.rglob("*.yml")} == before
 
 
 def yaml_area(at):
@@ -69,11 +97,98 @@ def test_the_chart_shown_sent_to_a_dashboard(app, folder, monkeypatch, edit):
     assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == files  # nothing written before they save
 
 
+def test_one_click_saves_what_was_just_typed(app, folder):
+    """The click that leaves a text box: its text and the click come in one run."""
+    app.button(key="yb:edit_open").click().run()
+    app.text_input(key="yb:edit:title:0").input("One click")
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and "yb:edit_save" not in keys(app) and app.title[0].value == "One click"
+    app.button(key="yb:edit_open").click().run()
+    area = yaml_area(app)
+    area.input(area.value.replace("title: One click", "title: From YAML"))
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and "yb:edit_save" not in keys(app) and app.title[0].value == "From YAML"
+    assert "title: From YAML" in (folder / "sales.yml").read_text(encoding="utf-8")
+
+
+PERIODS = """\
+id: sales
+title: P
+sql: select :a as a, :b as b, :c as c
+parameters:
+  - {name: a, type: date, default: 2026-01-01}
+  - {name: b, type: date, default: 2026-01-02}
+  - {name: c, type: integer, default: 5}
+result_columns: [{name: a, type: date}, {name: b, type: date}, {name: c, type: integer}]
+"""
+
+
+def test_a_period_typed_survives_a_parameter_changed_after_it(app, folder):
+    file = folder / "sales.yml"
+    file.write_text(PERIODS, encoding="utf-8")
+    board._workspace.clear()
+    app.run()
+    app.button(key="yb:edit_open").click().run()
+    edit_table(app, "ranges", added_rows=[{"start": "a"}])
+    assert [e for e in errors(app) if "period" in e] == [
+        "A period needs both its start and its end: choose the missing one in Periods."]
+    edit_table(app, "ranges", added_rows=[{"start": "a", "end": "b"}])
+    assert not errors(app)
+    edit_table(app, "parameters", edited_rows={"2": {"name": "d"}})  # the choices of Start and End change
+    assert not any("period" in e for e in errors(app)) and "ranges" in yaml_area(app).value
+    edit_table(app, "parameters", edited_rows={"0": {"name": "z"}, "2": {"name": "c"}})
+    assert any("A period uses `a`" in e for e in errors(app)) and not_saved(app)
+    edit_table(app, "parameters", edited_rows={})
+    assert not errors(app)
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and "yb:edit_save" not in keys(app)
+    assert yaml.safe_load(file.read_text(encoding="utf-8"))["ranges"] == [{"start": "a", "end": "b"}]
+
+
+OLDER = PERIODS.replace("parameters:", "customParameters:").replace("{name: a, type: date, d", "{mapping: a, type: date, d") + """\
+customParametersFormType:
+  - {type: OTHER, paramsId: c}  # not ours
+  - {type: DATE_RANGE, paramsId: a, optionalParamsId: b}
+"""
+
+
+def test_the_periods_of_an_older_file(app, folder):
+    file = folder / "sales.yml"
+    file.write_text(OLDER, encoding="utf-8")
+    board._workspace.clear()
+    app.run()
+    app.button(key="yb:edit_open").click().run()
+    for added in ([{"name": "d", "type": "date"}], []):  # the table drawn again twice: its line is still the file's
+        edit_table(app, "parameters", added_rows=added)
+        assert not_saved(app)
+    edit_table(app, "ranges", edited_rows={"0": {"start": "b", "end": "a"}})
+    assert not errors(app)
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and "yb:edit_save" not in keys(app)
+    doc = yaml.safe_load(file.read_text(encoding="utf-8"))
+    assert {tuple(sorted(r.items())) for r in doc["customParametersFormType"]} == {
+        (("paramsId", "c"), ("type", "OTHER")),
+        (("optionalParamsId", "a"), ("paramsId", "b"), ("type", "DATE_RANGE"))}
+    spans = forms.range_frame(parse_report(OLDER))
+    assert forms.with_ranges(yaml.safe_load(OLDER), spans, spans.drop(index=0))["customParametersFormType"] == [
+        {"type": "OTHER", "paramsId": "c"}]
+
+
+def test_cancel_stays_whatever_a_form_raises(app, folder, monkeypatch):
+    monkeypatch.setattr(report_editor, "_settings", lambda *a: {}["x"])
+    before = (folder / "sales.yml").read_bytes()
+    app.button(key="yb:edit_open").click().run()
+    assert any("cannot be edited here" in e for e in errors(app))
+    app.button(key="yb:edit_cancel").click().run()
+    assert not errors(app) and "yb:edit_cancel" not in keys(app) and (folder / "sales.yml").read_bytes() == before
+
+
 def test_a_title_changed_and_saved(app, folder):
     file = folder / "sales.yml"
     before = file.read_text(encoding="utf-8")
     app.button(key="yb:edit_open").click().run()
-    assert not errors(app) and app.button(key="yb:edit_save").disabled
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and any("Nothing to save" in i.value for i in app.info)
     app.text_input(key="yb:edit:title:0").input("Sales: 2026").run()
     assert not errors(app) and file.read_text(encoding="utf-8") == before
     app.button(key="yb:edit_save").click().run()
@@ -111,7 +226,7 @@ def test_the_sql_is_tested_and_the_report_follows_it(app, folder):
     app.text_area(key="yb:edit:sql:0").input(
         "SELECT order_date, region, amount, 1 AS extra FROM "
         "(VALUES (current_date, 'North', 3)) t(order_date, region, amount) WHERE region = :zone").run()
-    assert any("zone" in e for e in errors(app)) and app.button(key="yb:edit_save").disabled
+    assert any("zone" in e for e in errors(app)) and not_saved(app)
     app.button(key="yb:edit_params").click().run()
     app.text_input(key="report_param:sales:zone").input("North").run()
     app.button(key="yb:edit_run").click().run()
@@ -126,9 +241,9 @@ def test_an_invalid_yaml_is_never_saved(app, folder):
     app.button(key="yb:edit_open").click().run()
     text = yaml_area(app).value
     yaml_area(app).input(text + "\nview: {rows: [nope]}\n").run()
-    assert errors(app) and app.button(key="yb:edit_save").disabled
+    assert errors(app) and not_saved(app)
     yaml_area(app).input(text + "\nview: [").run()
-    assert errors(app) and app.button(key="yb:edit_save").disabled
+    assert errors(app) and not_saved(app)
     yaml_area(app).input(text.replace("as amount\n", "as total\n", 1)).run()
     assert not errors(app)
     app.button(key="yb:edit_save").click().run()  # it loads, but its query has no such column
@@ -239,7 +354,7 @@ def test_parameters_and_ranges():
     spans = forms.range_frame(report)
     changed = spans.copy()
     changed.loc[0, "field"] = "a"
-    assert forms.with_ranges(doc["ranges"], spans, changed) == [{"paramsId": "a", "end": "b", "field": "a"}]
+    assert forms.with_ranges(doc, spans, changed)["ranges"] == [{"paramsId": "a", "end": "b", "field": "a"}]
     empty = parse_report("id: r\ntitle: R\nsql: select 1 as a\nresult_columns: [{name: a}]")
     assert forms.range_frame(empty).empty and forms.with_parameters([], forms.parameter_frame(empty), after.loc[[3]]) == [
         {"name": "d", "type": "string"}]

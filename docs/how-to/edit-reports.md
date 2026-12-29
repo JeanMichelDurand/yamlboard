@@ -10,7 +10,7 @@ yamlboard run reports --edit
 ```
 
 Whoever opens this board writes the files of `reports` and runs SQL on its datasources. So it listens on this machine
-only, and does not start on a folder with `access.yml`. Without `--edit`, the board has no editing button.
+only: it does not start if Streamlit is set to another address, nor on a folder with `access.yml`. Without `--edit`, the board has no editing button.
 
 ## Change a report
 
@@ -26,7 +26,7 @@ only, and does not start on a folder with `access.yml`. Without `--edit`, the bo
 | SQL | The query. *Test the SQL* shows its first 50 rows. When its columns or its parameters changed, a button makes the report follow |
 | YAML | The whole file, for the rest: colours, tests, alerts, a map |
 
-A mistake is shown in the tab that causes it, and *Save* waits until it is corrected. When the query, a field or a
+A mistake is shown in the tab that causes it, and *Save* writes nothing until it is corrected. When the query, a field or a
 parameter changed, *Save* runs the query first, with the values of the SQL tab, and does not save if it fails.
 
 Only the lines you change are written again. Comments, the order of the keys and the keys yamlboard does not know stay.
