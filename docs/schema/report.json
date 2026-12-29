@@ -2427,6 +2427,49 @@
       ],
       "title": "Rule"
     },
+    "ShareDef": {
+      "additionalProperties": false,
+      "description": "A line over the chart's columns: at each row group, the share in percent of the listed ``values`` of the split\nfield in the chart's measure. Its axis is the secondary one, 0 to 100%.",
+      "properties": {
+        "values": {
+          "description": "Values of the first `view.columns` field, added up; `null` for the empty ones",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Values",
+          "type": "array"
+        },
+        "label": {
+          "default": "",
+          "description": "The line's name; default: `Share of A, B`",
+          "maxLength": 60,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "title": "ShareDef",
+      "type": "object"
+    },
     "SourceDef": {
       "additionalProperties": false,
       "description": "A table of a report with ``sources``: a query on a database, or a ``request`` to an API, one of them. Its rows\nare loaded into the in-memory DuckDB where the report's ``sql`` reads them. Aggregate and filter here, not after:\nevery row it returns is loaded.",
@@ -2728,6 +2771,18 @@
           "default": {},
           "description": "The format of each value axis, by side",
           "title": "Axes"
+        },
+        "share": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShareDef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A line over the columns: the share of some values of the split field"
         }
       },
       "title": "View",
@@ -3284,7 +3339,8 @@
         "hide_partial": false,
         "empty": "gaps",
         "trim_empty": false,
-        "axes": {}
+        "axes": {},
+        "share": null
       },
       "description": "What the report opens on"
     },

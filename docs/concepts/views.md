@@ -35,6 +35,47 @@ without one takes the palette's colour, which avoids red (kept for errors). Read
 Several measures are drawn over the row group, one series each in one legend, never split. Each one can have its own
 `chart` (`column`, `line` or `area`) and its `axis` (`primary`, or `secondary` on the right): a combo chart.
 
+On the board, *Put … on a second axis* under the measures gives the last one its own scale, as a line
+when it was a column.
+
+## A share line
+
+A line over stacked columns: what some values of the split field weigh in each column.
+
+```yaml
+view:
+  rows: [day]
+  grains: {day: month}
+  columns: [category]
+  chart: column-stacked
+  share: {values: [Incident, Problem], label: "% incidents and problems"}
+```
+
+![Tickets by month, stacked by category, with the percentage of incidents and problems as a line](../images/share-line.png)
+
+At each row group, the line is the chart's measure added up over the `values` (`null` for the empty ones), over the
+same measure for all of them: rows for a row count, amounts for a sum. The label is optional (`Share of Incident,
+Problem`). Readers pick the values in the chart's format (the sliders icon), *Share line*.
+
+- It is drawn over `column`, `column-stacked` and `column-percent`, for one row count, count or sum. For another chart,
+  another aggregation or several measures there is no line, and the page says why. A split by a date has none.
+- A filter on the split field changes the line, as it changes the columns: the total is what the filters keep.
+- No rows, or a total of zero: a gap, whatever `empty` says. Rows, but none of the values: 0%.
+- A row group with a negative amount has no share: a part of a mixed sum can pass 100%. The page says how many.
+- Past 10,000 groups the result is cut, so the last row group shown has no share.
+- Its axis is the secondary one, 0 to 100%: `view.axes.secondary` sets `min` and `max` (in percent), `decimals`,
+  `prefix` and `suffix`; `log` and `units` do not apply. In a 100% chart, the line uses the chart's own axis.
+
+- Values are compared as the split field's type: `true` is also the `1` of a database without booleans. Quote a text
+  value that YAML reads as a boolean (`"No"`, `"Yes"`, `"On"`): unquoted, it is refused. Whole numbers over 2^53 in a
+  split that also has empty values are not matched: such a column is read as floating-point numbers.
+- A view saved without a line opens without one. A saved view that says nothing of it, as one saved before 1.9, opens
+  on the report's own line.
+- With [row-level security](row-level-security.md#a-share-line), listed values missing from the reader's rows are
+  counted, not named.
+
+A click on the line does nothing; a click on a column still filters.
+
 ## Empty cells
 
 `view.empty` (Excel's *Hidden and empty cells*) decides what a period with no rows shows: `gaps` (default: nothing

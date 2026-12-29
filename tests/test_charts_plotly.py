@@ -110,8 +110,10 @@ def test_the_page_offers_only_the_clicks_the_engine_reports(monkeypatch):
     monkeypatch.setenv(chart_engine.VAR, "plotly")
     assert not chart_engine.reports_clicks(ChartType.PIE) and chart_engine.reports_clicks(ChartType.LINE)
     assert "legend" not in chart_engine.click_hint(False)
+    assert "not the share line" in chart_engine.click_hint(False, share=True)
     monkeypatch.setenv(chart_engine.VAR, "vega")
     assert chart_engine.reports_clicks(ChartType.PIE) and "legend" in chart_engine.click_hint(False)
+    assert "line" in chart_engine.click_hint(False) and "not the share line" in chart_engine.click_hint(False, share=True)
 
 
 def test_a_value_of_the_data_is_never_read_as_markup():

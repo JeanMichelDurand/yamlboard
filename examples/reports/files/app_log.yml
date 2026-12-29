@@ -68,5 +68,6 @@ view:
   columns: [level]
   measures: [{field: "*", aggregation: count}]
   chart: column-stacked
+  share: {values: [ERROR, WARNING], label: "% errors and warnings"}
 readme: |
   <p>One row per log record. A line the pattern does not match (a traceback, a continuation line) is left out.</p>

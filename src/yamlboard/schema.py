@@ -606,6 +606,20 @@ class ViewFilter(_Model):
         return () if v is None else v if isinstance(v, list | tuple) else (v,)
 
 
+class ShareDef(_Strict):
+    """A line over the chart's columns: at each row group, the share in percent of the listed ``values`` of the split
+    field in the chart's measure. Its axis is the secondary one, 0 to 100%."""
+
+    values: tuple[str | int | float | bool | None, ...] = F(
+        min_length=1, description="Values of the first `view.columns` field, added up; `null` for the empty ones")
+    label: str = F("", max_length=60, description="The line's name; default: `Share of A, B`")
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def _values(cls, v: Any) -> Any:
+        return () if v is None else v if isinstance(v, list | tuple) else (v,)
+
+
 class View(_Model):
     """The view a report opens on."""
 
@@ -624,6 +638,7 @@ class View(_Model):
     trim_empty: bool = F(False, description="The time axis runs from the first period with data to the last, not "
                                             "over the whole range")
     axes: dict[AxisSide, AxisDef] = F({}, description="The format of each value axis, by side")
+    share: ShareDef | None = F(None, description="A line over the columns: the share of some values of the split field")
 
     @field_validator("rows", "columns", mode="before")
     @classmethod
@@ -659,8 +674,9 @@ class View(_Model):
         """The format the view's chart opens with."""
         from yamlboard.query import Measure  # query imports this module
 
+        share = Share(self.columns[0], self.share.values, self.share.label) if self.share and self.columns else None
         return ChartFormat(self.empty, {Measure(m.field, m.aggregation).alias: Series(m.chart, m.axis)
-                                        for m in self.measures}, dict(self.axes), self.trim_empty)
+                                        for m in self.measures}, dict(self.axes), self.trim_empty, share)
 
 
 class MapMode(str, Enum):
@@ -757,16 +773,27 @@ class Series:
 
 
 @dataclass(frozen=True)
+class Share:
+    """The share line of a chart split by ``field``: its ``values`` added up (None: the empty ones), over them all."""
+
+    field: str
+    values: tuple[Any, ...]
+    label: str = ""
+
+
+@dataclass(frozen=True)
 class ChartFormat:
     """A chart's format (Excel's *Format* pane): how it shows ``empty`` cells; in a chart of several measures, each
     one's ``series`` (by measure alias); each value axis's ``axes`` format; ``trim_empty``: the time axis runs over
-    the data's periods only, without the empty ones before the first and after the last. What is not given is the
-    default: gaps, the chart's own mark, the primary axis, axes from the data, the whole range."""
+    the data's periods only, without the empty ones before the first and after the last; ``share``: the share line over
+    its columns. What is not given is the default: gaps, the chart's own mark, the primary axis, axes from the data, the
+    whole range, no line."""
 
     empty: Empty = Empty.GAPS
     series: Mapping[str, Series] = dc_field(default_factory=dict)
     axes: Mapping[AxisSide, AxisDef] = dc_field(default_factory=dict)
     trim_empty: bool = False
+    share: Share | None = None
 
     def chart_of(self, alias: str) -> ChartType | None:
         s = self.series.get(alias)
@@ -962,6 +989,12 @@ class Report(_Model):
         for name in self.view.columns:
             if name not in fields or not fields[name].groupable_columns:
                 problems.append(f"view.columns: {name!r} is not a field with groupable_columns")
+        if self.view.share:
+            split = fields.get(self.view.columns[0]) if self.view.columns else None
+            if not self.view.columns:
+                problems.append("view.share: the chart has no split: name its field in view.columns")
+            elif split and split.type.temporal:
+                problems.append(f"view.share: {split.name!r} is a date, the values of a share are not dates")
         for name, grain in self.view.grains.items():
             if name not in fields or grain not in fields[name].grains:
                 problems.append(f"view.grains: {grain.value!r} is not a grain of field {name!r}")
@@ -997,7 +1030,17 @@ class Report(_Model):
                 problems.append("gantt: planned_start and planned_end go together")
 
         if not problems:  # the filter checks read the fields: only once they are sound
-            from yamlboard.query import Filter, NotAllowed, _check_filter  # query imports this module
+            from yamlboard.query import Filter, NotAllowed, _check_filter, coerce_value  # query imports this module
+
+            for v in self.view.share.values if self.view.share else ():
+                try:
+                    coerce_value(fields[self.view.columns[0]].type, v, self.view.columns[0])
+                except NotAllowed as e:
+                    problems.append(f"view.share: {e}")
+                if isinstance(v, bool) and fields[self.view.columns[0]].type is FieldType.STRING:
+                    word = "Yes" if v else "No"
+                    problems.append(f"view.share: YAML reads an unquoted Yes, No, On, Off, True or False as true or false: "
+                                    f"quote it (values: [\"{word}\"]), or give {self.view.columns[0]!r} `type: boolean`")
 
             for vf in self.view.filters:
                 try:

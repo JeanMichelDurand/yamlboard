@@ -404,7 +404,7 @@ def resize(i: int, k: int) -> None:
 
 def open_in_board(report: Report, keys: dict) -> None:
     """The cell's view on the Reports page, as an opened view: chart, grouping, filters, colours, period."""
-    state.update(keys)
+    state.update(settings.over_page(settings.given_by_author(keys, report), [report]))
     state["report"] = report.id
     # The Reports page's own URL: without query_params, switch_page clears them all, and raises on the bound `dashboard`
     st.switch_page(REPORT_PAGE, query_params={"report": report.id})
@@ -625,7 +625,8 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         draw_gantt(p, df)
         return None
     rows, columns = plan.groups()
-    if len(df) > q.MAX_GROUPS:
+    truncated = len(df) > q.MAX_GROUPS
+    if truncated:
         st.caption(f":material/warning: The first {q.MAX_GROUPS:,} groups only: pick a coarser grain.")
     df = df.head(q.MAX_GROUPS)
     df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown})
@@ -641,6 +642,7 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         return None
     x, color = rows[0], columns[0] if columns else None
     span = q.timeframe(report, x.field, p.params, plan.filters) if x.grain else None
+    df, said = charts.add_share(df, plan.kind, report, x.field, plan.shown, color and color.field, plan.fmt, truncated)
     filled = charts.fill(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain, plan.fmt.empty,
                          span, trim=plan.fmt.trim_empty)
     df = df if filled is None else filled
@@ -654,6 +656,8 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                       color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt,
                       legend_width=p.width, height=p.height)
+    for note in said:
+        st.caption(note)
     return (dim, values) if dim else None
 
 
