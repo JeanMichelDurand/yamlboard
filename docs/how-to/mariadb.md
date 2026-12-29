@@ -20,4 +20,5 @@ mysql: "mysql+pymysql://reporting:${MYSQL_PASSWORD}@db:3306/warehouse"
 - Sessions run in UTC (`SET time_zone = '+00:00'`).
 - MySQL 8 with an older PyMySQL (1.1): *'cryptography' package is required* at sign-in. Run
   `pip install -U pymysql`.
+- MySQL's `JSON` columns: a filter on one finds nothing. Cast it in the report's SQL: `cast(doc as char) as doc`.
 - Use an account with `select` only.
