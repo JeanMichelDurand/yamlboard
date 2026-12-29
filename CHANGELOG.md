@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `yamlboard --version`.
+
 ## 1.9.0 (2026-12-29)
 
 ### Added

@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import access, cases, chart_engine, data_tests, discover, logs, rest, times
+from yamlboard import __version__, access, cases, chart_engine, data_tests, discover, logs, rest, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run
@@ -680,6 +680,7 @@ def main(argv: list[str] | None = None) -> int:
     if FROZEN and not argv:  # double-clicked: the board, empty, in the browser; a folder is imported from it
         argv = ["run"]
     parser = argparse.ArgumentParser(prog="yamlboard", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"yamlboard {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("validate", help="load every report of a directory and report errors")

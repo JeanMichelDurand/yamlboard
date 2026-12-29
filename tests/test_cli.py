@@ -292,3 +292,11 @@ def test_report_cache_and_datasource_default(tmp_path):
     (tmp_path / "datasources.yml").write_text("default:\n  url: 'duckdb:///:memory:'\n  cache: later\n", encoding="utf-8")
     with pytest.raises(ValueError, match="datasource 'default'"):
         Workspace.open(tmp_path)
+
+
+def test_version(capsys):
+    from yamlboard import __version__
+
+    with pytest.raises(SystemExit) as stop:
+        main(["--version"])
+    assert stop.value.code == 0 and capsys.readouterr().out == f"yamlboard {__version__}\n"
