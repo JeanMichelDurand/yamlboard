@@ -1,0 +1,7 @@
+# Where the missing timesheets alerts go. Every key: docs/how-to/alert-channels.md; the same approach is explained in
+# ../timesheets. The host and addresses are placeholders: nothing has been sent.
+operations: ops
+channels:
+  people: {type: email, host: smtp.example.com, sender: board@example.com, reply_to: lead@example.com, domains: [example.com], user: board@example.com, password: "${SMTP_PASSWORD}"}
+  lead: {type: email, host: smtp.example.com, sender: board@example.com, to: [lead@example.com], user: board@example.com, password: "${SMTP_PASSWORD}"}
+  ops: {type: email, host: smtp.example.com, sender: board@example.com, to: [it@example.com], user: board@example.com, password: "${SMTP_PASSWORD}"}
