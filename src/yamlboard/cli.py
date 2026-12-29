@@ -24,7 +24,7 @@ from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, FieldType, Report,
 from yamlboard.sources import engine_at, notes_of
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
-            "The app does not start if it cannot write there")
+            "The app does not start if it cannot write there. '-': no file, the log on standard output (containers)")
 
 # Navy for the selected controls and the main button, instead of Streamlit's red (red means an error here),
 # a blue-grey for the sidebar and the inputs. The same colours as the icon (assets/yamlboard.svg).
@@ -374,7 +374,12 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
     """Start ``app`` once its log directory is writable; exit code 2 without starting it otherwise."""
     script = Path(__file__).with_name(app)
     try:
-        d = logs.check_dir(log_dir, log_name)
+        d: Path | str
+        if logs.to_stdout(log_dir):
+            logs.check_stdout()
+            d = logs.STDOUT
+        else:
+            d = logs.check_dir(log_dir, log_name)
     except logs.LogDirError as e:
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
@@ -664,14 +669,27 @@ _SINCE = re.compile(r"(?P<y>\d{4})(-?)(?P<mo>\d{2})\2(?P<d>\d{2})"
 
 def _log(args: argparse.Namespace) -> int:
     """Who ran what, when: the runs of the board's log, oldest first, filtered by start, reader and report."""
-    d = logs.log_dir(args.log_dir)
-    files = logs.log_files(d, args.file)
-    if not files:
-        print(f"yamlboard log: no {args.file} in {d}", file=sys.stderr)
-        return 1
+    if logs.to_stdout(args.log_dir):  # written to standard output by the board, read from standard input here
+        if sys.stdin is None or sys.stdin.isatty():
+            print("yamlboard log: the log directory is '-', standard input: pipe a log in (docker logs, kubectl logs), or "
+                  "name a directory with --log-dir", file=sys.stderr)
+            return 1
+        if hasattr(sys.stdin, "reconfigure"):  # as the files are read, whatever another program wrote in between
+            sys.stdin.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+        runs = logs.read_stream(sys.stdin)
+        if not runs:
+            print("yamlboard log: no run in what standard input gave. Each line must be as the board wrote it: no "
+                  "--prefix, no --timestamps", file=sys.stderr)
+    else:
+        d = logs.log_dir(args.log_dir)
+        files = logs.log_files(d, args.file)
+        if not files:
+            print(f"yamlboard log: no {args.file} in {d}", file=sys.stderr)
+            return 1
+        runs = logs.read(files)
     reader = args.reader.strip().lower() if args.reader else None
     rows = [
-        r for r in logs.read(files)
+        r for r in runs
         if (args.since is None or r.time >= args.since)
         and (reader is None or reader in (r.fields.get("email", ""), r.fields.get("sub", "").lower()))
         and (args.report is None or r.fields.get("report") == args.report)
@@ -849,7 +867,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--delete", metavar="NAME", help="delete a case now")
 
     p = sub.add_parser("log", help="who ran what, when: the runs of the board's log (reader, report, view, rows)")
-    p.add_argument("--log-dir", help="the log directory (default: $YAMLBOARD_LOG_DIR, else logs/ here)")
+    p.add_argument("--log-dir", help="the log directory (default: $YAMLBOARD_LOG_DIR, else logs/ here); '-' "
+                   "reads standard input")
     p.add_argument("--file", default="yamlboard.log",
                    help="the log file, read with its rotated copies (default: yamlboard.log, the board's; "
                         "yamlboard-dev.log is the dev app's)")

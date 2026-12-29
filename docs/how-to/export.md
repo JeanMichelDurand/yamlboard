@@ -28,6 +28,7 @@ with every value bound, the parameters coerced and checked by the report's `rule
 - Nothing is printed on success. A failure prints one line on stderr (never the SQL), and the run is logged in
   `yamlboard-export.log` of the [log directory](run-log.md); its lines name the report, the view and `reader=export`
   in their text. `yamlboard log` reads the board's log, so search the export log with `grep`.
+  With `--log-dir -` the log goes to [standard output](run-log.md#in-a-container-standard-output-only), success included.
 
 ## Access
 
