@@ -7,6 +7,8 @@ import pytest
 
 from yamlboard.engine import Workspace
 
+pytest.register_assert_rewrite("tests.store_contract")  # its asserts explain themselves, as a test file's do
+
 EXAMPLES = Path(__file__).parents[1] / "examples" / "reports"
 FIXTURES = Path(__file__).parent / "fixtures"
 

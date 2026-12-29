@@ -1,7 +1,8 @@
 # Storage: what each person keeps, and dashboards people build
 
-Status: proposed, 2026-12-29, for yamlboard 1.10. Nothing here is built. It follows the rules of [modes](modes.md);
-the four points left to the owner are [at the end](#for-the-owner-to-decide). "Measured" means a throwaway prototype
+Status: accepted, 2026-12-29, for yamlboard 1.10. It follows the rules of [modes](modes.md). It is built with the
+recommended answer to the [four points at the end](#for-the-owner-to-decide), which the owner may still change: each
+is one constant of `store.py`, except the fourth. "Measured" means a throwaway prototype
 run on 2026-12-29 in one Linux container (PostgreSQL 16.16, headless Chromium), not a production server.
 
 ## Decisions
@@ -54,17 +55,20 @@ All in the connection's default schema. One store serves one board: give a secon
 
 ```python
 class Store(Protocol):
-    keeps_dashboards: bool                                 # may the page offer "Save", "Share"
-    def report_state(self, who: Person, report_id: str) -> str | None: ...
-    def keep_report_state(self, who: Person, report_id: str, state: str | None) -> None: ...   # None: forget it
+    keeps_reports: bool; keeps_dashboards: bool; has_worklist: bool     # what the page may offer
+    def visit(self, who: Person) -> None: ...                           # once a session
+    def preferences(self, who: Person) -> Preferences: ...              # and keep_preferences: last report, advanced
+    def report_state(self, who: Person, report: str) -> str | None: ...
+    def keep_report_state(self, who: Person, report: str, state: str | None) -> None: ...      # None: forget it
     def dashboards(self, who: Person) -> list[Entry]: ...  # theirs and the shared ones: names and report ids
     def dashboard(self, who: Person, id: str) -> Stored: ...                          # its document and version
-    def save_dashboard(self, who: Person, d: Draft, seen: int | None, placed: Sequence[str]) -> Stored: ...
+    def save_dashboard(self, who: Person, doc: str, id: str | None = None, seen: int | None = None,
+                       placed: Sequence[str] = ()) -> Stored: ...
     def share(self, who: Person, id: str, shared: bool, seen: int) -> Stored: ...
     def delete_dashboard(self, who: Person, id: str, seen: int) -> None: ...
     def worklist(self, who: Person) -> list[Item]: ...     # and add_item, remove_item
-    def forget(self, who: Person) -> None: ...
-# Raises: StoreDown, Conflict, Refused
+    def forget(self, who: Person, shared_too: bool = False) -> None: ...
+# Raises: StoreDown, Conflict, Missing, Refused
 ```
 
 | Mode | Store | Report state | Dashboards | Worklist |
@@ -73,7 +77,7 @@ class Store(Protocol):
 | Light | `SessionStore` | The browser, as today (`local_settings`) | Files; *Save* downloads | For the session |
 | Full | `PostgresStore` | The store | Files, and the store's | The store |
 
-- **`Person` carries the profile, and the store checks it again** in each write (`store.may(who, action, dashboard)`,
+- **`Person` carries the profile, and the store checks it again** in each write (`store.may(who, action, entry)`,
   pure; `owner_id` is in the SQL too). A hidden button is not a control.
 - The browser answers after a round trip, a store at once. `report_state.py` hides that from the page: `open`, `keep`
   and `forget`, in front of either.
@@ -218,7 +222,7 @@ A comes first and is small. B to F then run in parallel, each on its own files, 
 
 | | Package | Owns (tests and docs page included) | Size |
 |---|---|---|---|
-| A | Contract: `Store`, `Person`, `may`, `NoStore`, `SessionStore`, `MemoryStore`, the contract tests | `store.py`, `tests/store_contract.py` | S |
+| A | Contract: `Store`, `Person`, `may`, `NoStore`, `SessionStore`, `MemoryStore`, the contract tests, `edit`'s signature | `store.py`, `tests/store_contract.py`, `tests/test_store.py` | S |
 | B | PostgreSQL: tables, migrations, timeouts, purge, `--store`, `yamlboard store …` | `store_pg.py`, `store_schema.py`, `cli.py`, `lite/build.py`, `docs/how-to/storage.md` | L |
 | C | Identity and profiles: `profiles` in `access.yml`, `board.person()`, `board.store()`, *Delete my data* | `access.py`, `board.py`, `reference.py`, `docs/concepts/sign-in.md` | M |
 | D | Report state, and the *Send to dashboard* button | `report_state.py`, `local_settings.py`, `board_pages/report.py`, `report_view.py` | M |
@@ -228,7 +232,7 @@ A comes first and is small. B to F then run in parallel, each on its own files, 
 
 - D starts from `main` with 1.9 merged: 1.9 changes `report_view.py`. C and E meet the same branches in `board.py` and
   `board_pages/dashboard.py`. B adds no dependency, so only F touches `pyproject.toml`.
-- E and F agree on one function, fixed in A: `edit(layout, reports, worklist, key) -> Layout | None`.
+- E and F agree on one function, fixed in A: `dashboard_editor.edit(layout, reports, worklist, key) -> Layout | None`.
 - If the version must be cut, B, C and D alone give "each report reopens as its reader left it, on any machine".
 
 ## For the owner to decide
