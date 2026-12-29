@@ -20,6 +20,7 @@ import pandas as pd
 import yaml
 from sqlalchemy import Engine, make_url
 
+from yamlboard import times
 from yamlboard.charts import PALETTE
 from yamlboard.dialects import Dialect
 from yamlboard.engine import dialect_of, run
@@ -143,7 +144,8 @@ def select_all(engine: Engine, schema: str, table: str) -> str:
 
 def preview(engine: Engine, sql: str, params: Mapping[str, Any] | None = None,
             limit: int = PREVIEW_ROWS) -> pd.DataFrame:
-    """The first ``limit`` rows of ``sql``, its ``:name`` binds taken from ``params``."""
+    """The first ``limit`` rows of ``sql``, its ``:name`` binds taken from ``params``. From SQLite, which keeps dates
+    as text, ``attrs["text_dates"]`` is set: ``infer_type`` then looks for them in its text columns."""
     params = dict(params or {})
     missing = sql_binds(sql) - set(params)
     if missing:
@@ -151,7 +153,11 @@ def preview(engine: Engine, sql: str, params: Mapping[str, Any] | None = None,
     if not 0 < limit <= MAX_PREVIEW_ROWS:
         raise ValueError(f"limit must be between 1 and {MAX_PREVIEW_ROWS}")
     stmt = Statement(preview_sql(sql, limit, engine), {k: v for k, v in params.items() if k in sql_binds(sql)})
-    return run(engine, stmt)
+    df = run(engine, stmt)
+    if dialect_of(engine).name == "sqlite":
+        df = df.copy(deep=False)  # pandas 2 keeps the columns already read, without what attrs gets later
+        df.attrs[_TEXT_DATES] = True
+    return df
 
 
 def preview_sql(sql: str, limit: int, engine: Engine) -> str:
@@ -160,8 +166,33 @@ def preview_sql(sql: str, limit: int, engine: Engine) -> str:
     return f"SELECT *\nFROM (\n{base}\n) yb_preview\n{dialect_of(engine).limit(limit)}"
 
 
+_TEXT_DATES = "text_dates"
+# The forms SQLite's own functions write and yamlboard binds: another one (a ``T``, a zone, no seconds) would not compare
+# with a filter's bounds, as text.
+_TEXT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_TEXT_TIME = re.compile(r"(\d{4}-\d{2}-\d{2}) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?")
+
+
+def _text_date(values: pd.Series) -> FieldType | None:
+    """``DATE`` when every non-empty value is a day written ``YYYY-MM-DD``, ``TIMESTAMP`` when every one is written
+    ``YYYY-MM-DD HH:MM:SS``, else None."""
+    texts = [v for v in values if v != ""]
+    if not texts or not all(isinstance(v, str) for v in texts):
+        return None
+    for ftype, form in ((FieldType.DATE, _TEXT_DAY), (FieldType.TIMESTAMP, _TEXT_TIME)):
+        if all(form.fullmatch(v) for v in texts):
+            try:
+                for v in texts:
+                    times.parse_date(v[:10])
+            except ValueError:  # 2026-02-30
+                return None
+            return ftype
+    return None
+
+
 def infer_type(values: pd.Series) -> FieldType:
-    """The field type of a result column, from its dtype, else from its first non-empty value.
+    """The field type of a result column, from its dtype, else from its first non-empty value; for a text column of a
+    SQLite ``preview``, from all of them (``_text_date``).
 
     A column with no value at all (an empty preview) is a string: run the query on rows first.
     """
@@ -176,6 +207,8 @@ def infer_type(values: pd.Series) -> FieldType:
     sample = values.dropna()
     if sample.empty:
         return FieldType.STRING
+    if values.attrs.get(_TEXT_DATES) and (found := _text_date(sample)):
+        return found
     v = sample.iloc[0]
     if isinstance(v, bool):
         return FieldType.BOOLEAN

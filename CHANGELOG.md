@@ -10,6 +10,8 @@
 ### Fixed
 - A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error and
   in the run log, as the host's name. The error now says to encode it, and shows no part of it.
+- A report drafted by `yamlboard dev` from SQLite types a text column as `date` or `timestamp` when every value of the
+  preview is one, written `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`: it gets date steps and periods.
 
 ## 1.9.0 (2026-12-29)
 

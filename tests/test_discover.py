@@ -6,7 +6,7 @@ import yaml
 
 from yamlboard import discover
 from yamlboard import query as q
-from yamlboard.engine import columns_for, dialect_of, run
+from yamlboard.engine import columns_for, dialect_of, engine_for, run
 from yamlboard.schema import FieldType, parse_report
 
 
@@ -297,3 +297,31 @@ def test_the_dev_app_does_not_write_a_default_into_the_file():
     assert "measures" not in written(visible=False)          # untouched: hiding the field takes them away
     assert written(measures=["sum"])["measures"] == ["sum"]
     assert written(measures=[])["measures"] == []            # none, which no key would not say
+
+
+def test_iso_text_of_sqlite_is_drafted_as_dates(tmp_path):
+    """SQLite has no date type: its dates are text, in the form values are bound in. Text of any other kind, or of
+    another database, stays text."""
+    import sqlite3
+    from contextlib import closing
+
+    rows = [("2026-01-05", "2026-01-05 10:00:00", "2026-01-05T10:00:00Z", "2026-01-05", "2026-02-30", "2026-01-05", None),
+            (None, "2026-02-06 11:30:00.25", "2026-02-06T11:30:00Z", "soon", "2026-02-06", "2026-02-06 11:30:00", None),
+            ("", None, None, None, None, None, None), ("2026-02-07", "", None, None, None, None, "")]
+    with closing(sqlite3.connect(tmp_path / "a.db")) as con:
+        con.execute("create table t (day text, at text, iso text, note text, wrong text, mixed text, blank text)")
+        con.executemany("insert into t values (?, ?, ?, ?, ?, ?, ?)", rows)
+        con.commit()
+    engine = engine_for(discover.to_url(str(tmp_path / "a.db")))
+    df = discover.preview(engine, "select * from t")
+    draft = discover.draft_report("select * from t", df, "T")
+    fields = {f["name"]: f for f in draft["result_columns"]}
+    assert {n: f["type"] for n, f in fields.items()} == {
+        "day": "date", "at": "timestamp", "iso": "string", "note": "string", "wrong": "string", "mixed": "string",
+        "blank": "string"}
+    assert fields["day"]["grains"] == discover.DATE_GRAINS and draft["view"]["rows"] == ["day"]
+    report = parse_report(discover.to_yaml(draft))
+    months = run(engine, q.default_view(report, dialect_of(engine), {}, columns_map=columns_for(engine, report, {})))
+    assert [str(m)[:7] for m in months["day"].dropna()] == ["2026-01", "2026-02"]
+    duck = discover.preview(engine_for("duckdb:///:memory:"), "select '2026-01-05' as day")
+    assert discover.infer_type(duck["day"]) is FieldType.STRING

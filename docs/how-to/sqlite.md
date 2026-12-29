@@ -14,6 +14,7 @@ lite: "sqlite:///data/app.sqlite"
 
 - **Dates are text.** Store them `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`, in UTC: the form values are bound in and the
   grains return. SQLite has no session zone; its date functions are UTC already.
+  The dev app drafts a text column as `date` or `timestamp` when every non-empty value of the preview is written that way.
 - **`median`** needs SQLite 3.47 or later built with its percentile functions (Python 3.14's is). Without it, a field that lists no
   `measures` offers none; do not list `median` on one.
 - **The map** needs SQLite's math functions (`floor`).
