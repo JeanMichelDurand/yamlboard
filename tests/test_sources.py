@@ -356,15 +356,16 @@ def test_a_source_past_its_bytes_fails(monkeypatch):
         sources.engine_at(q.Joined((make(sql="select repeat('x', 1000) as x from range(5000)", max_rows=9999),)))
 
 
-@pytest.mark.parametrize("sql", ["select i, repeat('x', 2000000) as x from range(1000) r(i)",
-                                 "select i, repeat('x', if(i < 300, 1, 2000000)) as x from range(5000) r(i)"])
+@pytest.mark.parametrize("sql", ["select i, repeat('x', 200000) as x from range(1000) r(i)",
+                                 "select i, repeat('x', if(i < 300, 1, 200000)) as x from range(5000) r(i)"])
 def test_wide_rows_are_stopped_before_many_are_read(monkeypatch, sql):
     """Only a batch already asked for can pass the limit: one row at first, then as many as the widest seen allows."""
-    monkeypatch.setattr(sources, "MAX_BYTES", 5_000_000)
+    monkeypatch.setattr(sources, "MAX_BYTES", 500_000)  # a tenth of the real sizes: DuckDB makes 2,048 rows at once
+    monkeypatch.setattr(sources, "_BATCH_BYTES", 400_000)
     monkeypatch.setattr(sources, "_FETCH_ROWS", 20)
     asked, real = [], sources.Rows.add
     monkeypatch.setattr(sources.Rows, "add", lambda self, rows: asked.append(len(rows)) or real(self, rows))
-    with pytest.raises(SourceError, match="more than 5 MB at row"):
+    with pytest.raises(SourceError, match="MB at row"):
         sources.engine_at(q.Joined((make(sql=sql, max_rows=9999),)))
     assert asked[0] == 1 and asked[-1] <= 20 and (sum(asked) < 6 or "300" in sql)
 

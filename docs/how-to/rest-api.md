@@ -78,15 +78,16 @@ Quote a value that starts with a colon: `":start"`.
 `:name` stands for a report parameter in `path`, `query` and `body`. Its value is encoded: it cannot change the host,
 add a segment to the path, a name to the query or a header.
 
-- **A value that is only a parameter** (`team: ":team"`) can hold any text. In `body`, a number stays a number, with all its digits.
+- **A value that is only a parameter** (`team: ":team"`) can hold any text. In `body`, a number stays a number, with
+  all its digits.
 - **A parameter inside a longer text** (`q: "status=open,team=:team"`) may hold letters, digits and `_-.@` only,
   so that a reader cannot add a condition in the API's query language. A character that some servers read as another
   one, such as a full-width `/`, is refused. `allow_in_text: " "` allows spaces too. Add only
   characters that mean nothing in that language.
 - **A parameter without a value stops the request.** Left out, a filter would bring every row. List a parameter in
   `optional` to leave its value out when the reader gives none; it must then be a whole value.
-- **A list** (a [reader's values](../concepts/row-level-security.md)) repeats the name in `query`, is a list in `body`, and
-  is written with commas inside a longer text.
+- **A list** (a [reader's values](../concepts/row-level-security.md)) repeats the name in `query`, is a list in
+  `body`, and is written with commas inside a longer text.
 - `timestamps` says how a timestamp is written, in UTC: `iso` (default, `2026-12-29T08:00:00Z`), `space`
   (`2026-12-29 08:00:00`), `epoch` or `epoch_ms`.
 - `\:` is a colon: `"at 8\:30"`.
@@ -96,16 +97,17 @@ add a segment to the path, a name to the query or a header.
 `fields` chooses the columns: a list of names, or `column: path`. A path goes into objects and lists: `customer.name`,
 `labels.0`. A value that is not there is NULL.
 
-`type` converts it: `string`, `integer`, `number`, `decimal`, `boolean`, `date` or `timestamp`. A time without a zone is read as
-UTC, an empty text becomes NULL except in a `string`. A value that does not fit is an error that names the row. Give the
-types: many APIs send numbers and dates as text, and an empty answer has no other.
+`type` converts it: `string`, `integer`, `number`, `decimal`, `boolean`, `date` or `timestamp`. A time without a zone
+is read as UTC, an empty text becomes NULL except in a `string`. A value that does not fit is an error that names the
+row. Give the types: many APIs send numbers and dates as text, and an empty answer has no other.
 
 A JSON number without a type is a double when it has a point or an exponent, as `type: number` is: about 16 digits.
-`decimal`, `integer` and `string` keep every digit: use `decimal` for amounts that must add up to the cent. A `string` holds
-the number, not its spelling: `1e5` is `1E+5`. A number too
-large for its column (`1e999`), and `NaN` or `Infinity`, are errors.
+`decimal`, `integer` and `string` keep every digit: use `decimal` for amounts that must add up to the cent. A `string`
+holds the number, not its spelling: `1e5` is `1E+5`. A number too large for its column (`1e999`), and `NaN` or
+`Infinity`, are errors.
 
-Without `fields`, every value becomes a column: `{customer: {name: Ann}}` is `customer_name`, and a list is its JSON text.
+Without `fields`, every value becomes a column: `{customer: {name: Ann}}` is `customer_name`, and a list is its JSON
+text.
 
 `types` on the source says the same for `fields` given as a list of names: `types: {amount: number}`.
 
@@ -140,7 +142,8 @@ request:
   query: {region: ":reader_regions"}
 ```
 
-- The API does the filtering: check, as two readers, that it does. One that ignores a name it does not know sends every row.
+- The API does the filtering: check, as two readers, that it does. One that ignores a name it does not know sends
+  every row.
 - A reader without a value gets no row, and no request is sent. `:reader_<name>` is refused in `path` and in `optional`.
 - Rows loaded for one reader serve only readers with the same values.
 
@@ -173,20 +176,20 @@ these reports.
   The number of rows is then checked against it. When the last page is full, or the only one, one more request asks for
   the page after it: some APIs give the number of rows of the page and call it the total, or stop counting at a limit.
   An API that answers 400 or 404 there says that the list ends.
-- Without a total, pages are read until one is empty or not found (404). When the API gives fewer rows a page than `size`, `offset`
-  goes on from the rows received; `page` cannot, and is an error.
+- Without a total, pages are read until one is empty or not found (404). When the API gives fewer rows a page than
+  `size`, `offset` goes on from the rows received; `page` cannot, and is an error.
 - An API that rounds the offset down to the start of a page gives rows it has given already, which is an error: use
   `page`, or name the total.
-- `hidden_rows: true` (with `offset`) is for an API whose total counts rows the account may not read: fewer rows than the
-  total is then a warning.
+- `hidden_rows: true` (with `offset`) is for an API whose total counts rows the account may not read: fewer rows than
+  the total is then a warning.
 - `into: body` puts the values in the body.
 - With `next_link`, `link_header`, and `cursor` without `more`, a list ends when the answer names no next page, and a
-  wrong path looks almost the same. When the first page does not hold the key at all, or has no `Link` header, `check` and the log
-  have a warning. Give `size`, the number of rows the request asks for per page: the same thing on a full page is then an
-  error. An API that sends no `Link` header for a list of one page is refused too when the list has exactly `size` rows:
-  leave `size` out for it.
-- Without `paging`, one request is sent. Check what the API does with a long list: many send its first page only. The log
-  has a warning when a `Link` header names a next page; other APIs say nothing.
+  wrong path looks almost the same. When the first page does not hold the key at all, or has no `Link` header, `check`
+  and the log have a warning. Give `size`, the number of rows the request asks for per page: the same thing on a full
+  page is then an error. An API that sends no `Link` header for a list of one page is refused too when the list has
+  exactly `size` rows: leave `size` out for it.
+- Without `paging`, one request is sent. Check what the API does with a long list: many send its first page only. The
+  log has a warning when a `Link` header names a next page; other APIs say nothing.
 - Have the API sort by a unique value, or a row can move between two pages.
 
 ## What is refused
@@ -201,14 +204,14 @@ A report shows the whole answer or an error, never a part of it.
 - A paging that comes back to a page already read, or gives the same rows twice in a row: the API ignores the paging
   values. Two pages of different rows can look alike when they hold few fields: ask the API for the id too.
 - Fewer rows than the total, more rows than the total, or a total that goes down while the pages are read.
-- More than 5 million values, rows by columns: a list whose rows all have other keys fills the memory. Choose the columns
-  with `fields`. Without `fields`, also more than 1,000 columns, or a column's name over 1,000 characters.
+- More than 5 million values, rows by columns: a list whose rows all have other keys fills the memory. Choose the
+  columns with `fields`. Without `fields`, also more than 1,000 columns, or a column's name over 1,000 characters.
 - A part of an answer (206), and an answer that is not ready (202).
 - An answer that is not JSON, such as a sign-in page.
 
 After a 429 or a 503, the request is sent again up to three times, after the time `Retry-After` gives. More than
 30 seconds is an error that says how long.
 
-An error names the request as the author wrote it, and quotes the reason the API gives, 200 characters at most: that text
-can repeat a value the reader typed. The [run log](run-log.md) has the request, the parameters' values as for SQL, and
-`<reader value>` for a signed-in reader's. The datasource's secrets are removed from both.
+An error names the request as the author wrote it, and quotes the reason the API gives, 200 characters at most: that
+text can repeat a value the reader typed. The [run log](run-log.md) has the request, the parameters' values as for
+SQL, and `<reader value>` for a signed-in reader's. The datasource's secrets are removed from both.

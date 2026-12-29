@@ -87,12 +87,12 @@ warns about.
 ## Paging
 
 - `sysparm_limit` is the number of rows of a page, [10,000 by default][limit]; `sysparm_offset` is the number to skip.
-- `X-Total-Count` is the number of rows the query finds. It [counts rows the account may not read][acl], which the pages
-  leave out: `hidden_rows: true` accepts fewer rows than the total, and `check` and the log
-  have a warning with both numbers. An instance that gives
-  fewer rows a page than `size` looks the same, so a page shorter than `size` is checked with one more request, until one
-  of these finds rows to compare. If none does, only that warning tells: compare its two numbers with what the account
-  may read. A record edited during the check can cause an error; try again.
+- `X-Total-Count` is the number of rows the query finds. It [counts rows the account may not read][acl], which the
+  pages leave out: `hidden_rows: true` accepts fewer rows than the total, and `check` and the log have a warning with
+  both numbers. An instance that gives fewer rows a page than `size` looks the same, so a page shorter than `size` is
+  checked with one more request, until one of these finds rows to compare. If none does, only that warning tells:
+  compare its two numbers with what the account may read. A record edited during the check can cause an error; try
+  again.
 - `ORDERBYsys_id` keeps the rows in one order, [so that none is read twice][order] or missed. A record created
   or deleted between two pages can still move the others: read closed periods when the count must be exact.
 - ServiceNow also gives the next page in a [`Link` header][rest]. `paging: {type: link_header}`, with `sysparm_limit`
@@ -105,8 +105,8 @@ warns about.
 ## Dates
 
 - With `sysparm_display_value: "false"` (the default), a value is what the database holds: [a time in UTC][utc], as
-  `2026-12-29 08:00:00`. With `"true"`, it is written for the account, in its time zone and format, and `type: timestamp`
-  may misread it or refuse it.
+  `2026-12-29 08:00:00`. With `"true"`, it is written for the account, in its time zone and format, and `type:
+  timestamp` may misread it or refuse it.
 - A time in `sysparm_query` is [read in the account's time zone][query-zone], according to users. That is why the
   account's must be GMT; check a report against the list once. `timestamps: space` writes the format ServiceNow expects:
   [with a `Z`, some users got no rows][zulu].
