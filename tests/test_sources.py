@@ -941,8 +941,8 @@ def exec_all(url: str, *statements: str) -> None:
 
 
 def server_report(folder, **srcs) -> tuple[Report, dict]:
-    (folder / "datasources.yml").write_text(yaml.safe_dump(
-        {"pg": db_url("postgres"), "maria": db_url("mariadb"), "ora": db_url("oracle") or MEMORY}))
+    urls = {"pg": db_url("postgres"), "maria": db_url("mariadb"), "ora": db_url("oracle")}
+    (folder / "datasources.yml").write_text(yaml.safe_dump({k: v or MEMORY for k, v in urls.items()}))
     (folder / "r.yml").write_text(yaml.safe_dump({
         "id": "r", "title": "R", "parameters": [{"name": "since", "type": "timestamp", "required": True}],
         "sources": srcs, "sql": "select * from " + " join ".join(
