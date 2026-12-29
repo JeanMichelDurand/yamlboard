@@ -15,10 +15,11 @@ import tracemalloc
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import format_datetime
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, parse_qsl, urlsplit
+from urllib.parse import parse_qs, parse_qsl, quote, quote_plus, urlsplit
 
 import pytest
 import yaml
@@ -1267,7 +1268,51 @@ def test_a_secret_in_a_content_type(server):
 
 def test_a_short_secret_leaves_the_apis_words_out(server):
     server.answer = lambda call: (400, {}, {"message": "bad key k7"})
-    assert refused(server, {"path": "/k7s"}, auth={"type": "bearer", "token": "k7"}).endswith("answered 400")
+    assert refused(server, {"path": "/k7s"}, auth={"type": "bearer", "token": "k7"}).endswith(
+        "answered 400 (its reason holds a short setting: left out)")
+
+
+@pytest.mark.parametrize("given, said", [
+    ({"path": "/${V}"}, "no route v2/x"), ({"headers": {"X-Tenant": "${V}"}}, "no tenant V2")])
+def test_a_short_setting_that_hides_the_reason_is_told(server, monkeypatch, given, said):
+    monkeypatch.setenv("V", "v2")
+    server.answer = lambda call: (400, {}, {"message": said})
+    with pytest.raises(RestError) as e:
+        fetch(ApiSource(api=server.address + given.get("path", ""), headers=given.get("headers", {})), Request(), {},
+              max_rows=10, max_bytes=10_000)
+    message = str(e.value)
+    assert message.endswith("answered 400 (its reason holds a short setting: left out)") and "v2" not in message.lower()
+
+
+@pytest.mark.parametrize("value, text", [
+    ("\\" * 10, "\\" * 60), ("\\" * 8, "\\" * 20_000), ("'" * 12, "'" * 60), ("'" * 12, "'" * 20_000),
+    ("a" + "'" * 12 + "b", "a" + "'" * 5000), ("x" + "'\"" * 10, "x" + "'\"" * 9 + "z"), ("'\"" * 10 + "z", "'\"" * 9999),
+    ("\\'" * 10 + "z", "\\'" * 9999), ("a" + " + " * 12 + "b", "a" + "+ " * 9999), ("+ " * 12 + "b", "+" * 20_000),
+    ("' " * 12 + "z", "' " * 9999), (" \n\t" * 12 + "z", " " * 20_000), ("/\\" * 12 + "z", "/\\\\\\" * 4000),
+    ("/" * 20 + "z", "\\/" * 9999), ("/" * 20 + "z", r"\\\u002f" * 2000), ("'a" * 20 + "z", r"\\\u0027a" * 2000),
+    ("\u00e9'" * 20 + "z", r"\\\u00e9\\\'" * 1500), ("\\\u00e9" * 20 + "z", r"\\\\\u00e9" * 2000),
+    ("%" * 20 + "z", "%2525" * 4000), ("&" * 20 + "z", "&amp;amp;" * 2000), ("%25" * 20 + "z", "%252525" * 2500),
+    ("a" * 40 + "z", "a" * 20_000)])
+def test_no_value_makes_hiding_it_slow(value, text):
+    # in a process of its own: a search that does not end cannot be stopped
+    code = ("import json, sys, time; from yamlboard import rest; value, text = json.load(sys.stdin); "
+            "start = time.process_time(); rest.hide(text, {value: '*'}); print(time.process_time() - start)")
+    done = subprocess.run([sys.executable, "-c", code], input=json.dumps([value, text]), capture_output=True, text=True,
+                          timeout=30, check=True)
+    assert float(done.stdout) < 2
+
+
+@pytest.mark.parametrize("value", [
+    "a'\"b\\c", r"x\\y''z", "p`' q", "a/'/b", "\\" * 6, "''''", "\u00e9'\u00e9/\\\u00e9", "a+ b", "it's k'", "'k + '\""])
+def test_a_value_of_quotes_and_backslashes_is_hidden_however_it_is_written(value):
+    def in_json(text):
+        return json.dumps(text)[1:-1]
+
+    doubled = value.replace("'", "''")
+    for said in (value, quote(value, safe=""), quote(quote(value, safe=""), safe=""), quote_plus(value), escape(value),
+                 in_json(value), in_json(in_json(value)), in_json(value).replace("/", "\\/"), doubled, in_json(doubled),
+                 quote(doubled), "".join(c if c.isalnum() and c.isascii() else f"\\u{ord(c):04x}" for c in value)):
+        assert rest.hide(f"<{said}>", {value: "***"}) == "<***>", said
 
 
 def test_only_what_looks_like_a_secret_is_hidden_everywhere(monkeypatch):
@@ -1288,6 +1333,9 @@ def test_only_what_looks_like_a_secret_is_hidden_everywhere(monkeypatch):
     assert everywhere(api="https://h.example.com", auth={"type": "bearer", "token": "${T}"}) == {"customers"}
 
 
+LEFT_OUT = " (its reason holds a short value of the reader's: left out)"
+
+
 @pytest.mark.parametrize("value, said, expected", [
     ("alice@corp", "no ALICE@corp or alice%40corp", ": no <reader value> or <reader value>"),
     ("O'Neil & co", "no O%27Neil+%26+co", ": no <reader value>"),
@@ -1298,7 +1346,7 @@ def test_only_what_looks_like_a_secret_is_hidden_everywhere(monkeypatch):
     ("Zo\u00e9 M", "no Zoe\u0301 M, zo&eacute; m, Zo&#233;&nbsp;M, Zo\\u00E9+M", ": no " + ", ".join(["<reader value>"] * 4)),
     ("a + b + c", "a" + "+" * 5000, ": a" + "+" * 199),
     ("north", "x" * 196 + "north", ": " + "x" * 196 + "<rea"),
-    ("N", "unknown region N", ""), ("7", "no team 7", ""), ("N", "bad fields", ": bad fields")])
+    ("N", "unknown region N", LEFT_OUT), ("7", "no team 7", LEFT_OUT), ("N", "bad fields", ": bad fields")])
 def test_a_reader_value_the_api_quotes_is_not_shown(server, value, said, expected):
     request = {"query": {"r": ":reader_r"}, "fields": ["id"]}
     server.answer = lambda call: (400, {}, {"message": said})

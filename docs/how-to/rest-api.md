@@ -222,6 +222,9 @@ After a 429 or a 503, the request is sent again up to three times, after the tim
 An error names the request as the author wrote it, and quotes the reason the API gives, 200 characters at most: that
 text can repeat a value the reader typed. The [run log](run-log.md) has the request, the parameters' values as for
 SQL, and `<reader value>` for a signed-in reader's. An error shows the same when the API quotes that value; when the value
-has fewer than four characters, it leaves out what the API says. The datasource's secrets are removed from both,
+has fewer than four characters, what the API says is left out, and the error tells so: `(its reason holds a short value of
+the reader's: left out)`. The same goes for a setting that short that a variable holds, such as `v2` in
+`api: https://crm.example.com/${VERSION}`: `(its reason holds a short setting: left out)`. Write a setting that is no
+secret in the file itself, and the reason is shown. The datasource's secrets are removed from both,
 the token of an `oauth2` sign-in and the path of an address held in a variable (`api: ${CRM_URL}`) included. An error of
 the report's own SQL, on the rows of the answer, can still quote a value of those rows.

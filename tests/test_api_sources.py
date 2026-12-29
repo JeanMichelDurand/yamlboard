@@ -395,6 +395,21 @@ def test_a_short_secret_in_an_answer_is_not_in_the_error(folder, server, monkeyp
     assert "zq9" not in caplog.text
 
 
+@pytest.mark.parametrize("size", [290, 300, 310, 1000])
+def test_a_long_value_is_cut_before_it_is_cleaned_without_half_a_secret(folder, server, monkeypatch, size):
+    secret, seen = ("Zq9xK" * size)[:size], []
+    monkeypatch.setenv("YB_TEST_TOKEN", secret)
+    monkeypatch.setattr("yamlboard.sources.redact", lambda text: seen.append(len(text)) or eng.redact(text))
+    write(folder, sources={"t": {"datasource": "desk", "types": {"id": "integer"}, "request": {
+        "path": "/", "query": {"s": ":since"}, "records": "result"}}})
+    for said, expected in (("no " + "x" * 1_000_000, "no xxx"), (secret * 40, "")):
+        server.answer = lambda call, said=said: (200, {}, {"result": [{"id": said}]})
+        with pytest.raises(SourceError, match=expected) as e:
+            rows(folder, "select 1")
+        assert "is not a integer" in str(e.value) and "Zq9" not in str(e.value)
+    assert max(seen) <= 6000
+
+
 @pytest.mark.parametrize("region, message", [
     ("alice@corp.example", "column 'n': '<reader value>' is not a integer"), ("al", "column 'n': '<left out>' is not a")])
 def test_a_reader_value_in_an_answer_is_not_in_the_error_or_the_log(folder, server, caplog, region, message):

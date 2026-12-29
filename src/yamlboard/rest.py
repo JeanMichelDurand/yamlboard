@@ -124,24 +124,42 @@ def _pattern(value: str) -> re.Pattern[str]:
     """``value`` however a message may quote it, whatever its case: respaced, encoded for an address (twice too), for
     HTML or JSON, its quotes doubled as in SQL or escaped, in base64."""
 
-    def one(c: str) -> str:
-        if c.isspace():
-            return r"(?:\s|\+|%(?:25){0,3}20|&(?:amp;){0,3}(?:nbsp|#160|#32|#x20);){1,9}"
+    def one(c: str, lead: str) -> str:
         if c.isascii() and c.isalnum():
             return c
         n, name = ord(c), codepoint2name.get(ord(c))
         units = c.encode("utf-16-be", "surrogatepass")
         ways = ["".join(f"%(?:25){{0,3}}{b:02x}" for b in c.encode("utf-8", "surrogatepass")),
                 f"&(?:amp;){{0,3}}(?:#0{{0,4}}{n}|#x0{{0,4}}{n:x}{f'|{name}' if name else ''}{'|apos' if c == chr(39) else ''});",
-                "".join(rf"\\{{1,4}}u{units[k:k + 2].hex()}" for k in range(0, len(units), 2)), re.escape(c)]
-        any_way = f"(?:{'|'.join(ways)})"
-        if c in "'\"`":
-            return rf"(?:\\{{0,4}}{any_way}){{1,2}}"
-        return any_way + "{1,4}" if c == "\\" else r"\\?" + any_way if c == "/" else any_way
+                lead + r"\\{1,4}".join(f"u{units[k:k + 2].hex()}" for k in range(0, len(units), 2)), re.escape(c)]
+        return f"(?:{'|'.join(ways)})"
+
+    def loose(run: str, whole: bool) -> str:
+        """Spaces, quotes and backslashes in a row, which a message may double, escape or merge: one unit, any of them in
+        any number. A repeat for each would be tried in every combination, which never ends. Each text is read in one
+        way only, for the same reason: here a backslash is always one, and so it is just after (``lead``). The bare
+        one is tried last: it may begin a longer form."""
+        kinds = {c for c in run if not c.isspace() and c != "+"} | ({"\\"} if re.search(r"['\"`\\]", run) else set())
+        ways, lead = [one(c, r"\\") for c in sorted(kinds, key="\\".__eq__)], r"\\" if kinds else r"\\{1,4}"
+        if len(run) > len(re.sub(r"[\s+]", "", run)):
+            ways.insert(0, r"\s|\+|%(?:25){0,3}2[0b]|&(?:amp;){0,3}(?:nbsp|plus|#0{0,4}(?:160|32|43)|#x0{0,4}(?:a0|20|2b));"
+                           rf"|{lead}u00(?:a0|20|2b)")
+        return f"(?:{'|'.join(ways)}){{{len(run) if whole else 1},{min(8 * len(run) + 8, len(run) + 200)}}}"
+
+    def way(text: str) -> str:
+        out, before = [], ""
+        for part in re.findall(r"[\s+'\"`\\]+|[^\s+'\"`\\]", re.sub(r"\s+", " ", text)):
+            if re.match(r"[\s+'\"`\\]", part):
+                out.append(loose(part, part == text))
+            else:
+                after = re.search(r"['\"`\\]", before)  # the unit before has taken the backslashes, but this one's own
+                out.append(("" if after or part != "/" else r"(?:\\{1,4}(?=[/%&]))?") + one(part, r"\\" if after else r"\\{1,4}"))
+            before = part
+        return "".join(out)
 
     texts = {value, unquote(value), unquote_plus(value)}  # it may be written encoded
     texts |= {unicodedata.normalize(form, t) for t in texts for form in ("NFC", "NFD")}
-    ways = ["".join(map(one, re.sub(r"\s+", " ", t))) for t in texts if t]
+    ways = [way(t) for t in texts if t]
     raw = value.encode("utf-8", "surrogatepass")
     for before in (0, 1, 2) if len(raw) >= _SEGMENT else (0,):  # in base64, what comes first moves it: `Bearer abc`
         said = base64.b64encode(bytes(before) + raw).decode().rstrip("=")
@@ -1249,11 +1267,14 @@ class _Client:
         return quoted(self.clean(text[:_QUOTED_MAX]), self.readers, self.secrets)
 
     def said(self, text: Any) -> str:
-        """`: ` and the API's own words, on one line and short; nothing when it is no text."""
+        """`: ` and the API's own words, on one line and short, or why they are not given; nothing when it is no text."""
         if not isinstance(text, str) or not text.strip():
             return ""
-        text = self.words(_CONTROL.sub("", " ".join(text.split())))  # then cut: half a secret is not recognised
-        return ": " + text[:_REASON_MAX] if text else ""
+        text = _CONTROL.sub("", " ".join(text.split()))
+        if (words := self.words(text)) is None:
+            whose = "setting" if quoted(self.clean(text[:_QUOTED_MAX]), self.readers) is not None else "value of the reader's"
+            return f" (its reason holds a short {whose}: left out)"
+        return ": " + words[:_REASON_MAX] if words else ""  # cut last: half a secret is not recognised
 
     def note(self, message: str) -> None:
         """Something the author should look at, in a result that is given all the same."""
