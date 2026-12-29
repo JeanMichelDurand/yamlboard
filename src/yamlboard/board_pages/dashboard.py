@@ -831,7 +831,8 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
                    icon=":material/warning:")
     bars = gantt.bars(df.head(q.MAX_BARS), p.report, times.now())
     if len(bars.rows):
-        chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height)
+        chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height,
+                                key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:gantt"))
     else:
         st.info("No bar to draw.", icon=":material/view_timeline:")
     if said := gantt.caption(bars, p.report):
@@ -887,7 +888,8 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
                            plan.shown)
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                       color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt,
-                      legend_width=p.width, height=p.height)
+                      legend_width=p.width, height=p.height,
+                      key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:chart"))
     for note in said:
         st.caption(note)
     return (dim, values) if dim else None

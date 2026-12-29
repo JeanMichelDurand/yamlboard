@@ -13,6 +13,9 @@
 - Two dashboards with the same name are both listed, with their files' names; one hid the other.
 - What yamlboard does not know in a dashboard's file is kept when it is saved.
 
+### Fixed
+- With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
+
 ## 1.9.0 (2026-12-29)
 
 ### Added

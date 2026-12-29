@@ -45,9 +45,16 @@ def click_hint(drawn: bool, share: bool = False) -> str:
     return "Click a bar, a slice, a line or a legend entry to filter the report on it."
 
 
+def cell_key(name: str) -> str | None:
+    """The key of a chart that a page may draw twice: Streamlit refuses two Plotly charts that are the same and have
+    none. Vega-Lite needs none, and a chart without one keeps its height (``show``)."""
+    return name if engine() == PLOTLY else None
+
+
 def show_gantt(bars: Any, report: Any, colors: Any = None, legend_width: int | None = None,
-               height: int | None = None) -> None:
-    """Draw a Gantt chart (``gantt.bars``), as high as its lines, scrolling past ``height`` pixels."""
+               height: int | None = None, key: str | None = None) -> None:
+    """Draw a Gantt chart (``gantt.bars``), as high as its lines, scrolling past ``height`` pixels. ``key``: as
+    ``cell_key`` gives it."""
     import streamlit as st
 
     from yamlboard import charts, gantt
@@ -58,7 +65,7 @@ def show_gantt(bars: Any, report: Any, colors: Any = None, legend_width: int | N
         if engine() == PLOTLY:
             from yamlboard import charts_plotly
 
-            st.plotly_chart(charts_plotly.gantt(bars, report, colors, width), height=tall)
+            st.plotly_chart(charts_plotly.gantt(bars, report, colors, width), height=tall, key=key)
         else:
             st.altair_chart(gantt.build(bars, report, colors, width))
 

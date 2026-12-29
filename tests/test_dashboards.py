@@ -415,6 +415,17 @@ def test_an_existing_dashboard_is_edited(editing_board, arranged, folder):
     assert (folder / "dashboards/views/sales-by-region.json").read_bytes() == view_file  # others may use it
 
 
+def test_the_same_chart_twice_is_drawn_twice_with_plotly(editing_board, folder, monkeypatch):
+    pytest.importorskip("plotly")
+    monkeypatch.setenv("YAMLBOARD_CHARTS", "plotly")
+    cells = [{"report": "sales"}, {"report": "sales"}, {"report": "planning"}, {"report": "planning"}]
+    (folder / "dashboards" / "twice.json").write_text(doc(name="Twice", cells=cells))
+    editing_board.run()
+    editing_board.selectbox(key="dashboard").set_value("Twice").run()
+    assert not editing_board.exception and not editing_board.error
+    assert len(editing_board.get("plotly_chart")) == 4
+
+
 ODD = [
     {"report": "sales", "note": "mine", "width": 2},
     {"report": "gone", "title": "Gone", "settings": {"hide_partial": True, "trim_empty": True, "period": "last_7_days"}},
