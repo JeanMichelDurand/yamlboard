@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import smtplib
 import ssl
 from email.message import EmailMessage
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
-from yamlboard.channels import Channel, Message, register
+from yamlboard.channels import AddressRefused, Channel, Domain, Message, People, address, register
 from yamlboard.senders import _common
 
 _PORTS = {"starttls": 587, "ssl": 465, "none": 25}
@@ -18,8 +19,11 @@ _PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 @register("email")
 class Email(Channel):
     host: str
-    to: list[str]
+    to: list[str] = Field([])
+    domains: list[Domain] = Field([])  # in place of `to`: the people an alert names (`send_to`), of these domains only
+    max_people: int = People.model_fields["max_people"].default  # applied by `yamlboard alert`, over a run
     sender: str
+    reply_to: str = ""
     port: int | None = None  # the usual one of `security`
     security: Literal["starttls", "ssl", "none"] = "starttls"
     user: str = ""
@@ -35,6 +39,19 @@ class Email(Channel):
             raise ValueError("needs at least one address")
         return value
 
+    @field_validator("reply_to")
+    @classmethod
+    def _reply_to(cls, value: str) -> str:
+        return address(value) if value else value
+
+    @classmethod
+    def key_problems(cls, keys: set[str]) -> list[str]:
+        if {"to", "domains"} <= keys:
+            return ["`to` and `domains` do not go together: name the recipients, or let an alert's `send_to` do it"]
+        if not {"to", "domains"} & keys:
+            return ["'to' is missing (or 'domains', for alerts with `send_to`)"]
+        return ["`max_people` goes with `domains`"] if "max_people" in keys and "domains" not in keys else []
+
     @model_validator(mode="after")
     def _login(self) -> Email:
         if bool(self.user) != bool(self.password):
@@ -43,22 +60,52 @@ class Email(Channel):
             raise ValueError("a password is not sent with `security: none`")
         return self
 
+    def _recipients(self, message: Message) -> list[str]:
+        if bool(message.to) != bool(self.domains):
+            raise ValueError("a channel with `domains` takes alerts with `send_to`, and only those")
+        if not message.to:
+            if not self.to:
+                raise ValueError("needs `to` or `domains`")
+            return self.to
+        # A test's address comes from the command line, not from the database.
+        return [address(message.to) if message.test_for else
+                People(domains=self.domains).allowed(message.to)]
+
     def send(self, message: Message) -> None:
+        recipients = self._recipients(message)
         mail = EmailMessage()
         mail["Subject"] = " ".join(message.subject().split())  # a header holds no line break
         mail["From"] = self.sender
-        mail["To"] = ", ".join(self.to)
+        mail["To"] = ", ".join(recipients)
+        if self.reply_to:
+            mail["Reply-To"] = self.reply_to
+        if message.to:
+            mail["Auto-Submitted"] = "auto-generated"  # RFC 3834: no out-of-office answer
         mail.set_content(message.text() + "\n")
+        # The envelope is given, not left to smtplib, which reads it back from the header.
+        envelope = [x.addr_spec for x in mail["To"].addresses]
+        if message.to and envelope != recipients:
+            raise ValueError("the address does not read the same in the message's header")
         port = self.port or _PORTS[self.security]
         if self.security == "ssl":
             server = smtplib.SMTP_SSL(self.host, port, timeout=_common.TIMEOUT, context=ssl.create_default_context())
         else:
             server = smtplib.SMTP(self.host, port, timeout=_common.TIMEOUT)
-        with server:
+        try:
             if self.security == "starttls":
                 server.starttls(context=ssl.create_default_context())  # raises when the server has none
             if self.user:
                 server.login(self.user, self.password)
-            refused = server.send_message(mail)
+            try:
+                refused = server.send_message(mail, to_addrs=envelope)
+            except smtplib.SMTPRecipientsRefused as e:  # everyone it was for
+                if not message.to:
+                    raise
+                raise AddressRefused(f"the server refused {', '.join(sorted(e.recipients))}") from None
+        finally:
+            # The server has answered for the message: an error while leaving changes nothing, and hides no other.
+            with contextlib.suppress(smtplib.SMTPException, OSError):
+                server.quit()
+            server.close()
         if refused:  # the others have it, but not everyone who should
             raise RuntimeError(f"the server refused {', '.join(sorted(refused))}")

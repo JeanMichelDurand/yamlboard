@@ -117,12 +117,14 @@ A limit on a number of the report, checked by `yamlboard alert`.
 | `name` | text | required | Its name in messages, unique in the report |
 | `measure` | [view.measures[]](#viewmeasures) | the row count | The number checked; default: the row count |
 | `by` | text | none | A groupable field: one alert per value |
+| `send_to` | text | none | A groupable text field holding an email address: each person is written to about their own rows, through a channel with `domains` |
 | `date` | text | none | The date field `period` applies to; needed when the report has several |
 | `period` | text | none | The complete period checked, such as `yesterday`; none: the whole result |
 | `parameters` | mapping of text to any | none | Values of the report's parameters; others keep their default |
 | `when` | [alerts[].when](#alertswhen) | required | When the alert is on |
 | `notify` | list of text | required | Channels of `channels.yml` |
 | `remind` | integer | none | Say it again while it lasts: `30m`, `12h`, `1d` |
+| `max_reminders` | integer | none | With `send_to`: the reminders a person gets at most in a period; default 3 |
 | `message` | text | none | A line added to each message |
 
 ## alerts[].when {#alertswhen}

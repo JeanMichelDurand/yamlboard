@@ -53,6 +53,19 @@
           "description": "A groupable field: one alert per value",
           "title": "By"
         },
+        "send_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A groupable text field holding an email address: each person is written to about their own rows, through a channel with `domains`",
+          "title": "Send To"
+        },
         "date": {
           "anyOf": [
             {
@@ -129,6 +142,20 @@
           "default": null,
           "description": "Say it again while it lasts: `30m`, `12h`, `1d`",
           "title": "Remind"
+        },
+        "max_reminders": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With `send_to`: the reminders a person gets at most in a period; default 3",
+          "title": "Max Reminders"
         },
         "message": {
           "default": "",

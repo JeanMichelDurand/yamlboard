@@ -6,6 +6,23 @@
 - **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each
   row on its line, coloured by a field, over what was planned, with a line for now. In reports and in dashboard cells,
   with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
+- **Alerts to the person a row is about.** `send_to` names the field that holds an address: each person gets an email
+  about their own rows, with a limited number of reminders, only in the mail domains the channel's `domains` lists.
+  An address written in two ways (`Ann@`, `ann@`) is not written to, and `operations` is told.
+  `yamlboard alert --send-people-to ADDRESS` sends them all to one address, as a test. See `docs/how-to/alerts.md` and
+  `examples/timesheets`.
+- `reply_to` in an email channel.
+
+### Fixed
+- A reminder was skipped when a run started a minute earlier than the one before: a run early by up to 5 minutes, or
+  by a tenth of `remind` when that is less, now sends it.
+- Two `yamlboard alert` at once on the same state file sent messages twice, or crashed. The second one now stops with exit
+  code 1 and sends nothing. On a disk without file locks the command warns and goes on, but writes to nobody for an
+  alert with `send_to`. The lock was tried on Linux; **its Windows version has only run on a stand-in**.
+- An email the server had accepted counted as failed, and was sent again at every check, when the connection ended badly.
+- `yamlboard alert` refuses an option left empty (`--state ""`), which it took as left out.
+- A check that starts failing for another kind of reason is told to `operations` again, instead of being hidden by the
+  first one.
 
 ## 1.8.0 (2026-12-29)
 
