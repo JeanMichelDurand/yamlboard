@@ -112,6 +112,10 @@ class Dialect:
         """Run on every new connection: the session computes in UTC (``times``). None: nothing to set."""
         return "SET TimeZone = 'UTC'"
 
+    def ping_sql(self) -> str:
+        """The dev app's connection check: one row, no table read."""
+        return "SELECT 1"
+
     def contains(self, col: str, pattern: str) -> str:
         """``col`` matches the LIKE ``pattern``, ignoring case; ``\\`` escapes its wildcards."""
         return f"lower(CAST({col} AS VARCHAR)) LIKE lower({pattern}) ESCAPE '\\'"
@@ -379,6 +383,9 @@ class Oracle(Dialect):
 
     def utc_session(self) -> str:
         return "ALTER SESSION SET TIME_ZONE = 'UTC'"
+
+    def ping_sql(self) -> str:
+        return "SELECT 1 FROM dual"  # before 23ai, a SELECT needs its FROM (ORA-00923)
 
     def contains(self, col: str, pattern: str) -> str:
         return f"lower(TO_CHAR({col})) LIKE lower({pattern}) ESCAPE '\\'"

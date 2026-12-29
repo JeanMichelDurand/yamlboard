@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- `yamlboard dev` connects to Oracle before 23ai: its connection check ran `SELECT 1` without `FROM dual`, which
+  those versions refuse (ORA-00923).
+
 ## 1.8.0 (2026-12-24)
 
 ### Added

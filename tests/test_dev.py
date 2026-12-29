@@ -40,6 +40,25 @@ def test_bad_connection_is_reported(dev, monkeypatch):
     assert dev.info[0].value.startswith("Open a database or a file")
 
 
+@pytest.mark.parametrize("name, sql", [("oracle", "SELECT 1 FROM dual"), ("postgresql", "SELECT 1")])
+def test_the_connection_check_is_in_the_database_s_sql(monkeypatch, name, sql):
+    """Oracle before 23ai refuses a SELECT without FROM; CI's Oracle is 23, which takes both."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from yamlboard import dev_state
+
+    engine = MagicMock()
+    engine.dialect.name = name
+    state = SimpleNamespace(url=None, conn_error=None, file=None, preview=None)
+    monkeypatch.setattr(dev_state, "engine_for", lambda url: engine)
+    monkeypatch.setattr(dev_state.st, "session_state", state)
+    dev_state.connect("oracle+oracledb://u:p@h/?service_name=X")
+    con = engine.connect.return_value.__enter__.return_value
+    assert [str(c.args[0]) for c in con.execute.call_args_list] == [sql]
+    assert state.conn_error is None and state.url
+
+
 def test_query_then_draft_then_run_the_view(dev):
     dev.run()
     dev.switch_page("dev_pages/query.py").run()
