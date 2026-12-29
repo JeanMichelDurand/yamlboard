@@ -1,3 +1,5 @@
+import shlex
+
 import pytest
 
 from tests.conftest import EXAMPLES
@@ -300,3 +302,30 @@ def test_version(capsys):
     with pytest.raises(SystemExit) as stop:
         main(["--version"])
     assert stop.value.code == 0 and capsys.readouterr().out == f"yamlboard {__version__}\n"
+
+
+@pytest.mark.parametrize("command", ["check", "test"])
+def test_a_missing_parameter_says_what_to_add(tmp_path, capsys, command):
+    """The options named are ready to copy: added as they are, the report runs."""
+    (tmp_path / "r.yml").write_text("""id: r
+title: R
+parameters:
+  - {name: start, label: From, type: date, required: true}
+  - {name: at, type: timestamp, required: true}
+  - {name: n, type: integer, required: true}
+  - {name: site, required: true}
+  - {name: kept, type: integer, required: true, default: 3}
+  - {name: free}
+sql: select 1 as a where :start < :at and :n < :kept and :site <> coalesce(:free, '')
+result_columns: [{name: a, type: integer}]
+tests: [{row_count: {min: 0}}]
+""")
+    assert main([command, str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "From is required" in err
+    options = shlex.split(err.split("add, with your values: ")[1])
+    assert [o.partition("=")[0] for o in options[1::2]] == ["start", "at", "n", "site"] and set(options[::2]) == {"-p"}
+    assert main([command, str(tmp_path), *options]) == 0, capsys.readouterr().err
+    capsys.readouterr()
+    assert main([command, str(tmp_path), *options[:6]]) == 1
+    assert capsys.readouterr().err.strip().endswith("site is required; add, with your values: -p site=VALUE")

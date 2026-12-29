@@ -7,6 +7,7 @@ import csv
 import importlib.util
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -19,7 +20,7 @@ from yamlboard import __version__, access, cases, chart_engine, data_tests, disc
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run
-from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, ReportError, load_report, load_reports
+from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, FieldType, Report, ReportError, load_report, load_reports
 from yamlboard.sources import engine_at, notes_of
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
@@ -184,6 +185,28 @@ def check_params(items: list[str]) -> dict[str | None, dict[str, str]]:
     return out
 
 
+def _param_values(report: Report, given: dict[str, str]) -> dict[str, object]:
+    """The report's parameters for ``check`` and ``test``, typed, defaults filled in: what the board sends. When a
+    required one has no value, the error ends with the ``-p`` options to add, ready to copy: an example value of its
+    type (today for a date), which holds for a report that takes any."""
+    raw = {k: v for k, v in given.items() if k in report.param_map}
+    try:
+        # A row-level security report runs as a reader with no values (IN (NULL), no rows): the SQL still
+        # compiles and resolves its columns, which is what CI checks.
+        return q.coerce_parameters(report, raw, {n: () for n in report.reader_values})
+    except q.InvalidParameters as e:
+        def example(kind: FieldType) -> str:
+            if kind.temporal:
+                return times.today().isoformat()
+            return "true" if kind is FieldType.BOOLEAN else "1" if kind.numeric else "VALUE"
+
+        missing = [p for p in report.parameters if p.required and raw.get(p.name, p.default) in (None, "")]
+        if not missing:
+            raise
+        options = " ".join(f"-p {shlex.quote(f'{p.name}={example(p.type)}')}" for p in missing)
+        raise q.InvalidParameters([*e.problems, f"add, with your values: {options}"]) from None
+
+
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
@@ -199,11 +222,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
         given = {**params.get(None, {}), **params.get(report.id, {})}
         start = time.perf_counter()
         try:
-            # typed, defaults filled in: what the board sends
-            # A row-level security report runs as a reader with no values (IN (NULL), no rows): the SQL still
-            # compiles and resolves its columns, which is what CI checks.
-            no_reader = {n: () for n in report.reader_values}
-            values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
+            values = _param_values(report, given)
             engine = engine_at(q.place(report, ws.url(report), values))
             warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
@@ -233,8 +252,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
             continue
         given = {**params.get(None, {}), **params.get(report.id, {})}
         try:
-            no_reader = {n: () for n in report.reader_values}  # as `check`: no rows of a restricted report
-            values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
+            values = _param_values(report, given)
             engine = engine_at(q.place(report, ws.url(report), values))
             warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
             checks = data_tests.build(report, dialect_of(engine), values)

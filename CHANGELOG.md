@@ -4,6 +4,8 @@
 
 ### Added
 - `yamlboard --version`.
+- `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
+  to add, ready to copy.
 
 ## 1.9.0 (2026-12-29)
 
