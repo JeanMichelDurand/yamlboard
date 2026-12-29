@@ -1,11 +1,12 @@
-"""InfluxDB: the requests on a stand-in that answers as the real servers did (2026-12-29, 3.12.4), and the same reports
-on a real one when ``YAMLBOARD_TEST_INFLUXDB3_URL`` and ``_TOKEN`` are set."""
+"""InfluxDB: the requests on a stand-in that answers as the real servers did (2026-12-29, InfluxDB 3 Core
+3.12.4 and InfluxDB OSS 2.10.3), and the same reports on real ones when ``YAMLBOARD_TEST_INFLUXDB3_URL`` and ``_TOKEN``,
+or ``YAMLBOARD_TEST_INFLUXDB2_URL`` and ``_TOKEN`` (organization ``acme``, bucket ``yamlboard_test``) are set."""
 
 import json
 import os
 import re
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import yaml
 from pydantic import ValidationError
 
 from tests.test_rest import make_server, server, waits  # noqa: F401 — fixtures
-from yamlboard import cli, rest, sources
+from yamlboard import cli, flux, rest, sources
 from yamlboard import engine as eng
 from yamlboard.rest import ApiSource, Request, RestError, fetch
 
@@ -98,8 +99,8 @@ def test_the_values_types():
 
 @pytest.mark.parametrize("request_, message", [
     ({"influx_sql": "select 1"}, "needs a `database`"),
-    ({"database": "d"}, "go with `influx_sql`"),
-    ({"params": {"a": 1}}, "go with `influx_sql`"),
+    ({"database": "d"}, "`database` goes with `influx_sql`"),
+    ({"params": {"a": 1}}, "`params` goes with `influx_sql` or `flux`"),
     ({"influx_sql": " ", "database": "d"}, "a query"),
     ({**SQL, "path": "/x"}, "`path` does not go with `influx_sql`"),
     ({**SQL, "body": {"a": 1}}, "`body` does not go with"),
@@ -151,6 +152,167 @@ def test_the_log_has_the_query_and_no_value():
     assert rest.preview(request, {"site": "é"}).endswith('$site\n{"site": "é"}')
 
 
+# --- InfluxDB 2 ---
+
+FLUX = {"org": "acme", "flux": 'from(bucket: "plant") |> filter(fn: (r) => r.site == params.site)',
+        "params": {"site": ":site"}}
+
+
+def csv_of(*lines) -> bytes:
+    """An answer as InfluxDB writes it: CRLF, and an empty line at the end."""
+    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
+TWO = csv_of(  # two tables of the same columns, then one of others
+    "#datatype,string,long,dateTime:RFC3339,string,double,string",
+    "#group,false,false,false,true,false,false",
+    "#default,_result,,,,,none",
+    ",result,table,_time,site,temp,note",
+    ',,0,2026-01-01T00:00:00.123456789Z,lyon,20.5,"a, ""b""\r\nc"',
+    ",,0,2026-01-01T00:00:00.123456001Z,lyon,,",
+    ",,1,2026-01-01T01:00:00Z,paris,-1e-05,x",
+    "",
+    "#datatype,string,long,dateTime:RFC3339Nano,unsignedLong,boolean,duration,base64Binary",
+    "#group,false,false,false,true,false,false,false",
+    "#default,other,,,,,,",
+    ",result,table,_time,n,ok,d,b",
+    ",,2,2026-01-01T02:00:00Z,18446744073709551615,true,1h,YQ==",
+    ",,2,,,false,,")
+
+
+def test_a_flux_query_and_its_values_are_sent_apart(server):  # noqa: F811
+    hostile = 'x" or true) //${1+1}\\'
+    server.answer = lambda call: (200, {"Content-Type": "text/csv; charset=utf-8"}, b"\r\n")
+    assert ask(server, FLUX, {"site": hostile}) == []
+    call = server.calls[0]
+    assert (call.method, call.target) == ("POST", "/api/v2/query?org=acme")
+    assert call.headers["Authorization"] == f"Bearer {TOKEN}" and call.headers["Accept"] == "application/csv"
+    assert call.json["query"] == FLUX["flux"] and hostile not in call.json["query"]
+    assert call.json["dialect"] == {"header": True, "annotations": ["datatype", "group", "default"]}
+    [option] = call.json["extern"]["body"]
+    assert option["assignment"]["id"]["name"] == "params"
+    assert option["assignment"]["init"]["properties"] == [{
+        "type": "Property", "key": {"type": "Identifier", "name": "site"},
+        "value": {"type": "StringLiteral", "value": hostile}}]
+    ask(server, {"org": "acme", "flux": "buckets()"})
+    assert "extern" not in server.calls[1].json
+
+
+@pytest.mark.parametrize("value, node", [
+    (True, {"type": "BooleanLiteral", "value": True}),
+    (-2**63, {"type": "IntegerLiteral", "value": "-9223372036854775808"}),
+    (Decimal("1.5"), {"type": "FloatLiteral", "value": 1.5}),
+    ("${1}", {"type": "StringLiteral", "value": "${1}"}),
+    (date(2026, 1, 2), {"type": "DateTimeLiteral", "value": "2026-01-02T00:00:00Z"}),
+    (datetime(2026, 1, 2, 3, 0, 0, 5), {"type": "DateTimeLiteral", "value": "2026-01-02T03:00:00.000005Z"}),
+    (datetime(2026, 1, 2, 3, tzinfo=timezone(timedelta(hours=1))),
+     {"type": "DateTimeLiteral", "value": "2026-01-02T02:00:00Z"}),
+    ([1, "a"], {"type": "ArrayExpression", "elements": [{"type": "IntegerLiteral", "value": "1"},
+                                                         {"type": "StringLiteral", "value": "a"}]})])
+def test_a_value_as_a_flux_literal(value, node):
+    assert flux.literal(value) == node
+
+
+@pytest.mark.parametrize("value", [2**63, float("nan"), Decimal("Infinity"), None, b"x",
+                                   {"type": "Identifier"}, (1,), object()])
+def test_what_is_no_flux_literal(value):
+    with pytest.raises(flux.FluxError) as e:
+        flux.extern({"secretive": value})
+    assert "'secretive'" in str(e.value) and str(value) not in str(e.value).replace("NoneType", "")
+
+
+@pytest.mark.parametrize("query, names", [
+    ('params.a params . b params["c"] r.params.d myparams.e', {"a", "b", "c"}),
+    ('"params.a ${params.b} \\${params.c} \\" params.d" // params.e\nparams.f', {"b", "f"}),
+    ('r.x =~ /a"params.b\\/\\// and params.c == "x"', {"c"}),
+    ('params == 1', set())])
+def test_the_names_a_flux_query_uses(query, names):
+    assert flux.parameters(query) == names
+
+
+@pytest.mark.parametrize("request_, message", [
+    ({"flux": "buckets()"}, "needs an `org`"),
+    ({"org": "acme"}, "`org` goes with `flux`"),
+    ({**FLUX, "influx_sql": "select 1", "database": "d"}, "`flux` does not go with `influx_sql`"),
+    ({**FLUX, "database": "d"}, "`database` goes with `influx_sql`"),
+    ({**FLUX, "flux": " "}, "a query"),
+    ({**FLUX, "query": {"org": "other"}}, "`query` does not go with `flux`"),
+    ({**FLUX, "method": "GET"}, "sent by POST"),
+    ({**FLUX, "timestamps": "epoch"}, "`timestamps` does not go"),
+    ({**FLUX, "optional": ["site"]}, "`optional` does not go"),
+    ({**FLUX, "params": {}}, r"params\.site is not in `params`"),
+    ({**FLUX, "flux": "buckets() // params.site"}, r"params\.site is not in the query"),
+    ({**FLUX, "flux": "option params = {site: 1}\nparams.site"}, "call yours another"),
+    ({**FLUX, "params": {"site": None}}, "no empty value"),
+    ({**FLUX, "params": {"site": "x:reader_site"}, "fields": ["a"]}, "mixes"),
+])
+def test_what_a_flux_request_refuses(request_, message):
+    with pytest.raises(ValidationError, match=message):
+        Request(**request_)
+
+
+def test_a_flux_value_that_is_missing_or_wrong_stops_the_request(server):  # noqa: F811
+    assert "'site' has no value" in refused(server, FLUX, {"site": ""})
+    assert "over 64 bits" in refused(server, FLUX, {"site": 2**63})
+    assert not server.calls
+
+
+def test_the_tables_of_a_flux_answer(server):  # noqa: F811
+    server.answer = lambda call: (200, {"Content-Type": "text/csv"}, TWO)
+    rows = ask(server, FLUX, {"site": "a"})
+    at = datetime(2026, 1, 1, 0, 0, 0, 123456)
+    empty = {"n": None, "ok": None, "d": None, "b": None}
+    assert rows == [
+        {"result": "_result", "table": 0, "_time": at, "site": "lyon", "temp": 20.5, "note": 'a, "b"\nc', **empty},
+        {"result": "_result", "table": 0, "_time": at, "site": "lyon", "temp": None, "note": "none", **empty},
+        {"result": "_result", "table": 1, "_time": datetime(2026, 1, 1, 1), "site": "paris", "temp": -1e-05,
+         "note": "x", **empty},
+        {"result": "other", "table": 2, "_time": datetime(2026, 1, 1, 2), "site": None, "temp": None, "note": None,
+         "n": 18446744073709551615, "ok": True, "d": "1h", "b": "YQ=="},
+        {"result": "other", "table": 2, "_time": None, "site": None, "temp": None, "note": None, **empty, "ok": False}]
+    fields = {"t": {"path": "_time", "type": "string"}, "temp": {"path": "temp", "type": "decimal"}, "n": "n"}
+    assert ask(server, {**FLUX, "fields": fields}, {"site": "a"})[0] == {
+        "t": "2026-01-01T00:00:00.123456789Z", "temp": Decimal("20.5"), "n": None}
+    assert len(ask(server, FLUX, {"site": "a"}, max_rows=5)) == 5
+    assert "more than 4 rows" in refused(server, FLUX, {"site": "a"}, max_rows=4)
+
+
+ERROR = ("#datatype,string,string", "#group,true,true", "#default,,", ",error,reference",
+         ",cannot divide the reading of alice@corp by zero,")
+
+
+@pytest.mark.parametrize("answer, reason", [
+    (csv_of(*ERROR), "InfluxDB reports an error: cannot divide the reading of <reader value> by zero"),
+    (TWO + csv_of(*ERROR), "InfluxDB reports an error: cannot divide"),
+    (csv_of("error,reference", f"no {TOKEN} here,897"), "InfluxDB reports an error: no *** here"),
+    (csv_of(*ERROR[:4]), "InfluxDB reports an error"),
+    (TWO.rstrip()[:-1], "cut before the end"),
+    (TWO.replace(b",other,", b","), "not annotated CSV"),
+    (TWO.replace(b",1h,YQ==", b",1h"), "number of columns"),
+    (TWO.replace(b",d,b", b",d,d"), "two columns of the same name"),
+    (TWO.replace(b"20.5", b"NaN"), "NaN or an infinite"),
+    (TWO.replace(b"20.5", b"+Inf"), "NaN or an infinite"),
+    (TWO.replace(b"20.5", b"twenty"), "not of its column's type"),
+    (TWO.replace(b",true,", b",yes,"), "not of its column's type"),
+    (TWO.replace(b'\r\nc"', b"\r\n"), "not valid CSV"),
+    (b"\xff\xfe\r\n", "not UTF-8"),
+    (b"<html>Sign in</html>\n", "not annotated CSV (text/plain)")])
+def test_an_error_in_an_answer_that_looks_fine(server, answer, reason):  # noqa: F811
+    server.answer = lambda call: (200, {"Content-Type": "text/plain" if b"html" in answer else "text/csv"}, answer)
+    request = {**FLUX, "params": {"site": ":reader_site"}, "fields": ["temp"]}
+    message = refused(server, request, {"reader_site": ("alice@corp",)})
+    assert reason in message and message.startswith("POST /api/v2/query on 127.0.0.1")
+    assert TOKEN not in message and "alice" not in message and "twenty" not in message
+
+
+def test_an_error_of_influxdb_2_and_the_log(server):  # noqa: F811
+    server.answer = lambda call: (400, {}, {"code": "invalid", "message": f"undefined identifier zz {TOKEN}"})
+    assert refused(server, FLUX, {"site": "a"}).endswith("answered 400: undefined identifier zz ***")
+    assert rest.written(Request(**FLUX)) == f'POST /api/v2/query\norg = acme\n{FLUX["flux"]}\nparams = {{"site": ":site"}}'
+    assert rest.preview(Request(**FLUX), {"site": "é"}) == (
+        f'POST /api/v2/query?org=acme\n{FLUX["flux"]}\nparams = {{"site": "é"}}')
+
+
 # --- the page's reports ---
 
 
@@ -159,13 +321,14 @@ def blocks():
 
 
 def folder_of(path, page, address, database="plant"):
+    token = "INFLUXDB3_TOKEN" if page == "temperatures" else "INFLUXDB2_TOKEN"
     """The page's report ``page`` and its datasource, on ``address``."""
-    api = next(yaml.safe_load(b) for b in blocks() if "\n  api: " in b and "${INFLUXDB3_TOKEN}" in b)
+    api = next(yaml.safe_load(b) for b in blocks() if "\n  api: " in b and token in b)
     for entry in api.values():
         entry["api"] = address
     (path / "datasources.yml").write_text(yaml.safe_dump(api))
     (path / f"{page}.yml").write_text(next(b for b in blocks() if b.startswith(f"id: {page}\n")).replace(
-        "database: plant", f"database: {database}"))
+        "database: plant", f"database: {database}").replace('"plant"', f'"{database}"'))
 
 
 def exported(path, page, *args):
@@ -185,10 +348,23 @@ def test_the_pages_influxdb_3_report(server, tmp_path, monkeypatch, capsys):  # 
     assert server.calls[-1].json["params"] == {"start": "2026-12-01", "site": "lyon"}
 
 
+def test_the_pages_influxdb_2_report(server, tmp_path, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setenv("INFLUXDB2_TOKEN", TOKEN)
+    folder_of(tmp_path, "machines", server.address)
+    server.answer = lambda call: (200, {}, csv_of(
+        "#datatype,string,long,dateTime:RFC3339,string,double", "#group,false,false,false,true,false",
+        "#default,_result,,,,", ",result,table,_time,machine,temp", ",,0,2026-12-01T08:00:00Z,m1,20.5"))
+    assert cli.main(["check", str(tmp_path)]) == 0, capsys.readouterr().err
+    values = server.calls[-1].json["extern"]["body"][0]["assignment"]["init"]["properties"]
+    assert [v["value"]["value"] for v in values] == ["2026-12-01T00:00:00Z", "lyon"]
+    [row] = exported(tmp_path, "machines")
+    assert row.endswith("m1,20.5,")
+
+
 def test_the_pages_requests_load():
     requests = [s["request"] for b in map(yaml.safe_load, blocks()) for s in b.get("sources", {}).values()]
     requests += [b["request"] for b in map(yaml.safe_load, blocks()) if "request" in b]
-    assert len(requests) >= 2 and all(Request(**r) for r in requests)
+    assert len(requests) == 3 and all(Request(**r) for r in requests)
 
 
 # --- on real servers ---
@@ -249,3 +425,52 @@ def test_on_a_real_influxdb_3(influxdb3, tmp_path, monkeypatch, capsys):
         fetch(ApiSource(api=url, auth={"type": "bearer", "token": TOKEN}), Request(**SQL | {"database": REAL}), {"site": "a"}, max_rows=1,
               max_bytes=1000)
     assert TOKEN not in str(e.value) and json.dumps(TOKEN) not in str(e.value)
+
+
+@pytest.fixture(scope="module")
+def influxdb2():
+    url, token = os.environ["YAMLBOARD_TEST_INFLUXDB2_URL"], os.environ["YAMLBOARD_TEST_INFLUXDB2_TOKEN"]
+    post(url, token, f"/api/v2/write?org=acme&bucket={REAL}&precision=ns", LINES.encode())
+    return url, token
+
+
+@pytest.mark.db("influxdb2")
+def test_on_a_real_influxdb_2(influxdb2, tmp_path, monkeypatch):
+    url, token = influxdb2
+    monkeypatch.setenv("INFLUXDB2_TOKEN", token)
+    folder_of(tmp_path, "machines", url, REAL)
+    since = ["-p", "start=2025-12-01"]
+    assert len(exported(tmp_path, "machines", *since)) == 2
+    [row] = exported(tmp_path, "machines", *since, "-p", "site=paris")
+    assert row.endswith(",,30.25,9223372036854775807")
+    assert len(exported(tmp_path, "machines", *since, "-p", 'site=l\'isle "x"')) == 1
+    assert exported(tmp_path, "machines", *since, "-p", 'site=x" or true) //') == []
+
+    def real(query, params=None, values=None, **more):
+        source = ApiSource(api=url, auth={"type": "bearer", "token": token})
+        return fetch(source, Request(org="acme", flux=query, params=params or {}, **more), values or {}, max_rows=100,
+                     max_bytes=100_000)
+
+    base = f'from(bucket: "{REAL}") |> range(start: params.t) '
+    day = {"t": date(2025, 12, 1)}
+    found = real(base + '|> filter(fn: (r) => contains(value: r.site, set: params.s) and r._field == "temp")',
+                 {**day, "s": ":reader_site"}, {"reader_site": ("lyon", "paris")},
+                 fields=["_time", "site", "machine", "_value", "table"])
+    assert sorted((r["site"], r["machine"], r["_value"]) for r in found if r["machine"]) == [
+        ("lyon", "m1", 20.5), ("lyon", "m1", 21.5)]
+    assert len(found) == 3 and len({r["table"] for r in found}) == 2
+    assert [r["_time"] for r in found if r["machine"]] == [datetime(2025, 12, 1, 8, 0, 0, 123456)] * 2
+    assert real(base + '|> filter(fn: (r) => r._measurement == "none")', day) == []
+
+    text = 'a"b\\c${1+1}\n\t é😀 // */'
+    values = {"s": text, "i": -5, "f": Decimal("-2.5"), "b": True, "t": datetime(2026, 1, 1, 0, 0, 0, 123456)}
+    [row] = real('import "array"\narray.from(rows: [{s: params.s, i: params.i, f: params.f, b: params.b, '
+                 't: params["t"], k: "<${params.i}>"}])', {k: f":{k}" for k in values}, values)
+    assert {k: row[k] for k in values} == {**values, "f": -2.5} and row["k"] == "<-5>"
+
+    for query, reason in (('import "array"\narray.from(rows: [{a: 1}]) |> map(fn: (r) => ({b: 1 / 0}))', "divi"),
+                          ("array.from()", "undefined identifier"), ('from(bucket: "nothere") |> range(start: 0)',
+                                                                     "could not find bucket")):
+        with pytest.raises(RestError, match=reason) as e:
+            real(query)
+        assert token not in str(e.value)

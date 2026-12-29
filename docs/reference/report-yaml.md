@@ -62,7 +62,9 @@ What a source asks of an API datasource. `:name` in `path`, `query`, `body`, `va
 | `variables` | mapping of text to any | none | The GraphQL query's variables |
 | `influx_sql` | text | none | A query in InfluxDB 3's SQL. Parameters go in `params`, never in its text, which names them `$name`; the address, the rows' path and the paging are yamlboard's to set |
 | `database` | text | none | The InfluxDB 3 database `influx_sql` reads |
-| `params` | mapping of text to any | none | The values an InfluxDB query names, each used in it: `site: ":site"` for `$site`. A list goes in `in ($site)`. A parameter in `optional` is sent as NULL when the reader gives none |
+| `flux` | text | none | A query in Flux, for InfluxDB 2. Parameters go in `params`, never in its text, which names them `params.name`; the address and the reading of the answer are yamlboard's to set |
+| `org` | text | none | The InfluxDB 2 organization `flux` runs in |
+| `params` | mapping of text to any | none | The values an InfluxDB query names, each used in it: `site: ":site"` for `$site` in `influx_sql`, for `params.site` in `flux`. A list goes in `in ($site)`, or is an array in Flux. A parameter in `optional` is sent as NULL to `influx_sql` when the reader gives none; `flux` takes none |
 | `optional` | list of text | none | Parameters whose value is left out of the request when the reader gives none. Any other parameter without a value stops the request: left out, it would bring every row |
 | `allow_in_text` | text | none | A text parameter written inside a longer text, as in `state=:state`, may hold letters, digits and `_-.@` only, so that it cannot add a condition. These characters are allowed too, a space for example: only those that mean nothing in the API's query language |
 | `timestamps` | `iso` or `space` or `epoch` or `epoch_ms` | `iso` | How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, `epoch` seconds, `epoch_ms` milliseconds |

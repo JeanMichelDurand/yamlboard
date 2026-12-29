@@ -7,6 +7,9 @@
   `influx_sql`, its `database`, and its `params`, which InfluxDB receives apart from the text. A value of `params` the
   query does not use is refused. Times are kept to the microsecond. Tried on InfluxDB 3 Core 3.12, not on the Cloud or
   Enterprise editions. See `docs/how-to/influxdb.md`.
+- **InfluxDB 2** as a datasource, in Flux: a source's `request` has the query in `flux`, its `org`, and its `params`, which
+  are sent apart from the text. The tables of an answer are put one after the other; an error in the middle of an answer
+  is an error, not a shorter table. Tried on InfluxDB OSS 2.10, not on InfluxDB Cloud. See `docs/how-to/influxdb.md`.
 - `yamlboard --version`.
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.

@@ -1,6 +1,6 @@
 ---
 title: "Chart InfluxDB data"
-description: "Query InfluxDB 3 in SQL from a yamlboard report: the datasource, parameters sent as values, a reader's own rows, times and their precision, and limits."
+description: "Query InfluxDB 3 in SQL or InfluxDB 2 in Flux from a yamlboard report: the datasource, parameters sent as values, a reader's own rows, times and their precision, and limits."
 ---
 
 # InfluxDB
@@ -11,7 +11,8 @@ by minute or by hour, and filter on time, since every row it returns is loaded (
 otherwise, never cut).
 
 !!! note
-    Tested on InfluxDB 3 Core 3.12. Not tried on InfluxDB 3 Enterprise, Cloud Serverless, Cloud Dedicated or Clustered.
+    Tested on InfluxDB 3 Core 3.12 and InfluxDB OSS 2.10. Not tried on InfluxDB 3 Enterprise, on any InfluxDB Cloud, or
+    on InfluxDB 1.
 
 ## InfluxDB 3
 
@@ -78,6 +79,63 @@ request:
 yamlboard refuses it outside `in (...)`. InfluxDB has no list parameter, so it is sent `in ($sites__1, $sites__2)` and
 one parameter for each value. A reader without a value gets no row, and InfluxDB is not asked.
 
+## InfluxDB 2
+
+The query is in [Flux][flux], and runs in an organization:
+
+```yaml
+# datasources.yml
+sensors:
+  api: https://influxdb2.example.com:8086
+  auth: {type: bearer, token: "${INFLUXDB2_TOKEN}"}
+```
+
+```yaml
+id: machines
+title: Machines
+parameters:
+  - {name: start, label: Since, type: timestamp, default: "2026-12-01"}
+  - {name: site, label: Site, default: lyon}
+sources:
+  readings:
+    datasource: sensors
+    request:
+      org: acme
+      flux: |
+        from(bucket: "plant")
+          |> range(start: params.start)
+          |> filter(fn: (r) => r._measurement == "sensor" and r.site == params.site)
+          |> filter(fn: (r) => r._field == "temp" or r._field == "n")
+          |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+      params: {start: ":start", site: ":site"}
+      fields:
+        time: {path: _time, type: timestamp}
+        machine: machine
+        temp: {path: temp, type: number}
+        n: {path: n, type: integer}
+sql: select * from readings
+result_columns:
+  - {name: time, type: timestamp, grains: all, filterable: true}
+  - {name: machine, filterable: true, groupable: true}
+  - {name: temp, label: Temperature, type: number, measures: [avg, max]}
+  - {name: n, label: Count, type: integer, measures: [sum]}
+```
+
+- The query goes to [`/api/v2/query`][v2], as written, with `params.name` for a value. The values travel apart, in the
+  request's `extern`, as Flux that is already parsed: a text stays a text, whatever a reader types. A date is sent as its
+  first instant in UTC.
+- Flux does not convert types: compare a `number` parameter with a column of floats, an `integer` one with a column of
+  integers.
+- `params` and the query must name the same parameters, as for InfluxDB 3. Flux has no empty value: give each parameter a
+  `default`, or the report stops when it is empty. `optional` is refused.
+- A reader value is an array: `contains(value: r.site, set: params.sites)`.
+- An answer is often **several tables**, one per series: their rows are put one after the other, a column that a table
+  does not have is NULL. `result` and `table` tell them apart, as does the name given to `yield`.
+- **Use `pivot`**, as above, when the query reads several fields. Without it they share the column `_value`: a text and a
+  number there are an error.
+- An error that InfluxDB meets halfway comes after the first rows, in an answer that looks fine: yamlboard then shows the
+  error, not those rows.
+
 ## Times, numbers and missing values
 
 - Times are in UTC. InfluxDB keeps nanoseconds and yamlboard microseconds: the last three digits are dropped, not
@@ -85,15 +143,20 @@ one parameter for each value. A reader without a value gets no row, and InfluxDB
   give the column `type: string`.
 - InfluxDB 3 leaves a missing value out of its answer: it is NULL. It also writes NULL, and says nothing, for NaN and
   for an infinite number.
+- InfluxDB 2 writes a missing value and an empty text alike: both are NULL, or the column's default if the answer names
+  one. NaN and infinite numbers are an error: filter them out in the query.
 - Whole numbers keep all their digits, those over 2^63 included.
 
 ## Tokens and errors
 
 Write the token as `${VAR}`: it is hidden in errors and in the run log. InfluxDB 3 Core has admin tokens only: whoever
-holds one can write too. `influx_sql` itself cannot: InfluxDB refuses `insert` and `drop` there.
+holds one can write too. `influx_sql` itself cannot: InfluxDB refuses `insert` and `drop` there. For InfluxDB 2, create a token that reads the one bucket: Flux can write (`to()`),
+and can call another address (`http.post()`).
 
 An error quotes the reason InfluxDB gives, without the reader's values. Timeouts, sizes, retries and `allow_http` (an
 address without https, on another machine) are those of [REST APIs](rest-api.md#what-is-refused).
 
 [v3]: https://docs.influxdata.com/influxdb3/core/query-data/execute-queries/influxdb-v3-api/
+[flux]: https://docs.influxdata.com/flux/v0/
+[v2]: https://docs.influxdata.com/influxdb/v2/query-data/execute-queries/influx-api/
 [params]: https://docs.influxdata.com/influxdb3/core/query-data/sql/parameterized-queries/

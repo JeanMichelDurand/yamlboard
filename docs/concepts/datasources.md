@@ -48,7 +48,7 @@ account**: yamlboard rolls back every transaction, but the report SQL runs as wr
 | SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 |
 | Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does |
 | REST APIs | none | [REST APIs](../how-to/rest-api.md), [ServiceNow](../how-to/servicenow.md), [GraphQL](../how-to/graphql.md) | An entry with `api`, read through `sources`. Tested on a stand-in server only so far |
-| InfluxDB 3 | none | [InfluxDB](../how-to/influxdb.md) | An entry with `api`, read through `sources`: its SQL in `influx_sql`. Tested on InfluxDB 3 Core |
+| InfluxDB 3 and 2 | none | [InfluxDB](../how-to/influxdb.md) | An entry with `api`, read through `sources`: `influx_sql` for InfluxDB 3, `flux` for InfluxDB 2. Tested on InfluxDB 3 Core and InfluxDB OSS 2.10 |
 
 A report can also [join several datasources](../how-to/join-datasources.md): a query on each, joined in DuckDB.
 
