@@ -6,6 +6,9 @@
 - `yamlboard --version`.
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.
+- `--log-dir -` (or `YAMLBOARD_LOG_DIR=-`) for `run`, `dev` and `export`: the run log on standard output only, no file,
+  for containers and replicas. `yamlboard log --log-dir -` reads such a log from standard input. A folder named `-` is
+  now written `./-`. The log file stays the default.
 
 ### Fixed
 - A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error,

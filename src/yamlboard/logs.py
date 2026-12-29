@@ -3,7 +3,8 @@
 Logging is compulsory for the apps. ``setup()`` writes a rotating file in the log directory: ``logs/`` under
 the working directory, or ``YAMLBOARD_LOG_DIR`` (``yamlboard run|dev --log-dir``). The board writes
 ``yamlboard.log``, the dev app ``yamlboard-dev.log``: two processes never rotate the same file. Records go to
-stderr too. ``YAMLBOARD_LOG_LEVEL`` sets the level (default ``INFO``; ``WARNING`` keeps only the failed runs).
+stderr too. The directory ``-`` (``STDOUT``) means no file: the records go to standard output alone, for a container
+whose platform collects it, and for replicas, which cannot share a rotating file. ``YAMLBOARD_LOG_LEVEL`` sets the level (default ``INFO``; ``WARNING`` keeps only the failed runs).
 An app whose log directory is not writable does not start: ``check_dir`` raises ``LogDirError``.
 
 A record logged inside ``context(...)`` carries its fields between the logger's name and the message, as
@@ -32,6 +33,7 @@ LOGGER = "yamlboard"
 FORMAT = "%(asctime)s %(levelname)s %(name)s%(context)s %(message)s"
 FIELDS = ("sub", "tid", "email", "report", "view", "dashboard")  # a record's context, in this order
 DEFAULT_DIR = "logs"
+STDOUT = "-"  # the log directory that means standard output, no file
 MAX_BYTES = 10 * 1024 * 1024
 BACKUPS = 5
 
@@ -107,6 +109,11 @@ class LogDirError(RuntimeError):
     """The log directory cannot be created or written to."""
 
 
+def to_stdout(path: str | os.PathLike[str] | None = None) -> bool:
+    """Whether the log directory (``path``, else ``YAMLBOARD_LOG_DIR``) is ``-``: standard output, no file."""
+    return str(path or os.environ.get("YAMLBOARD_LOG_DIR") or DEFAULT_DIR) == STDOUT
+
+
 def log_dir(path: str | os.PathLike[str] | None = None) -> Path:
     """``path``, else ``YAMLBOARD_LOG_DIR``, else ``logs/`` in the working directory; absolute."""
     return Path(path or os.environ.get("YAMLBOARD_LOG_DIR") or DEFAULT_DIR).expanduser().resolve()
@@ -156,21 +163,30 @@ def prepare(handler: logging.Handler) -> logging.Handler:
 
 def setup(filename: str = "yamlboard.log", stderr: bool = True) -> logging.Logger:
     """Configure the logger once per process: Streamlit reruns the app script, which calls this every time.
-    ``stderr`` False: the file only (``yamlboard export``, whose scheduler mails what reaches stderr)."""
+    ``stderr`` False: the file only (``yamlboard export``, whose scheduler mails what reaches stderr). With the log on
+    standard output (``to_stdout``), neither a file nor stderr."""
     log = logging.getLogger(LOGGER)
     if getattr(log, "_yamlboard_setup", False):
         return log
-    d = check_dir(filename=filename)
+    where: Path | str
+    handlers: list[logging.Handler]
+    if to_stdout():
+        where = "standard output"
+        if hasattr(sys.stdout, "reconfigure"):  # as stderr: a character the terminal lacks does not lose the record
+            sys.stdout.reconfigure(errors="backslashreplace")
+        handlers = [logging.StreamHandler(sys.stdout)]
+    else:
+        where = check_dir(filename=filename) / filename
+        handlers = [
+            RotatingFileHandler(where, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8"),
+            *([logging.StreamHandler(sys.stderr)] if stderr else []),
+        ]
     log.setLevel(os.environ.get("YAMLBOARD_LOG_LEVEL", "INFO").upper())
     log.propagate = False  # not twice through Streamlit's own root handler
-    handlers: list[logging.Handler] = [
-        RotatingFileHandler(d / filename, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8"),
-        *([logging.StreamHandler(sys.stderr)] if stderr else []),
-    ]
     for h in handlers:
         log.addHandler(prepare(h))
     log._yamlboard_setup = True  # type: ignore[attr-defined]
-    log.info("logging to %s", d / filename)
+    log.info("logging to %s", where)
     return log
 
 
@@ -262,6 +278,13 @@ def _read_lines(lines: Iterable[str]) -> list[Run]:
         elif rest.startswith(" dropped"):
             r.outcome = "dropped"
     return out
+
+
+def read_stream(lines: Iterable[str]) -> list[Run]:
+    """``read`` on lines already collected (standard input: ``kubectl logs … | yamlboard log --log-dir -``), in the
+    order the runs started even when several replicas' logs come one after the other."""
+    return sorted(_read_lines(lines), key=lambda r: r.time)
+
 
 def read_text(text: str) -> list[Run]:
     """``read`` on log text rather than files."""
