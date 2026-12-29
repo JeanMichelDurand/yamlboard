@@ -77,7 +77,10 @@ No link to the board: its report may show everybody's rows. The author's message
 - Hours and days are those of the schedule that runs `yamlboard alert`: weekdays at 9:00 means no email on Sunday.
 
 One fix comes with this, for every alert: a reminder is due a full `remind` after the last one, to the minute. A daily run
-that started at 9:01 yesterday and at 9:00 today sent nothing today. A tolerance of 5 minutes absorbs it.
+that started at 9:01 yesterday and at 9:00 today sent nothing today. A tolerance absorbs it: 5 minutes, or a
+tenth of `remind` when that is less.
+
+Two runs at once on a state file would each send what the other sends: the second one stops, and sends nothing.
 
 ## When something is wrong
 

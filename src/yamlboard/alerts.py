@@ -7,10 +7,12 @@ delivered, so a failed delivery is sent again at the next check.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -25,6 +27,12 @@ from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Me
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, error_text, redact, run
 from yamlboard.schema import Aggregation, Alert, FieldType, Report
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 
 STATE_FILE = "alerts-state.json"
 CHECK_FAILED, DELIVERY_FAILED, BOTH_FAILED = 1, 3, 4  # exit codes; 2 is a wrong command line
@@ -367,6 +375,42 @@ def people_changes(readings: Mapping[str, bool | None], told: Mapping[str, dict]
     return events, over
 
 
+def _lock(fd: int) -> None:
+    """Lock an open file, or raise at once; the system releases it when the process ends, however it ends."""
+    if fcntl:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+
+@contextlib.contextmanager
+def locked(state: Path) -> Iterator[None]:
+    """Hold ``state`` for one run: two at once would each send what the other sends. The lock is on a file beside it,
+    as the state is replaced at each save; that file stays, since removing it would let two runs lock two files."""
+    path = state.with_name(state.name + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    except PermissionError:  # made by another user, as in a run by hand: reading is enough to lock it
+        fd = os.open(path, os.O_RDONLY)
+    try:
+        try:
+            _lock(fd)
+        except OSError as e:
+            if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):  # EACCES: Windows
+                raise BlockingIOError(f"another `yamlboard alert` is running with {state}: nothing was checked or "
+                                      "sent") from None
+            raise OSError(f"{path} cannot be locked, so two runs could send everything twice: {e}. Nothing was checked "
+                          "or sent; keep the state on another disk (`--state`)") from None
+        try:
+            yield
+        finally:
+            if not fcntl:  # Windows may take a while to do it at the close
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
+
+
 @dataclass(frozen=True)
 class _Mail:
     """What one person is to be told of one alert."""
@@ -634,9 +678,16 @@ class _Run:
 def run_alerts(ws: Workspace, channels: Channels, state: str | Path, dry_run: bool = False,
                selected: list[str] | None = None, test_to: str | None = None) -> int:
     """Check every alert of the workspace and tell the channels what changed; the exit code. ``test_to``: only the
-    alerts to people, all sent to that address, whatever the state says and without changing it."""
-    selected = selected or []
-    this = _Run(channels, Path(state), dry_run, address(test_to) if test_to is not None else None)
+    alerts to people, all sent to that address, whatever the state says and without changing it. OSError when the state
+    cannot be kept, or another run holds it: nothing is sent then."""
+    state = Path(state)
+    if test_to is not None:
+        test_to = address(test_to)
+    with contextlib.nullcontext() if dry_run or test_to is not None else locked(state):
+        return _check_and_send(ws, _Run(channels, state, dry_run, test_to), selected or [])
+
+
+def _check_and_send(ws: Workspace, this: _Run, selected: list[str]) -> int:
     this.save()  # before anything is sent: a state that cannot be kept would send everything at each check
     for rid in selected:
         if rid not in ws.reports and rid not in ws.errors:
@@ -653,7 +704,7 @@ def run_alerts(ws: Workspace, channels: Channels, state: str | Path, dry_run: bo
         if selected and report.id not in selected:
             continue
         for alert in report.alerts if report.active else ():
-            if alert.send_to or test_to is None:
+            if alert.send_to or this.test_to is None:
                 this.alert(report, alert, ws.url(report))
     this.send_mail()
     this.prune(ws, selected)

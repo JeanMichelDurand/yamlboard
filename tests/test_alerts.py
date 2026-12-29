@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import re
+import subprocess
+import sys
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -337,6 +342,111 @@ def test_shape_is_refused_at_load(bad):
 def test_alert_names_are_unique():
     with pytest.raises(ReportError, match="duplicate alert names"):
         parse_report(yaml.safe_dump(report(ALERT, ALERT)))
+
+
+def test_a_second_run_at_the_same_time_sends_nothing(folder, capsys):
+    folder.orders("2026-03-01", North=1)
+    state = folder.root / "state" / "a.json"
+    codes = []
+
+    def send(self, message):  # a second run starts while the first one is sending
+        SENT.append((self.box, message))
+        if len(SENT) > 1:
+            return
+        state_before = state.read_bytes()
+        thread = threading.Thread(target=lambda: codes.append(main(
+            ["alert", str(folder.root), "--state", str(state)])))
+        thread.start()
+        thread.join()
+        assert state.read_bytes() == state_before
+
+    folder.monkeypatch.setattr(Memory, "send", send)
+    assert folder.run("2026-03-02") == 0 and len(SENT) == 1
+    assert codes == [alerts.CHECK_FAILED]
+    err = capsys.readouterr().err
+    assert "another `yamlboard alert` is running" in err and "nothing was checked or sent" in err
+    assert folder.run("2026-03-02") == 0 and not SENT  # released at the end of the run
+
+
+def test_the_lock_goes_with_its_process(folder):
+    """Another process holds the state file, then is killed: the next run is not blocked by what it left."""
+    state = folder.root / "state" / "a.json"
+    script = ("import sys, pathlib; from yamlboard import alerts\n"
+              "with alerts.locked(pathlib.Path(sys.argv[1])): print('held', flush=True); sys.stdin.read()")
+    held = subprocess.Popen([sys.executable, "-c", script, str(state)],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert held.stdout.readline() == "held\n"
+        folder.orders("2026-03-01", North=1)
+        assert folder.run("2026-03-02") == alerts.CHECK_FAILED and not SENT
+        assert folder.run("2026-03-02", "--dry-run") == 0  # reads only
+    finally:
+        held.kill()
+        held.communicate()
+    assert folder.run("2026-03-02") == 0 and len(SENT) == 1
+
+
+def test_a_lock_left_by_another_user_can_still_be_taken(folder, monkeypatch):
+    """Someone ran the command by hand as root: the lock file is theirs, readable, not writable."""
+    opened = os.open
+
+    def theirs(path, flags, *args, **kwargs):
+        if str(path).endswith(".lock") and flags & os.O_RDWR:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return opened(path, flags, *args, **kwargs)
+
+    folder.orders("2026-03-01", North=1)
+    (folder.root / "state").mkdir()
+    (folder.root / "state" / "a.json.lock").touch()
+    monkeypatch.setattr(os, "open", theirs)
+    assert folder.run("2026-03-02") == 0 and len(SENT) == 1
+
+
+def test_the_lock_on_windows(tmp_path, monkeypatch):
+    """The calls made there, on a stand-in for `msvcrt`: this has not run on Windows."""
+    held = set()
+
+    class Msvcrt:
+        LK_NBLCK, LK_UNLCK = 2, 0
+
+        @staticmethod
+        def locking(fd, mode, size):
+            assert os.lseek(fd, 0, os.SEEK_CUR) == 0 and size == 1  # it locks from the current position
+            file = os.fstat(fd).st_ino
+            if mode == Msvcrt.LK_UNLCK:
+                held.remove(file)
+            elif file in held:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            else:
+                held.add(file)
+
+    monkeypatch.setattr(alerts, "fcntl", None)
+    monkeypatch.setattr(alerts, "msvcrt", Msvcrt, raising=False)
+    with alerts.locked(tmp_path / "a.json"):
+        with pytest.raises(BlockingIOError, match="another"), alerts.locked(tmp_path / "a.json"):
+            pass
+        assert held
+    assert not held
+
+
+def test_a_run_that_fails_releases_the_lock(folder):
+    folder.orders("2026-03-01", North=1)
+    folder.monkeypatch.setattr(alerts._Run, "send_mail", lambda self: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        folder.run("2026-03-02")
+    folder.monkeypatch.undo()
+    folder.monkeypatch.setenv("ALERT_TOKEN", "x")
+    assert folder.run("2026-03-02") == 0
+
+
+def test_a_file_system_without_locks_is_said(folder, capsys):
+    def unsupported(fd):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    folder.monkeypatch.setattr(alerts, "_lock", unsupported)
+    folder.orders("2026-03-01", North=1)
+    assert folder.run("2026-03-02") == alerts.CHECK_FAILED and not SENT
+    assert "cannot be locked" in capsys.readouterr().err
 
 
 def test_a_reminder_does_not_skip_a_day_for_a_run_that_starts_early():

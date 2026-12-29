@@ -90,8 +90,8 @@ alerts:
   log to it, and leave out whoever is on leave. yamlboard writes only to people the result lists. The example is
   [`examples/timesheets`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/timesheets).
 - **When.** Once when it starts, then at each `remind`, at most `max_reminders` times (with `by`, for each
-  value). A value that goes back and forth over the limit does not start again in the same period. A new period starts again: with
-  `period: yesterday`, that is every day. Nothing is sent when it ends. Without `period`, an alert that
+  value). A value that goes back and forth over the limit does not start again in the same period. A new period starts
+  again: with `period: yesterday`, that is every day. Nothing is sent when it ends. Without `period`, an alert that
   ends and comes back starts again. `last_7_days` is refused, as it changes every day.
 - **What they read.** The message, the period, and their own values. No link to the board, which may show everybody's
   rows. `by` splits a person's values, by project for example. A sum of nothing is 0.
@@ -116,7 +116,8 @@ monitoring people at work that apply to you.
 ## When it speaks
 
 - When an alert starts, and when it ends. Not at each check. One message lists every group that changed.
-- A reminder while it lasts, if the alert has `remind`. A run up to 5 minutes early still sends it.
+- A reminder while it lasts, if the alert has `remind`. A run a little early still sends it: up to 5
+  minutes, or a tenth of `remind` when that is less (3 minutes for `30m`).
 - When a check fails (the database is down, the SQL no longer runs, a report does not load), the `operations`
   channel is told, then told again when it works, or when the reason is of another kind (an address
   missing, then too many people). Without that channel only the exit code says so. A report limited
@@ -132,7 +133,7 @@ yamlboard alert reports/ --state /var/lib/yamlboard/alerts-state.json
 | Exit code | Meaning |
 |---|---|
 | 0 | every check ran and every message was delivered, whether alerts are on or not |
-| 1 | a check failed |
+| 1 | a check failed, or nothing was checked (another run is going on) |
 | 3 | a delivery failed |
 | 4 | both |
 
@@ -147,7 +148,10 @@ The state file holds what each channel was last told. It is `alerts-state.json` 
   other channels are not told twice. An alert that starts and ends while a channel is down is never sent to it: the
   exit code is what says the channel was down.
 - **The file is lost:** the alerts still on are sent once more, and no `end` is sent for those that stopped.
-- **One run at a time** per state file: two at once can send a message twice.
+- **One run at a time** per state file: a second one started meanwhile stops with exit code 1, and checks and sends
+  nothing. It is held by a lock on `alerts-state.json.lock`, beside the state file, which the system releases when
+  the run ends, even killed: that file stays, and need not be removed. Two machines, each with its own copy of the state,
+  do not see each other. A disk without file locks (some network shares) is refused.
 
 ### In CI
 
