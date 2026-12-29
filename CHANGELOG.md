@@ -7,6 +7,10 @@
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.
 
+### Fixed
+- A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error and
+  in the run log, as the host's name. The error now says to encode it, and shows no part of it.
+
 ## 1.9.0 (2026-12-29)
 
 ### Added
