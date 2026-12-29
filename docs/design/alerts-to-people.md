@@ -46,7 +46,11 @@ lists. The example is `examples/timesheets`.
 
 - Only an address whose domain is in `domains`, compared whole and without case: `example.com` does not allow
   `mail.example.com`. The database chooses the person, never the domain.
-- One plain address per value. A list, a display name or a line break is refused.
+- One plain address per value. A list, a display name or a line break is refused. So is a value that names another
+  domain in a way some software would read: `=?…?=`, which a mail header decodes, and `%` or `!`, which a mail server
+  can take as a route.
+- The address checked is the one given to the server (`RCPT TO`), and the message is not sent if its `To` header reads
+  as anything else.
 - `validate` refuses `send_to` with a channel that has no `domains` (Slack and Teams included), a channel with
   `domains` in an alert without `send_to`, and `to` with `domains`.
 - More than `max_people` people in one run (default 100): nobody is written to, and `operations` is told. A wrong
@@ -78,6 +82,7 @@ that started at 9:01 yesterday and at 9:00 today sent nothing today. A tolerance
 | An address that is not allowed | Not sent. `operations` is told how many, not who. The command's output names them. Exit code 3 |
 | Rows with no address | Not sent. `operations` is told that there are some: without an address, they cannot be told apart. Exit code 3 |
 | The server is down | After 3 failures in a row, the others wait for the next check. Exit code 3 |
+| The connection fails after the server accepted a message | Sent: it is not sent again |
 | The server refuses one address | The others are sent. That one is tried again at the next check. Exit code 3 |
 | The check fails | `operations` is told, as today. Nobody else |
 

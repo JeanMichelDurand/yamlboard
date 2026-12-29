@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -81,21 +82,30 @@ class Email(Channel):
         if message.to:
             mail["Auto-Submitted"] = "auto-generated"  # RFC 3834: no out-of-office answer
         mail.set_content(message.text() + "\n")
+        # The envelope is given, not left to smtplib, which reads it back from the header.
+        envelope = [x.addr_spec for x in mail["To"].addresses]
+        if message.to and envelope != recipients:
+            raise ValueError("the address does not read the same in the message's header")
         port = self.port or _PORTS[self.security]
         if self.security == "ssl":
             server = smtplib.SMTP_SSL(self.host, port, timeout=_common.TIMEOUT, context=ssl.create_default_context())
         else:
             server = smtplib.SMTP(self.host, port, timeout=_common.TIMEOUT)
-        with server:
+        try:
             if self.security == "starttls":
                 server.starttls(context=ssl.create_default_context())  # raises when the server has none
             if self.user:
                 server.login(self.user, self.password)
             try:
-                refused = server.send_message(mail)
+                refused = server.send_message(mail, to_addrs=envelope)
             except smtplib.SMTPRecipientsRefused as e:  # everyone it was for
                 if not message.to:
                     raise
                 raise AddressRefused(f"the server refused {', '.join(sorted(e.recipients))}") from None
+        finally:
+            # The server has answered for the message: an error while leaving changes nothing, and hides no other.
+            with contextlib.suppress(smtplib.SMTPException, OSError):
+                server.quit()
+            server.close()
         if refused:  # the others have it, but not everyone who should
             raise RuntimeError(f"the server refused {', '.join(sorted(refused))}")

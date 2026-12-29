@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import smtplib
+import socketserver
+import threading
 from pathlib import Path
 
 import duckdb
@@ -13,6 +15,7 @@ import yaml
 from yamlboard import channels
 from yamlboard.cli import main
 
+SMTP = smtplib.SMTP  # the real client: the fixture replaces it
 EXAMPLE = Path(__file__).parents[1] / "examples" / "timesheets"
 EMAIL = {"type": "email", "host": "smtp.example.com", "sender": "board@example.com"}
 CHANNELS = {"operations": "ops", "channels": {
@@ -32,17 +35,18 @@ class Server:
         if self.down:
             raise ConnectionRefusedError("no server")
 
-    def __enter__(self):
-        return self
+    def quit(self):
+        pass
 
-    def __exit__(self, *args):
-        return False
+    def close(self):
+        pass
 
     def starttls(self, context):
         pass
 
-    def send_message(self, mail):
+    def send_message(self, mail, to_addrs):
         to = [x.strip() for x in mail["To"].split(",")]
+        assert to == to_addrs
         if set(to) <= self.refused:
             raise smtplib.SMTPRecipientsRefused({x: (550, b"unknown") for x in to})
         self.sent.append(mail)
@@ -157,7 +161,9 @@ def test_by_splits_a_persons_lines(folder):
 
 @pytest.mark.parametrize("value", [
     "mallory@evil.com", "mallory@mail.example.com", "mallory@example.com.evil.com", "a@example.com, mallory@evil.com",
-    "mallory@evil.com\nBcc: b@example.com", "Mallory <mallory@example.com>", "mallory", "mallory@evil.com@example.com", "é@example.com"])
+    "mallory@evil.com\nBcc: b@example.com", "Mallory <mallory@example.com>", "mallory", "mallory@evil.com@example.com", "é@example.com",
+    "=?utf-8?q?mallory=40evil.com=2C?=x@example.com", "=?utf-8?b?bWFsbG9yeUBldmlsLmNvbSw=?=@example.com",
+    "mallory%evil.com@example.com", "evil.com!mallory@example.com"])
 def test_an_address_not_allowed_is_never_written_to(folder, capsys, value):
     folder.log("2026-02-24", ann=1)
     folder.sql("insert into hours values (?, 'A', '2026-02-24', 1)", value)
@@ -275,3 +281,88 @@ def test_the_state_says_who_was_told(folder):
     folder.run("2026-03-03")
     (entry,) = json.loads(folder.state.read_text())["alerts"]["hours"]["Timesheet to complete"]["people"].values()
     assert (entry["period"], entry["reminders"]) == ("2026-02-23 to 2026-03-01", 1)
+
+
+class Mailbox:
+    """A real SMTP server on this machine, for the real smtplib: what it is told to deliver, and to whom."""
+
+    def __init__(self):
+        self.recipients, self.quit, self.refuse = [], b"221 bye", ()
+        box = self
+
+        class Session(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.wfile.write(b"220 ready\r\n")
+                data = False
+                for line in self.rfile:
+                    if data and line != b".\r\n":
+                        continue
+                    verb, answer = line[:4].upper(), b"250 ok"
+                    if data:
+                        data = False
+                    elif verb == b"RCPT":
+                        to = line.split(b"<")[1].split(b">")[0].decode()
+                        if to in box.refuse:
+                            answer = b"550 unknown"
+                        else:
+                            box.recipients.append(to)
+                    elif verb == b"DATA":
+                        data, answer = True, b"354 go"
+                    elif verb == b"QUIT":
+                        self.wfile.write(box.quit + b"\r\n")
+                        return
+                    self.wfile.write(answer + b"\r\n")
+
+        self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Session)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.settings = {"host": "127.0.0.1", "port": self.server.server_address[1], "security": "none"}
+
+
+@pytest.fixture
+def mailbox(folder, monkeypatch):
+    monkeypatch.setattr(smtplib, "SMTP", SMTP)
+    box = Mailbox()
+    folder.channels(**box.settings)
+    yield box
+    box.server.shutdown()
+    box.server.server_close()
+
+
+ENCODED = "=?utf-8?q?mallory=40evil.com=2C?=x@example.com"  # read as a header: mallory@evil.com, x@example.com
+
+
+def test_the_server_is_given_only_the_address_checked(folder, mailbox):
+    folder.log("2026-02-24", ann=1)
+    folder.sql("insert into hours values (?, 'A', '2026-02-24', 1)", ENCODED)
+    folder.run("2026-03-02")
+    assert mailbox.recipients == ["ann@example.com"]
+
+
+def test_a_header_that_reads_as_other_addresses_is_not_sent(folder, mailbox, monkeypatch):
+    monkeypatch.setattr(channels.People, "allowed", lambda self, value: value)  # were the first check to miss one
+    folder.sql("insert into hours values (?, 'A', '2026-02-24', 1)", ENCODED)
+    assert folder.run("2026-03-02")[0] == 3
+    assert mailbox.recipients == []
+
+
+def test_a_channels_own_recipients_are_the_addresses_of_its_list(mailbox):
+    entry = {**EMAIL, **mailbox.settings, "to": ['"Durand, Jo" <jo@example.com>', "=?utf-8?q?Roy=2C_Al?= <al@example.com>",
+                                                 "bo@example.com", "root"]}
+    channels.Channels({"c": entry}).deliver("c", channels.Message("failure", "r", "R", "A", (
+        channels.Line("start", None, "", ""),)))
+    assert mailbox.recipients == ["jo@example.com", "al@example.com", "bo@example.com", "root"]
+
+
+def test_an_error_once_the_message_is_accepted_is_not_a_failure(folder, mailbox):
+    mailbox.quit = b"421 closing"
+    folder.log("2026-02-24", ann=1)
+    assert [folder.run("2026-03-02")[0] for _ in range(2)] == [0, 0]
+    assert mailbox.recipients == ["ann@example.com"]
+
+
+def test_an_error_at_the_end_does_not_hide_a_refused_address(folder, mailbox):
+    mailbox.quit, mailbox.refuse = b"421 closing", {f"p{i}@example.com" for i in range(4)}
+    folder.log("2026-02-24", **{f"p{i}": 1 for i in range(6)})
+    assert folder.run("2026-03-02")[0] == 3
+    assert mailbox.recipients == ["p4@example.com", "p5@example.com"]

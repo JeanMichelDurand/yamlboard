@@ -64,7 +64,8 @@ delivery fails although the others received the message, and they receive it aga
 is corrected.
 
 A channel with `domains` sends one message per person. An address the server refuses does not stop the others: only that
-one is tried again at the next check. After 3 other failures in a row, the rest waits for the next check. `domains` and
+one is tried again at the next check. An address holding `%`, `!` or `=?` is never written to, as a mail server or a
+header can read another domain in it. After 3 other failures in a row, the rest waits for the next check. `domains` and
 `max_people` are written in the file, not taken from the environment.
 
 ## Slack

@@ -41,8 +41,10 @@ class AddressRefused(DeliveryError):
     """The server refused this one address: the others may still be written to."""
 
 
-# One plain address: no display name, no list, no quoted part, ASCII as SMTP servers without SMTPUTF8 need.
-_LOCAL = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+# One plain address: no display name, no list, no quoted part, ASCII as SMTP servers without SMTPUTF8 need. Nor what
+# leads to another domain than the one after the @: `=?…?=`, which a header reads as other text (RFC 2047), and `%`
+# and `!`, which a mail server may read as a route (Postfix's allow_percent_hack and swap_bangpath, on by default).
+_LOCAL = r"(?!.*=\?)[A-Za-z0-9#$&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9#$&'*+/=?^_`{|}~-]+)*"
 _DOMAIN = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
 
 
