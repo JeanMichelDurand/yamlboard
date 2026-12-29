@@ -61,6 +61,7 @@ class Dialect:
     names: tuple[str, ...] = ()
     reserved = frozenset(_DUCKDB_WORDS.split()) | frozenset(_POSTGRES_WORDS.split())
     has_median = True
+    timed_dates = False  # whether a DATE column can hold a time of day
 
     @property
     def default_median(self) -> bool:
@@ -383,6 +384,7 @@ class Oracle(Dialect):
     """Oracle 12c and later (``FETCH NEXT``, ``oracle_maintained``). Unquoted names fold to upper case."""
 
     name = "oracle"
+    timed_dates = True
 
     def zoned(self, driver_type: Any) -> bool:
         # WITH LOCAL TIME ZONE is not one: it comes in the session's zone, UTC.

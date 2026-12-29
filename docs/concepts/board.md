@@ -20,6 +20,8 @@ a folder, the one you serve to others, never offers the import.
 - **Parameters.** A range is a *period ending now* (*Last hour* to *Last year*) or *Custom dates*. A period is kept
   by its name and turned into two bounds on every run, so it never goes stale. Only the periods the report's rules
   allow are offered.
+- **Filters.** On a date field, *Filters* offers the same periods, then *Custom dates*; no setting is needed in the
+  report beyond `filterable: true`.
 - **Group rows by**, **Split columns by**, **Measures**, and a grain for each date (see
   [Dates, times and grains](time.md)).
 - **Views.** *Chart*, *Map*, *Graph*, *Gantt* where the report has them, and *Detail*; *Pivot* in advanced mode. Several can be

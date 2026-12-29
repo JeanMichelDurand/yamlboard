@@ -69,6 +69,10 @@ def refresh_label(every: int | None) -> str:
     return "Off" if every is None else f"{every} s" if every < 60 else f"{every // 60} min"
 
 
+def period_label(name: str) -> str:
+    return times.PERIODS[name][0] if name in times.PERIODS else "Custom dates"
+
+
 KEEP = {"persist_state": "session"}
 EMPTY_LABELS = {Empty.GAPS: "Gaps", Empty.ZERO: "Zero", Empty.CONNECT: "Connect"}
 UNIT_LABELS = {Units.NONE: "None", Units.THOUSANDS: "Thousands (k)", Units.MILLIONS: "Millions (M)",
@@ -216,7 +220,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             options = [*offered, CUSTOM]
             period = st.sidebar.selectbox(
                 f"{start.title} – {end.title}", options, index=options.index(link_periods.get(rg.start) or settings.default_period(report, rg, offered)),
-                format_func=lambda n: times.PERIODS[n][0] if n in times.PERIODS else "Custom dates",
+                format_func=period_label,
                 key=f"{rid}:period:{rg.start}", **KEEP,
             )
             bounds = None if period == CUSTOM else times.period_bounds(period, days)
@@ -313,6 +317,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
 
     def describe(f: q.Filter) -> str:
+        if f.op == "period":
+            return f"{fields[f.field].title}: {times.PERIODS[f.values[0]][0]}"
         values = ", ".join("(empty)" if v is None else str(v) for v in f.values)
         if f.op in ("between", "not_between"):
             lo, hi = f.values
@@ -323,7 +329,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def filter_builder(field: FieldDef) -> q.Filter | None:
         """Widgets for one new filter on ``field``; the filter once complete, else None.
 
-        Dates and numbers take a range, other fields a list of values, a text field a text its values contain, any
+        Dates take a period ending now or a range, numbers a range, other fields a list of values, a text field a
+        text its values contain, any
         field can match empty (NULL) values; each one can be negated.
         """
         key = f"{rid}:new:{field.name}"
@@ -332,8 +339,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         exclude = row.segmented_control("Keep", ["Include", "Exclude"], default="Include", key=f"{key}:not",
                                         label_visibility="collapsed") == "Exclude"
         texts = ["Contains"] if field.type is FieldType.STRING else []
-        match = row.segmented_control("Match", ["Range" if ranged else "Values", *texts, "Empty"],
-                                      default="Range" if ranged else "Values", key=f"{key}:match",
+        first = "Period" if field.type.temporal else "Range" if ranged else "Values"
+        match = row.segmented_control("Match", [first, *texts, "Empty"], default=first, key=f"{key}:match",
                                       label_visibility="collapsed")
         if match is None:
             return None
@@ -342,6 +349,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if match == "Contains":
             text = st.text_input("Text", key=f"{key}:text", placeholder="Any case", width=260)
             return q.Filter(field.name, "not_contains" if exclude else "contains", (text,)) if text else None
+        if field.type.temporal and not exclude:  # a period is kept by its name: leaving one out takes its dates
+            period = st.selectbox("Period", [*q.period_names(field.type), CUSTOM], key=f"{key}:period", width=260,
+                                  index=q.period_names(field.type).index("last_7_days"), format_func=period_label)
+            if period != CUSTOM:
+                return q.Filter(field.name, "period", (period,))
         if ranged:
             row = st.container(horizontal=True)
             if field.type.temporal:  # UTC days; a timestamp keeps the whole "To" day
@@ -372,9 +384,14 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     def add_filter(new: q.Filter) -> bool:
         """Append ``new``, or merge its values into the list filter of the same kind on its field; False if it
-        changed nothing."""
+        changed nothing. A period and other dates of its field replace each other: as alternatives, a click on a bar
+        of the last 7 days would show the 7 days."""
         if new in filters:
             return False
+        dates = ("in", "between", "period")
+        if new.op in dates:
+            filters[:] = [f for f in filters if f.field != new.field or f.op not in dates
+                          or "period" not in (f.op, new.op)]
         for i, f in enumerate(filters):
             if f.op in ("in", "not_in") and (f.field, f.op) == (new.field, new.op):
                 merged = q.Filter(f.field, f.op, tuple(dict.fromkeys(f.values + new.values)))
@@ -412,7 +429,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 st.rerun()
             if len(filters) > 1:
                 st.caption("Filters on different fields must all match. On one field, a row matches any inclusion "
-                           "and no exclusion.")
+                           "and no exclusion; a period and other dates replace each other.")
         else:
             st.caption("This report has no filterable field.")
     if filters:  # what applies, readable with the expander closed
@@ -775,7 +792,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         added = [f for name, value, grain in charts.picked(chart_df, report, state, x.field,
                                                                            split and split.field, x.grain,
                                                                            split and split.grain)
-                                 if add_filter(f := q.pick_filter(fields[name], value, grain))]
+                                 if add_filter(f := q.within_period(
+                                     fields[name], q.pick_filter(fields[name], value, grain), filters))]
                         if added:  # the next run flags the Filters button
                             st.session_state[f"{rid}:filters_added"] = added
                         st.session_state[f"{rid}:page"] = 1

@@ -311,7 +311,9 @@ def values_of(name: str) -> list[Any]:
             p = dashboards.plan(c, report, shared())
             params = q.coerce_parameters(report, p.raw_params, reader_values())
             place = q.place(report, ws.url(report), params)
-            stmt = q.distinct_values(report, dialect_at(place), params, name, limit=VALUES_LIMIT,
+            stmt = q.distinct_values(report, dialect_at(place), params, name,
+                                     [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
+                                     limit=VALUES_LIMIT,
                                      columns_map=resolved_columns(place, report.model_dump_json(), params))
             found |= {v for v in fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist() if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
@@ -430,8 +432,9 @@ class Pending:
 def tune(cell: Cell, report: Report, plan: Plan) -> None:
     """The chart's own settings, over the dashboard's."""
     k = P + f"c{cell.key}:"
-    if report.ranges:
-        offered = settings.periods(report, report.ranges[0])
+    dated = None if report.ranges else dashboards.period_field(report, plan.row, plan.column)
+    if report.ranges or dated:
+        offered = settings.periods(report, report.ranges[0]) if report.ranges else q.period_names(dated.type)
         if state.get(k + "period") not in (UNSET, CUSTOM, *offered):
             state[k + "period"] = UNSET
         st.selectbox("Period", [UNSET, *offered, CUSTOM], key=k + "period", **KEEP,
