@@ -229,11 +229,13 @@ def test_no_part_of_a_password_that_is_not_encoded_shows(monkeypatch, caplog, dr
 
 
 @pytest.mark.parametrize("url, shown", [
-    ("duckdb:///md:x?motherduck_token=S3cr", "duckdb:///md%3Ax?motherduck_token=***"),
+    ("duckdb:///x.duckdb?motherduck_token=S3cr", "duckdb:///x.duckdb?motherduck_token=***"),
     ("postgresql+psycopg://u@h/db?password=S3cr&sslmode=require", "postgresql+psycopg://u@h/db?password=***&sslmode=require"),
     ("mssql+pyodbc:///?odbc_connect=SERVER%3Dh%3BPWD%3DS3cr", "mssql+pyodbc:///?odbc_connect=***"),
-    ("duckdb:///md:x?motherduck_token=${TOK}", "duckdb:///md%3Ax?motherduck_token=${TOK}"),
+    ("duckdb:///x.duckdb?motherduck_token=${TOK}", "duckdb:///x.duckdb?motherduck_token=${TOK}"),
     ("postgresql://DOM/u:S3cr@h/db", "postgresql://***@h/db"),
+    ("postgresql://r:S3cr@h/db?password=S3cr@S3cr", "postgresql://***"),
+    ("postgresql://h:5432/db?user=ann@x.com&password=S3cr@S3cr", "postgresql://***"),
     ("postgresql://u:S3cr@S3cr@h/db?password=S3cr", "postgresql://***@h/db?password=***")])
 def test_a_shown_url_hides_what_its_options_and_login_hold(url, shown):
     assert engine_module.shown_url(url) == shown
