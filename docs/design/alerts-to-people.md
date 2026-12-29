@@ -88,7 +88,7 @@ with `send_to` write to nobody.
 
 | Case | What happens |
 |---|---|
-| An address that is not allowed | Not sent. `operations` is told how many, not who. The command's output names them. Exit code 3 |
+| An address that is not allowed, whatever its value | Not sent. `operations` is told how many, not who. The command's output names them. Exit code 3 |
 | Rows with no address | Not sent. `operations` is told that there are some: without an address, they cannot be told apart. Exit code 3 |
 | An address written in several ways (`Ann@`, `ann@`, outer spaces) | Not sent: the database added up each one alone, so each value is a part of the person's. `operations` is told how many, and to use `lower(trim(…))` in the report's SQL. Exit code 3 |
 | The state file cannot be locked (a disk without file locks) | Nobody is written to, and `operations` is told. Exit code 3 |
