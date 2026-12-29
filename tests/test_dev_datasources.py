@@ -141,6 +141,19 @@ def test_no_secret_of_an_odbc_string_is_written(tmp_path, monkeypatch, odbc):
         assert dd.plan(f, "default", url).line is None
 
 
+def test_a_client_keys_password_in_the_url_is_not_written(tmp_path):
+    f = tmp_path / "datasources.yml"
+    saved(f, "default", "mssql+pyodbc://u:pw1@h/db?driver=X&ClientKey=file:/k.pem,password:Zq9")
+    assert "Zq9" not in f.read_text() and "pw1" not in f.read_text()
+
+
+@pytest.mark.parametrize("key", ["SERVER", "Servername", "Failover_Partner"])
+def test_two_odbc_servers_are_two_connections(tmp_path, key):
+    f, url = tmp_path / "datasources.yml", "mssql+pyodbc:///?odbc_connect={}%3D{}%3BPWD%3Dx"
+    saved(f, "default", url.format(key, "prod"))
+    assert saved(f, "default", url.format(key, "dev")).line is not None
+
+
 def test_an_odbc_variable_in_braces_is_kept(tmp_path):
     url = "mssql+pyodbc:///?odbc_connect=SERVER%3Dp%3BPWD%3D%7B${MYPW}%7D"
     assert saved(tmp_path / "datasources.yml", "default", url).variables == ()

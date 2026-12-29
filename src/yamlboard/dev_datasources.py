@@ -27,11 +27,12 @@ MAX_ENTRIES, MAX_READ = 5000, 300  # the files and folders looked at for other r
 # A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
 _SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
                          r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$", re.IGNORECASE)
-_SECRET_VALUE = re.compile(r"(pwd|password)\s*=", re.IGNORECASE)
+_SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]", re.IGNORECASE)
 # One ``key=value;`` of an ODBC string: a value in braces can hold a ``;``.
 _PAIR = re.compile(r"(\s*([^;={}]+?)\s*=\s*)(\{(?:[^}]|\}\})*\}|[^;]*?)(\s*(?:;|\Z))|(\s*;)")
 # What is written of it: any other key's value becomes a variable, as drivers have many names for a secret.
-_HARMLESS = frozenset(("driver", "server", "address", "addr", "network address", "data source", "dsn", "filedsn",
+_HARMLESS = frozenset(("driver", "server", "servername", "failover_partner", "address", "addr",
+                       "network address", "data source", "dsn", "filedsn",
                        "database", "initial catalog", "uid", "user id", "user", "port", "encrypt", "authentication",
                        "trustservercertificate", "trusted_connection", "integrated security", "applicationintent",
                        "multisubnetfailover", "app", "application name", "wsid", "connection timeout", "login timeout",
