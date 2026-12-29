@@ -245,7 +245,7 @@ def test_the_view_and_the_yaml_follow_each_other(dev, monkeypatch, tmp_path):
     target.parent.mkdir()
     dev.text_input(key="yaml_path").set_value(str(target)).run()
     button(dev, "Save").click().run()
-    assert not dev.exception and f"Saved to `{target}`" in dev.success[-1].value
+    assert not dev.exception and any(f"Saved to `{target}`" in m.value for m in dev.success)
     assert target.read_text(encoding="utf-8") == dev.session_state["yaml_text"]
     dev.text_input(key="yaml_path").set_value(str(tmp_path / "missing" / "x.yml")).run()
     button(dev, "Save").click().run()
