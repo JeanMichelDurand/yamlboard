@@ -462,8 +462,6 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     col_fields = [f.name for f in fields.values() if f.groupable_columns]
     measures = settings.measures(report)
     view = report.view
-    CHART_NAMES = {ChartType.COLUMN_STACKED: "Stacked column", ChartType.BAR_STACKED: "Stacked bar",
-                   ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar"}
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
     top = st.container(horizontal=True, vertical_alignment="bottom", key=f"{rid}:controls")
@@ -480,7 +478,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if "Chart" in modes:
         kind = top.selectbox(
             "Chart", list(ChartType), index=list(ChartType).index(view.chart), key=f"{rid}:chart", width=170, **URL,
-            format_func=lambda c: CHART_NAMES.get(c, c.value.capitalize()),  # a selectbox shows no icon markup
+            format_func=charts.chart_name,  # a selectbox shows no icon markup
         )
     aggregated = "Chart" in modes or "Pivot" in modes
     mapped = "Map" in modes or "Graph" in modes

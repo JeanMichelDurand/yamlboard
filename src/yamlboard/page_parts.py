@@ -3,6 +3,7 @@ their pages differ only in how they run SQL."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -14,11 +15,13 @@ from yamlboard import query as q
 from yamlboard.schema import Aggregation, FieldType, Grain, Parameter, Report
 
 
-def param_widget(p: Parameter, report: Report) -> Any:
+def param_widget(p: Parameter, report: Report, values: Mapping[str, Any] | None = None) -> Any:
+    """``values``: what the widgets open on, by parameter, over the defaults."""
+    values = st.session_state.get("tested_params", {}) if values is None else values
     key = f"report_param:{report.id}:{p.name}"
     label = p.title + (" *" if p.required else "")
     try:  # the value last run on the Query page, where the bind may have had another type
-        tested = q.coerce(p.type, st.session_state.tested_params.get(p.name))
+        tested = q.coerce(p.type, values.get(p.name))
     except (TypeError, ValueError):
         tested = None
     default = tested if tested is not None else q.coerce(p.type, p.default)
@@ -37,7 +40,7 @@ def param_widget(p: Parameter, report: Report) -> Any:
 def field_frame(report: Report) -> pd.DataFrame:
     """What each result column allows, one row per field."""
     return pd.DataFrame([{
-        "field": f.name, "type": f.type.value, "visible": f.visible, "filter": f.filterable, "rows": f.groupable_rows,
+        "field": f.name, "label": f.label or "", "type": f.type.value, "visible": f.visible, "filter": f.filterable, "rows": f.groupable_rows,
         "columns": f.groupable_columns, "grains": [g.value for g in f.grains],
         "measures": [a.value for a in f.measures],
         "colors": ", ".join(f"{v} {c}" for v, c in f.colors.items()),
@@ -48,6 +51,8 @@ def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
     """``field_frame`` shown; with ``key``, an editor of it (the dev app), and the table as edited."""
     df = field_frame(report)
     config = {
+        "field": st.column_config.TextColumn("Field", help="The SQL's column"),
+        "label": st.column_config.TextColumn("Label", help="What the board shows; empty: the field's name"),
         "type": st.column_config.SelectboxColumn("Type", options=[t.value for t in FieldType], required=True),
         "visible": st.column_config.CheckboxColumn("Shown", help="In the detail, before any column is picked"),
         "filter": st.column_config.CheckboxColumn("Filter"),
@@ -68,7 +73,7 @@ def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
 
 def field_edits(df: pd.DataFrame) -> dict[str, dict[str, Any]]:
     """``fields_table``'s rows as ``discover.with_fields`` takes them, by field name."""
-    return {r["field"]: {"type": r["type"], "visible": bool(r["visible"]), "filterable": bool(r["filter"]),
+    return {r["field"]: {"label": (r["label"] or "").strip(), "type": r["type"], "visible": bool(r["visible"]), "filterable": bool(r["filter"]),
                          "groupable_rows": bool(r["rows"]), "groupable_columns": bool(r["columns"]),
                          "grains": list(r["grains"] or []), "measures": list(r["measures"] or [])}
             for r in df.to_dict("records")}

@@ -1,0 +1,216 @@
+"""The report editor (report_editor.py, report_forms.py): a report changed from its own page, and a new one."""
+
+import shutil
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import yaml
+
+from tests.conftest import EXAMPLES
+from yamlboard import board, page_parts, yaml_edit
+from yamlboard import report_forms as forms
+from yamlboard.schema import ChartType, ReportError, load_report, parse_report
+
+APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    out = tmp_path / "reports"
+    shutil.copytree(EXAMPLES, out)
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(out))
+    monkeypatch.setenv("YAMLBOARD_EDIT", "1")
+    board._workspace.clear()
+    yield out
+    board._workspace.clear()
+
+
+@pytest.fixture
+def app(folder):
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.session_state["report"] = "sales"
+    return at.run()
+
+
+def keys(at, kind="button"):
+    return {w.key for w in at.get(kind)}
+
+
+def errors(at):
+    assert not at.exception, at.exception
+    return [e.value for e in at.error]
+
+
+def yaml_area(at):
+    return next(w for w in at.text_area if str(w.key).startswith("yb:edit:yaml:"))
+
+
+def test_no_button_without_edit(app, monkeypatch):
+    assert {"yb:edit_open", "yb:edit_new"} <= keys(app)
+    monkeypatch.delenv("YAMLBOARD_EDIT")
+    app.run()
+    assert not {"yb:edit_open", "yb:edit_new"} & keys(app)
+
+
+def test_a_title_changed_and_saved(app, folder):
+    file = folder / "sales.yml"
+    before = file.read_text(encoding="utf-8")
+    app.button(key="yb:edit_open").click().run()
+    assert not errors(app) and app.button(key="yb:edit_save").disabled
+    app.text_input(key="yb:edit:title:0").input("Sales: 2026").run()
+    assert not errors(app) and file.read_text(encoding="utf-8") == before
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and "yb:edit_save" not in keys(app)
+    assert app.title[0].value == "Sales: 2026"
+    lines = set(file.read_text(encoding="utf-8").splitlines()) ^ set(before.splitlines())
+    assert lines == {"title: Sales", "title: 'Sales: 2026'"}
+
+
+def test_cancel_writes_nothing(app, folder):
+    before = (folder / "sales.yml").read_bytes()
+    app.button(key="yb:edit_open").click().run()
+    app.text_input(key="yb:edit:title:0").input("Other").run()
+    app.button(key="yb:edit_cancel").click().run()
+    assert not errors(app) and app.title[0].value == "Sales" and (folder / "sales.yml").read_bytes() == before
+
+
+def test_the_page_s_view_becomes_the_opening_one(app, folder):
+    app.selectbox(key="sales:chart").set_value(ChartType.BAR).run()
+    app.button(key="yb:edit_open").click().run()
+    app.button(key="yb:edit_view").click().run()
+    assert not errors(app) and app.button(key="yb:edit_view").disabled
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app)
+    assert load_report(folder / "sales.yml").view.chart is ChartType.BAR
+    assert app.selectbox(key="sales:chart").value is ChartType.BAR
+
+
+def test_the_sql_is_tested_and_the_report_follows_it(app, folder):
+    app.button(key="yb:edit_open").click().run()
+    sql = app.text_area(key="yb:edit:sql:0")
+    sql.input("select nothing from nowhere").run()
+    app.button(key="yb:edit_run").click().run()
+    assert any("nowhere" in e for e in errors(app))
+    app.text_area(key="yb:edit:sql:0").input(
+        "SELECT order_date, region, amount, 1 AS extra FROM "
+        "(VALUES (current_date, 'North', 3)) t(order_date, region, amount) WHERE region = :zone").run()
+    assert any("zone" in e for e in errors(app)) and app.button(key="yb:edit_save").disabled
+    app.button(key="yb:edit_params").click().run()
+    app.text_input(key="report_param:sales:zone").input("North").run()
+    app.button(key="yb:edit_run").click().run()
+    assert not any("zone" in e for e in errors(app))
+    app.button(key="yb:edit_columns").click().run()
+    names = [f["name"] for f in yaml.safe_load(yaml_area(app).value)["result_columns"]]
+    assert "extra" in names
+
+
+def test_an_invalid_yaml_is_never_saved(app, folder):
+    before = (folder / "sales.yml").read_bytes()
+    app.button(key="yb:edit_open").click().run()
+    text = yaml_area(app).value
+    yaml_area(app).input(text + "\nview: {rows: [nope]}\n").run()
+    assert errors(app) and app.button(key="yb:edit_save").disabled
+    yaml_area(app).input(text + "\nview: [").run()
+    assert errors(app) and app.button(key="yb:edit_save").disabled
+    yaml_area(app).input(text.replace("as amount\n", "as total\n", 1)).run()
+    assert not errors(app)
+    app.button(key="yb:edit_save").click().run()  # it loads, but its query has no such column
+    assert "the query does not run" in errors(app)[0] and (folder / "sales.yml").read_bytes() == before
+
+
+def test_a_file_changed_meanwhile_is_not_overwritten(app, folder):
+    app.button(key="yb:edit_open").click().run()
+    app.text_input(key="yb:edit:title:0").input("Mine").run()
+    (folder / "sales.yml").write_text((folder / "sales.yml").read_text() + "# theirs\n")
+    app.button(key="yb:edit_save").click().run()
+    assert "changed by someone else" in errors(app)[0] and (folder / "sales.yml").read_text().endswith("# theirs\n")
+
+
+def test_filters_stay_after_a_save(app):
+    from yamlboard.query import Filter
+    app.session_state["sales:filters"] = [Filter("region", "in", ("North",))]
+    app.button(key="yb:edit_open").click().run()
+    app.text_input(key="yb:edit:title:0").input("Kept").run()
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and app.session_state["sales:filters"] == [Filter("region", "in", ("North",))]
+
+
+def test_a_new_report_from_a_query(app, folder):
+    app.button(key="yb:edit_new").click().run()
+    app.text_input(key="yb:edit_title").input("Sales").run()
+    app.segmented_control(key="yb:edit_from").set_value("A query").run()
+    app.text_area(key="yb:edit_query").input("SELECT 'a' AS kind, 3 AS amount").run()
+    app.button(key="yb:edit_continue").click().run()
+    assert not errors(app)
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and app.session_state["report"] == "sales-2"
+    assert load_report(folder / "sales-2.yml").title == "Sales"
+
+
+# --- what the forms write ---------------------------------------------------------------------------------------------
+
+def test_a_field_s_line_is_the_only_one_written(folder):
+    text = (folder / "sales.yml").read_text(encoding="utf-8")
+    report, doc = parse_report(text), yaml.safe_load(text)
+    frame = page_parts.field_frame(report)
+    before = page_parts.field_edits(frame)
+    assert forms.with_fields(doc["result_columns"], before, before) == doc["result_columns"]
+    frame.loc[0, "label"] = "When"
+    out = yaml_edit.rewrite(text, {**doc, "result_columns": forms.with_fields(doc["result_columns"], before, page_parts.field_edits(frame))})
+    assert parse_report(out).fields[0].label == "When"
+    assert set(out.splitlines()) ^ set(text.splitlines()) == {"    label: Order date", "    label: When"}
+
+    items = [{"mapping": "a", "type": "date", "agregationLigne": True, "grains": "all"}, {"name": "b", "groupable": True, "rule": 1}]
+    edit = {"label": "", "type": "date", "visible": True, "filterable": False, "groupable_rows": True,
+            "groupable_columns": False, "grains": [], "measures": ["count"]}
+    was = {"a": edit, "b": edit | {"groupable_columns": True}}
+    assert forms.with_fields(items, was, {"a": edit | {"groupable_columns": True}, "b": edit | {"type": "number"}}) == [
+        {"mapping": "a", "type": "date", "grains": "all", "groupable": True},
+        {"name": "b", "rule": 1, "type": "number", "groupable_rows": True}]
+
+
+PARAMS = """\
+id: r
+title: R
+sql: select :a as a, :b as b, :c as c
+parameters:
+  - {mapping: a, type: date, note: mine}  # kept
+  - {name: b, type: date, required: true}
+  - {name: c, type: integer, default: 5}
+ranges: [{paramsId: a, end: b}]
+result_columns: [{name: a}, {name: b}, {name: c}]
+"""
+
+
+def test_parameters_and_ranges():
+    report, doc = parse_report(PARAMS), yaml.safe_load(PARAMS)
+    before = forms.parameter_frame(report)
+    assert forms.with_parameters(doc["parameters"], before, before) == doc["parameters"]
+    after = before.copy()
+    after.loc[0, "name"], after.loc[1, "required"], after.loc[2, "default"] = "z", False, "7"
+    after.loc[3] = ["d", pd.NA, "string", pd.NA, pd.NA]
+    after.loc[4] = [pd.NA] * 5
+    assert forms.with_parameters(doc["parameters"], before, after) == [
+        {"mapping": "z", "type": "date", "note": "mine"}, {"name": "b", "type": "date"},
+        {"name": "c", "type": "integer", "default": 7}, {"name": "d", "type": "string"}]
+    assert [p["name"] for p in forms.with_parameters(doc["parameters"], before, before.drop(index=0))] == ["b", "c"]
+    spans = forms.range_frame(report)
+    changed = spans.copy()
+    changed.loc[0, "field"] = "a"
+    assert forms.with_ranges(doc["ranges"], spans, changed) == [{"paramsId": "a", "end": "b", "field": "a"}]
+    empty = parse_report("id: r\ntitle: R\nsql: select 1 as a\nresult_columns: [{name: a}]")
+    assert forms.range_frame(empty).empty and forms.with_parameters([], forms.parameter_frame(empty), after.loc[[3]]) == [
+        {"name": "d", "type": "string"}]
+
+
+@pytest.mark.parametrize("change, tab", [
+    ({"view": {"rows": ["nope"]}}, "Chart"), ({"sql": "select :x as a"}, "SQL"), ({"sql": "select 1 as a"}, "SQL"),
+    ({"ranges": [{"start": "q", "end": "a"}]}, "Settings"), ({"result_columns": [{"name": "a", "type": "nope"}]}, "Fields"),
+    ({"map": {"lat": "x", "lon": "y"}}, "YAML"), ({"parameters": [{"type": "date"}]}, "Settings")])
+def test_a_mistake_is_shown_in_its_tab(change, tab):
+    with pytest.raises(ReportError) as e:
+        parse_report(yaml.safe_dump(yaml.safe_load(PARAMS) | change), "report")
+    assert tab in {forms.tab_of(p) for p in forms.problems_of(e.value)}
