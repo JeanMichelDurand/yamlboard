@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import duckdb
 import yaml
 from sqlalchemy import make_url
 
@@ -147,9 +148,13 @@ def _parts(url: str) -> tuple[Any, dict[str, str]]:
         return url, {}
     database = u.database
     if database and u.get_backend_name() in ("duckdb", "sqlite", "excel") and not database.startswith((":", "file:", "md:")):
-        # The file it opens: the system follows a link before the ``..`` after it, where SQLAlchemy has already taken
-        # that ``..`` out of a plain SQLite path, as text.
-        database = os.path.abspath(database) if u.get_backend_name() == "sqlite" else os.path.realpath(database)
+        # The file it opens. The system follows a link before the ``..`` after it, where SQLAlchemy, for a plain SQLite
+        # path, and DuckDB 2 take ``lnk/..`` out as text.
+        kind = u.get_backend_name()
+        if kind == "sqlite" or (kind == "duckdb" and int(duckdb.__version__.split(".")[0]) >= 2):
+            database = os.path.abspath(database)
+        if kind != "sqlite":
+            database = os.path.realpath(database)
     query, tokens = [], {}
     for key, value in sorted(u.query.items()):
         if key.lower() == "motherduck_token":
