@@ -357,12 +357,13 @@ def changes(readings: Mapping[str, bool | None], told: Mapping[str, dict], remin
 def people_changes(readings: Mapping[str, bool | None], told: Mapping[str, dict], alert: Alert, period: str,
                    at: datetime) -> tuple[dict[str, str], list[str]]:
     """What each person is to be told, by group: start or reminder; and the groups to forget, without a word. A new
-    period starts again, and a period has at most ``max_reminders``."""
+    period starts again, and a period has at most ``max_reminders``: what was told is kept to its end, so that a value
+    going back and forth over the limit does not start each time. Without a period, an alert that ends is forgotten."""
     current = {k: v for k, v in told.items() if v.get("period", "") == period}
     most = MAX_REMINDERS if alert.max_reminders is None else alert.max_reminders
     events = {k: e for k, e in changes(readings, current, alert.remind, at).items()
               if e == "start" or e == "reminder" and current[k].get("reminders", 0) < most}
-    over = [k for k in told if k not in current or readings.get(k) is False or not period and k not in readings]
+    over = [k for k in told if k not in current or not period and readings.get(k, False) is False]
     return events, over
 
 
@@ -512,23 +513,39 @@ class _Run:
             print(f"FAIL   channel {channel!r} is not defined", file=sys.stderr)
             self.delivery_failed = True
             return
-        usable: dict[str, str] = {}  # key -> address
+        # A person's case and outer spaces are dropped from the key, so that a change of them is not a new start.
+        usable: dict[str, tuple[str, str, Reading]] = {}  # key -> person, address, reading
+        spellings: dict[str, set[str]] = {}  # by person
         refused = set()
-        for key, reading in readings.items():
+        for reading in readings.values():
             value = reading.group[0]
             if value is None or not str(value).strip():
                 why.append("some rows have no address")
                 continue
             try:
-                usable[key] = who.allowed(value)
+                to = who.allowed(value)
             except ValueError as e:
                 if reading.on and value not in refused:
                     refused.add(value)
                     print(f"FAIL   {report.id} / {alert.name}: {_one_line(value)!r}: {e}", file=sys.stderr)
+                continue
+            person = to.lower()
+            spellings.setdefault(person, set()).add(str(value))
+            usable[_key((person, reading.group[1]))] = person, to, reading
         if refused:
             why.append(f"{len(refused)} refused address{'es' if len(refused) > 1 else ''}")
+        # The database added up each spelling alone, and parts of a value say nothing about the whole (an average, or a
+        # value to split by): such a person's readings count as unknown.
+        parts = {person for person, ways in spellings.items() if len(ways) > 1}
+        for person in sorted(parts):
+            print(f"FAIL   {report.id} / {alert.name}: {person!r} is written in {len(spellings[person])} ways",
+                  file=sys.stderr)
+        if parts:
+            why.append(f"{len(parts)} address{'es' if len(parts) > 1 else ''} written in several ways (case or spaces), "
+                       f"each with a part of the rows: use lower(trim({alert.send_to})) in the report's SQL")
         told = self.told("alerts", report.id, alert.name, channel)
-        events, over = people_changes({k: readings[k].on for k in usable}, told, alert, period, self.at)
+        now = {k: None if person in parts else reading.on for k, (person, _, reading) in usable.items()}
+        events, over = people_changes(now, told, alert, period, self.at)
         for key in over:
             if key not in events:
                 del told[key]
@@ -536,11 +553,11 @@ class _Run:
         measured = field.title if field else "Rows"
         by_person: dict[str, dict[str, str]] = {}
         for key, event in events.items():
-            by_person.setdefault(usable[key].casefold(), {})[key] = event
+            by_person.setdefault(usable[key][0], {})[key] = event
         for mine in by_person.values():
-            to = usable[next(iter(mine))]
-            lines = tuple(Line(event, self._label(report, alert, readings[k].group[1]),
-                               f"{measured}: {readings[k].value}", "") for k, event in mine.items())
+            to = usable[next(iter(mine))][1]
+            lines = tuple(Line(event, self._label(report, alert, usable[k][2].group[1]),
+                               f"{measured}: {usable[k][2].value}", "") for k, event in mine.items())
             message = Message("alert", report.id, report.title, alert.name, lines, limit_text(alert), period,
                               alert.message, to=to if self.test_to is None else self.test_to,
                               test_for="" if self.test_to is None else to)

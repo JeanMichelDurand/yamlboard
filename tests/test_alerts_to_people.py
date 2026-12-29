@@ -125,7 +125,26 @@ def test_no_word_once_it_is_done(folder):
     folder.run("2026-03-02")
     folder.log("2026-02-25", ann=40)
     assert folder.run("2026-03-03") == (0, ["bob@example.com"])
-    assert "ann@" not in folder.state.read_text()
+    folder.run("2026-03-10")
+    assert "ann@" not in folder.state.read_text()  # kept to the end of the period, for its reminders
+
+
+def test_crossing_the_limit_again_counts_as_a_reminder(folder):
+    def days(first, last):
+        told = []
+        for d in range(first, last):  # late one day, not the next
+            folder.sql("delete from hours")
+            folder.log("2026-02-24", ann=1 if d % 2 == 0 else 40)
+            folder.log("2026-03-03", ann=1)
+            told.append(bool(folder.run(f"2026-03-{d:02}")[1]))
+        return told
+
+    folder.report({**ALERT, "max_reminders": 1})
+    assert days(2, 9) == [True, False, True, False, False, False, False]
+    assert days(9, 10) == [True]  # another period
+    folder.state.unlink()
+    folder.report({k: v for k, v in ALERT.items() if k != "remind"})
+    assert days(2, 9) == [True] + [False] * 6
 
 
 def test_whoever_is_no_longer_listed_is_not_written_to(folder):
@@ -153,11 +172,44 @@ def test_nothing_logged_adds_up_to_zero(folder):
 def test_by_splits_a_persons_lines(folder):
     folder.report({**ALERT, "by": "project"})
     folder.sql("insert into hours values ('ann@example.com', 'A', '2026-02-24', 1), "
-               "('ann@example.com', 'B', '2026-02-24', 2), ('Ann@example.com', 'C', '2026-02-24', 3)")
+               "('ann@example.com', 'B', '2026-02-24', 2), ('ann@example.com', 'C', '2026-02-24', 3)")
     folder.run("2026-03-02")
     (mail,) = folder.server.sent
     for line in ("Project: A: Hours: 1 ", "Project: B: Hours: 2 ", "Project: C: Hours: 3 "):
         assert line in mail.get_content()
+
+
+@pytest.mark.parametrize("other", ["Ann@example.com", "ann@Example.com", " ann@example.com "])
+@pytest.mark.parametrize("by", [None, "project"])
+def test_two_spellings_of_an_address_are_not_written_to(folder, capsys, other, by):
+    """Each spelling has a part of the person's rows: 20 and 20 hours are not two weeks under 35."""
+    folder.report({**ALERT, "by": by})
+    folder.log("2026-02-24", ann=20, bob=1)
+    folder.sql("insert into hours values (?, 'B', '2026-02-24', 20)", other)
+    assert folder.run("2026-03-02") == (3, ["bob@example.com", "it@example.com"])
+    ops = next(m for m in folder.server.sent if m["To"] == "it@example.com").get_content()
+    assert "1 address written in several ways" in ops and "lower(trim(" in ops and "ann" not in ops.lower()
+    assert "ann@example.com" in capsys.readouterr().err
+    folder.sql("update hours set email = lower(trim(email))")
+    assert folder.run("2026-03-02")[1] == (["it@example.com"] if by is None else ["ann@example.com", "it@example.com"])
+
+
+def test_two_spellings_are_said_even_when_neither_is_over_the_limit(folder):
+    folder.report({**ALERT, "when": {"above": 35}})
+    folder.log("2026-02-24", ann=20)
+    folder.sql("insert into hours values ('Ann@example.com', 'B', '2026-02-24', 20)")
+    assert folder.run("2026-03-02") == (3, ["it@example.com"])
+
+
+@pytest.mark.parametrize("period", ["last_week", None])
+def test_a_change_of_spelling_is_not_a_new_start(folder, period):
+    folder.report({**{k: v for k, v in ALERT.items() if k != "remind"}, "period": period})
+    folder.log("2026-02-24", ann=1)
+    assert folder.run("2026-03-02")[1] == ["ann@example.com"]
+    folder.sql("insert into hours values ('ANN@example.com', 'B', '2026-02-24', 1)")
+    assert folder.run("2026-03-02")[1] == ["it@example.com"]
+    folder.sql("update hours set email = 'Ann@Example.com '")
+    assert folder.run("2026-03-02")[1] == ["it@example.com"]  # works again; and she knows already
 
 
 @pytest.mark.parametrize("value", [

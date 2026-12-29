@@ -65,7 +65,11 @@ No link to the board: its report may show everybody's rows. The author's message
 
 ## When
 
-- When the alert starts for them, then at each `remind`, at most `max_reminders` times (default 3).
+- When the alert starts for them, then at each `remind`, at most `max_reminders` times (default 3). A change of case in an address is not a new start.
+- **Going back and forth over the limit is not a new start.** Within a period, an alert that ends and comes back counts
+  as a reminder: it waits for `remind`, and for nothing more once `max_reminders` is reached. With `by`, this is per
+  value. An alert without `period` has no end to count to: it is forgotten when it ends, and starts again if it comes
+  back.
 - **A new period starts again.** Someone who misses two weeks in a row is told about each. Alerts to a channel do not
   do this: still on, they stay silent without `remind`.
 - **Nothing when it ends.** They know they filled it in.
@@ -81,6 +85,7 @@ that started at 9:01 yesterday and at 9:00 today sent nothing today. A tolerance
 |---|---|
 | An address that is not allowed | Not sent. `operations` is told how many, not who. The command's output names them. Exit code 3 |
 | Rows with no address | Not sent. `operations` is told that there are some: without an address, they cannot be told apart. Exit code 3 |
+| An address written in several ways (`Ann@`, `ann@`, outer spaces) | Not sent: the database added up each one alone, so each value is a part of the person's. `operations` is told how many, and to use `lower(trim(…))` in the report's SQL. Exit code 3 |
 | The server is down | After 3 failures in a row, the others wait for the next check. Exit code 3 |
 | The connection fails after the server accepted a message | Sent: it is not sent again |
 | The server refuses one address | The others are sent. That one is tried again at the next check. Exit code 3 |
@@ -98,7 +103,8 @@ A person's leader sees who is late through a second alert on the same report, wi
 
 ## Personal data
 
-The state file holds the addresses of the people told, until their alert ends: protect it as the data. The message is a
+The state file holds the addresses of the people told, in lower case, until the next period (without `period`, until
+their alert ends): protect it as the data. The message is a
 reminder about one's own record; it is not a measure of performance. Whoever sets it up checks the local rules on
 monitoring staff.
 
