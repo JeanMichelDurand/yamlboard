@@ -245,6 +245,47 @@ def test_too_many_people_and_nobody_is_written_to(folder):
     assert folder.run("2026-03-02") == (0, [])
 
 
+def ops_told(folder, today):
+    """What operations is sent by a run: its subject, and its error."""
+    folder.run(today)
+    return [(m["Subject"].split(":")[0], m.get_content().split("Error: ")[-1].strip()) for m in folder.server.sent
+            if m["To"] == "it@example.com"]
+
+
+def test_operations_is_told_when_the_reasons_change(folder):
+    folder.report({k: v for k, v in ALERT.items() if k != "remind"})
+    folder.sql("insert into hours values (null, 'A', '2026-02-24', 1)")
+    no_address = "not everyone could be written to: some rows have no address"
+    too_many = "3 people to write to, more than `max_people` (2): nobody was"
+    assert ops_told(folder, "2026-03-02") == [("[yamlboard] Check failed", no_address)]
+    folder.channels(max_people=2)
+    folder.log("2026-02-24", ann=1, bob=1, cid=1)
+    assert ops_told(folder, "2026-03-02") == [("[yamlboard] Check failed", f"{no_address}; {too_many}")]
+    assert ops_told(folder, "2026-03-02") == []
+    folder.channels()
+    assert ops_told(folder, "2026-03-02") == [("[yamlboard] Check still fails", no_address)]  # the other one is over
+    folder.sql("insert into hours values (null, 'B', '2026-02-24', 1), ('mallory', 'B', '2026-02-24', 1)")
+    assert [x[0] for x in ops_told(folder, "2026-03-02")] == ["[yamlboard] Check failed"]
+    folder.sql("insert into hours values ('mallory2', 'B', '2026-02-24', 1)")
+    assert ops_told(folder, "2026-03-02") == []  # one more of the same kind
+    folder.sql("delete from hours where email is null or email like 'mallory%'")
+    assert [x[0] for x in ops_told(folder, "2026-03-02")] == ["[yamlboard] Check works again"]
+
+
+def test_a_failed_check_does_not_hide_the_next_problem(folder):
+    folder.report({k: v for k, v in ALERT.items() if k != "remind"})
+    folder.channels(max_people=1)
+    folder.log("2026-02-24", ann=1, bob=1)
+    folder.sql("alter table hours rename to gone")
+    assert "does not exist" in ops_told(folder, "2026-03-02")[0][1]
+    state = json.loads(folder.state.read_text())  # as 1.8.0 wrote it: a failed check was the only kind
+    del state["failures"]["hours"]["Timesheet to complete"]["ops"][""]["kinds"]
+    folder.state.write_text(json.dumps(state))
+    assert ops_told(folder, "2026-03-02") == []
+    folder.sql("alter table gone rename to hours")
+    assert "max_people" in ops_told(folder, "2026-03-02")[0][1]
+
+
 def test_a_refused_address_does_not_stop_the_others_and_is_tried_again(folder):
     folder.log("2026-02-24", **{f"p{i}": 1 for i in range(6)})
     folder.server.refused = {f"p{i}@example.com" for i in range(5)}

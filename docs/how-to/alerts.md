@@ -118,7 +118,8 @@ monitoring people at work that apply to you.
 - When an alert starts, and when it ends. Not at each check. One message lists every group that changed.
 - A reminder while it lasts, if the alert has `remind`. A run up to 5 minutes early still sends it.
 - When a check fails (the database is down, the SQL no longer runs, a report does not load), the `operations`
-  channel is told, then told again when it works. Without that channel only the exit code says so. A report limited
+  channel is told, then told again when it works, or when the reason is of another kind (an address
+  missing, then too many people). Without that channel only the exit code says so. A report limited
   by `rights` sends no database error text, which can quote its data.
 
 ## Run it

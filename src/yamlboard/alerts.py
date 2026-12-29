@@ -337,7 +337,7 @@ def _early(remind: int) -> timedelta:
 def _sent(event: str, entry: Mapping[str, Any], remind: int | None, at: datetime) -> str:
     """What to note as sent now: a reminder sent early counts from when it was due, or each would be earlier."""
     due = _due(entry, remind) if event == "reminder" else None
-    return times.iso(max(at, due) if due else at)
+    return times.iso(due if due and at < due <= at + _early(remind) else at)
 
 
 def changes(readings: Mapping[str, bool | None], told: Mapping[str, dict], remind: int | None,
@@ -385,7 +385,8 @@ class _Run:
     def __init__(self, channels: Channels, path: Path, dry_run: bool, test_to: str | None = None):
         self.channels, self.path, self.dry_run, self.test_to = channels, path, dry_run, test_to
         self.mail: dict[str, list[_Mail]] = {}  # by channel, sent once every alert is checked
-        self.unsent: dict[tuple[str, str], list[str]] = {}  # by report and alert: why some people were not told
+        # By report and alert, why some people were not told: a kind of reason, and its text.
+        self.unsent: dict[tuple[str, str], list[tuple[str, str]]] = {}
         self.personal: list[tuple[Report, Alert]] = []
         self.check_failed = self.delivery_failed = False
         self.refused = False  # the last failure was one person's address
@@ -445,9 +446,11 @@ class _Run:
         self.save()
 
     def failure(self, report: str, title: str, alert: str, error: str | None, remind: int | None = None,
-                private: bool = False, delivery: bool = False) -> None:
+                private: bool = False, delivery: bool = False,
+                kinds: tuple[str, ...] = ("check",)) -> None:
         """Tell the operations channel that a check failed, or (``error`` None) that it works again. ``private``:
-        the reason is printed but not sent. ``delivery``: it ran, but not everyone could be told."""
+        the reason is printed but not sent. ``delivery``: it ran, but not everyone could be told. ``kinds``: of what
+        reasons; when they change, the channel is told again, or a known problem would hide another."""
         if error is not None:
             self.check_failed |= not delivery
             self.delivery_failed |= delivery
@@ -457,12 +460,16 @@ class _Run:
             return
         told = self.told("failures", report, alert, channel)
         events = changes({"": error is not None}, told, remind, self.at)
+        if error is not None and told:
+            known = set(told[""].get("kinds", ("check",)))  # 1.8.0 kept none, and knew only this one
+            if known != set(kinds):
+                events = {"": "start" if set(kinds) - known else "reminder"}
         if not events:
             return
         since = told.get("", {}).get("since", times.iso(self.at))
         sent = "see the output of `yamlboard alert`" if private and error else error or ""
         message = Message("failure", report, title, alert, (Line(events[""], None, "", since),), error=sent)
-        self.tell("failures", report, alert, channel, events, message, {}, remind)
+        self.tell("failures", report, alert, channel, events, message, {"": {"kinds": sorted(kinds)}}, remind)
 
     def alert(self, report: Report, alert: Alert, url: str) -> None:
         known = {k: v.get("group") for channel in alert.notify
@@ -520,7 +527,7 @@ class _Run:
         for reading in readings.values():
             value = reading.group[0]
             if value is None or not str(value).strip():
-                why.append("some rows have no address")
+                why.append(("no_address", "some rows have no address"))
                 continue
             try:
                 to = who.allowed(value)
@@ -533,7 +540,7 @@ class _Run:
             spellings.setdefault(person, set()).add(str(value))
             usable[_key((person, reading.group[1]))] = person, to, reading
         if refused:
-            why.append(f"{len(refused)} refused address{'es' if len(refused) > 1 else ''}")
+            why.append(("refused", f"{len(refused)} refused address{'es' if len(refused) > 1 else ''}"))
         # The database added up each spelling alone, and parts of a value say nothing about the whole (an average, or a
         # value to split by): such a person's readings count as unknown.
         parts = {person for person, ways in spellings.items() if len(ways) > 1}
@@ -541,8 +548,9 @@ class _Run:
             print(f"FAIL   {report.id} / {alert.name}: {person!r} is written in {len(spellings[person])} ways",
                   file=sys.stderr)
         if parts:
-            why.append(f"{len(parts)} address{'es' if len(parts) > 1 else ''} written in several ways (case or spaces), "
-                       f"each with a part of the rows: use lower(trim({alert.send_to})) in the report's SQL")
+            text = (f"{len(parts)} address{'es' if len(parts) > 1 else ''} written in several ways (case or spaces), "
+                    f"each with a part of the rows: use lower(trim({alert.send_to})) in the report's SQL")
+            why.append(("spellings", text))
         told = self.told("alerts", report.id, alert.name, channel)
         now = {k: None if person in parts else reading.on for k, (person, _, reading) in usable.items()}
         events, over = people_changes(now, told, alert, period, self.at)
@@ -572,7 +580,8 @@ class _Run:
             people = {(m.message.test_for or m.message.to).casefold() for m in mails}
             if len(people) > most:
                 for m in mails:
-                    why = f"{len(people)} people to write to, more than `max_people` ({most}): nobody was"
+                    why = ("max_people",
+                           f"{len(people)} people to write to, more than `max_people` ({most}): nobody was")
                     if why not in (reasons := self.unsent[m.report.id, m.alert.name]):
                         reasons.append(why)
                 continue
@@ -591,8 +600,8 @@ class _Run:
         for report, alert in self.personal:
             why = list(dict.fromkeys(self.unsent[report.id, alert.name]))
             self.failure(report.id, report.title, alert.name,
-                         "not everyone could be written to: " + "; ".join(why) if why else None, alert.remind,
-                         delivery=True)
+                         "not everyone could be written to: " + "; ".join(text for _, text in why) if why else None,
+                         alert.remind, delivery=True, kinds=tuple({kind for kind, _ in why}))
 
     @staticmethod
     def _label(report: Report, alert: Alert, group: Any) -> str | None:

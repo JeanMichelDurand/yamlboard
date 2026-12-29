@@ -91,6 +91,9 @@ that started at 9:01 yesterday and at 9:00 today sent nothing today. A tolerance
 | The server refuses one address | The others are sent. That one is tried again at the next check. Exit code 3 |
 | The check fails | `operations` is told, as today. Nobody else |
 
+`operations` is told again when the kinds of reason change, one more or one less: rows without an address, known for
+weeks, must not hide that nobody was written to today. Not when only a number changes.
+
 A person's leader sees who is late through a second alert on the same report, with `by` and an ordinary channel.
 
 ## Trying it safely

@@ -347,3 +347,5 @@ def test_a_reminder_does_not_skip_a_day_for_a_run_that_starts_early():
     assert alerts.changes({"k": True}, told, day, due - timedelta(minutes=6)) == {}
     # Counted from when it was due: checked every few minutes, it does not come earlier each day.
     assert alerts._sent("reminder", told["k"], day, due - timedelta(minutes=5)) == alerts.times.iso(due)
+    # Said for another reason, long before it is due: the next one is a full `remind` later.
+    assert alerts._sent("reminder", told["k"], day, at + timedelta(hours=1)) == "2026-03-02T10:01:00Z"
