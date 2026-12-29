@@ -106,6 +106,7 @@ def _validate_alerts(ws: Workspace, args: argparse.Namespace, errors: list[Probl
         for alert in report.alerts:
             errors += [(report.path, f"report {report.id!r}: alert {alert.name!r}: unknown channel {c!r}")
                        for c in alert.notify if c not in found.entries]
+            errors += [(report.path, f"report {report.id!r}: {p}") for p in alerts.channel_problems(alert, found)]
     if found.operations is None and any(r.alerts for r in ws.reports.values()):
         warnings.append((str(path), f"no `operations` channel in {CHANNELS_FILE}: a check that fails sends nothing"))
 
@@ -117,14 +118,24 @@ def _alert(args: argparse.Namespace) -> int:
     if not Path(args.reports).is_dir():
         print(f"error  {args.reports} is not a folder", file=sys.stderr)
         return alerts.CHECK_FAILED
+    # An option left empty, as by a script's variable that is not set, is not the option left out: that would write to
+    # everyone in place of a test address, or start from another state file and send everything again.
+    for option in ("send_people_to", "state", "channels", "datasources", "select"):
+        given = getattr(args, option)
+        if any(not x.strip() for x in ([given] if isinstance(given, str) else given or [])):
+            print(f"error  --{option.replace('_', '-')} is empty: nothing was checked or sent", file=sys.stderr)
+            return alerts.CHECK_FAILED
     try:
         ws = Workspace.open(args.reports, args.datasources)
         found = channels.load(_channels_file(args))
+        if args.send_people_to is not None:
+            channels.address(args.send_people_to)
     except (OSError, ValueError) as e:
         print(f"error  {redact(str(e))}", file=sys.stderr)
         return alerts.CHECK_FAILED
     try:
-        return alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select)
+        return alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select,
+                                 args.send_people_to)
     except OSError as e:
         print(f"error  the state file: {e}", file=sys.stderr)
         return alerts.CHECK_FAILED
@@ -678,6 +689,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="only this report's alerts; repeat it")
     p.add_argument("--dry-run", action="store_true",
                    help="run the checks and show what would be sent: send nothing, keep the state as it is")
+    p.add_argument("--send-people-to", metavar="ADDRESS",
+                   help="a test: check only the alerts with `send_to`, send every person's message to this address, and "
+                   "keep the state as it is")
 
     p = sub.add_parser("check", help="run every report of a directory on its database: its SQL with no rows, then "
                        "its default view; exit 1 if any fails (a CI check on a staging database)")

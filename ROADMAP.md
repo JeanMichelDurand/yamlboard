@@ -85,7 +85,7 @@ month or more); sizes are estimates.
 | ServiceNow, through the REST API datasource: sign-in, paging and a documented example | The backlog and the tickets of that team | P1 | M | |
 | GraphQL API datasource | Many tools publish their data only this way. The same route as the REST API: a query instead of an address | P2 | S | |
 | Gantt chart: a bar per row from its start to its end, coloured by a field, on both chart engines | Show a schedule, and what was planned against what was done | P1 | M | Merged |
-| Alerts sent to the person a row is about, by email | Remind each person who has not filled in their timesheet, instead of sending their manager a list | P1 | M | |
+| Alerts sent to the person a row is about, by email ([design](docs/design/alerts-to-people.md)) | Remind each person who has not filled in their timesheet, instead of sending their manager a list | P1 | M | Merged; not yet sent for real |
 | Report pack: project activity (missing timesheets, time logged against estimate, progress of the backlog, schedule) | A project leader starts from working reports instead of a spreadsheet. By team and project; per person only where the author adds it | P2 | M | |
 
 - A source without SQL is called with the author's own request; its answer, limited in size, is loaded into DuckDB, as

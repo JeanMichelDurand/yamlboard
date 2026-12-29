@@ -23,7 +23,7 @@ from typing import Any
 from uuid import UUID
 
 import duckdb
-import pyarrow as pa  # Streamlit needs it: here wherever the board runs, but not in lite
+import pyarrow as pa  # not in lite, which leaves this module out
 import pyarrow.compute as pc
 from duckdb_engine import ConnectionWrapper
 from sqlalchemy import Connection, Engine, TextClause, create_engine

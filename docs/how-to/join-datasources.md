@@ -40,6 +40,8 @@ result_columns:
   only: no file, no other database.
 - `sources` replaces the report's `datasource`: a report has one or the other.
 - Everything else is as in any report: fields, views, dashboards, `check`, `test`, `alert`, `export`.
+- When a source fails, an alert is not checked: it writes to nobody, and
+  [`operations`](alerts.md#channels) is told which source failed.
 
 [`examples/sources/`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/sources) is a complete folder
 that runs without a server.

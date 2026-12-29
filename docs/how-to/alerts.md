@@ -67,12 +67,62 @@ channels:
 
 The keys of each type (`email`, `slack`, `teams`): [alert channels](alert-channels.md).
 
+## Write to the person a row is about
+
+With `send_to`, each person gets an email about their own rows, instead of someone getting the list:
+
+```yaml
+alerts:
+  - name: Timesheet to complete        # the email's subject
+    send_to: email                     # a groupable text field that holds an address
+    measure: {field: hours, aggregation: sum}
+    period: last_week
+    when: {below: 35}
+    notify: [people]                   # an email channel with `domains`
+    remind: 1d
+    max_reminders: 3                   # per period; the default
+    message: "Please complete your timesheet: https://timesheet.example.com"
+```
+
+- **The channel** has `domains` in place of `to`: only addresses of those domains are written to
+  ([Email](alert-channels.md#email)).
+- **The SQL lists the people expected**, not only those who logged something: start from the table of people, join the
+  log to it, and leave out whoever is on leave. yamlboard writes only to people the result lists. The example is
+  [`examples/timesheets`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/timesheets).
+  The people and the log can be in two databases: [join them](join-datasources.md).
+- **When.** Once when it starts, then at each `remind`, at most `max_reminders` times (with `by`, for each
+  value). A value that goes back and forth over the limit does not start again in the same period. A new period starts
+  again: with `period: yesterday`, that is every day. Nothing is sent when it ends. Without `period`, an alert that
+  ends and comes back starts again. `last_7_days` is refused, as it changes every day.
+- **What they read.** The message, the period, and their own values. No link to the board, which may show everybody's
+  rows. `by` splits a person's values, by project for example. A sum of nothing is 0.
+- **An address that is missing or not allowed** gets nothing. The `operations` channel is told, without the address, and
+  the exit code is 3. The command's output names the address refused.
+  This holds whether or not that person's value is over the limit.
+- **An address written in two ways** (`Ann@example.com` and `ann@example.com`, or with a space) gets nothing either, and
+  `operations` is told: each spelling holds only a part of the person's rows. Write `lower(trim(email)) as email` in the
+  report's SQL.
+
+Try it first. Neither command changes the state file:
+
+```bash
+yamlboard alert reports/ --dry-run                         # show each message and its address, send nothing
+yamlboard alert reports/ --send-people-to me@example.com   # send them all to me, and check no other alert
+```
+
+An option given an empty value, as by a script's variable that is not set, is refused: nothing is sent.
+
+The state file then holds the addresses of the people told, until the next period. Before reminding staff this way, check the rules on
+monitoring people at work that apply to you.
+
 ## When it speaks
 
 - When an alert starts, and when it ends. Not at each check. One message lists every group that changed.
-- A reminder while it lasts, if the alert has `remind`.
+- A reminder while it lasts, if the alert has `remind`. A run a little early still sends it: up to 5
+  minutes, or a tenth of `remind` when that is less (3 minutes for `30m`).
 - When a check fails (the database is down, the SQL no longer runs, a report does not load), the `operations`
-  channel is told, then told again when it works. Without that channel only the exit code says so. A report limited
+  channel is told, then told again when it works, or when the reason is of another kind (an address
+  missing, then too many people). Without that channel only the exit code says so. A report limited
   by `rights` sends no database error text, which can quote its data.
 
 ## Run it
@@ -85,7 +135,7 @@ yamlboard alert reports/ --state /var/lib/yamlboard/alerts-state.json
 | Exit code | Meaning |
 |---|---|
 | 0 | every check ran and every message was delivered, whether alerts are on or not |
-| 1 | a check failed |
+| 1 | a check failed, or nothing was checked (another run is going on) |
 | 3 | a delivery failed |
 | 4 | both |
 
@@ -100,7 +150,11 @@ The state file holds what each channel was last told. It is `alerts-state.json` 
   other channels are not told twice. An alert that starts and ends while a channel is down is never sent to it: the
   exit code is what says the channel was down.
 - **The file is lost:** the alerts still on are sent once more, and no `end` is sent for those that stopped.
-- **One run at a time** per state file: two at once can send a message twice.
+- **One run at a time** per state file: a second one started meanwhile stops with exit code 1, and checks and sends
+  nothing. It is held by a lock on `alerts-state.json.lock`, beside the state file, which the system releases when
+  the run ends, even killed: that file stays, and need not be removed. Two machines, each with its own copy of the state,
+  do not see each other. On a disk without file locks (some network shares), the command warns and runs all the same,
+  except for the alerts with `send_to`: they write to nobody, `operations` is told, and the exit code is 3.
 
 ### In CI
 

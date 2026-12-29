@@ -336,6 +336,7 @@ def test_a_type_for_no_column_is_refused():
 
 
 def test_a_failure_names_the_source_and_no_secret(monkeypatch, caplog):
+    pytest.importorskip("psycopg")  # an extra: a missing driver fails before there is a run to name
     monkeypatch.setenv("YB_TEST_PW", "hunter2")
     url = "postgresql+psycopg://yb:${YB_TEST_PW}@127.0.0.1:1/yb?application_name=${YB_TEST_PW}"
     with caplog.at_level("INFO", logger="yamlboard"), pytest.raises(SourceError, match="source 't'") as e:
