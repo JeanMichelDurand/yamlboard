@@ -2154,7 +2154,7 @@
     },
     "Request": {
       "additionalProperties": false,
-      "description": "What a source asks of an API datasource. ``:name`` in ``path``, ``query``, ``body`` and ``variables`` is a report\nparameter's value, encoded; ``\\:`` is a colon.",
+      "description": "What a source asks of an API datasource. ``:name`` in ``path``, ``query``, ``body``, ``variables`` and ``params``\nis a report parameter's value, encoded; ``\\:`` is a colon.",
       "properties": {
         "path": {
           "default": "",
@@ -2178,7 +2178,7 @@
             }
           ],
           "default": null,
-          "description": "`GET`, or `POST` with a `body` or a `graphql` query",
+          "description": "`GET`, or `POST` with a `body`, a `graphql` query or an InfluxDB one",
           "title": "Method"
         },
         "query": {
@@ -2225,6 +2225,49 @@
           "default": {},
           "description": "The GraphQL query's variables",
           "title": "Variables",
+          "type": "object"
+        },
+        "influx_sql": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A query in InfluxDB 3's SQL. Parameters go in `params`, never in its text, which names them `$name`; the address, the rows' path and the paging are yamlboard's to set",
+          "title": "Influx Sql"
+        },
+        "database": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The InfluxDB 3 database `influx_sql` reads",
+          "title": "Database"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "default": {},
+          "description": "The values an InfluxDB query names, each used in it: `site: \":site\"` for `$site`. A list goes in `in ($site)`. A parameter in `optional` is sent as NULL when the reader gives none",
+          "propertyNames": {
+            "pattern": "^(?!.*__)[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "title": "Params",
           "type": "object"
         },
         "optional": {
@@ -2524,7 +2567,7 @@
             }
           ],
           "default": null,
-          "description": "What to ask of a REST or GraphQL API, in place of `sql`"
+          "description": "What to ask of a REST or GraphQL API, or of InfluxDB, in place of `sql`"
         },
         "types": {
           "anyOf": [

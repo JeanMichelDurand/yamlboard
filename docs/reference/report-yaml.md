@@ -44,22 +44,25 @@ A table of a report with `sources`: a query on a database, or a `request` to an 
 |---|---|---|---|
 | `datasource` | text | required | A connection's name in `datasources.yml` |
 | `sql` | text | none | The query, in that database's SQL; `:name` binds a parameter of the report, `:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a snippet |
-| `request` | [sources.NAME.request](#request) | none | What to ask of a REST or GraphQL API, in place of `sql` |
+| `request` | [sources.NAME.request](#request) | none | What to ask of a REST or GraphQL API, or of InfluxDB, in place of `sql` |
 | `types` | mapping of text to one of [types](#types) | none | The type of a column its datasource does not say, by column name: a date SQLite keeps as text, a column that can be all empty |
 | `max_rows` | integer | `200000` | The most rows it may return: past it, the report fails, it is never cut |
 
 ## sources.NAME.request {#request}
 
-What a source asks of an API datasource. `:name` in `path`, `query`, `body` and `variables` is a report parameter's value, encoded; `\:` is a colon.
+What a source asks of an API datasource. `:name` in `path`, `query`, `body`, `variables` and `params` is a report parameter's value, encoded; `\:` is a colon.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `path` | text | none | Added to the datasource's address: `/api/now/table/incident`. A parameter fills a segment, never adds one |
-| `method` | `GET` or `POST` | none | `GET`, or `POST` with a `body` or a `graphql` query |
+| `method` | `GET` or `POST` | none | `GET`, or `POST` with a `body`, a `graphql` query or an InfluxDB one |
 | `query` | mapping of text to any | none | The values after the `?`, by name; a list repeats the name |
 | `body` | any | none | The JSON sent by a POST |
 | `graphql` | text | none | A GraphQL query, sent by POST; parameters go in `variables`, never in its text |
 | `variables` | mapping of text to any | none | The GraphQL query's variables |
+| `influx_sql` | text | none | A query in InfluxDB 3's SQL. Parameters go in `params`, never in its text, which names them `$name`; the address, the rows' path and the paging are yamlboard's to set |
+| `database` | text | none | The InfluxDB 3 database `influx_sql` reads |
+| `params` | mapping of text to any | none | The values an InfluxDB query names, each used in it: `site: ":site"` for `$site`. A list goes in `in ($site)`. A parameter in `optional` is sent as NULL when the reader gives none |
 | `optional` | list of text | none | Parameters whose value is left out of the request when the reader gives none. Any other parameter without a value stops the request: left out, it would bring every row |
 | `allow_in_text` | text | none | A text parameter written inside a longer text, as in `state=:state`, may hold letters, digits and `_-.@` only, so that it cannot add a condition. These characters are allowed too, a space for example: only those that mean nothing in the API's query language |
 | `timestamps` | `iso` or `space` or `epoch` or `epoch_ms` | `iso` | How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, `epoch` seconds, `epoch_ms` milliseconds |

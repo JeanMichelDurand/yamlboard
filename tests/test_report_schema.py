@@ -151,7 +151,7 @@ OBJECTS = {"Report": SCHEMA, **{k: v for k, v in SCHEMA["$defs"].items() if "pro
 COMPARES = re.compile(r"grains need a|need a numeric field|the axis's min|a log scale's bounds|is above max"
                       r"|takes only one condition|outside: "
                       r"|`size` is needed with|`hidden_rows` needs|`into: body` needs|paging: two values of the same"
-                      r"|go with `graphql`|optional: |paging sets|needs `method: POST`")
+                      r"|go with `graphql`|optional: |paging sets|needs `method: POST`|`influx_sql`|influx_sql: |is not in the query")
 
 
 def _loader_refuses(doc) -> list[str]:

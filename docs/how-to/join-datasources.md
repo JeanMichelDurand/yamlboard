@@ -46,8 +46,8 @@ result_columns:
 [`examples/sources/`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/sources) is a complete folder
 that runs without a server.
 
-A source can also be a [REST API](rest-api.md), [ServiceNow](servicenow.md) or [GraphQL](graphql.md): it has a `request`
-in place of `sql`. The rest of this page holds for it too, except that its columns are typed in the request's `fields`.
+A source can also be a [REST API](rest-api.md), [ServiceNow](servicenow.md), [GraphQL](graphql.md) or
+[InfluxDB](influxdb.md): it has a `request` in place of `sql`. The rest of this page holds for it too, except that its columns are typed in the request's `fields`.
 
 ## Aggregate in the source, not after
 

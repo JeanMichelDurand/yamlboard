@@ -853,7 +853,8 @@ class SourceDef(_Strict):
     sql: str | None = F(None, description="The query, in that database's SQL; `:name` binds a parameter of the report, "
                                           "`:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` "
                                           "inserts a snippet")
-    request: rest.Request | None = F(None, description="What to ask of a REST or GraphQL API, in place of `sql`")
+    request: rest.Request | None = F(None, description="What to ask of a REST or GraphQL API, or of InfluxDB, in place "
+                                                     "of `sql`")
     types: dict[str, FieldType] = F({}, description="The type of a column its datasource does not say, by column name: "
                                                     "a date SQLite keeps as text, a column that can be all empty")
     max_rows: int = F(SOURCE_ROWS, gt=0, strict=True,

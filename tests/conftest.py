@@ -15,7 +15,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 # into a failure: a CI job whose service is not wired must not go green on skips.
 DB_URLS = {"postgres": "YAMLBOARD_TEST_PG_URL", "mariadb": "YAMLBOARD_TEST_MARIADB_URL",
            "oracle": "YAMLBOARD_TEST_ORACLE_URL", "snowflake": "YAMLBOARD_TEST_SNOWFLAKE_URL",
-           "timescale": "YAMLBOARD_TEST_TIMESCALE_URL"}
+           "timescale": "YAMLBOARD_TEST_TIMESCALE_URL", "influxdb3": "YAMLBOARD_TEST_INFLUXDB3_URL"}
 
 
 def db_url(name: str) -> str | None:

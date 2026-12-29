@@ -71,6 +71,9 @@ _REASON_MAX = 200  # characters of an API's own message in an error
 _sleep = time.sleep  # replaced by the tests
 
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")  # as engine._ENV
+# What in a SQL text is not code, and a `$name` in what is. A `'` in an `E'...'` text may be written `\\'`.
+_SQL_PARAM = re.compile(r"""(?<!\w)[eE]'(?:[^'\\]|\\.|'')*'|'[^']*'|"[^"]*"|`[^`]*`|\$\$.*?\$\$|--[^\n]*|/\*.*?\*/"""
+                        r"""|\$([A-Za-z_][A-Za-z0-9_]*)""", re.DOTALL)
 _BIND = re.compile(r"\\:|:([A-Za-z_]\w*)")  # `:name`, or `\:` for a colon
 _HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 _OWN_HEADERS = {"host", "content-length", "content-type", "transfer-encoding", "connection", "accept-encoding"}
@@ -568,17 +571,25 @@ class Column(_Model):
 
 
 class Request(_Model):
-    """What a source asks of an API datasource. ``:name`` in ``path``, ``query``, ``body`` and ``variables`` is a report
-    parameter's value, encoded; ``\\:`` is a colon."""
+    """What a source asks of an API datasource. ``:name`` in ``path``, ``query``, ``body``, ``variables`` and ``params``
+    is a report parameter's value, encoded; ``\\:`` is a colon."""
 
     path: str = F("", description="Added to the datasource's address: `/api/now/table/incident`. A parameter fills "
                                   "a segment, never adds one")
-    method: Literal["GET", "POST"] | None = F(None, description="`GET`, or `POST` with a `body` or a `graphql` query")
+    method: Literal["GET", "POST"] | None = F(None, description="`GET`, or `POST` with a `body`, a `graphql` query or "
+                                                                  "an InfluxDB one")
     query: dict[str, Any] = F({}, description="The values after the `?`, by name; a list repeats the name")
     body: Any = F(None, description="The JSON sent by a POST")
     graphql: str | None = F(None, description="A GraphQL query, sent by POST; parameters go in `variables`, never in "
                                               "its text")
     variables: dict[str, Any] = F({}, description="The GraphQL query's variables")
+    influx_sql: str | None = F(None, description="A query in InfluxDB 3's SQL. Parameters go in `params`, never in its "
+                                                 "text, which names them `$name`; the address, the rows' path and the "
+                                                 "paging are yamlboard's to set")
+    database: str | None = F(None, description="The InfluxDB 3 database `influx_sql` reads")
+    params: dict[str, Any] = F({}, description=(
+        "The values an InfluxDB query names, each used in it: `site: \":site\"` for `$site`. A list goes in "
+        "`in ($site)`. A parameter in `optional` is sent as NULL when the reader gives none"))
     optional: tuple[str, ...] = F((), description=(
         "Parameters whose value is left out of the request when the reader gives none. Any other parameter without a "
         "value stops the request: left out, it would bring every row"))
@@ -634,6 +645,7 @@ class Request(_Model):
                 raise ValueError(f"fields: two columns named {twice!r}, ignoring case")
         self._check_values()
         self._check_paging()
+        self._check_influx()
         whole, inside = self._uses()
         for name in self.optional:
             if name.lower().startswith(_READER):
@@ -650,7 +662,13 @@ class Request(_Model):
         for key, value in self.query.items():
             if any(isinstance(v, dict | list) for v in (value if isinstance(value, list) else [value])):
                 raise ValueError(f"query: {key!r} is a value or a list of values")
-        for what, value in (("query", self.query), ("body", self.body), ("variables", self.variables)):
+        for name, value in self.params.items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or "__" in name:
+                raise ValueError(f"params: {name!r} is not a name: letters, digits and single _")
+            if isinstance(value, dict | list):
+                raise ValueError(f"params: {name!r} is one value, or `:name`")  # noqa: TRY004
+        for what, value in (("query", self.query), ("body", self.body), ("variables", self.variables),
+                            ("params", self.params)):
             for leaf in _leaves(value):
                 if leaf is None and what == "query":
                     raise ValueError("query: a name without a value")
@@ -675,10 +693,49 @@ class Request(_Model):
         if len(set(paging.names)) < len(paging.names):
             raise ValueError("paging: two values of the same name")
 
+    def _check_influx(self) -> None:
+        if self.influx_sql is None:
+            if self.database is not None or self.params:
+                raise ValueError("`database` and `params` go with `influx_sql`")
+            return
+        if not self.influx_sql.strip():
+            raise ValueError("influx_sql: a query")
+        for key in ("path", "query", "body", "graphql", "variables", "records", "error", "paging"):
+            if key in self.model_fields_set:
+                raise ValueError(f"`{key}` does not go with `influx_sql`")
+        if self.method == "GET":
+            raise ValueError("`influx_sql` is sent by POST")
+        if not self.database:
+            raise ValueError("`influx_sql` needs a `database`")
+        uses = self.influx_uses
+        # InfluxDB runs a query without the condition its author forgot to write, and says nothing of the value left.
+        if unused := sorted(set(self.params) - set(uses)):
+            raise ValueError(f"params: ${unused[0]} is not in the query")
+        if unknown := sorted(set(uses) - set(self.params)):
+            raise ValueError(f"influx_sql: ${unknown[0]} is not in `params`")
+        for name, value in self.params.items():
+            if not (isinstance(value, str) and any(n.lower().startswith(_READER) for n in _names(value))):
+                continue
+            if not _BIND.fullmatch(value):
+                raise ValueError(f"params: {name!r} mixes the signed-in reader's values with a text: they are a list")
+            if "list" not in uses[name] or "value" in uses[name]:
+                raise ValueError(f"influx_sql: ${name} is a list, the signed-in reader's values: write `in (${name})`")
+
+    @property
+    def influx_uses(self) -> dict[str, set[str]]:
+        """The parameters ``influx_sql`` names, and how: ``list`` in ``in ($name)``, ``null`` in ``$name is null``,
+        else ``value``."""
+        out: dict[str, set[str]] = {}
+        text = self.influx_sql or ""
+        for m in _SQL_PARAM.finditer(text):
+            if m.group(1):
+                out.setdefault(m.group(1), set()).add(_sql_use(text, m))
+        return out
+
     def _uses(self) -> tuple[set[str], set[str]]:
         """The parameters used as a whole value, and those used inside a text or the path."""
         whole, inside = set(), set(_names(self.path))
-        for text in (x for part in (self.query, self.body, self.variables) for x in _leaves(part)
+        for text in (x for part in (self.query, self.body, self.variables, self.params) for x in _leaves(part)
                      if isinstance(x, str)):
             m = _BIND.fullmatch(text)
             (whole if m and m.group(1) else inside).update(_names(text))
@@ -687,7 +744,13 @@ class Request(_Model):
     @property
     def sends(self) -> str:
         """GET or POST."""
-        return self.method or ("POST" if self.graphql is not None or self.body is not None else "GET")
+        return self.method or (
+            "GET" if self.graphql is None and self.body is None and self.influx_sql is None else "POST")
+
+    @property
+    def goes_to(self) -> str:
+        """The path it is sent to, before any value is put in it."""
+        return "/api/v3/query_sql" if self.influx_sql is not None else self.path
 
     @property
     def parameters(self) -> frozenset[str]:
@@ -704,6 +767,14 @@ class Request(_Model):
     def columns(self) -> dict[str, str | None] | None:
         """Each column's declared type, known before any row comes; None when the answer decides the columns."""
         return None if self.fields is None else {name: c.type for name, c in self.fields.items()}
+
+
+def _sql_use(sql: str, m: re.Match[str]) -> str:
+    """How the query uses the parameter at ``m`` (``Request.influx_uses``)."""
+    if re.search(r"(?<!\w)in\s*\(\s*$", sql[max(0, m.start() - 100):m.start()], re.IGNORECASE) and re.match(
+            r"\s*\)", sql[m.end():]):
+        return "list"
+    return "null" if re.match(r"\s+is\s+(?:not\s+)?null\b", sql[m.end():], re.IGNORECASE) else "value"
 
 
 def _names(text: str) -> list[str]:
@@ -834,10 +905,42 @@ class _Values:
         value = self.value(name)
         return MISSING if value is MISSING else [one(v) for v in value] if isinstance(value, list) else one(value)
 
+    def influx(self) -> tuple[str, dict[str, Any]]:
+        """The InfluxDB 3 query and its parameters. They take no list: `in ($site)` becomes `in ($site__1, $site__2)`,
+        so what changes in the text is the author's own name, never a value."""
+        sql, params, lists = self.request.influx_sql or "", {}, {}
+        for name, given in self.request.params.items():
+            value = self.json(given)
+            if isinstance(value, list):
+                lists[name] = value
+                params |= {f"{name}__{n}": v for n, v in enumerate(value, 1)}
+            else:
+                params[name] = None if value is MISSING else value
+
+        def named(m: re.Match[str]) -> str:
+            if (values := lists.get(m.group(1))) is None:
+                return m.group(0)
+            use = _sql_use(sql, m)
+            if use == "value":
+                raise RestError(f"${m.group(1)} has several values: write `in (${m.group(1)})` in the query")
+            return ", ".join(f"${m.group(1)}__{n}" for n in range(1, len(values) + 1 if use == "list" else 2))
+
+        return _SQL_PARAM.sub(named, sql), params
+
+    def body(self) -> Any:
+        """What a POST sends, as JSON."""
+        request = self.request
+        if request.graphql is not None:
+            return {"query": request.graphql, "variables": self.json(request.variables)}
+        if request.influx_sql is not None:
+            sql, params = self.influx()
+            return {"db": request.database, "q": sql, "params": params, "format": "json"}
+        return self.json(request.body)
+
     def path(self) -> str:
         """The path, a parameter's value always within its segment."""
         out = []
-        for segment in self.request.path.split("/"):
+        for segment in self.request.goes_to.split("/"):
             names = _names(segment)
             for name in names:
                 value = self.value(name)
@@ -898,8 +1001,24 @@ def _double(value: Any) -> float:
     return number
 
 
+class _InstantText(str):
+    """A text the API says is an instant: a timestamp unless ``fields`` has it another type."""
+
+    __slots__ = ()
+
+
+def _influx_times(records: list[Any]) -> list[Any]:
+    """InfluxDB 3's JSON has no types. ``time`` is the name of its own column of times, always there and in UTC."""
+    for row in records:
+        if isinstance(row, dict) and isinstance(at := row.get("time"), str) and _INSTANT.fullmatch(at):
+            row["time"] = _InstantText(at)
+    return records
+
+
 def _plain(value: Any) -> Any:
     """A value whose column has no type: a number with a point as a double, a list as its JSON text."""
+    if isinstance(value, _InstantText):
+        return _instant(value)
     if isinstance(value, Decimal):
         try:
             return _double(value)
@@ -932,7 +1051,7 @@ def _typed(value: Any, kind: str | None) -> Any:
     if isinstance(value, dict | list) and kind != "string":
         raise ValueError
     if kind == "string":
-        return value if isinstance(value, str) else _json_text(value)
+        return str(value) if isinstance(value, str) else _json_text(value)
     if isinstance(value, str):
         value = value.strip()
         if value == "":
@@ -1178,7 +1297,8 @@ class _Client:
 
     def __init__(self, source: ApiSource, request: Request, notes: list[str] | None = None):
         self.source, self.notes = source, notes
-        self.where = f"{request.sends} {request.path or '/'} on {self._shown(source.api)}"
+        self.where = f"{request.sends} {request.goes_to or '/'} on {self._shown(source.api)}"
+        self.texts = request.influx_sql is not None  # InfluxDB 3 gives most reasons as a bare text
         source.remember()
         self.secrets = {value: "***" for value in source.secrets}
         self.readers: list[str] = []  # reader_values, when they are known
@@ -1365,11 +1485,13 @@ class _Client:
         raise self.error(f"answered {answer.status}, {RETRIES + 1} times{self._reason(answer)}")
 
     def _reason(self, answer: _Answer) -> str:
-        """The API's own message, when the answer is JSON with one; an HTML page says nothing here."""
+        """The API's own message, when the answer is JSON with one, or a text for an API that says it so; an HTML page
+        says nothing here."""
         try:
             data = json.loads(answer.body)
         except (ValueError, RecursionError):
-            return ""
+            text = answer.body.decode("utf-8", "replace") if self.texts else ""
+            return "" if text.lstrip().startswith("<") else self.said(text)
         for path in ("error.message", "error_description", "errors.0.message", "message", "detail", "title", "error"):
             if said := self.said(_at(data, path)):
                 return said
@@ -1531,10 +1653,13 @@ def fetch(source: ApiSource, request: Request, params: Mapping[str, Any], *, max
 
 def written(request: Request) -> str:
     """The request as its author wrote it, for the log: ``:name`` where a value goes."""
-    lines = [f"{request.sends} {request.path or '/'}"]
+    lines = [f"{request.sends} {request.goes_to or '/'}"]
     lines += [f"{key} = {json.dumps(value, ensure_ascii=False, default=str)}" for key, value in request.query.items()]
     if request.graphql is not None:
         lines += [request.graphql.strip(), json.dumps(request.variables, ensure_ascii=False, default=str)]
+    elif request.influx_sql is not None:
+        lines += [f"database = {request.database}", request.influx_sql.strip(),
+                  json.dumps(request.params, ensure_ascii=False, default=str)]
     elif request.body is not None:
         lines.append(json.dumps(request.body, ensure_ascii=False, default=str))
     return "\n".join(lines)
@@ -1547,6 +1672,9 @@ def preview(request: Request, params: Mapping[str, Any]) -> str:
     lines = [f"{request.sends} {values.path() or '/'}" + (f"?{_encoded(query)}" if query else "")]
     if request.graphql is not None:
         lines += [request.graphql.strip(), _json_text(values.json(request.variables))]
+    elif request.influx_sql is not None:
+        sql, params = values.influx()
+        lines += [f"database = {request.database}", sql.strip(), _json_text(params)]
     elif request.body is not None:
         lines.append(_json_text(values.json(request.body)))
     return "\n".join(lines)
@@ -1592,8 +1720,7 @@ class _Pages:
         self.client, self.request, self.paging = client, request, request.paging
         self.max_rows, self.max_bytes = max_rows, max_bytes
         self.path, self.query = values.path(), values.query()
-        self.body = ({"query": request.graphql, "variables": values.json(request.variables)}
-                     if request.graphql is not None else values.json(request.body))
+        self.body = values.body()
         self.requests = self.bytes = 0
         self.page = self.count = 0
 
@@ -1640,6 +1767,8 @@ class _Pages:
             records = [] if content is MISSING else _records(content, self.request)
         except RestError as e:
             raise RestError(f"{self._where()}{e}") from None
+        if self.request.influx_sql is not None:
+            records = _influx_times(records)
         if records and records == before:
             raise RestError(f"pages {self.page - 1} and {self.page} hold the same rows: the API ignores the paging values, "
                             "or gives its last page again (`total` then says where to stop). If they are different "
