@@ -32,7 +32,7 @@ yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
 `--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
 to Streamlit.
 
-`yamlboard COMMAND --help` lists every option.
+`yamlboard COMMAND --help` lists every option; `yamlboard --version` prints the version.
 
 | Command | What it does |
 |---|---|

@@ -14,6 +14,7 @@ from pathlib import Path
 import streamlit as st
 
 from yamlboard import dev_state, files, logs, ui
+from yamlboard.engine import shown_url
 
 ASSETS = Path(__file__).with_name("assets")
 st.set_page_config(page_title="yamlboard dev", page_icon=str(ASSETS / "yamlboard.png"), layout="wide")
@@ -122,7 +123,7 @@ with st.sidebar:
         st.caption(f"Reading `{st.session_state.file['path']}` ({st.session_state.file['format'].value})"
                    f"{files.csv_note(st.session_state.file.get('csv'))}")
     elif st.session_state.url:
-        st.caption(f"Connected to `{dev_state.masked(st.session_state.url)}`")
+        st.caption(f"Connected to `{shown_url(st.session_state.url)}`")
 
     uploaded = st.file_uploader("Report YAML", type=["yml", "yaml"], key="upload",
                                 help="Opens the file on the Report page. A browser sends a copy, not its path: *Save* "
