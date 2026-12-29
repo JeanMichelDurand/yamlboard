@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -26,12 +26,14 @@ from sqlalchemy.pool import NullPool, QueuePool
 from yamlboard import logs, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
+from yamlboard.rest import ApiSource
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
     CACHE_TTL,
     DATASOURCES_FILE,
     MAX_CACHE,
+    READER_PREFIX,
     Aggregation,
     Report,
     cache_seconds,
@@ -156,14 +158,15 @@ def shown_url(url: str) -> str:
         return url.split("://", 1)[0] + "://***@" + url.split("@")[-1] if "@" in url else url
 
 
-def load_datasources(path: str | Path) -> dict[str, str]:
-    """``name: sqlalchemy-url`` pairs; ``${VAR}`` is expanded when the engine is created."""
+def load_datasources(path: str | Path) -> dict[str, str | ApiSource]:
+    """Each datasource by name, its SQLAlchemy URL or its API; ``${VAR}`` is expanded when it is used."""
     return read_datasources(path)[0]
 
 
-def read_datasources(path: str | Path) -> tuple[dict[str, str], dict[str, int]]:
-    """Each datasource's URL, and the ``cache`` of those that set one (seconds). An entry is ``name: url``, or
-    ``name: {url: ..., cache: 10m}``: the cache its reports use unless they set their own."""
+def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict[str, int]]:
+    """Each datasource's URL or API, and the ``cache`` of those that set one (seconds). An entry is ``name: url``,
+    ``name: {url: ..., cache: 10m}`` (the cache its reports use unless they set their own), or, with ``api`` in place
+    of ``url``, an ``ApiSource``."""
     path = Path(path)
     if not path.exists():
         return {"default": "duckdb:///:memory:"}, {}
@@ -173,18 +176,26 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str], dict[str, int]]:
         raise ValueError(f"{path}: invalid YAML (quote URLs that contain ':'): {e}") from e
     if not isinstance(data, dict):
         raise ValueError(f"{path}: expected 'name: url' pairs")  # noqa: TRY004 — a bad file, reported as ValueError
-    urls: dict[str, str] = {}
+    urls: dict[str, str | ApiSource] = {}
     caches: dict[str, int] = {}
     for name, entry in data.items():
-        if isinstance(entry, dict) and isinstance(entry.get("url"), str) and set(entry) <= {"url", "cache"}:
+        api = isinstance(entry, dict) and "api" in entry
+        if api or (isinstance(entry, dict) and isinstance(entry.get("url"), str) and set(entry) <= {"url", "cache"}):
             try:
                 if (seconds := cache_seconds(entry.get("cache"))) is not None:
                     caches[str(name)] = seconds
             except ValueError as e:
                 raise ValueError(f"{path}: datasource {name!r}: {e}") from None
+            if api:
+                try:
+                    urls[str(name)] = ApiSource.parse(str(name), {k: v for k, v in entry.items() if k != "cache"})
+                except ValueError as e:
+                    raise ValueError(f"{path}: {e}") from None
+                continue
             entry = entry["url"]
         if not isinstance(entry, str):
-            raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:' and 'cache:'")  # noqa: TRY004
+            raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:' and 'cache:', "  # noqa: TRY004
+                             "or with 'api:'")
         urls[str(name)] = entry
     return urls, caches
 
@@ -197,10 +208,12 @@ def _secret_names(url: str) -> set[str]:
     return set(_ENV.findall((m.group("pw") or "") + "?" + (m.group("q") or ""))) if m else set(_ENV.findall(url))
 
 
-def _remember_secrets(url: str) -> None:
+def _remember_secrets(url: str | ApiSource) -> None:
     """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded."""
-    for name in _secret_names(url):
-        if value := os.environ.get(name):
+    api = isinstance(url, ApiSource)
+    for name in url.secret_variables if api else _secret_names(url):
+        # An API's are stripped where they are used: a secret read from a file often ends with a newline.
+        if value := (os.environ.get(name) or "").strip() if api else os.environ.get(name):
             for form in {value, unquote(value), unquote_plus(value), quote(value, safe=""), quote_plus(value)}:
                 _SECRETS[form] = name
 
@@ -416,6 +429,24 @@ def describe(engine: Engine, text_: str) -> None:
     _SHOWN[engine] = text_
 
 
+def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]) -> tuple[T, str]:
+    """``execute`` for what is not SQL: what ``read()`` makes of ``asked``, its text for the log, and the run's id."""
+    run_id = str(uuid.uuid4())
+    shown = {k: "<reader value>" if k.startswith(READER_PREFIX) else v for k, v in binds.items()}
+    log.info("run %s on %s\n%s\n-- binds: %s", run_id, where, asked, shown)
+    check_wanted(f"run {run_id}")
+    start = time.perf_counter()
+    logs.ran(run_id)
+    try:
+        result = read()
+    except Exception as e:
+        log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, redact(str(e)))
+        e.run_id = run_id  # type: ignore[attr-defined]
+        raise
+    log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]
+    return result, run_id
+
+
 def execute(engine: Engine, statement: Statement,
             read: Callable[[Connection, TextClause, dict[str, Any]], T]) -> tuple[T, str]:
     """What ``read(connection, SQL, binds)`` makes of a statement's rows, and the run's id. The statement is rolled
@@ -464,11 +495,16 @@ def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:
     return resolve_columns(report, list(run(engine, probe(report, dialect_of(engine), params)).columns))
 
 
-def source_urls(report: Report, datasources: dict[str, str]) -> dict[str, str]:
-    """The URL of each of the report's ``sources``, by table name. ``ValueError``: one names an unknown datasource."""
+def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> dict[str, str | ApiSource]:
+    """The URL, or the API, of each of the report's ``sources``, by table name. ``ValueError``: one names an unknown
+    datasource, or asks an API for SQL or a database for a ``request``."""
     if unknown := [f"{s.datasource!r} (source {name!r})" for name, s in report.sources.items()
                    if s.datasource not in datasources]:
         raise ValueError(f"unknown datasource {', '.join(unknown)}")
+    for name, s in report.sources.items():
+        if (s.request is None) == isinstance(datasources[s.datasource], ApiSource):
+            raise ValueError(f"source {name!r}: the datasource {s.datasource!r} is " + (
+                "an API: write a `request`, not `sql`" if s.request is None else "a database: write `sql`, not a `request`"))
     return {name: datasources[s.datasource] for name, s in report.sources.items()}
 
 
@@ -490,7 +526,7 @@ class Workspace:
 
     reports: dict[str, Report]
     errors: dict[str, str]
-    datasources: dict[str, str] = field(default_factory=dict)
+    datasources: dict[str, str | ApiSource] = field(default_factory=dict)
     files: dict[str, str] = field(default_factory=dict)  # every loaded report's file by id, refused ones included
 
     @classmethod
@@ -509,6 +545,10 @@ class Workspace:
             except ValueError as e:
                 errors[report.id] = f"report {report.id!r}: {e}"
                 continue
+            if isinstance(url, ApiSource):
+                errors[report.id] = (f"report {report.id!r}: the datasource {report.datasource!r} is an API: read it with "
+                                     "`sources` and a `request`")
+                continue
             if not report.sources and (problem := _unsupported(report, url)):  # DuckDB, which joins, lacks nothing
                 errors[report.id] = f"report {report.id!r}: {problem}"
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
@@ -520,6 +560,6 @@ class Workspace:
             return None
         return self.files.get(key) or (key if Path(key).suffix in (".yml", ".yaml") else None)
 
-    def url(self, report: Report) -> str | dict[str, str]:
+    def url(self, report: Report) -> str | dict[str, str | ApiSource]:
         """The report's datasource; with ``sources``, each one's, by its table name. For ``query.place``."""
         return source_urls(report, self.datasources) if report.sources else self.datasources[report.datasource]

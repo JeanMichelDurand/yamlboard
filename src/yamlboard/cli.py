@@ -15,12 +15,12 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import access, cases, chart_engine, data_tests, discover, logs, times
+from yamlboard import access, cases, chart_engine, data_tests, discover, logs, rest, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run
 from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, ReportError, load_report, load_reports
-from yamlboard.sources import engine_at
+from yamlboard.sources import engine_at, notes_of
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
             "The app does not start if it cannot write there")
@@ -189,6 +189,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    warnings: list[Problem] = []
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
     errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
     for report in ws.reports.values():
@@ -204,6 +205,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             no_reader = {n: () for n in report.reader_values}
             values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
             engine = engine_at(q.place(report, ws.url(report), values))
+            warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if not args.probe_only:
                 run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
@@ -212,7 +214,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             errors.append((report.path, message if message.startswith(prefix) else prefix + message))
             continue
         print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
-    return _problems(errors, [], args.format)
+    return _problems(errors, warnings, args.format)
 
 
 def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
@@ -234,6 +236,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
             no_reader = {n: () for n in report.reader_values}  # as `check`: no rows of a restricted report
             values = q.coerce_parameters(report, {k: v for k, v in given.items() if k in report.param_map}, no_reader)
             engine = engine_at(q.place(report, ws.url(report), values))
+            warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
             checks = data_tests.build(report, dialect_of(engine), values)
         except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others
             errors.append((report.path, f"report {report.id!r}: {redact(str(e))}"))
@@ -304,7 +307,12 @@ def _sql(args: argparse.Namespace) -> int:
         print(e, file=sys.stderr)
         return 1
     for s in place.sources if isinstance(place, q.Joined) else ():
-        print(f"-- source {s.name}, on the datasource {s.datasource}\n{s.sql}\n-- binds: {dict(s.binds)}\n")
+        try:
+            asked = rest.preview(s.request, dict(s.binds)) if isinstance(s, q.ApiQuery) else s.sql
+        except rest.RestError as e:
+            print(f"source {s.name!r}: {e}", file=sys.stderr)
+            return 1
+        print(f"-- source {s.name}, on the datasource {s.datasource}\n{asked}\n-- binds: {dict(s.binds)}\n")
     if report.sources:
         print("-- the report, on the sources' rows (DuckDB)")
     print(stmt.sql)

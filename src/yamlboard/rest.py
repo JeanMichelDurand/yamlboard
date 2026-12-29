@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import io
 import ipaddress
 import json
@@ -21,6 +22,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -48,8 +50,8 @@ MAX_WAIT = 30  # seconds: a Retry-After over it is an error, not a page that see
 MAX_REDIRECTS = 5
 MAX_COLUMNS = 1000  # an object keyed by id would flatten into a column per id
 # Rows x columns, the empty ones too: rows that each have other keys are small in JSON and not in memory. Measured
-# 2026-12-29 (Python 3.10): at the limit, 10,000 rows x 1,000 columns took 0.36 GB and 200,000 x 50 0.48 GB.
-MAX_CELLS = 10_000_000
+# 2026-12-29 (Python 3.10): at the limit, 10,000 rows x 500 columns took 0.18 GB and 200,000 x 25 0.27 GB.
+MAX_CELLS = 5_000_000
 _LINK_MAX = 16_384  # characters of the Link headers of an answer
 _ERROR_BYTES = 65_536  # of a refused request's answer, read for its reason
 _TOKEN_BYTES = 1_048_576
@@ -67,6 +69,7 @@ _IN_PATH = re.compile(r"[/\\%\x00-\x1f\x7f]")
 _SURROGATE = re.compile("[\ud800-\udfff]")  # half of a character: no encoding can carry it
 _PATH_SAFE = "!$&'()*+,;=:@-._~"  # what RFC 3986 lets stand in a segment
 _READER = "reader_"  # schema.READER_PREFIX: the signed-in reader's values
+_IDENTITY = secrets.token_bytes(32)  # of this process alone: an identity says nothing of the secrets behind it
 
 
 class RestError(ValueError):
@@ -223,6 +226,31 @@ class ApiSource(_Model):
             raise ValueError(f"{taken} is in both `headers` and `auth`")
         return self
 
+    def _texts(self) -> tuple[list[str], list[str]]:
+        """The settings that hold a ``${VAR}``: those that name the API, and those that are secret."""
+        auth = self.auth.model_dump() if self.auth else {}
+        hidden = [v.get_secret_value() for v in (*auth.values(), *self.headers.values()) if isinstance(v, SecretStr)]
+        plain = [v for v in (*auth.values(), *self.headers) if isinstance(v, str)]
+        for url in (self.api, auth.pop("token_url", "")):  # a token in the path, not the host
+            host, _, path = url.partition("://")[2].partition("/")
+            plain.append(url)
+            hidden += [path, host.rpartition("@")[0]]
+        return plain, hidden
+
+    @property
+    def secret_variables(self) -> set[str]:
+        """The names of the ``${VAR}`` whose values must show nowhere."""
+        return set(_ENV.findall("\n".join(self._texts()[1])))
+
+    @property
+    def identity(self) -> str:
+        """Equal for the same settings with the same values of their ``${VAR}``, secrets included: what a cache keys on,
+        since the settings' own ``repr`` hides the secrets. It gives none away, and lasts as long as the process."""
+        plain, hidden = self._texts()
+        values = {name: os.environ.get(name) for name in sorted(set(_ENV.findall("\n".join(plain + hidden))))}
+        said = json.dumps([self.model_dump_json(exclude={"auth", "headers"}), type(self.auth).__name__, plain, hidden, values])
+        return hmac.new(_IDENTITY, said.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
+
     @classmethod
     def parse(cls, name: str, entry: Any) -> ApiSource:
         """The datasource ``name`` from its YAML; a RestError names what is wrong without quoting any value."""
@@ -234,7 +262,7 @@ class ApiSource(_Model):
 
 
 class _Paging(_Model):
-    max_pages: int = F(200, ge=1, le=10_000, description="More pages than this is an error")
+    max_pages: int = F(200, strict=True, ge=1, le=10_000, description="More pages than this is an error")
 
 
 class _Counted(_Paging):
@@ -257,7 +285,7 @@ class OffsetPaging(_Counted):
     type: Literal["offset"] = F(description="`offset`")
     offset: str = F("offset", description="The value that takes the number of rows to skip")
     limit: str = F("limit", description="The value that takes the number of rows of a page")
-    size: int = F(100, ge=1, description="Rows asked for per page, no more than the API allows")
+    size: int = F(100, strict=True, ge=1, description="Rows asked for per page, no more than the API allows")
     hidden_rows: bool = F(False, description=(
         "The total counts rows the account may not read, which the pages leave out (ServiceNow does): fewer rows than "
         "the total is then a warning. Without it, an error"))
@@ -278,9 +306,9 @@ class PagePaging(_Counted):
 
     type: Literal["page"] = F(description="`page`")
     page: str = F("page", description="The value that takes the page's number")
-    first: int = F(1, ge=0, description="The first page's number")
+    first: int = F(1, strict=True, ge=0, description="The first page's number")
     size_param: str | None = F(None, description="The value that takes the number of rows of a page")
-    size: int | None = F(None, ge=1, description="Rows of a page; needed with `size_param` and with a total")
+    size: int | None = F(None, strict=True, ge=1, description="Rows of a page; needed with `size_param` and with a total")
 
     @model_validator(mode="after")
     def _size(self) -> PagePaging:
@@ -294,7 +322,7 @@ class PagePaging(_Counted):
 
 
 class _Linked(_Paging):
-    size: int | None = F(None, ge=1, description=(
+    size: int | None = F(None, strict=True, ge=1, description=(
         "Rows the request asks for per page, when it does (it is not sent): a first page this full that says nothing "
         "of a next one is an error, not a warning"))
 
@@ -379,9 +407,11 @@ class Request(_Model):
     @classmethod
     def _fields(cls, v: Any) -> Any:
         if isinstance(v, list):
-            if len(set(map(str, v))) < len(v):
+            if not all(isinstance(n, str) for n in v):
+                raise ValueError("a list of names, each a text")
+            if len(set(v)) < len(v):
                 raise ValueError("a column is listed twice")
-            v = {str(n): str(n) for n in v}
+            v = {n: n for n in v}
         if isinstance(v, dict):
             v = {k: {"path": p} if isinstance(p, str) else p for k, p in v.items()}
         return v
@@ -465,6 +495,11 @@ class Request(_Model):
         """The names of the parameters the request uses."""
         whole, inside = self._uses()
         return frozenset(whole | inside)
+
+    @property
+    def in_path(self) -> frozenset[str]:
+        """The names of the parameters its path uses."""
+        return frozenset(_names(self.path))
 
     @property
     def columns(self) -> dict[str, str | None] | None:
@@ -1277,6 +1312,33 @@ def fetch(source: ApiSource, request: Request, params: Mapping[str, Any], *, max
         raise client.error(f"the answer could not be read ({type(e).__name__})") from None
 
 
+def written(request: Request) -> str:
+    """The request as its author wrote it, for the log: ``:name`` where a value goes."""
+    lines = [f"{request.sends} {request.path or '/'}"]
+    lines += [f"{key} = {json.dumps(value, ensure_ascii=False, default=str)}" for key, value in request.query.items()]
+    if request.graphql is not None:
+        lines += [request.graphql.strip(), json.dumps(request.variables, ensure_ascii=False, default=str)]
+    elif request.body is not None:
+        lines.append(json.dumps(request.body, ensure_ascii=False, default=str))
+    return "\n".join(lines)
+
+
+def preview(request: Request, params: Mapping[str, Any]) -> str:
+    """The first page's request with its values, as it would be sent but for the paging's own; nothing is sent."""
+    values = _Values(request, params)
+    query = values.query()
+    lines = [f"{request.sends} {values.path() or '/'}" + (f"?{_encoded(query)}" if query else "")]
+    if request.graphql is not None:
+        lines += [request.graphql.strip(), _json_text(values.json(request.variables))]
+    elif request.body is not None:
+        lines.append(_json_text(values.json(request.body)))
+    return "\n".join(lines)
+
+
+def _encoded(query: list[tuple[str, str]]) -> str:
+    return urlencode(query, quote_via=quote, safe="")
+
+
 def _fetch(client: _Client, request: Request, params: Mapping[str, Any], max_rows: int,
            max_bytes: int) -> list[dict[str, Any]]:
     start = time.monotonic()
@@ -1337,7 +1399,7 @@ class _Pages:
         elif sent:
             query = query + [(k, str(v)) for k, v in sent.items()]
         url = link or self.client.api + self.path + (
-            f"?{urlencode(query, quote_via=quote, safe='')}" if query else "")
+            f"?{_encoded(query)}" if query else "")
         data = _json_text(body).encode() if request.sends == "POST" and body is not None else None
         answer = self.client.call(request.sends, url, data, self.max_bytes - self.bytes, self.page, past_the_end)
         self.requests += 1
@@ -1363,7 +1425,8 @@ class _Pages:
                             "rows, ask for a column that tells them apart")
         self.count += len(records)
         if self.count > self.max_rows:
-            raise RestError(f"more than {self.max_rows} rows: ask for fewer, or have the API add them up")
+            raise RestError(f"more than {self.max_rows:,} rows: ask for fewer, have the API add them up, or raise the "
+                            "source's `max_rows`")
         return answer, content, records
 
     def _where(self) -> str:

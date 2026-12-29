@@ -356,6 +356,45 @@
       ],
       "title": "ChartType"
     },
+    "Column": {
+      "additionalProperties": false,
+      "description": "A column read from each row of the answer.",
+      "properties": {
+        "path": {
+          "description": "Path to the value in the row: `assignee.name`, `labels.0`",
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "string",
+                "integer",
+                "number",
+                "decimal",
+                "boolean",
+                "date",
+                "timestamp"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the value is converted to: string, integer, number, decimal, boolean, date or timestamp (UTC when it gives no zone); an empty text is then NULL, except for a string. `decimal`, `integer` and `string` keep every digit, `number` about 16. Without it, the value as the answer has it, a number with a point as `number`",
+          "title": "Type"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "Column",
+      "type": "object"
+    },
     "Condition": {
       "additionalProperties": false,
       "anyOf": [
@@ -508,6 +547,80 @@
         }
       },
       "title": "Condition",
+      "type": "object"
+    },
+    "CursorPaging": {
+      "additionalProperties": false,
+      "description": "The answer holds a cursor to send back for the next page.",
+      "properties": {
+        "max_pages": {
+          "default": 200,
+          "description": "More pages than this is an error",
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Max Pages",
+          "type": "integer"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rows the request asks for per page, when it does (it is not sent): a first page this full that says nothing of a next one is an error, not a warning",
+          "title": "Size"
+        },
+        "type": {
+          "const": "cursor",
+          "description": "`cursor`",
+          "title": "Type",
+          "type": "string"
+        },
+        "cursor": {
+          "description": "Path in the answer to the next page's cursor",
+          "title": "Cursor",
+          "type": "string"
+        },
+        "param": {
+          "default": "cursor",
+          "description": "The value that takes the cursor (a GraphQL request: its variable)",
+          "title": "Param",
+          "type": "string"
+        },
+        "more": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path in the answer to whether there is a next page, such as `data.issues.pageInfo.hasNextPage`. Without it, no cursor means the end",
+          "title": "More"
+        },
+        "into": {
+          "default": "query",
+          "description": "Where the cursor goes; a GraphQL request always puts it in its variables",
+          "enum": [
+            "query",
+            "body"
+          ],
+          "title": "Into",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "cursor"
+      ],
+      "title": "CursorPaging",
       "type": "object"
     },
     "DataTest": {
@@ -1263,6 +1376,45 @@
       "title": "GraphDef",
       "type": "object"
     },
+    "LinkHeaderPaging": {
+      "additionalProperties": false,
+      "description": "The ``Link`` header holds the address of the next page (``rel=\"next\"``).",
+      "properties": {
+        "max_pages": {
+          "default": 200,
+          "description": "More pages than this is an error",
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Max Pages",
+          "type": "integer"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rows the request asks for per page, when it does (it is not sent): a first page this full that says nothing of a next one is an error, not a warning",
+          "title": "Size"
+        },
+        "type": {
+          "const": "link_header",
+          "description": "`link_header`",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "LinkHeaderPaging",
+      "type": "object"
+    },
     "MapDef": {
       "description": "Where a row is, for the Map view: its ``lat`` and ``lon`` fields (WGS84 degrees), and a ``label`` field a\nsingle point shows. ``tiles``: the background's raster tiles (``{z}/{x}/{y}``), with their ``attribution``.\n\nThe default, OpenStreetMap's own tiles, is for light use (its tile usage policy): a board many people read sets\na tile service of its own. CARTO's free basemaps now need an API key.",
       "properties": {
@@ -1408,6 +1560,246 @@
         }
       },
       "title": "MeasureDef",
+      "type": "object"
+    },
+    "NextLinkPaging": {
+      "additionalProperties": false,
+      "description": "The answer holds the address of the next page.",
+      "properties": {
+        "max_pages": {
+          "default": 200,
+          "description": "More pages than this is an error",
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Max Pages",
+          "type": "integer"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rows the request asks for per page, when it does (it is not sent): a first page this full that says nothing of a next one is an error, not a warning",
+          "title": "Size"
+        },
+        "type": {
+          "const": "next_link",
+          "description": "`next_link`",
+          "title": "Type",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path in the answer to the next page's address; the last page has none",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "title": "NextLinkPaging",
+      "type": "object"
+    },
+    "OffsetPaging": {
+      "additionalProperties": false,
+      "description": "Each page asks for ``size`` rows from a row number.",
+      "properties": {
+        "max_pages": {
+          "default": 200,
+          "description": "More pages than this is an error",
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Max Pages",
+          "type": "integer"
+        },
+        "into": {
+          "default": "query",
+          "description": "Where the paging values go; a GraphQL request always puts them in its variables",
+          "enum": [
+            "query",
+            "body"
+          ],
+          "title": "Into",
+          "type": "string"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path in the answer to the number of rows of all the pages: the last page is then known. Without it, pages are read until an empty one",
+          "title": "Total"
+        },
+        "total_header": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The same number, from a header such as `X-Total-Count`",
+          "title": "Total Header"
+        },
+        "type": {
+          "const": "offset",
+          "description": "`offset`",
+          "title": "Type",
+          "type": "string"
+        },
+        "offset": {
+          "default": "offset",
+          "description": "The value that takes the number of rows to skip",
+          "title": "Offset",
+          "type": "string"
+        },
+        "limit": {
+          "default": "limit",
+          "description": "The value that takes the number of rows of a page",
+          "title": "Limit",
+          "type": "string"
+        },
+        "size": {
+          "default": 100,
+          "description": "Rows asked for per page, no more than the API allows",
+          "minimum": 1,
+          "title": "Size",
+          "type": "integer"
+        },
+        "hidden_rows": {
+          "default": false,
+          "description": "The total counts rows the account may not read, which the pages leave out (ServiceNow does): fewer rows than the total is then a warning. Without it, an error",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Hidden Rows",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "OffsetPaging",
+      "type": "object"
+    },
+    "PagePaging": {
+      "additionalProperties": false,
+      "description": "Each page is asked for by its number.",
+      "properties": {
+        "max_pages": {
+          "default": 200,
+          "description": "More pages than this is an error",
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Max Pages",
+          "type": "integer"
+        },
+        "into": {
+          "default": "query",
+          "description": "Where the paging values go; a GraphQL request always puts them in its variables",
+          "enum": [
+            "query",
+            "body"
+          ],
+          "title": "Into",
+          "type": "string"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path in the answer to the number of rows of all the pages: the last page is then known. Without it, pages are read until an empty one",
+          "title": "Total"
+        },
+        "total_header": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The same number, from a header such as `X-Total-Count`",
+          "title": "Total Header"
+        },
+        "type": {
+          "const": "page",
+          "description": "`page`",
+          "title": "Type",
+          "type": "string"
+        },
+        "page": {
+          "default": "page",
+          "description": "The value that takes the page's number",
+          "title": "Page",
+          "type": "string"
+        },
+        "first": {
+          "default": 1,
+          "description": "The first page's number",
+          "minimum": 0,
+          "title": "First",
+          "type": "integer"
+        },
+        "size_param": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The value that takes the number of rows of a page",
+          "title": "Size Param"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Rows of a page; needed with `size_param` and with a total",
+          "title": "Size"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "PagePaging",
       "type": "object"
     },
     "ParamRange": {
@@ -1760,6 +2152,204 @@
       "title": "Parameter",
       "type": "object"
     },
+    "Request": {
+      "additionalProperties": false,
+      "description": "What a source asks of an API datasource. ``:name`` in ``path``, ``query``, ``body`` and ``variables`` is a report\nparameter's value, encoded; ``\\:`` is a colon.",
+      "properties": {
+        "path": {
+          "default": "",
+          "description": "Added to the datasource's address: `/api/now/table/incident`. A parameter fills a segment, never adds one",
+          "pattern": "^(/([^?#\\\\\\s]|\\\\:)*)?$",
+          "patternErrorMessage": "Write a path that starts with /; what follows a ? goes in `query`",
+          "title": "Path",
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "enum": [
+                "GET",
+                "POST"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`GET`, or `POST` with a `body` or a `graphql` query",
+          "title": "Method"
+        },
+        "query": {
+          "additionalProperties": {
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "array"
+            ]
+          },
+          "default": {},
+          "description": "The values after the `?`, by name; a list repeats the name",
+          "title": "Query",
+          "type": "object"
+        },
+        "body": {
+          "default": null,
+          "description": "The JSON sent by a POST",
+          "title": "Body"
+        },
+        "graphql": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A GraphQL query, sent by POST; parameters go in `variables`, never in its text",
+          "title": "Graphql"
+        },
+        "variables": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "The GraphQL query's variables",
+          "title": "Variables",
+          "type": "object"
+        },
+        "optional": {
+          "default": [],
+          "description": "Parameters whose value is left out of the request when the reader gives none. Any other parameter without a value stops the request: left out, it would bring every row",
+          "items": {
+            "type": "string"
+          },
+          "title": "Optional",
+          "type": "array"
+        },
+        "allow_in_text": {
+          "default": "",
+          "description": "A text parameter written inside a longer text, as in `state=:state`, may hold letters, digits and `_-.@` only, so that it cannot add a condition. These characters are allowed too, a space for example: only those that mean nothing in the API's query language",
+          "title": "Allow In Text",
+          "type": "string"
+        },
+        "timestamps": {
+          "default": "iso",
+          "description": "How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, `epoch` seconds, `epoch_ms` milliseconds",
+          "enum": [
+            "iso",
+            "space",
+            "epoch",
+            "epoch_ms"
+          ],
+          "title": "Timestamps",
+          "type": "string"
+        },
+        "records": {
+          "default": "",
+          "description": "Path in the answer to its rows: `result`, `data.issues.nodes`. Without it, the answer itself",
+          "title": "Records",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path in the answer to an error an API reports with a 200: a value there stops the request",
+          "title": "Error"
+        },
+        "fields": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/Column"
+                  }
+                ]
+              },
+              "minProperties": 1,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The columns to keep: a list of names, or `column: path`, or `column: {path: ..., type: ...}`. Without it, every value, an object's as `object_key`, a list as JSON text",
+          "title": "Fields"
+        },
+        "paging": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "cursor": "#/$defs/CursorPaging",
+                  "link_header": "#/$defs/LinkHeaderPaging",
+                  "next_link": "#/$defs/NextLinkPaging",
+                  "offset": "#/$defs/OffsetPaging",
+                  "page": "#/$defs/PagePaging"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/OffsetPaging"
+                },
+                {
+                  "$ref": "#/$defs/PagePaging"
+                },
+                {
+                  "$ref": "#/$defs/NextLinkPaging"
+                },
+                {
+                  "$ref": "#/$defs/LinkHeaderPaging"
+                },
+                {
+                  "$ref": "#/$defs/CursorPaging"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the next pages are asked for: `type: offset`, `page`, `next_link`, `link_header` or `cursor`. Without it, one request",
+          "title": "Paging"
+        }
+      },
+      "title": "Request",
+      "type": "object"
+    },
     "RowCount": {
       "anyOf": [
         {
@@ -1839,7 +2429,29 @@
     },
     "SourceDef": {
       "additionalProperties": false,
-      "description": "A table of a joined report: a query run on its own datasource, its rows loaded into the in-memory DuckDB where\nthe report's ``sql`` joins them. Aggregate and filter here, not after: every row it returns is loaded.",
+      "description": "A table of a report with ``sources``: a query on a database, or a ``request`` to an API, one of them. Its rows\nare loaded into the in-memory DuckDB where the report's ``sql`` reads them. Aggregate and filter here, not after:\nevery row it returns is loaded.",
+      "oneOf": [
+        {
+          "properties": {
+            "sql": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sql"
+          ]
+        },
+        {
+          "properties": {
+            "request": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      ],
       "properties": {
         "datasource": {
           "description": "A connection's name in `datasources.yml`",
@@ -1847,9 +2459,29 @@
           "type": "string"
         },
         "sql": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
           "description": "The query, in that database's SQL; `:name` binds a parameter of the report, `:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a snippet",
-          "title": "Sql",
-          "type": "string"
+          "title": "Sql"
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Request"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What to ask of a REST or GraphQL API, in place of `sql`"
         },
         "types": {
           "anyOf": [
@@ -1864,7 +2496,7 @@
             }
           ],
           "default": {},
-          "description": "The type of a column its database does not say, by column name: a date SQLite keeps as text, a column that can be all empty",
+          "description": "The type of a column its datasource does not say, by column name: a date SQLite keeps as text, a column that can be all empty",
           "title": "Types"
         },
         "max_rows": {
@@ -1876,8 +2508,7 @@
         }
       },
       "required": [
-        "datasource",
-        "sql"
+        "datasource"
       ],
       "title": "SourceDef",
       "type": "object"
@@ -2562,7 +3193,7 @@
         }
       ],
       "default": {},
-      "description": "Queries on several datasources, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table",
+      "description": "Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table",
       "title": "Sources"
     },
     "sql": {

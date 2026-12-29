@@ -1,0 +1,56 @@
+# ServiceNow tickets beside the hours logged on them, which are in a database (docs/how-to/servicenow.md).
+# Never run on a real ServiceNow instance.
+id: ticket_time
+title: Time spent on tickets
+description: Incidents opened in a period, with the hours the time log holds for each
+parameters:
+  - {name: start, title: Opened from, type: timestamp, default: "2026-12-01T00:00:00Z", required: true}
+sources:
+  tickets:
+    datasource: servicenow
+    request:
+      path: /api/now/table/incident
+      query:
+        sysparm_query: "opened_at>=:start^ORDERBYsys_id"
+        sysparm_fields: number,short_description,priority,assignment_group.name,opened_at,resolved_at
+        sysparm_display_value: "false"
+        sysparm_exclude_reference_link: "true"
+      timestamps: space
+      records: result
+      error: error
+      fields:
+        number: number
+        title: short_description
+        priority: {path: priority, type: integer}
+        team: assignment_group.name
+        opened_at: {path: opened_at, type: timestamp}
+        resolved_at: {path: resolved_at, type: timestamp}
+      paging:
+        type: offset
+        offset: sysparm_offset
+        limit: sysparm_limit
+        size: 1000
+        total_header: X-Total-Count
+        hidden_rows: true
+  logged:
+    datasource: timelog
+    sql: |
+      select ticket, sum(hours) as hours
+      from (values ('INC0010001', 1.5), ('INC0010001', 2.0), ('INC0010002', 0.5)) entry(ticket, hours)
+      group by ticket
+sql: |
+  select t.number, t.title, t.priority, t.team, t.opened_at, t.resolved_at, coalesce(l.hours, 0) as hours
+  from tickets t
+  left join logged l on l.ticket = t.number
+result_columns:
+  - {name: number, label: Ticket, filterable: true}
+  - {name: title, label: Title}
+  - {name: priority, label: Priority, type: integer, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: opened_at, label: Opened, type: timestamp, filterable: true, groupable: true, grains: all}
+  - {name: resolved_at, label: Resolved, type: timestamp}
+  - {name: hours, label: Hours, type: number, measures: [sum, avg]}
+view:
+  rows: [team]
+  measures: [{field: hours, aggregation: sum}, {field: "*", aggregation: count}]
+  chart: bar

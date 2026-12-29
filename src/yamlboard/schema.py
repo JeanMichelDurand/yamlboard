@@ -19,8 +19,8 @@ import yaml
 from pydantic import AliasChoices, BaseModel, ConfigDict, StrictFloat, ValidationError, field_validator, model_validator
 from pydantic import Field as F
 
+from yamlboard import rest, times
 from yamlboard import snippets as sn
-from yamlboard import times
 
 
 class ReportError(ValueError):
@@ -802,14 +802,16 @@ _SOURCE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,62}")
 
 
 class SourceDef(_Strict):
-    """A table of a joined report: a query run on its own datasource, its rows loaded into the in-memory DuckDB where
-    the report's ``sql`` joins them. Aggregate and filter here, not after: every row it returns is loaded."""
+    """A table of a report with ``sources``: a query on a database, or a ``request`` to an API, one of them. Its rows
+    are loaded into the in-memory DuckDB where the report's ``sql`` reads them. Aggregate and filter here, not after:
+    every row it returns is loaded."""
 
     datasource: str = F(description="A connection's name in `datasources.yml`")
-    sql: str = F(description="The query, in that database's SQL; `:name` binds a parameter of the report, "
-                             "`:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a "
-                             "snippet")
-    types: dict[str, FieldType] = F({}, description="The type of a column its database does not say, by column name: "
+    sql: str | None = F(None, description="The query, in that database's SQL; `:name` binds a parameter of the report, "
+                                          "`:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` "
+                                          "inserts a snippet")
+    request: rest.Request | None = F(None, description="What to ask of a REST or GraphQL API, in place of `sql`")
+    types: dict[str, FieldType] = F({}, description="The type of a column its datasource does not say, by column name: "
                                                     "a date SQLite keeps as text, a column that can be all empty")
     max_rows: int = F(SOURCE_ROWS, gt=0, strict=True,
                       description="The most rows it may return: past it, the report fails, it is never cut")
@@ -820,10 +822,33 @@ class SourceDef(_Strict):
         return ({k: _normalise(t, _TYPE_ALIASES) for k, t in v.items()} if isinstance(v, dict)
                 else {} if v is None else v)
 
+    @model_validator(mode="after")
+    def _one_kind(self) -> SourceDef:
+        if (self.sql is None) == (self.request is None):
+            raise ValueError("write `sql` for a database, or `request` for an API: one of them")
+        if self.request is None:
+            return self
+        if listed := sorted(b for b in self.request.in_path if b.startswith(READER_PREFIX)):
+            raise ValueError(f"request.path: :{listed[0]} is a list, the signed-in reader's values: use it in `query`, "
+                             "`body` or `variables`")
+        if (columns := self.request.columns) is not None:
+            if unknown := sorted(set(self.types) - set(columns)):
+                raise ValueError(f"types: not in the request's `fields`: {', '.join(unknown)}")
+            if twice := sorted(n for n in self.types if columns[n]):
+                raise ValueError(f"types: already typed in the request's `fields`: {', '.join(twice)}")
+        return self
+
     @property
     def binds(self) -> set[str]:
         """The names of the parameters and reader values it takes."""
-        return sql_binds(self.sql)
+        return set(self.request.parameters) if self.request is not None else sql_binds(self.sql or "")
+
+    @property
+    def reader_values(self) -> list[str]:
+        """The signed-in reader's values it takes, without ``reader_``."""
+        if self.request is None:
+            return reader_binds(self.sql or "")
+        return sorted(b.removeprefix(READER_PREFIX) for b in self.binds if b.startswith(READER_PREFIX))
 
 
 class Report(_Model):
@@ -834,8 +859,9 @@ class Report(_Model):
     path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
     datasource: str = F("default", description="A connection's name in `datasources.yml`; not with `sources`")
-    sources: dict[str, SourceDef] = F({}, description="Queries on several datasources, by table name: `sql` then runs "
-                                                      "in an in-memory DuckDB that holds each one's rows as a table")
+    sources: dict[str, SourceDef] = F({}, description="Queries on several datasources, or requests to APIs, by table "
+                                                      "name: `sql` then runs in an in-memory DuckDB that holds each "
+                                                      "one's rows as a table")
     sql: str = F(description="The query: its columns are the result columns; `:name` binds a parameter "
                              "(write `cast(:name as date)`, not `:name::date`), "
                              "`{{ snippet('name') }}` inserts a snippet")
@@ -988,12 +1014,13 @@ class Report(_Model):
         problems += _source_problems(self.sources)
         used = {b for b in sql_binds(self.sql).union(*(s.binds for s in self.sources.values()))
                 if not b.startswith(READER_PREFIX)}
-        for where, sql in (("", self.sql), *((f"sources.{n}: ", s.sql) for n, s in self.sources.items())):
+        for where, sql in (("", self.sql), *((f"sources.{n}: ", s.sql or "") for n, s in self.sources.items())):
             if outside := _reader_outside_in(sql):
                 problems.append(f"{where}reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
                                 f"{', '.join(':' + b for b in outside)}")
         if used - params:
-            problems.append(f"sql uses undeclared parameters: {', '.join(sorted(used - params))}")
+            where = "sql or a request" if any(s.request for s in self.sources.values()) else "sql"
+            problems.append(f"{where} uses undeclared parameters: {', '.join(sorted(used - params))}")
         if params - used - applied:
             problems.append(f"parameters never used in sql: {', '.join(sorted(params - used - applied))}")
         if used & applied:
@@ -1016,8 +1043,8 @@ class Report(_Model):
     def reader_values(self) -> list[str]:
         """The signed-in reader's values the SQL, or a source's, binds (``:reader_<name>``): the board's row-level
         security."""
-        return list(dict.fromkeys(n for sql in (*(s.sql for s in self.sources.values()), self.sql)
-                                  for n in reader_binds(sql)))
+        return list(dict.fromkeys([*(n for s in self.sources.values() for n in s.reader_values),
+                                   *reader_binds(self.sql)]))
 
     @property
     def param_map(self) -> dict[str, Parameter]:

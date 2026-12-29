@@ -19,6 +19,7 @@ tracker:
 ```
 
 ```yaml
+id: open_issues
 title: Open issues
 parameters:
   - {name: team, required: true}
@@ -46,11 +47,16 @@ sources:
         param: after
         cursor: data.issues.pageInfo.endCursor
         more: data.issues.pageInfo.hasNextPage
-sql: SELECT * FROM issues
-fields:
+sql: select * from issues
+result_columns:
+  - {name: id}
+  - {name: title}
   - {name: assignee, filterable: true, groupable: true}
   - {name: created, type: timestamp, grains: all}
 ```
+
+[`examples/api/open_issues.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/api/open_issues.yml)
+is this report. `yamlboard check` runs it; to join it with a database, add a [source](join-datasources.md).
 
 - The query is sent as written. A report parameter goes in `variables`, never in the query's text: `:name` there is
   GraphQL's own.

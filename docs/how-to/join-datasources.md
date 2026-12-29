@@ -46,6 +46,9 @@ result_columns:
 [`examples/sources/`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/sources) is a complete folder
 that runs without a server.
 
+A source can also be a [REST API](rest-api.md), [ServiceNow](servicenow.md) or [GraphQL](graphql.md): it has a `request`
+in place of `sql`. The rest of this page holds for it too, except that its columns are typed in the request's `fields`.
+
 ## Aggregate in the source, not after
 
 Every row a source returns is loaded into the board's memory. Filter and group in its `sql`, where the database does it
@@ -117,5 +120,6 @@ In the [run log](run-log.md), each source has its own run, and the report's runs
 
 - [yamlboard lite](../concepts/lite.md) refuses these reports: a browser cannot reach the databases.
 - Sources load one after the other, and all of them again when a parameter one of them binds changes.
-- Tested with MariaDB, PostgreSQL, Oracle, SQLite and DuckDB sources on real databases. **Never tried on a real
+- Tested with MariaDB, PostgreSQL, Oracle, SQLite and DuckDB sources on real databases, and with a stand-in API on
+  the same machine. **Never tried on a real
   Snowflake, Databricks, BigQuery or SQL Server**: there, check the types of a source that returns no row.

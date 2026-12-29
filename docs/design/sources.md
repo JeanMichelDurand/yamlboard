@@ -1,7 +1,7 @@
 # Joined sources: one report, several datasources
 
-Status: built on `feature/sources`, for yamlboard 1.9. `sql` sources work; `request` sources (a REST API) plug into the
-same route, see [the seam](#the-seam-for-api-sources).
+Status: built on `feature/sources`, for yamlboard 1.9; `request` sources (a REST API) on `feature/rest-api`, on the same
+route: see [API sources](#api-sources).
 
 ## Decisions
 
@@ -72,19 +72,31 @@ The rows arrive as Python values, and a table needs a type per column. In order:
 3. No value at all (no row, or only NULL): what the driver says of the column.
 4. Else text. SQLite says nothing of its columns, so a report on SQLite that can be empty should write `types:`.
 
-## The seam for API sources
+## API sources
 
-`rest.py` and this work were written at the same time. To add `request` sources:
+A source has `sql` or a `request`, never both. `rest.py` is the client: it knows nothing of reports.
 
-- `SourceDef` takes `request` beside `sql`, exactly one of them, and its `binds` also covers the request.
-- `query.place` gives an API source a query of its own kind, with the values of its binds in it.
-- `sources._load_source` calls `rest.fetch` for that kind and hands the rows to `sources.from_dicts`: a key missing from a row is NULL, and a column of `types` exists even with no row.
+- **Which datasource.** An entry of `datasources.yml` with `api` is a `rest.ApiSource`, where the others are URLs.
+  `source_urls` refuses `sql` on an API and a `request` on a database, when the folder loads.
+- **One kind more in the place.** `query.place` gives an `ApiQuery`: the settings, the request, its binds, its types.
+- **What identifies it.** The settings' repr hides a secret, so two accounts would look alike, and Streamlit's hash
+  does not see inside a `SecretStr`. `ApiSource.identity` is an HMAC, with a key of the process, of every setting and of
+  the environment's values: the load's key and the board's cache hold that, never a secret.
+- **Reader values.** They are bound as values in `query`, `body` or `variables`; `path` refuses them. SQL's `IN (NULL)`
+  gives no row, and an API given an empty filter often gives all of them: a reader without a value gets an empty table
+  with the request's columns, and **no request is sent**.
+- **Rows.** `rest.fetch` gives dicts, `from_dicts` a table: a key missing from a row is NULL. Columns named in `fields`
+  exist even with no row. Without `fields`, an empty answer has no column, and is an error that says to name them.
+- **Notes.** What the client could not be sure of (a total that counts hidden rows, a first page without its paging
+  key) is logged, and shown by `check` and `test` as a warning. `validate` sends nothing, so it has none.
+- **Cost.** 200,000 rows of 6 columns, 1,000 a page from the same machine: 2 to 3.5 s and 250 to 340 MB at the peak, for
+  18 MB kept. A real API adds its own time, page after page.
+- **The run log** has one run per source: the request as the author wrote it, its binds as for SQL.
 
 ## What differs from the first contract
 
 - `types:` is new. JSON has no date, SQLite no column type, and an empty source would otherwise make `sum()` fail.
 - `max_rows:` is new: the default suits a page, and an author with a reason can raise it. The limit in bytes cannot.
-- `request` is refused as an unknown key until it works, not accepted and refused later.
 - Reuse with `cache: off` is 10 seconds rather than none, for the reason above.
 - `yamlboard dev` needs to know the datasources by name: it takes `--datasources`, else the `datasources.yml` of the
   reports folder that holds `--yaml`.

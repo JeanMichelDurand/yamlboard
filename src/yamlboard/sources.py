@@ -1,5 +1,5 @@
 """Where a report's statements run: its datasource, or for a report with ``sources``, an in-memory DuckDB that holds
-the rows of each one (docs/design/sources.md).
+the rows of each one, a database's or an API's (docs/design/sources.md).
 
 ``engine_at`` gives the engine of either, from what ``query.place`` made. A joined report's rows are loaded once and
 reused while they are fresh: one load per set of source statements and values, a signed-in reader's values included,
@@ -14,6 +14,8 @@ import logging
 import re
 import threading
 import time
+import typing
+import weakref
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -29,19 +31,23 @@ from duckdb_engine import ConnectionWrapper
 from sqlalchemy import Connection, Engine, TextClause, create_engine
 from sqlalchemy.pool import QueuePool
 
+from yamlboard import rest
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.engine import (
     SourceError,
+    _remember_secrets,
     abandoned_when,
+    call,
     check_wanted,
     describe,
     dialect_of,
     engine_for,
     error_text,
     execute,
+    redact,
 )
-from yamlboard.query import Joined, Place, SourceQuery, Statement
-from yamlboard.schema import FieldType
+from yamlboard.query import ApiQuery, Joined, Place, SourceQuery, Statement
+from yamlboard.schema import READER_PREFIX, FieldType
 from yamlboard.times import parse_date, parse_timestamp
 
 log = logging.getLogger("yamlboard")
@@ -140,15 +146,24 @@ def _drop(keep: tuple[Any, ...]) -> int:
     return freed
 
 
+def notes_of(engine: Engine) -> list[str]:
+    """What the author of a joined report should look at though its rows are loaded: an API's paging that may be
+    wrong, a column no row has."""
+    return _NOTES.get(engine, [])
+
+
+_NOTES: weakref.WeakKeyDictionary[Engine, list[str]] = weakref.WeakKeyDictionary()
+
+
 # --- loading -----------------------------------------------------------------
 
 
 def _load(place: Joined) -> tuple[Engine, int]:
     """A DuckDB engine on the rows of every source, and their size."""
     root = duckdb.connect(":memory:")
-    size, runs = 0, []
+    size, runs, notes = 0, [], []
     for s in place.sources:
-        table, run_id = _load_source(s)
+        table, run_id = _load_source(s, notes)
         size += table.nbytes
         runs.append(f"{s.name} (run {run_id})")
         root.register("yb_rows", table)
@@ -168,11 +183,13 @@ def _load(place: Joined) -> tuple[Engine, int]:
     # As many connections as threads, as for any in-memory DuckDB (``engine._engine``).
     engine = create_engine("duckdb:///:memory:", creator=connection, poolclass=QueuePool, max_overflow=-1)
     describe(engine, f"duckdb joining {', '.join(runs)}")
+    _NOTES[engine] = notes
     return engine, size
 
 
-def _load_source(s: SourceQuery) -> tuple[pa.Table, str]:
-    """One source's rows, and its run's id. ``SourceError``, which names the source, whatever fails."""
+def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
+    """One source's rows, and its run's id. ``SourceError``, which names the source, whatever fails. ``notes`` takes
+    what its author should look at."""
     def fail(message: str, run_id: str | None = None) -> SourceError:
         error = SourceError(f"source {s.name!r} (datasource {s.datasource!r}): {message}")
         if run_id:
@@ -190,13 +207,43 @@ def _load_source(s: SourceQuery) -> tuple[pa.Table, str]:
             return rows.table()
 
     try:
+        if isinstance(s, ApiQuery):
+            return _ask_api(s, notes)
         engine = engine_for(s.url)
         # One row past the limit tells a source at its limit from one that goes past it.
         limit = dialect_of(engine).limit(s.max_rows + 1)
         return execute(engine, Statement(f"SELECT * FROM (\n{s.sql}\n) yb_src {limit}", dict(s.binds)), read)
     except Exception as e:  # noqa: BLE001 — a driver raises its own: all reach the reader as this source's error
-        text = str(e) if isinstance(e, BadRows) else error_text(e)
+        text = redact(str(e)) if isinstance(e, BadRows | rest.RestError) else error_text(e)
         raise fail(text, getattr(e, "run_id", None)) from None
+
+
+def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
+    """The rows of an API's answer, and the run's id."""
+    _remember_secrets(s.source)
+    declared = s.request.columns or {}
+    types = dict(s.types) | {n: _OF_API[t] for n, t in declared.items() if t}
+    binds, said = dict(s.binds), []
+    # A reader without a value sees no row, as with SQL's `IN (NULL)`: the request, which would then lack its
+    # condition, is not sent.
+    nobody = any(k.startswith(READER_PREFIX) and all(v is None or v == "" for v in values)
+                 for k, values in binds.items())
+
+    def read() -> pa.Table:
+        rows = [] if nobody else rest.fetch(s.source, s.request, binds, max_rows=s.max_rows, max_bytes=MAX_BYTES,
+                                            notes=said)
+        if not rows and not types and not declared:
+            raise BadRows("no row, so no column: name the columns in the request's `fields`")
+        if rows and (absent := [n for n, _ in s.types if n not in rows[0]]):
+            said.append(f"no row has {', '.join(absent)}, named in `types`: empty")
+        return from_dicts(rows, types, s.max_rows, names=declared)
+
+    out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
+    notes += [f"source {s.name!r}: {redact(n)}" for n in said]
+    return out
+
+
+_OF_API = {t: FieldType.NUMBER if t == "decimal" else FieldType(t) for t in typing.get_args(rest.ColumnType)}
 
 
 # --- rows to typed columns ---------------------------------------------------
@@ -214,10 +261,10 @@ _DECLARED = {FieldType.STRING: _TEXT, FieldType.INTEGER: _INT, FieldType.NUMBER:
 
 
 def from_dicts(rows: Sequence[Mapping[str, Any]], types: Mapping[str, FieldType], max_rows: int,
-               max_bytes: int | None = None) -> pa.Table:
+               max_bytes: int | None = None, names: Iterable[str] = ()) -> pa.Table:
     """Rows as mappings (an API's records): a column per key of any row, NULL where a row lacks it, and per column of
-    ``types``, even with no row. For a source that is not SQL."""
-    names = list(dict.fromkeys([*types, *(k for row in rows for k in row)]))
+    ``names`` and of ``types``, even with no row. For a source that is not SQL."""
+    names = list(dict.fromkeys([*names, *types, *(k for row in rows for k in row)]))
     out = Rows(names, types, [None] * len(names), max_rows, max_bytes)
     for i in range(0, len(rows), _BATCH_ROWS):
         out.add([[row.get(n) for n in names] for row in rows[i:i + _BATCH_ROWS]])

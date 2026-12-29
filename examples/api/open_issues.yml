@@ -1,0 +1,40 @@
+# A GraphQL API alone (docs/how-to/graphql.md).
+id: open_issues
+title: Open issues
+description: The issues of a team, by the person they are assigned to
+parameters:
+  - {name: team, title: Team, required: true, default: core}
+sources:
+  issues:
+    datasource: tracker
+    request:
+      path: /graphql
+      graphql: |
+        query($team: String!, $after: String) {
+          issues(team: $team, first: 100, after: $after) {
+            nodes { id title createdAt assignee { name } }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      variables: {team: ":team"}
+      records: data.issues.nodes
+      fields:
+        id: id
+        title: title
+        assignee: assignee.name
+        created: {path: createdAt, type: timestamp}
+      paging:
+        type: cursor
+        param: after
+        cursor: data.issues.pageInfo.endCursor
+        more: data.issues.pageInfo.hasNextPage
+sql: select id, title, coalesce(assignee, 'nobody') as assignee, created from issues
+result_columns:
+  - {name: id, label: Issue}
+  - {name: title, label: Title, filterable: true}
+  - {name: assignee, label: Assigned to, filterable: true, groupable: true}
+  - {name: created, label: Created, type: timestamp, filterable: true, groupable: true, grains: all}
+view:
+  rows: [assignee]
+  measures: [{field: "*", aggregation: count}]
+  chart: bar

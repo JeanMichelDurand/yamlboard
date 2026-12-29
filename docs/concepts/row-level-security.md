@@ -60,6 +60,8 @@ report says so: "Your account gives you no rows in this report."
 - Results are cached per query and binds, so one reader's rows are never served to another.
 - A report that [joins several datasources](../how-to/join-datasources.md) binds `:reader_x` in each source that needs
   it. The rows loaded for one reader serve only readers with the same values.
+- A request to an [API](../how-to/rest-api.md#a-readers-own-rows) sends `:reader_x` as a value: the API filters, not
+  yamlboard. A reader without a value gets no row, and nothing is sent.
 - Dashboards and saved views run the report with the same reader's values; neither can set one.
 - The [run log](../how-to/run-log.md) writes the values as `<reader value>`, since they are the reader's email or
   entitlements.

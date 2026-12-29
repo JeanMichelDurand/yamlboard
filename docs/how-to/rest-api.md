@@ -42,6 +42,7 @@ expires, and asked for once more when the API refuses it (401).
 ## The request
 
 ```yaml
+id: orders
 title: Orders
 parameters:
   - {name: start, type: date, default: "2026-12-01"}
@@ -58,10 +59,11 @@ sources:
         amount: {path: amount, type: number}
         created: {path: created_at, type: timestamp}
       paging: {type: next_link, path: links.next}
-sql: SELECT * FROM orders
-fields:
+sql: select * from orders     # DuckDB's SQL, on the rows of the answer
+result_columns:
+  - {name: id}
   - {name: customer, filterable: true, groupable: true}
-  - {name: amount, type: number}
+  - {name: amount, type: number, measures: [sum]}
   - {name: created, type: timestamp, grains: all}
 ```
 
@@ -104,6 +106,58 @@ large for its column (`1e999`), and `NaN` or `Infinity`, are errors.
 
 Without `fields`, every value becomes a column: `{customer: {name: Ann}}` is `customer_name`, and a list is its JSON text.
 
+`types` on the source says the same for `fields` given as a list of names: `types: {amount: number}`.
+
+## With a database, or another API
+
+A request is one of the report's `sources`, so it [joins the others](join-datasources.md): an API's tickets with a
+database's hours, for instance.
+
+```yaml
+sources:
+  tickets:
+    datasource: crm                                  # an API: `request`
+    request: {path: /tickets, fields: [id, title]}
+  logged:
+    datasource: timelog                              # a database: `sql`
+    sql: select ticket, sum(hours) as hours from entry group by ticket
+sql: select t.title, l.hours from tickets t left join logged l on l.ticket = t.id
+```
+
+Changing a filter, a grouping or a chart queries the rows already loaded. Changing a parameter that the request binds,
+the refresh button, or the end of the report's [`cache`](cache.md) sends it again. An API that limits its requests
+deserves a longer cache: `cache: 1h` beside `api`, or in the report.
+
+## A reader's own rows
+
+`:reader_<name>` holds the [signed-in reader's values](../concepts/row-level-security.md), in `query`, `body` or
+`variables`:
+
+```yaml
+request:
+  path: /tickets
+  query: {region: ":reader_regions"}
+```
+
+- The API does the filtering: check, as two readers, that it does. One that ignores a name it does not know sends every row.
+- A reader without a value gets no row, and no request is sent. `:reader_<name>` is refused in `path` and in `optional`.
+- Rows loaded for one reader serve only readers with the same values.
+
+## Try it
+
+```bash
+yamlboard validate reports        # the files only: no request, no secret needed
+yamlboard sql reports/orders.yml  # the first request, with its values; nothing is sent
+yamlboard check reports           # sends the requests, and shows warnings
+```
+
+Read what `check` warns about: a first page without its paging key, a next page nobody asked for, a column of `types`
+that no row has.
+
+[`examples/api/`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/api) has a ServiceNow report joined
+with a database, and a GraphQL one. Their addresses are placeholders. [yamlboard lite](../concepts/lite.md) refuses
+these reports.
+
 ## Paging
 
 | `paging` | For an API that |
@@ -123,8 +177,8 @@ Without `fields`, every value becomes a column: `{customer: {name: Ann}}` is `cu
   total is then a warning.
 - `into: body` puts the values in the body.
 - With `next_link`, `link_header`, and `cursor` without `more`, a list ends when the answer names no next page, and a
-  wrong path looks almost the same. When the first page does not hold the key at all, or has no `Link` header, the log
-  has a warning. Give `size`, the number of rows the request asks for per page: the same thing on a full page is then an
+  wrong path looks almost the same. When the first page does not hold the key at all, or has no `Link` header, `check` and the log
+  have a warning. Give `size`, the number of rows the request asks for per page: the same thing on a full page is then an
   error.
 - Without `paging`, one request is sent. Check what the API does with a long list: many send its first page only. The log
   has a warning when a `Link` header names a next page; other APIs say nothing.
@@ -136,12 +190,12 @@ A report shows the whole answer or an error, never a part of it.
 
 - An `http://` address, unless it is this machine or the datasource has `allow_http: true`.
 - A redirect or a next page on another host, scheme or port: it would receive the credentials.
-- An answer over the limit of rows or bytes (counted once decompressed), over `max_pages` (200), or over the timeouts,
+- An answer over 200,000 rows (`max_rows` on the source changes it) or 100 MB once decompressed, over `max_pages` (200), or over the timeouts,
   however slowly the server sends it. Only the look-up of the host's name has the system's own limit.
 - A paging that comes back to a page already read, or gives the same rows twice in a row: the API ignores the paging
   values. Two pages of different rows can look alike when they hold few fields: ask the API for the id too.
 - Fewer rows than the total, more rows than the total, or a total that goes down while the pages are read.
-- More than 10 million values, rows by columns: a list whose rows all have other keys fills the memory. Choose the columns
+- More than 5 million values, rows by columns: a list whose rows all have other keys fills the memory. Choose the columns
   with `fields`.
 - A part of an answer (206), and an answer that is not ready (202).
 - An answer that is not JSON, such as a sign-in page.
@@ -149,6 +203,6 @@ A report shows the whole answer or an error, never a part of it.
 After a 429 or a 503, the request is sent again up to three times, after the time `Retry-After` gives. More than
 30 seconds is an error that says how long.
 
-yamlboard writes the request in errors and in the log as the author wrote it, without the parameters' values. An error
-also quotes the reason the API gives, 200 characters at most, and that text can repeat a value the reader typed. The
-datasource's secrets are removed from it.
+An error names the request as the author wrote it, and quotes the reason the API gives, 200 characters at most: that text
+can repeat a value the reader typed. The [run log](run-log.md) has the request, the parameters' values as for SQL, and
+`<reader value>` for a signed-in reader's. The datasource's secrets are removed from both.

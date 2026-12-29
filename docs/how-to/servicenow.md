@@ -40,6 +40,7 @@ servicenow:
 ## A report on incidents
 
 ```yaml
+id: incidents
 title: Incidents opened
 parameters:
   - {name: start, type: timestamp, default: "2026-12-01T00:00:00Z", required: true}
@@ -69,8 +70,8 @@ sources:
         size: 1000
         total_header: X-Total-Count
         hidden_rows: true
-sql: SELECT * FROM incidents
-fields:
+sql: select * from incidents
+result_columns:
   - {name: number}
   - {name: priority, type: integer, filterable: true, groupable: true}
   - {name: team, filterable: true, groupable: true}
@@ -78,11 +79,17 @@ fields:
   - {name: resolved_at, type: timestamp}
 ```
 
+To put the hours of a time log beside the tickets, add the database as a second source:
+[`examples/api/ticket_time.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/api/ticket_time.yml)
+does, and [joining datasources](join-datasources.md) explains it. `yamlboard check` runs the report and shows what it
+warns about.
+
 ## Paging
 
 - `sysparm_limit` is the number of rows of a page, [10,000 by default][limit]; `sysparm_offset` is the number to skip.
 - `X-Total-Count` is the number of rows the query finds. It [counts rows the account may not read][acl], which the pages
-  leave out: `hidden_rows: true` accepts fewer rows than the total, and the log has a warning with both numbers. The first page that is shorter than
+  leave out: `hidden_rows: true` accepts fewer rows than the total, and `check` and the log
+  have a warning with both numbers. The first page that is shorter than
   `size` is checked with one more request, so that an instance that gives fewer rows a page is an error and not taken for
   hidden rows.
 - `ORDERBYsys_id` keeps the rows in one order, [so that none is read twice][order] or missed. A record created
