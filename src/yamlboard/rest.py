@@ -77,6 +77,10 @@ class RestError(ValueError):
     """An API that could not be read, or a request that is refused. The message holds no secret."""
 
 
+class SetupError(RestError):
+    """Settings that cannot be used as they are, a ``${VAR}`` without a value for instance: nothing was sent."""
+
+
 class _Missing:
     """No value: a path that leads nowhere in an answer, or an optional parameter left empty."""
 
@@ -1312,7 +1316,10 @@ def fetch(source: ApiSource, request: Request, params: Mapping[str, Any], *, max
     ``notes`` receives what the author should look at though the rows are given, such as a paging that may be wrong; the
     log has it too, as a warning.
     """
-    client = _Client(source, request, notes)
+    try:
+        client = _Client(source, request, notes)
+    except RestError as e:
+        raise SetupError(str(e)) from None
     try:
         return _fetch(client, request, params, max_rows, max_bytes)
     except RestError as e:

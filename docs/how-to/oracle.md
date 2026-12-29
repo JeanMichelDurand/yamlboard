@@ -19,6 +19,8 @@ Oracle 12c or later is needed (the paging uses `FETCH NEXT … ROWS`). Notes:
 - Unquoted names fold to upper case; a field `name` matches its column ignoring case anyway.
 - Time grains use `TRUNC(…, 'IW')` and so on: weeks start on Monday, as on the other databases.
 - Sessions run in UTC (`ALTER SESSION`).
+- A `TIMESTAMP WITH TIME ZONE` arrives without its zone, as the driver drops it: select `sys_extract_utc(col)`. In a
+  report that [joins several datasources](join-datasources.md) such a column is refused.
 - Use a read-only account: grant `select` on the views the reports read.
 
 A report on Oracle's active session history by wait class, with colours per value, is

@@ -48,6 +48,10 @@ class SourceError(Exception):
     secret."""
 
 
+class SourceSetupError(SourceError):
+    """A source whose connection cannot be made as written: a ``${VAR}`` with no value, a bad URL, a missing driver."""
+
+
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement, a source.
 DB_ERRORS = (SQLAlchemyError, pd.errors.DatabaseError, SourceError)
 T = TypeVar("T")

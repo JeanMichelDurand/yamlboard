@@ -28,7 +28,7 @@ from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 
 from yamlboard import access, export, logs, settings, times
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, error_text, run
+from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, run
 from yamlboard.schema import Report, ReportError, load_report
 from yamlboard.sources import engine_at
 
@@ -182,6 +182,8 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
         values = parameters(report, params)
         try:
             engine = engine_at(q.place(report, ws.url(report), values))
+        except SourceSetupError as e:  # the same, of one source
+            raise Failed(USAGE, str(e)) from e
         except (ArgumentError, NoSuchModuleError, ImportError) as e:  # a bad URL, an unknown or missing driver
             raise Failed(USAGE, f"datasource {report.datasource!r}: {e}") from e
         cmap = columns_for(engine, report, values)

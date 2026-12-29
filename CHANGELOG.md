@@ -9,9 +9,10 @@
 - **Reports that join several datasources.** `sources:` gives a query per datasource, each run in its own database;
   their rows are loaded into an in-memory DuckDB, where the report's `sql` joins them. Parameters and reader values
   (row-level security) bind in each source, and rows loaded for one reader never serve another. A source past 200,000
-  rows (`max_rows`) or 100 MB fails, it is never cut. Works in the board, dashboards, `check`, `test`, `alert`,
-  `export`, `sql` and `dev`; yamlboard lite refuses it. Tested on real MariaDB, PostgreSQL and Oracle servers, never
-  on a real Snowflake, Databricks, BigQuery or SQL Server. See `docs/how-to/join-datasources.md`.
+  rows (`max_rows`) or 100 MB fails, and so do a report's sources past 300 MB together: rows are never cut. Works in the
+  board, dashboards, `check`, `test`, `alert`, `export`, `sql` and `dev`; yamlboard lite refuses it. Tested on real
+  MariaDB, PostgreSQL and Oracle servers, never on a real Snowflake, Databricks, BigQuery or SQL Server. See
+  `docs/how-to/join-datasources.md`.
 - **Reports on a REST API.** An entry of `datasources.yml` with `api` holds the address and the sign-in (bearer, API
   key, basic, OAuth2 client credentials), and a source's `request` the call: parameters sent as encoded values, five
   kinds of paging, typed columns. It works alone or joined with databases, wherever a report opens except yamlboard
@@ -35,6 +36,8 @@
 
 ### Fixed
 - A map in a dashboard cell follows its report's own `cache`, not the board's.
+- The refresh button could show what another reader's refresh had found earlier in the same cache period, not the
+  database's rows of now. In every report.
 - A reminder was skipped when a run started a minute earlier than the one before: a run early by up to 5 minutes, or
   by a tenth of `remind` when that is less, now sends it.
 - Two `yamlboard alert` at once on the same state file sent messages twice, or crashed. The second one now stops with exit

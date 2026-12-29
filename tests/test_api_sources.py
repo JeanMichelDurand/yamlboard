@@ -180,6 +180,21 @@ def test_an_empty_answer_keeps_the_columns_and_their_types(folder, server):
         rows(folder, "select 1", {"since": "2027-01-01"})
 
 
+def test_a_decimal_adds_up_to_the_cent(folder, server):
+    request = {**REQUEST, "fields": {**REQUEST["fields"], "cost": {"path": "cost", "type": "decimal"}}}
+    body = '{"result": [{"cost": 90071992547409.91}, {"cost": 0.10}, {"cost": "12345678901234567.8"}]}'
+    server.answer = lambda call: (200, {}, body.encode())
+    write(folder, request=request)
+    assert rows(folder, "select cast(sum(cost) as varchar) from t")[0][0] == "12435750893781977.81"
+    server.answer = lambda call: (200, {}, {"result": []})
+    sources.forget()
+    assert describe(folder)["cost"] == "DOUBLE"  # no value says its digits
+    server.answer = lambda call: (200, {}, {"result": [{"cost": "1" * 39}]})
+    sources.forget()
+    with pytest.raises(SourceError, match="'cost'.*would be rounded"):
+        rows(folder, "select 1")
+
+
 def test_an_api_joins_a_database(folder):
     write(folder, sources={"t": {"datasource": "desk", "request": REQUEST},
                            "budget": {"datasource": "erp", "sql": "select * from team"}},
@@ -363,7 +378,12 @@ def test_check_of_a_report_of_reader_values_asks_nothing(folder, server):
     assert not server.calls
 
 
-def test_an_export_that_fails(folder, server, tmp_path):
+def test_an_export_that_fails(folder, server, tmp_path, monkeypatch):
+    out = str(tmp_path / "o.csv")
+    monkeypatch.delenv("YB_TEST_TOKEN")
+    code, message = export_cmd.export_report(str(folder), "tickets", view="detail", fmt="csv", out=out)
+    assert code == export_cmd.USAGE and "environment variable YB_TEST_TOKEN is not set" in message
+    monkeypatch.setenv("YB_TEST_TOKEN", SECRET)
     server.answer = lambda call: (500, {}, {})
     code, message = export_cmd.export_report(str(folder), "tickets", view="detail", fmt="csv", out=str(tmp_path / "o.csv"))
     assert code == export_cmd.DB_FAILED and "source 't' (datasource 'desk'): GET /tickets" in message

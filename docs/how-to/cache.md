@@ -35,7 +35,9 @@ live:
 An API's entry takes `cache` too, beside `api`: `crm: {api: https://crm.example.com, cache: 1h}`.
 
 A report that [joins several datasources](join-datasources.md) takes the shortest `cache` among them, the board's own
-counting for a datasource that sets none. The rows it loaded are kept as long as its results.
+counting for a datasource that sets none. The rows it loaded are kept as long as its results, and for 10 seconds at
+least, because one page runs several queries on them. So with `cache: off` or `--cache-ttl 0`, the report's own SQL runs
+every time, on rows loaded up to 10 seconds before. The refresh button always loads them again.
 
 ## What keys a cached result
 

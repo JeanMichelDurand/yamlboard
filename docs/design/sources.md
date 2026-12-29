@@ -10,8 +10,8 @@ route: see [API sources](#api-sources).
    (filters, groups, pivots, tests, alerts) is the ordinary route, on a DuckDB engine.
 2. **Loaded rows are identified by everything that chose them**: each source's datasource, SQL text and bound values,
    the signed-in reader's included. Two readers share a load only when every one of those is equal.
-3. **A limit fails, it never cuts.** Rows and bytes are limited per source; past either, the report shows an error
-   that names the source and what to do.
+3. **A limit fails, it never cuts.** Rows and bytes are limited per source, and bytes for all of a report's sources
+   together (300 MB); past any, the report shows an error that names the source and what to do.
 4. **One load serves the page.** Changing a filter, a group or a chart queries DuckDB again, not the sources. Changing
    a parameter that a source binds loads again.
 5. **The joining DuckDB reads nothing else**: no file, no network, no other database. Only the sources' rows.
@@ -51,9 +51,16 @@ The `Joined` is also what keys the board's result cache, where the URL was.
 
 ## Cache
 
-The report's `cache` sets how long a load is reused, as for a result: both end at the same clock slot, so what is shown
-is never older than `cache`. The refresh button loads again. With `cache: off`, or on the command line, a load is
-reused for 10 seconds: one page runs several statements, which must read the same rows.
+The report's `cache` sets how long a load is reused, as for a result: both end at the same clock slot. But a load
+serves for 10 seconds at least once it is there, whatever the slot, `cache: off` or the command line: one page runs
+several statements, which must read the same rows, and a load slower than what is left of its slot would be made again
+for each. So what is shown can be older than `cache` by the time of a load and 10 seconds.
+
+A refresh loads again for whoever asks. It is identified by its time, not counted: two sessions reach the same count,
+and the second would have been given what the first one's refresh found.
+
+A load is also identified by its expanded URLs, so a `${VAR}` that changes leads to another load. Only a hash of them
+is kept, keyed with a random value of the process.
 
 A report without a `cache` takes the shortest one among its sources' datasources, the board's default counting for each
 that sets none.
@@ -72,6 +79,12 @@ The rows arrive as Python values, and a table needs a type per column. In order:
 3. No value at all (no row, or only NULL): what the driver says of the column.
 4. Else text. SQLite says nothing of its columns, so a report on SQLite that can be empty should write `types:`.
 
+A column holds one kind of value, in whatever order its rows come: numbers, true or false, texts, dates, durations,
+times, bytes, or nested values (as JSON). A whole number is never rounded. A decimal with more digits than a column holds
+(Oracle's 1/3 has 40) becomes a float when it comes from SQL, and is refused when it comes from an API.
+
+An Oracle `TIMESTAMP WITH TIME ZONE` is refused: the driver hands it over without its zone, hours off.
+
 ## API sources
 
 A source has `sql` or a `request`, never both. `rest.py` is the client: it knows nothing of reports.
@@ -79,18 +92,20 @@ A source has `sql` or a `request`, never both. `rest.py` is the client: it knows
 - **Which datasource.** An entry of `datasources.yml` with `api` is a `rest.ApiSource`, where the others are URLs.
   `source_urls` refuses `sql` on an API and a `request` on a database, when the folder loads.
 - **One kind more in the place.** `query.place` gives an `ApiQuery`: the settings, the request, its binds, its types.
-- **What identifies it.** The settings' repr hides a secret, so two accounts would look alike, and Streamlit's hash
+- **What identifies it.** In place of the hash of a URL that a database's load is keyed by. The settings' repr hides a secret, so two accounts would look alike, and Streamlit's hash
   does not see inside a `SecretStr`. `ApiSource.identity` is an HMAC, with a key of the process, of every setting and of
   the environment's values: the load's key and the board's cache hold that, never a secret.
 - **Reader values.** They are bound as values in `query`, `body` or `variables`; `path` refuses them. SQL's `IN (NULL)`
   gives no row, and an API given an empty filter often gives all of them: a reader without a value gets an empty table
   with the request's columns, and **no request is sent**.
 - **Rows.** `rest.fetch` gives dicts, `from_dicts` a table: a key missing from a row is NULL. Columns named in `fields`
-  exist even with no row. Without `fields`, an empty answer has no column, and is an error that says to name them.
+  exist even with no row; `rest.py` has typed their values, and `decimal` keeps its digits in DuckDB. Without `fields`, an empty answer has no column, and is an error that says to name them.
 - **Notes.** What the client could not be sure of (a total that counts hidden rows, a first page without its paging
   key) is logged, and shown by `check` and `test` as a warning. `validate` sends nothing, so it has none.
 - **Cost.** 200,000 rows of 6 columns, 1,000 a page from the same machine: 2 to 3.5 s and 250 to 340 MB at the peak, for
   18 MB kept. A real API adds its own time, page after page.
+- **Exit code.** Settings that cannot be used (`rest.SetupError`: a `${VAR}` without a value) are a `SourceSetupError`, as
+  for a database: `export` exits 2.
 - **The run log** has one run per source: the request as the author wrote it, its binds as for SQL.
 
 ## What differs from the first contract
