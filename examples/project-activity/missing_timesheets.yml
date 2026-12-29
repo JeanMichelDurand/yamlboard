@@ -1,0 +1,56 @@
+# Who has not filled in their timesheet: the one report with figures per person, as the person is the point.
+# The data is in snippets/: people, working_days (your calendar) and time_log. The SQL below is portable.
+# The list starts from the people expected, so someone who logged nothing is in it (as in ../timesheets).
+#   yamlboard alert examples/project-activity --dry-run
+id: missing_timesheets
+title: Missing timesheets
+description: Hours expected and logged in the period, for each person expected to log
+parameters:
+  - {name: start, label: From, type: date, required: true}
+  - {name: end, label: To, type: date, required: true}
+ranges:
+  - {start: start, end: end}
+sql: |
+  select name, email, team, expected_hours, logged_hours,
+         case when expected_hours > logged_hours then expected_hours - logged_hours else 0 end as missing_hours
+  from (
+    select p.name, p.email, p.team,
+           p.weekly_hours / 5 * (select count(*) from ({{ snippet('working_days') }}) d
+                                 where d.day between :start and :end) as expected_hours,
+           coalesce(sum(t.hours), 0) as logged_hours
+    from ({{ snippet('people') }}) p
+    left join ({{ snippet('time_log') }}) t on t.email = p.email and t.day between :start and :end
+    where p.on_leave = 0
+    group by p.name, p.email, p.team, p.weekly_hours
+  ) per_person
+result_columns:
+  - {name: name, label: Name, filterable: true, groupable: true}
+  - {name: email, label: Email, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: expected_hours, label: Expected hours, type: number, measures: [sum]}
+  - {name: logged_hours, label: Logged hours, type: number, measures: [sum]}
+  - {name: missing_hours, label: Missing hours, type: number, filterable: true, measures: [sum]}
+view:
+  chart: bar
+  rows: [name]
+  measures: [{field: missing_hours, aggregation: sum}]
+  filters:
+    - {field: missing_hours, op: between, values: [0.5, null]}   # remove it to see everyone
+tests:
+  - not_null: [email, team, expected_hours, logged_hours]
+  - unique: [email]
+  - expression: missing_hours >= 0
+alerts:
+  - name: Timesheet to complete
+    send_to: email
+    measure: {field: missing_hours, aggregation: sum}
+    period: last_week
+    when: {above: 2.5}
+    notify: [people]
+    message: "Please complete your timesheet: https://timesheet.example.com"
+  - name: Timesheets missing
+    by: name
+    measure: {field: missing_hours, aggregation: sum}
+    period: last_week
+    when: {above: 2.5}
+    notify: [lead]

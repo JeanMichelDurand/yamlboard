@@ -1,0 +1,16 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "Project activity",
+  "description": "Timesheets, time against estimate, backlog and schedule. The timesheet chart is the only one that names people.",
+  "grid": {"columns": 2, "height": 320},
+  "variables": [{"field": "team", "values": []}, {"field": "project", "values": []}],
+  "cells": [
+    {"report": "time_vs_estimate", "title": "Time logged against estimate, by project", "width": 2},
+    {"report": "backlog_progress", "title": "Backlog by project and status"},
+    {"report": "backlog_progress", "title": "Items closed per week",
+     "view": {"chart": "column", "row": "closed_on", "column": null, "measures": ["count"],
+              "grains": {"closed_on": "week"}, "filters": [{"field": "closed_on", "op": "not_null"}]}},
+    {"report": "schedule", "title": "Schedule: planned against done", "width": 2, "height": 400},
+    {"report": "missing_timesheets", "title": "Missing timesheets (hours, last 7 days)", "width": 2, "height": 260}
+  ]
+}
