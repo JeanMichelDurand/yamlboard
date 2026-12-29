@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **`yamlboard import metabase|redash`** drafts a report per saved SQL question, from the tool's JSON files. Variables
+  become bound parameters; what cannot be converted (query-builder questions, `[[ ]]` clauses, field filters, SQL or
+  names in a variable) is listed with its reason. See `docs/how-to/import.md`.
 - **`yamlboard init [FOLDER]`** writes a ready project: a report on sample data, `datasources.yml`, sign-in examples
   (off until filled in), a CI workflow that validates, checks and tests, a Dockerfile and a compose file. It overwrites
   nothing, and keeps a repository's README.md, .gitignore, LICENSE and .git. See `docs/how-to/new-project.md`.

@@ -8,8 +8,10 @@ names of the SELECT list.
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +22,7 @@ from pydantic import ValidationError
 
 from yamlboard import discover
 from yamlboard.query import coerce
-from yamlboard.schema import FieldType, Report, sql_binds
+from yamlboard.schema import FieldType, Report, load_reports, sql_binds
 
 SOURCES = ("metabase", "redash")
 _RESERVED = {"datasources", "access", "channels"}  # top-level files of a reports folder that are not reports
@@ -47,6 +49,7 @@ class Variable:
     quoted: bool | None = False
     in_only: bool = False
     note: str = ""
+    in_list_unknown: bool = False  # Metabase: the variable does not say whether it takes several values
 
 
 @dataclass
@@ -143,7 +146,8 @@ def _metabase(card: Mapping[str, Any]) -> Query:
             out.variables[name] = Variable(FieldType.STRING, name, note="!" + _METABASE_UNCONVERTIBLE[kind])
         else:
             out.variables[name] = Variable(_METABASE_VARIABLES.get(kind, FieldType.STRING),
-                                           str(tag.get("display-name") or name), tag.get("default"))
+                                           str(tag.get("display-name") or name), tag.get("default"),
+                                           in_list_unknown=True)
     out.columns = [(str(c["name"]), _METABASE_TYPES.get(str(c.get("base_type")).rpartition("/")[2], FieldType.STRING))
                    for c in card.get("result_metadata") or [] if c.get("name")]
     return out
@@ -186,10 +190,10 @@ def _redash(item: Mapping[str, Any], results: Mapping[Any, list]) -> Query:
             note = "took several values, takes one now"
         if isinstance(value, list):
             value = value[0] if len(value) == 1 else None
-        if kind.endswith("-range") or kind.endswith("-range-with-seconds"):
+        if kind.endswith(("-range", "-range-with-seconds")):
             for end in ("start", "end"):
                 side = value.get(end) if isinstance(value, Mapping) else None
-                out.variables[f"{name}.{end}"] = Variable(_REDASH_PARAMETERS[kind], f"{label} {end}", side, True)
+                out.variables[f"{name}.{end}"] = Variable(_REDASH_PARAMETERS[kind], f"{label}, {end}", side, True)
             continue
         out.variables[name] = Variable(_REDASH_PARAMETERS[kind], label, value, quoted, multi, note)
     out.columns = [(str(c["name"]), _REDASH_TYPES.get(str(c.get("type")), FieldType.STRING))
@@ -207,7 +211,7 @@ def queries(source: str, documents: list[Any]) -> list[Query | tuple[str, str]]:
         results = {r["id"]: (r.get("data") or {}).get("columns") or []
                    for i in items if isinstance(r := i.get("query_result"), Mapping)}
         found = [i for i in items if isinstance(i.get("query"), str)]
-        build = lambda item: _redash(item, results)  # noqa: E731
+        build = lambda item: _redash(item, results)
     if not found:
         what = "a question (`dataset_query`)" if source == "metabase" else "a query (`query`)"
         raise ImportFileError(f"no {source} query in these files: none holds {what}")
@@ -215,6 +219,8 @@ def queries(source: str, documents: list[Any]) -> list[Query | tuple[str, str]]:
     for item in found:
         try:
             out.append(build(item))
+        except (KeyError, TypeError, AttributeError) as e:
+            out.append((f"{item.get('id')} ({item.get('name')})", f"not in the shape expected ({type(e).__name__}: {e})"))
         except Unconvertible as e:
             out.append((f"{item.get('id') or item.get('entity_id')} ({item.get('name')})", str(e)))
     return out
@@ -230,7 +236,7 @@ def convert_sql(sql: str, variables: Mapping[str, Variable]) -> tuple[str, dict[
     """``sql`` with each variable bound as ``:name``, and the parameters' names by the variables'.
     ``Unconvertible`` when a bound value would not mean what the variable's text did."""
     tokens = _tokens(sql)
-    if any("[[" in text for kind, text in tokens if kind != "comment"):
+    if "[[" in "".join(" " if kind == "comment" else text for kind, text in tokens):
         raise Unconvertible("has an optional [[ ]] clause")
     code = [i for i, (kind, _) in enumerate(tokens) if kind not in ("space", "comment")]
     if any(tokens[i][1] in ("'", '"', "`") for i in code) or "\\'" in sql:
@@ -279,7 +285,8 @@ def convert_sql(sql: str, variables: Mapping[str, Variable]) -> tuple[str, dict[
         if known.in_only and not (before == "(" and after == ")" and at > 1 and words[at - 2] == "in"):
             raise Unconvertible(f"{{{{{variable}}}}} took several values and is not used as IN ({{{{{variable}}}}})")
         for j in (i - 1, i + 1):
-            if 0 <= j < len(tokens) and (tokens[j][0] in ("word", "var") or tokens[j][1] == "."):
+            if 0 <= j < len(tokens) and (tokens[j][0] in ("word", "var", "str", "quoted")
+                                         or tokens[j][1] in (".", "[", "]", "$", "@", "#")):
                 raise Unconvertible(f"{{{{{variable}}}}} is glued to {tokens[j][1]!r}: it is part of a name")
         clause = next((words[k - 1] for k in range(at - 1, 0, -1) if words[k] == "by"), "")
         if before in ("top", "as", "interval", "from", "join") or before == "by" or (
@@ -329,6 +336,9 @@ def select_names(sql: str) -> list[str]:
         texts = [t for _, t in item]
         dotted = all((t == ".") if i % 2 else (k in ("word", "quoted")) for i, (k, t) in enumerate(item))
         named = len(item) > 2 and texts[-2].lower() == "as" and item[-1][0] in ("word", "quoted", "str")
+        # `sum(x) total`: a word after a closing parenthesis is the column's name.
+        named = named or (len(item) > 2 and texts[-2] == ")" and item[-1][0] in ("word", "quoted") and
+                          texts[-1].lower() not in ("end", "over", "null", "desc", "asc"))
         if not item or not (named or (dotted and len(item) % 2 and not texts[-1].isdigit())):
             return []
         names.append(texts[-1].strip("\"'`"))
@@ -361,15 +371,19 @@ def _report(query: Query, datasource: str, run: Callable[[str, str, dict], list]
             notes.append(f"{name}: its default of several values is not kept")
         if known.note:
             notes.append(f"{name}: {known.note}")
+        if known.in_list_unknown and re.search(rf"(?i)\bin\s*\(\s*:{name}\b", sql):
+            notes.append(f"{name}: in IN (...): if it took several values, it takes one now")
         if name != variable:
             notes.append(f"{variable} is named {name}")
+        if "default" not in parameter:
+            notes.append(f"{name}: no default, so `check` and `test` need -p {name}=VALUE")
         parameters.append(parameter)
 
     columns = query.columns
     if not columns and run:
         try:
             columns = run(datasource, sql, {p["name"]: p.get("default") for p in parameters})
-        except Exception as e:  # any driver's error: the other queries still run
+        except Exception as e:  # noqa: BLE001 — any driver's error: the other queries still run
             notes.append(f"not run on the database: {str(e).splitlines()[0]}")
     if not columns:
         columns = [(n, FieldType.STRING) for n in select_names(sql)]
@@ -412,6 +426,8 @@ def draft(source: str, documents: list[Any], datasource: str = "default",
             report_id += f"-{discover._slug(query.number)}"
         if report_id in _RESERVED:
             report_id += "-report"
+        while report_id in out.reports:
+            report_id += "-again"
         try:
             report, notes = _report(query, databases.get(query.database, datasource), run)
             report["id"] = report_id
@@ -422,9 +438,77 @@ def draft(source: str, documents: list[Any], datasource: str = "default",
         except ValidationError as e:
             out.skipped[query.key] = f"does not make a valid report: {e.errors()[0]['msg']}"
             continue
-        if len(elsewhere) > 1 and query.database not in databases:
+        if len(elsewhere - {""}) > 1 and query.database and query.database not in databases:
             notes.append(f"was on {source}'s database {query.database}, drafted on {datasource!r}: "
                          f"see --database {query.database}=NAME")
         out.reports[report_id] = report
         out.notes[report_id] = notes
     return out
+
+
+# --- the command ------------------------------------------------------------
+
+def database_runner(folder: Path) -> Callable[[str, str, dict], list]:
+    """``draft``'s ``run`` on the databases of ``folder``'s datasources.yml: a query's first rows, read for their
+    columns and types."""
+    from yamlboard import engine as engines
+    from yamlboard.rest import ApiSource
+
+    datasources = engines.load_datasources(folder / "datasources.yml")
+
+    def run(name: str, sql: str, values: dict) -> list:
+        url = datasources.get(name)
+        if url is None or isinstance(url, ApiSource):
+            raise ValueError(f"no database named {name!r} in {folder / 'datasources.yml'}")
+        frame = discover.preview(engines.engine_for(url), sql, values)
+        return [(str(c), discover.infer_type(frame[c])) for c in frame.columns]
+
+    return run
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("source", choices=SOURCES)
+    parser.add_argument("files", nargs="+", help="JSON files of the tool's API, or Metabase's serialization folder")
+    parser.add_argument("--out", default=".", help="the reports folder to write into (default: here); none is "
+                                                   "overwritten")
+    parser.add_argument("--datasource", default="default", help="the datasources.yml name the reports read")
+    parser.add_argument("--database", action="append", default=[], metavar="ID=NAME",
+                        help="the datasource of the queries of one of the tool's databases; repeat it")
+    parser.add_argument("--run", action="store_true",
+                        help="run each query on its database, to type its columns (datasources.yml of --out)")
+
+
+def command(args: argparse.Namespace) -> int:
+    """Write a report file per query that converts; a file or a report already there is kept."""
+    out = Path(args.out)
+    try:
+        databases = dict(pair.split("=", 1) for pair in args.database)
+    except ValueError:
+        print("yamlboard: --database takes ID=NAME", file=sys.stderr)
+        return 2
+    try:
+        run = database_runner(out) if args.run else None
+        drafted = draft(args.source, read(args.files), args.datasource, databases, run)
+        out.mkdir(parents=True, exist_ok=True)
+        there = load_reports(out)[0]
+        for report_id, report in drafted.reports.items():
+            path = out / f"{report_id}.yml"
+            if path.exists() or report_id in there:
+                print(f"kept   {there[report_id].path if report_id in there else path}  (already there)")
+                continue
+            with open(path, "x", encoding="utf-8") as f:
+                f.write("# A draft imported by `yamlboard import`: review it before publishing.\n"
+                        + discover.to_yaml(report))
+            print(f"wrote  {path}")
+            for note in drafted.notes[report_id]:
+                print(f"         {note}")
+    except (OSError, ValueError) as e:
+        print(f"yamlboard: {e}", file=sys.stderr)
+        return 1
+    if drafted.skipped:
+        print(f"\nNot converted ({len(drafted.skipped)}):")
+        for name, why in drafted.skipped.items():
+            print(f"  {name}: {why}")
+    print(f"\n{len(drafted.reports)} drafted, {len(drafted.skipped)} not converted. "
+          f"Then: yamlboard check {args.out}")
+    return 0 if drafted.reports else 1

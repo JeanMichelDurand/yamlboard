@@ -168,7 +168,7 @@ def test_a_new_repositorys_files_are_kept_and_listed(tmp_path, capsys):
     assert set(tree(tmp_path)) == set(init_cmd.FILES) | set(mine)
     for name in ("README.md", ".gitignore", "LICENSE", ".git"):
         assert f"kept    {tmp_path / name}" in out
-    added = out.split("Add to your .gitignore")[1].split("Next:")[0].split()
+    added = out.split("Add at the end of your .gitignore")[1].split("Next:")[0].split()
     assert ".streamlit/secrets.toml" in added and ".env" in added and "logs/" not in added
 
 
@@ -189,3 +189,10 @@ def test_compose_has_a_project_name_in_every_folder(folder, named, tmp_path):
     assert init_cmd.init(str(tmp_path / folder)) == 0
     compose = yaml.safe_load((tmp_path / folder / ".docker" / "compose.yaml").read_text("utf-8"))
     assert compose.get("name") == named  # None: Compose takes the folder's, given --project-directory .
+
+
+def test_a_gitignore_that_brings_files_back_is_shown_every_line(tmp_path, capsys):
+    (tmp_path / ".gitignore").write_text(init_cmd.GITIGNORE + "!.env\n", "utf-8")
+    assert cli.main(["init", str(tmp_path)]) == 0
+    added = capsys.readouterr().out.split("Add at the end of your .gitignore")[1].split("Next:")[0].split()
+    assert set(init_cmd.GITIGNORE.split()) <= set(added)
