@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0 (2026-12-24)
+## 1.8.0 (2026-12-29)
 
 ### Added
 - **Alerts.** A report declares `alerts:`: a measure, optionally per value of `by`, over a complete `period`, on when
@@ -39,6 +39,8 @@
   `STREAMLIT_CLIENT_TOOLBAR_MODE` or `--client.toolbarMode` overrides it; `yamlboard dev` keeps the default toolbar.
 
 ### Fixed
+- `yamlboard dev` connects to Oracle before 23ai: its connection check ran `SELECT 1` without `FROM dual`, which
+  those versions refuse (ORA-00923).
 - The JSON Schema of report files and `validate` agree on every key's value: the schema now accepts what yamlboard
   reads and flags what it refuses. See `docs/how-to/editor.md`.
 - A rule whose `param` is empty fails its own report file, not the whole folder.

@@ -14,7 +14,7 @@ from sqlalchemy import make_url, text
 
 from yamlboard import files
 from yamlboard.discover import to_url
-from yamlboard.engine import engine_for, error_text, sql_text
+from yamlboard.engine import dialect_of, engine_for, error_text, sql_text
 from yamlboard.schema import FieldType
 
 
@@ -29,11 +29,12 @@ def init(conn: str, yaml_text: str = "", yaml_path: str = "") -> None:
 
 
 def connect(conn: str) -> None:
-    """Open ``conn`` and run ``SELECT 1``; on failure keep the previous connection and record the error."""
+    """Open ``conn`` and run its database's ``ping_sql``; on failure keep the previous connection and record the error."""
     try:
         url = to_url(conn)
-        with engine_for(url).connect() as con:
-            con.execute(text("SELECT 1"))
+        engine = engine_for(url)
+        with engine.connect() as con:
+            con.execute(text(dialect_of(engine).ping_sql()))
     except Exception as e:  # noqa: BLE001 — any driver, any cause: shown to the developer
         st.session_state.conn_error = error_text(e)
         return
