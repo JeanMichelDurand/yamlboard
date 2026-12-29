@@ -60,6 +60,11 @@ best. A source fails, and the report says which one, when it returns:
 
 Rows are never cut: a total on part of the rows would be wrong without a sign of it.
 
+**Memory of the server.** Rows take more memory than their size: loading three sources of 87 MB each took the process
+from 159 MB to 783 MB, about 2.4 times the rows. Loaded rows are kept up to 300 MB for all readers together, and
+beyond it while they are in use, 10 seconds after the last query. So count, for each reader who opens such a report
+at the same moment with rows of their own, 2.4 times the size of these rows.
+
 ## Parameters and reader values
 
 `:start` binds the report's parameter in any source, and in the report's `sql`. `:reader_<name>` binds the signed-in
@@ -107,7 +112,7 @@ Oracle and Snowflake give unquoted names in upper case. DuckDB ignores case, so 
 
 The loaded rows follow the report's [`cache`](cache.md), as a result does. Changing a filter, a grouping or a chart
 queries the loaded rows, not the databases. Changing a parameter that a source binds loads the sources again, and so does the
-refresh button.
+refresh button, for the reader who presses it. Viewers on the same auto-refresh interval share one load.
 
 Without a `cache` of its own, the report takes the shortest one of its datasources. Loaded rows always serve for
 10 seconds at least, so that a page loads them once: also with `cache: off`, and with `--cache-ttl 0`.

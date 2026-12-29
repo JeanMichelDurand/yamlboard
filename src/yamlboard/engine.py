@@ -25,7 +25,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
-from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
+from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import ApiSource, forms, held
 from yamlboard.schema import (
     _BIND,
@@ -501,8 +501,18 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
 
 
 def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:
-    """Each field's real column name in the report's SQL result (a query that returns no rows)."""
-    return resolve_columns(report, list(run(engine, probe(report, dialect_of(engine), params)).columns))
+    """Each field's real column name in the report's SQL result (a query that returns no rows); a ``ZonedColumn`` for
+    one whose time zone the driver drops."""
+    dialect, names = dialect_of(engine), []
+
+    def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> list[Any]:
+        with con.execute(sql, binds) as result:
+            zoned = [dialect.zoned(c[1]) for c in result.cursor.description]
+            names.extend(ZonedColumn(n) if z else n for n, z in zip(result.keys(), zoned, strict=True))
+        return []
+
+    execute(engine, probe(report, dialect, params), read)
+    return resolve_columns(report, names)
 
 
 def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> dict[str, str | ApiSource]:
