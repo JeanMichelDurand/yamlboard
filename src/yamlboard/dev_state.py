@@ -11,7 +11,7 @@ import os
 from collections.abc import Mapping
 
 import streamlit as st
-from sqlalchemy import make_url, text
+from sqlalchemy import text
 
 from yamlboard import engine, files
 from yamlboard.discover import to_url
@@ -100,13 +100,6 @@ def _reads(path: str, kind: files.Format, csv: dict) -> bool:
     except Exception:  # noqa: BLE001 — the plain read below decides, and reports its own error
         return False
     return True
-
-
-def masked(url: str) -> str:
-    try:
-        return make_url(url).render_as_string(hide_password=True)
-    except Exception:  # noqa: BLE001 — never show a password, whatever the URL
-        return url.split("@")[-1]
 
 
 def set_sql(sql: str, bind_types: Mapping[str, FieldType] | None = None) -> None:

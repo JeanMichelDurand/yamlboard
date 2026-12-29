@@ -16,13 +16,25 @@
   drag a report from the list, move and resize the charts with the mouse, a finger or the keyboard, and set what the
   selected one shows (title, chart, values, grouping, period), with the real charts below. With `--edit`, *Save* writes
   the file, and never over someone else's change; without it, the dashboard is downloaded. It replaces *Edit layout*.
-- **Send to dashboard.** An icon on a report's page puts the chart as shown on a new dashboard, or on one that exists,
+- **Send to dashboard.** A button on a report's page puts the chart as shown on a new dashboard, or on one that exists,
   and opens the editor to place it.
 - Two dashboards with the same name are both listed, with their files' names; one hid the other.
 - What yamlboard does not know in a dashboard's file is kept when it is saved.
+- `yamlboard --version`.
+- `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
+  to add, ready to copy.
 
 ### Fixed
 - With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
+- A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error,
+  in the run log and in the dev app's caption, as the host's name; so did a login with a `/`. The error now says to
+  encode it, and shows no part of it; *Save* in the dev app refuses to write such a URL.
+- A password or a token typed in a URL's options (`?password=`, `?motherduck_token=`) is hidden in the run log and in the
+  dev app's caption, as the login's password is.
+- A report drafted by `yamlboard dev` from SQLite types a text column as `date` or `timestamp` when every value of the
+  preview but NULL is written `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`: it gets date steps and periods.
+- *Save* in the dev app took a DuckDB file or a workbook reached through a symbolic link and `..` for another file than
+  the one it opens, and could add a second entry for it to `datasources.yml` or name an entry that is another file.
 
 ## 1.9.0 (2026-12-29)
 

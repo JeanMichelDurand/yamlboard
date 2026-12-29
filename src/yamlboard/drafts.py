@@ -85,11 +85,12 @@ def view_shown(report: Report) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def send_to_dashboard(slot: Any, report: Report) -> None:
-    """The *Send to dashboard* icon, in ``slot``: the report as shown becomes a chart of a new dashboard or of one that
+    """The *Send to dashboard* button, in ``slot``: the report as shown becomes a chart of a new dashboard or of one that
     exists, which opens for the reader to place it. Nothing is written before they save."""
     state = st.session_state
     key = f"yb:send:{report.id}"
-    with slot.popover(":material/dashboard_customize:", type="tertiary", help="Send to dashboard"):
+    with slot.popover("Send to dashboard", icon=":material/dashboard_customize:", type="tertiary",
+                      help="Put this chart, as shown, on a dashboard"):
         draft, folder = current(), dashboards_dir()
         found: dict[str, Dashboard] = {}
         if draft is not None:

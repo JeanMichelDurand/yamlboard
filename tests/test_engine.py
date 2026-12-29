@@ -208,3 +208,42 @@ def test_dialect_of_an_unreachable_postgres():
     pytest.importorskip("psycopg")
     engine = engine_for("postgresql+psycopg://nobody@127.0.0.1:1/none")
     assert dialect_of(engine) is for_name("postgresql")
+
+
+# The password is S3cr@t+x/9 (or the like), as typed: SQLAlchemy reads the host from what follows its first @.
+@pytest.mark.parametrize("password, parts", [("S3cr@t+x/9", ("S3cr", "t+x")), ("S3cr@tail", ("S3cr", "tail")),
+                                             ("S3cr@t:x9", ("S3cr", "x9")), ("S3cr@t?x9", ("S3cr", "x9"))])
+@pytest.mark.parametrize("driver", ["postgresql+psycopg", "mariadb+pymysql"])
+@pytest.mark.parametrize("variable", [True, False])
+def test_no_part_of_a_password_that_is_not_encoded_shows(monkeypatch, caplog, driver, password, parts, variable):
+    pytest.importorskip(driver.split("+")[1])
+    monkeypatch.setenv("YB_TEST_PW", password)
+    caplog.set_level("INFO", logger="yamlboard")
+    url = f"{driver}://u:{'${YB_TEST_PW}' if variable else password}@127.0.0.1:1/db"
+    with pytest.raises((*DB_ERRORS, ValueError)) as failed:
+        run(engine_for(url), Statement("select 1", {}))
+    assert "%40" in str(failed.value) and "%40" in error_text(failed.value)
+    said = "\n".join([str(failed.value), error_text(failed.value), engine_module.shown_url(url), caplog.text])
+    assert not [p for p in parts if p in said], said
+    assert failed.value.__cause__ is None and failed.value.__context__ is None
+
+
+@pytest.mark.parametrize("url, shown", [
+    ("duckdb:///x.duckdb?motherduck_token=S3cr", "duckdb:///x.duckdb?motherduck_token=***"),
+    ("postgresql+psycopg://u@h/db?password=S3cr&sslmode=require", "postgresql+psycopg://u@h/db?password=***&sslmode=require"),
+    ("mssql+pyodbc:///?odbc_connect=SERVER%3Dh%3BPWD%3DS3cr", "mssql+pyodbc:///?odbc_connect=***"),
+    ("duckdb:///x.duckdb?motherduck_token=${TOK}", "duckdb:///x.duckdb?motherduck_token=${TOK}"),
+    ("postgresql://DOM/u:S3cr@h/db", "postgresql://***@h/db"),
+    ("postgresql://r:S3cr@h/db?password=S3cr@S3cr", "postgresql://***"),
+    ("postgresql://h:5432/db?user=ann@x.com&password=S3cr@S3cr", "postgresql://***"),
+    ("postgresql://u:S3cr@S3cr@h/db?password=S3cr", "postgresql://***@h/db?password=***")])
+def test_a_shown_url_hides_what_its_options_and_login_hold(url, shown):
+    assert engine_module.shown_url(url) == shown
+
+
+def test_an_at_sign_elsewhere_in_a_url_is_no_password():
+    tail = engine_module._misread_password
+    assert tail("postgresql://u:S3cr@t@h/db") and tail("postgresql://ann@example.com:S3cr@t@h/db")
+    for url in ("postgresql://u:S3cr%40t@h/db", "postgresql://ann@example.com:pw@h/db", "duckdb:///a@b/c@d.duckdb",
+                "postgresql://u@h/db@x", "sqlite:///file:a@b@c.db?mode=ro&uri=true"):
+        assert not tail(url), url
