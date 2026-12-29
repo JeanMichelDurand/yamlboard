@@ -365,7 +365,7 @@ def test_wide_rows_are_stopped_before_many_are_read(monkeypatch, sql):
     monkeypatch.setattr(sources, "_FETCH_ROWS", 20)
     asked, real = [], sources.Rows.add
     monkeypatch.setattr(sources.Rows, "add", lambda self, rows: asked.append(len(rows)) or real(self, rows))
-    with pytest.raises(SourceError, match="MB at row"):
+    with pytest.raises(SourceError, match="more than 5 MB at row"):
         sources.engine_at(q.Joined((make(sql=sql, max_rows=9999),)))
     assert asked[0] == 1 and asked[-1] <= 20 and (sum(asked) < 6 or "300" in sql)
 
@@ -712,7 +712,7 @@ def test_a_failed_load_gives_its_memory_back_at_once(monkeypatch, error):
 
     made = []
 
-    def load(s):
+    def load(s, notes):
         if error and made:
             raise error("full")
         made.append(weakref.ref(t := Table()))
