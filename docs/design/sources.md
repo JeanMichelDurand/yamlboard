@@ -54,19 +54,25 @@ The `Joined` is also what keys the board's result cache, where the URL was.
 The report's `cache` sets how long a load is reused, as for a result: both end at the same clock slot. But a load
 serves for 10 seconds at least once it is there, whatever the slot, `cache: off` or the command line: one page runs
 several statements, which must read the same rows, and a load slower than what is left of its slot would be made again
-for each. So what is shown can be older than `cache` by the time of a load and 10 seconds.
+for each. So what is shown can be older than `cache` by the time of a load and 10 seconds. Past its slot, a load that
+began before anyone's last refresh is not used: that reader has seen newer rows.
 
-A refresh loads again for whoever asks. It is identified by its time, not counted: two sessions reach the same count,
-and the second would have been given what the first one's refresh found.
+The refresh button loads again for whoever asks. It is identified by its time, not counted: two sessions reach the same
+count, and the second would have been given what the first one's refresh found. It counts for the current slot only; in
+the next one the reader shares everybody's results again. The time of an auto-refresh is rounded down to its interval:
+viewers of one report on the same interval share one load. All this holds for the results of every report.
 
 A load is also identified by its expanded URLs, so a `${VAR}` that changes leads to another load. Only a hash of them
-is kept, keyed with a random value of the process.
+is kept, keyed with a random value of the process. This is about loads: a result already in the board's cache is served
+until its slot ends, as for any report.
 
 A report without a `cache` takes the shortest one among its sources' datasources, the board's default counting for each
 that sets none.
 
-At most 300 MB of loads are kept, all readers together; past it, the least recently used go. A load that is no longer
-fresh is dropped at the next load.
+At most 300 MB of loads are kept, all readers together; past it, the least recently used go. But none goes within 10
+seconds of becoming ready or of being asked for: pages opened together would evict each other's rows and load them again
+at each statement. So memory can pass the limit, by all that is in use, for those seconds; a timer then lets it go.
+A load that is no longer fresh is dropped the next time a joined report asks for rows.
 
 Cells of a dashboard that need the same rows wait for one load. If it fails, they all show its error.
 
