@@ -43,6 +43,8 @@ jobs:
           yamlboard validate examples/rls       # row-level security: access.yml and reader values
           yamlboard validate examples/sources   # several datasources joined, then its data tests on DuckDB
           yamlboard test examples/sources -p start=2026-01-01 -p end=2026-12-31
+          yamlboard validate examples/api       # REST and GraphQL sources: placeholders, no request is sent
+          yamlboard sql examples/api/ticket_time.yml
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
           yamlboard test examples/reports -p start=2026-01-01 -p end=2026-06-30   # the data tests of sales.yml, on DuckDB
 
