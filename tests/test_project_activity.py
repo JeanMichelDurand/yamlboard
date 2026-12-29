@@ -80,9 +80,44 @@ def test_with_no_leave_data_a_day_off_is_missing():
     report = REPORTS["missing_timesheets"].sql
     body = snippet("leave").strip()
     assert body in report
-    none = "select email, end_date as day from (" + snippet("people") + "\n) p where 1 = 0"
+    none = "select email, end_date as day, cast(null as decimal(5, 2)) as hours from (" + snippet("people") + "\n) p where 1 = 0"
     found = {r["name"]: float(r["missing_hours"]) for r in rows(report.replace(body, none), start=start, end=end)}
     assert (found["Chloe"], found["Dev"]) == (7.5, 37.5)
+
+
+def expected_with(weekly: float, leave: list[tuple[int, object]], *, end_date: str = "null") -> tuple[float, int]:
+    """Last week's expected hours of one person with these leave rows (days after its Monday, hours), and the days
+    listed twice."""
+    _, start, end = last_week()
+    sql = REPORTS["missing_timesheets"].sql
+    people = (f"select 'Kim' as name, 'kim@example.com' as email, 'Web' as team, {weekly} as weekly_hours, "
+              f"cast(null as date) as start_date, cast({end_date} as date) as end_date")
+    off = " union all ".join(f"select 'Kim@Example.com' as email, date '{start + timedelta(days=d)}' as day, "
+                             f"cast({'null' if h is None else h} as decimal(5, 2)) as hours" for d, h in leave)
+    for name, new in (("people", people), ("leave", off)):
+        assert snippet(name).strip() in sql
+        sql = sql.replace(snippet(name).strip(), new)
+    (found,) = rows(sql, start=start, end=end)
+    assert float(found["missing_hours"]) == float(found["expected_hours"])  # nothing logged
+    return float(found["expected_hours"]), found["leave_days_listed_twice"]
+
+
+def test_hours_off_by_hand():
+    # 24 hours a week, worked as three days of 8
+    assert expected_with(24, [(0, 8)]) == (16, 0)
+    assert expected_with(24, [(0, 8), (1, 8), (2, 8)]) == (0, 0)
+    assert expected_with(24, [(0, None)]) == (19.2, 0)  # a whole day is a fifth of the week: give the hours
+    assert expected_with(37.5, [(0, 3.75)]) == (33.75, 0)
+    assert expected_with(37.5, [(0, None)]) == (30, 0)
+    assert expected_with(37.5, [(d, 8) for d in range(5)]) == (0, 0)  # never under 0
+    assert expected_with(37.5, [(5, 8), (6, None)]) == (37.5, 0)  # a weekend
+    assert expected_with(37.5, [(4, None)], end_date=f"'{last_week()[1] + timedelta(days=1)}'") == (15, 0)  # gone
+
+
+def test_a_leave_line_listed_twice_counts_once_and_is_reported():
+    assert expected_with(37.5, [(0, 3.75), (0, 3.75)]) == (33.75, 1)
+    assert expected_with(37.5, [(0, None), (0, None)]) == (30, 1)
+    assert "leave_days_listed_twice = 0" in [t.expression for t in REPORTS["missing_timesheets"].tests]
 
 
 def test_estimates_by_hand():

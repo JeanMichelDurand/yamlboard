@@ -32,7 +32,7 @@ stays as it is.
 | File | One row per | Columns |
 |---|---|---|
 | `people.sql` | person expected to log time | `name`, `email`, `team`, `weekly_hours`, `start_date`, `end_date` (the last day; NULL: still here) |
-| `leave.sql` | person and day off | `email`, `day` (a date) |
+| `leave.sql` | person and day off, **one row only** | `email`, `day` (a date), `hours` (off that day; NULL: a whole day) |
 | `working_days.sql` | day already over that people are expected to log | `day` (a date; leave out holidays and today) |
 | `time_log.sql` | entry of the time log | `email`, `task_id`, `day` (a date), `hours` |
 | `tasks.sql` | task or work package | `task_id`, `project`, `team`, `task`, `status`, `estimate_hours` (NULL: none), `planned_start`, `planned_end`, `start_date`, `end_date` |
@@ -65,14 +65,35 @@ stays as it is.
    yamlboard test examples/project-activity -p start=2026-03-02 -p end=2026-03-08
    ```
 
-A person is expected on the working days of the period from their `start_date` to their `end_date`, less the days
-`leave.sql` returns for them: a day off, a week of holidays, someone who joined on Wednesday or left on Tuesday are
-counted for what they are. Leave that starts today changes nothing to last week. Addresses are compared without case.
+A person is expected `weekly_hours / 5` for each working day of the period from their `start_date` to their
+`end_date`, less the `hours` that `leave.sql` gives for those days, and never less than 0. Leave on a weekend, a holiday
+or outside their dates counts for nothing, and leave that starts today changes nothing to last week. Addresses are
+compared without case.
+
+- **Empty `hours` (NULL) is a whole day of `weekly_hours / 5`.** Give the hours for a half day (3.75), and for a
+  part-timer whose days are longer than that: on 24 hours over three days of 8, one day off with `hours` 8 leaves 16
+  expected, and the three days leave 0. With NULL, each would take off 4.8 only, and they would be reminded of hours
+  they do not owe. The report does not know which days a part-timer works.
+  Hours are taken as you give them: more on a day than was owed on it also lowers the other days of the period.
+- **One row per person and day.** Sum two half days into one, and remove the lines your records hold twice, for
+  instance:
+
+  ```sql
+  select email, day, sum(hours) as hours
+  from (select distinct request_id, email, cast(day_off as date) as day, hours from absence) a
+  group by email, day
+  ```
+
+  (on Oracle, `trunc(day_off)`). Given several rows for a day, the report counts the largest one only, and
+  `yamlboard test` fails on *leave has one row per person and day*. A whole day is one row, with NULL or its hours.
+- **A contract that changes in the middle of a week cannot be expressed**: `people.sql` has one row and one
+  `weekly_hours` per person. The week of the change is expected at the hours your `SELECT` returns, so its reminder may
+  be wrong.
 
 If you have no leave data, `leave.sql` returns no row:
 
 ```sql
-select email, end_date as day from ({{ snippet('people') }}) p where 1 = 0
+select email, end_date as day, cast(null as decimal(5, 2)) as hours from ({{ snippet('people') }}) p where 1 = 0
 ```
 
 Everybody is then expected on every working day, so **a person on holiday gets a reminder** and appears as missing.
