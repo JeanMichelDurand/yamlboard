@@ -120,6 +120,32 @@ def test_a_raw_value_that_breaks_the_url_does_not_work(tmp_path, monkeypatch):
     assert not dd.works(change, url)
 
 
+@pytest.mark.parametrize("odbc", [
+    "SERVER=p;PWD=pw1;KeystoreSecret=Zq9", "SERVER=p;PWD=pw1;ClientKey=file:/k.pem,password:Zq9", "SERVER=p; pwd = Zq9 ;UID=u",
+    "SERVER=p;TrustStorePassword=Zq9", "SERVER=p;ClientSecret={Zq9;x}", "SERVER=p;PWD= {Zq9;a} ;UID=u;;", "PWD={a}}Zq9;b};SERVER=p",
+    "SERVER=p;PWD={Zq9;b}c", "SERVER=p;Zq9", "SERVER=p;PWD=a;PWD=Zq9;",
+])
+def test_no_secret_of_an_odbc_string_is_written(tmp_path, monkeypatch, odbc):
+    from urllib.parse import quote_plus
+
+    f = tmp_path / "datasources.yml"
+    url = f"mssql+pyodbc:///?odbc_connect={quote_plus(odbc)}"
+    change = saved(f, "default", url)
+    assert "Zq9" not in f.read_text() and "pw1" not in f.read_text()
+    for name, value in change.variables:
+        monkeypatch.setenv(name, value)
+    assert dd.works(change, url) and dd.plan(f, "default", url).line is None
+    if "c" not in odbc[-1:] and not odbc.endswith(";Zq9"):  # those two are not read: added again, never shown
+        for name, _ in change.variables:
+            monkeypatch.delenv(name)
+        assert dd.plan(f, "default", url).line is None
+
+
+def test_an_odbc_variable_in_braces_is_kept(tmp_path):
+    url = "mssql+pyodbc:///?odbc_connect=SERVER%3Dp%3BPWD%3D%7B${MYPW}%7D"
+    assert saved(tmp_path / "datasources.yml", "default", url).variables == ()
+
+
 def test_an_api_beside_it_is_left_alone(tmp_path):
     f = tmp_path / "datasources.yml"
     old = "default: {api: 'https://h.example.com/${ORACLE_PASSWORD}'}\n"

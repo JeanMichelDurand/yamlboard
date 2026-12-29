@@ -27,7 +27,16 @@ MAX_ENTRIES, MAX_READ = 5000, 300  # the files and folders looked at for other r
 # A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
 _SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
                          r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$", re.IGNORECASE)
-_SECRET_VALUE = re.compile(r"\b(pwd|password|accesstoken)\s*=\s*(\{(?:[^}]|\}\})*\}|[^;]*)", re.IGNORECASE)
+_SECRET_VALUE = re.compile(r"(pwd|password)\s*=", re.IGNORECASE)
+# One ``key=value;`` of an ODBC string: a value in braces can hold a ``;``.
+_PAIR = re.compile(r"(\s*([^;={}]+?)\s*=\s*)(\{(?:[^}]|\}\})*\}|[^;]*?)(\s*(?:;|\Z))|(\s*;)")
+# What is written of it: any other key's value becomes a variable, as drivers have many names for a secret.
+_HARMLESS = frozenset(("driver", "server", "address", "addr", "network address", "data source", "dsn", "filedsn",
+                       "database", "initial catalog", "uid", "user id", "user", "port", "encrypt", "authentication",
+                       "trustservercertificate", "trusted_connection", "integrated security", "applicationintent",
+                       "multisubnetfailover", "app", "application name", "wsid", "connection timeout", "login timeout",
+                       "logintimeout", "timeout", "mars_connection", "tds_version", "hostnameincertificate",
+                       "columnencryption", "language", "charset", "clientcharset"))
 _DATASOURCE = re.compile(r"""^datasource:[ \t]*("[^"\n]*"|'[^'\n]*'|[^\s#]+)""", re.MULTILINE)
 _ID = re.compile(r"^id:[^\n]*(?:\n|\Z)", re.MULTILINE)
 
@@ -82,6 +91,27 @@ def _values(value: Any) -> list[str]:
     return [value] if isinstance(value, str) else [str(v) for v in value]
 
 
+def _is_secret(key: str, value: Any) -> bool:
+    return key != "odbc_connect" and bool(_SECRET_KEY.search(key) or any(map(_SECRET_VALUE.search, _values(value))))
+
+
+def _pairs(odbc: str) -> list[re.Match[str]] | None:
+    """An ODBC string's settings; None when it is not made of ``key=value;`` alone."""
+    found, at = [], 0
+    while at < len(odbc):
+        if not (m := _PAIR.match(odbc, at)):
+            return None
+        found.append(m)
+        at = m.end()
+    return found
+
+
+def _harmless(odbc: str) -> Any:
+    """What tells an ODBC string from another: the settings that are written as they are."""
+    pairs = _pairs(odbc)
+    return odbc if pairs is None else tuple((k, m[3]) for m in pairs if m[2] and (k := m[2].lower()) in _HARMLESS)
+
+
 def _parts(url: str) -> tuple[Any, dict[str, str]]:
     """What tells one connection from another, without its passwords nor how DuckDB opens the file; and its MotherDuck
     token when its value is known, as it says whose account it is."""
@@ -98,8 +128,8 @@ def _parts(url: str) -> tuple[Any, dict[str, str]]:
         if key.lower() == "motherduck_token":
             if "ybvar" not in (v := " ".join(_values(value))):
                 tokens[key] = v
-        elif key != "access_mode" and not _SECRET_KEY.search(key):  # an ODBC string keeps its server
-            query.append((key, tuple(_SECRET_VALUE.sub("", v) for v in _values(value))))
+        elif key != "access_mode" and not _is_secret(key, value):
+            query.append((key, tuple(_harmless(v) if key == "odbc_connect" else v for v in _values(value))))
     return (u.drivername, u.username, u.host, u.port, database, tuple(query)), tokens
 
 
@@ -130,16 +160,26 @@ def without_secrets(url: str, name: str, used: Collection[str] = ()) -> tuple[st
         return token
 
     def typed(value: str) -> bool:
-        return bool(value) and not _ENV.fullmatch(_restore(value, back))
+        written = _restore(value, back)
+        return bool(value) and not _ENV.fullmatch(written) and not _ENV.fullmatch(written[1:-1])  # {${VAR}}, in ODBC
+
+    def odbc(value: str) -> str:
+        """Its secrets out, its server left to be read; all of it out when it cannot be."""
+        if (pairs := _pairs(value)) is None:
+            return variable("odbc_connect", value)
+        return "".join(m[0] if not m[2] or m[2].lower() in _HARMLESS or not typed(m[3]) else
+                       m[1] + variable("password" if m[2].lower() in ("pwd", "password") else m[2], m[3]) + m[4]
+                       for m in pairs)
 
     if typed(password := str(u.password or "")):
         u = u.set(password=variable("password", password))
     for key, value in u.query.items():
-        if _SECRET_KEY.search(key):
+        if key == "odbc_connect":
+            new = [odbc(v) for v in _values(value)]
+        elif _is_secret(key, value):
             new = [variable(key, v) if typed(v) else v for v in _values(value)]
-        else:  # an ODBC string: only its password, so its server can still be read
-            new = [_SECRET_VALUE.sub(lambda m: f"{m[1]}={variable('password', m[2]) if typed(m[2]) else m[2]}", v)
-                   for v in _values(value)]
+        else:
+            continue
         if new != _values(value):
             u = u.update_query_dict({key: new})
     if not found:
