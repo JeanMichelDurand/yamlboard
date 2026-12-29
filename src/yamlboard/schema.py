@@ -712,6 +712,21 @@ class GraphDef(_Model):
         return v
 
 
+class GanttDef(_Model):
+    """The bars of the Gantt view: each row is a bar from its ``start`` to its ``end``, on the line its ``label``
+    names; rows with one label share a line. ``color``: a field whose value colours the bar (by its ``colors``, else
+    the palette). ``planned_start`` and ``planned_end``: what was planned, a bar behind."""
+
+    start: str = F(description="The date or timestamp field a bar starts at")
+    end: str = F(description="The date or timestamp field it ends at: a date is included, to its last hour. Empty, or in "
+                             "the year 9999: no end yet, the bar stops now")
+    label: str = F(description="The field that names the bar's line; rows with the same value share it")
+    color: str | None = F(None, description="A field whose value colours the bar")
+    planned_start: str | None = F(None, description="The field of the planned start; with `planned_end`, draws the plan "
+                                                    "behind the bar")
+    planned_end: str | None = F(None, description="The field of the planned end")
+
+
 @dataclass(frozen=True)
 class Series:
     """A measure in a chart of several: its own chart (column, line or area; None: the chart's) and its axis."""
@@ -802,6 +817,7 @@ class Report(_Model):
     view: View = F(View(), description="What the report opens on")
     map: MapDef | None = F(None, description="The fields that place a row on a map: offers the Map view")
     graph: GraphDef | None = F(None, description="The fields that link two nodes: offers the Graph view")
+    gantt: GanttDef | None = F(None, description="The fields that start, end and name a bar: offers the Gantt view")
     rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"),
                                 description="The rights of `access.yml` a reader needs to see it, any one of them")
     formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel); none: all three")
@@ -882,6 +898,17 @@ class Report(_Model):
                 name = getattr(self.graph, role)
                 if name and name not in fields:
                     problems.append(f"graph.{role}: {name!r} is not a field")
+        if self.gantt:
+            for role in ("start", "end", "planned_start", "planned_end"):
+                name = getattr(self.gantt, role)
+                if name is not None and (name not in fields or not fields[name].type.temporal):
+                    problems.append(f"gantt.{role}: {name!r} is not a date or timestamp field")
+            for role in ("label", "color"):
+                name = getattr(self.gantt, role)
+                if name is not None and name not in fields:
+                    problems.append(f"gantt.{role}: {name!r} is not a field")
+            if (self.gantt.planned_start is None) != (self.gantt.planned_end is None):
+                problems.append("gantt: planned_start and planned_end go together")
 
         if not problems:  # the filter checks read the fields: only once they are sound
             from yamlboard.query import Filter, NotAllowed, _check_filter  # query imports this module

@@ -15,7 +15,19 @@ import pandas as pd
 import streamlit as st
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
-from yamlboard import chart_engine, charts, export, graphs, local_settings, logs, maps, settings, times, url_state
+from yamlboard import (
+    chart_engine,
+    charts,
+    export,
+    gantt,
+    graphs,
+    local_settings,
+    logs,
+    maps,
+    settings,
+    times,
+    url_state,
+)
 from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.dialects import as_offered
@@ -41,7 +53,7 @@ DEFAULT_PAGE_SIZE = 50
 VIEWS = settings.VIEWS
 CUSTOM = settings.CUSTOM  # a range entered as two dates
 MAX_SEGMENTS = 4  # more grains than this: a dropdown
-BASIC_VIEWS = ("Chart", "Map", "Graph", "Detail")  # the pivot and the SQL need the advanced mode; Map, Graph: their sections
+BASIC_VIEWS = ("Chart", "Map", "Graph", "Gantt", "Detail")  # the pivot and the SQL need the advanced mode
 # The view's main choices go in the page address, so a link reopens them; every report-scoped widget keeps its
 # value for the session, so a report left and opened again is as it was, and an export holds them all.
 URL = {"bind": "query-params"}
@@ -96,7 +108,7 @@ FOCUS_HEIGHT = "calc(100vh - 13rem)"  # the card's chart, map or table in full s
 FOCUS_TABLE_HEIGHT = "calc(100vh - 17rem)"  # the table's pager stays in sight below it
 # A chart's height is in pixels: Streamlit's height="stretch" leaves it 0 high in a container set to the window's.
 FOCUS_CHART_HEIGHT = 680
-FOCUS_NAMES = {"Chart": "the chart", "Map": "the map", "Graph": "the graph", "Detail": "the rows"}
+FOCUS_NAMES = {"Chart": "the chart", "Map": "the map", "Graph": "the graph", "Gantt": "the schedule", "Detail": "the rows"}
 
 
 def key_class(key: str) -> str:
@@ -431,10 +443,10 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
     top = st.container(horizontal=True, vertical_alignment="bottom", key=f"{rid}:controls")
     offered = [v for v in (VIEWS if advanced else BASIC_VIEWS)
-               if (v != "Map" or report.map) and (v != "Graph" or report.graph)]
+               if (v != "Map" or report.map) and (v != "Graph" or report.graph) and (v != "Gantt" or report.gantt)]
     picked = top.segmented_control(  # one key per mode: the basic one has no pivot to keep
         "View", offered, selection_mode="multi",
-        default=["Graph"] if report.graph and not view.rows else ["Map"] if report.map and not view.rows
+        default=["Gantt"] if report.gantt and not view.rows else ["Graph"] if report.graph and not view.rows else ["Map"] if report.map and not view.rows
         else ["Pivot"] if advanced and not view.rows else ["Chart"],
         key=f"{rid}:mode:{'advanced' if advanced else 'basic'}", help="Pick several to stack them, top to bottom.", **KEEP,
     )
@@ -912,6 +924,33 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             show_sql(stmt, shown)
 
 
+    def gantt_view() -> None:
+        """The rows as bars in time, over what was planned."""
+        g = report.gantt
+        stmt = q.gantt_rows(report, dialect, params, filters, columns_map=cmap)
+        with st.spinner("Running query…"):
+            df = fetch(url, stmt.sql, stmt.binds)
+        truncated = len(df) > q.MAX_BARS
+        df = df.head(q.MAX_BARS)
+        bars = gantt.bars(df, report, times.now())
+        subtitle = f"{len(bars.rows):,} bars on {len(bars.lines):,} lines" + (f" · {len(filters)} filters" if filters else "")
+        roles = {f"yb_{r}": getattr(g, r) for r in type(g).model_fields}
+        shown = df.rename(columns={c: fields[n].title for c, n in roles.items() if n})
+        with st.container(border=True):
+            card_header(f"Schedule by {fields[g.label].title}", subtitle, shown, "gantt", st, view="Gantt")
+            if truncated:
+                st.warning(f"More than {q.MAX_BARS:,} rows: showing the first {q.MAX_BARS:,} to start. Add a filter.",
+                           icon=":material/warning:")
+            if not len(bars.rows):
+                st.info("No bar to draw.", icon=":material/view_timeline:")
+            else:
+                colors = st.session_state.get(f"{rid}:colors", {}).get(g.color or charts.SERIES)
+                chart_engine.show_gantt(bars, report, colors, height=FOCUS_CHART_HEIGHT if focus else None)
+            if said := gantt.caption(bars, report):
+                st.caption(said)
+            show_sql(stmt, shown)
+
+
     def turn_page(step: int) -> None:
         st.session_state[f"{rid}:page"] = st.session_state.get(f"{rid}:page", 1) + step
 
@@ -1053,6 +1092,9 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
     if "Graph" in modes:
         with shown_errors(), logs.context(view="Graph"):
             graph_view()
+    if "Gantt" in modes:
+        with shown_errors(), logs.context(view="Gantt"):
+            gantt_view()
     if "Detail" in modes:
         detail_view()
     if source.auto_refresh:

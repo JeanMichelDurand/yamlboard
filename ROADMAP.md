@@ -78,15 +78,15 @@ month or more); sizes are estimates.
 
 ## 1.9: project tracking, sources joined together
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L |
-| Join several datasources in one report | Needed by a project team whose time log is in MySQL, its business data in Oracle 19c and its tickets in ServiceNow: compare them without an Excel file in between | P1 | L |
-| ServiceNow, through the REST API datasource: sign-in, paging and a documented example | The backlog and the tickets of that team | P1 | M |
-| GraphQL API datasource | Many tools publish their data only this way. The same route as the REST API: a query instead of an address | P2 | S |
-| Gantt chart: a bar per row from its start to its end, coloured by a field, on both chart engines | Show a schedule, and what was planned against what was done | P1 | M |
-| Alerts sent to the person a row is about, by email | Remind each person who has not filled in their timesheet, instead of sending their manager a list | P1 | M |
-| Report pack: project activity (missing timesheets, time logged against estimate, progress of the backlog, schedule) | A project leader starts from working reports instead of a spreadsheet. By team and project; per person only where the author adds it | P2 | M |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L | |
+| Join several datasources in one report | Needed by a project team whose time log is in MySQL, its business data in Oracle 19c and its tickets in ServiceNow: compare them without an Excel file in between | P1 | L | |
+| ServiceNow, through the REST API datasource: sign-in, paging and a documented example | The backlog and the tickets of that team | P1 | M | |
+| GraphQL API datasource | Many tools publish their data only this way. The same route as the REST API: a query instead of an address | P2 | S | |
+| Gantt chart: a bar per row from its start to its end, coloured by a field, on both chart engines | Show a schedule, and what was planned against what was done | P1 | M | Merged |
+| Alerts sent to the person a row is about, by email | Remind each person who has not filled in their timesheet, instead of sending their manager a list | P1 | M | |
+| Report pack: project activity (missing timesheets, time logged against estimate, progress of the backlog, schedule) | A project leader starts from working reports instead of a spreadsheet. By team and project; per person only where the author adds it | P2 | M | |
 
 - A source without SQL is called with the author's own request; its answer, limited in size, is loaded into DuckDB, as
   an Excel workbook is today. Readers then filter and group in SQL, with the same rights. The author writes the

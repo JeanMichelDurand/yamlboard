@@ -29,6 +29,7 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `view` | [view](#view) | its keys' defaults | What the report opens on |
 | `map` | [map](#map) | none | The fields that place a row on a map: offers the Map view |
 | `graph` | [graph](#graph) | none | The fields that link two nodes: offers the Graph view |
+| `gantt` | [gantt](#gantt) | none | The fields that start, end and name a bar: offers the Gantt view |
 | `rights` | list of text | none | The rights of `access.yml` a reader needs to see it, any one of them (also read as `right`) |
 | `formats` | list of text | none | The downloads offered: CSV, JSON, XLSX (or Excel); none: all three |
 | `readme` | text | none | HTML shown under *About this report* |
@@ -224,6 +225,19 @@ The edges of the Graph view: each row links its `source` node to its `target` no
 | `label` | text | none | A field an edge of a single row shows |
 | `direction` | text | `LR` | `LR` (left to right) or `TB` (top to bottom) |
 | `wrap` | integer or text | none | Steps per line for a long chain, from 2, or `auto`; none: one line |
+
+## gantt {#gantt}
+
+The bars of the Gantt view: each row is a bar from its `start` to its `end`, on the line its `label` names; rows with one label share a line. `color`: a field whose value colours the bar (by its `colors`, else the palette). `planned_start` and `planned_end`: what was planned, a bar behind.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `start` | text | required | The date or timestamp field a bar starts at |
+| `end` | text | required | The date or timestamp field it ends at: a date is included, to its last hour. Empty, or in the year 9999: no end yet, the bar stops now |
+| `label` | text | required | The field that names the bar's line; rows with the same value share it |
+| `color` | text | none | A field whose value colours the bar |
+| `planned_start` | text | none | The field of the planned start; with `planned_end`, draws the plan behind the bar |
+| `planned_end` | text | none | The field of the planned end |
 
 ## access.yml {#accessyml}
 

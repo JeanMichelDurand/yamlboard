@@ -6,7 +6,7 @@ description: "A yamlboard dashboard is a JSON file that lays out charts from sev
 # Dashboards
 
 The *Dashboards* page of the board shows a grid of charts, each a report seen through a saved view: its chart,
-groups, measures, grains, colours, filters and period. Charts and maps: no detail, no pivot. A dashboard is a JSON file
+groups, measures, grains, colours, filters and period. Charts, maps and Gantt charts: no detail, no pivot. A dashboard is a JSON file
 in the reports directory's `dashboards/` (and its sub-directories).
 
 ![A yamlboard dashboard: stacked monthly sales by region, orders by product as a donut, database activity by wait class](../images/dashboard.png)
@@ -52,3 +52,9 @@ A cell of a report with a `map` section draws the report's map in place of a cha
 without the Chart (`"views": {"basic": ["Map"]}` in the cell's `view`), or when the view has no `rows`, as the Reports
 page opens it. The map shows the view's first measure (a count, sum, average, min or max) over the cell's period and
 filters, as points or gathered by the report's `map.mode`, and has the cell's height. A view saved on both the Map and the Chart draws the chart: a cell is one picture.
+
+## Gantt charts
+
+A cell of a report with a `gantt` section draws its schedule in the same way: when its saved view was on the Gantt without
+the Chart (`"views": {"basic": ["Gantt"]}`), or when the view has no `rows`. It scrolls when its lines are higher than the
+cell. A report with both a map and a schedule opens on the schedule.

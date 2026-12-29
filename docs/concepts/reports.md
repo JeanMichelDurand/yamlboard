@@ -58,7 +58,7 @@ view:                            # what the report opens on
 | `parameters`, `ranges`, `rules` | Values bound into the SQL; two dates entered as one period; limits such as `max_days`, a guard that keeps a query from scanning too much data (checked in the board and again before any SQL runs) |
 | `result_columns` | What readers may do with each column: see [Fields and filters](fields.md) |
 | `view` | What the board opens on: see [Views and charts](views.md) |
-| `map`, `graph` | The fields that offer the Map view and the Graph view |
+| `map`, `graph`, `gantt` | The fields that offer the Map, Graph and Gantt views |
 | `rights` | Who may see the report: see [Sign-in and rights](sign-in.md) |
 
 Every key, its type and default: the [report YAML reference](../reference/report-yaml.md).

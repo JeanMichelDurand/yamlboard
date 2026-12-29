@@ -24,7 +24,7 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
-from yamlboard import chart_engine, charts, dashboards, logs, maps, settings, times
+from yamlboard import chart_engine, charts, dashboards, gantt, logs, maps, settings, times
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
@@ -438,12 +438,12 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
             st.date_input("From – to (UTC)", key=k + "dates", **KEEP)
     offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
     grains = sorted(offered_grains, key=list(Grain).index)
-    if grains:
+    if grains and plan.mode != "Gantt":  # its bars run from day to day
         if state.get(k + "grain") not in (UNSET, *grains):
             state[k + "grain"] = UNSET
         st.selectbox("Grain", [UNSET, *grains], key=k + "grain", **KEEP,
                      format_func=lambda g: grain_name(g, "The dashboard's"))
-    if plan.mode != "Map":  # a map has no chart type, nor periods to trim
+    if plan.mode == "Chart":  # a map or a schedule has no periods to trim
         st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
                   help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
         st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
@@ -536,6 +536,9 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         dialect = dialect_of(engine_for(p.url))
         if p.plan.mode == "Map":
             return map_result(p, dialect, cmap)
+        if p.plan.mode == "Gantt":
+            stmt = q.gantt_rows(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
+            return fetch(p.url, stmt.sql, stmt.binds, p.report.cache), {}
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
                            limit=q.MAX_GROUPS + 1, columns_map=cmap)
         df = fetch(p.url, stmt.sql, stmt.binds, p.report.cache)
@@ -584,6 +587,19 @@ def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
                    points=info["points"], value_label="" if m.field == "*" else report.field_map[m.field].title)
 
 
+def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
+    if len(df) > q.MAX_BARS:
+        st.warning(f"More than {q.MAX_BARS:,} rows: showing the first {q.MAX_BARS:,} to start. Add a filter.",
+                   icon=":material/warning:")
+    bars = gantt.bars(df.head(q.MAX_BARS), p.report, times.now())
+    if len(bars.rows):
+        chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height)
+    else:
+        st.info("No bar to draw.", icon=":material/view_timeline:")
+    if said := gantt.caption(bars, p.report):
+        st.caption(said)
+
+
 def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     """The cell's chart in its slot, or the error its query met; the field it colours by and its values, when
     the dashboard can colour them (not a single series)."""
@@ -598,6 +614,9 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         return None
     if plan.mode == "Map":
         draw_map(p, df, spans)
+        return None
+    if plan.mode == "Gantt":
+        draw_gantt(p, df)
         return None
     rows, columns = plan.groups()
     if len(df) > q.MAX_GROUPS:

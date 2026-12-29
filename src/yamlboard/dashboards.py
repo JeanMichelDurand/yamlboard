@@ -376,7 +376,7 @@ class Plan:
     fmt: ChartFormat = field(default_factory=ChartFormat)
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
-    mode: str = "Chart"  # "Map": the cell shows the report's map, as its view was saved on it
+    mode: str = "Chart"  # "Map", "Gantt": the cell shows the report's map or schedule, as its view was saved on it
 
     @property
     def shown(self) -> list[q.Measure]:
@@ -537,15 +537,14 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
 
 
 def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
-    """What a cell draws: ``"Map"`` when the report has a map and the view was saved on the Map (without the
-    Chart), or was never given rows, as the Reports page opens it; else ``"Chart"``. A view saved on both draws the
-    chart: a cell is one picture."""
-    if not report.map:
-        return "Chart"
+    """What a cell draws: ``"Gantt"`` or ``"Map"`` when the report has one and the view was saved on it (without the
+    Chart), or was never given rows, as the Reports page opens it; else ``"Chart"``. A view saved on several draws
+    one, the chart first: a cell is one picture."""
+    offered = [m for m, section in (("Gantt", report.gantt), ("Map", report.map)) if section]
     saved = keys.get(f"{report.id}:mode:advanced") or keys.get(f"{report.id}:mode:basic")
     if saved:
-        return "Map" if "Map" in saved and "Chart" not in saved else "Chart"
-    return "Map" if not report.view.rows else "Chart"
+        return "Chart" if "Chart" in saved else next((m for m in offered if m in saved), "Chart")
+    return "Chart" if report.view.rows or not offered else offered[0]
 
 
 def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
@@ -584,6 +583,8 @@ def filter_text(f: q.Filter, report: Report) -> str:
 
 
 def chart_title(p: Plan, report: Report) -> str:
+    if p.mode == "Gantt":
+        return f"Schedule by {report.field_map[report.gantt.label].title}"
     if p.mode == "Map":
         label = charts.measure_label(report, p.measures[0]) if p.measures else "Rows"
         return f"{label} by place"
