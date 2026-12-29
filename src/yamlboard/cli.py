@@ -675,7 +675,7 @@ def _log(args: argparse.Namespace) -> int:
                   "name a directory with --log-dir", file=sys.stderr)
             return 1
         if hasattr(sys.stdin, "reconfigure"):  # as the files are read, whatever another program wrote in between
-            sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+            sys.stdin.reconfigure(encoding="utf-8", errors="replace", newline="\n")
         runs = logs.read_stream(sys.stdin)
         if not runs:
             print("yamlboard log: no run in what standard input gave. Each line must be as the board wrote it: no "

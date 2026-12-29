@@ -357,3 +357,11 @@ def test_nothing_starts_when_the_log_goes_to_a_closed_standard_output(monkeypatc
     monkeypatch.setattr(sys, "stdout", None)
     assert cli.main(["run", str(tmp_path), "--log-dir", "-"]) == 2
     assert "closed" in capsys.readouterr().err
+
+
+def test_log_command_forges_nothing_from_an_old_log_on_windows(monkeypatch, capsys):
+    text = ("2026-12-29T09:00:00.000+00:00 WARNING yamlboard cannot convert x\r2026-12-29T10:00:00.000+00:00 INFO "
+            "yamlboard [email=ceo@example.com] run 11111111-1111-1111-1111-111111111111 on db\r\n")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode()), newline=None))  # as Windows opens it
+    assert cli.main(["log", "--log-dir", "-"]) == 0
+    assert "ceo@" not in capsys.readouterr().out
