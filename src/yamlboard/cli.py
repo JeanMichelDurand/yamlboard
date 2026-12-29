@@ -374,7 +374,12 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
     """Start ``app`` once its log directory is writable; exit code 2 without starting it otherwise."""
     script = Path(__file__).with_name(app)
     try:
-        d = logs.STDOUT if logs.to_stdout(log_dir) else logs.check_dir(log_dir, log_name)
+        d: Path | str
+        if logs.to_stdout(log_dir):
+            logs.check_stdout()
+            d = logs.STDOUT
+        else:
+            d = logs.check_dir(log_dir, log_name)
     except logs.LogDirError as e:
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
@@ -665,13 +670,16 @@ _SINCE = re.compile(r"(?P<y>\d{4})(-?)(?P<mo>\d{2})\2(?P<d>\d{2})"
 def _log(args: argparse.Namespace) -> int:
     """Who ran what, when: the runs of the board's log, oldest first, filtered by start, reader and report."""
     if logs.to_stdout(args.log_dir):  # written to standard output by the board, read from standard input here
-        if sys.stdin.isatty():
+        if sys.stdin is None or sys.stdin.isatty():
             print("yamlboard log: the log directory is '-', standard input: pipe a log in (docker logs, kubectl logs), or "
                   "name a directory with --log-dir", file=sys.stderr)
             return 1
         if hasattr(sys.stdin, "reconfigure"):  # as the files are read, whatever another program wrote in between
             sys.stdin.reconfigure(encoding="utf-8", errors="replace")
         runs = logs.read_stream(sys.stdin)
+        if not runs:
+            print("yamlboard log: no run in what standard input gave. Each line must be as the board wrote it: no "
+                  "--prefix, no --timestamps", file=sys.stderr)
     else:
         d = logs.log_dir(args.log_dir)
         files = logs.log_files(d, args.file)

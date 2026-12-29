@@ -82,9 +82,14 @@ docker logs yamlboard 2>/dev/null | yamlboard log --log-dir - --since 2h
 kubectl logs -l app=yamlboard --tail=-1 | yamlboard log --log-dir - --reader bob@example.com
 ```
 
-`yamlboard log --log-dir -` reads the log from standard input; other programs' lines in it are skipped, the
-logs of several replicas can follow one another, and `--file` is not used. A record spans several lines (the SQL, the binds): a collector that treats each line as an event keeps them
-in order, but apart. Streamlit's own start-up lines go to standard output too.
+`yamlboard log --log-dir -` reads the log from standard input. Other programs' lines in it are skipped, the logs of
+several replicas can follow one another, and `--file` is not used. Give it the lines as the board wrote them: with
+`--prefix` or `--timestamps`, or from `docker compose logs` without `--no-log-prefix`, it finds no run and says so.
+`kubectl logs` mixes stderr in, where another program's message is not protected against text made to look like a run.
+
+A record spans several lines (the SQL, the binds): a collector that treats each line as an event keeps them in order,
+but apart. Streamlit's own start-up lines go to standard output too. If standard output is closed, yamlboard does not
+start.
 
 ## Finding a run
 

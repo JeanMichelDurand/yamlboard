@@ -11,6 +11,8 @@
   now written `./-`. The log file stays the default.
 
 ### Fixed
+- `yamlboard log` could list a run that never happened, under any reader's name, when a database error quoted a value
+  holding a carriage return. Logs already written are read safely too.
 - A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error,
   in the run log and in the dev app's caption, as the host's name; so did a login with a `/`. The error now says to
   encode it, and shows no part of it; *Save* in the dev app refuses to write such a URL.

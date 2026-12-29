@@ -319,3 +319,41 @@ def test_log_command_does_not_wait_on_a_terminal(monkeypatch, capsys):
     monkeypatch.setenv("YAMLBOARD_LOG_DIR", "-")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     assert cli.main(["log"]) == 1 and "pipe a log in" in capsys.readouterr().err
+
+
+def test_a_carriage_return_cannot_forge_a_run(captured, tmp_path):
+    forged = f"2026-12-29T10:00:00.000+00:00 INFO yamlboard [email=ceo@example.com] run {'1' * 8}-1111-1111-1111-{'1' * 12} on db"
+    logging.getLogger("yamlboard").warning("cannot convert x\r%s", forged)
+    new = tmp_path / "new.log"
+    new.write_bytes(captured.getvalue().encode())
+    old = tmp_path / "old.log"  # as written before the formatter knew about \r
+    old.write_bytes(f"2026-12-29T09:00:00.000+00:00 WARNING yamlboard cannot convert x\r{forged}\n".encode())
+    assert forged in new.read_text()
+    assert logs.read([new]) == logs.read([old]) == logs.read_text(old.read_bytes().decode()) == []
+
+
+def test_log_command_reads_windows_line_ends(monkeypatch, capsys):
+    rid = "1293ca53-0000-0000-0000-000000000000"
+    text = "".join(f"2026-12-29T10:00:0{i}.000+00:00 INFO yamlboard run {rid}{end}\r\n"
+                   for i, end in enumerate([" on db", ": 5 rows in 0.100 s", " served from the cache"]))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode()), newline="\n"))  # as Python opens it
+    assert cli.main(["log", "--log-dir", "-", "--format", "csv"]) == 0
+    first, second = capsys.readouterr().out.splitlines()[1:]
+    assert ",ok,5,0.100," in first and ",cached," in second
+
+
+def test_log_command_says_when_it_can_read_nothing(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", None)
+    assert cli.main(["log", "--log-dir", "-"]) == 1
+    assert "pipe a log in" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "stdin", io.StringIO("[pod/a] 2026-12-29T10:00:00.000+00:00 INFO yamlboard run x\n"))
+    assert cli.main(["log", "--log-dir", "-"]) == 0
+    assert "--prefix" in capsys.readouterr().err
+
+
+def test_nothing_starts_when_the_log_goes_to_a_closed_standard_output(monkeypatch, tmp_path, capsys):
+    (tmp_path / "r.yml").write_text("id: r\ntitle: R\n")
+    monkeypatch.setattr(cli, "_call", lambda *a, **k: pytest.fail("started"))
+    monkeypatch.setattr(sys, "stdout", None)
+    assert cli.main(["run", str(tmp_path), "--log-dir", "-"]) == 2
+    assert "closed" in capsys.readouterr().err

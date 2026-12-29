@@ -4,8 +4,10 @@ Logging is compulsory for the apps. ``setup()`` writes a rotating file in the lo
 the working directory, or ``YAMLBOARD_LOG_DIR`` (``yamlboard run|dev --log-dir``). The board writes
 ``yamlboard.log``, the dev app ``yamlboard-dev.log``: two processes never rotate the same file. Records go to
 stderr too. The directory ``-`` (``STDOUT``) means no file: the records go to standard output alone, for a container
-whose platform collects it, and for replicas, which cannot share a rotating file. ``YAMLBOARD_LOG_LEVEL`` sets the level (default ``INFO``; ``WARNING`` keeps only the failed runs).
-An app whose log directory is not writable does not start: ``check_dir`` raises ``LogDirError``.
+whose platform collects it, and for replicas, which cannot share a rotating file. ``YAMLBOARD_LOG_LEVEL`` sets the
+level (default ``INFO``; ``WARNING`` keeps only the failed runs). An app whose log directory is not writable, or
+whose standard output is closed when the log goes there, does not start: ``check_dir`` and ``check_stdout`` raise
+``LogDirError``.
 
 A record logged inside ``context(...)`` carries its fields between the logger's name and the message, as
 ``[key=value ...]``, values percent-encoded (``FIELDS`` sets the order): who reads (the ID token's ``sub``, ``tid``
@@ -38,6 +40,7 @@ MAX_BYTES = 10 * 1024 * 1024
 BACKUPS = 5
 
 
+_LINE_END = re.compile(r"\r\n?|\n")
 _DATED = re.compile(r"^\d{4}-\d{2}-\d{2}")
 _CONTEXT: ContextVar[Mapping[str, str] | None] = ContextVar("yamlboard_log_context", default=None)
 _RUNS: ContextVar[list[str] | None] = ContextVar("yamlboard_log_runs", default=None)
@@ -114,6 +117,12 @@ def to_stdout(path: str | os.PathLike[str] | None = None) -> bool:
     return str(path or os.environ.get("YAMLBOARD_LOG_DIR") or DEFAULT_DIR) == STDOUT
 
 
+def check_stdout() -> None:
+    """Standard output is open: without it the records would go to stderr, or nowhere."""
+    if sys.stdout is None:
+        raise LogDirError("the log goes to standard output ('-'), which is closed")
+
+
 def log_dir(path: str | os.PathLike[str] | None = None) -> Path:
     """``path``, else ``YAMLBOARD_LOG_DIR``, else ``logs/`` in the working directory; absolute."""
     return Path(path or os.environ.get("YAMLBOARD_LOG_DIR") or DEFAULT_DIR).expanduser().resolve()
@@ -143,14 +152,16 @@ def check_dir(path: str | os.PathLike[str] | None = None, filename: str = "yamlb
 
 
 class _Formatter(logging.Formatter):
-    """yamlboard's format, its time in UTC with its offset (``2026-12-23T11:21:04.123+00:00``). A line after a record's first that starts like a record (a date) is indented: text a
-    reader controls (a database error quoting a value) cannot pass for a run of someone else's in ``read``."""
+    """yamlboard's format, its time in UTC with its offset (``2026-12-23T11:21:04.123+00:00``). A line after a
+    record's first that starts like a record (a date) is indented: text a reader controls (a database error quoting a
+    value) cannot pass for a run of someone else's in ``read``. A carriage return ends a line too, as for whatever
+    reads the log with universal newlines."""
 
     def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
         return datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
 
     def format(self, record: logging.LogRecord) -> str:
-        first, *rest = super().format(record).split("\n")
+        first, *rest = _LINE_END.split(super().format(record))
         return "\n".join([first, *("  " + line if _DATED.match(line) else line for line in rest)])
 
 
@@ -171,6 +182,7 @@ def setup(filename: str = "yamlboard.log", stderr: bool = True) -> logging.Logge
     where: Path | str
     handlers: list[logging.Handler]
     if to_stdout():
+        check_stdout()
         where = "standard output"
         if hasattr(sys.stdout, "reconfigure"):  # as stderr: a character the terminal lacks does not lose the record
             sys.stdout.reconfigure(errors="backslashreplace")
@@ -246,7 +258,8 @@ def read(files: list[Path]) -> list[Run]:
 
     def lines() -> Iterator[str]:
         for path in files:
-            with path.open(encoding="utf-8", errors="replace") as f:
+            # A lone \r is not a line end: in a log written before 1.10 it can come from a reader's value.
+            with path.open(encoding="utf-8", errors="replace", newline="\n") as f:
                 yield from f
 
     return _read_lines(lines())
@@ -256,7 +269,7 @@ def _read_lines(lines: Iterable[str]) -> list[Run]:
     runs: dict[str, Run] = {}
     out: list[Run] = []
     for line in lines:
-        head = _HEAD.match(line.rstrip("\n"))
+        head = _HEAD.match(line.rstrip("\r\n"))
         if not head or not (run := _RUN.match(head["message"])):
             continue
         at = _when(head["time"])
@@ -288,4 +301,4 @@ def read_stream(lines: Iterable[str]) -> list[Run]:
 
 def read_text(text: str) -> list[Run]:
     """``read`` on log text rather than files."""
-    return _read_lines(text.splitlines())
+    return _read_lines(text.split("\n"))
