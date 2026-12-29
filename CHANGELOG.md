@@ -42,6 +42,9 @@
 - **Relative dates in filters.** A filter on a date or timestamp field offers *Last 7 days*, *Last month*… before the
   custom dates, in the board, `dev` and lite. In YAML: `{field: order_date, op: period, values: [last_7_days]}`. It is
   kept by name in views and links, and ends now on every run. See `docs/concepts/fields.md`.
+- **`yamlboard dev`: *Save* writes the connection too.** It creates `datasources.yml`, or adds a line to it when the
+  connection is not there. Existing lines are never changed, and a password typed in is written as `${VAR}`. See
+  `docs/concepts/dev-app.md`.
 
 ### Fixed
 - The board and the dashboards failed on every report with an alert that has a `remind` (`remind: not a duration`), since
