@@ -1,0 +1,23 @@
+# Progress of the backlog: each item, by project, team and status, with the days it was opened and closed.
+# The data is in snippets/backlog_items.sql. No person appears.
+id: backlog_progress
+title: Progress of the backlog
+description: Items by project and status; group by the day closed to see the pace
+sql: |
+  select item, project, team, status, opened_on, closed_on
+  from ({{ snippet('backlog_items') }}) b
+result_columns:
+  - {name: item, label: Item, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: status, label: Status, filterable: true, groupable: true, colors: {Done: "#1BAF7A", In progress: "#2A78D6", To do: "#EDA100"}}
+  - {name: opened_on, label: Opened, type: date, filterable: true, groupable: true, grains: [week, month]}
+  - {name: closed_on, label: Closed, type: date, filterable: true, groupable: true, grains: [week, month]}
+view:
+  chart: bar-stacked
+  rows: [project]
+  columns: [status]
+tests:
+  - not_null: [item, project, status, opened_on]
+  - unique: [item]
+  - accepted_values: {status: [To do, In progress, Done]}

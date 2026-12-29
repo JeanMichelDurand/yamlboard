@@ -55,6 +55,17 @@ The reference is written from the `Field(description=...)` of each key in `schem
 `tests/test_reference.py` fails when the page and the schema disagree. The `lite` workflow builds the docs into
 `site/docs/` before the lite app, so one GitHub Pages artifact holds both.
 
+## The compatibility promise
+
+[Compatibility](reference/compatibility.md) says what an upgrade within 1.x never breaks. `tests/test_compatibility.py`
+holds the code to it, from `tests/compat/`: the example files of each released version, what that version offered on
+them, and in `contract.json` every key and option of the last one. A test that fails there is a break, to undo in the
+code: do not edit the frozen files. On the commit of a release, once its version is set, freeze it:
+
+```bash
+uv run python -m tests.compat.freeze     # tests/compat/<version>/ (only the examples that changed) and contract.json
+```
+
 ## A release
 
 Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, merge to `main`, push a

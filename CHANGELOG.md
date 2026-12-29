@@ -12,6 +12,8 @@
 - `--log-dir -` (or `YAMLBOARD_LOG_DIR=-`) for `run`, `dev` and `export`: the run log on standard output only, no file,
   for containers and replicas. `yamlboard log --log-dir -` reads such a log from standard input. A folder named `-` is
   now written `./-`. The log file stays the default.
+- A page says what an upgrade within 1.x never breaks, what it may change, and what past versions did break: see
+  `docs/reference/compatibility.md`. Tests hold each version to it, on the example reports of the released ones.
 
 ### Fixed
 - `yamlboard log` could list a run that never happened, under any reader's name, when a database error quoted a value

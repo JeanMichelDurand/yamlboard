@@ -100,6 +100,7 @@ nav:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md
       - Python library: reference/library.md
+      - Compatibility: reference/compatibility.md
   - Compared with:
       - Overview: compare/index.md
       - Metabase: compare/metabase.md
