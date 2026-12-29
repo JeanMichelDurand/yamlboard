@@ -23,6 +23,9 @@
 - `reply_to` in an email channel.
 
 ### Fixed
+- **Oracle: a `TIMESTAMP WITH TIME ZONE` field was hours off**, in every view, export and alert, with no error: the driver
+  drops its zone. It is now converted to UTC by the database, so **such a field shows other hours, and some rows move to
+  another day**. A report whose SQL already converts it does not change.
 - A map in a dashboard cell follows its report's own `cache`, not the board's.
 - The refresh button could show what another reader's refresh had found earlier in the same cache period, not the
   database's rows of now. In every report. After the cache period the reader shares everybody's results again, and

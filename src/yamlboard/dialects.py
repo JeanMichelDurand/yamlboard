@@ -84,6 +84,15 @@ class Dialect:
         """
         return ident if _PLAIN.match(ident) and ident.lower() not in self.reserved else self.quote(ident)
 
+    def zoned(self, driver_type: Any) -> bool:
+        """Whether the driver hands over a column of this type (its code in ``cursor.description``) without its time
+        zone, hours off and with no error: its values are then read through ``in_utc``."""
+        return False
+
+    def in_utc(self, expr: str) -> str:
+        """A timestamp that has a zone, as one without, in UTC."""
+        return expr
+
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"date_trunc('{grain.value}', {expr})"
 
@@ -374,6 +383,15 @@ class Oracle(Dialect):
     """Oracle 12c and later (``FETCH NEXT``, ``oracle_maintained``). Unquoted names fold to upper case."""
 
     name = "oracle"
+
+    def zoned(self, driver_type: Any) -> bool:
+        # WITH LOCAL TIME ZONE is not one: it comes in the session's zone, UTC.
+        return getattr(driver_type, "name", "") == "DB_TYPE_TIMESTAMP_TZ"
+
+    def in_utc(self, expr: str) -> str:
+        # Not sys_extract_utc: grouped by its month beside its minimum, over rows made in the query, it fails on
+        # Oracle 23.26 (ORA-30175).
+        return f"CAST({expr} AT TIME ZONE 'UTC' AS TIMESTAMP(9))"
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"TRUNC({expr}, '{_ORACLE_GRAINS[grain]}')"

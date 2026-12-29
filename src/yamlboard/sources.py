@@ -551,9 +551,7 @@ _NAMES = (  # by the start of the name, in lower case
 def _refuse_lost_zones(dialect: str, description: Iterable[Sequence[Any]]) -> None:
     """Oracle's driver reads a TIMESTAMP WITH TIME ZONE without its zone: hours off, and nothing says so. (WITH LOCAL
     TIME ZONE comes in the session's, UTC.)"""
-    if dialect != "oracle":
-        return
-    if lost := [str(c[0]) for c in description if getattr(c[1], "name", "") == "DB_TYPE_TIMESTAMP_TZ"]:
+    if lost := [str(c[0]) for c in description if for_name(dialect).zoned(c[1])]:
         raise BadRows(f"column {', '.join(map(repr, lost))}: Oracle's driver drops the zone of a TIMESTAMP WITH TIME ZONE. "
                       f"Select it in UTC: sys_extract_utc({lost[0]}) as {lost[0]}")
 

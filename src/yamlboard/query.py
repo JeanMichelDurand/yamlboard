@@ -358,8 +358,15 @@ def place(report: Report, url: str | Mapping[str, str], params: Mapping[str, Any
 # --- column names -----------------------------------------------------------
 
 
+class ZonedColumn(str):
+    """The name of a column whose time zone the driver drops (``Dialect.zoned``): the database converts its values to
+    UTC before they are read or grouped."""
+
+    __slots__ = ()
+
+
 def resolve_columns(report: Report, actual: Sequence[str]) -> dict[str, str]:
-    """Each field's column in the SQL result, matched ignoring case."""
+    """Each field's column in the SQL result, matched ignoring case. A ``ZonedColumn`` stays one."""
     by_lower: dict[str, list[str]] = {}
     for col in actual:
         by_lower.setdefault(col.lower(), []).append(col)
@@ -454,9 +461,15 @@ class _Builder:
         self.reader = {k: self.binds.pop(k) for k in list(self.binds) if k.startswith(READER_PREFIX)}
         self._n = 0
 
-    def col(self, name: str) -> str:
+    def raw(self, name: str) -> str:
         """The column of field ``name``: its resolved name, quoted, or else the name as the SQL folds it."""
         return self.d.quote(self.columns[name]) if self.columns else self.d.ref(name)
+
+    def col(self, name: str) -> str:
+        """The value of field ``name``: its column, in UTC when it has a zone the driver would drop. A comparison or a
+        sort takes ``raw``: the database does those on the instant, and an index on the column can serve."""
+        raw = self.raw(name)
+        return self.d.in_utc(raw) if self.columns and isinstance(self.columns[name], ZonedColumn) else raw
 
     def bind(self, value: Any) -> str:
         name = f"yb_{self._n}"
@@ -523,7 +536,7 @@ class _Builder:
         return f"({self.col(field.name)} IS NULL OR NOT {match})" if negate else match
 
     def _in(self, field: FieldDef, raw: Sequence[Any], negate: bool) -> str:
-        col = self.col(field.name)
+        col = self.raw(field.name)
         # '' is a value of a text column, picked from its values: only a typed field reads it as empty.
         values = _union(v if v == "" and field.type is FieldType.STRING else coerce_value(field.type, v, field.name)
                         for v in raw)
@@ -546,7 +559,7 @@ class _Builder:
         A timestamp field given a date as its upper bound keeps the whole of that day:
         ``col < day + 1``, since ``col <= day`` stops at midnight.
         """
-        col = self.col(field.name)
+        col = self.raw(field.name)
         whole_day = field.type is FieldType.TIMESTAMP and times.is_day(hi)
         lo = coerce_value(field.type, lo, field.name)
         hi = coerce_value(FieldType.DATE if whole_day else field.type, hi, field.name)
@@ -657,7 +670,7 @@ def detail(
     keys = [(order_by, descending)] if order_by else []
     keys += [(f, d) for f, d in order if f != order_by]
     if keys:
-        sql.append("ORDER BY " + ", ".join(f"{b.col(_field(report, f).name)} {'DESC' if d else 'ASC'}"
+        sql.append("ORDER BY " + ", ".join(f"{b.raw(_field(report, f).name)} {'DESC' if d else 'ASC'}"
                                            for f, d in keys))
     sql.append(dialect.limit(limit, offset, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
