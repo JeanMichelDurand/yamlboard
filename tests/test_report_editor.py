@@ -138,6 +138,31 @@ def test_filters_stay_after_a_save(app):
     assert not errors(app) and app.session_state["sales:filters"] == [Filter("region", "in", ("North",))]
 
 
+def test_a_field_the_page_shows_is_taken_out(app, folder):
+    from yamlboard.query import Filter
+    app.selectbox(key="sales:col").select("channel").run()
+    app.session_state["sales:filters"] = [Filter("channel", "in", ("web",)), Filter("region", "in", ("North",))]
+    app.button(key="yb:edit_open").click().run()
+    doc = yaml.safe_load(yaml_area(app).value)
+    doc["result_columns"] = [f for f in doc["result_columns"] if f["name"] != "channel"]
+    yaml_area(app).input(yaml_edit.rewrite(yaml_area(app).value, doc)).run()
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and app.session_state["sales:filters"] == [Filter("region", "in", ("North",))]
+    assert app.selectbox(key="sales:col").value != "channel"
+
+
+def test_comments_that_go_are_told_before_saving(app, folder):
+    file = folder / "sales.yml"
+    text = file.read_text(encoding="utf-8")
+    file.write_text(text.replace("  columns: [region]\n", "  columns:\n    # one line a region\n    - region\n"))
+    app.selectbox(key="sales:col").select("product").run()
+    app.button(key="yb:edit_open").click().run()
+    app.button(key="yb:edit_view").click().run()
+    assert not errors(app) and any("# one line a region" in w.value for w in app.warning)
+    app.button(key="yb:edit_cancel").click().run()
+    assert "# one line a region" in file.read_text(encoding="utf-8")
+
+
 def test_a_new_report_from_a_query(app, folder):
     app.button(key="yb:edit_new").click().run()
     app.text_input(key="yb:edit_title").input("Sales").run()

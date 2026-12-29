@@ -6,6 +6,12 @@
 - **`yamlboard run REPORTS --edit`: the board, with editing.** Whoever opens it writes the folder's files and runs SQL,
   so it listens on this machine only, and does not start on a folder with access rules. Without `--edit`, nothing
   changes.
+- **Edit a report from its own page.** With `--edit`, *Edit* opens the report's file in a dialog: its fields, the chart
+  it opens on (what the page shows, in one click), its title, parameters and periods, its SQL with a test run, and the
+  whole YAML. Only the lines that change are written, comments and unknown keys stay, and a report that does not load or
+  whose query does not run is not saved. *New report*, in the sidebar, drafts one from a table or a query. See
+  `docs/how-to/edit-reports.md`.
+- The dev app's fields table edits labels, and names its columns in plain words.
 
 ## 1.9.0 (2026-12-29)
 

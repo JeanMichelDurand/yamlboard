@@ -15,6 +15,8 @@ Started without a folder, the board opens empty and asks for one in the sidebar 
 folder runs its SQL on the machine running yamlboard, so that board listens on `localhost` only; a board started on
 a folder, the one you serve to others, never offers the import.
 
+With `--edit`, reports are [changed from their own page](../how-to/edit-reports.md).
+
 ## What a reader gets
 
 - **Parameters.** A range is a *period ending now* (*Last hour* to *Last year*) or *Custom dates*. A period is kept

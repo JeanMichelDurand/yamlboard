@@ -210,7 +210,7 @@ def _plain(problem: str) -> str:
     """A mistake in the words of the forms."""
     if problem.startswith(("view.rows", "view.columns")):
         name = problem.split("'")[1] if "'" in problem else "a field"
-        tick = "Rows" if problem.startswith("view.rows") else "Columns"
+        tick = "Group by" if problem.startswith("view.rows") else "Split by"
         return f"The opening chart uses `{name}`: keep *{tick}* ticked for it in Fields, or change the opening chart."
     if problem.startswith("sql uses undeclared parameters"):
         return problem.replace("sql uses undeclared parameters", "The SQL uses parameters the report does not declare")
@@ -220,8 +220,8 @@ def _plain(problem: str) -> str:
 
 
 def _fields(new: dict[str, Any], report: Report, edit: Mapping[str, Any]) -> None:
-    st.caption("One line a column of the SQL. Tick what readers may do with it: *Filter*, group *Rows*, split "
-               "*Columns*. Double-click a label or a list to change it.")
+    st.caption("One line for each column of the SQL. Tick what readers may do with it. Double-click a label, a type "
+               "or a list to change it.")
     before = page_parts.field_edits(page_parts.field_frame(report))
     after = page_parts.field_edits(page_parts.fields_table(report, f"yb:edit:fields:{edit['turn']}"))
     if after != before:
@@ -243,7 +243,7 @@ def _settings(new: dict[str, Any], doc: Mapping[str, Any], report: Report, edit:
     after = st.data_editor(before, num_rows="dynamic", hide_index=True, key=f"yb:edit:parameters:{turn}", column_config={
         "name": st.column_config.TextColumn("Name", help="As in the SQL, without the colon"),
         "label": st.column_config.TextColumn("Label"),
-        "type": st.column_config.SelectboxColumn("Type", options=KINDS),
+        "type": st.column_config.SelectboxColumn("Type", options=KINDS, format_func=page_parts.type_words),
         "required": st.column_config.CheckboxColumn("Required"),
         "default": st.column_config.TextColumn("Default", help="A date: YYYY-MM-DD")})
     if (now := forms.with_parameters(doc.get(key) or [], before, after)) != list(doc.get(key) or []):
@@ -434,7 +434,7 @@ def _binds(sql: str) -> tuple[dict[str, str], dict[str, FieldType]]:
     raw, types = {}, {}
     for name in sorted(sql_binds(sql)):
         row = st.container(horizontal=True)
-        types[name] = FieldType(row.selectbox(f":{name} type", KINDS, key=f"yb:edit_bind_type:{name}"))
+        types[name] = FieldType(row.selectbox(f":{name} type", KINDS, format_func=page_parts.type_words, key=f"yb:edit_bind_type:{name}"))
         raw[name] = row.text_input(f":{name} value", key=f"yb:edit_bind:{name}",
                                    placeholder="YYYY-MM-DD" if types[name].temporal else None)
     return raw, types
