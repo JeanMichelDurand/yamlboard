@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- **Project activity report pack**, `examples/project-activity`: missing timesheets (with its alerts), time logged
+  against estimate, progress of the backlog, schedule, and a dashboard of the four. It runs with no setup on made-up
+  data; the files of `snippets/` are what to replace with your tables. Hours off (whole or part days), and each person's
+  first and last day, are not counted as missing. Only the timesheets name people. Tried on
+  DuckDB and SQLite; its joined example with MySQL, Oracle and ServiceNow only on stand-ins. See
+  `docs/how-to/project-activity.md`.
 - **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each
   row on its line, coloured by a field, over what was planned, with a line for now. In reports and in dashboard cells,
   with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
@@ -33,11 +39,23 @@
   `yamlboard alert --send-people-to ADDRESS` sends them all to one address, as a test. See `docs/how-to/alerts.md` and
   `examples/timesheets`.
 - `reply_to` in an email channel.
+- **Relative dates in filters.** A filter on a date or timestamp field offers *Last 7 days*, *Last month*… before the
+  custom dates, in the board, `dev` and lite. In YAML: `{field: order_date, op: period, values: [last_7_days]}`. It is
+  kept by name in views and links, and ends now on every run. See `docs/concepts/fields.md`.
+- **`yamlboard dev`: *Save* writes the connection too.** It creates `datasources.yml`, or adds a line to it when the
+  connection is not there. Existing lines are never changed, and a password typed in is written as `${VAR}`. See
+  `docs/concepts/dev-app.md`.
 
 ### Fixed
+- The board and the dashboards failed on every report with an alert that has a `remind` (`remind: not a duration`), since
+  1.8.0.
 - **Oracle: a `TIMESTAMP WITH TIME ZONE` field was hours off**, in every view, export and alert, with no error: the driver
   drops its zone. It is now converted to UTC by the database, so **such a field shows other hours, and some rows move to
   another day**. A report whose SQL already converts it does not change.
+- **A dashboard's period was ignored without a word by reports that have no `ranges`.** It now filters the date the
+  chart is grouped by, else the report's only filterable date, and a chart it cannot filter says why. **A dashboard
+  saved with a period shows fewer rows in such charts**. Reports with `ranges` do not change.
+- Oracle: dates on a `date` field lost the rows of the last day after midnight, as Oracle's `DATE` has a time of day.
 - A map in a dashboard cell follows its report's own `cache`, not the board's.
 - The refresh button could show what another reader's refresh had found earlier in the same cache period, not the
   database's rows of now. In every report. After the cache period the reader shares everybody's results again, and
