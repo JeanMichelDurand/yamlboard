@@ -216,9 +216,9 @@ def test_the_joined_report_of_the_how_to(server, tmp_path, monkeypatch):  # noqa
     (tmp_path / "datasources.yml").write_text(datasources, "utf-8")
     (tmp_path / "r.yml").write_text(next(b for b in blocks if b.startswith("id: ")), "utf-8")
     for name in ("SERVICENOW_CLIENT_ID", "SERVICENOW_CLIENT_SECRET"):
-        monkeypatch.setenv(name, "x")
+        monkeypatch.setenv(name, f"made-up-{name.lower()}")  # a short one would be hidden in every later test's errors
     tickets = [{"number": f"INC{n}", "assignment_group.name": team} for n, team in enumerate(["Web", "Web", "Ops"])]
-    server.answer = lambda call: (200, {}, {"access_token": "t"}) if call.path == "/oauth_token.do" else (
+    server.answer = lambda call: (200, {}, {"access_token": "made-up-token"}) if call.path == "/oauth_token.do" else (
         200, {"X-Total-Count": "3"}, {"result": tickets[int(call.query["sysparm_offset"]):]})
 
     out = tmp_path / "out.csv"
