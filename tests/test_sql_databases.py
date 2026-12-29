@@ -152,13 +152,13 @@ def test_oracles_time_zones_are_read_in_utc(zoned_table, stored):
 
     def same(make):
         """The three columns hold the same instants: each statement gives the same for them all."""
-        one, *others = (run(engine, make(n)).astype(str).to_numpy().tolist() for n in names)
+        one, *others = ([[str(v) for v in row] for row in run(engine, make(n)).itertuples(index=False)] for n in names)
         assert others == [one, one]
         return one
 
     late, early = "2026-01-02 04:00:00+00:00", "2026-01-01 23:30:00+00:00"
     rows = run(engine, q.detail(report, d, {}, order=[("id", False)], columns_map=cmap))
-    assert rows["at"].astype(str).tolist() == [late, late, early, "NaT"]
+    assert [str(v) for v in rows["at"]] == [late, late, early, "NaT"]
     for desc in (False, True):
         same(lambda n, desc=desc: q.detail(report, d, {}, order=[(n, desc), ("id", False)], columns_map={
             **cmap, "at": cmap[n], "local_at": cmap[n], "plain": cmap[n]}))
