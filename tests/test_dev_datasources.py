@@ -49,10 +49,60 @@ def test_a_name_taken_by_another_connection(tmp_path):
     assert dd.plan(f, "default", "duckdb:///w.duckdb?access_mode=read_only").line is None
 
 
-def test_the_default_of_a_folder_without_a_file_stays(tmp_path):
+def test_a_new_file_keeps_the_default_of_the_other_reports(tmp_path):
+    f, mine = tmp_path / "datasources.yml", tmp_path / "mine.yml"
+    mine.write_text("id: mine\nsql: select 1\n")
+    assert dd.plan(f, "default", ORA, mine).name == "default"  # alone in the folder
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "old.yml").write_text("id: old\nsql: select * from 'a.csv'\n")
+    change = dd.plan(f, "default", ORA, mine)
+    dd.add(change)
+    assert change.name == "oracle" and read_datasources(f)[0]["default"] == dd.MEMORY
+
+
+def test_a_folder_too_large_to_read_keeps_it_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(dd, "MAX_ENTRIES", 1)
+    for n in "ab":
+        (tmp_path / n).write_text("")
+    assert dd.plan(tmp_path / "datasources.yml", "default", ORA).name == "oracle"
+
+
+def test_a_variable_of_another_entry_is_not_taken(tmp_path):
     f = tmp_path / "datasources.yml"
-    saved(f, "ora", ORA)
-    assert read_datasources(f)[0]["default"] == dd.MEMORY
+    f.write_text("default: 'oracle+oracledb://rep:${ORACLE_PASSWORD}@prod/?service_name=P'\n")
+    assert saved(f, "default", ORA).variables == (("ORACLE_PASSWORD_2", "s3cr%40t"),)
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("mssql+pyodbc:///?odbc_connect=SERVER%3Dprod%3BPWD%3D${P}", "mssql+pyodbc:///?odbc_connect=SERVER%3Ddev%3BPWD%3Dx", False),
+    ("mssql+pyodbc:///?odbc_connect=SERVER%3Dprod%3BPWD%3D${P}", "mssql+pyodbc:///?odbc_connect=SERVER%3Dprod%3BPWD%3Dx", True),
+    ("mssql+pyodbc:///?odbc_connect=PWD%3D{a%3Bb}%3BSERVER%3Dp", "mssql+pyodbc:///?odbc_connect=PWD%3Dx%3BSERVER%3Dp", True),
+    ("duckdb:///md:w?motherduck_token=one", "duckdb:///md:w?motherduck_token=two", False),
+    ("duckdb:///md:w?motherduck_token=${NOT_SET}", "duckdb:///md:w?motherduck_token=two", True),
+    ("postgresql+psycopg://a@h/d", "postgresql+psycopg://b@h/d", False),
+])
+def test_which_connections_are_the_same(a, b, same):
+    assert dd._same(a, b) is dd._same(b, a) is same
+
+
+@pytest.mark.parametrize("password", ["p@ss", "a b+c", "100%", "${x"])
+def test_the_variable_s_value_from_a_jdbc_password(tmp_path, monkeypatch, password):
+    from urllib.parse import quote
+
+    from yamlboard.discover import to_url
+
+    url = to_url(f"jdbc:postgresql://db/w?user=u&password={quote(password, safe='')}")
+    change = dd.plan(tmp_path / "datasources.yml", "default", url)
+    assert not dd.works(change, url)
+    monkeypatch.setenv(*change.variables[0])
+    assert dd.works(change, url)
+
+
+def test_a_raw_value_that_breaks_the_url_does_not_work(tmp_path, monkeypatch):
+    url = "postgresql+psycopg://u:p%40ss@db/w"
+    change = dd.plan(tmp_path / "datasources.yml", "default", url)
+    monkeypatch.setenv("DEFAULT_PASSWORD", "p@ss")
+    assert not dd.works(change, url)
 
 
 @pytest.mark.parametrize("url, secret", [
@@ -62,6 +112,9 @@ def test_the_default_of_a_folder_without_a_file_stays(tmp_path):
     ("mssql+pyodbc:///?odbc_connect=DRIVER%3Dx%3BPWD%3Dabc123", "abc123"),
     ("postgresql+psycopg://u@h/db?password=abc123", "abc123"),
     ("postgresql+psycopg://u:abc123${X}@h/db", "abc123"),
+    ("postgresql+psycopg://u@h/db?password=abc123&password=abc123", "abc123"),
+    ("duckdb:///x.db?encryption_key=abc123", "abc123"),
+    ("mssql+pyodbc:///?odbc_connect=SERVER%3Dx%3BAccessToken%3Dabc123", "abc123"),
 ])
 def test_no_secret_is_written(tmp_path, url, secret):
     f = tmp_path / "datasources.yml"
@@ -98,10 +151,22 @@ def test_which_file(tmp_path):
     (tmp_path / "b").mkdir()
     a, b = tmp_path / "a" / "datasources.yml", tmp_path / "b" / "datasources.yml"
     a.write_text("")
-    opened = str(tmp_path / "a" / "r.yml")
-    assert dd.file_for(tmp_path / "a" / "sub" / "r.yml", None, None) == a
-    assert dd.file_for(tmp_path / "b" / "r.yml", str(a), opened) == b  # found for the opened report, not asked for
-    assert dd.file_for(tmp_path / "b" / "r.yml", str(a), None) == a  # --datasources
+    assert dd.file_for(tmp_path / "a" / "sub" / "r.yml", None) == a
+    assert dd.file_for(tmp_path / "b" / "r.yml", None) == b
+    assert dd.file_for(tmp_path / "b" / "r.yml", str(a)) == a  # --datasources
+
+
+@pytest.mark.parametrize("option", [True, False])
+def test_the_command_tells_a_given_file_from_a_found_one(tmp_path, monkeypatch, option):
+    from yamlboard import cli
+
+    f, report, seen = tmp_path / "datasources.yml", tmp_path / "r.yml", {}
+    f.write_text("")
+    report.write_text(REPORT)
+    monkeypatch.setattr(cli, "_streamlit", lambda app, env, *a: seen.update(env) or 0)
+    cli.main(["dev", "--yaml", str(report), *(["--datasources", str(f)] if option else [])])
+    assert seen["YAMLBOARD_DEV_DATASOURCES"] == str(f)
+    assert ("YAMLBOARD_DEV_DATASOURCES_GIVEN" in seen) is option
 
 
 REPORT = """id: r
@@ -153,9 +218,16 @@ def test_a_new_report_reads_the_line_added_an_old_one_keeps_its_own(opened, tmp_
 
 
 def test_a_broken_datasources_file_does_not_stop_the_save(opened, tmp_path):
-    (tmp_path / "datasources.yml").write_text("a: [\n")
+    (tmp_path / "datasources.yml").write_text("a: 'x://u:s3cret@h\n")
+    messages = save(opened, tmp_path / "r.yml")
+    assert any("was not added" in m for m in messages) and not any("s3cret" in m for m in messages)
+    assert (tmp_path / "r.yml").read_text() == REPORT
+
+
+def test_a_report_is_not_renamed_when_the_line_is_not_added(opened, tmp_path):
+    (tmp_path / "datasources.yml").write_text("{default: 'postgresql+psycopg://prod/w'}\n")
     assert any("was not added" in m for m in save(opened, tmp_path / "r.yml"))
-    assert (tmp_path / "r.yml").read_text() == REPORT and (tmp_path / "datasources.yml").read_text() == "a: [\n"
+    assert (tmp_path / "r.yml").read_text() == REPORT
 
 
 def test_nothing_opened_adds_nothing(opened, tmp_path):

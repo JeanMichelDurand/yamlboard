@@ -19,14 +19,15 @@ from urllib.parse import quote
 import yaml
 from sqlalchemy import make_url
 
-from yamlboard.engine import _ENV, _placeholders, _restore, read_datasources
+from yamlboard.engine import _ENV, _placeholders, _restore, expand_env, read_datasources
 from yamlboard.schema import DATASOURCES_FILE
 
 MEMORY = "duckdb:///:memory:"
+MAX_ENTRIES = 5000  # the files and folders looked at for other reports
 # A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
-_SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|(api|access|private|account)_?key$|"
-                         r"credentials_(base64|info)$", re.IGNORECASE)
-_SECRET_VALUE = re.compile(r"(pwd|password)\s*=", re.IGNORECASE)
+_SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
+                         r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$", re.IGNORECASE)
+_SECRET_VALUE = re.compile(r"\b(pwd|password|accesstoken)\s*=\s*(\{(?:[^}]|\}\})*\}|[^;]*)", re.IGNORECASE)
 _DATASOURCE = re.compile(r"""^datasource:[ \t]*("[^"\n]*"|'[^'\n]*'|[^\s#]+)""", re.MULTILINE)
 _ID = re.compile(r"^id:[^\n]*(?:\n|\Z)", re.MULTILINE)
 
@@ -47,36 +48,71 @@ def nearest(report: Path) -> Path | None:
     return next((f for d in report.parents if (f := d / DATASOURCES_FILE).is_file()), None)
 
 
-def file_for(report: Path, given: str | None, opened: str | None) -> Path:
-    """The file for a report saved at ``report``: ``yamlboard dev --datasources``'s, else the nearest, else a new one
-    beside it. ``given`` is what ``cli._dev`` passes on, which is the nearest to ``opened`` (its ``--yaml``) without
-    the option: a report saved in another folder has its own."""
-    if given and not (opened and nearest(Path(opened)) == Path(given)):
-        return Path(given)
-    return nearest(report) or report.with_name(DATASOURCES_FILE)
+def file_for(report: Path, given: str | None) -> Path:
+    """The file for a report saved at ``report``: ``given`` (``yamlboard dev --datasources``), else the nearest, else a
+    new one beside it."""
+    return Path(given) if given else nearest(report) or report.with_name(DATASOURCES_FILE)
+
+
+def _others_on_default(folder: Path, report: Path) -> bool:
+    """Whether another report of ``folder`` reads the datasource ``default``. Yes when the folder is too large to tell."""
+    seen = 0
+    for where, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith((".", "node_modules"))]
+        seen += len(dirs) + len(files)
+        if seen > MAX_ENTRIES:
+            return True
+        for f in (Path(where) / n for n in files if n.endswith((".yml", ".yaml"))):
+            if f == report:
+                continue
+            try:
+                data = yaml.safe_load(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError, yaml.YAMLError):
+                continue
+            if isinstance(data, dict) and "sql" in data and not data.get("sources") and (
+                    data.get("datasource", "default") == "default"):
+                return True
+    return False
 
 
 def _is_secret(key: str, value: str) -> bool:
     return bool(_SECRET_KEY.search(key) or _SECRET_VALUE.search(value))
 
 
-def _same(url: str) -> Any:
-    """What tells one connection from another: not its password, nor how DuckDB opens the file."""
+def _values(value: Any) -> list[str]:
+    """A query parameter's values: SQLAlchemy gives a tuple for one given twice."""
+    return [value] if isinstance(value, str) else [str(v) for v in value]
+
+
+def _parts(url: str) -> tuple[Any, dict[str, str]]:
+    """What tells one connection from another, without its passwords nor how DuckDB opens the file; and its tokens whose
+    value is known, as an account can be behind one."""
     full = _ENV.sub(lambda m: os.environ.get(m.group(1), f"ybvar{m.group(1)}"), url)
     try:
         u = make_url(full)
     except Exception:  # noqa: BLE001 — unparsable (a ${PORT} that is not set): compared as written
-        return url
+        return url, {}
     database = u.database
-    if database and u.get_backend_name() in ("duckdb", "sqlite", "excel") and not database.startswith((":", "file:")):
+    if database and u.get_backend_name() in ("duckdb", "sqlite", "excel") and not database.startswith((":", "file:", "md:")):
         database = os.path.abspath(database)
-    query = {k: v for k, v in u.query.items() if k != "access_mode" and not _is_secret(k, str(v))}
-    return u.drivername, u.username, u.host, u.port, database, tuple(sorted(query.items()))
+    query, tokens = [], {}
+    for key, value in sorted(u.query.items()):
+        if key.lower().endswith("token"):
+            if "ybvar" not in (v := " ".join(_values(value))):
+                tokens[key] = v
+        elif key != "access_mode" and not _SECRET_KEY.search(key):  # an ODBC string keeps its server
+            query.append((key, tuple(_SECRET_VALUE.sub("", v) for v in _values(value))))
+    return (u.drivername, u.username, u.host, u.port, database, tuple(query)), tokens
 
 
-def without_secrets(url: str, name: str) -> tuple[str, tuple[tuple[str, str], ...]]:
-    """``url`` with ``${VAR}`` in place of each secret typed in it, and those variables. ``ValueError``: it cannot be
-    read, so what it holds is unknown."""
+def _same(a: str, b: str) -> bool:
+    (one, known), (two, other) = _parts(a), _parts(b)
+    return one == two and all(known[k] == other[k] for k in known.keys() & other.keys())
+
+
+def without_secrets(url: str, name: str, used: Collection[str] = ()) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """``url`` with ``${VAR}`` in place of each secret typed in it, and those variables, none of ``used``.
+    ``ValueError``: it cannot be read, so what it holds is unknown."""
     tokens, back = _placeholders(url)
     try:
         u = make_url(tokens)
@@ -88,7 +124,8 @@ def without_secrets(url: str, name: str) -> tuple[str, tuple[tuple[str, str], ..
     found: dict[str, str] = {}
 
     def variable(suffix: str, value: str) -> str:
-        var = f"{prefix}_{re.sub(r'[^A-Z0-9]+', '_', suffix.upper())}"
+        base = f"{prefix}_{re.sub(r'[^A-Z0-9]+', '_', suffix.upper())}"
+        var = _free(base, {*used, *found})
         found[var] = quote(_restore(value, back), safe="${}")  # a URL takes the value as it is
         token = f"ybvar{len(back)}x{var}"
         back[token] = f"${{{var}}}"
@@ -100,15 +137,23 @@ def without_secrets(url: str, name: str) -> tuple[str, tuple[tuple[str, str], ..
     if typed(password := str(u.password or "")):
         u = u.set(password=variable("password", password))
     for key, value in u.query.items():
-        if isinstance(value, str) and _is_secret(key, value) and typed(value):
-            u = u.update_query_dict({key: variable(key, value)})
+        if any(_is_secret(key, v) and typed(v) for v in _values(value)):
+            u = u.update_query_dict({key: [variable(key, v) for v in _values(value)]})
     if not found:
         return url, ()
     return _restore(u.render_as_string(hide_password=False), back), tuple(found.items())
 
 
-def _free(url: str, taken: Collection[str]) -> str:
-    base = re.split(r"[+:]", url, maxsplit=1)[0]
+def works(change: Change, url: str) -> bool:
+    """Whether the line written connects as ``url`` does, with the variables this process has."""
+    try:
+        written = yaml.safe_load(change.line or "")[change.name]
+        return make_url(expand_env(written)) == make_url(expand_env(url))
+    except Exception:  # noqa: BLE001 — a variable not set, or whose value breaks the URL
+        return False
+
+
+def _free(base: str, taken: Collection[str]) -> str:
     return next(n for i in range(1, len(taken) + 2) if (n := base if i == 1 else f"{base}_{i}") not in taken)
 
 
@@ -120,20 +165,23 @@ def _key(name: str) -> str:
     return name if plain else json.dumps(name, ensure_ascii=False)
 
 
-def plan(path: Path, name: str, url: str) -> Change:
+def plan(path: Path, name: str, url: str, report: Path | None = None) -> Change:
     """What ``path`` needs for a report that names ``name`` and runs on ``url``. The connection may be there under
-    another name; a ``name`` that is another connection is left as it is, and a free one is taken.
+    another name; a ``name`` that is another connection is left as it is, and a free one is taken. With no file, a
+    report that names none runs on an in-memory DuckDB: a new file keeps that for the other reports than ``report``.
     ``ValueError``: the file cannot be read, or ``url`` must not be written."""
-    entries = read_datasources(path)[0] if path.exists() else {}
-    wanted = _same(url)
-    there = [n for n, u in entries.items() if _same(u) == wanted]
-    if there:
+    if path.exists():
+        entries = read_datasources(path)[0]
+    else:
+        entries = {"default": MEMORY} if _others_on_default(path.parent, report or path) else {}
+    there = [n for n, u in entries.items() if isinstance(u, str) and _same(u, url)]  # an API has no URL
+    if there and path.exists():
         return Change(path, name if name in there else there[0])
     if name in entries:
-        name = _free(url, entries)
-    written, variables = without_secrets(url, name)
+        name = _free(re.split(r"[+:]", url, maxsplit=1)[0], entries)
+    written, variables = without_secrets(url, name, _ENV.findall(path.read_text(encoding="utf-8")) if path.exists() else ())
     line = f"{_key(name)}: {json.dumps(written, ensure_ascii=False)}\n"
-    if not path.exists() and name != "default":  # without a file, a report that names none runs on this
+    if entries and not path.exists():
         line = f'default: "{MEMORY}"\n{line}'
     return Change(path, name, line, variables)
 

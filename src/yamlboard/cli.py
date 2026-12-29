@@ -467,6 +467,9 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     # Where the `datasource` of each of a report's `sources` is: the nearest file above the report, as `run` reads the
     # one of its folder.
     env.pop("YAMLBOARD_DEV_DATASOURCES", None)
+    env.pop("YAMLBOARD_DEV_DATASOURCES_GIVEN", None)
+    if args.datasources:  # *Save* adds a connection there, wherever the report goes
+        env["YAMLBOARD_DEV_DATASOURCES_GIVEN"] = "1"
     above = [folder / DATASOURCES_FILE for folder in Path(args.yaml).resolve().parents] if args.yaml else []
     if found := args.datasources or next((f for f in above if f.is_file()), None):
         env["YAMLBOARD_DEV_DATASOURCES"] = str(Path(found).expanduser().resolve())

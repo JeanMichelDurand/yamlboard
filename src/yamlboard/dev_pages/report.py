@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import unquote
 
 import streamlit as st
 import yaml
@@ -22,58 +21,60 @@ def editor_text() -> str:
 
 
 def save_file(rid: str) -> None:
-    """Write the YAML, and the connection it was written on to ``datasources.yml``. A new file whose datasource name is
-    another connection's there takes this one's name; a file that exists keeps the name it has, and is told."""
+    """Write the connection the YAML was written on to ``datasources.yml``, then the YAML. A new file whose datasource
+    name is another connection's there takes this one's name; a file that exists keeps the name it has, and is told."""
     path = Path(state.yaml_path or f"{rid}.yml").expanduser().resolve()
     text, new = editor_text(), not path.exists()
     notes: list[tuple[str, str]] = []
-    change = None
-    try:
-        change = connection_change(path, text)
-        if change and (named := yaml.safe_load(text).get("datasource", "default")) != change.name:
-            if new and (renamed := dev_datasources.renamed(text, change.name)):
-                text = renamed
-                notes.append(("info", f"The report now reads `{change.name}`: `{named}` is already another connection."))
-            else:
-                notes.append((
-                    "warning", (f"The report still reads the datasource `{named}`. This connection is `{change.name}`: "
-                                f"write `datasource: {change.name}` in the YAML to use it.")))
-    except (OSError, ValueError, yaml.YAMLError) as e:
-        change = None
-        notes.append(("warning", f"The connection was not added to `datasources.yml`: {dev_state.error_text(e)}"))
+    if path.parent.is_dir():  # else there is no report to add a connection for
+        try:
+            text = add_connection(path, text, new, notes)
+        except (OSError, ValueError) as e:
+            why = ("the file is not valid YAML" if isinstance(e.__cause__, yaml.YAMLError)  # which quotes its lines
+                   else dev_state.error_text(e))
+            notes.append(("warning", f"The connection was not added to `datasources.yml`: {why}"))
     try:
         path.write_text(text, encoding="utf-8")
     except OSError as e:
-        state["save_msg"] = [("error", f"Not saved: {dev_state.error_text(e)}")]
+        state["save_msg"] = [("error", f"Not saved: {dev_state.error_text(e)}"), *notes]
         return
     if text != editor_text():
         dev_state.set_yaml(text)
-    notes.insert(0, ("success", f"Saved to `{path}`."))
-    if change and change.line:
-        try:
-            dev_datasources.add(change)
-        except (OSError, ValueError) as e:
-            notes.append(("warning", f"`{change.name}` was not added to `{change.path}`: {dev_state.error_text(e)}"))
-        else:
-            notes.append(("success", f"Datasource `{change.name}` added to `{change.path}`."))
-            if unset := [f"`{k}`" for k, v in change.variables if unquote(os.environ.get(k, "")) != unquote(v)]:
-                notes.append((
-                    "warning", ("No password is written in that file. Before `yamlboard run`, set the environment "
-                                f"variable {', '.join(unset)} to what you typed in the connection.")))
-    state["save_msg"] = notes
+    state["save_msg"] = [("success", f"Saved to `{path}`."), *notes]
 
 
-def connection_change(path: Path, text: str) -> dev_datasources.Change | None:
-    """What ``datasources.yml`` needs for this report; None when it does not run on the page's connection: it joins
-    datasources of its own, or nothing was opened."""
-    report = yaml.safe_load(text)
-    if not isinstance(report, dict) or report.get("sources") or not state.url:
-        return None
-    if state.url == dev_datasources.MEMORY and not state.file:
-        return None
-    file = dev_datasources.file_for(path, os.environ.get("YAMLBOARD_DEV_DATASOURCES"),
-                                    os.environ.get("YAMLBOARD_DEV_YAML"))
-    return dev_datasources.plan(file, str(report.get("datasource", "default")), state.url)
+def add_connection(path: Path, text: str, new: bool, notes: list[tuple[str, str]]) -> str:
+    """Add the page's connection to ``datasources.yml`` if it is not there, and what to say to ``notes``. The report's
+    text, which reads it when the report is new. Nothing for a report that does not run on it: it joins datasources of
+    its own, or nothing was opened."""
+    try:
+        report = yaml.safe_load(text)
+    except yaml.YAMLError:  # saved as it is, for later
+        return text
+    if (not isinstance(report, dict) or report.get("sources") or not state.url
+            or (state.url == dev_datasources.MEMORY and not state.file)):
+        return text
+    given = os.environ.get("YAMLBOARD_DEV_DATASOURCES") if os.environ.get("YAMLBOARD_DEV_DATASOURCES_GIVEN") else None
+    named = str(report.get("datasource", "default"))
+    change = dev_datasources.plan(dev_datasources.file_for(path, given), named, state.url, path)
+    dev_datasources.add(change)
+    if change.line:
+        notes.append(("success", f"Datasource `{change.name}` added to `{change.path}`."))
+        if change.variables and not dev_datasources.works(change, state.url):
+            names = ", ".join(f"`{k}`" for k, _ in change.variables)
+            notes.append((
+                "warning", (f"No password is written in that file. Before `yamlboard run`, set the environment variable "
+                            f"{names} to the one of this connection, its special characters written as in a URL "
+                            "(`@` is `%40`, `+` is `%2B`).")))
+    if named == change.name:
+        return text
+    if new and (renamed := dev_datasources.renamed(text, change.name)):
+        notes.append(("info", f"The report now reads `{change.name}`: `{named}` is already another connection."))
+        return renamed
+    notes.append((
+        "warning", (f"The report still reads the datasource `{named}`. This connection is `{change.name}`: "
+                    f"write `datasource: {change.name}` in the YAML to use it.")))
+    return text
 
 
 def toolbar(report: Report, yaml_text: str) -> None:
