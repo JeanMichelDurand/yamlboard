@@ -20,12 +20,20 @@
   and opens the editor to place it.
 - Two dashboards with the same name are both listed, with their files' names; one hid the other.
 - What yamlboard does not know in a dashboard's file is kept when it is saved.
+- **`yamlboard init [FOLDER]`** writes a ready project: a report on sample data, `datasources.yml`, sign-in examples
+  (off until filled in), a CI workflow that validates, checks and tests, a Dockerfile and a compose file. It overwrites
+  nothing, and keeps a repository's README.md, .gitignore, LICENSE and .git. See `docs/how-to/new-project.md`.
 - `yamlboard --version`.
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.
+- `--log-dir -` (or `YAMLBOARD_LOG_DIR=-`) for `run`, `dev` and `export`: the run log on standard output only, no file,
+  for containers and replicas. `yamlboard log --log-dir -` reads such a log from standard input. A folder named `-` is
+  now written `./-`. The log file stays the default.
 
 ### Fixed
 - With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
+- `yamlboard log` could list a run that never happened, under any reader's name, when a database error quoted a value
+  holding a carriage return. Logs already written are read safely too.
 - A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error,
   in the run log and in the dev app's caption, as the host's name; so did a login with a `/`. The error now says to
   encode it, and shows no part of it; *Save* in the dev app refuses to write such a URL.

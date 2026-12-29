@@ -63,6 +63,7 @@ nav:
       - The dev app: concepts/dev-app.md
       - yamlboard lite: concepts/lite.md
   - How-to guides:
+      - Start a project: how-to/new-project.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md

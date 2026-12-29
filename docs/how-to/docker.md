@@ -26,7 +26,7 @@ docker run -d --name yamlboard -p 8501:8501 \
 |---|---|
 | `/reports` | The reports folder, with its `datasources.yml` (read-only is enough); `${VAR}` in it reads the container's environment (`-e`) |
 | `/app/.streamlit/secrets.toml` | The sign-in providers, with `access.yml` in the reports (see [Sign-in and rights](../concepts/sign-in.md)); leave it out without sign-in |
-| `/app/logs` | The [run log](run-log.md), which must be writable or the board does not start: a volume, or a folder uid 10001 can write to |
+| `/app/logs` | The [run log](run-log.md), which must be writable or the board does not start: a volume, or a folder uid 10001 can write to. Not needed with `-e YAMLBOARD_LOG_DIR=-`, which logs to [standard output only](run-log.md#in-a-container-standard-output-only) |
 
 ## Compose
 

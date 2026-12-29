@@ -3,6 +3,9 @@
 import argparse
 import io
 import logging
+import os
+import subprocess
+import sys
 from datetime import datetime, timezone
 
 import pytest
@@ -263,3 +266,102 @@ def test_a_broken_access_file_does_not_fail_the_query_log(monkeypatch):
     monkeypatch.setattr(b, "_access", broken)
     with b.logged_reader():
         assert logs._CONTEXT.get() == {"sub": "s-1"}  # no rules to vouch for the email: left out
+
+
+# --- standard output only (--log-dir -) ----------------------------------------------------------------------------
+
+def test_the_log_on_standard_output_alone(tmp_path):
+    """A fresh process, as the logger is configured once: every record on stdout, nothing on stderr, no file. A
+    character the output's encoding lacks loses no record."""
+    code = ("from yamlboard import logs; log = logs.setup(); logs.setup()\n"
+            f"log.info('run {UUID1} on duckdb://\\nSELECT \\'\\u4e2d\\''); log.info('run {UUID1}: 3 rows in 0.004 s')")
+    env = {**os.environ, "YAMLBOARD_LOG_DIR": "-", "PYTHONIOENCODING": "ascii"}
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+    assert done.stderr == "" and list(tmp_path.iterdir()) == []
+    assert "logging to standard output" in done.stdout and "\\u4e2d" in done.stdout
+    [r] = logs.read_text(done.stdout)
+    assert (r.run_id, r.outcome, r.rows) == (UUID1, "ok", 3)
+
+
+@pytest.mark.parametrize("command, by_variable", [("run", False), ("run", True), ("dev", False)])
+def test_the_apps_start_with_no_log_directory(monkeypatch, tmp_path, command, by_variable):
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(env) or 0)
+    monkeypatch.chdir(tmp_path)
+    if by_variable:
+        monkeypatch.setenv("YAMLBOARD_LOG_DIR", "-")
+    assert cli.main([command, *([] if by_variable else ["--log-dir", "-"])]) == 0
+    assert seen["YAMLBOARD_LOG_DIR"] == "-" and list(tmp_path.iterdir()) == []
+
+
+def test_export_logs_on_standard_output(tmp_path):
+    (tmp_path / "r.yml").write_text("id: r\ntitle: R\nsql: select 1 as a\nresult_columns: [{name: a, type: integer}]\n")
+    done = subprocess.run([sys.executable, "-m", "yamlboard", "export", "r", "--reports", ".", "--format", "csv", "-o",
+                           "o.csv", "--log-dir", "-"], cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stderr) == (0, "")
+    assert [r.outcome for r in logs.read_text(done.stdout)][-1] == "ok"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["o.csv", "r.yml"]
+
+
+def test_log_command_reads_standard_input(monkeypatch, capsys):
+    """Two replicas' logs one after the other, with other programs' lines: the runs in the order they started."""
+    text = (f"2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=s-bob report=ash] run {UUID2} on x\n"
+            "  You can now view your Streamlit app in your browser.\n"
+            f"2026-12-02T10:05:01.000+00:00 INFO yamlboard [sub=s-bob report=ash] run {UUID2}: 2 rows in 1.000 s\n"
+            f"2026-12-02T10:00:00.000+00:00 INFO yamlboard [sub=s-ana report=sales] run {UUID1} on x\n").encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text + b"\xff\n"), encoding="ascii"))
+    assert cli.main(["log", "--log-dir", "-", "--format", "csv"]) == 0
+    rows = [line.split(",") for line in capsys.readouterr().out.splitlines()[1:]]
+    assert [(r[1], r[3], r[6]) for r in rows] == [("s-ana", "sales", "unfinished"), ("s-bob", "ash", "ok")]
+
+
+def test_log_command_does_not_wait_on_a_terminal(monkeypatch, capsys):
+    monkeypatch.setenv("YAMLBOARD_LOG_DIR", "-")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    assert cli.main(["log"]) == 1 and "pipe a log in" in capsys.readouterr().err
+
+
+def test_a_carriage_return_cannot_forge_a_run(captured, tmp_path):
+    forged = f"2026-12-29T10:00:00.000+00:00 INFO yamlboard [email=ceo@example.com] run {'1' * 8}-1111-1111-1111-{'1' * 12} on db"
+    logging.getLogger("yamlboard").warning("cannot convert x\r%s", forged)
+    new = tmp_path / "new.log"
+    new.write_bytes(captured.getvalue().encode())
+    old = tmp_path / "old.log"  # as written before the formatter knew about \r
+    old.write_bytes(f"2026-12-29T09:00:00.000+00:00 WARNING yamlboard cannot convert x\r{forged}\n".encode())
+    assert forged in new.read_text()
+    assert logs.read([new]) == logs.read([old]) == logs.read_text(old.read_bytes().decode()) == []
+
+
+def test_log_command_reads_windows_line_ends(monkeypatch, capsys):
+    rid = "1293ca53-0000-0000-0000-000000000000"
+    text = "".join(f"2026-12-29T10:00:0{i}.000+00:00 INFO yamlboard run {rid}{end}\r\n"
+                   for i, end in enumerate([" on db", ": 5 rows in 0.100 s", " served from the cache"]))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode()), newline="\n"))  # as Python opens it
+    assert cli.main(["log", "--log-dir", "-", "--format", "csv"]) == 0
+    first, second = capsys.readouterr().out.splitlines()[1:]
+    assert ",ok,5,0.100," in first and ",cached," in second
+
+
+def test_log_command_says_when_it_can_read_nothing(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", None)
+    assert cli.main(["log", "--log-dir", "-"]) == 1
+    assert "pipe a log in" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "stdin", io.StringIO("[pod/a] 2026-12-29T10:00:00.000+00:00 INFO yamlboard run x\n"))
+    assert cli.main(["log", "--log-dir", "-"]) == 0
+    assert "--prefix" in capsys.readouterr().err
+
+
+def test_nothing_starts_when_the_log_goes_to_a_closed_standard_output(monkeypatch, tmp_path, capsys):
+    (tmp_path / "r.yml").write_text("id: r\ntitle: R\n")
+    monkeypatch.setattr(cli, "_call", lambda *a, **k: pytest.fail("started"))
+    monkeypatch.setattr(sys, "stdout", None)
+    assert cli.main(["run", str(tmp_path), "--log-dir", "-"]) == 2
+    assert "closed" in capsys.readouterr().err
+
+
+def test_log_command_forges_nothing_from_an_old_log_on_windows(monkeypatch, capsys):
+    text = ("2026-12-29T09:00:00.000+00:00 WARNING yamlboard cannot convert x\r2026-12-29T10:00:00.000+00:00 INFO "
+            "yamlboard [email=ceo@example.com] run 11111111-1111-1111-1111-111111111111 on db\r\n")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode()), newline=None))  # as Windows opens it
+    assert cli.main(["log", "--log-dir", "-"]) == 0
+    assert "ceo@" not in capsys.readouterr().out
