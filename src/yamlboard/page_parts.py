@@ -14,7 +14,6 @@ from yamlboard import chart_engine, charts, settings, times
 from yamlboard import query as q
 from yamlboard.schema import Aggregation, FieldType, Grain, Parameter, Report
 
-
 TYPE_WORDS = {"string": "Text", "integer": "Whole number", "number": "Number", "date": "Date",
               "timestamp": "Date and time", "boolean": "Yes or no"}
 
@@ -62,7 +61,7 @@ def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
     config = {
         "field": st.column_config.TextColumn("Field", help="The SQL's column (`name`)"),
         "label": st.column_config.TextColumn("Label", help="What the board shows; empty: the field's name (`label`)"),
-        "type": st.column_config.SelectboxColumn("Type", options=list(TYPE_WORDS), required=True,
+        "type": st.column_config.SelectboxColumn("Type", width=130, options=list(TYPE_WORDS), required=True,
                                                  format_func=type_words, help="What its values are (`type`)"),
         "visible": st.column_config.CheckboxColumn("Shown", help="A column of the detail table, before the reader "
                                                                  "picks any (`visible`)"),
