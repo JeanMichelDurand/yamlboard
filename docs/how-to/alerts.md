@@ -98,6 +98,7 @@ alerts:
   rows. `by` splits a person's values, by project for example. A sum of nothing is 0.
 - **An address that is missing or not allowed** gets nothing. The `operations` channel is told, without the address, and
   the exit code is 3. The command's output names the address refused.
+  This holds whether or not that person's value is over the limit.
 - **An address written in two ways** (`Ann@example.com` and `ann@example.com`, or with a space) gets nothing either, and
   `operations` is told: each spelling holds only a part of the person's rows. Write `lower(trim(email)) as email` in the
   report's SQL.

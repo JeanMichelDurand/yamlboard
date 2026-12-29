@@ -581,7 +581,7 @@ class _Run:
             try:
                 to = who.allowed(value)
             except ValueError as e:
-                if reading.on and value not in refused:
+                if value not in refused:
                     refused.add(value)
                     print(f"FAIL   {report.id} / {alert.name}: {_one_line(value)!r}: {e}", file=sys.stderr)
                 continue

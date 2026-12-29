@@ -274,6 +274,19 @@ def test_operations_is_told_when_the_reasons_change(folder):
     assert [x[0] for x in ops_told(folder, "2026-03-02")] == ["[yamlboard] Check works again"]
 
 
+def test_a_refused_address_counts_whatever_its_value(folder, capsys):
+    folder.report({k: v for k, v in ALERT.items() if k != "remind"})
+    told = []
+    for hours in (1, 40, 1, 40):  # the value crosses the limit; the address is still wrong
+        folder.sql("delete from hours")
+        folder.sql("insert into hours values ('mallory@evil.com', 'A', '2026-02-24', ?)", hours)
+        told.append([x[0] for x in ops_told(folder, "2026-03-02")])
+        assert "mallory@evil.com" in capsys.readouterr().err
+    assert told == [["[yamlboard] Check failed"], [], [], []]
+    folder.sql("update hours set email = 'ann@example.com'")
+    assert [x[0] for x in ops_told(folder, "2026-03-02")] == ["[yamlboard] Check works again"]
+
+
 def test_a_failed_check_does_not_hide_the_next_problem(folder):
     folder.report({k: v for k, v in ALERT.items() if k != "remind"})
     folder.channels(max_people=1)
