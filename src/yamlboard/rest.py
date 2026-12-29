@@ -30,7 +30,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 import zlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Container, Iterator, Mapping
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
@@ -49,6 +49,7 @@ RETRIES = 3  # more tries after a 429 or a 503
 MAX_WAIT = 30  # seconds: a Retry-After over it is an error, not a page that seems stuck
 MAX_REDIRECTS = 5
 MAX_COLUMNS = 1000  # an object keyed by id would flatten into a column per id
+MAX_NAME = 1000  # characters of a column's name: a long key is copied into each column under it
 # Rows x columns, the empty ones too: rows that each have other keys are small in JSON and not in memory. Measured
 # 2026-12-29 (Python 3.10): at the limit, 10,000 rows x 500 columns took 0.18 GB and 200,000 x 25 0.27 GB.
 MAX_CELLS = 5_000_000
@@ -769,13 +770,17 @@ def _typed(value: Any, kind: str | None) -> Any:
 _TOO_WIDE = f"the answer has more than {MAX_COLUMNS} columns: choose them with `fields`"
 
 
-def _flat(value: dict, out: dict[str, Any], prefix: str = "") -> dict[str, Any]:
-    """An object's values as columns: ``{a: {b: 1}}`` is ``a_b``, a list its JSON text."""
+def _flat(value: dict, out: dict[str, Any], names: dict[str, str], prefix: str = "") -> dict[str, Any]:
+    """An object's values as columns: ``{a: {b: 1}}`` is ``a_b``, a list its JSON text. ``names`` keeps one text of each
+    name for all the rows."""
     for key, v in value.items():
+        if len(prefix) + len(key) > MAX_NAME:
+            raise RestError(f"a column's name is over {MAX_NAME:,} characters: choose the columns with `fields`")
         name = f"{prefix}{key}"
         if isinstance(v, dict) and v:
-            _flat(v, out, f"{name}_")
+            _flat(v, out, names, f"{name}_")
             continue
+        name = names.setdefault(name, name)
         if len(out) >= MAX_COLUMNS:
             raise RestError(_TOO_WIDE)
         if name in out:
@@ -797,8 +802,10 @@ def _records(answer: Any, request: Request) -> list[Any]:
     return found
 
 
-def _rows(records: list[Any], request: Request, already: int, met: set[str]) -> list[dict[str, Any]]:
-    """The records as rows of the report's columns; ``met`` gathers the columns some record has a value for."""
+def _rows(records: list[Any], request: Request, already: int, met: set[str],
+          names: dict[str, str]) -> list[dict[str, Any]]:
+    """The records as rows of the report's columns; ``met`` gathers the columns some record has a value for, ``names``
+    those of a request without ``fields``."""
     if (already + len(records)) * len(request.fields or ()) > MAX_CELLS:
         raise RestError(f"more than {MAX_CELLS} values: ask for fewer rows or columns")
     out = []
@@ -806,7 +813,7 @@ def _rows(records: list[Any], request: Request, already: int, met: set[str]) -> 
         if not isinstance(item, dict):
             item = {"value": item}
         if request.fields is None:
-            out.append(_flat(item, {}))
+            out.append(_flat(item, {}, names))
             continue
         row = {}
         for name, column in request.fields.items():
@@ -931,7 +938,9 @@ def _handlers(until: float) -> list[Any]:
     from http.client import HTTPSConnection  # absent with ssl, see _tls
 
     class Https(_Limited, HTTPSConnection):
-        pass
+        def _tunnel(self) -> None:
+            super()._tunnel()
+            self.sock.settimeout(_until(self.until))  # the TLS handshake's, which follows
 
     class HttpsHandler(urllib.request.HTTPSHandler):
         def https_open(self, request: Any) -> Any:
@@ -1209,9 +1218,9 @@ class _Client:
         return token, life
 
     def call(self, method: str, url: str, data: bytes | None, limit: int, page: int,
-             past_the_end: bool = False) -> _Answer:
-        """One page, signed in; a redirect is followed on this host only. ``past_the_end``: the page should not exist,
-        and a 404 says so."""
+             ends: Container[int] = ()) -> _Answer:
+        """One page, signed in; a redirect is followed on this host only. ``ends``: the statuses that say there is no
+        such page, which then comes back without a body."""
         headers = self.headers | ({"Content-Type": "application/json"} if data is not None else {})
         renewed = False
         redirects = 0
@@ -1232,8 +1241,8 @@ class _Client:
                     raise self.error(f"more than {MAX_REDIRECTS} redirects{at}")
                 url = self.follow(answer.headers["Location"], url, "a redirect")
                 continue
-            if past_the_end and answer.status in (404, 416):
-                return answer._replace(status=204, body=b"")
+            if answer.status in ends:
+                return answer._replace(body=b"")
             if answer.status == 206:
                 raise self.error(f"answered 206{at}: a part of the answer, which was not asked for")
             if answer.status not in (200, 201, 203, 204):  # a 202 has nothing yet
@@ -1345,9 +1354,10 @@ def _fetch(client: _Client, request: Request, params: Mapping[str, Any], max_row
     pages = _Pages(client, request, _Values(request, params), max_rows, max_bytes)
     rows: list[dict[str, Any]] = []
     met: set[str] = set()
+    names: dict[str, str] = {}
     for records in pages.read():
         try:
-            rows += _rows(records, request, len(rows), met)
+            rows += _rows(records, request, len(rows), met, names)
         except RecursionError:
             raise RestError("the answer is nested too deeply") from None
     rows = _same_columns(rows)
@@ -1361,6 +1371,10 @@ def _fetch(client: _Client, request: Request, params: Mapping[str, Any], max_row
 
 def _keys(records: list[Any]) -> set[str]:
     return {_json_text(r) for r in records}
+
+
+# A client error for a page after the last: there is none. Not one about the account, the time or the number of requests.
+_NO_SUCH_PAGE = frozenset(range(400, 500)) - {401, 403, 408, 429}
 
 
 class _Pages:
@@ -1389,7 +1403,8 @@ class _Pages:
 
     # one page
 
-    def _ask(self, sent: dict[str, Any], link: str | None = None, past_the_end: bool = False) -> tuple[_Answer, Any]:
+    def _ask(self, sent: dict[str, Any], link: str | None = None, ends: Container[int] = (),
+             after: int = 0) -> tuple[_Answer, Any]:
         """The answer to the request with the paging values ``sent``, or at the address ``link``."""
         query, body, request = self.query, self.body, self.request
         if sent and request.graphql is not None:
@@ -1401,24 +1416,22 @@ class _Pages:
         url = link or self.client.api + self.path + (
             f"?{_encoded(query)}" if query else "")
         data = _json_text(body).encode() if request.sends == "POST" and body is not None else None
-        answer = self.client.call(request.sends, url, data, self.max_bytes - self.bytes, self.page, past_the_end)
+        answer = self.client.call(request.sends, url, data, self.max_bytes - self.bytes, self.page + after, ends)
         self.requests += 1
         self.bytes += len(answer.body)
         return answer, _parsed(self.client, answer, request)
 
     def _next(self, sent: dict[str, Any], link: str | None = None, before: list[Any] | None = None,
-              past_the_end: bool = False) -> tuple[_Answer, Any, list[Any]]:
+              ends: Container[int] = ()) -> tuple[_Answer, Any, list[Any]]:
         """The next page: its answer, its content and its rows as the API gives them."""
         self.page += 1
         if self.paging is not None and self.page > self.paging.max_pages:
             raise RestError(f"more than {self.paging.max_pages} pages (`max_pages`)")
-        answer, content = self._ask(sent, link, past_the_end)
+        answer, content = self._ask(sent, link, ends)
         try:
             records = [] if content is MISSING else _records(content, self.request)
         except RestError as e:
-            if not past_the_end:
-                raise RestError(f"{self._where()}{e}") from None
-            records = []
+            raise RestError(f"{self._where()}{e}") from None
         if records and records == before:
             raise RestError(f"pages {self.page - 1} and {self.page} hold the same rows: the API ignores the paging values, "
                             "or gives its last page again (`total` then says where to stop). If they are different "
@@ -1453,12 +1466,18 @@ class _Pages:
         """No total: until a page is empty. A page shorter than asked for is the last, or the API caps its pages: the
         next offset follows the rows received, which reads both whole."""
         offset, cap, before = 0, paging.size, None
-        capped = False
+        capped = full = False
         while True:
-            _, _, records = self._next(self._sent(paging, offset), before=before)
+            # Some APIs answer that a page after the last is not found.
+            answer, _, records = self._next(self._sent(paging, offset), before=before,
+                                            ends=(404, 416) if before else ())
             self._check_size(paging, records)
             if not records:
+                if answer.status >= 400 and not full:
+                    self.client.note(f"page {self.page} is not found (it answered {answer.status}): the {self.count} rows "
+                                     "before it are read as the whole list. Check `paging`")
                 return
+            full = full or not paging.size or len(records) >= paging.size
             if before is not None and cap and len(before) < cap:  # rows after a short page
                 if capped or isinstance(paging, PagePaging):
                     raise RestError(f"page {self.page - 1} had fewer than {cap} rows, yet page {self.page} has some: rows "
@@ -1479,6 +1498,7 @@ class _Pages:
         before: list[Any] | None = None
         total: int | None = None
         probe: tuple[int, set[str]] | None = None
+        probed = False  # a probe has found rows, and they were in the pages
         while True:
             offset = self.page * size
             answer, content, records = self._next(self._sent(paging, offset), before=before)
@@ -1497,10 +1517,11 @@ class _Pages:
             yield records
             if probe is not None and probe[1]:
                 self._check_probe(probe, before or [], records)
-                probe = probe[0], set()
-            if hidden and probe is None and 0 < len(records) < min(size, total - offset):
+                probed = True
+            probe = None
+            if hidden and not probed and 0 < len(records) < min(size, total - offset):
                 # Rows the account may not read, or a page the API cuts shorter than asked for? What follows the
-                # rows received is then in no page: asked for once.
+                # rows received is then in no page: asked for, at each short page until an answer has rows to compare.
                 _, content = self._ask(self._sent(paging, offset + len(records)))
                 found = [] if content is MISSING else _records(content, self.request)
                 probe = len(records), _keys(found) - _keys(records)
@@ -1516,18 +1537,36 @@ class _Pages:
                         ", or set `hidden_rows: true` if the account may not read them all"
                         if isinstance(paging, OffsetPaging) else ""))
                 self.client.note(message)
-            elif self.page == 1 and records:
-                # A `total` that is the page's own count says the same thing: only a next page can tell.
-                _, _, more = self._next(self._sent(paging, len(records)), before=before, past_the_end=True)
-                if more:
-                    raise RestError(f"the API counts {total} rows, yet there are more after them: that is not the number "
-                                    "of rows of all the pages")
+            if records and (len(records) == size or (self.page == 1 and self.count == total)):
+                self._check_end(paging, records, offset + len(records), total)
             return
+
+    def _check_end(self, paging: OffsetPaging | PagePaging, last: list[Any], offset: int, total: int) -> None:
+        """Ask for what follows the last page. A total that is the page's own count, or a ceiling, looks like any other:
+        only a next page can tell."""
+        answer, content = self._ask(self._sent(paging, offset), ends=_NO_SUCH_PAGE, after=1)
+        try:
+            more = [] if content is MISSING else _records(content, self.request)
+        except RestError:
+            more = []  # an answer without the list: some say so that there is no such page
+        if more and more == last:
+            if len(last) == paging.size:
+                raise RestError(f"pages {self.page} and {self.page + 1} hold the same {len(more)} rows: the API ignores the "
+                                "paging values, or gives its last page again. In the second case, take another `size`, "
+                                "one that does not divide the number of rows")
+            self.client.note(f"the API gives the same {len(more)} rows again for the page after the last: they are read once")
+        elif more:
+            raise RestError(f"the API counts {total} rows, yet there are more after them: that is not the number of rows of "
+                            "all the pages")
+        elif self.page > 1 and answer.status >= 400 and answer.status not in (404, 416):
+            self.client.note(f"the page after the last answered {answer.status}: the list is read as ending at {total} rows, "
+                             "as the API counts them. Check that it does not stop counting there")
 
     @staticmethod
     def _check_probe(probe: tuple[int, set[str]], *pages: list[Any]) -> None:
         if probe[1] - _keys([r for page in pages for r in page]):
-            raise RestError(f"the API gives at most {probe[0]} rows a page: lower `size` to that, or rows are missing")
+            raise RestError(f"the API gives at most {probe[0]} rows a page, or a row changed while the pages were read: try "
+                            "again, and lower `size` if the error stays, or rows are missing")
 
     def _total(self, paging: OffsetPaging | PagePaging, answer: _Answer, content: Any) -> int:
         found = _at(content, paging.total) if paging.total is not None else answer.headers.get(paging.total_header)
@@ -1614,11 +1653,13 @@ def _whole_text(value: Any) -> Any:
 
 def _parsed(client: _Client, answer: _Answer, request: Request) -> Any:
     """The page's JSON, numbers with their digits, MISSING for a 204; an error the API reports in it is raised."""
-    if answer.status == 204:
+    if answer.status == 204 or answer.status >= 400:  # one of `ends`: no such page
         return MISSING
     try:
-        content = json.loads(answer.body, parse_float=Decimal, parse_constant=_not_finite)
-        if re.search(rb"\\u[dD][89a-fA-F]", answer.body):
+        # As json.loads does with bytes, which lets half characters through, written as they are or as `\\ud800`.
+        text = answer.body.decode(json.detect_encoding(answer.body), "surrogatepass")
+        content = json.loads(text, parse_float=Decimal, parse_constant=_not_finite)
+        if _SURROGATE.search(text) or re.search(r"\\u[dD][89a-fA-F]", text):
             content = _whole_text(content)
     except _NotFinite:
         raise RestError("the answer holds NaN or Infinity, which is not a value") from None

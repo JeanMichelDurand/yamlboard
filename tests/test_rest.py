@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import format_datetime
@@ -529,6 +530,102 @@ def test_a_page_past_the_end_that_is_not_found(server):
     assert get(server, {"records": "rows", "paging": {"type": "offset", "size": 7, "total": "total"}}) == ROWS
 
 
+def numbered(n, past, *, clamps=False, total=None):
+    """An API of ``n`` rows by pages of 3 that answers ``past`` after the last one, or gives the last one again."""
+    def answer(call):
+        page = int(call.query["page"]) if "page" in call.query else int(call.query["offset"]) // 3 + 1
+        last = max(1, -(-n // 3))
+        if page > last and not clamps:
+            return past
+        page = min(page, last)
+        return 200, {}, {"rows": ROWS[page * 3 - 3:min(n, page * 3)], "total": n if total is None else total}
+    return answer
+
+
+BY_PAGE = {"type": "page", "size": 3, "size_param": "n", "total": "total"}
+
+
+@pytest.mark.parametrize("n", [0, 1, 3, 4, 6])
+@pytest.mark.parametrize("past", [(s, {}, {"message": "no such page"}) for s in (200, 400, 404, 416, 422)])
+def test_a_list_that_shrinks_to_a_page_is_still_whole(server, n, past):
+    server.answer = numbered(n, past)
+    paging = {**BY_PAGE, "max_pages": max(1, -(-n // 3))}  # the check after the last page is not a page
+    assert get(server, {"records": "rows", "paging": paging}) == ROWS[:n]
+
+
+@pytest.mark.parametrize("status", [401, 403, 408, 429, 500, 503])
+def test_an_error_after_the_last_page_that_is_not_the_end(server, status):
+    server.answer = numbered(2, (status, {"Retry-After": "0"}, {}))
+    assert f"answered {status}" in refused(server, {"records": "rows", "paging": BY_PAGE})
+
+
+@pytest.mark.parametrize("paging", [BY_PAGE, {"type": "offset", "size": 3, "total": "total"}])
+def test_an_api_that_gives_its_last_page_again(server, paging):
+    server.answer = numbered(2, None, clamps=True)
+    notes = []
+    assert fetch(ApiSource(api=server.address), Request(records="rows", paging=paging), {}, max_rows=99, max_bytes=9999,
+                 notes=notes) == ROWS[:2]
+    assert len(notes) == 1 and "the same 2 rows again" in notes[0]
+    server.answer = numbered(3, None, clamps=True)
+    message = refused(server, {"records": "rows", "paging": paging})
+    assert "hold the same 3 rows" in message and "another `size`" in message and "`total`" not in message
+
+
+@pytest.mark.parametrize("paging", [BY_PAGE, {"type": "offset", "size": 3, "total": "total"}])
+def test_a_total_that_stops_at_a_ceiling(server, paging):
+    server.answer = numbered(7, None, total=6)
+    message = refused(server, {"records": "rows", "paging": paging})
+    assert "the API counts 6 rows, yet there are more after them" in message
+    # one that also refuses to go further cannot be told from a list that ends there: the author is told
+    server.answer = lambda call: numbered(7, None, total=6)(call) if int(
+        call.query.get("page", 0)) < 3 and int(call.query.get("offset", 0)) < 6 else (400, {}, {"message": "too deep"})
+    notes = []
+    fetch(ApiSource(api=server.address), Request(records="rows", paging=paging), {}, max_rows=99, max_bytes=9999,
+          notes=notes)
+    assert len(notes) == 1 and "answered 400" in notes[0] and "6 rows" in notes[0]
+
+
+@pytest.mark.parametrize("n", [2, 3, 4, 6])
+def test_without_a_total_a_page_not_found_is_the_end(server, n):
+    paging = {k: v for k, v in BY_PAGE.items() if k != "total"}
+    server.answer = numbered(n, (404, {}, {"detail": "Invalid page."}))
+    notes = []
+    assert fetch(ApiSource(api=server.address), Request(records="rows", paging=paging), {}, max_rows=99, max_bytes=9999,
+                 notes=notes) == ROWS[:n]
+    assert bool(notes) == (n < 3)  # no full page came before: the paging may be what is wrong
+    server.answer = numbered(n, (400, {}, {}))
+    assert "answered 400" in refused(server, {"records": "rows", "paging": paging})
+    server.answer = lambda call: (404, {}, {})
+    assert "answered 404" in refused(server, {"records": "rows", "paging": paging})
+
+
+def test_a_cap_is_found_after_a_first_probe_that_found_nothing(server):
+    """Every row from the first probe on is hidden: the next short page is probed too."""
+    many = [{"id": i} for i in range(40)]
+    hidden = set(range(5, 20))
+
+    def capped(call):
+        start = int(call.query["offset"])
+        return 200, {}, {"rows": [r for r in many[start:start + 5] if r["id"] not in hidden], "total": 40}
+
+    server.answer = capped
+    assert "at most 5 rows a page" in refused(server, {"records": "rows", "paging": {
+        "type": "offset", "size": 10, "total": "total", "hidden_rows": True}})
+
+
+def test_a_row_edited_behind_hidden_rows_is_a_cause_the_error_names(server):
+    many = [{"id": i, "at": 0} for i in range(25)]
+
+    def edited(call):
+        start = int(call.query["offset"])
+        rows = [{**r, "at": len(server.calls) if r["id"] == 15 else 0} for r in many[start:start + 10] if r["id"] % 10]
+        return 200, {}, {"rows": rows, "total": 25}
+
+    server.answer = edited
+    assert "a row changed while the pages were read: try again" in refused(server, {"records": "rows", "paging": {
+        "type": "offset", "size": 10, "total": "total", "hidden_rows": True}})
+
+
 def test_a_cap_is_found_behind_hidden_rows(server):
     def capped(call):
         start = int(call.query["offset"])
@@ -607,6 +704,33 @@ def test_a_failing_page_is_an_error_not_the_end(server):
     server.answer = lambda call: (500, {}, {"error": "boom"}) if call.query["offset"] == "3" else by_offset(call)
     assert "answered 500 (page 2): boom" in refused(server, {"records": "rows",
                                                              "paging": {"type": "offset", "size": 3}})
+
+
+def test_a_column_name_has_a_length(server):
+    server.answer = lambda call: (200, {}, {"k" * 200_000: {f"c{i}": 1 for i in range(1000)}})
+    tracemalloc.start()
+    try:
+        assert "a column's name is over 1,000 characters" in refused(server)
+        assert tracemalloc.get_traced_memory()[1] < 20_000_000
+    finally:
+        tracemalloc.stop()
+    # each row makes the same long names: they are kept once
+    server.answer = lambda call: (200, {}, [{"k" * 900: {f"c{i}": 1 for i in range(100)}}] * 300)
+    tracemalloc.start()
+    try:
+        assert len(get(server)) == 300
+        assert tracemalloc.get_traced_memory()[1] < 20_000_000
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("body", [
+    b'[{"a": "x\xed\xa0\x80"}]', '[{"a": "x\\ud800"}]'.encode("utf-16"), '[{"a": "x\\ud800"}]'.encode("utf-32"),
+    b'[{"a": "x\\uD800"}]'])
+def test_half_a_character_however_it_is_sent(server, body):
+    server.answer = lambda call: (200, {}, body)
+    text = get(server)[0]["a"]
+    assert text.startswith("x\ufffd") and text.encode()
 
 
 # --- GraphQL ---
@@ -916,6 +1040,28 @@ def test_a_slow_proxy_does_not_outlast_the_timeout(slow, monkeypatch):
     with pytest.raises(RestError, match="no answer within"):
         fetch(ApiSource(api="https://api.example.com", timeout=0.3), Request(), {}, max_rows=9, max_bytes=999)
     assert time.monotonic() - start < 1
+
+
+def test_a_silent_handshake_behind_a_slow_proxy_does_not_double_the_timeout(monkeypatch):
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        for name in ("https_proxy", "HTTPS_PROXY"):
+            monkeypatch.setenv(name, f"http://127.0.0.1:{listener.getsockname()[1]}")
+
+        def proxy():
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(65_536)
+                time.sleep(0.8)
+                connection.sendall(b"HTTP/1.1 200 ok\r\n\r\n")
+                time.sleep(2)
+
+        threading.Thread(target=proxy, daemon=True).start()
+        start = time.monotonic()
+        with pytest.raises(RestError, match="no answer within"):
+            fetch(ApiSource(api="https://api.example.com", timeout=1), Request(), {}, max_rows=9, max_bytes=999)
+        assert time.monotonic() - start < 1.4
 
 
 def test_a_slow_sign_in_holds_no_request_over_its_time(slow):

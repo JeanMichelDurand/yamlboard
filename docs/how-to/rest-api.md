@@ -101,7 +101,8 @@ UTC, an empty text becomes NULL except in a `string`. A value that does not fit 
 types: many APIs send numbers and dates as text, and an empty answer has no other.
 
 A JSON number without a type is a double when it has a point or an exponent, as `type: number` is: about 16 digits.
-`decimal`, `integer` and `string` keep every digit: use `decimal` for amounts that must add up to the cent. A number too
+`decimal`, `integer` and `string` keep every digit: use `decimal` for amounts that must add up to the cent. A `string` holds
+the number, not its spelling: `1e5` is `1E+5`. A number too
 large for its column (`1e999`), and `NaN` or `Infinity`, are errors.
 
 Without `fields`, every value becomes a column: `{customer: {name: Ann}}` is `customer_name`, and a list is its JSON text.
@@ -169,17 +170,21 @@ these reports.
 | `{type: cursor, cursor: meta.next, param: cursor}` | gives a cursor to send back; `more` is the path to whether there is a next page |
 
 - With `offset` and `page`, name the total if the API gives one: `total: meta.count`, or `total_header: X-Total-Count`.
-  The number of rows is then checked against it. A list of one page takes a second request, because some APIs give the
-  number of rows of the page and call it the total.
-- Without a total, pages are read until one is empty. When the API gives fewer rows a page than `size`, `offset`
+  The number of rows is then checked against it. When the last page is full, or the only one, one more request asks for
+  the page after it: some APIs give the number of rows of the page and call it the total, or stop counting at a limit.
+  An API that answers 400 or 404 there says that the list ends.
+- Without a total, pages are read until one is empty or not found (404). When the API gives fewer rows a page than `size`, `offset`
   goes on from the rows received; `page` cannot, and is an error.
+- An API that rounds the offset down to the start of a page gives rows it has given already, which is an error: use
+  `page`, or name the total.
 - `hidden_rows: true` (with `offset`) is for an API whose total counts rows the account may not read: fewer rows than the
   total is then a warning.
 - `into: body` puts the values in the body.
 - With `next_link`, `link_header`, and `cursor` without `more`, a list ends when the answer names no next page, and a
   wrong path looks almost the same. When the first page does not hold the key at all, or has no `Link` header, `check` and the log
   have a warning. Give `size`, the number of rows the request asks for per page: the same thing on a full page is then an
-  error.
+  error. An API that sends no `Link` header for a list of one page is refused too when the list has exactly `size` rows:
+  leave `size` out for it.
 - Without `paging`, one request is sent. Check what the API does with a long list: many send its first page only. The log
   has a warning when a `Link` header names a next page; other APIs say nothing.
 - Have the API sort by a unique value, or a row can move between two pages.
@@ -196,7 +201,7 @@ A report shows the whole answer or an error, never a part of it.
   values. Two pages of different rows can look alike when they hold few fields: ask the API for the id too.
 - Fewer rows than the total, more rows than the total, or a total that goes down while the pages are read.
 - More than 5 million values, rows by columns: a list whose rows all have other keys fills the memory. Choose the columns
-  with `fields`.
+  with `fields`. Without `fields`, also more than 1,000 columns, or a column's name over 1,000 characters.
 - A part of an answer (206), and an answer that is not ready (202).
 - An answer that is not JSON, such as a sign-in page.
 
