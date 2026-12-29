@@ -1,0 +1,105 @@
+# Alerts sent to the person a row is about
+
+Status: proposed, 2026-12-29, for 1.9. Nothing is built.
+Extends [alerts](alerts.md) and their [delivery](alerts-delivery.md).
+
+## Goal
+
+Each developer who has not filled in their timesheet gets an email about their own. Today an alert can only send the
+whole list to addresses written in `channels.yml`, and someone has to forward it.
+
+## In a report
+
+```yaml
+alerts:
+  - name: Timesheet to complete        # the email's subject
+    send_to: email                     # new: the field that holds each person's address
+    measure: {field: hours, aggregation: sum}
+    period: last_week
+    when: {below: 35}
+    notify: [people]                   # a channel with `domains`
+    remind: 1d
+    max_reminders: 3                   # new: then silence until the next period
+    message: "Please complete last week: https://timesheet.example.com"
+```
+
+```yaml
+channels:
+  people:
+    type: email
+    host: smtp.example.com
+    sender: board@example.com
+    reply_to: project.lead@example.com # new, optional: a person answers, not the board
+    domains: [example.com]             # new, in place of `to`: the only mail domains written to
+    max_people: 100                    # new: more in one run, and nobody is written to
+```
+
+The alert is checked once per address, as `by` does per value. `by` can still split a person's lines, by project for
+example. `send_to` is a text field readers may group by.
+
+**The SQL must list the people expected, not only those who logged time**: someone who never logged anything has no
+row in the time log. The query starts from the table of people, crosses it with the days of the period, and joins the
+time log to that. People on leave are left out there too: yamlboard does not know who is away. The example report
+will show it.
+
+## Who can be written to
+
+- Only an address whose domain is in `domains`, compared whole and without case: `example.com` does not allow
+  `mail.example.com`. The database chooses the person, never the domain.
+- One plain address per value. A list, a display name or a line break is refused.
+- `validate` refuses `send_to` with a channel that has no `domains` (Slack and Teams included), a channel with
+  `domains` in an alert without `send_to`, and `to` with `domains`.
+- More than `max_people` people in one run (default 100): nobody is written to, and `operations` is told. A wrong
+  query must not email the whole company.
+
+## What a person receives
+
+One email per alert, to them alone, with their own rows: the author's message, the period, the value and the limit.
+Never another person's name, value or number of people concerned.
+
+No link to the board: its report may show everybody's rows. The author's message gives the address to go to.
+
+## When
+
+- When the alert starts for them, then at each `remind`, at most `max_reminders` times (default 3).
+- **A new period starts again.** Someone who misses two weeks in a row is told about each. Alerts to a channel do not
+  do this: still on, they stay silent without `remind`.
+- **Nothing when it ends.** They know they filled it in.
+- Hours and days are those of the schedule that runs `yamlboard alert`: weekdays at 9:00 means no email on Sunday.
+
+One fix comes with this, for every alert: a reminder is due a full `remind` after the last one, to the minute. A daily run
+that started at 9:01 yesterday and at 9:00 today sends nothing today. A small tolerance will absorb it.
+
+## When something is wrong
+
+| Case | What happens |
+|---|---|
+| No address, or one that is not allowed | Not sent. `operations` is told how many, not who. The command's output names the values refused. Exit code 3 |
+| The server refuses one address | The others are sent. That one is tried again at the next check. Exit code 3 |
+| The check fails | `operations` is told, as today. Nobody else |
+
+A person's leader sees who is late through a second alert on the same report, with `by` and an ordinary channel.
+
+## Trying it safely
+
+- `--dry-run` prints each message with its address, and sends nothing.
+- `--send-people-to me@example.com` sends the personal messages to that one address, marked with the person each was
+  for, and does not change the state. `max_people` still applies.
+
+## Personal data
+
+The state file holds the addresses of the people told, until their alert ends: protect it as the data. The message is a
+reminder about one's own record; it is not a measure of performance. Whoever sets it up checks the local rules on
+monitoring staff.
+
+## Not in scope
+
+Slack or Teams direct messages (they need an application with rights over the workspace), HTML, escalation to a
+manager, calendars of holidays, and unsubscribing.
+
+## Done when
+
+- Two people late, one on time, one without an address: two emails, each with its own rows, and `operations` told of one.
+- A run repeated the same hour sends nothing; the next period sends again.
+- No address outside `domains` is ever given to the server.
+- It was sent for real once, through a real SMTP server.
