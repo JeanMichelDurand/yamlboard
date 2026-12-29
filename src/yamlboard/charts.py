@@ -34,6 +34,7 @@ from yamlboard.schema import (
     Empty,
     Grain,
     Report,
+    Share,
     Units,
     value_key,
 )
@@ -72,6 +73,15 @@ TOTAL, SHARE = "__total", "__share"
 # The measures an empty cell reads 0 on with ``Empty.ZERO``: no rows, nothing counted or summed. An average, a min,
 # a max or a median of no rows has no value: a gap.
 ADDITIVE = (Aggregation.COUNT, Aggregation.COUNT_DISTINCT, Aggregation.SUM)
+# The share line (``view.share``): the columns ``add_share`` gives the chart's rows, the same on every row of a row
+# group: the percentage, the sum of the listed values, the sum of them all. Drawn over these charts only, and of
+# these aggregations: a sum of averages or of distinct counts means nothing.
+LINE, PART, WHOLE = "__line", "__part", "__whole"
+LINE_COLUMNS = (LINE, PART, WHOLE)
+SHARE_CHARTS = (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
+SUMMED = (Aggregation.COUNT, Aggregation.SUM)
+LINE_COLOR = "#C2185B"  # not one of the palette's
+LABEL_VALUES, LABEL_CHARS = 3, 40  # of the line's default name
 # Display units: what an axis's values are divided by, and the text after them.
 UNITS = {Units.THOUSANDS: (1_000, " k"), Units.MILLIONS: (1_000_000, " M"), Units.BILLIONS: (1_000_000_000, " bn")}
 
@@ -238,6 +248,94 @@ def picked(df: pd.DataFrame, report: Report, state: Mapping[str, Any], x: str, c
     return out
 
 
+def share_label(s: Share) -> str:
+    """The share line's name: its own, else ``Share of A, B`` (``Share of A, B, C +2``)."""
+    if s.label:
+        return s.label
+    names = ", ".join(value_key(v) for v in s.values[:LABEL_VALUES])
+    names = names if len(names) <= LABEL_CHARS else names[:LABEL_CHARS - 1] + "…"
+    return f"Share of {names}" + (f" +{len(s.values) - LABEL_VALUES}" if len(s.values) > LABEL_VALUES else "")
+
+
+def no_share(report: Report, kind: ChartType, measures: Sequence[q.Measure], color: str | None) -> str | None:
+    """Why this chart cannot have a share line; None: it can."""
+    if kind not in SHARE_CHARTS:
+        return "it is drawn over columns only"
+    if len(measures) != 1:
+        return "it needs one measure (several are not split)"
+    if measures[0].aggregation not in SUMMED:
+        label = measure_label(report, measures[0])
+        return f"the {label[0].lower()}{label[1:]} cannot be added up: pick a row count, a count or a sum"
+    if color is None:
+        return "the chart is not split"
+    return "the chart is split by a date" if report.field_map[color].type.temporal else None
+
+
+def _listed(values: pd.Series, listed: Sequence[Any]) -> pd.Series:
+    """Which of a split field's values the share line adds up, compared as the legend writes them."""
+    names = {value_key(int(v) if isinstance(v, float) and v.is_integer() else v) for v in listed if v is not None}
+    empty = values.isna()
+    return (_text(values, False, None).isin(names) & ~empty) | (empty if None in listed else False)
+
+
+def add_share(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure],
+              color: str | None, fmt: ChartFormat, truncated: bool = False) -> tuple[pd.DataFrame, list[str]]:
+    """``df``, the whole result before ``fill``, with the share line's columns, and what the page says of it: why
+    there is no line, or what it leaves out. A row group with no total, a zero one or a negative amount has no
+    share: a gap. ``truncated``: the result was cut, so its last row group misses values: a gap too."""
+    s = fmt.share
+    if s is None or (color is not None and s.field != color):
+        return df, []
+    if why := no_share(report, kind, measures, color):
+        return df, [f"No {share_label(s)} line: {why}."]
+    y = pd.to_numeric(df[measures[0].alias]).astype(float)
+    listed = _listed(df[color], s.values)
+    by = df[x]
+    part = y.where(listed).groupby(by, dropna=False).transform("sum")
+    whole = y.groupby(by, dropna=False).transform("sum")
+    negative = (y < 0).groupby(by, dropna=False).transform("any")
+    known = (whole > 0) & ~negative
+    if truncated and len(df):
+        last = by.iloc[-1]
+        known &= ~(by.isna() if pd.isna(last) else by == last)
+    out = df.assign(**{LINE: (100 * part / whole.where(known)), PART: part.where(known), WHOLE: whole.where(known)})
+    notes = []
+    if below := by[negative].nunique(dropna=False):
+        notes.append(f"{share_label(s)}: {below:,} without a share, for a negative amount.")
+    absent = [value_key(v) for v in s.values if not _listed(df[color], [v]).any()]
+    if absent and len(df):
+        notes.append(f"{share_label(s)}: not in these rows: {', '.join(absent)}.")
+    return out, notes
+
+
+def split_share(df: pd.DataFrame, x: str) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """The rows of a chart without the share line's columns, and the line's own: one per row group; None: no line."""
+    if LINE not in df:
+        return df, None
+    line = df.groupby(x, dropna=False, sort=False)[list(LINE_COLUMNS)].max().reset_index()  # a row of ``fill`` has none
+    return df.drop(columns=list(LINE_COLUMNS)), line
+
+
+def share_axis(a: AxisDef) -> tuple[AxisDef, float, float]:
+    """The share line's axis: ``a``'s decimals and texts around a percentage, and its bounds, 0 to 100 unless ``a``
+    says other ones. Its units and its log scale are not a percentage's."""
+    lo, hi = 0 if a.min is None else a.min, 100 if a.max is None else a.max
+    if lo >= hi:
+        lo, hi = 0, 100
+    return AxisDef(decimals=a.decimals, prefix=a.prefix, suffix="%" + a.suffix[:7]), lo, hi
+
+
+def share_titles(report: Report, measure: q.Measure, s: Share) -> tuple[str, str, str]:
+    """The tooltip's lines: the share, and the two amounts behind it."""
+    y = measure_label(report, measure)
+    return share_label(s), f"{y}, those values", f"{y}, all"
+
+
+def share_text(line: pd.DataFrame) -> pd.Series:
+    """The percentage as a tooltip shows it."""
+    return line[LINE].map(lambda v: "" if pd.isna(v) else f"{v:.1f}%").astype(object)
+
+
 def fill(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure],
          color: str | None = None, x_grain: Grain | None = None, empty: Empty = Empty.GAPS,
          span: tuple[datetime, datetime] | None = None, at: datetime | None = None,
@@ -388,13 +486,65 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     fmt = fmt or ChartFormat()
     if several(kind, measures):
         return _combo(df, kind, report, x, measures, x_grain, colors, selectable, fmt, legend_width)
+    df, line = split_share(df, x)
     chart = _build(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt, legend_width)
+    if line is not None:
+        _, values = legend(df, kind, report, x, color, x_grain, color_grain)
+        widths = [min(len(str(v)) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, share_label(fmt.share))]
+        beside = max(widths[:-1], default=0) * len(values) + widths[-1] <= legend_width
+        return _over(chart, line, kind, report, x, measures[0], color, x_grain, selectable, fmt,
+                     "top" if beside else "bottom", legend_width)
     if not selectable:
         return chart
     params = [alt.selection_point(name=name, fields=fields, bind="legend") if name == LEGEND
               else alt.selection_point(name=name, fields=fields, on="click", clear=False)
               for name, fields in selections(kind, x, color).items()]
     return chart.add_params(*params) if params else chart
+
+
+def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
+          color: str, x_grain: Grain | None, selectable: bool, fmt: ChartFormat, orient: str,
+          legend_width: int) -> alt.LayerChart:
+    """The share ``line`` over the columns of ``chart``: on the right, or on the one axis of a 100% chart. Its legend
+    is its own (a stroke's), so a click on it is not one on a split value: at ``orient``, under the chart where the
+    values' leaves no room beside it (Vega would cut it). The clicks are the columns'."""
+    percent = kind in PERCENT
+    s, field = fmt.share, report.field_map[x]
+    label, part, whole = share_titles(report, measure, s)
+    text, name = "__line_text", "__line_name"
+    data = line.assign(**{text: share_text(line), name: label})
+    if field.type.temporal and x_grain:
+        data[x] = times.period_label(data[x], x_grain)
+    if percent:
+        data[LINE] = data[LINE] / 100
+        y = alt.Y(f"{LINE}:Q", title=None, axis=alt.Axis(format="%"))
+    else:
+        axis, lo, hi = share_axis(fmt.axis(AxisSide.SECONDARY))
+        y = alt.Y(f"{LINE}:Q", title=label, scale=alt.Scale(domain=[lo, hi], nice=False),
+                  axis=alt.Axis(labelExpr=label_expr(axis), grid=False, orient="right"))
+    category = _x(data, report, x, x_grain, True)
+    over = alt.Chart(data).mark_line(clip=True, strokeWidth=2.5, point={"filled": True, "color": LINE_COLOR, "size": 45}
+                                     if len(data) < 60 else False).encode(
+        x=category, y=y,
+        stroke=alt.Stroke(f"{name}:N", scale=alt.Scale(domain=[label], range=[LINE_COLOR]),
+                          legend=alt.Legend(orient=orient, title=None, symbolType="stroke",
+                                            labelLimit=legend_width - SWATCH_PX)),
+        tooltip=[alt.Tooltip(category.shorthand, title=field.title), alt.Tooltip(f"{text}:N", title=label),
+                 alt.Tooltip(f"{PART}:Q", title=part, format=",.12~g"),
+                 alt.Tooltip(f"{WHOLE}:Q", title=whole, format=",.12~g")])
+    columns = "yb_pick_0"
+    out = alt.layer(chart.properties(name=columns), over)
+    if not percent:
+        out = out.resolve_scale(y="independent")
+    if selectable:
+        on = f"click[!event.item || !event.item.datum || !isDefined(event.item.datum.{LINE})]"
+        # Vega-Lite hears a click on any layer
+        out.params = [alt.TopLevelSelectionParameter(
+            name=n, bind="legend" if n == LEGEND else alt.Undefined, views=[columns],
+            select=alt.PointSelectionConfig(type="point", fields=fs, **({} if n == LEGEND else
+                                                                       {"on": on, "clear": False})))
+            for n, fs in selections(kind, x, color).items()]
+    return out
 
 
 def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure, color: str | None,

@@ -38,7 +38,10 @@ from yamlboard.schema import (
     Report,
     Rule,
     Series,
+    Share,
+    ShareDef,
     color_hex,
+    value_key,
 )
 
 VERSION = 1
@@ -99,6 +102,11 @@ def _value(v: Any) -> Any:
     return v.item() if hasattr(v, "item") else v  # numpy scalars from a result
 
 
+def plain(field: FieldDef, v: Any) -> Any:
+    """A result's value as a setting keeps it: an integer field's 3.0 (a column with empty values) is 3."""
+    return _typed(field, _value(v))
+
+
 def export(state: Mapping[str, Any], reports: Mapping[str, Report], current: str | None = None) -> dict[str, Any]:
     """Every report's settings found in ``state``; a report never opened has none."""
     out: dict[str, Any] = {}
@@ -121,6 +129,11 @@ def export(state: Mapping[str, Any], reports: Mapping[str, Report], current: str
                   for a in sorted(_series_aliases(state, rid)) if (c := fmt.series.get(a))}
         if series:
             s["series"] = series
+        prefix = f"{rid}:share:"
+        shares = {str(k).removeprefix(prefix): [_value(x) for x in v] for k, v in state.items()
+                  if str(k).startswith(prefix)}
+        if any(shares.values()) or (shares and report.view.share):  # an empty list takes the view's line away
+            s["share"] = shares
         axes = {side.value: _axis_dict(a) for side, a in fmt.axes.items() if _axis_dict(a)}
         if any(str(k).startswith(f"{rid}:axis:") for k in state):
             s["axes"] = axes
@@ -182,7 +195,20 @@ def format_of(state: Mapping[str, Any], report: Report) -> tuple[ChartFormat, li
         if axis != AxisDef():
             axes[side] = axis
     trim = state.get(f"{rid}:trim_empty", view.trim_empty)
-    return ChartFormat(Empty(empty), series, axes, bool(trim)), problems
+    return ChartFormat(Empty(empty), series, axes, bool(trim), _share_of(state, report, view.share)), problems
+
+
+def _share_of(state: Mapping[str, Any], report: Report, own: Share | None) -> Share | None:
+    """The share line of the field the chart is split by: the reader's values, else the view's; its name is the view's
+    while its values are."""
+    split = state.get(f"{report.id}:col", report.view.columns[0] if report.view.columns else None)
+    own = own if own and own.field == split else None
+    values = state.get(f"{report.id}:share:{split}")
+    if split not in report.field_map or values is None:
+        return own
+    if own and set(map(value_key, values)) == set(map(value_key, own.values)):
+        return own
+    return Share(split, tuple(values)) if values else None
 
 
 def _reason(e: ValueError) -> str:
@@ -198,6 +224,8 @@ def format_keys(report: Report) -> dict[str, Any]:
     keys: dict[str, Any] = {f"{rid}:empty": view.empty, f"{rid}:trim_empty": view.trim_empty}
     for a, c in view.series.items():
         keys[f"{rid}:series_chart:{a}"], keys[f"{rid}:series_axis:{a}"] = c.chart, c.axis
+    if view.share:
+        keys[f"{rid}:share:{view.share.field}"] = list(view.share.values)
     for side in AxisSide:
         axis = view.axes.get(side) or AxisDef()
         keys |= {f"{rid}:axis:{side.value}:{p}": getattr(axis, p) for p in AXIS_PROPS}
@@ -285,6 +313,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
     axes = {side.value: _axis_dict(a) for side, a in fmt.axes.items() if _axis_dict(a)}
     if axes:
         out["axes"] = axes
+    if fmt.share and "columns" in out:
+        out["share"] = {"values": list(fmt.share.values)} | ({"label": fmt.share.label} if fmt.share.label else {})
     return out
 
 
@@ -430,6 +460,15 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
             continue
         keys[f"{rid}:series_chart:{alias}"] = ChartType(chart) if chart else None
         keys[f"{rid}:series_axis:{alias}"] = AxisSide(side)
+    for f, values in _items(s, "share", skipped, rid):
+        try:
+            if f not in fields or not fields[f].groupable_columns or fields[f].type.temporal or not isinstance(values, list):
+                raise ValueError(f"{f!r} is not a field the chart can be split by, with a list of values")
+            for v in ShareDef(values=values).values if values else ():
+                coerce_value(fields[f].type, v, f)
+            keys[f"{rid}:share:{f}"] = values
+        except ValueError as e:  # pydantic's ValidationError and NotAllowed are ones
+            skipped.append(f"{rid}: share: {_reason(e)}")
     if "axes" in s:
         for side in AxisSide:  # a side the file leaves out is the default
             keys |= {f"{rid}:axis:{side.value}:{p}": getattr(AxisDef(), p) for p in AXIS_PROPS}

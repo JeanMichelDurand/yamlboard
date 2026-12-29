@@ -121,6 +121,7 @@ PLACES = {
     "MeasureDef": (lambda n: {**BASE, "view": {"measures": [n]}}, {}),
     "ViewFilter": (lambda n: {**BASE, "view": {"filters": [n]}}, {"field": "a"}),
     "AxisDef": (lambda n: {**BASE, "view": {"axes": {"primary": n}}}, {}),
+    "ShareDef": (lambda n: {**BASE, "result_columns": ["a"], "view": {"columns": ["a"], "share": n}}, {"values": ["x"]}),
     "MapDef": (lambda n: {**BASE, "map": n}, {"lat": "a", "lon": "a"}),
     "DataTest": (lambda n: {**BASE, "tests": [n]}, {"not_null": ["a"]}),
     "RowCount": (lambda n: {**BASE, "tests": [{"row_count": n}]}, {"min": 1}),

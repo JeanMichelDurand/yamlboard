@@ -177,6 +177,7 @@ The view a report opens on.
 | `empty` | one of [empty cells](#empty-cells) | `gaps` | How the chart shows an empty cell |
 | `trim_empty` | boolean | `false` | The time axis runs from the first period with data to the last, not over the whole range |
 | `axes` | mapping of one of [axis sides](#axis-sides) to [view.axes.primary, view.axes.secondary](#viewaxes) | none | The format of each value axis, by side |
+| `share` | [view.share](#viewshare) | none | A line over the columns: the share of some values of the split field |
 
 ## view.measures[] {#viewmeasures}
 
@@ -212,6 +213,15 @@ A value axis's format (Excel's *Format axis*): its bounds (raw values; none: fro
 | `decimals` | integer | none | 0 to 6; none: as the axis picks |
 | `prefix` | text | none | A text before each label, 8 characters at most |
 | `suffix` | text | none | A text after each label, 8 characters at most |
+
+## view.share {#viewshare}
+
+A line over the chart's columns: at each row group, the share in percent of the listed `values` of the split field in the chart's measure. Its axis is the secondary one, 0 to 100%.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `values` | list of text or integer or number or boolean | required | Values of the first `view.columns` field, added up; `null` for the empty ones |
+| `label` | text | none | The line's name; default: `Share of A, B` |
 
 ## map {#map}
 

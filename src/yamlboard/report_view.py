@@ -532,6 +532,18 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             columns = [q.Group(col_picked, grains.get(col_picked))]
         elif col_picked:
             st.caption(f"{title(col_picked)} is already the row group: not split on columns.")
+        if kind in charts.COMBO and len(chosen) > 1:
+            fmt, _ = settings.format_of(st.session_state, report)
+            if all(fmt.axis_of(m.alias) is AxisSide.PRIMARY for m in chosen):
+                second, first = chosen[-1], charts.marks(kind, chosen, fmt)
+                solid = first[second.alias] in (ChartType.COLUMN, ChartType.AREA)  # on another scale, it would hide them
+                to = {f"{rid}:series_axis:{second.alias}": AxisSide.SECONDARY}
+                if solid:
+                    to[f"{rid}:series_chart:{second.alias}"] = ChartType.LINE
+                st.button(f"Put {measure_label(report, second)} on a second axis{', as a line' if solid else ''}", icon=":material/straighten:",
+                          key=f"{rid}:second_axis", type="tertiary", on_click=st.session_state.update,
+                          args=(to,),
+                          help="Its own scale, on the other side. The chart's format (:material/tune:) changes it back.")
         if kind and kind.one_dimension and len(chosen) > 1:
             st.caption(f"A {kind.value} shows one measure: {measure_label(report, chosen[0])}.")
         if any(g.grain for g in rows + columns):
@@ -646,16 +658,26 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                       type="tertiary", on_click=lambda: mine.pop(key, None))
 
 
-    def format_chart(shown: list[q.Measure], drawn: Mapping[str, ChartType]) -> None:
-        """The chart's format: empty cells; with several measures, each one's chart and axis; each axis's bounds,
+    def format_chart(shown: list[q.Measure], drawn: Mapping[str, ChartType], split: str | None,
+                     split_values: list[Any]) -> None:
+        """The chart's format: the share line of some of the ``split`` field's values; empty cells; with several measures, each one's chart and axis; each axis's bounds,
         scale and labels. Opens on the view's own (``view.empty``, ``view.measures``, ``view.axes``)."""
         state = st.session_state
         defaults = settings.format_keys(report)
         for m in shown:
             defaults.setdefault(f"{rid}:series_chart:{m.alias}", None)
             defaults.setdefault(f"{rid}:series_axis:{m.alias}", AxisSide.PRIMARY)
+        share_key = f"{rid}:share:{split}"
+        can_share = charts.no_share(report, kind, shown, split) is None
+        if can_share:
+            defaults.setdefault(share_key, [])
         for k, v in defaults.items():
             state.setdefault(k, v)  # not each widget's `value`: an opened view or a YAML edit sets them
+        if can_share:
+            offered = list(dict.fromkeys([*split_values, *state[share_key]]))  # a value a filter took away stays
+            st.multiselect(f"Share line: {title(split)}", offered, key=share_key, placeholder="No line", **KEEP,
+                           format_func=lambda v: "(empty)" if v is None else str(v),
+                           help="A line over the columns: the share of these values, added up, in each one's total.")
         st.segmented_control(
             "Empty cells", list(Empty), format_func=EMPTY_LABELS.get, key=f"{rid}:empty", **KEEP,
             help="A period with no rows, or a split value missing at a row group. **Gaps**: nothing drawn, a line "
@@ -684,18 +706,26 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             fmt, _ = settings.format_of(state, report)
             if {fmt.axis_of(m.alias) for m in shown} == set(AxisSide):
                 sides.append(AxisSide.SECONDARY)
+        shares = can_share and bool(state[share_key]) and kind not in charts.PERCENT  # its axis is the second one
+        if shares:
+            sides.append(AxisSide.SECONDARY)
         for side in sides:
             st.markdown(f":material/straighten: **{side.value.capitalize()} axis**")
             if side is AxisSide.PRIMARY and kind in charts.PERCENT:
                 st.caption("A 100% chart's axis runs from 0 to 100%.")
                 continue
             k = f"{rid}:axis:{side.value}:"
+            percent_axis = shares and side is AxisSide.SECONDARY  # the share line's: no log scale, no units
             row = st.container(horizontal=True, vertical_alignment="bottom")
-            row.number_input("Minimum", value=None, key=k + "min", placeholder="Auto", width=120, **KEEP)
-            row.number_input("Maximum", value=None, key=k + "max", placeholder="Auto", width=120, **KEEP)
-            row.checkbox("Log scale", key=k + "log", help="Zero and negative values are left out.", **KEEP)
+            row.number_input("Minimum", value=None, key=k + "min", placeholder="0" if percent_axis else "Auto", width=120,
+                             **KEEP)
+            row.number_input("Maximum", value=None, key=k + "max", placeholder="100" if percent_axis else "Auto", width=120,
+                             **KEEP)
+            if not percent_axis:
+                row.checkbox("Log scale", key=k + "log", help="Zero and negative values are left out.", **KEEP)
             row = st.container(horizontal=True, vertical_alignment="bottom")
-            row.selectbox("Display units", list(Units), format_func=UNIT_LABELS.get, key=k + "units", width=160, **KEEP)
+            if not percent_axis:
+                row.selectbox("Display units", list(Units), format_func=UNIT_LABELS.get, key=k + "units", width=160, **KEEP)
             row.selectbox("Decimals", [None, *range(MAX_DECIMALS + 1)], key=k + "decimals", width=90,
                           format_func=lambda d: "Auto" if d is None else str(d), placeholder="Auto", **KEEP)
             row.text_input("Before", key=k + "prefix", max_chars=8, placeholder="$", width=75, **KEEP)
@@ -724,11 +754,13 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         fmt, _ = settings.format_of(st.session_state, report)
         # The chart's rows: the result and its empty cells (a day with no rows, a region with no Gizmo).
         chart_df, unfilled = df, False
+        said: list[str] = []
         if charted:
+            chart_df, said = charts.add_share(df, kind, report, x.field, shown, color and color.field, fmt, truncated)
             span = q.timeframe(report, x.field, params, filters) if x.grain and fields[x.field].type.temporal else None
-            filled = charts.fill(df, kind, report, x.field, shown, color and color.field, x.grain, fmt.empty, span,
+            filled = charts.fill(chart_df, kind, report, x.field, shown, color and color.field, x.grain, fmt.empty, span,
                                  trim=fmt.trim_empty)
-            chart_df, unfilled = (df, True) if filled is None else (filled, False)
+            chart_df, unfilled = (chart_df, True) if filled is None else (filled, False)
         hidden = 0
         if hide_partial:
             spans = {}
@@ -756,9 +788,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             with slot.popover(":material/palette:", help="Colours", type="tertiary", key=f"{rid}:colors_open"):
                 color_picker(dim, values)
             if not kind.one_dimension:
-                with slot.popover(":material/tune:", help="Format the chart: empty cells, each measure's chart and "
+                with slot.popover(":material/tune:", help="Format the chart: a share line, empty cells, each measure's chart and "
                                   "axis, the axes' bounds, scale and labels", type="tertiary", key=f"{rid}:format_open"):
-                    format_chart(shown, drawn)
+                    found = df[color.field].drop_duplicates().sort_values(na_position="last") if color else ()
+                    format_chart(shown, drawn, color and color.field,
+                                 [None if pd.isna(v) else settings.plain(fields[color.field], v) for v in found])
             return df
 
         with st.container(border=True):
@@ -809,6 +843,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                       height=FOCUS_CHART_HEIGHT if focus else "content")
                     if selectable:
                         st.caption(chart_engine.click_hint(bool(drawn)))
+                    for note in said:
+                        st.caption(note)
             if "Pivot" in modes:
                 index = [g.field for g in rows]
                 if columns and index:  # one measure: several are never split

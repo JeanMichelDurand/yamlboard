@@ -133,7 +133,10 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     elif kind.one_dimension:
         figure = _pie(df, kind, report, x, measures[0], x_grain, color_grain, colors)
     else:
+        df, line = charts.split_share(df, x)
         figure = _series(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt)
+        if line is not None:
+            _over(figure, line, kind, report, x, measures[0], x_grain, fmt)
     figure.update_layout(height=HEIGHT, margin={"l": 0, "r": 0, "t": 30, "b": 0}, clickmode="event+select",
                          legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0, "title": None,
                                  "traceorder": "normal"})
@@ -215,6 +218,28 @@ def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: 
     else:
         figure.update_layout(xaxis=category, yaxis=value)
     return figure
+
+
+def _over(figure: go.Figure, line: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
+          x_grain: Grain | None, fmt: ChartFormat) -> None:
+    """``charts._over``: the share ``line`` over the columns, on the right or on the one axis of a 100% chart."""
+    percent = kind in charts.PERCENT
+    label, part, whole = charts.share_titles(report, measure, fmt.share)
+    rows, positions, _ = _category(line, report, x, x_grain, True)
+    shown = [_escape(v) for v in charts._text(rows[x], report.field_map[x].type.temporal, x_grain)]
+    nothing = [None] * len(rows)
+    options: dict[str, Any] = {} if percent else {"yaxis": "y2"}
+    figure.add_trace(_trace(
+        ChartType.LINE, False, positions, _numbers(rows[charts.LINE] / (100 if percent else 1)), _escape(label),
+        charts.LINE_COLOR, Empty.GAPS, len(line) < MARKERS_BELOW, legendrank=len(figure.data) + 1, showlegend=True,
+        customdata=_custom(nothing, nothing, [shown, charts.share_text(rows).tolist(), _shown(rows[charts.PART]),
+                                              _shown(rows[charts.WHOLE])]),
+        hovertemplate=_hover([report.field_map[x].title, label, part, whole]), **options))
+    if percent:
+        return
+    own, lo, hi = charts.share_axis(fmt.axis(AxisSide.SECONDARY))
+    axis, _ = _value_axis(own.model_copy(update={"min": lo, "max": hi}), label, False)
+    figure.update_layout(yaxis2=axis | {"overlaying": "y", "side": "right", "showgrid": False, "tickmode": "auto"})
 
 
 def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: list[q.Measure],
