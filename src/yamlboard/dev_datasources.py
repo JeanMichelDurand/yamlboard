@@ -142,7 +142,9 @@ def _parts(url: str) -> tuple[Any, dict[str, str]]:
         return url, {}
     database = u.database
     if database and u.get_backend_name() in ("duckdb", "sqlite", "excel") and not database.startswith((":", "file:", "md:")):
-        database = os.path.abspath(database)
+        # The file it opens: the system follows a link before the ``..`` after it, where SQLAlchemy has already taken
+        # that ``..`` out of a plain SQLite path, as text.
+        database = os.path.abspath(database) if u.get_backend_name() == "sqlite" else os.path.realpath(database)
     query, tokens = [], {}
     for key, value in sorted(u.query.items()):
         if key.lower() == "motherduck_token":

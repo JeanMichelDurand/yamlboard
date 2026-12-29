@@ -12,6 +12,8 @@
   in the run log, as the host's name. The error now says to encode it, and shows no part of it.
 - A report drafted by `yamlboard dev` from SQLite types a text column as `date` or `timestamp` when every value of the
   preview is one, written `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`: it gets date steps and periods.
+- *Save* in the dev app took a DuckDB file or a workbook reached through a symbolic link and `..` for another file than
+  the one it opens, and could add a second entry for it to `datasources.yml` or name an entry that is another file.
 
 ## 1.9.0 (2026-12-29)
 
