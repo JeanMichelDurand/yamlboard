@@ -26,6 +26,8 @@ A local web page in three tabs, on a database (`--url`) or a file (`--file`).
 
 - **The connection is not there:** a line is added at the end, under the report's `datasource`. The other lines never
   change. Two URLs that differ only by their password are the same connection.
+- **A database file** is written with its whole path (`shop.duckdb` becomes `/data/shop.duckdb`), so it is found from any
+  directory. On another machine, change that path.
 - **A new file:** other reports of the folder that name no datasource ran on an in-memory DuckDB, so `default` stays
   that for them and the connection gets a name of its own. `yamlboard run FOLDER` reads only `FOLDER/datasources.yml`:
   move the file up if the report was the first in a sub-folder.
