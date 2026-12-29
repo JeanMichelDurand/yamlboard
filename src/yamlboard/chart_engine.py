@@ -32,8 +32,12 @@ def reports_clicks(kind: Any) -> bool:
     return engine() == VEGA or not kind.one_dimension
 
 
-def click_hint(drawn: bool) -> str:
-    """What the page says a click filters on; ``drawn``: a chart of several measures."""
+def click_hint(drawn: bool, share: bool = False) -> str:
+    """What the page says a click filters on; ``drawn``: a chart of several measures; ``share``: a share line is
+    drawn, which no click filters on."""
+    if share:
+        return ("Click a column to filter the report on it (not the share line)." if engine() == PLOTLY else
+                "Click a column or its legend entry to filter the report on it (not the share line).")
     if drawn:
         return "Click a column or a bar to filter the report on its row group."
     if engine() == PLOTLY:  # a click on its legend hides the series, in the browser only

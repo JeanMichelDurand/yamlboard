@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from yamlboard import access
+from yamlboard import access, settings
 from yamlboard import query as q
 from yamlboard.access import Access
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import columns_for, dialect_of, engine_for, run
-from yamlboard.schema import Aggregation, Report
+from yamlboard.schema import Aggregation, Report, load_report
 
 RLS = Path(__file__).resolve().parents[1] / "examples" / "rls"
 TENANT = "11111111-2222-3333-4444-555555555555"
@@ -31,6 +31,7 @@ reader:
     - values: [West]
       groups: [g-west]
 """
+SHARE_KEY = "regional_sales:share:region"
 ANA = {"email": "ana@example.com", "email_verified": True}
 BOB = {"email": "bob@example.com", "email_verified": True}
 EVE = {"email": "eve@example.com", "email_verified": True}   # signed in, no rule: no rows
@@ -330,3 +331,68 @@ def test_a_reader_without_values_is_told_so(board_on):
     at = board_on(RLS, ANA)
     at.run()
     assert not at.info
+
+
+# -- a share line: the YAML may list values of rows the reader must not know of
+
+def share_folder(tmp_path, values="[North, South]"):
+    folder = tmp_path / "rls"
+    shutil.copytree(RLS, folder)
+    path = folder / "regional_sales.yml"
+    path.write_text(path.read_text().rstrip() + f"\n  chart: column-stacked\n  share: {{values: {values}}}\n")
+    return folder, path
+
+
+def shown(at) -> str:
+    """All the page says: texts, options, the chart's spec and its rows."""
+    assert not at.exception and not at.error
+    charts = [*at.get("arrow_vega_lite_chart"), *at.get("vega_lite_chart")]
+    options = [o for w in (*at.multiselect, *at.selectbox) for o in w.options]
+    return " ".join([*(e.value for e in (*at.caption, *at.markdown, *at.warning, *at.info)), *options,
+                     *(str(c.proto) for c in charts)])
+
+
+def share_state(at) -> dict:
+    return {k: at.session_state[k] for k in (SHARE_KEY, "regional_sales:share_held")}
+
+
+def saved(at, r) -> dict:
+    return settings.export(share_state(at), {r.id: r})["reports"].get(r.id, {})
+
+
+def test_a_share_line_never_names_a_value_the_reader_s_rows_do_not_hold(tmp_path, board_on):
+    folder, path = share_folder(tmp_path)
+    r = load_report(path)
+    at = board_on(folder, ANA).run()
+    assert "South" not in shown(at) and "1 of its values is not in these rows" in shown(at)
+    assert "Share of North +1" in shown(at)
+    assert at.multiselect(key=SHARE_KEY).value == ["North"]
+    assert "South" not in str(saved(at, r)) and "share" not in saved(at, r)   # the author's list, not a copy cut short
+    assert settings.format_of(share_state(at), r)[0].share.values == ("North", "South")
+
+    at.multiselect(key=SHARE_KEY).set_value([]).run()                          # the reader's own choice is kept
+    assert "Share of" not in shown(at) and saved(at, r)["share"] == {"region": []}
+
+    at = board_on(folder, {"email": "eve@hq.example.com", "email_verified": True}).run()
+    assert at.multiselect(key=SHARE_KEY).value == ["North", "South"] and "not in these rows" not in shown(at)
+
+
+def test_a_share_line_of_only_hidden_values_names_none(tmp_path, board_on):
+    folder, _ = share_folder(tmp_path, "[South, West]")
+    at = board_on(folder, ANA).run()
+    assert not [w for w in ("South", "West") if w in shown(at)]
+    assert "2 of its values are not in these rows" in shown(at) and at.multiselect(key=SHARE_KEY).value == []
+    at.multiselect(key=SHARE_KEY).set_value(["North"]).run()
+    at.multiselect(key=SHARE_KEY).set_value([]).run()
+    assert "Share of" not in shown(at)                                         # picked, then removed: no line
+
+
+def test_a_cell_s_share_opened_in_reports_names_no_hidden_value(tmp_path, board_on):
+    r = load_report(share_folder(tmp_path)[1])
+    state = settings.over_page(settings.given_by_author({"regional_sales:col": "region", SHARE_KEY: ["North", "East"]}, r), [r])
+    assert settings.format_of(state, r)[0].share.values == ("North", "East")
+    assert settings.share_choices(state, r, "region", ["North"]) == ["North"] == state[SHARE_KEY]
+    assert settings.format_of(state, r)[0].share.values == ("North", "East")
+    assert settings.export(state, {r.id: r})["reports"][r.id]["share"] == {"region": ["North"]}
+    assert settings.share_choices(state, r, "region", ["East", "North"]) == ["East", "North"]
+    assert set(state[SHARE_KEY]) == {"North", "East"}                          # rows of a wider period hold it

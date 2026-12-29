@@ -41,6 +41,7 @@ from yamlboard.schema import (
     MapMode,
     Report,
     Rule,
+    value_key,
 )
 
 MAX_GROUPS = 10_000
@@ -140,6 +141,27 @@ def coerce_value(ftype: FieldType, value: Any, field: str) -> Any:
         return coerce(ftype, value)
     except (TypeError, ValueError):
         raise NotAllowed(f"{value!r} is not a valid {ftype.value} for {field!r}") from None
+
+
+def same_as(ftype: FieldType, value: Any) -> Any:
+    """``value`` as what it is compared by: a value listed in a report, or picked, and a result's are the same when
+    this is, whatever type the database has for its field's (a boolean read as 0 or 1, a number as a Decimal or a text).
+    None: an empty one."""
+    if value is None or (not isinstance(value, str | bytes) and pd.isna(value)):
+        return None
+    v = value.item() if hasattr(value, "item") else value
+    try:
+        if ftype is FieldType.BOOLEAN:
+            if isinstance(v, bytes):  # MySQL's bit(1)
+                return any(v)
+            return coerce(ftype, v) if isinstance(v, str) else v == 1
+        if ftype.numeric:
+            if isinstance(v, str):
+                v = coerce(ftype, v)
+            return int(v) if v == int(v) else float(v)
+    except (TypeError, ValueError, ArithmeticError):
+        pass  # not of its field's type: compared as text
+    return value_key(int(v) if isinstance(v, float) and v.is_integer() else v)
 
 
 def search_filter(field: FieldDef, text: str) -> Filter:

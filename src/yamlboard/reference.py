@@ -43,6 +43,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.MeasureDef, "view.measures[]", "viewmeasures"),
     (schema.ViewFilter, "view.filters[]", "viewfilters"),
     (schema.AxisDef, "view.axes.primary, view.axes.secondary", "viewaxes"),
+    (schema.ShareDef, "view.share", "viewshare"),
     (schema.MapDef, "map", "map"),
     (schema.GraphDef, "graph", "graph"),
     (schema.GanttDef, "gantt", "gantt"),
