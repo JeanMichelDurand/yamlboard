@@ -1,6 +1,7 @@
 # Who has not filled in their timesheet: the one report with figures per person, as the person is the point.
-# The data is in snippets/: people, working_days (your calendar) and time_log. The SQL below is portable.
-# The list starts from the people expected, so someone who logged nothing is in it (as in ../timesheets).
+# The data is in snippets/: people, working_days (your calendar), leave and time_log. The SQL below is portable.
+# The list starts from the people expected, so someone who logged nothing is in it (as in ../timesheets). A person is
+# expected on the working days of the period from their start_date to their end_date, less their days off.
 #   yamlboard alert examples/project-activity --dry-run
 id: missing_timesheets
 title: Missing timesheets
@@ -14,14 +15,26 @@ sql: |
   select name, email, team, expected_hours, logged_hours,
          case when expected_hours > logged_hours then expected_hours - logged_hours else 0 end as missing_hours
   from (
-    select p.name, p.email, p.team,
-           p.weekly_hours / 5.0 * (select count(*) from ({{ snippet('working_days') }}) d
-                                 where d.day between :start and :end) as expected_hours,
-           coalesce(sum(t.hours), 0) as logged_hours
+    select p.name, p.email, p.team, p.weekly_hours / 5.0 * coalesce(x.days, 0) as expected_hours,
+           coalesce(t.hours, 0) as logged_hours
     from ({{ snippet('people') }}) p
-    left join ({{ snippet('time_log') }}) t on t.email = p.email and t.day between :start and :end
-    where p.on_leave = 0
-    group by p.name, p.email, p.team, p.weekly_hours
+    left join (
+      select lower(q.email) as email, count(*) as days
+      from ({{ snippet('people') }}) q
+      join ({{ snippet('working_days') }}) d
+        on (q.start_date is null or d.day >= q.start_date) and (q.end_date is null or d.day <= q.end_date)
+      where d.day between :start and :end
+        and not exists (select 1 from ({{ snippet('leave') }}) o
+                        where lower(o.email) = lower(q.email) and o.day = d.day)
+      group by lower(q.email)
+    ) x on x.email = lower(p.email)
+    left join (
+      select lower(e.email) as email, sum(e.hours) as hours
+      from ({{ snippet('time_log') }}) e
+      where e.day between :start and :end
+      group by lower(e.email)
+    ) t on t.email = lower(p.email)
+    where (p.start_date is null or p.start_date <= :end) and (p.end_date is null or p.end_date >= :start)
   ) per_person
 result_columns:
   - {name: name, label: Name, filterable: true, groupable: true}
@@ -47,6 +60,8 @@ alerts:
     period: last_week
     when: {above: 2.5}
     notify: [people]
+    remind: 1d
+    max_reminders: 3
     message: "Please complete your timesheet: https://timesheet.example.com"
   - name: Timesheets missing
     by: name

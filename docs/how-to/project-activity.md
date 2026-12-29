@@ -31,7 +31,8 @@ stays as it is.
 
 | File | One row per | Columns |
 |---|---|---|
-| `people.sql` | person expected to log time | `name`, `email`, `team`, `weekly_hours`, `on_leave` (1: left out, else 0) |
+| `people.sql` | person expected to log time | `name`, `email`, `team`, `weekly_hours`, `start_date`, `end_date` (the last day; NULL: still here) |
+| `leave.sql` | person and day off | `email`, `day` (a date) |
 | `working_days.sql` | day already over that people are expected to log | `day` (a date; leave out holidays and today) |
 | `time_log.sql` | entry of the time log | `email`, `task_id`, `day` (a date), `hours` |
 | `tasks.sql` | task or work package | `task_id`, `project`, `team`, `task`, `status`, `estimate_hours` (NULL: none), `planned_start`, `planned_end`, `start_date`, `end_date` |
@@ -52,7 +53,9 @@ stays as it is.
    join app_user u on u.id = e.user_id
    ```
 
-   `day` must be a date: with a time of day, the last day of a period would be cut off.
+   Every date (`day`, `start_date`, `end_date`) must be without a time of day: with one, the last day of a period is
+   lost, and people are reminded of hours they did log. `cast(x as date)` removes it in most databases, **but not in
+   Oracle**, whose `DATE` holds a time: write `trunc(e.spent_on) as day` there. On SQLite, write `date(e.spent_on)`.
 3. Map your statuses to `To do`, `In progress` and `Done` with a `case`, or change the colours and the
    `accepted_values` test of the reports.
 4. Run `yamlboard check` and `yamlboard test`, then compare a few totals with the tool the data comes from:
@@ -62,10 +65,29 @@ stays as it is.
    yamlboard test examples/project-activity -p start=2026-03-02 -p end=2026-03-08
    ```
 
+A person is expected on the working days of the period from their `start_date` to their `end_date`, less the days
+`leave.sql` returns for them: a day off, a week of holidays, someone who joined on Wednesday or left on Tuesday are
+counted for what they are. Leave that starts today changes nothing to last week. Addresses are compared without case.
+
+If you have no leave data, `leave.sql` returns no row:
+
+```sql
+select email, end_date as day from ({{ snippet('people') }}) p where 1 = 0
+```
+
+Everybody is then expected on every working day, so **a person on holiday gets a reminder** and appears as missing.
+With no start and end dates either, write `cast(null as date) as start_date` and `cast(null as date) as end_date` in
+`people.sql`: someone who joined mid-week is then expected the whole week, and take out of the list whoever has left.
+
+A task key can be text, such as `WEB-1`: change the type of the field `task_id` in `time_vs_estimate.yml` to
+`string`.
+
 Time logged on a task that `tasks.sql` does not return is shown as *Unknown*, so that the totals still add up.
 
-The reports are tested on DuckDB, where the made-up data lives, and on a SQLite file of the same data. They have not
-been run on any other database: their SQL is plain, but check it on yours; on SQL Server, write `round(x, 0)` in *Time logged against estimate*. The made-up data itself is DuckDB's SQL.
+The reports are tested on DuckDB, where the made-up data lives, and on a SQLite file of the same data. All four were
+also run, with their snippets replaced, on Oracle Free 23 and on MySQL 8.4, with the same rows as on DuckDB. Oracle 19c
+and every other database are untried. Their SQL is plain, but check it on yours; on SQL Server, write `round(x, 0)` in
+*Time logged against estimate*. The made-up data itself is DuckDB's SQL.
 
 ## Alerts for missing timesheets
 
@@ -94,7 +116,7 @@ estimates in Oracle, and the tickets in ServiceNow.
 `datasources.yml` (install `yamlboard[mariadb,oracle]`):
 
 ```yaml
-timelog: "mariadb+pymysql://reporting:${TIMELOG_PASSWORD}@timelog.internal/timelog"
+timelog: "mysql+pymysql://reporting:${TIMELOG_PASSWORD}@timelog.internal/timelog"
 business: "oracle+oracledb://reporting:${BUSINESS_PASSWORD}@erp.internal/?service_name=ERP"
 servicenow:
   api: https://example.service-now.com

@@ -5,7 +5,8 @@
 ### Added
 - **Project activity report pack**, `examples/project-activity`: missing timesheets (with its alerts), time logged
   against estimate, progress of the backlog, schedule, and a dashboard of the four. It runs with no setup on made-up
-  data; the files of `snippets/` are what to replace with your tables. Only the timesheets name people. Tried on
+  data; the files of `snippets/` are what to replace with your tables. Days off, and each person's first and last day,
+  are not counted as missing. Only the timesheets name people. Tried on
   DuckDB and SQLite; its joined example with MySQL, Oracle and ServiceNow only on stand-ins. See
   `docs/how-to/project-activity.md`.
 - **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each

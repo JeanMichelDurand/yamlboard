@@ -50,21 +50,45 @@ def missing(start: date, end: date) -> dict[str, tuple[float, float, float]]:
     return {r["name"]: (float(r["expected_hours"]), float(r["logged_hours"]), float(r["missing_hours"])) for r in found}
 
 
-def test_last_week_by_hand():
+def last_week() -> tuple[date, date, date]:
     monday = the_day() - timedelta(days=the_day().weekday())
-    # Expected: 5 weekdays of 7.5. Bo logs 3 of them; Eli 4 of them and 4 hours on the Saturday, which count as
-    # logged and not as expected; Noor has no row at all; Dev is on leave.
-    assert missing(monday - timedelta(days=7), monday - timedelta(days=1)) == {
-        "Ana": (37.5, 37.5, 0), "Bo": (37.5, 22.5, 15), "Chloe": (37.5, 37.5, 0),
-        "Eli": (37.5, 34, 3.5), "Noor": (37.5, 0, 37.5)}
+    return monday, monday - timedelta(days=7), monday - timedelta(days=1)
+
+
+def test_last_week_by_hand():
+    _, start, end = last_week()
+    # A full week is 5 days of 7.5. Ana logs some of it under Ana@Example.com; Bo logs 3 days; Chloe was off on
+    # Wednesday and logs 4; Dev is away; Eli logs 4 days and 4 hours on the Saturday, which count as logged and not as
+    # expected; Farid started on Wednesday (3 days); Gita left on Tuesday (2 days); Noor has no row, and the leave
+    # that starts today changes nothing.
+    assert missing(start, end) == {
+        "Ana": (37.5, 37.5, 0), "Bo": (37.5, 22.5, 15), "Chloe": (30, 30, 0), "Dev": (0, 0, 0),
+        "Eli": (37.5, 34, 3.5), "Farid": (22.5, 0, 22.5), "Gita": (15, 0, 15), "Noor": (37.5, 0, 37.5)}
+
+
+def test_a_joiner_a_leaver_and_a_weekend():
+    monday, start, _ = last_week()
+    before = missing(start - timedelta(days=7), start - timedelta(days=1))
+    assert "Farid" not in before and before["Gita"] == (37.5, 0, 37.5)  # not here yet; still here
+    assert "Gita" not in missing(monday, monday + timedelta(days=6))  # gone
     weekend = missing(monday - timedelta(days=2), monday - timedelta(days=1))
     assert weekend["Eli"] == (0, 4, 0) and weekend["Noor"] == (0, 0, 0)
+
+
+def test_with_no_leave_data_a_day_off_is_missing():
+    _, start, end = last_week()
+    report = REPORTS["missing_timesheets"].sql
+    body = snippet("leave").strip()
+    assert body in report
+    none = "select email, end_date as day from (" + snippet("people") + "\n) p where 1 = 0"
+    found = {r["name"]: float(r["missing_hours"]) for r in rows(report.replace(body, none), start=start, end=end)}
+    assert (found["Chloe"], found["Dev"]) == (7.5, 37.5)
 
 
 def test_estimates_by_hand():
     done = min(the_day().weekday(), 5)  # this week's weekdays already over
     logged = {1: 3 * 37.5, 2: 4 * 37.5, 3: 37.5 + 7.5 * done, 4: 6 * 22.5, 5: 2 * 22.5 + 7.5 * min(done, 3),
-              6: 4 * 37.5, 7: 4 * 37.5 + 7.5 * done, 8: 8 * 30 + 4 + 7.5 * min(done, 4), 9: 0, 10: 0, 11: 0}
+              6: 4 * 37.5, 7: 4 * 37.5 - 7.5 + 7.5 * done, 8: 8 * 30 + 4 + 7.5 * min(done, 4), 9: 0, 10: 0, 11: 0}
     found = {r["task_id"]: r for r in rows(REPORTS["time_vs_estimate"].sql)}
     assert {k: float(r["logged_hours"]) for k, r in found.items()} == logged
     by_project: dict[str, list[float]] = {}
@@ -115,7 +139,7 @@ def test_the_dashboard_draws_every_cell(monkeypatch):
 def test_the_reminders_go_to_those_who_miss_hours(tmp_path, capsys):
     assert cli.main(["alert", str(EXAMPLE), "--dry-run", "--state", str(tmp_path / "state.json")]) == 0
     out = capsys.readouterr().out
-    for who in ("bo", "eli", "noor"):
+    for who in ("bo", "eli", "farid", "gita", "noor"):
         assert f"would send to people ({who}@example.com)" in out
     assert "ana@" not in out and "chloe@" not in out and "dev@" not in out
 
@@ -125,7 +149,7 @@ def test_the_pack_runs_on_a_database_of_ones_own(tmp_path):
     folder = tmp_path / "pack"
     shutil.copytree(EXAMPLE, folder)
     with sqlite3.connect(tmp_path / "own.db") as con:
-        for name in ("people", "working_days", "time_log", "tasks", "backlog_items"):
+        for name in ("people", "working_days", "leave", "time_log", "tasks", "backlog_items"):
             found = rows(snippet(name))
             columns = list(found[0])
             con.execute(f"create table own_{name} ({', '.join(columns)})")
