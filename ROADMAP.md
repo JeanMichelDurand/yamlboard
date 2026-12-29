@@ -151,6 +151,7 @@ month or more); sizes are estimates.
 | Secrets from files and from the main cloud vaults | Many companies forbid passwords in environment variables | P2 | M |
 | Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L |
 | Theming: logo and colours | Company branding | P2 | S |
+| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## 1.13: easy to adopt
 
@@ -182,7 +183,6 @@ month or more); sizes are estimates.
 | Draft a report from a question with an AI model and your own key, in the dev app | Optional helper | P3 | L |
 | macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
-| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## Not planned
 
