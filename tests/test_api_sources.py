@@ -107,7 +107,7 @@ def describe(folder: Path, params=None) -> dict[str, str]:
     ({"sql": "select 1", "request": {}}, "one of them"),
     ({"request": {"path": "tickets"}}, "starts with `/`"),
     ({"request": {"query": {"a": ":nope"}}}, "sql or a request uses undeclared parameters: nope"),
-    ({"request": {"path": "/:reader_region"}}, "request.path: :reader_region is a list"),
+    ({"request": {"path": "/:reader_region", "fields": ["a"]}}, "request.path: :reader_region is a list"),
     ({"request": {"query": {"r": ":reader_region"}, "optional": ["reader_region"]}}, "signed-in reader's value"),
     ({"request": {"fields": ["a"]}, "types": {"b": "date"}}, "types: not in the request's `fields`: b"),
     ({"request": {"fields": {"a": {"path": "a", "type": "date"}}}, "types": {"a": "date"}}, "already typed"),
@@ -327,6 +327,64 @@ def test_no_secret_in_an_error_or_the_log(folder, server, caplog, capsys):
     assert cli.main(["check", str(folder)]) == 1
     said = caplog.text + capsys.readouterr().err
     assert "'${YB_TEST_TOKEN}' is not a integer" in said and SECRET not in said
+
+
+@pytest.mark.parametrize("types", [{}, {"id": "integer"}])
+def test_the_token_of_a_sign_in_is_a_secret_after_the_client_too(folder, server, caplog, capsys, types):
+    token = "gIvEn-" + "t0ken" * 12  # longer than what an error quotes: half of it would be left
+
+    def answer(call):
+        if call.path == "/token":
+            return 200, {}, {"access_token": token, "expires_in": 3600}
+        return 200, {}, {"result": [{"id": call.headers["Authorization"]}]}
+
+    server.answer = answer
+    (folder / "datasources.yml").write_text(yaml.safe_dump({"desk": {"api": server.address, "auth": {
+        "type": "oauth2", "token_url": server.address + "/token", "client_id": "ann", "client_secret": "abcdefgh"}}}))
+    request = {"path": "/", "query": {"s": ":since"}, "records": "result"}
+    write(folder, sources={"t": {"datasource": "desk", "types": types, "request": request}})
+    caplog.set_level(logging.DEBUG, "yamlboard")
+    if types:
+        assert cli.main(["check", str(folder)]) == 1
+    else:  # it is then DuckDB that quotes the value, when the report's SQL converts it
+        with pytest.raises(eng.DB_ERRORS) as e:
+            rows(folder, "select cast(id as integer) from t")
+        caplog.handler.stream.write(eng.error_text(e.value))
+    said = caplog.text + capsys.readouterr().err
+    assert "Bearer ***" in said and "gIvEn" not in said
+
+
+@pytest.mark.parametrize("command", ["check", "export"])
+@pytest.mark.parametrize("entry", [{"api": "${U}"}, {"api": "http://${U}"}, {"token_url": "${U}"}])
+def test_the_path_of_an_address_in_a_variable_shows_nowhere(folder, server, monkeypatch, caplog, capsys, entry, command):
+    host = server.address.partition("://")[2] if entry.get("api", "").startswith("http") else server.address
+    monkeypatch.setenv("U", f"{host}/hook/Sup3rS3cretTok")
+    api = {"api": server.address, "auth": {"type": "oauth2", "client_id": "ann", "client_secret": "abcdefgh", **entry}
+           } if "token_url" in entry else entry
+    (folder / "datasources.yml").write_text(yaml.safe_dump({"desk": api}))
+    server.answer = lambda call: (500, {}, {"message": f"bad {call.path}"})
+    caplog.set_level(logging.DEBUG, "yamlboard")
+    args = [str(folder)] if command == "check" else ["tickets", "--reports", str(folder), "--format", "csv", "--out",
+                                                     str(folder / "o.csv")]
+    assert cli.main([command, *args]) != 0
+    said = caplog.text + "".join(capsys.readouterr())
+    assert "answered 500: bad " in said and "S3cret" not in said
+    # a value of an answer, quoted after the client
+    ws = Workspace.open(folder)
+    eng._remember_secrets(ws.datasources["desk"])
+    assert "S3cret" not in eng.redact("Could not convert '/hook/Sup3rS3cretTok' or 'hook%2FSup3rS3cretTok' or 'Sup3rS3cretTok'")
+
+
+@pytest.mark.parametrize("region, message", [
+    ("alice@corp.example", "column 'n': '<reader value>' is not a integer"), ("al", "column 'n': '<left out>' is not a")])
+def test_a_reader_value_in_an_answer_is_not_in_the_error_or_the_log(folder, server, caplog, region, message):
+    server.answer = lambda call: (200, {}, {"result": [{"n": region}]})
+    write(folder, sources={"t": {"datasource": "desk", "types": {"n": "integer"}, "request": {
+        "path": "/", "query": {"r": ":reader_regions", "s": ":since"}, "records": "result", "fields": ["n"]}}})
+    caplog.set_level(logging.DEBUG, "yamlboard")
+    with pytest.raises(SourceError, match=re.escape(message)) as e:
+        ids(owner(folder, region))
+    assert repr(region) not in caplog.text + str(e.value) and message in caplog.text
 
 
 def test_the_run_log_has_the_request_and_no_reader_value(folder, caplog):

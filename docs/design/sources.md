@@ -99,11 +99,18 @@ A source has `sql` or a `request`, never both. `rest.py` is the client: it knows
   gives no row, and an API given an empty filter often gives all of them: a reader without a value gets an empty table
   with the request's columns, and **no request is sent**.
 - **Rows.** `rest.fetch` gives dicts, `from_dicts` a table: a key missing from a row is NULL. Columns named in `fields`
-  exist even with no row; `rest.py` has typed their values, and `decimal` keeps its digits in DuckDB. Without `fields`, an empty answer has no column, and is an error that says to name them.
+  exist even with no row; `rest.py` has typed their values, and `decimal` keeps its digits in DuckDB. Without `fields`, an empty answer has no column, and is an error that says to name them. A request with a reader's value needs them.
 - **Notes.** What the client could not be sure of (a total that counts hidden rows, a first page without its paging
   key) is logged, and shown by `check` and `test` as a warning. `validate` sends nothing, so it has none.
 - **Cost.** 200,000 rows of 6 columns, 1,000 a page from the same machine: 2 to 3.5 s and 250 to 340 MB at the peak, for
   18 MB kept. A real API adds its own time, page after page.
+- **An answer's memory.** Of `{"a":1.5}`, parsed, a hundred million characters of it would take 3.6 GB. Its `,`, `{` and `[` are
+  counted before it is parsed (0.15 s for 80 MB): 8 million at most, 1.5 GB for the worst shape found, per answer. The
+  count includes those inside texts, so it can refuse an answer whose texts are lists of short values, never let one
+  through. 200,000 rows of 24 columns are 5 million and take 350 MB.
+- **What the API says back.** An error quotes the API, and the API may quote what it was sent. The client, then the
+  columns' errors, take out the secrets (the sign-in's token included, which `engine.redact` knows after the load) and
+  the reader's values, before the text is cut: half a secret would not be recognised.
 - **Exit code.** Settings that cannot be used (`rest.SetupError`: a `${VAR}` without a value) are a `SourceSetupError`, as
   for a database: `export` exits 2.
 - **The run log** has one run per source: the request as the author wrote it, its binds as for SQL.

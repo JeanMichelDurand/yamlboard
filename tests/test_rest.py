@@ -172,7 +172,7 @@ def test_a_text_inside_a_longer_one_cannot_add_a_condition(server, value):
 
 
 def test_characters_the_author_allows_inside_a_text(server):
-    request = {"query": {"q": "team=:team^emailIN:reader_email"}, "allow_in_text": " ]^"[:2]}
+    request = {"query": {"q": "team=:team^emailIN:reader_email"}, "allow_in_text": " ]^"[:2], "fields": ["id"]}
     get(server, request, {"team": "R and D", "reader_email": ("a.b@example.com", "c@example.com")})
     assert server.calls[0].query == {"q": "team=R and D^emailINa.b@example.com,c@example.com"}
     assert "not allowed" in refused(server, request, {"team": "a^b", "reader_email": ("x",)})
@@ -216,6 +216,8 @@ def test_the_parameters_a_request_uses():
     ({"optional": ["x"], "query": {"q": "a=:x"}}, "whole value"),
     ({"optional": ["x"]}, "whole value"),
     ({"optional": ["reader_team"], "query": {"q": ":reader_team"}}, "everyone's rows"),
+    ({"query": {"q": ":reader_team"}}, "fields: required with :reader_team"),
+    ({"body": {"q": ["a :reader_team"]}}, "fields: required with :reader_team"),
     ({"paging": {"type": "offset"}, "query": {"limit": 5}}, "take it out"),
     ({"paging": {"type": "offset", "offset": "a", "limit": "a"}}, "same name"),
     ({"paging": {"type": "offset", "total": "a", "total_header": "b"}}, "not both"),
@@ -566,9 +568,32 @@ def test_an_api_that_gives_its_last_page_again(server, paging):
     assert fetch(ApiSource(api=server.address), Request(records="rows", paging=paging), {}, max_rows=99, max_bytes=9999,
                  notes=notes) == ROWS[:2]
     assert len(notes) == 1 and "the same 2 rows again" in notes[0]
-    server.answer = numbered(3, None, clamps=True)
+    for n in (3, 6):  # the last page is full: the rows read are those the total counts
+        server.answer = numbered(n, None, clamps=True)
+        notes.clear()
+        assert fetch(ApiSource(api=server.address), Request(records="rows", paging=paging), {}, max_rows=99,
+                     max_bytes=9999, notes=notes) == ROWS[:n]
+        assert len(notes) == 1 and "the same 3 rows again" in notes[0] and "ignores the paging values" in notes[0]
+
+
+def test_a_last_page_given_again_with_rows_missing_is_an_error(server):
+    paging = {"type": "offset", "size": 3, "total": "total", "hidden_rows": True}
+
+    def answer(call):  # the first page lacks a row the account may not read, the last one comes again
+        start = min(int(call.query["offset"]), 3)
+        return 200, {}, {"rows": ROWS[:2] if start == 0 else ROWS[3:6], "total": 6}
+
+    server.answer = answer
     message = refused(server, {"records": "rows", "paging": paging})
-    assert "hold the same 3 rows" in message and "another `size`" in message and "`total`" not in message
+    assert "hold the same 3 rows" in message and "another `size`" in message
+
+
+def test_a_list_of_one_page_ended_by_an_error_is_told(server):
+    server.answer = numbered(3, (400, {}, {"message": "too deep"}))
+    notes = []
+    assert fetch(ApiSource(api=server.address), Request(records="rows", paging=BY_PAGE), {}, max_rows=99,
+                 max_bytes=9999, notes=notes) == ROWS[:3]
+    assert len(notes) == 1 and "answered 400" in notes[0] and "3 rows" in notes[0]
 
 
 @pytest.mark.parametrize("paging", [BY_PAGE, {"type": "offset", "size": 3, "total": "total"}])
@@ -1091,6 +1116,15 @@ def test_too_many_values_are_an_error_before_they_fill_the_memory(server, monkey
     assert len(get(server, {"fields": ["k1", "k2"]})) == 7
 
 
+@pytest.mark.parametrize("body", [b"[" + b"{}," * 60 + b"{}]", b"[" + b"[]," * 60 + b"[]]", b'{"r":[' + b"1," * 120 + b"1]}"])
+def test_an_answer_of_too_many_values_is_refused_before_it_is_parsed(server, monkeypatch, body):
+    monkeypatch.setattr(rest, "MAX_MARKS", 100)
+    parse = json.loads
+    monkeypatch.setattr(json, "loads", lambda *a, **k: pytest.fail("parsed") if "parse_float" in k else parse(*a, **k))
+    server.answer = lambda call: (200, {}, body)
+    assert "more than 100 values" in refused(server)
+
+
 def test_a_part_of_the_answer_is_refused(server):
     server.answer = lambda call: (206, {"Content-Range": "bytes 0-9/99"}, ROWS)
     assert "answered 206" in refused(server)
@@ -1183,6 +1217,39 @@ def test_no_secret_in_an_error_a_log_or_a_repr(server, monkeypatch, caplog, auth
     assert not [f for f in (*forms, "other-secret", "ann@example.com") if f in caplog.text]
     made = ApiSource(api=server.address, **source)
     assert SECRET not in repr(made) + str(made) + made.model_dump_json() and "other-secret" not in repr(made)
+
+
+@pytest.mark.parametrize("api, value", [
+    ("${U}", "{full}/hook/Sup3r%20S3cret%2BTok"), ("http://${U}", "{host}/hook/Sup3r%20S3cret%2BTok/"),
+    ("${U}/v1", "{full}/hook/Sup3r%20S3cret%2BTok"), ("${U}/hook/${T}/v1", "{full}")])
+@pytest.mark.parametrize("where", ["api", "token_url"])
+def test_a_variable_that_holds_more_than_the_host_keeps_its_path_secret(server, monkeypatch, api, value, where):
+    monkeypatch.setenv("U", value.format(full=server.address, host=server.address.partition("://")[2]))
+    monkeypatch.setenv("T", "Sup3r%20S3cret%2BTok")
+    hidden = ("Sup3r%20S3cret%2BTok", "Sup3r%20S3cret%2bTok", "Sup3r S3cret+Tok", "Sup3r+S3cret%2BTok")
+    server.answer = lambda call: (404, {}, {"message": " ".join(["no", call.path, *hidden, *("/hook/" + h for h in hidden)])})
+    source = {"api": api} if where == "api" else {"api": server.address, "auth": {
+        "type": "oauth2", "token_url": api, "client_id": "ann", "client_secret": "abcdefgh"}}
+    with pytest.raises(RestError) as e:
+        fetch(ApiSource(**source), Request(path="/x"), {}, max_rows=9, max_bytes=9999)
+    assert "answered 404: no " in str(e.value) and "S3cret" not in str(e.value)
+
+
+def test_a_variable_that_is_only_a_host_hides_nothing(server, monkeypatch):
+    monkeypatch.setenv("U", server.address + "/")
+    assert ApiSource(api="${U}").address_secrets == {}
+
+
+@pytest.mark.parametrize("value, said, expected", [
+    ("alice@corp", "no ALICE@corp or alice%40corp", ": no <reader value> or <reader value>"),
+    ("O'Neil & co", "no O%27Neil+%26+co", ": no <reader value>"),
+    ("north", "x" * 196 + "north", ": " + "x" * 196 + "<rea"),
+    ("N", "unknown region N", ""), ("7", "no team 7", ""), ("N", "bad fields", ": bad fields")])
+def test_a_reader_value_the_api_quotes_is_not_shown(server, value, said, expected):
+    request = {"query": {"r": ":reader_r"}, "fields": ["id"]}
+    server.answer = lambda call: (400, {}, {"message": said})
+    message = refused(server, request, {"reader_r": (value,)})
+    assert message == f"GET / on 127.0.0.1:{server.server_port}: answered 400{expected}"
 
 
 @pytest.mark.parametrize("shown", ["two  spaces-key", "two spaces-key", "two \n spaces-key"])
