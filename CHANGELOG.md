@@ -6,7 +6,7 @@
 - **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
   tables that will keep each person's report settings and dashboards, and `yamlboard store
   upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
-  on PostgreSQL 17 on one machine only. See `docs/how-to/storage.md`.
+  on PostgreSQL 16 and 17 on one machine only. See `docs/how-to/storage.md`.
 - `yamlboard --version`.
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.

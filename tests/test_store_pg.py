@@ -24,7 +24,7 @@ from tests.test_store import _methods
 from yamlboard import store as st
 from yamlboard import store_pg, store_schema
 from yamlboard.cli import main
-from yamlboard.store import Conflict, Refused, StoreDown
+from yamlboard.store import Busy, Conflict, Refused, StoreDown
 from yamlboard.store_pg import PostgresStore, Unavailable
 from yamlboard.store_schema import LATEST, STEPS, Installed, SchemaError, Step
 
@@ -42,6 +42,10 @@ def _sql(url: str, *statements: str):
             return result.all() if result.returns_rows else None
     finally:
         engine.dispose()
+
+
+def _schema(address: str) -> str:
+    return address.rsplit("%3D", 1)[1]
 
 
 def _address(url: str, **changes) -> str:
@@ -146,7 +150,7 @@ def test_an_older_board_treats_newer_tables_as_down_and_says_why(opened):
 
 
 def test_the_board_s_user_may_be_one_who_cannot_make_tables(opened, address):
-    role, schema = f"yb_role_{uuid.uuid4().hex[:12]}", address.rsplit("%3D", 1)[1]
+    role, schema = f"yb_role_{uuid.uuid4().hex[:12]}", _schema(address)
     _sql(URL, f"CREATE ROLE {role} LOGIN PASSWORD 'pw'", f"GRANT USAGE ON SCHEMA {schema} TO {role}")
     board = _address(address, username=role, password="pw")
     try:
@@ -154,6 +158,9 @@ def test_the_board_s_user_may_be_one_who_cannot_make_tables(opened, address):
             opened(board).prepare()
         assert "yamlboard store upgrade" in e.value.why
         opened().upgrade()
+        with pytest.raises(Unavailable) as e:
+            opened(board).visit(ANA)
+        assert "permission denied" in e.value.why and "needs SELECT, INSERT, UPDATE and DELETE" in e.value.why
         _sql(address, f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO {role}")
         s = opened(board)  # as docs/how-to/storage.md says
         s.visit(ANA)
@@ -164,6 +171,28 @@ def test_the_board_s_user_may_be_one_who_cannot_make_tables(opened, address):
         s.forget(ANA, shared_too=True)
     finally:
         _sql(URL, f"DROP OWNED BY {role}", f"DROP ROLE {role}")
+
+
+def test_another_board_s_tables_further_on_the_search_path_are_not_ours(opened, address):
+    a, name = opened(), f"yb_store_{uuid.uuid4().hex}"
+    a.save_dashboard(ANA, dashboard("Private to A"))
+    _sql(URL, f"CREATE SCHEMA {name}")
+    try:
+        b = opened(address.replace(_schema(address), f"{name}%2C{_schema(address)}"))
+        assert b.installed() == Installed() and b.dashboards(ANA) == []
+        assert b.installed().version == LATEST
+        b.keep_report_state(ANA, "sales", "{}")
+        _sql(address, "UPDATE yamlboard_people SET last_seen = now() - interval '999 days'")
+        assert b.purge() == 0
+        _sql(address.replace(_schema(address), name), "DROP TABLE yamlboard_worklist")
+        with pytest.raises(StoreDown):  # a table of ours is missing: not theirs instead
+            b.worklist(ANA)
+        b._until = 0.0
+        _sql(address.replace(_schema(address), name), "CREATE TABLE yamlboard_worklist (a int)")
+        b.downgrade(0)
+        assert a.installed().version == LATEST and [e.name for e in a.dashboards(ANA)] == ["Private to A"]
+    finally:
+        _sql(URL, f"DROP SCHEMA {name} CASCADE")
 
 
 # --- conflicts -------------------------------------------------------------------------------------------------
@@ -215,20 +244,90 @@ def test_forgetting_someone_while_they_write_ends_well(opened):
     assert wrong == []
 
 
+def test_a_write_that_meets_a_deadlock_is_done_again(opened, address, monkeypatch):
+    s = opened()
+    e = s.save_dashboard(ANA, dashboard()).entry
+    s.visit(BEN)
+    person, theirs = PostgresStore._person, threading.Event()
+    calls = []
+
+    def other():
+        """Takes the dashboard, then Ana's row: the other way round."""
+        with s._engine.begin() as conn:
+            conn.execute(text("SET LOCAL deadlock_timeout = '10s'"))  # the store's own is the one PostgreSQL undoes
+            conn.execute(text(f"SELECT 1 FROM {_schema(address)}.yamlboard_dashboards FOR UPDATE"))
+            theirs.set()
+            conn.execute(text(f"SELECT 1 FROM {_schema(address)}.yamlboard_people WHERE subject = 'ana' FOR UPDATE"))
+
+    def then_wait(conn, who, alone=False):
+        me = person(conn, who, alone)
+        calls.append(who)
+        if len(calls) == 1:
+            thread.start()
+            theirs.wait(5)
+        return me
+
+    thread = threading.Thread(target=other)
+    monkeypatch.setattr(PostgresStore, "_person", staticmethod(then_wait))
+    assert s.save_dashboard(ANA, dashboard("Again"), e.id, 1).entry.version == 2
+    thread.join()
+    assert len(calls) == 2
+
+
+def test_a_dashboard_taken_back_while_its_owner_is_forgotten_is_not_left_behind(opened, address):
+    s, other = opened(), opened()
+
+    def unshare(id, start):
+        start.wait()
+        with contextlib.suppress(st.StoreError):
+            other.share(ADA, id, False, 2)
+
+    for i in range(60):
+        who = replace(ANA, subject=f"p{i}")
+        e = s.save_dashboard(who, dashboard()).entry
+        s.share(who, e.id, True, 1)
+        start = threading.Barrier(2)
+        thread = threading.Thread(target=unshare, args=(e.id, start))
+        thread.start()
+        start.wait()
+        s.forget(who)
+        thread.join()
+    assert _sql(address, "SELECT count(*) FROM yamlboard_dashboards WHERE owner_id IS NULL AND NOT shared") == [(0,)]
+
+
+def test_adds_at_once_do_not_pass_the_limits(opened, monkeypatch):
+    s = opened()
+    s.visit(ANA)
+    monkeypatch.setattr(st, "MAX_ITEMS", 5)
+    monkeypatch.setattr(st, "MAX_STATES", 5)
+    monkeypatch.setattr(st, "MAX_DASHBOARDS", 5)
+
+    def add(i):
+        s.keep_report_state(ANA, f"r{i}", "{}")
+        for write in (lambda: s.add_item(ANA, cell()), lambda: s.save_dashboard(ANA, dashboard())):
+            with contextlib.suppress(Refused):
+                write()
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(add, range(24)))
+    assert len(s.worklist(ANA)) == len(s.dashboards(ANA)) == 5
+    assert sum(s.report_state(ANA, f"r{i}") is not None for i in range(24)) == 5
+
+
 # --- the document that is not kept -----------------------------------------------------------------------------
 
-def test_what_postgresql_refuses_does_not_stop_the_storage_for_others(opened):
+def test_what_postgresql_refuses_does_not_stop_the_storage_for_others(opened, monkeypatch):
     s = opened()
-    with pytest.raises(Refused):
-        s.keep_report_state(ANA, "r" * 20_000 + "".join(map(chr, range(0x4E00, 0x5E00))), "{}")  # too long to index
-    with pytest.raises(Refused):
-        s.keep_preferences(ANA, st.Preferences("a\x00b"))
+    monkeypatch.setattr(st, "checked_state", lambda *a: None)  # what our own checks would let through one day
+    for report, state in (("r" * 20_000 + "".join(map(chr, range(0x4E00, 0x5E00))), "{}"), ("a\x00b", "{}"), ("a", "{")):
+        with pytest.raises(Refused):
+            s.keep_report_state(ANA, report, state)
     s.keep_report_state(BEN, "sales", "{}")
 
 
 # --- the purge -------------------------------------------------------------------------------------------------
 
-def _absent(address: str, who, days: int) -> None:
+def _absent(address: str, who, days: float) -> None:
     _sql(address, f"UPDATE yamlboard_people SET last_seen = now() - interval '{days} days' "
                   f"WHERE subject = '{who.subject}'")
 
@@ -249,6 +348,48 @@ def test_the_purge_forgets_who_has_been_away_for_longer(opened, address, monkeyp
     assert s.report_state(ANA, "sales") is None and s.report_state(ADA, "sales") == "{}"
     assert [(d.name, d.owner) for d in s.dashboards(ADA)] == [("Ada", "ada@example.com"), ("Ana", "")]
     assert _sql(address, "SELECT count(*) FROM yamlboard_dashboards")[0][0] == 2  # Ben's own is gone
+
+
+def test_who_writes_is_seen_once_a_day(opened, address):
+    s = opened()
+    s.visit(ANA)
+    for days, moved in ((0.5, False), (2, True)):
+        _absent(address, ANA, days)
+        before = _sql(address, "SELECT last_seen FROM yamlboard_people")
+        s.keep_report_state(ANA, "sales", "{}")
+        assert (_sql(address, "SELECT last_seen FROM yamlboard_people") != before) is moved
+
+
+def test_a_board_back_after_a_long_time_off_forgets_nobody_at_once(opened, address, monkeypatch, capsys):
+    s = opened(keep_days=30)
+    for who in (ANA, BEN):
+        s.keep_report_state(who, "sales", "{}")
+        _absent(address, who, 45)
+    _sql(address, "UPDATE yamlboard_schema SET used_at = now() - interval '40 days', purged_at = now() - interval '40 days'")
+    monkeypatch.setenv("YAMLBOARD_STORE", address)
+    assert main(["store", "purge", "--store-keep", "30"]) == 0  # by hand, before anybody is back
+    assert "nobody has opened the board for 30 days" in capsys.readouterr().out
+    s._purged = time.monotonic()
+    s.visit(ADA)
+    assert s._purge_if_due() == 0 and s.purge() == 0 and "less than 30 days" in s.not_counted()
+    assert s.report_state(ANA, "sales") == "{}"
+    _sql(address, "UPDATE yamlboard_schema SET back_at = now() - interval '31 days'")  # used again for 31 days
+    assert s.purge() == 2 and s.not_counted() == ""
+
+
+def test_a_purge_too_long_for_one_transaction_goes_on_in_smaller_ones(opened, address, monkeypatch):
+    s = opened(keep_days=30)
+    s.prepare()
+    _sql(address, "INSERT INTO yamlboard_people (issuer, subject, last_seen) SELECT 'i', g::text, now() - interval "
+                  "'99 days' FROM generate_series(1, 40) g",
+         """CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+              PERFORM pg_sleep(CASE OLD.subject WHEN '7' THEN 0.6 WHEN '9' THEN 5 ELSE 0.04 END); RETURN OLD; END $$""",
+         "CREATE TRIGGER slow BEFORE DELETE ON yamlboard_people FOR EACH ROW EXECUTE FUNCTION slow()")
+    monkeypatch.setattr(store_pg, "STATEMENT", 0.3)
+    monkeypatch.setattr(store_pg, "HEAVY", 1.2)
+    assert s.purge() == 39  # 7 with more time; 9 not even then
+    assert _sql(address, "SELECT subject FROM yamlboard_people") == [("9",)]
+    assert s.dashboards(ANA) == []  # and the storage was never paused
 
 
 def test_one_replica_purges_once_a_day(opened, address):
@@ -405,14 +546,80 @@ def test_a_server_silent_in_the_middle_of_a_transaction(through, link, monkeypat
     assert _down(silent_half_way) < 2
 
 
-def test_a_statement_that_takes_too_long_is_stopped(opened):
+def test_a_statement_that_takes_too_long_stops_nobody_else(opened):
     s = opened()
+    s.visit(BEN)
 
     def slow():
         with s._failures(), s._transaction(statement=0.2) as conn:
             conn.execute(text("SELECT pg_sleep(5)"))
 
-    assert _down(slow) < 2
+    start = time.monotonic()
+    with pytest.raises(Busy, match="busy"):
+        slow()
+    assert time.monotonic() - start < 2
+    assert s.dashboards(BEN) == []  # no pause
+
+
+def test_a_row_someone_else_holds_stops_nobody_else(opened, address, monkeypatch):
+    monkeypatch.setattr(store_pg, "STATEMENT", 0.3)
+    monkeypatch.setattr(PostgresStore._transaction.__wrapped__, "__defaults__", (0.3, 4.0))
+    monkeypatch.setattr(PostgresStore._work.__wrapped__, "__defaults__", (0.3, 4.0))
+    s = opened()
+    e = s.save_dashboard(ANA, dashboard()).entry
+    with s._engine.connect() as other:
+        other.execute(text(f"SELECT 1 FROM {_schema(address)}.yamlboard_dashboards FOR UPDATE"))
+        with pytest.raises(Busy):
+            s.save_dashboard(ANA, dashboard(), e.id, 1)
+        assert s.report_state(BEN, "sales") is None
+    assert s.save_dashboard(ANA, dashboard(), e.id, 1).entry.version == 2
+
+
+def test_a_server_silent_when_a_refused_save_is_undone(through, link, monkeypatch):
+    e = through.save_dashboard(ANA, dashboard()).entry
+    conflict = st.conflict
+
+    def silent_then_conflict():
+        link.silent = True
+        conflict()
+
+    monkeypatch.setattr(st, "conflict", silent_then_conflict)
+    assert _in_time(lambda: through.save_dashboard(ANA, dashboard(), e.id, 9), Conflict) < store_pg.STATEMENT + 1
+
+
+def test_a_server_that_signs_in_then_says_nothing(address, link, opened, monkeypatch):
+    import psycopg
+
+    connect = psycopg.connect
+
+    def then_silent(*args, **options):
+        made = connect(*args, **options)
+        link.silent = True
+        return made
+
+    monkeypatch.setattr(psycopg, "connect", then_silent)
+    s = opened(_address(address, host="127.0.0.1", port=link.port))
+    with ThreadPoolExecutor(6) as pool:  # the others do not wait for it in turn
+        waited = list(pool.map(lambda _: _in_time(lambda: s.dashboards(ANA), StoreDown), range(6)))
+    assert max(waited) < store_pg.STATEMENT + 2, waited
+
+
+def _in_time(call, error) -> float:
+    """How long ``call`` took to fail with ``error``; a call that hangs fails the test, and does not stop it."""
+    got: list = []
+
+    def run():
+        try:
+            got.append(call())
+        except Exception as e:  # noqa: BLE001 — told apart below
+            got.append(e)
+
+    start = time.monotonic()
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(15)
+    assert got and isinstance(got[0], error), got or "it hangs"
+    return time.monotonic() - start
 
 
 # --- nothing secret in an error or the log ---------------------------------------------------------------------
@@ -441,8 +648,10 @@ def test_no_error_and_no_log_line_holds_a_secret_or_a_document(opened, address, 
     e = s.save_dashboard(ANA, doc).entry
     s.share(ANA, e.id, True, 1)
     note(lambda: s.save_dashboard(ANA, doc, e.id, 1))
-    note(lambda: s.keep_report_state(ANA, "r" * 20_000 + "".join(map(chr, range(0x4E00, 0x5E00))),
-                                     json.dumps({"a": private})))
+    with monkeypatch.context() as m:
+        m.setattr(st, "checked_state", lambda *a: None)
+        note(lambda: s.keep_report_state(ANA, "r" * 20_000 + "".join(map(chr, range(0x4E00, 0x5E00))),
+                                         json.dumps({"a": private})))
     _sql(address, "ALTER TABLE yamlboard_dashboards ADD CONSTRAINT odd CHECK (version < 3)")  # DETAIL quotes the row
     note(lambda: s.save_dashboard(ANA, doc, e.id, 2))
     _sql(address, "ALTER TABLE yamlboard_dashboards DROP COLUMN doc")
@@ -489,16 +698,33 @@ def test_the_command_from_nothing_to_nothing(opened, address, monkeypatch, capsy
     assert main(["store", "downgrade", "--to", "0", "--yes"]) == 0 and s.installed() == Installed()
 
 
+def test_the_command_makes_no_table_to_delete_from(opened, address, monkeypatch, capsys):
+    monkeypatch.setenv("YAMLBOARD_STORE", address)
+    assert main(["store", "purge"]) == 0 and "no tables yet" in capsys.readouterr().out
+    assert main(["store", "forget", "--email", "ana@example.com", "--yes"]) == 1
+    assert "no tables yet" in capsys.readouterr().err and opened().installed() == Installed()
+    assert main(["store", "upgrade"]) == 0
+    assert main(["store", "forget", "--email", "\udcff@example.com"]) == 1  # a byte of the console that is no letter
+
+
 def test_run_makes_the_tables_and_passes_the_address_on(opened, address, monkeypatch, capsys, tmp_path):
     from yamlboard import cli
 
     seen = {}
-    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    made, engine = [], store_pg._engine
+    monkeypatch.setattr(store_pg, "_engine", lambda url: made.append(engine(url)) or made[-1])
+
+    def call(cmd, env):
+        seen.update(cmd=cmd, env=env, kept=sum(e.pool.checkedin() for e in made))
+        return 0
+
+    monkeypatch.setattr(cli, "_call", call)
     monkeypatch.setenv("STORE_PASSWORD", make_url(address).password)
     url = _address(address, password="PLACE").replace("PLACE", "${STORE_PASSWORD}")
     (tmp_path / "access.yml").write_text("providers:\n  - name: idp\n")  # sign-in is asked for, however well
     assert main(["run", str(tmp_path), "--log-dir", str(tmp_path), "--store", url, "--store-keep", "90"]) == 0
     assert seen["env"]["YAMLBOARD_STORE"] == url and seen["env"]["YAMLBOARD_STORE_KEEP"] == "90"
+    assert made and seen["kept"] == 0  # no connection held while the board runs
     assert "tables are ready" in capsys.readouterr().err and opened().installed().version == LATEST
     assert not any("postgresql" in part for part in seen["cmd"])
     assert store_pg.from_env(seen["env"]) is store_pg.from_env(seen["env"])

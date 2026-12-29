@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 URL_HELP = ("the storage's PostgreSQL address, postgresql+psycopg://user:${PASSWORD}@host:5432/database "
             "(default: $YAMLBOARD_STORE)")
+EMPTY = "the storage has no tables yet: nothing is kept"
 
 
 def _days(text: str) -> int:
@@ -110,8 +111,10 @@ def at_start(args: argparse.Namespace, env: dict[str, str]) -> int:
                     "nobody can be told apart", 0)
     try:
         opened.prepare()
-    except store_pg.Unavailable as e:
-        return _say(f"warning: the board starts without its storage: {e.why}", 0)
+    except store.StoreDown as e:
+        return _say(f"warning: the board starts without its storage: {getattr(e, 'why', e)}", 0)
+    finally:
+        opened.close()  # the board is another process: this one only waits for it
     return _say(f"the storage's tables are ready ({opened.shown}). The board of this version does not use them yet", 0)
 
 
@@ -179,11 +182,18 @@ def _downgrade(opened: PostgresStore, args: argparse.Namespace) -> int:
 
 
 def _purge(opened: PostgresStore, args: argparse.Namespace) -> int:
+    if not opened.installed().version:
+        print(EMPTY)
+        return 0
     print(f"people forgotten: {opened.purge()} (no visit for {opened.keep_days} days)")
+    if why := opened.not_counted():
+        print(why)
     return 0
 
 
 def _forget(opened: PostgresStore, args: argparse.Namespace) -> int:
+    if not opened.installed().version:
+        return _say(EMPTY, 1)
     opened.prepare()
     found = opened.people(args.email)
     if not found:

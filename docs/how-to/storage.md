@@ -30,7 +30,8 @@ It needs:
 - **[sign-in](../concepts/sign-in.md)**: without `access.yml` nobody can be told apart. The board says so, and does not
   open the storage;
 - **a database or a schema of its own for each board**: the tables, all named `yamlboard_…`, go in the connection's
-  default schema.
+  default schema (the first of its `search_path` that exists). Tables further on that path are another board's, and are
+  never read or changed.
 
 ## Upgrades
 
@@ -53,6 +54,8 @@ yamlboard store downgrade --to N          # says what it would delete; --yes doe
 
 - **Going back to an older yamlboard**: stop the board, run `yamlboard store downgrade --to N` with the newer version,
   then install the older one. `--to 0` deletes every table.
+    The storage says so when a right is missing.
+
 - `yamlboard store` exits with 0 when done, 1 when the database does not answer or refuses, 2 for a mistake in the
   command, or when `--yes` is missing.
 
@@ -64,6 +67,14 @@ stops it: an address that is not PostgreSQL's, a variable that is not set, a mis
 It waits 3 s at most for a connection (for each address the host name has) and 2 s for a statement, then does not try
 again for 30 s. With the server frozen in the middle of a session, the first request took 5.0 s and the next ones no
 time (PostgreSQL 17 on the same machine, 2026-12-29).
+
+One operation that takes too long is given up without this pause: the others go on. One that meets a deadlock is done
+once more.
+
+## Limits
+
+A person keeps 200 dashboards, 100 charts set aside and the settings of 1,000 reports; past 1,000, the settings changed
+longest ago go. A document is 256 KB at most, and the id of a report or of a person 300 characters.
 
 ## Personal data
 
@@ -79,10 +90,12 @@ The tables hold personal data. Say so in your records, and to the people who use
 Never stored: a report's SQL or its results, a password or a token, a person's rights, groups or
 [row-level security](../concepts/row-level-security.md) values.
 
-- **How long**: someone who has not opened the board for 365 days is deleted, with everything above. Dashboards they
-  shared stay, without an owner. `--store-keep DAYS` (or `YAMLBOARD_STORE_KEEP`) changes the time. One replica does it,
+- **How long**: someone who has not opened the board, or changed anything on it, for 365 days is deleted, with
+  everything above. Dashboards they shared stay, without an owner. `--store-keep DAYS` (or `YAMLBOARD_STORE_KEEP`) changes the time. One replica does it,
   once a day; `yamlboard store purge` does it now, and takes the same option. **As the board does not record visits
   yet, nothing starts the daily purge in this version.**
+- **After a long stop**: when nobody opened the board for longer than this time, the days count again from the first
+  visit. Nobody is deleted before they had as long to come back, by `yamlboard store purge` either, which says so.
 - **On request**: `yamlboard store forget --email ADDRESS` lists who was last seen with this address, and deletes them
   with `--yes`. `--shared-too` deletes the dashboards they shared as well.
 - Not covered: your database's backups, and the [run log](run-log.md), which names who ran what.
@@ -90,4 +103,4 @@ Never stored: a report's SQL or its results, a password or a token, a person's r
 ## Not tried
 
 A connection pooler such as PgBouncer (the storage prepares no statement, so that one can sit between), a managed
-PostgreSQL service, a database across a network, versions other than PostgreSQL 17, Windows.
+PostgreSQL service, a database across a network, versions other than PostgreSQL 16 and 17, Windows.

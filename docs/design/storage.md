@@ -20,11 +20,11 @@ run on 2026-12-29 in one Linux container (PostgreSQL 16.16, headless Chromium), 
 
 ## Tables
 
-All in the connection's default schema. One store serves one board: give a second board its own database or schema.
+All in the connection's default schema: each transaction sets `search_path` to it alone. One store serves one board: give a second board its own database or schema.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `yamlboard_schema` | `version`, `compatible_from`, `applied_at`, `purged_at` | One row. `purged_at`: one replica purges a day |
+| `yamlboard_schema` | `version`, `compatible_from`, `applied_at`, `purged_at`, `used_at`, `back_at` | One row. `purged_at`: one replica purges a day. The last two: see Retention |
 | `yamlboard_people` | `id`, `issuer`, `subject`, `email`, `name`, `last_report`, `advanced`, `last_seen` | Unique on (`issuer`, `subject`) |
 | `yamlboard_report_states` | `person_id`, `report_id`, `state`, `updated_at` | One row per person and report; goes with the person |
 | `yamlboard_dashboards` | `id` (UUID), `owner_id`, `name`, `reports`, `doc`, `shared`, `version`, `updated_by`, `updated_at` | `reports`: the ids in `doc`, so listing reads no document. `owner_id` empties when the owner is deleted |
@@ -32,7 +32,8 @@ All in the connection's default schema. One store serves one board: give a secon
 
 - Documents are `json`, not `jsonb`: a dashboard comes out as it was saved, keys in order, so an export to Git gives a
   clean diff. `jsonb` also refuses a text holding a NUL (`\u0000`); `json` took it (measured).
-- Limits, checked before writing: 256 KB a document, 200 dashboards and 100 worklist items a person. They stop a
+- Limits, checked before writing: 256 KB a document, 200 dashboards, 100 worklist items and 1,000 report states a person (the oldest
+  goes), 300 characters an id. They stop a
   runaway, not a use: the states of the example reports' opening views take 331 to 459 bytes.
 
 ## Migrations
@@ -161,8 +162,11 @@ everyone is a reader. A change to `access.yml` counts within a minute, as today 
 - The board starts and opens every report and file dashboard. One line says that views and personal dashboards are not
   available. Only a mistake in the command stops the start: not a PostgreSQL URL, an unset variable, no driver.
 - Connecting takes 3 s at most, a statement 2 s, counted by the server, and a transaction 4 s, counted by the board: a
-  server frozen in the middle of a session counts nothing (5.0 s for the first request, measured). After a failure the process does not try again for 30 s: a server that
+  server frozen in the middle of a session counts nothing (5.0 s for the first request, measured). Signing in and
+  rolling back have limits too. After a failure the process does not try again for 30 s: a server that
   accepts and never answers cost 3.0 s per attempt (measured), which each click would otherwise pay.
+- A statement that took too long, or a deadlock, is about one operation: it fails alone, with no pause. A deadlock is
+  tried once more.
 - **A state that was not read is not written**: the defaults shown meanwhile never replace what the store holds.
 - An edited dashboard stays in the session and can be downloaded; *Save* works again when the store does.
 
@@ -172,6 +176,10 @@ everyone is a reader. A change to `access.yml` counts within a minute, as today 
   worklist and personal dashboards. Shared dashboards stay, without an owner, for admins. `--store-keep DAYS` changes
   the time.
 - The purge runs once a day at most, from whichever replica gets its lock, or with `yamlboard store purge`.
+  Its batches of 500 people shrink after a timeout; someone who cannot be deleted even alone waits for the next one.
+- `last_seen` moves with a visit, and with a write once a day. A person is deleted when both it and `back_at` are older
+  than the time to keep. `back_at` is the day of the first visit after a stop longer than that (`used_at` is the last
+  time a process saw a visit): a board switched off for a year must not delete everyone when it returns.
 - *Delete my data*, in the account menu, does it now, and asks whether to delete the shared dashboards too.
   `yamlboard store forget --email ADDRESS --yes` does it for someone who left. Database backups follow their own rules.
 

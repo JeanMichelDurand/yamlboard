@@ -59,6 +59,12 @@ class MemoryStore:
         self.people.setdefault(self._key(who), who)
         return self._key(who)
 
+    def _reader(self, who: Person) -> tuple[str, str]:
+        """``who``'s key, for a read."""
+        if who.known:
+            st.storable(who)
+        return self._key(who)
+
     @staticmethod
     def _key(who: Person) -> tuple[str, str]:
         return who.issuer, who.subject
@@ -68,14 +74,15 @@ class MemoryStore:
 
     def preferences(self, who: Person) -> Preferences:
         self._up()
-        return self.prefs.get(self._key(who), Preferences())
+        return self.prefs.get(self._reader(who), Preferences())
 
     def keep_preferences(self, who: Person, preferences: Preferences) -> None:
+        st.checked_preferences(preferences)
         self.prefs[self._me(who)] = preferences
 
     def forget(self, who: Person, shared_too: bool = False) -> None:
         self._up()
-        me = self._key(who)
+        me = self._reader(who)
         self.people.pop(me, None)
         self.prefs.pop(me, None)
         self.items.pop(me, None)
@@ -88,16 +95,19 @@ class MemoryStore:
     # --- report states
     def report_state(self, who: Person, report: str) -> str | None:
         self._up()
-        return self.states.get((self._key(who), report))
+        me = self._reader(who)
+        if who.known:
+            st.checked_report(report)
+        return self.states.get((me, report))
 
     def keep_report_state(self, who: Person, report: str, state: str | None) -> None:
-        if state is not None:
-            st.checked_state(report, state)
+        st.checked_state(report, state)
         me = self._me(who)
-        if state is None:
-            self.states.pop((me, report), None)
-        else:
-            self.states[me, report] = state
+        self.states.pop((me, report), None)
+        if state is not None:
+            self.states[me, report] = state  # the last one changed is the last one here
+            for old in [k for k in self.states if k[0] == me][:-st.MAX_STATES]:
+                del self.states[old]
 
     # --- dashboards
     def _shown(self, who: tuple[str, str] | None) -> str:
@@ -112,11 +122,13 @@ class MemoryStore:
         self._up()
         if not who.known:
             return []
+        self._reader(who)
         found = [self._entry(who, i) for i in self.boards]
         return sorted((e for e in found if e.mine or e.shared), key=lambda e: (e.name.casefold(), e.id))
 
     def dashboard(self, who: Person, id: str) -> Stored:
         self._up()
+        self._reader(who)
         id = st.valid_id(id)
         if not who.known or id not in self.boards:
             st.missing()
@@ -144,7 +156,7 @@ class MemoryStore:
             d = self._seen(who, st.Action.CHANGE, id, seen)
             d.name, d.reports, d.doc, d.updated_by, d.updated_at = name, reports, doc, me, times.now()
             d.version += 1
-        self.items[me] = [i for i in self.items.get(me, []) if i.id not in placed]
+        self.items[me] = [i for i in self.items.get(me, []) if i.id not in st.valid_ids(placed)]
         return self.dashboard(who, id)
 
     def share(self, who, id, shared, seen):
@@ -162,7 +174,7 @@ class MemoryStore:
     # --- the worklist
     def worklist(self, who: Person) -> list[Item]:
         self._up()
-        return list(self.items.get(self._key(who), []))
+        return list(self.items.get(self._reader(who), []))
 
     def add_item(self, who: Person, cell: str) -> Item:
         report, title = st.checked_cell(cell)
@@ -175,7 +187,7 @@ class MemoryStore:
 
     def remove_item(self, who: Person, id: str) -> None:
         me = self._me(who)
-        self.items[me] = [i for i in self.items.get(me, []) if i.id != id]
+        self.items[me] = [i for i in self.items.get(me, []) if i.id not in st.valid_ids([id])]
 
 
 def dashboard(name: str = "Sales", *reports: str) -> str:
@@ -230,7 +242,48 @@ class StoreContract:
         assert store.report_state(replace(ANA, subject="other"), "sales") is None
         assert store.report_state(replace(ANA, issuer="https://elsewhere.example.com"), "sales") is None
 
+    @pytest.mark.parametrize("id", ["\ud800", "a\x00", "x" * (st.MAX_ID + 1)])
+    def test_an_id_no_store_can_hold_is_refused(self, store, id):
+        for who in (replace(ANA, subject=id), replace(ANA, issuer=id)):
+            for call in (lambda w: store.visit(w), lambda w: store.preferences(w), lambda w: store.forget(w),
+                         lambda w: store.keep_preferences(w, Preferences()), lambda w: store.report_state(w, "sales"),
+                         lambda w: store.keep_report_state(w, "sales", None), lambda w: store.dashboards(w),
+                         lambda w: store.dashboard(w, str(uuid.uuid4())), lambda w: store.worklist(w),
+                         lambda w: store.save_dashboard(w, dashboard()), lambda w: store.add_item(w, cell()),
+                         lambda w: store.remove_item(w, str(uuid.uuid4()))):
+                with pytest.raises(Refused):
+                    call(who)
+        for call in (lambda: store.report_state(ANA, id), lambda: store.keep_report_state(ANA, id, None),
+                     lambda: store.keep_report_state(ANA, id, "{}"), lambda: store.add_item(ANA, cell(id)),
+                     lambda: store.keep_preferences(ANA, Preferences(id)),
+                     lambda: store.save_dashboard(ANA, dashboard("Sales", id))):
+            with pytest.raises(Refused):
+                call()
+        store.remove_item(ANA, id)
+        assert store.preferences(ANA) == Preferences() and store.worklist(ANA) == [] == store.dashboards(ANA)
+
+    def test_the_longest_id_is_kept(self, store):
+        id = "".join(chr(0x4E00 + i) for i in range(st.MAX_ID))  # 3 bytes each, and nothing to compress
+        who = replace(ANA, issuer=id, subject=id)
+        store.keep_report_state(who, id, "{}")
+        store.keep_preferences(who, Preferences(id))
+        assert store.report_state(who, id) == "{}" and store.preferences(who).last_report == id
+
+    def test_a_name_that_cannot_be_kept_is_cleaned(self, store):
+        odd = replace(ANA, email="a\ud800b", name="\ud800")
+        store.visit(odd)
+        assert store.save_dashboard(odd, dashboard("a\ud800b")).entry.name == "a b"
+        assert store.dashboards(odd)[0].owner == "a b"
+
     # --- report states
+    def test_past_the_limit_the_state_changed_longest_ago_goes(self, store, monkeypatch):
+        monkeypatch.setattr(st, "MAX_STATES", 2)
+        store.keep_report_state(BEN, "a", "{}")
+        for report in ("a", "b", "a", "c"):
+            store.keep_report_state(ANA, report, "{}")
+        assert [store.report_state(ANA, r) for r in "abc"] == ["{}", None, "{}"]
+        assert store.report_state(BEN, "a") == "{}"
+
     def test_a_report_state_comes_back_as_it_was_kept(self, store):
         state = '{"z": 1, "a": "\\u0000 é 😀",  "z2": 1.50}'
         store.keep_report_state(ANA, "finance/sales", state)
@@ -369,7 +422,7 @@ class StoreContract:
         store.remove_item(BEN, first.id)
         store.remove_item(ANA, "not an id")
         assert store.worklist(ANA) == [first, second]
-        store.remove_item(ANA, first.id)
+        store.remove_item(ANA, first.id.upper())  # an id is a UUID, however written
         store.remove_item(ANA, first.id)
         assert store.worklist(ANA) == [second]
         with pytest.raises(Refused):
@@ -383,7 +436,7 @@ class StoreContract:
         with pytest.raises(Conflict):
             store.save_dashboard(ANA, dashboard(), e.id, 7, placed=[b.id])
         assert store.worklist(ANA) == [b, c]
-        store.save_dashboard(ANA, dashboard(), e.id, 1, placed=[b.id])
+        store.save_dashboard(ANA, dashboard(), e.id, 1, placed=[b.id.upper()])
         assert store.worklist(ANA) == [c]
 
     # --- forgetting

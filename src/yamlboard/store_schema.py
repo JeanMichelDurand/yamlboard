@@ -34,7 +34,9 @@ STEPS = (
              version integer NOT NULL,
              compatible_from integer NOT NULL,
              applied_at timestamptz NOT NULL DEFAULT now(),
-             purged_at timestamptz)""",
+             purged_at timestamptz,
+             used_at timestamptz,
+             back_at timestamptz)""",
         """CREATE TABLE yamlboard_people (
              id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
              issuer text NOT NULL,
@@ -94,8 +96,10 @@ class SchemaError(Exception):
 def installed(conn: Connection) -> Installed:
     # Not to_regclass: on a connection that looked before, it went on saying "no table" after a wait for LOCK during
     # which another replica had made it (seen with 8 replicas, PostgreSQL 17). Reading pg_class does not.
-    if not conn.execute(text("SELECT count(*) FROM pg_catalog.pg_class WHERE relname = 'yamlboard_schema' "
-                             "AND pg_catalog.pg_table_is_visible(oid)")).scalar():
+    # In the connection's own schema only: further down its search_path are another board's tables.
+    if not conn.execute(text("SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = "
+                             "c.relnamespace WHERE c.relname = 'yamlboard_schema' AND n.nspname = current_schema()"
+                             )).scalar():
         return Installed()
     row = conn.execute(text("SELECT version, compatible_from FROM yamlboard_schema")).one()
     return Installed(row.version, row.compatible_from)

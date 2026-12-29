@@ -14,6 +14,7 @@ Pure: no Streamlit, no SQLAlchemy.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
 from collections.abc import MutableMapping, Sequence
@@ -41,7 +42,9 @@ KEEP_DAYS = 365  # a person who has not opened the board for as long is forgotte
 MAX_DOCUMENT = 256 * 1024  # bytes of UTF-8, for a state, a dashboard or a worklist item
 MAX_DASHBOARDS = 200  # a person
 MAX_ITEMS = 100  # a person's worklist
+MAX_STATES = 1000  # report states a person: past it, the one changed longest ago makes room for the new one
 MAX_NAME = 200  # characters
+MAX_ID = 300  # characters, for a report's id and a sign-in's issuer and subject: PostgreSQL indexes 2,704 bytes a row
 
 
 class StoreError(Exception):
@@ -50,6 +53,10 @@ class StoreError(Exception):
 
 class StoreDown(StoreError):
     """The store does not answer, or not in time. What was asked is not done, or not known to be done."""
+
+
+class Busy(StoreDown):
+    """This one took too long, or crossed another: it is not done, and the store still answers everyone else."""
 
 
 class Conflict(StoreError):
@@ -128,8 +135,9 @@ class Preferences:
 
 
 class Store(Protocol):
-    """Every method may raise ``StoreDown``; the writes, ``Refused`` too. A read of what is not kept gives nothing,
-    and nor does any read for ``NOBODY``: without a sign-in, not even the shared dashboards open."""
+    """Every method may raise ``StoreDown``; the writes, ``Refused`` too, and so does a read about a person or a
+    report whose id no store could hold. A read of what is not kept gives nothing, and nor does any read for
+    ``NOBODY``: without a sign-in, not even the shared dashboards open."""
 
     keeps_reports: bool  # False: the browser keeps the report states, or nobody
     keeps_dashboards: bool  # False: dashboards are files; no *Save* on the board, no *Share*
@@ -146,7 +154,7 @@ class Store(Protocol):
         """A saved view file's content for this one report (``settings.dumps(settings.export(...))``); None: none."""
 
     def keep_report_state(self, who: Person, report: str, state: str | None) -> None:
-        """In place of the one kept; None forgets it."""
+        """In place of the one kept; None forgets it. Past ``MAX_STATES``, the one changed longest ago goes."""
 
     def dashboards(self, who: Person) -> list[Entry]:
         """Theirs and the shared ones, by name."""
@@ -222,6 +230,18 @@ def identified(who: Person) -> None:
     """``Refused`` for ``NOBODY``, whom a store cannot tell from anyone else."""
     if not who.known:
         raise Refused("Nothing is kept for someone who is not signed in.")
+    storable(who)
+
+
+def storable(who: Person) -> None:
+    """``Refused`` when a store cannot hold ``who``'s identity."""
+    if not (_plain(who.issuer) and _plain(who.subject)):
+        raise Refused("Nothing can be kept for this sign-in: its id is too long, or has characters that cannot be kept.")
+
+
+def _plain(id: str) -> bool:
+    """Whether ``id`` can be a key: no control character, no half of a surrogate pair, not too long to index."""
+    return id.isprintable() and len(id) <= MAX_ID
 
 
 def _not_json(constant: str) -> NoReturn:
@@ -251,17 +271,27 @@ def label(text: Any, instead: str) -> str:
 
 def _report_of(cell: Any) -> str:
     """The report a cell names. A stored cell is complete: ``Refused`` when its view is a file's path."""
-    if not isinstance(cell, dict) or not isinstance(cell.get("report"), str) or not cell["report"].isprintable():
+    if not isinstance(cell, dict) or not isinstance(cell.get("report"), str) or not _plain(cell["report"]):
         raise Refused("A chart that names no report cannot be kept.")
     if not isinstance(cell.get("view") or {}, dict):
         raise Refused("A chart whose view is in a file cannot be kept: its view must be written in.")
     return cell["report"]
 
 
-def checked_state(report: str, text: str) -> None:
-    if not report or not report.isprintable():
+def checked_report(report: str) -> None:
+    if not report or not _plain(report):
         raise Refused("This cannot be kept: it names no report.")
-    _document(text)
+
+
+def checked_state(report: str, text: str | None) -> None:
+    checked_report(report)
+    if text is not None:
+        _document(text)
+
+
+def checked_preferences(preferences: Preferences) -> None:
+    if preferences.last_report is not None:
+        checked_report(preferences.last_report)
 
 
 def checked_dashboard(text: str) -> tuple[str, tuple[str, ...]]:
@@ -291,6 +321,15 @@ def valid_id(id: str) -> str:
         return str(uuid.UUID(id))
     except (ValueError, AttributeError, TypeError):
         missing()
+
+
+def valid_ids(ids: Sequence[str]) -> list[str]:
+    """Those that are ids, as ``valid_id`` writes them: the others name nothing."""
+    out = []
+    for i in ids:
+        with contextlib.suppress(Missing):
+            out.append(valid_id(i))
+    return out
 
 
 def missing() -> NoReturn:
