@@ -32,6 +32,7 @@ from yamlboard.schema import (
     ChartFormat,
     ChartType,
     Empty,
+    FieldType,
     Grain,
     Report,
     Share,
@@ -78,6 +79,7 @@ ADDITIVE = (Aggregation.COUNT, Aggregation.COUNT_DISTINCT, Aggregation.SUM)
 # these aggregations: a sum of averages or of distinct counts means nothing.
 LINE, PART, WHOLE = "__line", "__part", "__whole"
 LINE_COLUMNS = (LINE, PART, WHOLE)
+LINE_NAME = "__line_name"  # the line's name, on the same rows
 SHARE_CHARTS = (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
 SUMMED = (Aggregation.COUNT, Aggregation.SUM)
 LINE_COLOR = "#C2185B"  # not one of the palette's
@@ -248,13 +250,17 @@ def picked(df: pd.DataFrame, report: Report, state: Mapping[str, Any], x: str, c
     return out
 
 
-def share_label(s: Share) -> str:
-    """The share line's name: its own, else ``Share of A, B`` (``Share of A, B, C +2``)."""
+def share_label(s: Share, known: Sequence[Any] | None = None) -> str:
+    """The share line's name: its own, else ``Share of A, B`` (``Share of A, B, C +2``). ``known``: the only values it
+    may name (``add_share``), the others are counted."""
     if s.label:
         return s.label
-    names = ", ".join(value_key(v) for v in s.values[:LABEL_VALUES])
+    named = (s.values if known is None else known)[:LABEL_VALUES]
+    if not named:
+        return "Share of the listed values"
+    names = ", ".join(value_key(v) for v in named)
     names = names if len(names) <= LABEL_CHARS else names[:LABEL_CHARS - 1] + "…"
-    return f"Share of {names}" + (f" +{len(s.values) - LABEL_VALUES}" if len(s.values) > LABEL_VALUES else "")
+    return f"Share of {names}" + (f" +{len(s.values) - len(named)}" if len(s.values) > len(named) else "")
 
 
 def no_share(report: Report, kind: ChartType, measures: Sequence[q.Measure], color: str | None) -> str | None:
@@ -271,25 +277,30 @@ def no_share(report: Report, kind: ChartType, measures: Sequence[q.Measure], col
     return "the chart is split by a date" if report.field_map[color].type.temporal else None
 
 
-def _listed(values: pd.Series, listed: Sequence[Any]) -> pd.Series:
-    """Which of a split field's values the share line adds up, compared as the legend writes them."""
-    names = {value_key(int(v) if isinstance(v, float) and v.is_integer() else v) for v in listed if v is not None}
-    empty = values.isna()
-    return (_text(values, False, None).isin(names) & ~empty) | (empty if None in listed else False)
+def _listed(values: pd.Series, ftype: FieldType, listed: Sequence[Any]) -> pd.Series:
+    """Which of a split field's values the share line adds up (``query.same_as``)."""
+    wanted = {q.same_as(ftype, v) for v in listed}
+    return pd.Series([q.same_as(ftype, v) in wanted for v in values], index=values.index, dtype=bool)
 
 
 def add_share(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure],
               color: str | None, fmt: ChartFormat, truncated: bool = False) -> tuple[pd.DataFrame, list[str]]:
     """``df``, the whole result before ``fill``, with the share line's columns, and what the page says of it: why
     there is no line, or what it leaves out. A row group with no total, a zero one or a negative amount has no
-    share: a gap. ``truncated``: the result was cut, so its last row group misses values: a gap too."""
+    share: a gap. ``truncated``: the result was cut, so its last row group misses values: a gap too. In a report with
+    row-level security, a listed value the reader's rows do not hold is counted, never named: it may be of rows they
+    must not know of."""
     s = fmt.share
     if s is None or (color is not None and s.field != color):
         return df, []
     if why := no_share(report, kind, measures, color):
-        return df, [f"No {share_label(s)} line: {why}."]
+        return df, [f"No {'share' if report.reader_values and not s.label else share_label(s)} line: {why}."]
     y = pd.to_numeric(df[measures[0].alias]).astype(float)
-    listed = _listed(df[color], s.values)
+    ftype = report.field_map[color].type
+    listed = _listed(df[color], ftype, s.values)
+    held = {q.same_as(ftype, v) for v in df[color].unique()}
+    absent = [v for v in s.values if q.same_as(ftype, v) not in held]
+    label = share_label(s, [v for v in s.values if v not in absent] if report.reader_values else None)
     by = df[x]
     part = y.where(listed).groupby(by, dropna=False).transform("sum")
     whole = y.groupby(by, dropna=False).transform("sum")
@@ -298,13 +309,15 @@ def add_share(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure
     if truncated and len(df):
         last = by.iloc[-1]
         known &= ~(by.isna() if pd.isna(last) else by == last)
-    out = df.assign(**{LINE: (100 * part / whole.where(known)), PART: part.where(known), WHOLE: whole.where(known)})
+    out = df.assign(**{LINE: (100 * part / whole.where(known)), PART: part.where(known), WHOLE: whole.where(known),
+                       LINE_NAME: label})
     notes = []
     if below := by[negative].nunique(dropna=False):
-        notes.append(f"{share_label(s)}: {below:,} without a share, for a negative amount.")
-    absent = [value_key(v) for v in s.values if not _listed(df[color], [v]).any()]
+        notes.append(f"{label}: {below:,} without a share, for a negative amount.")
     if absent and len(df):
-        notes.append(f"{share_label(s)}: not in these rows: {', '.join(absent)}.")
+        notes.append(f"{label}: {len(absent)} of its values {'is' if len(absent) == 1 else 'are'} not in these rows."
+                     if report.reader_values else
+                     f"{label}: not in these rows: {', '.join(value_key(v) for v in absent)}.")
     return out, notes
 
 
@@ -313,7 +326,8 @@ def split_share(df: pd.DataFrame, x: str) -> tuple[pd.DataFrame, pd.DataFrame | 
     if LINE not in df:
         return df, None
     line = df.groupby(x, dropna=False, sort=False)[list(LINE_COLUMNS)].max().reset_index()  # a row of ``fill`` has none
-    return df.drop(columns=list(LINE_COLUMNS)), line
+    line[LINE_NAME] = next(iter(df[LINE_NAME].dropna()), "")
+    return df.drop(columns=[*LINE_COLUMNS, LINE_NAME]), line
 
 
 def share_axis(a: AxisDef) -> tuple[AxisDef, float, float]:
@@ -325,10 +339,10 @@ def share_axis(a: AxisDef) -> tuple[AxisDef, float, float]:
     return AxisDef(decimals=a.decimals, prefix=a.prefix, suffix="%" + a.suffix[:7]), lo, hi
 
 
-def share_titles(report: Report, measure: q.Measure, s: Share) -> tuple[str, str, str]:
+def share_titles(report: Report, measure: q.Measure, line: pd.DataFrame) -> tuple[str, str, str]:
     """The tooltip's lines: the share, and the two amounts behind it."""
     y = measure_label(report, measure)
-    return share_label(s), f"{y}, those values", f"{y}, all"
+    return str(line[LINE_NAME].iloc[0]) if len(line) else "", f"{y}, those values", f"{y}, all"
 
 
 def share_text(line: pd.DataFrame) -> pd.Series:
@@ -490,7 +504,8 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     chart = _build(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt, legend_width)
     if line is not None:
         _, values = legend(df, kind, report, x, color, x_grain, color_grain)
-        widths = [min(len(str(v)) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, share_label(fmt.share))]
+        name, *_ = share_titles(report, measures[0], line)
+        widths = [min(len(str(v)) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, name)]
         beside = max(widths[:-1], default=0) * len(values) + widths[-1] <= legend_width
         return _over(chart, line, kind, report, x, measures[0], color, x_grain, selectable, fmt,
                      "top" if beside else "bottom", legend_width)
@@ -509,10 +524,10 @@ def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report,
     is its own (a stroke's), so a click on it is not one on a split value: at ``orient``, under the chart where the
     values' leaves no room beside it (Vega would cut it). The clicks are the columns'."""
     percent = kind in PERCENT
-    s, field = fmt.share, report.field_map[x]
-    label, part, whole = share_titles(report, measure, s)
-    text, name = "__line_text", "__line_name"
-    data = line.assign(**{text: share_text(line), name: label})
+    field = report.field_map[x]
+    label, part, whole = share_titles(report, measure, line)
+    text, name = "__line_text", LINE_NAME
+    data = line.assign(**{text: share_text(line)})
     if field.type.temporal and x_grain:
         data[x] = times.period_label(data[x], x_grain)
     if percent:

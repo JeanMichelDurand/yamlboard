@@ -46,6 +46,19 @@ cannot be defined.
 A reader no rule matches gets **no rows**, never all of them: the list is empty and `IN (NULL)` matches nothing. The
 report says so: "Your account gives you no rows in this report."
 
+## A share line
+
+[`view.share`](views.md#a-share-line) lists values in the YAML, and a reader's rows may not hold them all. The page
+does not name the missing ones: it says how many ("2 of its values are not in these rows"), leaves them out of the
+picker and of the line's default name, and a saved view does not write them. As long as the reader does not change the
+values, the line, the saved view included, follows the report's list; once changed, it is the reader's own.
+
+Two things still show what you write: the `label`, which every reader sees, and a dashboard's JSON file, which holds
+the values its author picked, for whoever downloads or edits it.
+
+If none of the listed values is in a reader's rows, the picker is empty and the line stays at 0%: the reader cannot
+take it away, except by picking a value and removing it.
+
 ## Checks and limits
 
 | Case | `yamlboard validate` | Board |

@@ -66,6 +66,14 @@ Problem`). Readers pick the values in the chart's format (the sliders icon), *Sh
 - Its axis is the secondary one, 0 to 100%: `view.axes.secondary` sets `min` and `max` (in percent), `decimals`,
   `prefix` and `suffix`; `log` and `units` do not apply. In a 100% chart, the line uses the chart's own axis.
 
+- Values are compared as the split field's type: `true` is also the `1` of a database without booleans. Quote a text
+  value that YAML reads as a boolean (`"No"`, `"Yes"`, `"On"`): unquoted, it is refused. Whole numbers over 2^53 in a
+  split that also has empty values are not matched: such a column is read as floating-point numbers.
+- A view saved without a line opens without one. A saved view that says nothing of it, as one saved before 1.9, opens
+  on the report's own line.
+- With [row-level security](row-level-security.md#a-share-line), listed values missing from the reader's rows are
+  counted, not named.
+
 A click on the line does nothing; a click on a column still filters.
 
 ## Empty cells

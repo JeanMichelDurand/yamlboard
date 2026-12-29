@@ -1,6 +1,8 @@
 """The share line (``view.share``): its figures, worked by hand, where it is refused, both engines, and the pages."""
 
 import json
+import sqlite3
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -10,7 +12,18 @@ from pydantic import ValidationError
 
 from yamlboard import charts, dashboards, settings
 from yamlboard import query as q
-from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Share
+from yamlboard.schema import (
+    Aggregation,
+    AxisDef,
+    AxisSide,
+    ChartFormat,
+    ChartType,
+    Empty,
+    FieldType,
+    Grain,
+    Report,
+    Share,
+)
 
 APP = Path(__file__).parent.parent / "src" / "yamlboard" / "app.py"
 STACKED = ChartType.COLUMN_STACKED
@@ -75,6 +88,18 @@ def test_integers_read_as_floats():
     assert line(df, [1], split="level") == [25.0]
 
 
+@pytest.mark.parametrize(("ftype", "read", "listed", "same"), [
+    ("boolean", 1, True, True), ("boolean", 0, False, True), ("boolean", 0, True, False),
+    ("boolean", 1.0, True, True), ("boolean", Decimal(1), True, True), ("boolean", Decimal(0), False, True),
+    ("boolean", "Y", True, True), ("boolean", "0", False, True), ("boolean", b"\x01", True, True),
+    ("boolean", b"\x00", False, True), ("boolean", None, False, False), ("boolean", float("nan"), None, True),
+    ("integer", Decimal(7), 7, True), ("integer", 7.0, 7, True), ("integer", 2**60 + 1, 2**60, False),
+    ("number", Decimal("1.50"), 1.5, True), ("number", "1.5", 1.5, True),
+    ("string", "1.0", "1", False), ("string", "", None, False), ("string", "(empty)", None, False)])
+def test_a_value_is_compared_as_its_field_s_type(ftype, read, listed, same):
+    assert (q.same_as(FieldType(ftype), read) == q.same_as(FieldType(ftype), listed)) is same
+
+
 def test_a_negative_amount_has_no_share():
     df = frame(("2026-01-01", "Incident", 30), ("2026-01-01", "Request", -20), ("2026-02-01", "Incident", 1), measure=SUM)
     out, notes = shared(df, ["Incident"], measures=[SUM])
@@ -123,6 +148,15 @@ def test_the_default_label_is_short():
 def test_refused_at_load(share, view, why):
     with pytest.raises(ValidationError, match=why):
         report(share, **view)
+
+
+@pytest.mark.parametrize(("word", "quoted"), [("No", '["No"]'), ("yes", '["Yes"]')])
+def test_an_unquoted_no_is_refused_on_a_text_field(word, quoted):
+    values = __import__("yaml").safe_load(f"[{word}]")
+    with pytest.raises(ValidationError) as e:
+        report({"values": values})
+    assert "quote it" in str(e.value) and quoted in str(e.value)
+    assert report({"values": [word]}).view.share.values == (word,)
 
 
 def test_one_value_and_null_are_read():
@@ -214,6 +248,28 @@ def test_a_wrong_share_in_a_file_is_left_out(bad):
     assert not [k for k in keys if ":share:" in k] and skipped
 
 
+def test_an_opened_view_does_not_keep_the_line_on_screen():
+    """No ``share`` key (saved before 1.9): the report's own. A 1.9 view saved without a line: none."""
+    on_screen = {"t:col": "cat", "t:share:cat": ["Request"]}
+    for r, own in ((report(), None), (report(SHARE), Share("cat", ("Incident", "Problem"), "% bad"))):
+        def opened(section, r=r):
+            keys, skipped = settings.restore(json.dumps({"yamlboard_settings": 1, "reports": {"t": section}}), {"t": r})[:2]
+            assert not skipped
+            return settings.format_of(on_screen | settings.over_page(keys, [r]), r)[0].share
+
+        assert opened({"chart": "column-stacked"}) == own
+        assert opened(settings.export({"t:share:cat": []}, {"t": r})["reports"]["t"]) is None
+        assert opened({"share": {"cat": ["Change"]}}).values == ("Change",)
+    assert settings.over_page({"other:chart": 1}, [report()]) == {"other:chart": 1}      # not in the file: untouched
+
+
+def test_a_boolean_is_written_as_yaml_reads_it():
+    r = Report.model_validate(__import__("yaml").safe_load(FLAGS.replace("LISTED", "true")))
+    assert settings.view_of({"f:share:flag": [1, None]}, r)["share"] == {"values": [True, None]}
+    text = settings.view_of({"t:row": "day", "t:col": "cat", "t:share:cat": [True]}, report())["share"]
+    assert text == {"values": ["True"]} and report(text)
+
+
 def test_a_view_written_as_yaml_loads_back():
     r = report(SHARE)
     out = settings.view_of({"t:row": "day", "t:col": "cat", "t:share:cat": ["Request"]}, r)
@@ -227,6 +283,51 @@ def test_a_dashboard_cell_keeps_it():
 
 
 # -- the pages
+
+FLAGS = """
+id: f
+title: F
+datasource: db
+sql: select day, flag from t
+fields:
+  - {name: day, type: date, label: Day, filterable: true, groupable: true, grains: all}
+  - {name: flag, type: boolean, label: Flag, filterable: true, groupable: true}
+view: {rows: [day], columns: [flag], grains: {day: month}, chart: column-stacked, share: {values: [LISTED]}}
+"""
+
+
+@pytest.mark.parametrize(("listed", "percent"), [("true", 75.0), ("false", 25.0)])
+def test_a_boolean_split_of_a_database_without_booleans(monkeypatch, tmp_path, listed, percent):
+    """SQLite gives 0 and 1: the line, the picker, a saved view and its opening all take them for false and true."""
+    from streamlit.testing.v1 import AppTest
+
+    with sqlite3.connect(tmp_path / "f.sqlite") as db:
+        db.execute("create table t (day date, flag boolean)")
+        db.executemany("insert into t values ('2026-01-05', ?)", [(1,), (1,), (1,), (0,)])
+    db.close()
+    (tmp_path / "datasources.yml").write_text(f'db: "sqlite:///{tmp_path}/f.sqlite"\n')
+    (tmp_path / "f.yml").write_text(FLAGS.replace("LISTED", listed))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    r = Report.model_validate(__import__("yaml").safe_load(FLAGS.replace("LISTED", listed)))
+
+    def percents(state):
+        df = pd.DataFrame({"day": pd.to_datetime(["2026-01-01"] * 2), "flag": [0, 1], ROWS.alias: [1, 3]})
+        out, notes = charts.add_share(df, STACKED, r, "day", [ROWS], "flag", settings.format_of(state, r)[0])
+        assert not notes
+        return charts.split_share(out, "day")[1][charts.LINE].tolist()
+
+    assert len(spec_of(at)["layer"]) == 2 and not [c for c in at.caption if "not in these rows" in c.value]
+    picker = at.multiselect(key="f:share:flag")
+    assert len(picker.options) == 2 and len(picker.value) == 1                 # true is not offered beside 1
+    assert percents({"f:share:flag": picker.value}) == percents({}) == [percent]
+    saved = settings.export({"f:share:flag": picker.value}, {"f": r})
+    keys, skipped = settings.restore(json.dumps(saved), {"f": r})[:2]
+    assert not skipped and percents(keys) == [percent]
+    other = [v for v in (0, 1) if v != picker.value[0]]
+    assert len(spec_of(picker.set_value(other).run())["layer"]) == 2
+    assert at.multiselect(key="f:share:flag").value == other
+
 
 TICKETS = """
 id: t

@@ -177,7 +177,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         except settings.SettingsError as e:
             state["settings_msg"] = ("error", f"{upload.name}: {e}")
             return
-        state.update(keys)
+        state.update(settings.over_page(keys, reports.values()))
         state["settings_msg"] = ("warning" if skipped else "success",
                                  f"Imported {upload.name}." + "".join(f"\n- skipped {s}" for s in skipped))
 
@@ -660,8 +660,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     def format_chart(shown: list[q.Measure], drawn: Mapping[str, ChartType], split: str | None,
                      split_values: list[Any]) -> None:
-        """The chart's format: the share line of some of the ``split`` field's values; empty cells; with several measures, each one's chart and axis; each axis's bounds,
-        scale and labels. Opens on the view's own (``view.empty``, ``view.measures``, ``view.axes``)."""
+        """The chart's format: the share line of some of the ``split`` field's values; empty cells; with several
+        measures, each one's chart and axis; each axis's bounds, scale and labels. Opens on the view's own (``view.empty``, ``view.measures``, ``view.axes``)."""
         state = st.session_state
         defaults = settings.format_keys(report)
         for m in shown:
@@ -669,12 +669,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             defaults.setdefault(f"{rid}:series_axis:{m.alias}", AxisSide.PRIMARY)
         share_key = f"{rid}:share:{split}"
         can_share = charts.no_share(report, kind, shown, split) is None
-        if can_share:
-            defaults.setdefault(share_key, [])
         for k, v in defaults.items():
             state.setdefault(k, v)  # not each widget's `value`: an opened view or a YAML edit sets them
         if can_share:
-            offered = list(dict.fromkeys([*split_values, *state[share_key]]))  # a value a filter took away stays
+            offered = settings.share_choices(state, report, split, split_values)
             st.multiselect(f"Share line: {title(split)}", offered, key=share_key, placeholder="No line", **KEEP,
                            format_func=lambda v: "(empty)" if v is None else str(v),
                            help="A line over the columns: the share of these values, added up, in each one's total.")
@@ -706,7 +704,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             fmt, _ = settings.format_of(state, report)
             if {fmt.axis_of(m.alias) for m in shown} == set(AxisSide):
                 sides.append(AxisSide.SECONDARY)
-        shares = can_share and bool(state[share_key]) and kind not in charts.PERCENT  # its axis is the second one
+        shares = can_share and settings.format_of(state, report)[0].share is not None and kind not in charts.PERCENT  # its axis is the second one
         if shares:
             sides.append(AxisSide.SECONDARY)
         for side in sides:
@@ -842,7 +840,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                       on_pick=pick if selectable else None,
                                       height=FOCUS_CHART_HEIGHT if focus else "content")
                     if selectable:
-                        st.caption(chart_engine.click_hint(bool(drawn)))
+                        st.caption(chart_engine.click_hint(bool(drawn), charts.LINE in chart_df))
                     for note in said:
                         st.caption(note)
             if "Pivot" in modes:

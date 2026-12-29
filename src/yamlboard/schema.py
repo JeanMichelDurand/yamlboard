@@ -1037,6 +1037,10 @@ class Report(_Model):
                     coerce_value(fields[self.view.columns[0]].type, v, self.view.columns[0])
                 except NotAllowed as e:
                     problems.append(f"view.share: {e}")
+                if isinstance(v, bool) and fields[self.view.columns[0]].type is FieldType.STRING:
+                    word = "Yes" if v else "No"
+                    problems.append(f"view.share: YAML reads an unquoted Yes, No, On, Off, True or False as true or false: "
+                                    f"quote it (values: [\"{word}\"]), or give {self.view.columns[0]!r} `type: boolean`")
 
             for vf in self.view.filters:
                 try:

@@ -224,7 +224,7 @@ def _over(figure: go.Figure, line: pd.DataFrame, kind: ChartType, report: Report
           x_grain: Grain | None, fmt: ChartFormat) -> None:
     """``charts._over``: the share ``line`` over the columns, on the right or on the one axis of a 100% chart."""
     percent = kind in charts.PERCENT
-    label, part, whole = charts.share_titles(report, measure, fmt.share)
+    label, part, whole = charts.share_titles(report, measure, line)
     rows, positions, _ = _category(line, report, x, x_grain, True)
     shown = [_escape(v) for v in charts._text(rows[x], report.field_map[x].type.temporal, x_grain)]
     nothing = [None] * len(rows)
