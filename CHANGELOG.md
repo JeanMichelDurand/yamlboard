@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Added
+- **`yamlboard run REPORTS --edit`: the board, with editing.** Whoever opens it writes the folder's files and runs SQL,
+  so it listens on this machine only, and does not start on a folder with access rules. Without `--edit`, nothing
+  changes.
+- **Build a dashboard by dragging reports onto it.** *New dashboard* and *Edit*, on the Dashboards page, open an editor:
+  drag a report from the list, move and resize the charts with the mouse, a finger or the keyboard, and set what the
+  selected one shows (title, chart, values, grouping, period), with the real charts below. With `--edit`, *Save* writes
+  the file, and never over someone else's change; without it, the dashboard is downloaded. It replaces *Edit layout*.
+- Two dashboards with the same name are both listed, with their files' names; one hid the other.
+- What yamlboard does not know in a dashboard's file is kept when it is saved.
 - **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
   tables that will keep each person's report settings and dashboards, and `yamlboard store
   upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
@@ -21,6 +30,7 @@
   preview but NULL is written `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`: it gets date steps and periods.
 - *Save* in the dev app took a DuckDB file or a workbook reached through a symbolic link and `..` for another file than
   the one it opens, and could add a second entry for it to `datasources.yml` or name an entry that is another file.
+- With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
 
 ## 1.9.0 (2026-12-29)
 

@@ -18,6 +18,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 DB_URLS = {"postgres": "YAMLBOARD_TEST_PG_URL", "mariadb": "YAMLBOARD_TEST_MARIADB_URL",
            "oracle": "YAMLBOARD_TEST_ORACLE_URL", "snowflake": "YAMLBOARD_TEST_SNOWFLAKE_URL",
            "timescale": "YAMLBOARD_TEST_TIMESCALE_URL"}
+# ``@pytest.mark.browser``: the test drives a browser with Playwright, and runs only when this names one (chromium,
+# firefox, webkit). ``browser`` in YAMLBOARD_TEST_REQUIRE does as for a database.
+BROWSER = "YAMLBOARD_TEST_BROWSER"
 
 
 def db_url(name: str) -> str | None:
@@ -25,10 +28,10 @@ def db_url(name: str) -> str | None:
 
 
 def pytest_configure(config):
-    unknown = set(_required()) - set(DB_URLS)
+    unknown = set(_required()) - set(DB_URLS) - {"browser"}
     if unknown:
         raise pytest.UsageError(f"YAMLBOARD_TEST_REQUIRE: unknown database {', '.join(sorted(unknown))}; "
-                                f"known: {', '.join(DB_URLS)}")
+                                f"known: {', '.join([*DB_URLS, 'browser'])}")
 
 
 def _required() -> list[str]:
@@ -36,6 +39,10 @@ def _required() -> list[str]:
 
 
 def pytest_runtest_setup(item):
+    if item.get_closest_marker("browser") and not os.environ.get(BROWSER):
+        if "browser" in _required():
+            pytest.fail(f"{BROWSER} not set, and YAMLBOARD_TEST_REQUIRE lists browser")
+        pytest.skip(f"{BROWSER} not set")
     for mark in item.iter_markers("db"):
         name = mark.args[0]
         if name not in DB_URLS:

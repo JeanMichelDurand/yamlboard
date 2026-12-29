@@ -23,6 +23,7 @@ from yamlboard import (
     chart_engine,
     data_tests,
     discover,
+    editing,
     logs,
     rest,
     store_cmd,
@@ -431,12 +432,30 @@ def _chart_engine(env: dict[str, str], args: argparse.Namespace) -> None:
     env[chart_engine.VAR] = name
 
 
+def _no_edit(reports: str | None) -> str | None:
+    """Why the board cannot edit ``reports``; None: it can."""
+    if not reports:
+        return "name the folder of reports to edit"
+    if not Path(reports).is_dir():
+        return f"{reports} is not a folder"
+    if editing.has_access_rules(Path(reports)):
+        return (f"{reports} has access rules ({access.ACCESS_FILE}), which do not say who may edit. Edit a copy of the "
+                "folder without them, or the files themselves")
+    return None
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
+    if args.edit and (why := _no_edit(args.reports)):
+        print(f"yamlboard run --edit: {why}", file=sys.stderr)
+        return 2
     env = dict(os.environ)
-    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR):  # set from the arguments only, whatever the shell says
+    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.reports:
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
+        if args.edit:
+            env[editing.EDIT_VAR] = "1"
+            _loopback_or_warn(env, extra, "the board started with --edit")
     else:
         # No folder named: the board starts empty and imports one. An imported folder's reports run their SQL here
         # and its datasources.yml reads this machine's files and ${VAR}: on this machine only, as `dev`.
@@ -803,6 +822,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
                    "$YAMLBOARD_CHARTS, else vega)")
     store_cmd.add_options(p)
+    p.add_argument("--edit", action="store_true", help="edit the reports and dashboards from their pages. Whoever "
+                   "opens the board then writes these files and runs SQL: it listens on this machine only")
 
     p = sub.add_parser("dev", help="open the dev app: browse a database or a file, test a query, draft a report YAML")
     source = p.add_mutually_exclusive_group()

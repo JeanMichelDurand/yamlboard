@@ -36,6 +36,9 @@ for PostgreSQL,
 ```bash
 uv sync --all-extras
 YAMLBOARD_TEST_PG_URL=postgresql+psycopg://user:pw@localhost/db uv run pytest -m db
+
+# the dashboard editor in a real browser (once: uv run --group browser playwright install chromium)
+YAMLBOARD_TEST_BROWSER=chromium uv run --group browser pytest -m browser
 ```
 
 The other databases and their containers are in [docs/development.md](docs/development.md).

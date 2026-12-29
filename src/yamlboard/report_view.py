@@ -125,18 +125,21 @@ def key_class(key: str) -> str:
 
 
 def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
-         defaults: Mapping[str, Any] | None = None, on_address: Callable[[], None] | None = None) -> None:
+         defaults: Mapping[str, Any] | None = None, on_address: Callable[[], None] | None = None,
+         actions: Callable[[Any], None] | None = None) -> None:
     """``report`` on the database at ``url`` (each source's with ``sources``: ``Workspace.url``), its
     queries run by ``source``; ``reports``: those an opened view may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
     report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored.
     ``on_address``: called once the page address holds this run's filters, periods and parameters.
+    ``actions``: draws the page's own buttons in the row of tools beside the title, which it is given.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
     with logs.context(report=report.id):
-        _show(report, url, reports, advanced, source, defaults, on_address)
+        _show(report, url, reports, advanced, source, defaults, on_address, actions)
 
 
 def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
-          defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None) -> None:
+          defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None,
+          actions: Callable[[Any], None] | None) -> None:
     rid = report.id
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
@@ -274,6 +277,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     with tools.popover(":material/folder_open:", help="Open a saved view", type="tertiary"):
         st.file_uploader("Open a saved view", type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
                          on_change=import_settings)
+    if actions:
+        actions(tools)
     focus_key = f"{rid}:focus"  # the view shown full screen, if any
     if report.description and not st.session_state.get(focus_key):
         st.caption(report.description)

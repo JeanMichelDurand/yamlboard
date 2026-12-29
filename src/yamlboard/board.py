@@ -239,7 +239,7 @@ def can_import() -> bool:
 
 
 # The previous folder's choices: a report id, a dashboard label, a dashboard opened or made from it.
-FOLDER_STATE = ("report", "dashboard", "dashboard_opened", "dashboard_json")
+FOLDER_STATE = ("report", "dashboard", "dashboard_opened", "dashboard_json", "dash:draft", "dash:incoming")
 
 
 def import_folder() -> None:
