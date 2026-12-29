@@ -7,7 +7,7 @@ description: "Every key of a yamlboard report file and of access.yml, with its t
 
 # Report YAML and access.yml reference
 
-Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources` and `alerts` and in `access.yml`. The older French key names a report may use are listed with each key.
+Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
 
 ## Report {#report}
 
@@ -18,7 +18,7 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `description` | text | none | A line under the title |
 | `active` | boolean | `true` | `false` hides the report (also read as `actif`) |
 | `datasource` | text | `default` | A connection's name in `datasources.yml`; not with `sources` |
-| `sources` | mapping of text to [sources.NAME](#sources) | none | Queries on several datasources, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table |
+| `sources` | mapping of text to [sources.NAME](#sources) | none | Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table |
 | `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet |
 | `snippets` | mapping of text to text | none | SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder |
 | `parameters` | list of [parameters[]](#parameters) | none | The values bound into the SQL (also read as `customParameters`) |
@@ -38,14 +38,111 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 
 ## sources.NAME {#sources}
 
-A table of a joined report: a query run on its own datasource, its rows loaded into the in-memory DuckDB where the report's `sql` joins them. Aggregate and filter here, not after: every row it returns is loaded.
+A table of a report with `sources`: a query on a database, or a `request` to an API, one of them. Its rows are loaded into the in-memory DuckDB where the report's `sql` reads them. Aggregate and filter here, not after: every row it returns is loaded.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `datasource` | text | required | A connection's name in `datasources.yml` |
-| `sql` | text | required | The query, in that database's SQL; `:name` binds a parameter of the report, `:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a snippet |
-| `types` | mapping of text to one of [types](#types) | none | The type of a column its database does not say, by column name: a date SQLite keeps as text, a column that can be all empty |
+| `sql` | text | none | The query, in that database's SQL; `:name` binds a parameter of the report, `:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a snippet |
+| `request` | [sources.NAME.request](#request) | none | What to ask of a REST or GraphQL API, in place of `sql` |
+| `types` | mapping of text to one of [types](#types) | none | The type of a column its datasource does not say, by column name: a date SQLite keeps as text, a column that can be all empty |
 | `max_rows` | integer | `200000` | The most rows it may return: past it, the report fails, it is never cut |
+
+## sources.NAME.request {#request}
+
+What a source asks of an API datasource. `:name` in `path`, `query`, `body` and `variables` is a report parameter's value, encoded; `\:` is a colon.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `path` | text | none | Added to the datasource's address: `/api/now/table/incident`. A parameter fills a segment, never adds one |
+| `method` | `GET` or `POST` | none | `GET`, or `POST` with a `body` or a `graphql` query |
+| `query` | mapping of text to any | none | The values after the `?`, by name; a list repeats the name |
+| `body` | any | none | The JSON sent by a POST |
+| `graphql` | text | none | A GraphQL query, sent by POST; parameters go in `variables`, never in its text |
+| `variables` | mapping of text to any | none | The GraphQL query's variables |
+| `optional` | list of text | none | Parameters whose value is left out of the request when the reader gives none. Any other parameter without a value stops the request: left out, it would bring every row |
+| `allow_in_text` | text | none | A text parameter written inside a longer text, as in `state=:state`, may hold letters, digits and `_-.@` only, so that it cannot add a condition. These characters are allowed too, a space for example: only those that mean nothing in the API's query language |
+| `timestamps` | `iso` or `space` or `epoch` or `epoch_ms` | `iso` | How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, `epoch` seconds, `epoch_ms` milliseconds |
+| `records` | text | none | Path in the answer to its rows: `result`, `data.issues.nodes`. Without it, the answer itself |
+| `error` | text | none | Path in the answer to an error an API reports with a 200: a value there stops the request |
+| `fields` | mapping of text to [sources.NAME.request.fields.NAME](#requestfields) | none | The columns to keep: a list of names, or `column: path`, or `column: {path: ..., type: ...}`. Without it, every value, an object's as `object_key`, a list as JSON text |
+| `paging` | [request.paging, type: offset](#paging-offset) or [request.paging, type: page](#paging-page) or [request.paging, type: next_link](#paging-next-link) or [request.paging, type: link_header](#paging-link-header) or [request.paging, type: cursor](#paging-cursor) | none | How the next pages are asked for: `type: offset`, `page`, `next_link`, `link_header` or `cursor`. Without it, one request |
+
+## sources.NAME.request.fields.NAME {#requestfields}
+
+A column read from each row of the answer.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `path` | text | required | Path to the value in the row: `assignee.name`, `labels.0` |
+| `type` | `string` or `integer` or `number` or `decimal` or `boolean` or `date` or `timestamp` | none | What the value is converted to: string, integer, number, decimal, boolean, date or timestamp (UTC when it gives no zone); an empty text is then NULL, except for a string. `decimal`, `integer` and `string` keep every digit, `number` about 16. Without it, the value as the answer has it, a number with a point as `number` |
+
+## request.paging, type: offset {#paging-offset}
+
+Each page asks for `size` rows from a row number.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `offset` | required | `offset` |
+| `max_pages` | integer | `200` | More pages than this is an error |
+| `into` | `query` or `body` | `query` | Where the paging values go; a GraphQL request always puts them in its variables |
+| `total` | text | none | Path in the answer to the number of rows of all the pages: the last page is then known. Without it, pages are read until an empty one |
+| `total_header` | text | none | The same number, from a header such as `X-Total-Count` |
+| `offset` | text | `offset` | The value that takes the number of rows to skip |
+| `limit` | text | `limit` | The value that takes the number of rows of a page |
+| `size` | integer | `100` | Rows asked for per page, no more than the API allows |
+| `hidden_rows` | boolean | `false` | The total counts rows the account may not read, which the pages leave out (ServiceNow does): fewer rows than the total is then a warning. Without it, an error |
+
+## request.paging, type: page {#paging-page}
+
+Each page is asked for by its number.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `page` | required | `page` |
+| `max_pages` | integer | `200` | More pages than this is an error |
+| `into` | `query` or `body` | `query` | Where the paging values go; a GraphQL request always puts them in its variables |
+| `total` | text | none | Path in the answer to the number of rows of all the pages: the last page is then known. Without it, pages are read until an empty one |
+| `total_header` | text | none | The same number, from a header such as `X-Total-Count` |
+| `page` | text | `page` | The value that takes the page's number |
+| `first` | integer | `1` | The first page's number |
+| `size_param` | text | none | The value that takes the number of rows of a page |
+| `size` | integer | none | Rows of a page; needed with `size_param` and with a total |
+
+## request.paging, type: next_link {#paging-next-link}
+
+The answer holds the address of the next page.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `next_link` | required | `next_link` |
+| `path` | text | required | Path in the answer to the next page's address; the last page has none |
+| `max_pages` | integer | `200` | More pages than this is an error |
+| `size` | integer | none | Rows the request asks for per page, when it does (it is not sent): a first page this full that says nothing of a next one is an error, not a warning |
+
+## request.paging, type: link_header {#paging-link-header}
+
+The `Link` header holds the address of the next page (`rel="next"`).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `link_header` | required | `link_header` |
+| `max_pages` | integer | `200` | More pages than this is an error |
+| `size` | integer | none | Rows the request asks for per page, when it does (it is not sent): a first page this full that says nothing of a next one is an error, not a warning |
+
+## request.paging, type: cursor {#paging-cursor}
+
+The answer holds a cursor to send back for the next page.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `cursor` | required | `cursor` |
+| `cursor` | text | required | Path in the answer to the next page's cursor |
+| `max_pages` | integer | `200` | More pages than this is an error |
+| `size` | integer | none | Rows the request asks for per page, when it does (it is not sent): a first page this full that says nothing of a next one is an error, not a warning |
+| `param` | text | `cursor` | The value that takes the cursor (a GraphQL request: its variable) |
+| `more` | text | none | Path in the answer to whether there is a next page, such as `data.issues.pageInfo.hasNextPage`. Without it, no cursor means the end |
+| `into` | `query` or `body` | `query` | Where the cursor goes; a GraphQL request always puts it in its variables |
 
 ## parameters[] {#parameters}
 
@@ -262,6 +359,61 @@ The bars of the Gantt view: each row is a bar from its `start` to its `end`, on 
 | `color` | text | none | A field whose value colours the bar |
 | `planned_start` | text | none | The field of the planned start; with `planned_end`, draws the plan behind the bar |
 | `planned_end` | text | none | The field of the planned end |
+
+## datasources.yml: NAME, an API {#api}
+
+An API datasource: an entry of `datasources.yml` with `api:`. Texts keep their `${VAR}` until a request is sent, so `validate` needs no secret.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `api` | text | required | The API's address, https; every request stays on this host. May end with a path the requests' paths are added to |
+| `auth` | [NAME.auth, type: bearer](#auth-bearer) or [NAME.auth, type: api_key](#auth-api-key) or [NAME.auth, type: basic](#auth-basic) or [NAME.auth, type: oauth2](#auth-oauth2) | none | The sign-in: `type: bearer`, `api_key`, `basic` or `oauth2` (client credentials); without it, none |
+| `headers` | mapping of text to text | none | Headers sent with every request |
+| `timeout` | number | `30` | Seconds one request may take |
+| `total_timeout` | number | `300` | Seconds all the pages may take, waits included |
+| `allow_http` | boolean | `false` | Accept an http:// address on another machine: the data and the credentials then travel unencrypted |
+
+## NAME.auth, type: bearer {#auth-bearer}
+
+A token sent as `Authorization: Bearer`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `bearer` | required | `bearer` |
+| `token` | text | required | The token; `${VAR}` reads it from the environment |
+
+## NAME.auth, type: api_key {#auth-api-key}
+
+A key sent in a header.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `api_key` | required | `api_key` |
+| `header` | text | required | The header that carries the key, such as `X-Api-Key` |
+| `key` | text | required | The key; `${VAR}` reads it from the environment |
+
+## NAME.auth, type: basic {#auth-basic}
+
+A user and a password (HTTP Basic).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `basic` | required | `basic` |
+| `user` | text | required | The user name |
+| `password` | text | required | The password; `${VAR}` reads it from the environment |
+
+## NAME.auth, type: oauth2 {#auth-oauth2}
+
+OAuth 2.0 client credentials: a token for the application, asked for again when it expires.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `type` | `oauth2` | required | `oauth2` |
+| `token_url` | text | required | Where the token is asked for; https, as the API's address |
+| `client_id` | text | required | The application's id |
+| `client_secret` | text | required | The application's secret; `${VAR}` reads it from the environment |
+| `scope` | text | none | The scopes asked for, separated by spaces |
+| `credentials` | `body` or `header` | `body` | Where the id and the secret go in the token request: its `body`, or a Basic `header` |
 
 ## access.yml {#accessyml}
 

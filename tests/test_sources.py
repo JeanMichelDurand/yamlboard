@@ -437,11 +437,11 @@ def loads(monkeypatch):
 
     seen, real = Loads(), sources._load_source
 
-    def spy(s):
+    def spy(s, notes):
         seen.append(s)
         if seen.hold:
             assert seen.hold.wait(20)
-        return real(s)
+        return real(s, notes)
 
     monkeypatch.setattr(sources, "_load_source", spy)
     return seen
@@ -541,7 +541,7 @@ def test_a_page_that_is_gone_starts_no_load_and_one_begun_is_kept(loads):
     gone.clear()
     two = q.Joined((make("a"), make("b")))
     real = sources._load_source
-    sources._load_source = lambda s: gone.set() or real(s)  # rerun while the first source loads
+    sources._load_source = lambda s, notes: gone.set() or real(s, notes)  # rerun while the first source loads
     try:
         with eng.abandoned_when(gone):
             engine = sources.engine_at(two)
@@ -576,9 +576,9 @@ def test_a_load_that_outlasts_its_slot_serves_the_page(loads, monkeypatch, cache
     monkeypatch.setattr(sources.time, "time", lambda: now[0])
     spy = sources._load_source
 
-    def slow(s):
+    def slow(s, notes):
         now[0] += 1.5
-        return spy(s)
+        return spy(s, notes)
 
     monkeypatch.setattr(sources, "_load_source", slow)
     for _ in range(6):
@@ -712,7 +712,7 @@ def test_a_failed_load_gives_its_memory_back_at_once(monkeypatch, error):
 
     made = []
 
-    def load(s):
+    def load(s, notes):
         if error and made:
             raise error("full")
         made.append(weakref.ref(t := Table()))

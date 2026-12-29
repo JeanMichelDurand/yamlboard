@@ -163,7 +163,7 @@ def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None]
     advanced = st.sidebar.toggle("Advanced mode", key="advanced", help="Adds the pivot view and the SQL of each result.")
     if report.sources:
         if joined is None:
-            st.info("This report joins several datasources (`sources`). yamlboard lite runs in your browser, which "
+            st.info("This report reads its datasources through `sources`. yamlboard lite runs in your browser, which "
                     "cannot reach them: open the report with `yamlboard run` or `yamlboard dev`.",
                     icon=":material/link_off:")
             st.stop()

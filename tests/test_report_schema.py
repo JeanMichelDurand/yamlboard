@@ -109,10 +109,23 @@ VALUES = [None, True, False, 0, 1, 2, 7, -1, 1.5, 86401, "", "x", "a", "yes", "O
           {"lat": "a", "lon": "a"}, {"source": "a", "target": "a"}]
 
 BASE = {"id": "r", "title": "R", "sql": "select 1 as a", "result_columns": [{"name": "a"}]}
+
+
+def _asking(request):
+    return {**BASE, "sources": {"a": {"datasource": "d", "request": request}}}
+
+
 # Where a definition sits in a report, as a function of the node under test, and that node when nothing is wrong.
 PLACES = {
     "Report": (lambda n: n, BASE),
     "SourceDef": (lambda n: {**BASE, "sources": {"a": n}}, {"datasource": "d", "sql": "select 1"}),
+    "Request": (lambda n: _asking(n), {}),
+    "Column": (lambda n: _asking({"fields": {"a": n}}), {"path": "a"}),
+    "OffsetPaging": (lambda n: _asking({"paging": n}), {"type": "offset"}),
+    "PagePaging": (lambda n: _asking({"paging": n}), {"type": "page"}),
+    "NextLinkPaging": (lambda n: _asking({"paging": n}), {"type": "next_link", "path": "a"}),
+    "LinkHeaderPaging": (lambda n: _asking({"paging": n}), {"type": "link_header"}),
+    "CursorPaging": (lambda n: _asking({"paging": n}), {"type": "cursor", "cursor": "a"}),
     "FieldDef": (lambda n: {**BASE, "result_columns": [n]}, {"name": "a"}),
     "Parameter": (lambda n: {**BASE, "parameters": [n]}, {"name": "a"}),
     "ParamRange": (lambda n: {**BASE, "ranges": [n]}, {"start": "a", "end": "a"}),
@@ -136,7 +149,9 @@ OBJECTS = {"Report": SCHEMA, **{k: v for k, v in SCHEMA["$defs"].items() if "pro
 
 
 COMPARES = re.compile(r"grains need a|need a numeric field|the axis's min|a log scale's bounds|is above max"
-                      r"|takes only one condition|outside: ")
+                      r"|takes only one condition|outside: "
+                      r"|`size` is needed with|`hidden_rows` needs|`into: body` needs|paging: two values of the same"
+                      r"|go with `graphql`|optional: |paging sets|needs `method: POST`")
 
 
 def _loader_refuses(doc) -> list[str]:
@@ -240,4 +255,4 @@ def test_an_editor_is_offered_no_older_name():
         for rule in node.get("allOf", ()):  # the language server offers what a `then` names, too
             offered |= {k for k, p in rule.get("then", {}).get("properties", {}).items() if not p.get("doNotSuggest")}
         assert not offered & {"mapping", "filtrage", "paramsId", "uniqueName", "slice", "options", "right", "fields",
-                              "actif"}, name
+                              "actif"} - ({"fields"} if name == "Request" else set()), name

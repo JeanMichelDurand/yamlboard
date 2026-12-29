@@ -14,15 +14,22 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel
+from pydantic import AliasChoices, BaseModel, SecretStr
 from pydantic_core import PydanticUndefined
 
-from yamlboard import access, query, schema
+from yamlboard import access, query, rest, schema
 
-# The models, in the order of the page: a report, its parts, then access.yml. Title and anchor of each section.
+# The models, in the order of the page: a report, its parts, an API of datasources.yml, then access.yml. Title and anchor of each section.
 MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.Report, "Report", "report"),
     (schema.SourceDef, "sources.NAME", "sources"),
+    (rest.Request, "sources.NAME.request", "request"),
+    (rest.Column, "sources.NAME.request.fields.NAME", "requestfields"),
+    (rest.OffsetPaging, "request.paging, type: offset", "paging-offset"),
+    (rest.PagePaging, "request.paging, type: page", "paging-page"),
+    (rest.NextLinkPaging, "request.paging, type: next_link", "paging-next-link"),
+    (rest.LinkHeaderPaging, "request.paging, type: link_header", "paging-link-header"),
+    (rest.CursorPaging, "request.paging, type: cursor", "paging-cursor"),
     (schema.Parameter, "parameters[]", "parameters"),
     (schema.ParamRange, "ranges[]", "ranges"),
     (schema.ParamRule, "rules[]", "rules"),
@@ -40,6 +47,11 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.MapDef, "map", "map"),
     (schema.GraphDef, "graph", "graph"),
     (schema.GanttDef, "gantt", "gantt"),
+    (rest.ApiSource, "datasources.yml: NAME, an API", "api"),
+    (rest.Bearer, "NAME.auth, type: bearer", "auth-bearer"),
+    (rest.ApiKey, "NAME.auth, type: api_key", "auth-api-key"),
+    (rest.Basic, "NAME.auth, type: basic", "auth-basic"),
+    (rest.OAuth2, "NAME.auth, type: oauth2", "auth-oauth2"),
     (access.Access, "access.yml", "accessyml"),
     (access.Who, "Who: allow and each right", "who"),
     (access.ReaderRule, "reader rules (reader.NAME[])", "reader-rules"),
@@ -75,6 +87,8 @@ def keys(model: type[BaseModel]) -> list[tuple[str, tuple[str, ...], Any]]:
         else:  # no alias, or one name (access.yml's `reader` is the field `reader_rules`)
             names = (alias if isinstance(alias, str) else name,)
         out.append((names[0], names[1:], info))
+    if model.__module__ == rest.__name__:  # what must be written first: inherited keys would come before `type`
+        out.sort(key=lambda key: key[2].default is not PydanticUndefined)
     return out
 
 
@@ -88,11 +102,13 @@ def _type(t: Any) -> str:
         return f"list of {_type(args[0])}"
     if origin is dict:
         return f"mapping of {_type(args[0])} to {_type(args[1])}"
+    if origin is typing.Literal:
+        return " or ".join(f"`{a}`" for a in args)
     if t in _MODEL_LINKS:
         return _MODEL_LINKS[t]
     if t in _ENUM_LINKS:
         return _ENUM_LINKS[t]
-    return {str: "text", bool: "boolean", int: "integer", float: "number", Any: "any"}.get(t, getattr(t, "__name__", str(t)))
+    return {str: "text", SecretStr: "text", bool: "boolean", int: "integer", float: "number", Any: "any"}.get(t, getattr(t, "__name__", str(t)))
 
 
 def _default(info: Any) -> str:
@@ -148,7 +164,7 @@ def render() -> str:
         "# Report YAML and access.yml reference",
         "",
         ("Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in "
-         "its `sources` and `alerts` and in `access.yml`. The older French key names a report may use are listed with each key."),
+         "its `sources` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key."),
         "",
     ]
     for model, title, anchor in MODELS:
