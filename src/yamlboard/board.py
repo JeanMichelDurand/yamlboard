@@ -329,8 +329,8 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
 
 
 def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
-    """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves is logged too. ``ttl``: the
-    report's ``cache``, None to use the board's."""
+    """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
+    is logged too. ``ttl``: the report's ``cache``, None to use the board's."""
     slot = cache_key(own=ttl)
     place = _now(place, cache_ttl(own=ttl), slot)
     with logged_reader(), logs.watch_runs() as fresh:

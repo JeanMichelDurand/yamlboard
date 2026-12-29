@@ -14,7 +14,7 @@ yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--sel
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
-yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
+yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR] [--charts ENGINE]
 yamlboard schema [-o FILE]
 yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all]

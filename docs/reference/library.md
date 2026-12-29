@@ -25,6 +25,10 @@ stmt = q.aggregate(report, dialect_of(engine), params,
 df = run(engine, stmt)
 ```
 
+For a report that [joins several datasources](../how-to/join-datasources.md), the engine is a DuckDB with their rows,
+loaded for these parameters: `engine = sources.engine_at(q.place(report, ws.url(report), params))`, with
+`from yamlboard import sources`. It works for any other report too.
+
 Drafting a report from a query, without the dev app:
 
 ```python

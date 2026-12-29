@@ -807,13 +807,14 @@ class SourceDef(_Strict):
                              "snippet")
     types: dict[str, FieldType] = F({}, description="The type of a column its database does not say, by column name: "
                                                     "a date SQLite keeps as text, a column that can be all empty")
-    max_rows: int = F(SOURCE_ROWS, gt=0, strict=True, description="The most rows it may return: past it, the report fails, it is "
-                                                     "never cut")
+    max_rows: int = F(SOURCE_ROWS, gt=0, strict=True,
+                      description="The most rows it may return: past it, the report fails, it is never cut")
 
     @field_validator("types", mode="before")
     @classmethod
     def _types(cls, v: Any) -> Any:
-        return {k: _normalise(t, _TYPE_ALIASES) for k, t in v.items()} if isinstance(v, dict) else {} if v is None else v
+        return ({k: _normalise(t, _TYPE_ALIASES) for k, t in v.items()} if isinstance(v, dict)
+                else {} if v is None else v)
 
     @property
     def binds(self) -> set[str]:

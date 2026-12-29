@@ -32,6 +32,9 @@ live:
   cache: off
 ```
 
+A report that [joins several datasources](join-datasources.md) takes the shortest `cache` among them, the board's own
+counting for a datasource that sets none. The rows it loaded are kept as long as its results.
+
 ## What keys a cached result
 
 A result is reused only for the same datasource, the same SQL and the same bound values: the report's parameters,

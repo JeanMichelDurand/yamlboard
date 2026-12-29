@@ -44,7 +44,9 @@ The `Joined` is also what keys the board's result cache, where the URL was.
 - A source binds `:reader_<name>` as a report does, only as `IN (:reader_x)`. No value for the reader gives
   `IN (NULL)`: the source loads no row. `reader_values` lists what the sources bind too, so `validate`, the board
   without sign-in, `export`, `alert` and `test` refuse such a report as they refuse any other.
-- The identity of a load is compared value by value, never as a hash: no collision can hand over another reader's rows.
+- The identity of a load is compared value by value, never by a hash alone: no collision can hand over another
+  reader's rows. The board's cache of results, above it, keys on the same identity with Streamlit's hash, as it does
+  the binds of any report.
 - Each load is a DuckDB database of its own, not a schema or a table prefix in a shared one.
 
 ## Cache
@@ -53,8 +55,11 @@ The report's `cache` sets how long a load is reused, as for a result: both end a
 is never older than `cache`. The refresh button loads again. With `cache: off`, or on the command line, a load is
 reused for 10 seconds: one page runs several statements, which must read the same rows.
 
-A report without a `cache` takes the shortest one among its sources' datasources, and the board's default when one
-of them sets none and the default is shorter.
+A report without a `cache` takes the shortest one among its sources' datasources, the board's default counting for each
+that sets none.
+
+At most 300 MB of loads are kept, all readers together; past it, the least recently used go. A load that is no longer
+fresh is dropped at the next load.
 
 Cells of a dashboard that need the same rows wait for one load. If it fails, they all show its error.
 
@@ -73,8 +78,7 @@ The rows arrive as Python values, and a table needs a type per column. In order:
 
 - `SourceDef` takes `request` beside `sql`, exactly one of them, and its `binds` also covers the request.
 - `query.place` gives an API source a query of its own kind, with the values of its binds in it.
-- `sources._load` calls `rest.fetch` for that kind and hands the rows to `Table`, which already takes mappings
-  (`Table.add_dicts`): a key missing from a row is NULL, and a column of `types` exists even with no row.
+- `sources._load_source` calls `rest.fetch` for that kind and hands the rows to `sources.from_dicts`: a key missing from a row is NULL, and a column of `types` exists even with no row.
 
 ## What differs from the first contract
 
@@ -87,5 +91,6 @@ The rows arrive as Python values, and a table needs a type per column. In order:
 
 ## Not done
 
+- `check --probe-only` loads the sources: the join cannot be compiled without their columns.
 - Sources load one after the other, not at once.
 - No time limit on a source's query, as for any report's.
