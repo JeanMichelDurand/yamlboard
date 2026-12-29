@@ -7,7 +7,7 @@
   `aggregations` (its name, a label, the fields or types it applies to), and readers pick it next to sum, avg and count: in
   the board on both chart engines, dashboards, saved views, links, exports and alerts. The function takes one argument
   and returns a number. A chart that would add its results up (pie, percent, stacked with a split) says so in place of a
-  wrong figure. `yamlboard check` runs each one. See `docs/how-to/aggregations.md`.
+  wrong figure, unless the report declares the function `additive`. `yamlboard check` runs each one. See `docs/how-to/aggregations.md`.
 - `yamlboard --version`.
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.

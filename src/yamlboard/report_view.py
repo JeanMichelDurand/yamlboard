@@ -866,7 +866,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         m = chosen[0]
         label = measure_label(report, m)
         named = label[:1].lower() + label[1:]  # in a sentence: "the average of Power (kW)"
-        if m.aggregation not in q.MAP_AGGREGATIONS:
+        if not q.map_takes(report, m):
             st.info(f"A map cannot show the {named}: a cluster of places could not combine it. Pick a "
                     "count, a sum, an average, a min or a max.", icon=":material/map:")
             return

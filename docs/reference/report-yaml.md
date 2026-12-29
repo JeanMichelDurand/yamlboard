@@ -227,6 +227,7 @@ An aggregate function of the report's database that readers may pick beside sum 
 | `function` | text | required | Its name in the database: `name` or `schema.name`. A part in double quotes keeps its case; another is folded as the database does |
 | `label` | text | none | What the board shows, as in `Weighted margin of Amount`; default: its name here |
 | `returns` | one of [types](#types) | `number` | The type of its result: `number` or `integer` |
+| `additive` | boolean | `false` | The results of the parts add up to the whole's, as a sum's do: it may then be drawn where parts are added (pie, percent, stacked, share line, map), and is 0 where there is no row |
 | `fields` | list of text | none | The fields it applies to. One that lists its `measures` must list it too |
 | `types` | list of one of [types](#types) | none | The field types it applies to: every shown field of the type that lists no `measures`, or lists it |
 

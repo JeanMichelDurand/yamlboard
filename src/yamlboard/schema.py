@@ -559,6 +559,9 @@ class AggregationDef(_Strict):
     label: str | None = F(None, min_length=1, max_length=60,
                           description="What the board shows, as in `Weighted margin of Amount`; default: its name here")
     returns: FieldType = F(FieldType.NUMBER, description="The type of its result: `number` or `integer`")
+    additive: bool = F(False, description=(
+        "The results of the parts add up to the whole's, as a sum's do: it may then be drawn where parts are added (pie, "
+        "percent, stacked, share line, map), and is 0 where there is no row"))
     fields: tuple[str, ...] = F((), description="The fields it applies to. One that lists its `measures` must list it too")
     types: tuple[FieldType, ...] = F((), description="The field types it applies to: every shown field of the type that "
                                                      "lists no `measures`, or lists it")

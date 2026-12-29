@@ -908,10 +908,15 @@ def map_grid(levels: Mapping[str, Any]) -> float:
     return GRID[-1]
 
 
+def map_takes(report: Report, measure: Measure) -> bool:
+    """Whether a map can show it: its clusters combine the cells' values."""
+    return measure.aggregation in MAP_AGGREGATIONS or additive(report, measure.aggregation)
+
+
 def _map_measure(report: Report, measure: Measure | None) -> Measure:
     measure = measure or Measure()
     _check_measure(report, measure)
-    if measure.aggregation not in MAP_AGGREGATIONS:
+    if not map_takes(report, measure):
         raise NotAllowed(f"a map cannot show a {measure.aggregation.value}: its clusters could not combine it")
     return measure
 
@@ -930,6 +935,8 @@ def map_points(
     measure = _map_measure(report, measure)
     b = _Builder(report, dialect, params, columns_map)
     q = b.d.quote
+    if additive(report, measure.aggregation):
+        return _function_points(b, report, filters, measure)
     select = [f"{b.col(lat)} AS {q('yb_lat')}", f"{b.col(lon)} AS {q('yb_lon')}", f"1 AS {q('yb_n')}"]
     if measure.field != "*":
         col, agg = b.col(measure.field), measure.aggregation
@@ -942,6 +949,23 @@ def map_points(
     if report.map.label:
         select.append(f"{b.col(report.map.label)} AS {q('yb_label')}")
     sql = [f"SELECT {', '.join(select)}", b.source(), _placed(b, report, filters), dialect.limit(MAX_CELLS + 1)]
+    return Statement("\n".join(s for s in sql if s), b.binds)
+
+
+def _function_points(b: _Builder, report: Report, filters: Sequence[Filter], measure: Measure) -> Statement:
+    """``map_points`` of a report's own aggregation: a row's part is what the function gives of that row alone, not its
+    value, so each row is a group."""
+    lat, lon = _map_fields(report)
+    q = b.d.quote
+    label = report.map.label
+    columns = {"yb_lat": lat, "yb_lon": lon, "yb_v": measure.field, **({"yb_label": label} if label else {})}
+    rows = ", ".join(f"{b.col(f)} AS {q(name)}" for name, f in columns.items())
+    of_row = b.d.custom_aggregate(report.aggregations[measure.aggregation].function, q("yb_v"))
+    select = [f"min({q('yb_lat')}) AS {q('yb_lat')}", f"min({q('yb_lon')}) AS {q('yb_lon')}", f"1 AS {q('yb_n')}",
+              f"{of_row} AS {q('yb_s')}", *([f"min({q('yb_label')}) AS {q('yb_label')}"] if label else [])]
+    sql = [f"SELECT {', '.join(select)}",
+           f"FROM (SELECT {rows}, row_number() OVER (ORDER BY NULL) AS {q('yb_row')}", b.source(),
+           _placed(b, report, filters), ") yb_rows", f"GROUP BY {q('yb_row')}", b.d.limit(MAX_CELLS + 1)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -969,6 +993,8 @@ def map_cells(
         col, agg = b.col(measure.field), measure.aggregation
         if agg in (Aggregation.SUM, Aggregation.AVG):
             select.append(f"sum({col}) AS {b.d.quote('yb_s')}")
+        if additive(report, agg):
+            select.append(f"{b.measure_expr(measure)} AS {b.d.quote('yb_s')}")
         if agg in (Aggregation.COUNT, Aggregation.AVG):
             select.append(f"count({col}) AS {b.d.quote('yb_c')}")
         if agg in (Aggregation.MIN, Aggregation.MAX):
@@ -1089,9 +1115,16 @@ def view_measures(report: Report) -> list[Measure]:
 PERCENT_CHARTS = (ChartType.COLUMN_PERCENT, ChartType.BAR_PERCENT)
 
 
-def adds_up(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: ChartFormat | None = None) -> Measure | None:
+def additive(report: Report, aggregation: Aggregation | CustomAggregation) -> bool:
+    """Whether it is one of the report's own ``aggregations`` whose results the author says add up."""
+    return aggregation in report.aggregations and report.aggregations[aggregation].additive
+
+
+def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split: bool,
+            fmt: ChartFormat | None = None) -> Measure | None:
     """The first measure of the report's own ``aggregations`` that a ``kind`` chart would add up with others, as the
-    slices of a whole or the parts of a stack: nothing says that the function's results can be. None: none."""
+    slices of a whole or the parts of a stack, when its author does not say that its results can be (``additive``).
+    None: none."""
     if kind.one_dimension:
         parts = measures[:1]
     elif len(measures) > 1:  # each a series: the bars of a stacked chart are its parts, not its lines and areas
@@ -1101,7 +1134,11 @@ def adds_up(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: Char
         parts = bars if kind in PERCENT_CHARTS or len(bars) > 1 else []
     else:
         parts = measures if kind in PERCENT_CHARTS or (split and (kind.stacked or kind is ChartType.AREA)) else []
-    return next((m for m in parts if not isinstance(m.aggregation, Aggregation)), None)
+    return next((m for m in parts if _unsummable(report, m)), None)
+
+
+def _unsummable(report: Report, m: Measure) -> bool:
+    return not isinstance(m.aggregation, Aggregation) and not additive(report, m.aggregation)
 
 
 def view_problem(report: Report) -> str | None:
@@ -1111,11 +1148,12 @@ def view_problem(report: Report) -> str | None:
         return None
     measures = view_measures(report)
     split = bool(view.columns) and view.columns[0] != view.rows[0] and len(measures) == 1
-    if m := adds_up(view.chart, measures, split, view.chart_format()):
-        return (f"view.chart: a {view.chart.value} chart{' with a split' if split else ''} adds up its parts, which "
-                f"{m.aggregation.value} of {m.field!r} cannot be: use column, bar or line")
-    if view.share and split and not isinstance(measures[0].aggregation, Aggregation):
-        return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} cannot be added up"
+    if m := adds_up(report, view.chart, measures, split, view.chart_format()):
+        return (f"view.chart: a {view.chart.value} chart{' with a split' if split else ''} adds up its parts, and "
+                f"{m.aggregation.value} of {m.field!r} is not said to be additive: use column, bar or line, or set "
+                f"aggregations.{m.aggregation.value}.additive if its results add up")
+    if view.share and split and _unsummable(report, measures[0]):
+        return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} is not said to be additive"
     return None
 
 

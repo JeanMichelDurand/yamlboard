@@ -15,12 +15,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 from tests.conftest import db_url
-from yamlboard import alerts, chart_engine, charts, discover, report_schema, settings
+from yamlboard import alerts, chart_engine, charts, discover, maps, report_schema, settings
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.dialects import for_name
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, run
-from yamlboard.schema import Aggregation, ChartType, CustomAggregation, FieldType, Report, parse_report
+from yamlboard.schema import Aggregation, ChartType, CustomAggregation, Empty, FieldType, Report, parse_report
 
 APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
 GEO = CustomAggregation("geo_mean")
@@ -169,6 +169,7 @@ def test_a_report_on_another_database_does_not_open(tmp_path):
 
 # --- the charts --------------------------------------------------------------------------------------------------
 
+ADDITIVE = {"geo_mean": {**FUNCTION, "additive": True}}
 G, S = q.Measure("amount", GEO), q.Measure("amount", Aggregation.SUM)
 
 
@@ -183,6 +184,7 @@ G, S = q.Measure("amount", GEO), q.Measure("amount", Aggregation.SUM)
 def test_a_chart_that_adds_parts_up_is_refused(kind, measures, split, drawn):
     why = charts.adds_up(report(), kind, measures, split)
     assert (why is None) == drawn
+    assert charts.adds_up(report(ADDITIVE), kind, measures, split) is None
     assert drawn or "Geometric mean of Amount cannot be added up" in why
 
 
@@ -204,6 +206,51 @@ def test_a_view_that_opens_on_a_refused_chart_does_not_load():
     refused("view.chart: a pie chart adds up", view={**view, "chart": "pie"})
     refused("view.chart: a column-stacked chart with a split", view={**view, "columns": ["channel"], "chart": "column-stacked"})
     assert report(view={**view, "columns": ["channel"], "chart": "column"})
+
+
+def test_an_additive_function_is_drawn_and_shared_as_a_sum():
+    view = {"rows": ["region"], "columns": ["channel"], "measures": [{"field": "amount", "aggregation": "geo_mean"}],
+            "chart": "column-stacked", "share": {"values": ["web"]}}
+    r = report(ADDITIVE, view=view)
+    assert charts.no_share(r, ChartType.COLUMN_STACKED, [G], "channel") is None
+    refused("not said to be additive", view=view)
+    refused("view.share: geo_mean of 'amount'", view={**view, "chart": "column"})
+    df = pd.DataFrame({"region": ["N", "N", "S"], "channel": ["web", "shop", "web"], G.alias: [1.0, 2.0, 3.0]})
+    for functions, empty in ((ADDITIVE, 0.0), (None, None)):
+        filled = charts.fill(df, ChartType.COLUMN, report(functions), "region", [G], "channel", None, Empty.ZERO)
+        value = filled[(filled.region == "S") & (filled.channel == "shop")][G.alias].iloc[0]
+        assert value == empty if empty is not None else pd.isna(value)
+
+
+PLACES = "select * from (values (48.0, 2.0, 'a', 3.0), (48.0, 2.0, 'b', 4.0), (10.0, 5.0, 'c', 5.0)) t(lat, lon, name, v)"
+PLACE_FIELDS = [{"name": "lat", "type": "number"}, {"name": "lon", "type": "number"}, {"name": "name"},
+                {"name": "v", "type": "number"}]
+
+
+def _places(function, additive=True, sql=PLACES):
+    return report({"geo_mean": {"function": function, "fields": ["v"], "additive": additive}}, PLACE_FIELDS, sql=sql,
+                  map={"lat": "lat", "lon": "lon", "label": "name"})
+
+
+def _mapped(engine, r):
+    """The function on each row alone, and on each place."""
+    d, cmap, m = dialect_of(engine), columns_for(engine, r, {}), q.Measure("v", GEO)
+    points = run(engine, q.map_points(r, d, {}, [], m, columns_map=cmap))
+    cells = run(engine, q.map_cells(r, d, {}, q.GRID[0], [], m, columns_map=cmap))
+    return ({n: float(s) for n, s in zip(points.yb_label, points.yb_s, strict=True)},
+            sorted(float(s) for s in cells.yb_s))
+
+
+def test_a_map_shows_an_additive_function_by_row_and_by_place(folder):
+    engine = engine_for(f"duckdb:///{folder.parent / 'sales.duckdb'}")
+    with duckdb.connect(str(folder.parent / "sales.duckdb")) as con:
+        con.execute("create macro fin.squares(x) as sum(x * x)")
+    r, m = _places("fin.squares"), q.Measure("v", GEO)
+    assert _mapped(engine, r) == ({"a": 9.0, "b": 16.0, "c": 25.0}, [25.0, 25.0])  # not the row's own value
+    assert q.map_takes(r, m) and maps.map_measure("v", GEO, "x").additive
+    assert not q.map_takes(_places("fin.squares", False), m)
+    with pytest.raises(q.NotAllowed, match="a map cannot show"):
+        q.map_points(_places("fin.squares", False), for_name("duckdb"), {}, [], m)
 
 
 # --- on DuckDB, end to end ---------------------------------------------------------------------------------------
@@ -375,6 +422,8 @@ def test_an_aggregate_of_postgresql(tmp_path, capsys):
         con.exec_driver_sql("create schema yb_udf")
         con.exec_driver_sql('create aggregate yb_udf."Product"(numeric) (sfunc = numeric_mul, stype = numeric, initcond = 1)')
     try:
+        points, cells = _mapped(engine_for(url), _places('yb_udf."Product"', sql=PLACES.replace(".0", "::numeric")))
+        assert points == {"a": 3.0, "b": 4.0, "c": 5.0} and cells == [5.0, 12.0]
         _check_on(url, 'YB_UDF."Product"', "select r as region, v::numeric as amount from "
                   "(values ('N', 2), ('N', 8), ('S', 5), ('S', 20)) t(r, v)", tmp_path, capsys)
     finally:
@@ -436,6 +485,10 @@ def test_an_aggregate_of_oracle(tmp_path, capsys):
         con.exec_driver_sql("create or replace function yb_product(x number) return number aggregate using yb_product_t;")
         owner = con.exec_driver_sql("select user from dual").scalar_one()
     try:
+        places = " union all ".join(f"select {lat} as lat, {lon} as lon, '{n}' as name, {v} as v from dual"
+                                    for lat, lon, n, v in ((48, 2, "a", 3), (48, 2, "b", 4), (10, 5, "c", 5)))
+        assert _mapped(engine_for(url), _places("yb_product", sql=places)) == (
+            {"a": 3.0, "b": 4.0, "c": 5.0}, [5.0, 12.0])
         _check_on(url, f"{owner.lower()}.yb_product", " union all ".join(
             f"select '{r}' as region, {v} as amount from dual" for r, v in (("N", 2), ("N", 8), ("S", 5), ("S", 20))),
             tmp_path, capsys)

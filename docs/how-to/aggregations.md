@@ -60,8 +60,18 @@ Pick it as any measure: in the board, on both chart engines, in dashboards, save
 [alert](alerts.md) measures it with `measure: {field: margin, aggregation: trimmed_mean}`. A reader only picks from the
 report's list: a name that comes from a link or a saved view and is not on it is dropped.
 
-yamlboard cannot know whether two results of your function can be added, so it refuses to add them, with a message in
-place of the chart:
+## Say whether its results add up
+
+Some charts add their parts: the slices of a pie make a whole, a stack has a height. That is right for a function whose
+results add up as a sum's do (a volume at 15 °C), and wrong for a mean. Only you know which yours is:
+
+```yaml
+    additive: true    # the results of the parts add up to the whole's
+```
+
+It is then drawn on every chart, on the [map](../concepts/views.md) and under the share line, and reads 0 where there is no
+row when the chart's empty values are `zero`. Without it (the default), these are refused, with a message in place of the
+chart:
 
 | Not drawn | Use |
 |---|---|
@@ -69,6 +79,12 @@ place of the chart:
 | Stacked columns or bars, and areas, with a split | Column, bar or line with a split |
 | Stacked columns or bars of several measures, when it is one of the bars | Column or bar, or give it a line |
 | The share line, the map | |
+
+The standard aggregations are treated otherwise. The board draws `avg`, `min`, `max`, `median` and `count_distinct` on a
+pie or a stack when a reader asks for it, and the total and the shares it then shows are sums of averages, which mean
+nothing. Everyone knows that an average does not add up; nobody can tell from its name what a function of your own does,
+so yamlboard asks. Only the share line (`count` and `sum`) and the map (not `median` nor `count_distinct`) refuse some of
+the standard ones.
 
 A report whose `view` opens on one of these charts does not load. Nor does a report with
 [`sources`](join-datasources.md) that declares `aggregations`: it is computed in DuckDB, in memory, which has none of your

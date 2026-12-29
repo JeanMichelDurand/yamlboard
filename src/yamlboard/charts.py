@@ -100,7 +100,7 @@ def measure_label(report: Report, m: q.Measure) -> str:
 def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Measure], color: str | None,
             fmt: ChartFormat | None = None) -> str | None:
     """Why a page draws no chart: it would add up a measure of the report's own ``aggregations`` (``query.adds_up``)."""
-    if not (m := q.adds_up(kind, _measures(measures), color is not None, fmt)):
+    if not (m := q.adds_up(report, kind, _measures(measures), color is not None, fmt)):
         return None
     shape = {ChartType.PIE: "A pie", ChartType.DONUT: "A donut", ChartType.AREA: "A split area chart"}.get(
         kind, "A percent chart" if kind in PERCENT else "A stacked chart")
@@ -278,7 +278,7 @@ def no_share(report: Report, kind: ChartType, measures: Sequence[q.Measure], col
         return "it is drawn over columns only"
     if len(measures) != 1:
         return "it needs one measure (several are not split)"
-    if measures[0].aggregation not in SUMMED:
+    if measures[0].aggregation not in SUMMED and not q.additive(report, measures[0].aggregation):
         label = measure_label(report, measures[0])
         return f"the {label[0].lower()}{label[1:]} cannot be added up: pick a row count, a count or a sum"
     if color is None:
@@ -404,7 +404,7 @@ def fill(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Se
     added = out.pop("_merge") == "left_only"
     if empty is Empty.ZERO and added.any():
         for m in measures:
-            if m.aggregation in ADDITIVE and m.alias in out:
+            if (m.aggregation in ADDITIVE or q.additive(report, m.aggregation)) and m.alias in out:
                 out[m.alias] = out[m.alias].astype(float).where(~added, 0)
     return out
 
