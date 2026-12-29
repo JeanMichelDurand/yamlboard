@@ -15,7 +15,7 @@ sql: |
          case when expected_hours > logged_hours then expected_hours - logged_hours else 0 end as missing_hours
   from (
     select p.name, p.email, p.team,
-           p.weekly_hours / 5 * (select count(*) from ({{ snippet('working_days') }}) d
+           p.weekly_hours / 5.0 * (select count(*) from ({{ snippet('working_days') }}) d
                                  where d.day between :start and :end) as expected_hours,
            coalesce(sum(t.hours), 0) as logged_hours
     from ({{ snippet('people') }}) p

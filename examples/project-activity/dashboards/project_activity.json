@@ -5,7 +5,7 @@
   "grid": {"columns": 2, "height": 320},
   "variables": [{"field": "team", "values": []}, {"field": "project", "values": []}],
   "cells": [
-    {"report": "time_vs_estimate", "title": "Time logged against estimate, by project", "width": 2},
+    {"report": "time_vs_estimate", "title": "Time logged against estimate, by project", "width": 2, "height": 340},
     {"report": "backlog_progress", "title": "Backlog by project and status"},
     {"report": "backlog_progress", "title": "Items closed per week",
      "view": {"chart": "column", "row": "closed_on", "column": null, "measures": ["count"],

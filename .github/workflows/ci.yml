@@ -45,6 +45,9 @@ jobs:
           yamlboard test examples/sources -p start=2026-01-01 -p end=2026-12-31
           yamlboard validate examples/api       # REST and GraphQL sources: placeholders, no request is sent
           yamlboard sql examples/api/ticket_time.yml
+          yamlboard validate examples/project-activity   # the report pack, then its data tests and its alerts
+          yamlboard test examples/project-activity -p start=2026-01-01 -p end=2026-01-31
+          yamlboard alert examples/project-activity --dry-run
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
           yamlboard test examples/reports -p start=2026-01-01 -p end=2026-06-30   # the data tests of sales.yml, on DuckDB
 

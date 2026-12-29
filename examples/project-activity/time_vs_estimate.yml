@@ -10,7 +10,7 @@ sql: |
          case when k.estimate_hours is null then 0 else coalesce(l.hours, 0) end as logged_estimated,
          case when k.estimate_hours is null then coalesce(l.hours, 0) else 0 end as logged_unestimated,
          case when l.hours > k.estimate_hours then l.hours - k.estimate_hours else 0 end as over_hours,
-         round(100 * coalesce(l.hours, 0) / nullif(k.estimate_hours, 0), 0) as used_percent
+         round(100.0 * coalesce(l.hours, 0) / nullif(k.estimate_hours, 0)) as used_percent
   from ({{ snippet('tasks') }}) k
   left join (
     select task_id, sum(hours) as hours from ({{ snippet('time_log') }}) e group by task_id
@@ -27,13 +27,13 @@ result_columns:
   - {name: task, label: Task, filterable: true, groupable: true}
   - {name: status, label: Status, filterable: true, groupable: true}
   - {name: estimate_hours, label: Estimate (h), type: number, measures: [sum]}
-  - {name: logged_estimated, label: "Logged, estimated tasks (h)", type: number, measures: [sum]}
-  - {name: logged_unestimated, label: "Logged, no estimate (h)", type: number, measures: [sum]}
-  - {name: logged_hours, label: Logged in all (h), type: number, measures: [sum]}
+  - {name: logged_estimated, label: Logged (h), type: number, measures: [sum]}
+  - {name: logged_unestimated, label: No estimate (h), type: number, measures: [sum]}
+  - {name: logged_hours, label: All logged (h), type: number, measures: [sum]}
   - {name: over_hours, label: Over the estimate (h), type: number, measures: [sum]}
   - {name: used_percent, label: Estimate used (%), type: number}
 view:
-  chart: column
+  chart: bar
   rows: [project]
   measures:
     - {field: estimate_hours, aggregation: sum}
