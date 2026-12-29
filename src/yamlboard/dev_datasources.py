@@ -23,7 +23,7 @@ from yamlboard.engine import _ENV, _placeholders, _restore, expand_env, read_dat
 from yamlboard.schema import DATASOURCES_FILE
 
 MEMORY = "duckdb:///:memory:"
-MAX_ENTRIES = 5000  # the files and folders looked at for other reports
+MAX_ENTRIES, MAX_READ = 5000, 300  # the files and folders looked at for other reports, the YAML files read
 # A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
 _SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
                          r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$", re.IGNORECASE)
@@ -56,7 +56,7 @@ def file_for(report: Path, given: str | None) -> Path:
 
 def _others_on_default(folder: Path, report: Path) -> bool:
     """Whether another report of ``folder`` reads the datasource ``default``. Yes when the folder is too large to tell."""
-    seen = 0
+    seen = read = 0
     for where, dirs, files in os.walk(folder):
         dirs[:] = [d for d in dirs if not d.startswith((".", "node_modules"))]
         seen += len(dirs) + len(files)
@@ -65,6 +65,8 @@ def _others_on_default(folder: Path, report: Path) -> bool:
         for f in (Path(where) / n for n in files if n.endswith((".yml", ".yaml"))):
             if f == report:
                 continue
+            if (read := read + 1) > MAX_READ:
+                return True
             try:
                 data = yaml.safe_load(f.read_text(encoding="utf-8"))
             except (OSError, ValueError, yaml.YAMLError):
@@ -75,18 +77,14 @@ def _others_on_default(folder: Path, report: Path) -> bool:
     return False
 
 
-def _is_secret(key: str, value: str) -> bool:
-    return bool(_SECRET_KEY.search(key) or _SECRET_VALUE.search(value))
-
-
 def _values(value: Any) -> list[str]:
     """A query parameter's values: SQLAlchemy gives a tuple for one given twice."""
     return [value] if isinstance(value, str) else [str(v) for v in value]
 
 
 def _parts(url: str) -> tuple[Any, dict[str, str]]:
-    """What tells one connection from another, without its passwords nor how DuckDB opens the file; and its tokens whose
-    value is known, as an account can be behind one."""
+    """What tells one connection from another, without its passwords nor how DuckDB opens the file; and its MotherDuck
+    token when its value is known, as it says whose account it is."""
     full = _ENV.sub(lambda m: os.environ.get(m.group(1), f"ybvar{m.group(1)}"), url)
     try:
         u = make_url(full)
@@ -97,7 +95,7 @@ def _parts(url: str) -> tuple[Any, dict[str, str]]:
         database = os.path.abspath(database)
     query, tokens = [], {}
     for key, value in sorted(u.query.items()):
-        if key.lower().endswith("token"):
+        if key.lower() == "motherduck_token":
             if "ybvar" not in (v := " ".join(_values(value))):
                 tokens[key] = v
         elif key != "access_mode" and not _SECRET_KEY.search(key):  # an ODBC string keeps its server
@@ -137,8 +135,13 @@ def without_secrets(url: str, name: str, used: Collection[str] = ()) -> tuple[st
     if typed(password := str(u.password or "")):
         u = u.set(password=variable("password", password))
     for key, value in u.query.items():
-        if any(_is_secret(key, v) and typed(v) for v in _values(value)):
-            u = u.update_query_dict({key: [variable(key, v) for v in _values(value)]})
+        if _SECRET_KEY.search(key):
+            new = [variable(key, v) if typed(v) else v for v in _values(value)]
+        else:  # an ODBC string: only its password, so its server can still be read
+            new = [_SECRET_VALUE.sub(lambda m: f"{m[1]}={variable('password', m[2]) if typed(m[2]) else m[2]}", v)
+                   for v in _values(value)]
+        if new != _values(value):
+            u = u.update_query_dict({key: new})
     if not found:
         return url, ()
     return _restore(u.render_as_string(hide_password=False), back), tuple(found.items())

@@ -60,10 +60,11 @@ def test_a_new_file_keeps_the_default_of_the_other_reports(tmp_path):
     assert change.name == "oracle" and read_datasources(f)[0]["default"] == dd.MEMORY
 
 
-def test_a_folder_too_large_to_read_keeps_it_too(tmp_path, monkeypatch):
-    monkeypatch.setattr(dd, "MAX_ENTRIES", 1)
+@pytest.mark.parametrize("limit", ["MAX_ENTRIES", "MAX_READ"])
+def test_a_folder_too_large_to_read_keeps_it_too(tmp_path, monkeypatch, limit):
+    monkeypatch.setattr(dd, limit, 1)
     for n in "ab":
-        (tmp_path / n).write_text("")
+        (tmp_path / f"{n}.yml").write_text("")
     assert dd.plan(tmp_path / "datasources.yml", "default", ORA).name == "oracle"
 
 
@@ -96,6 +97,20 @@ def test_the_variable_s_value_from_a_jdbc_password(tmp_path, monkeypatch, passwo
     assert not dd.works(change, url)
     monkeypatch.setenv(*change.variables[0])
     assert dd.works(change, url)
+
+
+@pytest.mark.parametrize("password", ["x", "a+b%c d", "{p;w}"])
+def test_an_odbc_string_keeps_its_server_and_is_added_once(tmp_path, monkeypatch, password):
+    from urllib.parse import quote_plus
+
+    f = tmp_path / "datasources.yml"
+    url = f"mssql+pyodbc:///?odbc_connect={quote_plus(f'SERVER=p;UID=u;PWD={password};Encrypt=yes')}"
+    change = saved(f, "default", url)
+    assert "SERVER%3Dp" in f.read_text() and quote_plus(password) + "%3B" not in f.read_text()
+    assert dd.plan(f, "default", url) == dd.Change(f, "default")  # its variable is not set
+    monkeypatch.setenv(*change.variables[0])
+    assert dd.works(change, url)
+    assert dd.plan(f, "default", url.replace("SERVER%3Dp", "SERVER%3Dq")).name == "mssql"
 
 
 def test_a_raw_value_that_breaks_the_url_does_not_work(tmp_path, monkeypatch):
