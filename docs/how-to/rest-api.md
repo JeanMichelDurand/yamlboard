@@ -210,9 +210,9 @@ A report shows the whole answer or an error, never a part of it.
 - Fewer rows than the total, more rows than the total, or a total that goes down while the pages are read.
 - More than 5 million values, rows by columns: a list whose rows all have other keys fills the memory. Choose the
   columns with `fields`. Without `fields`, also more than 1,000 columns, or a column's name over 1,000 characters.
-- An answer (one page) of more than 8 million values, counted by its commas, `{` and `[`, those inside texts included:
-  parsing it could take more than 1.5 GB of memory. 200,000 rows of 24 values pass. Ask the API for fewer columns, or
-  for smaller pages.
+- An answer (one page) of more than 8 million values, counted by its commas, `{` and `[`, those inside texts included,
+  or whose objects have more than a million different names. Just under these limits, an answer can take 1.5 GB of memory.
+  200,000 rows of 24 values pass. Ask the API for fewer columns, or for smaller pages.
 - A part of an answer (206), and an answer that is not ready (202).
 - An answer that is not JSON, such as a sign-in page.
 

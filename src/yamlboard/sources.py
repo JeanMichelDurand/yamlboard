@@ -323,10 +323,12 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
         return from_dicts(rows, dict(s.types), s.max_rows, known=declared, shown=shown)
 
     def shown(text: str) -> str:
-        out = rest.quoted(redact(text), readers)
+        out = rest.quoted(redact(rest.hide(text, long)), readers, secrets)
         return "<left out>" if out is None else out
 
-    readers = rest.reader_forms(binds)
+    readers = rest.reader_values(binds)
+    secrets = {value: label for value, (label, _) in s.source.secrets.items()}  # the short and the common ones too
+    long = {v: label for v, label in secrets.items() if len(v) >= rest.SHORT}
     out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
     notes += [f"source {s.name!r}: {redact(n)}" for n in said]
     return out

@@ -1125,6 +1125,16 @@ def test_an_answer_of_too_many_values_is_refused_before_it_is_parsed(server, mon
     assert "more than 100 values" in refused(server)
 
 
+@pytest.mark.parametrize("name", ['"k%d":1', '"k%d" : 1', '"k%d\\"":1', '"\\\\k%d\\\\"\\n:1'.replace("\\n", "\n")])
+def test_an_object_of_too_many_names_is_refused_before_it_is_parsed(server, monkeypatch, name):
+    monkeypatch.setattr(rest, "MAX_KEYS", 100)
+    body = ",".join(name % n for n in range(101))
+    server.answer = lambda call: (200, {}, f'{{"r":[],"m":{{{body}}}}}'.encode())
+    assert "more than 100 different names" in refused(server, {"records": "r"})
+    server.answer = lambda call: (200, {}, [{"a": n, "b": "2026-12-01T00:00:00Z"} for n in range(200)])
+    assert len(get(server)) == 200  # the same names in each row
+
+
 def test_a_part_of_the_answer_is_refused(server):
     server.answer = lambda call: (206, {"Content-Range": "bytes 0-9/99"}, ROWS)
     assert "answered 206" in refused(server)
@@ -1237,12 +1247,56 @@ def test_a_variable_that_holds_more_than_the_host_keeps_its_path_secret(server, 
 
 def test_a_variable_that_is_only_a_host_hides_nothing(server, monkeypatch):
     monkeypatch.setenv("U", server.address + "/")
-    assert ApiSource(api="${U}").address_secrets == {}
+    assert ApiSource(api="${U}").secrets == {}
+
+
+@pytest.mark.parametrize("said", [
+    SECRET.upper(), "S3CRET%2FTOK%2BEN%3D%3D", "s3cret%252Ftok%252Ben%253D%253D", "s3cret&#x2F;tok&#43;en&#61;&#61;",
+    "s3cret\\/tok+en==", "s3cret\\u002ftok\\u002Ben==", base64.b64encode(b"Bearer " + SECRET.encode()).decode(),
+    base64.urlsafe_b64encode(b"x:" + SECRET.encode()).decode()])
+def test_a_secret_is_hidden_however_it_is_written(server, said):
+    server.answer = lambda call: (400, {}, {"message": f"no {said} here"})
+    message = refused(server, auth={"type": "bearer", "token": SECRET})
+    assert re.search(r"answered 400: no \S{0,14}\*\*\*\S{0,2} here$", message) and "tok" not in message.lower()
+
+
+def test_a_secret_in_a_content_type(server):
+    server.answer = lambda call: (200, {"Content-Type": "text/Sup3rS3cretTok"}, b"<x")
+    assert "is not JSON (text/***)" in refused(server, auth={"type": "bearer", "token": "Sup3rS3cretTok"})
+
+
+def test_a_short_secret_leaves_the_apis_words_out(server):
+    server.answer = lambda call: (400, {}, {"message": "bad key k7"})
+    assert refused(server, {"path": "/k7s"}, auth={"type": "bearer", "token": "k7"}).endswith("answered 400")
+
+
+def test_only_what_looks_like_a_secret_is_hidden_everywhere(monkeypatch):
+    def everywhere(**source):
+        return {v for v, (_, always) in ApiSource(**source).secrets.items() if always}
+
+    monkeypatch.setenv("T", "abc")
+    for address in ("https://h.example.com/customers", "https://h.example.com/v2", "https://a@h.example.com",
+                    "https://h.example.com/api/now/incident_table"):
+        monkeypatch.setenv("U", address)
+        assert everywhere(api="${U}", headers={"Accept-Language": "${T}", "Accept": "application/json"}) == set()
+    monkeypatch.setenv("U", "https://h.example.com/services/T00000001/x9Kd82hsQq")
+    assert {"/services/T00000001/x9Kd82hsQq", "x9Kd82hsQq"} <= everywhere(api="${U}")
+    monkeypatch.setenv("T", "correct-horse")
+    assert everywhere(api="https://h.example.com/${T}") == {"correct-horse"}
+    monkeypatch.setenv("T", "customers")
+    assert everywhere(api="https://h.example.com", headers={"X-Api-Key": "${T}"}) == {"customers"}
+    assert everywhere(api="https://h.example.com", auth={"type": "bearer", "token": "${T}"}) == {"customers"}
 
 
 @pytest.mark.parametrize("value, said, expected", [
     ("alice@corp", "no ALICE@corp or alice%40corp", ": no <reader value> or <reader value>"),
     ("O'Neil & co", "no O%27Neil+%26+co", ": no <reader value>"),
+    ("O'Brien", "no O&#x27;Brien, O&#039;Brien, O&amp;#39;Brien, O&apos;Brien, 'O''Brien'", ": no " + ", ".join(
+        ["<reader value>"] * 4) + ", '<reader value>'"),
+    ("O'Brien", "$filter=n eq 'O%27%27Brien' or O\\'Brien", ": $filter=n eq '<reader value>' or <reader value>"),
+    ("a b@corp", "p=a%2520b%2540corp or a%252520b%252540corp", ": p=<reader value> or <reader value>"),
+    ("Zo\u00e9 M", "no Zoe\u0301 M, zo&eacute; m, Zo&#233;&nbsp;M, Zo\\u00E9+M", ": no " + ", ".join(["<reader value>"] * 4)),
+    ("a + b + c", "a" + "+" * 5000, ": a" + "+" * 199),
     ("north", "x" * 196 + "north", ": " + "x" * 196 + "<rea"),
     ("N", "unknown region N", ""), ("7", "no team 7", ""), ("N", "bad fields", ": bad fields")])
 def test_a_reader_value_the_api_quotes_is_not_shown(server, value, said, expected):
