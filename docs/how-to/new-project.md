@@ -25,6 +25,8 @@ yamlboard run reports
 | `.gitignore`, `README.md` | |
 
 It never overwrites a file: when one of these exists, it names it, writes nothing and exits 1. There is no `--force`.
+What a new repository already holds (`README.md`, `.gitignore`, `LICENSE`, `.git`) is kept as it is and listed, with
+the lines to add to your `.gitignore`. If writing fails partway, what `init` had made is removed.
 It writes no password or key.
 
 Every `*.yml` of a reports folder is read as a report, so the compose and CI files are in hidden folders. For the same
@@ -36,9 +38,12 @@ reason, do not put another YAML file at the top of the folder.
   as `yamlboard[postgres]`), in the Dockerfile and the CI file too. In the CI job, give the variable from a secret, and
   use a read-only login: see [reports in CI](ci.md) before you give a job a password.
 - **CI.** The folder must be the root of its repository: GitHub reads workflows there only.
-- **Docker.** `docker compose -f .docker/compose.yaml up --build`, from the folder. The reports are copied into the
-  image: build again after a change. See [Run in Docker](docker.md).
+- **Docker.** From the folder, `docker compose --project-directory . -f .docker/compose.yaml up --build`: the flag
+  names the Compose project after the folder and reads its `.env`. The reports are copied into the image: build again
+  after a change. Without Compose, `docker run -p 127.0.0.1:8501:8501` keeps the board on this machine;
+  `-p 8501:8501` opens it to the network, without sign-in. See [Run in Docker](docker.md).
 - **Sign-in.** Copy the two examples without `.example`, fill them in, uncomment the secrets' line of
-  `.docker/compose.yaml`, and only then open the port to other machines. The image installs `yamlboard[auth]`.
+  `.docker/compose.yaml`, and only then open the port to other machines. Without Docker, start the board from the
+  project folder (`yamlboard run .`): `secrets.toml` is read from where `run` starts. The image installs `yamlboard[auth]`.
 
-The CI file and the Dockerfile install the version of yamlboard that wrote them, from PyPI.
+The CI file and the Dockerfile install the version of yamlboard that wrote them, from PyPI; a development version is not there: name a released one.

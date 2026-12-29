@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import os
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,7 +55,7 @@ def test_the_board_opens_on_it_without_sign_in(project, monkeypatch):
     assert at.get("vega_lite_chart") or at.get("arrow_vega_lite_chart")
 
 
-@pytest.mark.parametrize("name", ["orders.yml", ".github/workflows/reports.yml", ".gitignore"])
+@pytest.mark.parametrize("name", ["orders.yml", ".github/workflows/reports.yml", "Dockerfile"])
 def test_no_file_is_overwritten_and_nothing_is_written(name, tmp_path, capsys):
     mine = tmp_path / name
     mine.parent.mkdir(parents=True, exist_ok=True)
@@ -90,7 +92,7 @@ def test_it_writes_no_secret(project):
     for key in ("cookie_secret", "client_id", "client_secret"):
         assert f'\n{key} = ""' in secrets
     assert ".streamlit/secrets.toml" in (project / ".gitignore").read_text("utf-8").splitlines()
-    assert ".*" in (project / ".dockerignore").read_text("utf-8").splitlines()  # .env, .git, .streamlit
+    assert {".*", "**/.*"} <= set((project / ".dockerignore").read_text("utf-8").splitlines())  # team/.env too
 
 
 def test_ci_and_docker_pin_this_version_and_run_the_three_checks(project):
@@ -100,5 +102,90 @@ def test_ci_and_docker_pin_this_version_and_run_the_three_checks(project):
     assert [r.split()[1] for r in runs[1:]] == ["validate", "check", "test"]
     assert f'"yamlboard[auth]=={__version__}"' in (project / "Dockerfile").read_text("utf-8")
     compose = yaml.safe_load((project / ".docker" / "compose.yaml").read_text("utf-8"))
-    assert compose["services"]["yamlboard"]["build"] == ".."
+    assert compose["services"]["yamlboard"]["build"] == "."  # from --project-directory .
+    for name in ("Dockerfile", ".docker/compose.yaml"):
+        text = (project / name).read_text("utf-8")
+        assert "docker compose --project-directory . -f .docker/compose.yaml up" in text
+    assert "docker run -p 127.0.0.1:8501:8501" in (project / "Dockerfile").read_text("utf-8")
     assert "__VERSION__" not in "".join(tree(project).values())
+
+
+@pytest.mark.parametrize("error", [OSError(28, "No space left on device"), KeyboardInterrupt()])
+def test_a_failure_midway_removes_what_it_made_and_only_that(error, tmp_path, monkeypatch, capsys):
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "mine.txt").write_text("mine", "utf-8")
+    opened = []
+
+    class Full:  # the fifth file is made, then its write fails
+        def __init__(self, f):
+            self.f = f
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.f.close()
+
+        def write(self, text):
+            self.f.write(text[:10])
+            raise error
+
+    def failing(path, *args, **kwargs):
+        opened.append(path)
+        f = open(path, *args, **kwargs)  # noqa: SIM115
+        return Full(f) if len(opened) == 5 else f
+
+    monkeypatch.setattr(init_cmd, "open", failing, raising=False)
+    if isinstance(error, OSError):
+        assert cli.main(["init", str(tmp_path / "p")]) == 1
+    else:
+        with pytest.raises(KeyboardInterrupt):
+            init_cmd.init(str(tmp_path / "p"))
+    assert [p.name for p in (tmp_path / "p").iterdir()] == ["mine.txt"]
+    assert "was removed" in capsys.readouterr().err
+    monkeypatch.undo()
+    assert cli.main(["init", str(tmp_path / "p")]) == 0
+
+
+def test_a_console_that_cannot_write_the_name_leaves_a_whole_project(tmp_path, monkeypatch):
+    out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.chdir(tmp_path)
+    assert init_cmd.init("\u00e9t\u00e9") == 0
+    assert set(tree(tmp_path / "\u00e9t\u00e9")) == set(init_cmd.FILES)
+    out.flush()
+    assert b"yamlboard run" in out.buffer.getvalue()
+
+
+def test_a_new_repositorys_files_are_kept_and_listed(tmp_path, capsys):
+    mine = {"README.md": "# mine\n", ".gitignore": "logs/\n", "LICENSE": "MIT\n", ".git/HEAD": "ref: x\n"}
+    for name, text in mine.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text, "utf-8")
+    assert cli.main(["init", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert {name: tree(tmp_path)[name] for name in mine} == mine
+    assert set(tree(tmp_path)) == set(init_cmd.FILES) | set(mine)
+    for name in ("README.md", ".gitignore", "LICENSE", ".git"):
+        assert f"kept    {tmp_path / name}" in out
+    added = out.split("Add to your .gitignore")[1].split("Next:")[0].split()
+    assert ".streamlit/secrets.toml" in added and ".env" in added and "logs/" not in added
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the quoting of Unix shells")
+@pytest.mark.parametrize("folder", ["a b", "a$HOME", "a`b", 'a"b', "a#b", "a'b", "-x", "./plain/"])
+def test_the_printed_commands_name_the_folder_as_a_shell_reads_it(folder, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["init", "--", folder]) == 0
+    lines = capsys.readouterr().out.split("Next:\n")[1].splitlines()
+    for line in lines:
+        said = shlex.split(line)[2]
+        assert not said.startswith("-") and Path(said) == Path(folder)
+
+
+@pytest.mark.parametrize(("folder", "named"), [("reports", None), ("My Board", None), ("\u00e9", "reports"),
+                                               ("_-", "reports")])
+def test_compose_has_a_project_name_in_every_folder(folder, named, tmp_path):
+    assert init_cmd.init(str(tmp_path / folder)) == 0
+    compose = yaml.safe_load((tmp_path / folder / ".docker" / "compose.yaml").read_text("utf-8"))
+    assert compose.get("name") == named  # None: Compose takes the folder's, given --project-directory .
