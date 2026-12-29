@@ -21,7 +21,7 @@ REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"
 PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
 SERVER_ONLY = {"__main__.py", "access.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py",
-               "export_cmd.py", "reference.py", "channels.py",
+               "export_cmd.py", "init_cmd.py", "reference.py", "channels.py",
                "alerts.py", "sources.py"}  # reference.py: the docs' reference page, written at build time
 
 
