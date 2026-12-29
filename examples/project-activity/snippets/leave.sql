@@ -1,6 +1,7 @@
 -- SAMPLE DATA: replace with a SELECT on your leave or absence records. ONE row per person and day off:
 --   email, day (a date, without a time of day: cast(x as date), on Oracle trunc(x)),
---   hours (the hours off that day; NULL: a whole day, weekly_hours / 5)
+--   hours (the hours off that day; NULL: a whole day, weekly_hours / 5: right for five equal days a week. For a
+--   part-timer on fewer days, give the hours, or they are reminded by mistake)
 -- Sum two half days into one row, and drop lines your records hold twice: the report counts one row a day only.
 -- With no leave data, return no row (everybody is then expected on every working day):
 --   docs/how-to/project-activity.md shows the SELECT

@@ -71,7 +71,7 @@ def test_sheet_names_in_order(book):
     (_zip({"a.txt": "x"}), "no xl/workbook.xml"),
     (_zip({"xl/workbook.xml": "<workbook"}), "unreadable"),
     (_zip({"xl/workbook.xml": '<workbook xmlns="x"><sheets/></workbook>'}), "no sheet"),
-])
+], ids=["text", "xls", "other zip", "broken", "no sheet"])  # not the bytes: a zip holds its time, and xdist compares names
 def test_sheet_names_refuses_what_is_no_workbook(tmp_path, data, words):
     path = tmp_path / "x.xlsx"
     path.write_bytes(data)
