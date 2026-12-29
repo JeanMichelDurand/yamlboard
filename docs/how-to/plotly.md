@@ -25,6 +25,7 @@ their own engines.
 |---|---|---|
 | Columns and bars: side by side, stacked, 100% | Yes | Yes |
 | Lines, areas, pies, donuts | Yes | Yes |
+| Gantt charts, with the plan and now | Yes | Yes |
 | Several measures, each a column, a line or an area, on two axes | Yes | Yes |
 | Axis bounds, log scale, units, decimals, text before and after | Yes | Yes |
 | Empty cells: gap, zero, connected | Yes | Yes; in a stacked area, a gap is drawn as zero |

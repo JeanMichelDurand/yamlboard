@@ -810,6 +810,34 @@ def graph_edges(
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
+# The bars drawn at most: past that, nobody reads the lines. 500 on 500 lines were on the page 0.9 s after it opened, with
+# either engine (headless Chromium on Linux, 2026-12-29).
+MAX_BARS = 500
+
+
+def gantt_rows(
+    report: Report,
+    dialect: Dialect,
+    params: Mapping[str, Any],
+    filters: Sequence[Filter] = (),
+    columns_map: Mapping[str, str] | None = None,
+) -> Statement:
+    """One row per bar: ``yb_label``, ``yb_start``, ``yb_end``, and where the report names them ``yb_color``,
+    ``yb_planned_start`` and ``yb_planned_end``; the first to start first. A row with neither a start nor a plan comes
+    too, last: the page counts those it cannot draw."""
+    g = report.gantt
+    if g is None:
+        raise NotAllowed(f"report {report.id!r} has no gantt")
+    b = _Builder(report, dialect, params, columns_map)
+    roles = [r for r in ("label", "start", "end", "color", "planned_start", "planned_end") if getattr(g, r)]
+    select = [f"{b.col(getattr(g, r))} AS {b.d.quote(f'yb_{r}')}" for r in roles]
+    # Once each: SQL Server refuses a column twice in an ORDER BY.
+    keys = dict.fromkeys(b.col(name) for name in (g.start, g.planned_start, g.label) if name)
+    sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters),
+           "ORDER BY " + ", ".join(dialect.asc(k) for k in keys), dialect.limit(MAX_BARS + 1, ordered=True)]
+    return Statement("\n".join(s for s in sql if s), b.binds)
+
+
 @dataclass(frozen=True)
 class DefaultPlan:
     """What the app sends before any user choice (``default_plan``): the view's filters, groups and measures."""

@@ -22,7 +22,7 @@ them, as the local time of the machine reading them.
 ## Who ran what
 
 Each run's lines carry, in brackets after `yamlboard`, the report and the view it was run for: `view` is `Chart`,
-`Pivot`, `Chart+Pivot`, `Map`, `Graph` or `Detail`, or `Dashboard` with `dashboard=<its name>`. A run with no view (the
+`Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt` or `Detail`, or `Dashboard` with `dashboard=<its name>`. A run with no view (the
 columns' probe, a filter's values) has only the report. On a board with [sign-in](../concepts/sign-in.md) they also
 carry the reader:
 

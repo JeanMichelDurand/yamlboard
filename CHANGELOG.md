@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each
+  row on its line, coloured by a field, over what was planned, with a line for now. In reports and in dashboard cells,
+  with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
+
 ## 1.8.0 (2026-12-29)
 
 ### Added

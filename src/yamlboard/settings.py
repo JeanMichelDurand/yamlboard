@@ -43,7 +43,7 @@ from yamlboard.schema import (
 
 VERSION = 1
 MODES = ("basic", "advanced")
-VIEWS = ("Chart", "Map", "Graph", "Pivot", "Detail")  # Map, Graph: a report with a map, a graph section
+VIEWS = ("Chart", "Map", "Graph", "Gantt", "Pivot", "Detail")  # Map, Graph, Gantt: a report with that section
 PAGE_SIZES = (1, 5, 10, 50, 200)
 # How a number reads, by its look: the thousands separator, the decimal point. The space is a narrow no-break one,
 # so a number never wraps.
@@ -394,7 +394,7 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
             skipped.append(f"{rid}: {name} {s.get(name)!r} is not allowed")
 
     for mode, views in _items(s, "views", skipped, rid):
-        allowed = VIEWS if mode == "advanced" else ("Chart", "Map", "Graph", "Detail")
+        allowed = VIEWS if mode == "advanced" else ("Chart", "Map", "Graph", "Gantt", "Detail")
         keep("views", f"mode:{mode}", mode in MODES and isinstance(views, list)
              and set(views) <= set(allowed), [v for v in VIEWS if v in (views or [])])
     if "chart" in s:

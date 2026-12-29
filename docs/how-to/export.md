@@ -17,7 +17,7 @@ with every value bound, the parameters coerced and checked by the report's `rule
 
 - `--view aggregate` (default) is the view the report opens on (its `view:` block, with its filters and
   `hide_partial`), one row per group. `--view detail` is the visible fields' rows, 10,000 at most, sorted by every
-  field so a cut file holds the same rows each run. Map and Graph are not exported.
+  field so a cut file holds the same rows each run. Map, Graph and Gantt are not exported.
 - A range parameter you leave out takes the period the board opens on (for example the last 7 days, ending now).
 - Excel files have one sheet named after the view, and timestamps as UTC without a zone. CSV timestamps are ISO 8601
   in UTC. The extension must match `--format` (`.csv`, `.xlsx`).

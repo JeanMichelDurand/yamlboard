@@ -41,6 +41,24 @@ def click_hint(drawn: bool) -> str:
     return "Click a bar, a slice, a line or a legend entry to filter the report on it."
 
 
+def show_gantt(bars: Any, report: Any, colors: Any = None, legend_width: int | None = None,
+               height: int | None = None) -> None:
+    """Draw a Gantt chart (``gantt.bars``), as high as its lines, scrolling past ``height`` pixels."""
+    import streamlit as st
+
+    from yamlboard import charts, gantt
+
+    limit, width = height or gantt.HEIGHT, legend_width or charts.LEGEND_WIDTH
+    tall = gantt.height(bars, report, width)
+    with st.container(height=limit, border=False) if tall > limit else st.container():
+        if engine() == PLOTLY:
+            from yamlboard import charts_plotly
+
+            st.plotly_chart(charts_plotly.gantt(bars, report, colors, width), height=tall)
+        else:
+            st.altair_chart(gantt.build(bars, report, colors, width))
+
+
 def show(*args: Any, key: str | None = None, on_pick: Callable[[Any], None] | None = None,
          height: int | str = "content", legend_width: int | None = None, **kwargs: Any) -> None:
     """Draw the chart of ``charts.build(*args, **kwargs)`` on the page. ``on_pick``: called on a click with what it

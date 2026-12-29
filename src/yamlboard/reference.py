@@ -37,6 +37,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.AxisDef, "view.axes.primary, view.axes.secondary", "viewaxes"),
     (schema.MapDef, "map", "map"),
     (schema.GraphDef, "graph", "graph"),
+    (schema.GanttDef, "gantt", "gantt"),
     (access.Access, "access.yml", "accessyml"),
     (access.Who, "Who: allow and each right", "who"),
     (access.ReaderRule, "reader rules (reader.NAME[])", "reader-rules"),

@@ -1,6 +1,6 @@
 ---
 title: "Views and charts"
-description: "The view a yamlboard report opens on, its chart types, several measures in a combo chart, empty cells, axes, maps and graphs."
+description: "The view a yamlboard report opens on, its chart types, several measures in a combo chart, empty cells, axes, maps, graphs and Gantt charts."
 ---
 
 # Views and charts
@@ -91,3 +91,29 @@ graph:
 
 The database groups the rows by pair of nodes: one edge each, weighed by the measure picked, the heaviest 1,000 at
 most. A lineage or a dependency graph is a SQL that returns one row per link.
+
+## Gantt charts
+
+A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: a schedule, read-only.
+
+```yaml
+gantt:
+  start: start_date              # date or timestamp fields
+  end: end_date
+  label: task                    # the bar's line; rows with the same label share one
+  color: status                  # optional: a value colours the bar, by the field's colors
+  planned_start: planned_start   # optional, both or neither: the plan, in grey behind
+  planned_end: planned_end
+```
+
+- A date's end is included: a task from Monday to Friday ends on Friday night. A timestamp ends at its instant, in UTC.
+- A row with no end, or an end in the year 9999, is still going on: its bar stops now. If it has not started yet, it
+  is a diamond at its start.
+- A row with a plan and no start yet shows its plan only.
+- A row with an end before its start, or with no start and no plan, is not drawn: the page says how many.
+- Lines come in the order of their first bar. With people as labels, each line shows one person's tasks; tasks at the
+  same time overlap.
+- A dashed line marks now, when it falls within the bars.
+
+At most 500 rows are drawn, the first to start: filter a longer schedule. A click on a bar does not filter. The
+example is [`examples/reports/planning.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/reports/planning.yml).

@@ -22,7 +22,7 @@ a folder, the one you serve to others, never offers the import.
   allow are offered.
 - **Group rows by**, **Split columns by**, **Measures**, and a grain for each date (see
   [Dates, times and grains](time.md)).
-- **Views.** *Chart*, *Map*, *Graph* where the report has them, and *Detail*; *Pivot* in advanced mode. Several can be
+- **Views.** *Chart*, *Map*, *Graph*, *Gantt* where the report has them, and *Detail*; *Pivot* in advanced mode. Several can be
   stacked.
 - **A click on the chart filters the whole report**: a bar, a stacked segment, a slice, a line or a legend entry.
   Only when every field the chart can pick is filterable.

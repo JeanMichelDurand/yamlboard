@@ -15,6 +15,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 from yamlboard import charts, times
+from yamlboard import gantt as gantt_view
 from yamlboard import query as q
 from yamlboard.schema import EMPTY, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Units
 
@@ -285,6 +286,49 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
             "overlaying": value[0], "side": "top" if across else "right", "showgrid": False,
             "tickmode": "auto"}  # its own round ticks, not the primary axis's positions
     figure.update_layout(**layout)
+    return figure
+
+
+def gantt(b: gantt_view.Bars, report: Report, colors: Mapping[str, str] | None = None,
+          legend_width: int = charts.LEGEND_WIDTH) -> go.Figure:
+    """The Gantt chart of ``gantt.build``."""
+    figure, shown, rows = go.Figure(), gantt_view.tips(report), b.rows
+    hover = "<br>".join(f"{_escape(t)}: %{{customdata[{i}]}}" for i, t in enumerate(shown.values())) + "<extra></extra>"
+
+    def common(part: pd.DataFrame) -> dict[str, Any]:
+        return {"y": [_escape(v) for v in part["line"]], "hovertemplate": hover,
+                "customdata": [[_escape(v) for v in r] for r in part[list(shown)].itertuples(index=False)]}
+
+    def at(values: pd.Series) -> list[str]:  # Plotly has no time zone: the UTC time as it reads
+        return values.dt.strftime("%Y-%m-%dT%H:%M:%S").tolist()
+
+    def add(part: pd.DataFrame, start: str, end: str, hue: str, width: float, **more: Any) -> None:
+        lasts = ((part[end] - part[start]).dt.total_seconds() * 1000).tolist()
+        figure.add_trace(go.Bar(base=at(part[start]), x=lasts, orientation="h", width=width,
+                                marker={"color": hue, "line": {"color": hue, "width": 1}}, **common(part), **more))
+
+    planned = rows[rows["planned_start"].notna()]
+    if len(planned):
+        add(planned, "planned_start", "planned_end", gantt_view.PLANNED, 0.7, showlegend=False)
+    for value, hue in gantt_view.kinds(b, report, colors).items():
+        mine = rows[rows["start"].notna() & (rows["kind"] == value)]
+        lasting, marks = mine[mine["end"] > mine["start"]], mine[mine["end"] == mine["start"]]
+        named = {"name": _escape(value), "legendgroup": value}
+        if len(lasting):
+            add(lasting, "start", "end", hue, 0.4 if len(planned) else 0.6, showlegend=bool(value), **named)
+        if len(marks):
+            figure.add_trace(go.Scatter(x=at(marks["start"]), mode="markers", showlegend=bool(value) and not len(lasting),
+                                        marker={"symbol": "diamond", "size": 11, "color": hue}, **common(marks), **named))
+    if b.shows_now:
+        figure.add_vline(x=b.now.strftime("%Y-%m-%dT%H:%M:%S"), line={"dash": "dash", "width": 1, "color": gantt_view.NOW})
+    figure.update_layout(
+        barmode="overlay", height=gantt_view.height(b, report, legend_width),
+        margin={"l": 0, "r": 0, "b": 0, "t": gantt_view.AXIS + gantt_view.legend_height(b, report, legend_width)},
+        # Above the axis: its place is a share of the bars' height.
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1 + 40 / (max(len(b.lines), 1) * gantt_view.LINE)},
+        xaxis={"type": "date", "side": "top", "showgrid": True},
+        yaxis={"type": "category", "categoryorder": "array", "categoryarray": [_escape(v) for v in b.lines],
+               "range": [len(b.lines) - 0.5, -0.5], "automargin": True, "showgrid": False})
     return figure
 
 

@@ -8,7 +8,7 @@ the containers of docs/development.md:
 ``YAMLBOARD_TEST_SNOWFLAKE_URL=snowflake://user:pw@account/db/schema?warehouse=wh``.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -16,7 +16,7 @@ import yaml
 from sqlalchemy import Column, Date, Integer, MetaData, String, Table, create_engine, insert
 
 from tests.conftest import db_url
-from yamlboard import discover
+from yamlboard import discover, gantt
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS, for_name
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, run
@@ -154,6 +154,19 @@ def test_discovery(db):
     cols = discover.columns(engine, row["schema"].iloc[0], row["table"].iloc[0])
     assert cols["column"].str.lower().tolist() == ["order_date", "kind", "qty"]
     assert cols["nullable"].dtype == bool
+
+
+def test_gantt_rows(db):
+    engine, d, _, _ = db
+    report = Report.model_validate({
+        "id": "plan", "title": "Plan", "datasource": "db", "sql": "select order_date, kind, qty from yb_orders",
+        "fields": [{"name": "order_date", "type": "date"}, {"name": "kind", "filterable": True}, {"name": "qty", "type": "integer"}],
+        "gantt": {"start": "order_date", "end": "order_date", "label": "qty", "color": "kind",
+                  "planned_start": "order_date", "planned_end": "order_date"}})
+    stmt = q.gantt_rows(report, d, {}, [q.Filter("kind", "in", ("a",))], columns_map=columns_for(engine, report, {}))
+    b = gantt.bars(run(engine, stmt), report, datetime(2026, 12, 1))
+    assert b.lines[:2] == ["3", "6"] and len(b.rows) == 30 and b.refused == 0
+    assert (b.rows["from"].iloc[0], b.rows["to"].iloc[0], b.rows["lasts"].iloc[0]) == ("2026-01-04", "2026-01-04", "1 day")
 
 
 def test_sessions_stay_in_utc(db):
