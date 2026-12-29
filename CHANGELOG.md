@@ -14,6 +14,8 @@
 - `reply_to` in an email channel.
 
 ### Fixed
+- The board and the dashboards failed on every report with an alert that has a `remind` (`remind: not a duration`), since
+  1.8.0.
 - A reminder was skipped when a run started a minute earlier than the one before: a run early by up to 5 minutes, or
   by a tenth of `remind` when that is less, now sends it.
 - Two `yamlboard alert` at once on the same state file sent messages twice, or crashed. The second one now stops with exit
