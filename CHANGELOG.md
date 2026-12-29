@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **`yamlboard run REPORTS --edit`: the board, with editing.** Whoever opens it writes the folder's files and runs SQL,
+  so it listens on this machine only, and does not start on a folder with access rules. Without `--edit`, nothing
+  changes.
+
 ## 1.9.0 (2026-12-29)
 
 ### Added
