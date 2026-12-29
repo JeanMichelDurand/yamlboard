@@ -33,6 +33,11 @@ in the reports directory's `dashboards/` (and its sub-directories).
 | `variables` | Filters on the whole dashboard: each chart whose report filters on the field is filtered on it. On a date field, `values` are its first and last day, and the page shows one date picker for all the charts |
 | `colors` | A value's colour on every chart, by field |
 
+The period sets the date range of a report that has one (`ranges`). In a report with none it filters a date field: the
+one the chart is grouped by, else the only one that is `filterable`, in place of the dates the saved view keeps on that
+field. A chart with no such field, or with several and grouped by none, is not filtered and says so. A dashboard
+variable with values on the same date field wins over the period.
+
 On the page, readers change the period, the grain and one filter per variable; *Edit layout* moves, sizes and
 removes charts. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
 put the file in `dashboards/` to make it everyone's. A cell that cannot be drawn (no such report, a missing view

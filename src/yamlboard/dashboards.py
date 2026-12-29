@@ -46,7 +46,7 @@ from typing import Any
 
 from yamlboard import charts, settings, times
 from yamlboard import query as q
-from yamlboard.schema import ChartFormat, ChartType, Grain, Report, color_hex, value_key
+from yamlboard.schema import ChartFormat, ChartType, FieldDef, Grain, Report, color_hex, value_key
 
 VERSION = 1
 MAX_COLUMNS = 6
@@ -376,6 +376,7 @@ class Plan:
     fmt: ChartFormat = field(default_factory=ChartFormat)
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
+    period_filter: q.Filter | None = None  # the dashboard's period, on a report without a range: one of ``filters``
     mode: str = "Chart"  # "Map", "Gantt": the cell shows the report's map or schedule, as its view was saved on it
 
     @property
@@ -390,8 +391,10 @@ class Plan:
 
 
 def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[Variable],
-                      unapplied: list[str]) -> None:
-    """Each variable with values in place of the view's filters on its field, where the report can filter on it."""
+                      unapplied: list[str]) -> set[str]:
+    """Each variable with values in place of the view's filters on its field, where the report can filter on it. The
+    fields filtered."""
+    done = set()
     rid, fields = report.id, report.field_map
     for v in variables:
         if not v.values:
@@ -413,6 +416,35 @@ def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[
             continue
         kept = [x for x in keys.get(f"{rid}:filters", settings.view_filters(report)) if x.field != v.field]
         keys[f"{rid}:filters"] = [*kept, q.Filter(v.field, "between" if f.type.temporal else "in", values)]
+        done.add(v.field)
+    return done
+
+
+def period_field(report: Report, *groups: str | None) -> FieldDef | None:
+    """The date field a dashboard's period filters in a report without a range: the first of ``groups`` (the chart's)
+    that is one and filterable, else the report's only one. None: no such field, or several."""
+    dates = {f.name: f for f in report.fields if f.filterable and f.type.temporal}
+    return next((dates[g] for g in groups if g in dates), next(iter(dates.values())) if len(dates) == 1 else None)
+
+
+def _period_filter(report: Report, over: Settings, groups: Sequence[str | None], unapplied: list[str]) -> q.Filter | None:
+    """The filter ``over``'s period means on a report without a range; None, and why, when there is none."""
+    if over.period is None or (over.period == settings.CUSTOM and not over.dates):
+        return None
+    label = (f"dates {over.dates[0]} to {over.dates[1]}" if over.period == settings.CUSTOM
+             else f"period {times.PERIODS[over.period][0]}")
+    field = period_field(report, *groups)
+    if field is None:
+        several = [f.title for f in report.fields if f.filterable and f.type.temporal]
+        unapplied.append(f"{label}: the report has several dates ({', '.join(several)}) and the chart is grouped by none "
+                         "of them" if several else f"{label}: the report has no date that can be filtered")
+        return None
+    if over.period == settings.CUSTOM:
+        return q.Filter(field.name, "between", over.dates)
+    if over.period not in q.period_names(field.type):
+        unapplied.append(f"{label}: {field.title} has no time of day")
+        return None
+    return q.Filter(field.name, "period", (over.period,))
 
 
 def _restored(cell: Cell, report: Report) -> tuple[dict[str, Any], list[str]]:
@@ -456,7 +488,9 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     """The chart a cell shows: ``over`` (the chart's settings over the dashboard's), ``variables`` and ``colors``
     (the dashboard's ``palette``) over its view's settings over the report's own, as the Reports page opens them.
     What of ``over`` and ``variables`` the report cannot take (a period its rules refuse, a grain its field does
-    not offer) is left out, and said in ``unapplied``."""
+    not offer) is left out, and said in ``unapplied``.
+
+    A period filters the parameters of the report's ``ranges``; without one, a date field (``period_field``)."""
     rid = report.id
     over = over or Settings()
     keys, skipped = _restored(cell, report)
@@ -468,7 +502,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
         keys[f"{rid}:hide_partial"] = over.hide_partial
     if over.trim_empty is not None:
         keys[f"{rid}:trim_empty"] = over.trim_empty
-    _variable_filters(keys, report, variables, unapplied)
+    picked = _variable_filters(keys, report, variables, unapplied)
     mine = keys.get(f"{rid}:colors", {})
     shared = {f: c for f, c in (colors or {}).items() if f in report.field_map or f == charts.MEASURE}
     if shared:  # the Reports page opens on them too
@@ -522,6 +556,12 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     if column == row:
         column = None
     filters = setting("filters", settings.view_filters(report))
+    own = None if report.ranges else _period_filter(report, over, (row, column), unapplied)
+    if own and own.field in picked:  # the dashboard's filter on that date says more
+        own = None
+    if own:  # in place of what the view keeps of that date, not of what it leaves out
+        filters = [f for f in filters if f.field != own.field or f.op in q.NEGATED] + [own]
+        keys[f"{rid}:filters"] = filters
     dated = [f for f in (row, column) if f and report.field_map[f].grains]
     if over.grain is not None:
         for f in dated:
@@ -533,7 +573,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     fmt, problems = settings.format_of(keys, report)
     return Plan(raw, filters, kind, row, column, measures, grains, setting("colors", {}), keys,
                 skipped + [f"{rid}: {p}" for p in problems], period, fmt, bool(setting("hide_partial", view.hide_partial)),
-                unapplied, cell_mode(keys, report))
+                unapplied, own, cell_mode(keys, report))
 
 
 def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
@@ -571,6 +611,9 @@ def filter_text(f: q.Filter, report: Report) -> str:
         return f"{title} is empty"
     if f.op == "not_null":
         return f"{title} is not empty"
+    if f.op == "period":
+        day = times.frozen()
+        return f"{title}: {times.PERIODS[f.values[0]][0]}" + (f" to {day}" if day else "")
     if f.op in ("between", "not_between") and len(f.values) == 2:
         lo, hi = f.values
         span = (f"{_bound(lo)} to {_bound(hi)}" if lo is not None and hi is not None else

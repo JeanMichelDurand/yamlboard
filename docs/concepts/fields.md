@@ -31,12 +31,13 @@ offers none.
 
 ## Filters
 
-Four kinds, each with its negation:
+Five kinds, each with its negation but `period`:
 
 | Filter | Fields | SQL |
 |---|---|---|
 | `in` / `not_in` | any; the board offers it on text, integer and boolean fields | `col IN (…)` / `col NOT IN (…)` |
 | `between` / `not_between` | date, timestamp and number fields; either bound may be left open | `col BETWEEN … AND …` |
+| `period` | date and timestamp fields: one of `last_hour` (timestamps only), `last_day`, `last_7_days`, `last_month`, `last_3_months`, `last_year` | `col BETWEEN … AND …`, ending now |
 | `is_null` / `not_null` | any (*Empty* in the board) | `col IS NULL` / `col IS NOT NULL` |
 | `contains` / `not_contains` | text fields: one text, any case; `%` and `_` are plain characters | `CAST(col AS VARCHAR) ILIKE '%…%'`, or `lower(…) LIKE lower(…)` |
 
@@ -47,7 +48,18 @@ How they combine:
   `region IN (North, South)`. Exclusions all apply: `in (a, b, c)` plus `not_in (b)` keeps `a` and `c`.
 - `is_null` is an inclusion like any other, `not_null` an exclusion. Without them, an exclusion keeps NULL rows
   (`NULL NOT IN (…)` alone would drop them silently).
-- A date as the upper bound on a `timestamp` field keeps the whole of that day.
+- A date as the upper bound on a `timestamp` field keeps the whole of that day; so does a `date` field on Oracle, whose
+  `DATE` has a time of day.
+- A `period` is kept by its name, in the file, a saved view, a link: its two bounds are computed on every run, so it
+  never goes stale. Days are UTC days, and on a `date` field both ends are whole days: `last_7_days` is today and the
+  7 days before. In the board a period and other dates of the same field replace each other.
+
+```yaml
+view:
+  rows: [order_date]
+  filters:
+    - {field: order_date, op: period, values: [last_7_days]}
+```
 
 ## Ranges: let yamlboard apply the period
 
