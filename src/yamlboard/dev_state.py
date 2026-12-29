@@ -7,15 +7,16 @@ editors take a versioned key, bumped when another page replaces the text.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 
 import streamlit as st
 from sqlalchemy import make_url, text
 
-from yamlboard import files
+from yamlboard import engine, files
 from yamlboard.discover import to_url
 from yamlboard.engine import dialect_of, engine_for, error_text, sql_text
-from yamlboard.schema import FieldType
+from yamlboard.schema import DATASOURCES_FILE, FieldType, Report
 
 
 def init(conn: str, yaml_text: str = "", yaml_path: str = "") -> None:
@@ -40,6 +41,18 @@ def connect(conn: str) -> None:
         return
     st.session_state.url, st.session_state.conn_error, st.session_state.file = url, None, None
     st.session_state.preview = None
+
+
+def source_urls(report: Report) -> dict[str, str]:
+    """The URLs of the report's ``sources``, from the file ``yamlboard dev`` was given or found (``cli._dev``)."""
+    path = os.environ.get("YAMLBOARD_DEV_DATASOURCES")
+    if not path:
+        raise ValueError(f"This report names its datasources: start `yamlboard dev` with `--datasources FILE`, or with "
+                         f"`--yaml` on a file that has a `{DATASOURCES_FILE}` beside it or above.")
+    try:
+        return engine.source_urls(report, engine.read_datasources(path)[0])
+    except OSError as e:
+        raise ValueError(f"{path}: {e.strerror or e}") from None
 
 
 def open_file(path: str, fmt: str = "auto") -> None:

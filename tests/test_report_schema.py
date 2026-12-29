@@ -112,6 +112,7 @@ BASE = {"id": "r", "title": "R", "sql": "select 1 as a", "result_columns": [{"na
 # Where a definition sits in a report, as a function of the node under test, and that node when nothing is wrong.
 PLACES = {
     "Report": (lambda n: n, BASE),
+    "SourceDef": (lambda n: {**BASE, "sources": {"a": n}}, {"datasource": "d", "sql": "select 1"}),
     "FieldDef": (lambda n: {**BASE, "result_columns": [n]}, {"name": "a"}),
     "Parameter": (lambda n: {**BASE, "parameters": [n]}, {"name": "a"}),
     "ParamRange": (lambda n: {**BASE, "ranges": [n]}, {"start": "a", "end": "a"}),

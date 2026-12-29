@@ -6,6 +6,17 @@
 - **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each
   row on its line, coloured by a field, over what was planned, with a line for now. In reports and in dashboard cells,
   with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
+- **Reports that join several datasources.** `sources:` gives a query per datasource, each run in its own database;
+  their rows are loaded into an in-memory DuckDB, where the report's `sql` joins them. Parameters and reader values
+  (row-level security) bind in each source, and rows loaded for one reader never serve another. A source past 200,000
+  rows (`max_rows`) or 100 MB fails, it is never cut. Works in the board, dashboards, `check`, `test`, `alert`,
+  `export`, `sql` and `dev`; yamlboard lite refuses it. Tested on real MariaDB, PostgreSQL and Oracle servers, never
+  on a real Snowflake, Databricks, BigQuery or SQL Server. See `docs/how-to/join-datasources.md`.
+- `yamlboard dev --datasources FILE`: where a report with `sources` finds its connections (default: the nearest
+  `datasources.yml` above `--yaml`).
+
+### Fixed
+- A map in a dashboard cell follows its report's own `cache`, not the board's.
 
 ## 1.8.0 (2026-12-29)
 

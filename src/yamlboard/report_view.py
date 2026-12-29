@@ -6,6 +6,7 @@ readers will see it.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import re
 from collections.abc import Callable, Mapping
@@ -119,10 +120,10 @@ def key_class(key: str) -> str:
 # --- report and parameters ---------------------------------------------------
 
 
-def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
+def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
          defaults: Mapping[str, Any] | None = None, on_address: Callable[[], None] | None = None) -> None:
-    """``report`` on the database at ``url``, its queries run by ``source``; ``reports``: those an opened view
-    may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
+    """``report`` on the database at ``url`` (each source's with ``sources``: ``Workspace.url``), its
+    queries run by ``source``; ``reports``: those an opened view may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
     report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored.
     ``on_address``: called once the page address holds this run's filters, periods and parameters.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
@@ -130,7 +131,7 @@ def show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool
         _show(report, url, reports, advanced, source, defaults, on_address)
 
 
-def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: bool, source: Source,
+def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
           defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None) -> None:
     rid = report.id
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
@@ -286,13 +287,15 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
     if any(not params[k] for k in params if k.startswith(q.READER_PREFIX)):  # IN (NULL): no row can show
         st.info("Your account gives you no rows in this report.", icon=":material/lock:")
 
-    dialect = source.dialect(url)
+    place = q.place(report, url, params)  # where every query below runs
+    dialect = source.dialect(place)
     report = as_offered(report, dialect)
     fields = report.field_map
 
 
     try:
-        cmap = source.resolved_columns(url, report.model_dump_json(), params)
+        with st.spinner("Loading the sources…") if report.sources else contextlib.nullcontext():
+            cmap = source.resolved_columns(place, report.model_dump_json(), params)
     except q.ColumnMismatch as e:
         st.error(str(e), icon=":material/error:")
         st.stop()
@@ -357,7 +360,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         others = [f for f in filters if f.field != field.name]  # this field's own filters would hide its values
         stmt = q.distinct_values(report, dialect, params, field.name, others, limit=limit + 1, columns_map=cmap)
         with st.spinner("Loading values…"):
-            values = fetch(url, stmt.sql, stmt.binds)[field.name].tolist()
+            values = fetch(place, stmt.sql, stmt.binds)[field.name].tolist()
         if len(values) > limit:
             st.caption(f"First {limit} values only: add another filter first to reach the others.")
             values = values[:limit]
@@ -693,7 +696,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         stmt = q.aggregate(report, dialect, params, filters, rows, columns, chosen, limit=q.MAX_GROUPS + 1,
                            columns_map=cmap)
         with st.spinner("Running query…"):
-            df = fetch(url, stmt.sql, stmt.binds)
+            df = fetch(place, stmt.sql, stmt.binds)
         truncated = len(df) > q.MAX_GROUPS
         df = df.head(q.MAX_GROUPS)
         # PostgreSQL returns sum and avg of integers as NUMERIC, which pandas keeps as Decimal objects.
@@ -714,7 +717,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             spans = {}
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
                 span_stmt = q.extents(report, dialect, params, g, filters, columns_map=cmap)
-                spans[g] = fetch(url, span_stmt.sql, span_stmt.binds)
+                spans[g] = fetch(place, span_stmt.sql, span_stmt.binds)
 
             def whole(frame: pd.DataFrame) -> pd.Series:
                 keep = pd.Series(True, index=frame.index)
@@ -817,13 +820,13 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             return
         levels_stmt = q.map_levels(report, dialect, params, filters, columns_map=cmap)
         with st.spinner("Placing the rows…"):
-            levels = fetch(url, levels_stmt.sql, levels_stmt.binds).iloc[0].to_dict()
+            levels = fetch(place, levels_stmt.sql, levels_stmt.binds).iloc[0].to_dict()
         points = q.map_points_fit(report, levels)
         size = q.map_grid(levels)
         stmt = (q.map_points(report, dialect, params, filters, m, columns_map=cmap) if points
                 else q.map_cells(report, dialect, params, size, filters, m, columns_map=cmap))
         with st.spinner("Running query…"):
-            cells = fetch(url, stmt.sql, stmt.binds)
+            cells = fetch(place, stmt.sql, stmt.binds)
         truncated = len(cells) > q.MAX_CELLS
         cells = cells.head(q.MAX_CELLS)
         total = int(pd.to_numeric(cells["yb_n"]).sum()) if len(cells) else 0
@@ -874,7 +877,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         g = report.graph
         stmt = q.graph_edges(report, dialect, params, filters, m, columns_map=cmap)
         with st.spinner("Running query…"):
-            edges = fetch(url, stmt.sql, stmt.binds)
+            edges = fetch(place, stmt.sql, stmt.binds)
         truncated = len(edges) > q.MAX_EDGES
         edges = edges.head(q.MAX_EDGES)
         nodes = len(set(edges["yb_source"].astype(str)) | set(edges["yb_target"].astype(str))) if len(edges) else 0
@@ -929,7 +932,7 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
         g = report.gantt
         stmt = q.gantt_rows(report, dialect, params, filters, columns_map=cmap)
         with st.spinner("Running query…"):
-            df = fetch(url, stmt.sql, stmt.binds)
+            df = fetch(place, stmt.sql, stmt.binds)
         truncated = len(df) > q.MAX_BARS
         df = df.head(q.MAX_BARS)
         bars = gantt.bars(df, report, times.now())
@@ -982,13 +985,13 @@ def _show(report: Report, url: str, reports: Mapping[str, Report], advanced: boo
             size = st.session_state.get(f"{rid}:page_size", DEFAULT_PAGE_SIZE)  # its widget is on the pager line
             count_stmt = q.count(report, dialect, params, filters, columns_map=cmap)
             with st.spinner("Counting rows…"):
-                total = int(fetch(url, count_stmt.sql, count_stmt.binds)["n"].iloc[0])
+                total = int(fetch(place, count_stmt.sql, count_stmt.binds)["n"].iloc[0])
             pages = max(1, -(-total // size))
             page = min(max(st.session_state.get(page_key, 1), 1), pages)  # a new filter can shrink the result
             st.session_state[page_key] = page
             stmt = q.detail(report, dialect, params, filters, order=order, limit=size, offset=(page - 1) * size, columns_map=cmap)
             with st.spinner("Running query…"):
-                df = fetch(url, stmt.sql, stmt.binds)
+                df = fetch(place, stmt.sql, stmt.binds)
 
             def set_order(new: list[tuple[str, bool]]) -> None:
                 st.session_state.update({order_key: new, page_key: 1})

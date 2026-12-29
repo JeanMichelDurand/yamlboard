@@ -39,6 +39,8 @@ account**: yamlboard rolls back every transaction, but the report SQL runs as wr
 | SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 |
 | Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does |
 
+A report can also [join several datasources](../how-to/join-datasources.md): a query on each, joined in DuckDB.
+
 A new database means one small class in `dialects.py`, the SQL fragments that differ.
 
 A DuckDB file is opened for each statement and closed after it: an open connection locks the file against every

@@ -75,7 +75,7 @@ def _counted(monkeypatch):
         return df
 
     monkeypatch.setattr(board, "run", run)
-    monkeypatch.setattr(board, "engine_for", lambda url: None)
+    monkeypatch.setattr(board, "engine_at", lambda place: None)
     monkeypatch.setattr(board.st, "session_state", {})
     monkeypatch.delenv("YAMLBOARD_CACHE_TTL", raising=False)
     board.cached.cache_clear()
