@@ -74,6 +74,13 @@ def test_the_selected_card_is_one_of_the_grid():
 def test_a_grid_has_an_end(monkeypatch):
     monkeypatch.setattr(dashboard_editor, "MAX_CARDS", 2)
     assert len(sent(*(raw(f"new-{i}", "report:sales") for i in range(5)))) == 2
+    assert [c.key for c in sent(raw("new-1", "report:sales"), raw("c1"), raw("new-2", "report:sales"))] == ["new-1", "c1"]
+
+
+def test_a_long_dashboard_keeps_every_chart():
+    cards = tuple(Card(f"c{i}", "Any") for i in range(dashboard_editor.MAX_CARDS + 5))
+    asked = [raw("new-1", "report:sales"), *(raw(c.key) for c in cards)]
+    assert read(asked, Layout(2, cards), REPORTS).cards == cards
 
 
 def test_text_is_never_set_as_html():

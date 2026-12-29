@@ -1,6 +1,7 @@
 """A page with the dashboard editor alone, for tests/test_dashboard_editor_browser.py: it keeps the layout as the
 dashboards page will, and writes it under the editor. ``?slow=1``: a run takes a second; ``?tick=1``: it reruns by
-itself; ``?empty=1``: no chart yet; ``?many=1``: more reports than the list shows at once."""
+itself; ``?empty=1``: no chart yet; ``?many=1``: more reports than the list shows at once;
+``?small=1``: six low charts a row; ``?full=1``: one chart more than can be added to."""
 
 import json
 import time
@@ -17,6 +18,11 @@ REPORTS = [Card("report:sales", "Sales"), Card("report:html", "<img src=x onerro
            *(Card(f"report:{i}", f"Report {i}", "area") for i in range(12 if "many" in q else 0))]
 WORKLIST = [Card("item:1", "Late orders", "bar"), Card("item:2", "Churn", "area")]
 START = Layout(3, () if "empty" in q else CARDS)
+if "small" in q:
+    START = Layout(6, tuple(Card(f"c{i}", "Orders" if not i else f"Chart {i}", k, height=150, note="orders-emea" * (not i))
+                            for i, k in enumerate(("column-percent", "", "line", "bar-stacked", "pie", "area"))))
+if "full" in q:
+    START = Layout(6, tuple(Card(f"c{i}", f"Chart {i}") for i in range(201)))
 
 state = st.session_state
 state.setdefault("layout", START)

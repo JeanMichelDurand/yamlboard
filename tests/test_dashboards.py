@@ -400,7 +400,7 @@ def test_an_existing_dashboard_is_edited(editing_board, arranged, folder):
     arranged["to"] = lambda layout: replace(layout, cards=(
         layout.cards[1], replace(layout.cards[0], width=2, height=600), layout.cards[3]), selected=layout.cards[0].key)
     at.run()
-    assert at.button(key="dashboard:discard").label == "Discard changes"
+    assert at.button(key="dashboard:discard").label == "Yes, discard them"  # asked first, under Discard changes
     column = next(s for s in at.selectbox if s.label == "Split by")
     column.set_value("channel").run()
     assert 600 in [json.loads(c.proto.spec)["height"] for c in charts_of(at)]
@@ -413,6 +413,100 @@ def test_an_existing_dashboard_is_edited(editing_board, arranged, folder):
     assert (kept["cells"][1]["report"], kept["cells"][1]["width"], kept["cells"][1]["height"]) == ("sales", 2, 600)
     assert kept["team"] == "sales" and kept["description"] == before["description"]
     assert (folder / "dashboards/views/sales-by-region.json").read_bytes() == view_file  # others may use it
+
+
+def test_the_same_chart_twice_is_drawn_twice_with_plotly(editing_board, folder, monkeypatch):
+    pytest.importorskip("plotly")
+    monkeypatch.setenv("YAMLBOARD_CHARTS", "plotly")
+    cells = [{"report": "sales"}, {"report": "sales"}, {"report": "planning"}, {"report": "planning"}]
+    (folder / "dashboards" / "twice.json").write_text(doc(name="Twice", cells=cells))
+    editing_board.run()
+    editing_board.selectbox(key="dashboard").set_value("Twice").run()
+    assert not editing_board.exception and not editing_board.error
+    assert len(editing_board.get("plotly_chart")) == 4
+
+
+ODD = [
+    {"report": "sales", "note": "mine", "width": 2},
+    {"report": "gone", "title": "Gone", "settings": {"hide_partial": True, "trim_empty": True, "period": "last_7_days"}},
+    "junk", 3, None,
+    {"view": "views/missing.json", "height": 450, "title": "Missing"},
+    {"report": "sales", "settings": {"hide_partial": False, "period": "last_hour"}, "view": {"row": "region", "zzz": 1}}]
+
+
+def edit_odd(at, folder, **more):
+    """Open the editor on a dashboard with what the page cannot draw or does not know."""
+    given = {"yamlboard_dashboard": 1, "name": "Odd", "grid": {"columns": 2, "height": 300, "gap": 7},
+             "variables": [{"field": "region", "values": ["North"], "label": "Zone"}, {"field": "order_date", "label": "Day"}],
+             "cells": ODD, **more}
+    (folder / "dashboards" / "odd.json").write_text(json.dumps(given))
+    at.run()
+    at.selectbox(key="dashboard").set_value("Odd").run()
+    at.button(key="dashboard:edit").click().run()
+    d = at.session_state["dash:draft"].dashboard
+    return given, f"dash:{d.label}:{d.sig}:"
+
+
+def test_saving_keeps_what_the_page_does_not_know_or_cannot_draw(editing_board, arranged, folder):
+    at = editing_board
+    given, prefix = edit_odd(at, folder)
+    for card in arranged["given"].cards:  # looking at a chart's settings changes nothing
+        arranged["to"] = lambda layout, card=card: replace(layout, selected=card.key)
+        at.run()
+        assert not at.exception, card
+        assert (card.title in ("Sales",)) == any(t.label == "Title" for t in at.text_input), card
+    assert at.button(key="dashboard:discard").label == "Close"
+    at.text_input(key=prefix + "name").set_value("Odd 2").run()
+    at.button(key="dashboard:write").click().run()
+    assert not at.exception and saved(folder, "odd.json") == {**given, "name": "Odd 2"}
+
+
+def test_what_is_no_chart_does_not_stop_a_title_from_being_saved():
+    junk = dashboards.load(doc(cells=["junk"])).cells[0]
+    assert dashboards.with_view(junk, "Hello", {"row": "region"}) == junk
+
+
+def test_a_period_picked_to_read_is_not_written(editing_board, arranged, folder):
+    at, before = editing_board, saved(folder, "overview.json")
+    at.selectbox(key=overview_prefix_of(at) + "period").set_value("last_7_days").run()
+    at.button(key="dashboard:edit").click().run()
+    prefix = overview_prefix_of(at)
+    assert at.selectbox(key=prefix + "period").value != "last_7_days"
+    assert at.button(key="dashboard:discard").label == "Close"
+    at.text_input(key=prefix + "description").set_value("New").run()
+    at.button(key="dashboard:write").click().run()
+    assert saved(folder, "overview.json") == {**before, "description": "New"}
+
+
+def overview_prefix_of(at) -> str:
+    return next(s.key for s in at.selectbox if s.label == "Period" and s.key.startswith("dash:")).removesuffix("period")
+
+
+def test_a_copy_that_was_not_written_the_first_time_keeps_its_name(editing_board, arranged, folder, monkeypatch):
+    from yamlboard import editing
+
+    at, file, write = editing_board, folder / "dashboards" / "overview.json", editing.save
+    at.button(key="dashboard:edit").click().run()
+    file.write_text(file.read_text().replace("at a glance", "today"))
+    at.button(key="dashboard:write").click().run()
+
+    def full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(editing, "save", full)
+    at.button(key="dashboard:copy").click().run()
+    assert "disk full" in at.error[0].value
+    monkeypatch.setattr(editing, "save", write)
+    at.button(key="dashboard:copy").click().run()
+    assert at.title[0].value == "Overview (copy)" == saved(folder, "overview-copy.json")["name"]
+
+
+def test_reports_of_the_same_title_are_told_apart(editing_board, arranged):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    notes = {c.key: (c.title, c.note) for c in arranged["reports"]}
+    assert notes["report:sales"] == ("Sales", "")
+    assert notes["report:pg-activity"] == ("Database activity", "pg-activity")
 
 
 def test_closing_the_editor_writes_nothing(editing_board, arranged, folder):
