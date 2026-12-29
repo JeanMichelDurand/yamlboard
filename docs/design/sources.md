@@ -54,19 +54,25 @@ The `Joined` is also what keys the board's result cache, where the URL was.
 The report's `cache` sets how long a load is reused, as for a result: both end at the same clock slot. But a load
 serves for 10 seconds at least once it is there, whatever the slot, `cache: off` or the command line: one page runs
 several statements, which must read the same rows, and a load slower than what is left of its slot would be made again
-for each. So what is shown can be older than `cache` by the time of a load and 10 seconds.
+for each. So what is shown can be older than `cache` by the time of a load and 10 seconds. Past its slot, a load that
+began before anyone's last refresh is not used: that reader has seen newer rows.
 
-A refresh loads again for whoever asks. It is identified by its time, not counted: two sessions reach the same count,
-and the second would have been given what the first one's refresh found.
+The refresh button loads again for whoever asks. It is identified by its time, not counted: two sessions reach the same
+count, and the second would have been given what the first one's refresh found. It counts for the current slot only; in
+the next one the reader shares everybody's results again. The time of an auto-refresh is rounded down to its interval:
+viewers of one report on the same interval share one load. All this holds for the results of every report.
 
 A load is also identified by its expanded URLs, so a `${VAR}` that changes leads to another load. Only a hash of them
-is kept, keyed with a random value of the process.
+is kept, keyed with a random value of the process. This is about loads: a result already in the board's cache is served
+until its slot ends, as for any report.
 
 A report without a `cache` takes the shortest one among its sources' datasources, the board's default counting for each
 that sets none.
 
-At most 300 MB of loads are kept, all readers together; past it, the least recently used go. A load that is no longer
-fresh is dropped at the next load.
+At most 300 MB of loads are kept, all readers together; past it, the least recently used go. But none goes within 10
+seconds of becoming ready or of being asked for: pages opened together would evict each other's rows and load them again
+at each statement. So memory can pass the limit, by all that is in use, for those seconds; a timer then lets it go.
+A load that is no longer fresh is dropped the next time a joined report asks for rows.
 
 Cells of a dashboard that need the same rows wait for one load. If it fails, they all show its error.
 
@@ -99,11 +105,18 @@ A source has `sql` or a `request`, never both. `rest.py` is the client: it knows
   gives no row, and an API given an empty filter often gives all of them: a reader without a value gets an empty table
   with the request's columns, and **no request is sent**.
 - **Rows.** `rest.fetch` gives dicts, `from_dicts` a table: a key missing from a row is NULL. Columns named in `fields`
-  exist even with no row; `rest.py` has typed their values, and `decimal` keeps its digits in DuckDB. Without `fields`, an empty answer has no column, and is an error that says to name them.
+  exist even with no row; `rest.py` has typed their values, and `decimal` keeps its digits in DuckDB. Without `fields`, an empty answer has no column, and is an error that says to name them. A request with a reader's value needs them.
 - **Notes.** What the client could not be sure of (a total that counts hidden rows, a first page without its paging
   key) is logged, and shown by `check` and `test` as a warning. `validate` sends nothing, so it has none.
 - **Cost.** 200,000 rows of 6 columns, 1,000 a page from the same machine: 2 to 3.5 s and 250 to 340 MB at the peak, for
   18 MB kept. A real API adds its own time, page after page.
+- **An answer's memory.** Of `{"a":1.5}`, parsed, a hundred million characters of it would take 3.6 GB. Its `,`, `{` and `[` are
+  counted before it is parsed (0.15 s for 80 MB): 8 million at most, 1.5 GB for the worst shape found, per answer. The
+  count includes those inside texts, so it can refuse an answer whose texts are lists of short values, never let one
+  through. 200,000 rows of 24 columns are 5 million and take 350 MB.
+- **What the API says back.** An error quotes the API, and the API may quote what it was sent. The client, then the
+  columns' errors, take out the secrets (the sign-in's token included, which `engine.redact` knows after the load) and
+  the reader's values, before the text is cut: half a secret would not be recognised.
 - **Exit code.** Settings that cannot be used (`rest.SetupError`: a `${VAR}` without a value) are a `SourceSetupError`, as
   for a database: `export` exits 2.
 - **The run log** has one run per source: the request as the author wrote it, its binds as for SQL.

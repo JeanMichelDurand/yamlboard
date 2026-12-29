@@ -8,6 +8,7 @@ each in a DuckDB database of its own. The rest of yamlboard runs its statements 
 
 from __future__ import annotations
 
+import copy
 import gc
 import hashlib
 import json
@@ -64,7 +65,8 @@ log = logging.getLogger("yamlboard")
 MAX_BYTES = 100_000_000
 REPORT_BYTES = 300_000_000  # of one report's sources together: it may declare any number of them
 KEPT_BYTES = 300_000_000  # of every load kept, whoever asked: past it, the least recently used are let go
-SERVES = 10  # seconds a load serves at least once it is there: the statements of one page, or of one command
+SERVES = 10  # seconds a load serves at least once it is there: the statements of one page, or of one command. One there
+#              or asked for within them is never let go for its size: pages in turn would load again at each statement
 _BATCH_ROWS = 10_000
 _FETCH_ROWS = 1_000  # at a time from a driver, which hands over a whole batch before its size is known
 _BATCH_BYTES = 4_000_000
@@ -81,8 +83,9 @@ def dialect_at(place: Place) -> Dialect:
 def engine_at(place: Place) -> Engine:
     """The engine to run a report's statements on. For a joined report, its sources are loaded first, unless a load
     of the same statements and values is still fresh: until its cache's slot ends, and for ``SERVES`` seconds at least,
-    or a load slower than what is left of the slot would be made again for each statement of a page. Threads that ask for
-    the same one wait for a single load, and share its failure (``SourceError``)."""
+    or a load slower than what is left of the slot would be made again for each statement of a page. Past its slot it
+    serves only if nobody refreshed since it began: they have seen newer rows. Threads that ask for the same one wait
+    for a single load, and share its failure (``SourceError``)."""
     if isinstance(place, str):
         return engine_for(place)
     check_wanted("a load of sources")
@@ -90,12 +93,17 @@ def engine_at(place: Place) -> Engine:
     # An API's `identity` counts its variables already.
     key = (seconds, refreshed, *place.key, *(_address(s.url) for s in place.sources if isinstance(s, SourceQuery)))
     with _LOCK:
-        _drop(key)
-        load = _LOADS.pop(key, None)
-        mine = load is None
-        if load is None:
-            load = _Load()
+        load, now = _LOADS.pop(key, None), time.time()
+        stale = load is not None and ((load.engine is not None and load.until <= now)
+                                      or (load.slot < slot and load.began < _refreshed))
+        mine = load is None or stale
+        if mine:
+            load = _Load(slot, now)
+        load.asked = now
         _LOADS[key] = load  # the last asked for is the last evicted
+        freed = _drop() or stale
+    if freed:
+        gc.collect()  # an engine is in reference cycles: its database would keep its memory until a later pass
     if not mine:
         load.done.wait()
         if load.engine is None:
@@ -105,29 +113,39 @@ def engine_at(place: Place) -> Engine:
         # Not dropped half way when the page is gone: a rerun of the page asks for the same rows.
         with abandoned_when(threading.Event()):
             engine, load.size = _load(place)
-        load.until = max((slot + 1) * seconds, time.time() + SERVES)
+        load.asked = time.time()
+        load.until = max((slot + 1) * seconds, load.asked + SERVES)
         load.engine = engine
         return engine
     except Exception as e:
-        load.error = e
+        load.error = _again(e)  # not `e`: it leads to its frames, they to this load, and all to the rows read so far
         raise
     finally:
         with _LOCK:
             if load.engine is None and _LOADS.get(key) is load:
                 del _LOADS[key]
-            freed = _drop(key)
+            freed = _drop()
         load.done.set()
         if freed:
-            gc.collect()  # an engine is in reference cycles: its database would keep its memory until a later pass
+            gc.collect()
 
 
 def _again(error: Exception | None) -> Exception:
-    """The failure of a load for another thread that waited for it: an exception of its own, as a raise changes one."""
-    if not isinstance(error, SourceError):
-        return error or SourceError("the sources' load was interrupted")
-    copy = type(error)(str(error))
-    copy.__dict__.update(error.__dict__)  # its run_id
-    return copy
+    """The failure of a load for another thread that waited for it: an exception of its own, as a raise changes one,
+    without its traceback."""
+    if error is None:
+        return SourceError("the sources' load was interrupted")
+    try:
+        return copy.copy(error)  # with its run_id
+    except Exception:  # noqa: BLE001 — a driver's that is not made from its arguments
+        return SourceError(str(error))
+
+
+def refreshed_at(when: int) -> None:
+    """A reader asked for new rows, at this time (ns, ``board.refresh``)."""
+    global _refreshed
+    with _LOCK:
+        _refreshed = max(_refreshed, when / 1e9)
 
 
 _SALT = os.urandom(32)
@@ -144,14 +162,19 @@ def _address(url: str) -> bytes:
 
 
 def forget() -> None:
-    """Drop every load. For tests."""
+    """Drop every load, and the last refresh. For tests."""
+    global _refreshed
     with _LOCK:
         _LOADS.clear()
+        _refreshed = 0.0
     gc.collect()
 
 
 @dataclass
 class _Load:
+    slot: int  # of whoever started it
+    began: float
+    asked: float = 0.0  # when it was last asked for, or became ready
     done: threading.Event = field(default_factory=threading.Event)
     engine: Engine | None = None  # None: loading, or failed
     error: Exception | None = None
@@ -161,20 +184,36 @@ class _Load:
 
 _LOADS: dict[tuple[Any, ...], _Load] = {}  # by exact value, never by hash alone; the oldest asked for first
 _LOCK = threading.Lock()
+_refreshed = 0.0  # when any reader last asked for new rows
+_sweep: threading.Timer | None = None
 
 
-def _drop(keep: tuple[Any, ...]) -> int:
-    """Forget the loads that are no longer fresh, then the least recently used past ``KEPT_BYTES``, but not ``keep``
-    unless it is stale. The bytes let go; a statement still running on one keeps it alive. Under ``_LOCK``."""
-    now, freed = time.time(), 0
-    ready = {k: v for k, v in _LOADS.items() if v.engine is not None}
-    total = sum(v.size for v in ready.values())
-    for k, v in ready.items():
-        if v.until <= now or (total > KEPT_BYTES and k != keep):
+def _drop() -> bool:
+    """Forget the loads that are no longer fresh, then the least recently used past ``KEPT_BYTES``, but none in use in
+    the last ``SERVES`` seconds: over the limit, look again after them. Whether any was; a statement still running
+    on one keeps it alive. Under ``_LOCK``."""
+    global _sweep
+    now, before = time.time(), len(_LOADS)
+    total = sum(v.size for v in _LOADS.values() if v.engine is not None)
+    for k in list(_LOADS):
+        v = _LOADS[k]
+        if v.engine is not None and (v.until <= now or (total > KEPT_BYTES and now - v.asked >= SERVES)):
             del _LOADS[k]
             total -= v.size
-            freed += v.size
-    return freed
+    if total > KEPT_BYTES and _sweep is None:
+        _sweep = threading.Timer(SERVES, _look_again)
+        _sweep.daemon = True
+        _sweep.start()
+    return len(_LOADS) < before
+
+
+def _look_again() -> None:
+    global _sweep
+    with _LOCK:
+        _sweep = None
+        freed = _drop()
+    if freed:
+        gc.collect()
 
 
 def notes_of(engine: Engine) -> list[str]:
@@ -281,8 +320,13 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
             raise BadRows("no row, so no column: name the columns in the request's `fields`")
         if rows and (absent := [n for n, _ in s.types if n not in rows[0]]):
             said.append(f"no row has {', '.join(absent)}, named in `types`: empty")
-        return from_dicts(rows, dict(s.types), s.max_rows, known=declared)
+        return from_dicts(rows, dict(s.types), s.max_rows, known=declared, shown=shown)
 
+    def shown(text: str) -> str:
+        out = rest.quoted(redact(text), readers)
+        return "<left out>" if out is None else out
+
+    readers = rest.reader_forms(binds)
     out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
     notes += [f"source {s.name!r}: {redact(n)}" for n in said]
     return out
@@ -303,16 +347,19 @@ _DECLARED = {FieldType.STRING: _TEXT, FieldType.INTEGER: _INT, FieldType.NUMBER:
 
 
 def from_dicts(rows: Sequence[Mapping[str, Any]], types: Mapping[str, FieldType], max_rows: int,
-               max_bytes: int | None = None, known: Mapping[str, str | None] | None = None) -> pa.Table:
+               max_bytes: int | None = None, known: Mapping[str, str | None] | None = None,
+               shown: Callable[[str], str] = str) -> pa.Table:
     """Rows as mappings (an API's records): a column per key of any row, NULL where a row lacks it, and per column of
     ``types`` and of ``known``, even with no row. For a source that is not SQL. No number is rounded: one that no column
     type holds as it is written is refused.
 
     ``known``: the columns whose values already have their type (a request's ``fields``), and that type, for when there
-    is no value."""
+    is no value. ``shown``: a value or a name of the rows as an error may quote it."""
     known = known or {}
     names = list(dict.fromkeys([*known, *types, *(k for row in rows for k in row)]))
     out = Rows(names, types, [_OF_API[t] if (t := known.get(n)) else None for n in names], max_rows, max_bytes, exact=True)
+    out.shown = shown
+    out.labels = [n if n in known or n in types else shown(n) for n in names]
     for i in range(0, len(rows), _BATCH_ROWS):
         out.add([[row.get(n) for n in names] for row in rows[i:i + _BATCH_ROWS]])
     return out.table()
@@ -333,6 +380,8 @@ class Rows:
         self.names, self.described = list(names), list(described)
         self.max_rows, self.max_bytes = max_rows, MAX_BYTES if max_bytes is None else max_bytes
         self.exact = exact
+        self.labels = self.names  # in the errors, as `shown` gives what the rows hold (from_dicts)
+        self.shown: Callable[[str], str] = str
         self.count = self.nbytes = 0
         if not self.names:
             raise BadRows("no column: write `types:` for the columns to have when there is no row")
@@ -398,7 +447,7 @@ class Rows:
         if near == value or isinstance(value, Decimal) and (
                 Decimal(repr(near)) == value or not self.exact and abs(value) < 2**53):
             return near
-        raise BadRows(f"column {self.names[column]!r}: {str(value)[:50]} would be rounded (more digits than its column "
+        raise BadRows(f"column {self.labels[column]!r}: {self.shown(str(value))[:50]} would be rounded (more digits than its column "
                       "holds, or beside floating-point values): cast it in the source, or give the column the type string "
                       "in `types:`")
 
@@ -409,7 +458,7 @@ class Rows:
         try:
             return _CONVERT[declared](value)
         except (ValueError, TypeError, ArithmeticError, LookupError):
-            raise BadRows(f"column {self.names[column]!r}: {str(value)[:50]!r} is not a {declared.value}"
+            raise BadRows(f"column {self.labels[column]!r}: {self.shown(str(value))[:50]!r} is not a {declared.value}"
                           + (" with a time and a zone, or a day" if declared is FieldType.TIMESTAMP else "")) from None
 
     def _array(self, values: Sequence[Any], column: int) -> pa.Array:
@@ -445,7 +494,7 @@ class Rows:
         return pa.array([None if v is None else _text(v) for v in values], _TEXT)
 
     def _mixed(self, column: int, kinds: Collection[str]) -> BadRows:
-        return BadRows(f"column {self.names[column]!r} mixes {' and '.join(sorted(kinds))}: cast it in the source, or give "
+        return BadRows(f"column {self.labels[column]!r} mixes {' and '.join(sorted(kinds))}: cast it in the source, or give "
                        "its type in `types:`")
 
 
@@ -568,9 +617,7 @@ _NAMES = (  # by the start of the name, in lower case
 def _refuse_lost_zones(dialect: str, description: Iterable[Sequence[Any]]) -> None:
     """Oracle's driver reads a TIMESTAMP WITH TIME ZONE without its zone: hours off, and nothing says so. (WITH LOCAL
     TIME ZONE comes in the session's, UTC.)"""
-    if dialect != "oracle":
-        return
-    if lost := [str(c[0]) for c in description if getattr(c[1], "name", "") == "DB_TYPE_TIMESTAMP_TZ"]:
+    if lost := [str(c[0]) for c in description if for_name(dialect).zoned(c[1])]:
         raise BadRows(f"column {', '.join(map(repr, lost))}: Oracle's driver drops the zone of a TIMESTAMP WITH TIME ZONE. "
                       f"Select it in UTC: sys_extract_utc({lost[0]}) as {lost[0]}")
 

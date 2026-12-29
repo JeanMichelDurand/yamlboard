@@ -140,11 +140,13 @@ deserves a longer cache: `cache: 1h` beside `api`, or in the report.
 request:
   path: /tickets
   query: {region: ":reader_regions"}
+  fields: [id, title, region]
 ```
 
 - The API does the filtering: check, as two readers, that it does. One that ignores a name it does not know sends
   every row.
-- A reader without a value gets no row, and no request is sent. `:reader_<name>` is refused in `path` and in `optional`.
+- A reader without a value gets no row, and no request is sent. `fields` is required: it then gives the columns.
+  `:reader_<name>` is refused in `path` and in `optional`.
 - Rows loaded for one reader serve only readers with the same values.
 
 ## Try it
@@ -175,7 +177,9 @@ these reports.
 - With `offset` and `page`, name the total if the API gives one: `total: meta.count`, or `total_header: X-Total-Count`.
   The number of rows is then checked against it. When the last page is full, or the only one, one more request asks for
   the page after it: some APIs give the number of rows of the page and call it the total, or stop counting at a limit.
-  An API that answers 400 or 404 there says that the list ends.
+  An API that answers 400 or 404 there says that the list ends; after anything but a 404 or a 416, `check` warns.
+  One that gives its last page again is accepted, with a warning, when the rows read are as many as the total: compare
+  that total with the API's own pages once, as an API that ignores the paging values looks the same.
 - Without a total, pages are read until one is empty or not found (404). When the API gives fewer rows a page than
   `size`, `offset` goes on from the rows received; `page` cannot, and is an error.
 - An API that rounds the offset down to the start of a page gives rows it has given already, which is an error: use
@@ -206,6 +210,9 @@ A report shows the whole answer or an error, never a part of it.
 - Fewer rows than the total, more rows than the total, or a total that goes down while the pages are read.
 - More than 5 million values, rows by columns: a list whose rows all have other keys fills the memory. Choose the
   columns with `fields`. Without `fields`, also more than 1,000 columns, or a column's name over 1,000 characters.
+- An answer (one page) of more than 8 million values, counted by its commas, `{` and `[`, those inside texts included:
+  parsing it could take more than 1.5 GB of memory. 200,000 rows of 24 values pass. Ask the API for fewer columns, or
+  for smaller pages.
 - A part of an answer (206), and an answer that is not ready (202).
 - An answer that is not JSON, such as a sign-in page.
 
@@ -214,4 +221,7 @@ After a 429 or a 503, the request is sent again up to three times, after the tim
 
 An error names the request as the author wrote it, and quotes the reason the API gives, 200 characters at most: that
 text can repeat a value the reader typed. The [run log](run-log.md) has the request, the parameters' values as for
-SQL, and `<reader value>` for a signed-in reader's. The datasource's secrets are removed from both.
+SQL, and `<reader value>` for a signed-in reader's. An error shows the same when the API quotes that value; when the value
+has fewer than four characters, it leaves out what the API says. The datasource's secrets are removed from both,
+the token of an `oauth2` sign-in and the path of an address held in a variable (`api: ${CRM_URL}`) included. An error of
+the report's own SQL, on the rows of the answer, can still quote a value of those rows.

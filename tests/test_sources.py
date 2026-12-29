@@ -1,5 +1,6 @@
 """Reports that join several datasources (``sources:``): docs/design/sources.md."""
 
+import contextlib
 import json
 import re
 import sqlite3
@@ -356,16 +357,15 @@ def test_a_source_past_its_bytes_fails(monkeypatch):
         sources.engine_at(q.Joined((make(sql="select repeat('x', 1000) as x from range(5000)", max_rows=9999),)))
 
 
-@pytest.mark.parametrize("sql", ["select i, repeat('x', 200000) as x from range(1000) r(i)",
-                                 "select i, repeat('x', if(i < 300, 1, 200000)) as x from range(5000) r(i)"])
+@pytest.mark.parametrize("sql", ["select i, repeat('x', 2000000) as x from range(20) r(i)",
+                                 "select i, repeat('x', if(i < 300, 1, 2000000)) as x from range(400) r(i)"])
 def test_wide_rows_are_stopped_before_many_are_read(monkeypatch, sql):
     """Only a batch already asked for can pass the limit: one row at first, then as many as the widest seen allows."""
-    monkeypatch.setattr(sources, "MAX_BYTES", 500_000)  # a tenth of the real sizes: DuckDB makes 2,048 rows at once
-    monkeypatch.setattr(sources, "_BATCH_BYTES", 400_000)
+    monkeypatch.setattr(sources, "MAX_BYTES", 5_000_000)
     monkeypatch.setattr(sources, "_FETCH_ROWS", 20)
     asked, real = [], sources.Rows.add
     monkeypatch.setattr(sources.Rows, "add", lambda self, rows: asked.append(len(rows)) or real(self, rows))
-    with pytest.raises(SourceError, match="MB at row"):
+    with pytest.raises(SourceError, match="more than 5 MB at row"):
         sources.engine_at(q.Joined((make(sql=sql, max_rows=9999),)))
     assert asked[0] == 1 and asked[-1] <= 20 and (sum(asked) < 6 or "300" in sql)
 
@@ -625,18 +625,110 @@ def test_a_changed_variable_is_another_database(tmp_path, monkeypatch, caplog):
     assert "secret" not in caplog.text + repr(list(sources._LOADS))
 
 
+class _Nothing:
+    """A connection on which everything succeeds."""
+
+    def __init__(self, *a):
+        pass
+
+    def __getattr__(self, name):
+        return lambda *a: None
+
+
+def _wide(who, name="t"):
+    """10 to 20 KB of rows of its own."""
+    return make(name, sql=f"select {who} as n, i from range(1000) r(i)")
+
+
 def test_the_least_recently_used_load_is_let_go_but_not_under_a_reader(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(sources.time, "time", lambda: now[0])
     monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
-    places = [q.Joined((make(sql=f"select {i} as n, i from range(1000) r(i)"),)) for i in range(3)]
+    places = [q.Joined((_wide(i),), slot=(600, 1, 0)) for i in range(3)]
     first = sources.engine_at(places[0])
     with first.connect() as con:
-        sources.engine_at(places[1])
-        sources.engine_at(places[0])
-        sources.engine_at(places[2])
+        for i in (1, 0, 2):
+            now[0] += sources.SERVES
+            sources.engine_at(places[i])
         assert [k[2] for k in sources._LOADS] == [places[0].key[0], places[2].key[0]]
+        now[0] += sources.SERVES
         sources.engine_at(places[1])
-        assert len(sources._LOADS) == 2 and places[0].key[0] not in [k[2] for k in sources._LOADS]
+        assert [k[2] for k in sources._LOADS] == [places[2].key[0], places[1].key[0]]
         assert con.exec_driver_sql("select count(*) from t").scalar() == 1000  # still open here
+
+
+def test_pages_read_in_turn_never_let_each_others_loads_go(loads, monkeypatch):
+    """Four readers past the limit together: a load each, not one per statement; and the memory comes back."""
+    monkeypatch.setattr(sources, "KEPT_BYTES", 40_000)
+    monkeypatch.setattr(sources, "SERVES", 0.6)
+    places = [q.Joined((_wide(i),), slot=(10**10, 0, 0)) for i in range(4)]
+    for _ in range(6):
+        for p in places:
+            sources.engine_at(p)
+    assert len(loads) == 4 and len(sources._LOADS) == 4
+    deadline = time.time() + 20
+    while len(sources._LOADS) > 2 and time.time() < deadline:  # nobody asks again
+        time.sleep(0.05)
+    assert [k[2] for k in sources._LOADS] == [p.key[0] for p in places[2:]]
+
+
+def test_a_load_past_its_slot_is_not_for_who_refreshed_after_it(loads, monkeypatch):
+    now = [659.0]
+    monkeypatch.setattr(sources.time, "time", lambda: now[0])
+    monkeypatch.setattr(board.time, "time_ns", lambda: int(now[0] * 1e9))
+    monkeypatch.setattr(board, "run", lambda *a: board.pd.DataFrame())
+    board.st.cache_data.clear()
+    a, b = {}, {}
+
+    def look(session, sql):
+        monkeypatch.setattr(board.st, "session_state", session)
+        board.fetch(q.Joined((make(),)), sql, {}, 60)
+
+    look(b, "select 1")
+    now[0] = 661.0
+    look(b, "select 2")
+    assert len(loads) == 1  # nobody refreshed: the page goes on with its rows
+    now[0] = 719.0
+    look(b, "select 3")
+    now[0] = 719.5
+    monkeypatch.setattr(board.st, "session_state", a)
+    board.refresh()
+    look(a, "select 3")
+    assert len(loads) == 3
+    now[0] = 721.0
+    look(b, "select 4")
+    look(a, "select 4")
+    look(a, "select 5")
+    assert len(loads) == 4  # one for the new slot, both readers'
+
+
+@pytest.mark.parametrize("error", [None, MemoryError])
+def test_a_failed_load_gives_its_memory_back_at_once(monkeypatch, error):
+    import gc
+    import weakref
+
+    class Table:
+        nbytes = 60
+
+    made = []
+
+    def load(s, notes):
+        if error and made:
+            raise error("full")
+        made.append(weakref.ref(t := Table()))
+        return t, "r"
+
+    monkeypatch.setattr(sources, "_load_source", load)
+    monkeypatch.setattr(sources, "REPORT_BYTES", 100 if error else 50)
+    if error:
+        monkeypatch.setattr(sources.duckdb, "connect", _Nothing)
+    gc.disable()
+    try:
+        with contextlib.suppress(Exception):
+            sources.engine_at(q.Joined((make("a"), make("b"))))
+        assert made and made[0]() is None
+    finally:
+        gc.enable()
 
 
 # --- the commands ---------------------------------------------------------------------------------------------
@@ -730,8 +822,7 @@ def test_the_board_loads_the_sources_once_for_a_page_and_its_clicks(folder, load
     at.session_state["costs:filters"] = [q.Filter("name", "in", ("Site",))]
     at.run()
     assert not at.exception and not at.error and len(loads) == 2
-    board_refresh = int(at.session_state["yb:refresh"]) if "yb:refresh" in at.session_state else 0
-    at.session_state["yb:refresh"] = board_refresh + 1
+    at.session_state["yb:refresh"] = time.time_ns()
     at.run()
     assert len(loads) == 4
 
@@ -850,8 +941,8 @@ def exec_all(url: str, *statements: str) -> None:
 
 
 def server_report(folder, **srcs) -> tuple[Report, dict]:
-    (folder / "datasources.yml").write_text(yaml.safe_dump(
-        {"pg": db_url("postgres"), "maria": db_url("mariadb"), "ora": db_url("oracle") or MEMORY}))
+    urls = {"pg": db_url("postgres"), "maria": db_url("mariadb"), "ora": db_url("oracle")}
+    (folder / "datasources.yml").write_text(yaml.safe_dump({k: v or MEMORY for k, v in urls.items()}))
     (folder / "r.yml").write_text(yaml.safe_dump({
         "id": "r", "title": "R", "parameters": [{"name": "since", "type": "timestamp", "required": True}],
         "sources": srcs, "sql": "select * from " + " join ".join(

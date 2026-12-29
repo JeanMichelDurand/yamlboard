@@ -46,8 +46,9 @@ its filters and, with [row-level security](../concepts/row-level-security.md), t
 (`:reader_<name>`). Two readers with different values never share a result. Two readers with the same values may:
 they would see the same rows anyway.
 
-The refresh button and the auto-refresh timer run the queries again for that reader's session. A report edited
-on disk is read again within a minute, and its new SQL is a new key.
+The refresh button runs the queries again for that reader's session, until the current cache period ends: then the
+reader shares everybody's results again. The auto-refresh timer runs them again once per interval, for all the viewers
+of a report on that interval. A report edited on disk is read again within a minute, and its new SQL is a new key.
 
 ## In the run log
 

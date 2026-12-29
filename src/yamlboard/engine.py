@@ -25,8 +25,8 @@ from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
-from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
-from yamlboard.rest import ApiSource
+from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
+from yamlboard.rest import ApiSource, forms, held
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -129,10 +129,12 @@ def redact(message: str) -> str:
     """``message`` with every secret a ``${VAR}`` of a datasource URL expanded to put back as ``${VAR}``.
 
     A driver's or SQLAlchemy's error can quote what it was given: a password, a token in a query parameter.
+    An API's sign-in token, which no variable holds, becomes ``***``.
     Longest values first, so one that contains another goes whole.
     """
-    for value in sorted(_SECRETS, key=len, reverse=True):
-        message = message.replace(value, f"${{{_SECRETS[value]}}}")
+    shown = dict.fromkeys(held(), "***") | {value: f"${{{name}}}" for value, name in list(_SECRETS.items())}
+    for value in sorted(shown, key=len, reverse=True):
+        message = message.replace(value, shown[value])
     return message
 
 
@@ -214,10 +216,14 @@ def _secret_names(url: str) -> set[str]:
 
 def _remember_secrets(url: str | ApiSource) -> None:
     """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded."""
-    api = isinstance(url, ApiSource)
-    for name in url.secret_variables if api else _secret_names(url):
-        # An API's are stripped where they are used: a secret read from a file often ends with a newline.
-        if value := (os.environ.get(name) or "").strip() if api else os.environ.get(name):
+    if isinstance(url, ApiSource):
+        # Stripped where they are used: a secret read from a file often ends with a newline.
+        values = {(os.environ.get(name) or "").strip(): name for name in url.secret_variables}
+        for value, name in (url.address_secrets | values).items():
+            _SECRETS.update(dict.fromkeys(forms(value), name))
+        return
+    for name in _secret_names(url):
+        if value := os.environ.get(name):
             for form in {value, unquote(value), unquote_plus(value), quote(value, safe=""), quote_plus(value)}:
                 _SECRETS[form] = name
 
@@ -495,8 +501,18 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
 
 
 def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:
-    """Each field's real column name in the report's SQL result (a query that returns no rows)."""
-    return resolve_columns(report, list(run(engine, probe(report, dialect_of(engine), params)).columns))
+    """Each field's real column name in the report's SQL result (a query that returns no rows); a ``ZonedColumn`` for
+    one whose time zone the driver drops."""
+    dialect, names = dialect_of(engine), []
+
+    def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> list[Any]:
+        with con.execute(sql, binds) as result:
+            zoned = [dialect.zoned(c[1]) for c in result.cursor.description]
+            names.extend(ZonedColumn(n) if z else n for n, z in zip(result.keys(), zoned, strict=True))
+        return []
+
+    execute(engine, probe(report, dialect, params), read)
+    return resolve_columns(report, names)
 
 
 def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> dict[str, str | ApiSource]:

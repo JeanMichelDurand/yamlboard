@@ -37,7 +37,7 @@ from email.utils import parsedate_to_datetime
 from functools import lru_cache, partial
 from http.client import HTTPConnection, HTTPException, HTTPResponse
 from typing import Annotated, Any, Literal, NamedTuple
-from urllib.parse import quote, quote_plus, unquote, urlencode, urljoin, urlsplit
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlencode, urljoin, urlsplit
 
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator, model_validator
 from pydantic import Field as F
@@ -53,6 +53,11 @@ MAX_NAME = 1000  # characters of a column's name: a long key is copied into each
 # Rows x columns, the empty ones too: rows that each have other keys are small in JSON and not in memory. Measured
 # 2026-12-29 (Python 3.10): at the limit, 10,000 rows x 500 columns took 0.18 GB and 200,000 x 25 0.27 GB.
 MAX_CELLS = 5_000_000
+# Of one answer, before it is parsed: its `,`, `{` and `[`, which its values cannot outnumber. Those inside a text count
+# too: they would have to be one character in twelve of the 100 MB a source may load. Measured 2026-12-29 (Python 3.10):
+# 200,000 rows x 24 columns are 5 million and take 350 MB; the worst found, objects of one number with a point, takes
+# 1.8 GB for 10 million, and 100 MB of them would take 3.6 GB.
+MAX_MARKS = 8_000_000
 _LINK_MAX = 16_384  # characters of the Link headers of an answer
 _ERROR_BYTES = 65_536  # of a refused request's answer, read for its reason
 _TOKEN_BYTES = 1_048_576
@@ -70,6 +75,9 @@ _IN_PATH = re.compile(r"[/\\%\x00-\x1f\x7f]")
 _SURROGATE = re.compile("[\ud800-\udfff]")  # half of a character: no encoding can carry it
 _PATH_SAFE = "!$&'()*+,;=:@-._~"  # what RFC 3986 lets stand in a segment
 _READER = "reader_"  # schema.READER_PREFIX: the signed-in reader's values
+_READER_SHOWN = "<reader value>"  # as in the run log (engine.call)
+_SHORT = 4  # characters: replacing a shorter reader's value would garble the text around it
+_SEGMENT = 8  # characters: a shorter part of a secret path (`v2`, `api`) is hidden only with the whole path
 _IDENTITY = secrets.token_bytes(32)  # of this process alone: an identity says nothing of the secrets behind it
 
 
@@ -79,6 +87,14 @@ class RestError(ValueError):
 
 class SetupError(RestError):
     """Settings that cannot be used as they are, a ``${VAR}`` without a value for instance: nothing was sent."""
+
+
+class _Quoting(RestError):
+    """An error that names something of the answer: ``{}`` in its text, filled where the secrets are known."""
+
+    def __init__(self, text: str, quoted: str):
+        super().__init__(text)
+        self.quoted = quoted
 
 
 class _Missing:
@@ -94,6 +110,67 @@ MISSING = _Missing()
 class _Model(BaseModel):
     # hide_input_in_errors: a refused setting may be a secret, and pydantic quotes it
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+def forms(value: str) -> set[str]:
+    """``value`` as a message may quote it: as it is, decoded, encoded for an address, in JSON, in base64, respaced."""
+    plain = {value, unquote(value), unquote_plus(value), " ".join(value.split())}  # it may be written encoded
+    encoded = {f(v, safe=safe, errors="surrogatepass") for v in plain
+               for f, safe in ((quote, ""), (quote, _PATH_SAFE + "/"), (quote_plus, ""))}
+    lower = {re.sub("%[0-9a-fA-F]{2}", lambda m: m.group().lower(), v) for v in plain | encoded}
+    return (plain | encoded | lower | {json.dumps(v)[1:-1] for v in plain}
+            | {base64.b64encode(value.encode("utf-8", "surrogatepass")).decode()}) - {""}
+
+
+# What the last loads signed in with, their tokens included, each in its ``forms``: ``engine.redact`` takes them out of
+# whatever is said after the load too. The oldest go first.
+_HELD: dict[str, None] = {}
+_HELD_MAX = 2000
+_HELD_LOCK = threading.Lock()
+
+
+def held() -> list[str]:
+    """The secrets of the last loads, in every form a message may quote."""
+    with _HELD_LOCK:
+        return list(_HELD)
+
+
+def reader_forms(params: Mapping[str, Any]) -> list[str]:
+    """The signed-in reader's values among ``params``, in every form an API may quote them, longest first."""
+    values = [v for k, given in params.items() if k.lower().startswith(_READER)
+              for v in (given if isinstance(given, list | tuple | set | frozenset) else [given]) if v not in (None, "")]
+    return sorted({f for v in values for f in forms(str(v))}, key=len, reverse=True)
+
+
+def quoted(text: str, readers: list[str]) -> str | None:
+    """A text of the API's without the ``reader_forms``, whatever their case. None when it holds one too short to be told
+    from the text around it: it is then not quoted at all."""
+    long = "|".join(re.escape(r) for r in readers if len(r) >= _SHORT)
+    parts = re.split(long, text, flags=re.IGNORECASE) if long else [text]
+    if any(r.lower() in part.lower() for r in readers if len(r) < _SHORT for part in parts):
+        return None
+    return _READER_SHOWN.join(parts)
+
+
+def _split(url: str) -> tuple[str, str]:
+    """An address as written: its host, with a ``${VAR}`` that may hold more, and what follows the first ``/``."""
+    host, _, path = (url.partition("://")[2] if "://" in url else url).partition("/")
+    return host, path
+
+
+def _past_host(host: str) -> list[str]:
+    """The secrets a ``host`` of ``_split`` brings when its ``${VAR}`` holds a longer address: what follows the real host,
+    its longer parts alone, and a login."""
+    names = _ENV.findall(host)
+    if not names:
+        return []
+    full = _ENV.sub(lambda m: os.environ.get(m.group(1), "").strip(), host)
+    full = full.partition("://")[2] if "://" in full else full
+    where = re.split(r"[/?#\\]", full, maxsplit=1)[0]
+    after, login = full[len(where):].rstrip("/"), where.rpartition("@")[0]
+    parts = [after[1:], *re.split(r"[/?#&=\\]", after)]
+    return [v for v in (after if len(after) > 1 else "", login, login.partition(":")[2]) if v] + [
+        p for p in parts if len(p) >= _SEGMENT]
 
 
 def _is_local(host: str) -> bool:
@@ -237,7 +314,7 @@ class ApiSource(_Model):
         hidden = [v.get_secret_value() for v in (*auth.values(), *self.headers.values()) if isinstance(v, SecretStr)]
         plain = [v for v in (*auth.values(), *self.headers) if isinstance(v, str)]
         for url in (self.api, auth.pop("token_url", "")):  # a token in the path, not the host
-            host, _, path = url.partition("://")[2].partition("/")
+            host, path = _split(url)
             plain.append(url)
             hidden += [path, host.rpartition("@")[0]]
         return plain, hidden
@@ -246,6 +323,13 @@ class ApiSource(_Model):
     def secret_variables(self) -> set[str]:
         """The names of the ``${VAR}`` whose values must show nowhere."""
         return set(_ENV.findall("\n".join(self._texts()[1])))
+
+    @property
+    def address_secrets(self) -> dict[str, str]:
+        """What a ``${VAR}`` in the place of a host brings after it, and the variable's name: ``${URL}`` may hold a whole
+        address, whose path is as secret as one written ``/${TOKEN}``."""
+        hosts = [_split(url)[0] for url in (self.api, getattr(self.auth, "token_url", ""))]
+        return {value: _ENV.findall(host)[0] for host in hosts for value in _past_host(host)}
 
     @property
     def identity(self) -> str:
@@ -450,6 +534,9 @@ class Request(_Model):
                                  "bring everyone's rows")
             if name in inside or name not in whole:
                 raise ValueError(f"optional: {name!r} must be a whole value, `key: :{name}`, to be left out")
+        if self.fields is None and (own := sorted(n for n in whole | inside if n.lower().startswith(_READER))):
+            raise ValueError(f"fields: required with :{own[0]}. A reader without a value sends no request, and `fields` "
+                             "then gives the columns of the empty table")
         return self
 
     def _check_values(self) -> None:
@@ -788,7 +875,7 @@ def _flat(value: dict, out: dict[str, Any], names: dict[str, str], prefix: str =
         if len(out) >= MAX_COLUMNS:
             raise RestError(_TOO_WIDE)
         if name in out:
-            raise RestError(f"two values of a row are both named {name!r}: choose the columns with `fields`")
+            raise _Quoting("two values of a row are both named {}: choose the columns with `fields`", name)
         out[name] = None if v == {} else _plain(v)
     return out
 
@@ -843,7 +930,7 @@ def _same_columns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         raise RestError(f"more than {MAX_CELLS} values, rows by columns: ask for fewer rows, or choose the columns with "
                         "`fields`")
     if twice := _same_name(names):
-        raise RestError(f"two columns are named {twice!r}, ignoring case: choose the columns with `fields`")
+        raise _Quoting("two columns are named {}, ignoring case: choose the columns with `fields`", twice)
     return [{k: row.get(k) for k in names} for row in rows]
 
 
@@ -986,10 +1073,14 @@ class _Client:
         self.source, self.notes = source, notes
         self.where = f"{request.sends} {request.path or '/'} on {self._shown(source.api)}"
         self.secrets: set[str] = set()
+        self.readers: list[str] = []  # reader_forms, when the values are known
         self.deadline = time.monotonic() + source.total_timeout
         self.api = self._url("api", source.api).rstrip("/")
-        for var in _ENV.findall(source.api.partition("://")[2].partition("/")[2]):  # a token in the path, not the host
-            self._hide(os.environ[var].strip())
+        for url in (source.api, getattr(source.auth, "token_url", "")):  # a token in the path, not the host
+            for var in _ENV.findall(_split(url)[1]):
+                self._hide(os.environ.get(var, "").strip())
+        for value in source.address_secrets:
+            self._hide(value)
         self.auth = source.auth
         self.headers = {"Accept": "application/json", "User-Agent": "yamlboard"}
         for name, value in source.headers.items():
@@ -1018,7 +1109,7 @@ class _Client:
     @staticmethod
     def _shown(url: str) -> str:
         """The host as written: a path may be a secret, and so may a login the address must not have."""
-        return url.partition("://")[2].partition("/")[0].rpartition("@")[2] or "the API"
+        return _split(url)[0].rpartition("@")[2] or "the API"
 
     def _expand(self, name: str, text: str) -> str:
         def sub(m: re.Match[str]) -> str:
@@ -1047,8 +1138,16 @@ class _Client:
         return value
 
     def _hide(self, value: str) -> None:
-        self.secrets |= {value, quote(value, safe=""), quote_plus(value), json.dumps(value)[1:-1],
-                         " ".join(value.split()), base64.b64encode(value.encode()).decode()} - {""}
+        found = forms(value)
+        self.secrets |= found
+        if len(value) < _SHORT:
+            return  # in this load's messages only: every other would lose each of its characters
+        with _HELD_LOCK:
+            for form in found:
+                _HELD.pop(form, None)
+                _HELD[form] = None
+            while len(_HELD) > _HELD_MAX:
+                del _HELD[next(iter(_HELD))]
 
     def _basic(self, user: str, password: str) -> str:
         value = base64.b64encode(f"{user}:{password}".encode()).decode()
@@ -1069,15 +1168,21 @@ class _Client:
         return message
 
     def error(self, message: str) -> RestError:
-        return RestError(self.clean(f"{self.where}: {message}"))
+        error = RestError(self.clean(f"{self.where}: {message}"))
+        error.told = True  # type: ignore[attr-defined]
+        return error
+
+    def words(self, text: str) -> str | None:
+        """Something of the answer, to be quoted: no secret, no reader's value; None when it cannot be told."""
+        return quoted(self.clean(text), self.readers)
 
     def said(self, text: Any) -> str:
         """`: ` and the API's own words, on one line and short; nothing when it is no text."""
         if not isinstance(text, str) or not text.strip():
             return ""
         # Cleaned before its spaces change and after, then cut: half a secret, or one respaced, is not recognised.
-        text = self.clean(_CONTROL.sub("", " ".join(self.clean(text).split())))
-        return ": " + text[:_REASON_MAX]
+        text = self.words(_CONTROL.sub("", " ".join(self.clean(text).split())))
+        return ": " + text[:_REASON_MAX] if text else ""
 
     def note(self, message: str) -> None:
         """Something the author should look at, in a result that is given all the same."""
@@ -1320,10 +1425,14 @@ def fetch(source: ApiSource, request: Request, params: Mapping[str, Any], *, max
         client = _Client(source, request, notes)
     except RestError as e:
         raise SetupError(str(e)) from None
+    client.readers = reader_forms(params)
     try:
         return _fetch(client, request, params, max_rows, max_bytes)
+    except _Quoting as e:
+        name = client.words(e.quoted)
+        raise client.error(str(e).replace("{}", "alike" if name is None else repr(name))) from None
     except RestError as e:
-        raise (e if str(e).startswith(client.where) else client.error(str(e))) from None
+        raise (e if getattr(e, "told", False) else client.error(str(e))) from None
     except Exception as e:  # noqa: BLE001 — a caller handles one error, and this one's text may hold a secret
         raise client.error(f"the answer could not be read ({type(e).__name__})") from None
 
@@ -1557,15 +1666,18 @@ class _Pages:
         except RestError:
             more = []  # an answer without the list: some say so that there is no such page
         if more and more == last:
-            if len(last) == paging.size:
+            # A full page: an API that ignores the paging values looks the same, but for a total that agrees.
+            if len(last) == paging.size and self.count != total:
                 raise RestError(f"pages {self.page} and {self.page + 1} hold the same {len(more)} rows: the API ignores the "
                                 "paging values, or gives its last page again. In the second case, take another `size`, "
                                 "one that does not divide the number of rows")
-            self.client.note(f"the API gives the same {len(more)} rows again for the page after the last: they are read once")
+            self.client.note(f"the API gives the same {len(more)} rows again for the page after the last: they are read "
+                             "once" + (". Check that there are no other rows: an API that ignores the paging values looks "
+                                       "the same" if len(last) == paging.size else ""))
         elif more:
             raise RestError(f"the API counts {total} rows, yet there are more after them: that is not the number of rows of "
                             "all the pages")
-        elif self.page > 1 and answer.status >= 400 and answer.status not in (404, 416):
+        elif answer.status >= 400 and answer.status not in (404, 416):
             self.client.note(f"the page after the last answered {answer.status}: the list is read as ending at {total} rows, "
                              "as the API counts them. Check that it does not stop counting there")
 
@@ -1665,13 +1777,18 @@ def _parsed(client: _Client, answer: _Answer, request: Request) -> Any:
     try:
         # As json.loads does with bytes, which lets half characters through, written as they are or as `\\ud800`.
         text = answer.body.decode(json.detect_encoding(answer.body), "surrogatepass")
+        if sum(map(text.count, ",{[")) > MAX_MARKS:
+            raise RestError(f"the answer holds more than {MAX_MARKS:,} values: ask for fewer rows or columns, or for "
+                            "smaller pages")
         content = json.loads(text, parse_float=Decimal, parse_constant=_not_finite)
         if _SURROGATE.search(text) or re.search(r"\\u[dD][89a-fA-F]", text):
             content = _whole_text(content)
+    except RestError:
+        raise
     except _NotFinite:
         raise RestError("the answer holds NaN or Infinity, which is not a value") from None
     except (ValueError, ArithmeticError, RecursionError):
-        kind = (answer.headers.get_content_type() or "").lower()
+        kind = client.words((answer.headers.get_content_type() or "").lower()) or "of another type"
         raise RestError("the answer is not JSON" + (f" ({kind})" if "json" not in kind else "")) from None
     path = request.error or ("errors" if request.graphql is not None else None)
     if path is not None:
