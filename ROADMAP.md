@@ -34,13 +34,13 @@ are merged.
 | Milestone | Versions | The company can say | Proof |
 |---|---|---|---|
 | 1. Safe to try | 1.7, 1.8 | "We tried it on our data, and the project looks serious" | Every database in the README has run on a real server; 5 newcomers timed from install to first report |
-| 2. Useful every day | 1.8 | "It tells us when a number is wrong, with the charts we know" | 3 companies use it every week, one of them in place of an earlier Dash or Plotly app |
-| 3. Replaces the reporting portal | 1.9 | "Everyone finds their reports and dashboards as they left them" | 1 company turns off its earlier reporting tool |
-| 4. Ready for production | 1.10 | "It stays up under load" | 1 company runs several replicas in production |
-| 5. Approved by security | 1.11 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
-| 6. Easy to adopt | 1.12 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
+| 2. Useful every day | 1.8, 1.9 | "It tells us when a number is wrong, with the charts we know" | 3 companies use it every week, one of them in place of an earlier Dash or Plotly app |
+| 3. Replaces the reporting portal | 1.10 | "Everyone finds their reports and dashboards as they left them" | 1 company turns off its earlier reporting tool |
+| 4. Ready for production | 1.11 | "It stays up under load" | 1 company runs several replicas in production |
+| 5. Approved by security | 1.12 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
+| 6. Easy to adopt | 1.13 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
 
-Then the target. 1.13 opens yamlboard to sources beyond SQL; what follows is planned from what those companies ask for.
+Then the target. 1.14 opens yamlboard to sources beyond SQL; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
@@ -76,7 +76,29 @@ month or more); sizes are estimates.
 - dbt is read from the `manifest.json` it writes, so yamlboard does not need dbt installed. The report selects from the
   model's table; its SQL stays in the dbt project.
 
-## 1.9: full mode, sources joined together
+## 1.9: project tracking, sources joined together
+
+| Feature | Why | Priority | Size |
+|---|---|---|---|
+| REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L |
+| Join several datasources in one report | Needed by a project team whose time log is in MySQL, its business data in Oracle 19c and its tickets in ServiceNow: compare them without an Excel file in between | P1 | L |
+| ServiceNow, through the REST API datasource: sign-in, paging and a documented example | The backlog and the tickets of that team | P1 | M |
+| GraphQL API datasource | Many tools publish their data only this way. The same route as the REST API: a query instead of an address | P2 | S |
+| Gantt chart: a bar per row from its start to its end, coloured by a field, on both chart engines | Show a schedule, and what was planned against what was done | P1 | M |
+| Alerts sent to the person a row is about, by email | Remind each person who has not filled in their timesheet, instead of sending their manager a list | P1 | M |
+| Report pack: project activity (missing timesheets, time logged against estimate, progress of the backlog, schedule) | A project leader starts from working reports instead of a spreadsheet. By team and project; per person only where the author adds it | P2 | M |
+
+- A source without SQL is called with the author's own request; its answer, limited in size, is loaded into DuckDB, as
+  an Excel workbook is today. Readers then filter and group in SQL, with the same rights. The author writes the
+  address and the request; a reader only fills the parameters the report declares.
+- A join across datasources runs each one's own SQL or request first, in its own database, with a limit on its size.
+  Only those results are loaded into DuckDB, which joins them: aggregate or filter in each query, not after.
+- The Gantt chart displays a schedule, read-only: planning stays in the tool that owns it.
+- An alert sent to a person takes the address from a column the author names, only in the mail domains `channels.yml`
+  allows. Each person's message holds their own rows and nobody else's.
+- None of this needs storage. The Gantt chart and the alerts to a person do not wait for the datasources.
+
+## 1.10: full mode
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
@@ -87,12 +109,6 @@ month or more); sizes are estimates.
 | "Send to dashboard" on a report, into a worklist the editor opens | Collect charts while exploring, arrange them later | P1 | M |
 | Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
 | InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
-| REST API datasource | Needed by a team that had no connector for it: call an API, chart its answer like any report | P1 | L |
-| Join several datasources in one report | Needed by a project team whose time log is in MySQL, its business data in Oracle 19c and its tickets in ServiceNow: compare them without an Excel file in between | P1 | L |
-| ServiceNow, through the REST API datasource: sign-in, paging and a documented example | The backlog and the tickets of that team | P1 | M |
-| GraphQL API datasource | Many tools publish their data only this way. The same route as the REST API: a query instead of an address | P2 | S |
-| Gantt chart: a bar per row from its start to its end, coloured by a field, on both chart engines | Show a schedule, and what was planned against what was done | P1 | M |
-| Alerts sent to the person a row is about, by email | Remind each person who has not filled in their timesheet, instead of sending their manager a list | P1 | M |
 | InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
 | Amazon Redshift datasource | A common warehouse still missing | P2 | M |
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
@@ -103,17 +119,9 @@ month or more); sizes are estimates.
 - Embedding, left from 1.8, comes first, with the reader identity and the Snowflake and Databricks apps.
 - Reports stay files in Git. The storage holds people's states and dashboards, never a report's SQL or its results.
 - A shared dashboard shows each reader only the reports and rows they may see.
-- A source without SQL is called with the author's own request; its answer, limited in size, is loaded into DuckDB, as
-  an Excel workbook is today. Readers then filter and group in SQL, with the same rights. The author writes the
-  address and the request; a reader only fills the parameters the report declares.
-- A join across datasources runs each one's own SQL or request first, in its own database, with a limit on its size.
-  Only those results are loaded into DuckDB, which joins them: aggregate or filter in each query, not after.
-- The Gantt chart displays a schedule, read-only: planning stays in the tool that owns it.
-- An alert sent to a person takes the address from a column the author names, only in the mail domains `channels.yml`
-  allows. Each person's message holds their own rows and nobody else's.
-- Storage, datasources, the Gantt chart and alerts to a person are separate work: none waits for the others.
+- Storage and datasources are separate work: neither waits for the other.
 
-## 1.10: cluster mode, sharing
+## 1.11: cluster mode, sharing
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
@@ -133,7 +141,7 @@ month or more); sizes are estimates.
 - A shared dashboard, or an alert a reader sets, is computed with the rights of the person who receives it. If that cannot be done, it is not
   sent.
 
-## 1.11: security and governance
+## 1.12: security and governance
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
@@ -144,7 +152,7 @@ month or more); sizes are estimates.
 | Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L |
 | Theming: logo and colours | Company branding | P2 | S |
 
-## 1.12: easy to adopt
+## 1.13: easy to adopt
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
@@ -152,11 +160,10 @@ month or more); sizes are estimates.
 | `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
 | Report packs to copy: PostgreSQL activity, warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
-| Report pack: project activity (missing timesheets, time logged against estimate, progress of the backlog, schedule) | A project leader starts from working reports instead of a spreadsheet. By team and project; per person only where the author adds it. After the joins and the Gantt chart of 1.9 | P2 | M |
 | UI translations, French first | Readers are not all English speakers | P2 | M |
 | ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
 
-## 1.13: beyond SQL
+## 1.14: beyond SQL
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
@@ -180,7 +187,7 @@ month or more); sizes are estimates.
 ## Not planned
 
 - A drag-and-drop report editor: reports are files someone writes, reviews and versions. The dev app drafts them. The
-  dashboard editor of 1.9 only arranges reports that exist.
+  dashboard editor of 1.10 only arranges reports that exist.
 - Storage as a requirement: lite and light keep working with none.
 - On-call schedules, escalation and silences: yamlboard sends the alert, Alertmanager, Datadog and others manage it.
 

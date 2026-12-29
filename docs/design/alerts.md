@@ -1,11 +1,11 @@
 # Alerts
 
-Status: accepted, 2026-12-24, for 1.8. The 1.8 part is built: [how to use it](../how-to/alerts.md). The 1.10 part is not.
+Status: accepted, 2026-12-24, for 1.8. The 1.8 part is built: [how to use it](../how-to/alerts.md). The 1.11 part is not.
 
 An alert says that a number of a report crossed a limit, to the people who should act, without anyone opening the
 board. It comes in two steps, so that the first needs no storage:
 
-| | 1.8: alerts of the report | 1.10: alerts of a reader |
+| | 1.8: alerts of the report | 1.11: alerts of a reader |
 |---|---|---|
 | Who writes it | The report's author, in the YAML, reviewed in Git | Any reader allowed to, on the board |
 | Mode | Light and full | Full: the alert is kept in the store |
