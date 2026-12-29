@@ -28,14 +28,14 @@ from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 
 from yamlboard import access, export, logs, settings, times
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, engine_for, error_text, run
-from yamlboard.schema import Report, ReportError, load_report, sql_binds
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, error_text, run
+from yamlboard.schema import Report, ReportError, load_report
+from yamlboard.sources import engine_at
 
 OK, DB_FAILED, USAGE, TRUNCATED, REFUSED, WRITE_FAILED = 0, 1, 2, 3, 4, 5
 VIEWS = ("aggregate", "detail")
 _VIEW_ALIASES = {"chart": "aggregate", "pivot": "aggregate"}
 FORMATS = {"csv": "CSV", "xlsx": "XLSX"}
-READER_PREFIX = "reader_"  # row-level security's binds (feature/rls): a reader's values, never a parameter
 
 
 class Failed(Exception):
@@ -74,7 +74,7 @@ def check_access(report: Report, folder: Path, held: Sequence[str]) -> None:
     sign-in gate adds nothing, but a schedule must say which right it acts under. A report that binds the reader's
     values (``:reader_<name>``, row-level security) is always refused: with no reader it would return every row or none.
     """
-    if any(b.startswith(READER_PREFIX) for b in sql_binds(report.sql)):
+    if report.reader_values:
         raise Failed(REFUSED, f"report {report.id!r} binds the reader's values (:reader_...): "
                      "it can only run for a signed-in reader, not from export")
     try:
@@ -181,7 +181,7 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
         check_access(report, Path(folder), rights)
         values = parameters(report, params)
         try:
-            engine = engine_for(ws.url(report))
+            engine = engine_at(q.place(report, ws.url(report), values))
         except (ArgumentError, NoSuchModuleError, ImportError) as e:  # a bad URL, an unknown or missing driver
             raise Failed(USAGE, f"datasource {report.datasource!r}: {e}") from e
         cmap = columns_for(engine, report, values)

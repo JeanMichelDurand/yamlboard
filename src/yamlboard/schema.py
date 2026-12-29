@@ -210,6 +210,7 @@ def _mapping(value: Any, key: str) -> dict:
 
 
 MAX_CACHE = 86400  # a day: the longest a query result is reused
+CACHE_TTL = 600  # seconds a query result is reused on the board, unless --cache-ttl says otherwise
 _CACHE = re.compile(r"^\s*(\d+)\s*([smhd]?)\s*$")
 _CACHE_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 

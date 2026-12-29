@@ -51,7 +51,7 @@ def toolbar(report: Report, yaml_text: str) -> None:
     row.download_button("Download", yaml_text, f"{report.id}.yml", "application/x-yaml", icon=":material/download:")
     if row.button("Share", icon=":material/link:", help="A link that reopens this report with its filters"):
         state.share_open = not state.get("share_open", False)
-    if row.button("Test its SQL", icon=":material/terminal:", disabled=src is None):
+    if row.button("Test its SQL", icon=":material/terminal:", disabled=src is None or bool(report.sources)):
         lite_state.set_sql(localize(report.sql.strip()), {p.name: p.type for p in report.parameters})
         st.switch_page(lite_state.page("query"))
     if state.get("share_open"):
