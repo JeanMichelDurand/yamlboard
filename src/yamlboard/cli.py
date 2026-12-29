@@ -1,4 +1,4 @@
-"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log``."""
+"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log | store``."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import access, cases, chart_engine, data_tests, discover, logs, times
+from yamlboard import access, cases, chart_engine, data_tests, discover, logs, store_cmd, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, redact, run
@@ -397,6 +397,8 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         _loopback_or_warn(env, extra, "the board started without a folder")
     _clock_and_cache(env, args)
     _chart_engine(env, args)
+    if code := store_cmd.at_start(args, env):
+        return code
     if args.datasources:
         env["YAMLBOARD_DATASOURCES"] = str(Path(args.datasources).resolve())
     # The board is for readers: no Deploy button, no developer menu. A variable or a --client.toolbarMode wins.
@@ -743,6 +745,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
                    "$YAMLBOARD_CHARTS, else vega)")
+    store_cmd.add_options(p)
 
     p = sub.add_parser("dev", help="open the dev app: browse a database or a file, test a query, draft a report YAML")
     source = p.add_mutually_exclusive_group()
@@ -806,6 +809,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--reader", help="a reader's email or subject id (sub), case ignored")
     p.add_argument("--report", help="a report's id")
     p.add_argument("--format", choices=["table", "csv"], default="table", help="output format (default: table)")
+    store_cmd.add_parser(sub)
 
     args, extra = parser.parse_known_args(argv)
     for name in cases.purge():
@@ -839,6 +843,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cases(args)
     if args.command == "log":
         return _log(args)
+    if args.command == "store":
+        return store_cmd.main(args)
     if args.command == "check":
         try:
             params = check_params(args.param)

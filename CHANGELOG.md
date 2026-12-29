@@ -12,6 +12,10 @@
   `yamlboard alert --send-people-to ADDRESS` sends them all to one address, as a test. See `docs/how-to/alerts.md` and
   `examples/timesheets`.
 - `reply_to` in an email channel.
+- **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
+  tables that will keep each person's report settings and dashboards, and `yamlboard store
+  upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
+  on PostgreSQL 17 on one machine only. See `docs/how-to/storage.md`.
 
 ### Fixed
 - A reminder was skipped when a run started a minute earlier than the one before: a run early by up to 5 minutes, or

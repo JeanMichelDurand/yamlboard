@@ -24,7 +24,7 @@ All in the connection's default schema. One store serves one board: give a secon
 
 | Table | Columns | Notes |
 |---|---|---|
-| `yamlboard_schema` | `version`, `compatible_from`, `applied_at` | One row |
+| `yamlboard_schema` | `version`, `compatible_from`, `applied_at`, `purged_at` | One row. `purged_at`: one replica purges a day |
 | `yamlboard_people` | `id`, `issuer`, `subject`, `email`, `name`, `last_report`, `advanced`, `last_seen` | Unique on (`issuer`, `subject`) |
 | `yamlboard_report_states` | `person_id`, `report_id`, `state`, `updated_at` | One row per person and report; goes with the person |
 | `yamlboard_dashboards` | `id` (UUID), `owner_id`, `name`, `reports`, `doc`, `shared`, `version`, `updated_by`, `updated_at` | `reports`: the ids in `doc`, so listing reads no document. `owner_id` empties when the owner is deleted |
@@ -46,6 +46,8 @@ All in the connection's default schema. One store serves one board: give a secon
 - **Rolling upgrade**: old replicas keep running on the new tables. A step adds; what an old version still uses is
   removed one release later. `compatible_from` is the oldest schema version whose code can use these tables: a board
   older than that treats the store as down, and says why.
+- A replica that waited for the lock looks in `pg_class` for the tables, not with `to_regclass`: on a connection that
+  had looked before, that one still said there were none, and the migration failed (seen with 8 replicas).
 - `yamlboard store downgrade --to N`, run with the newer version before the older one is installed and with the board
   stopped, prints what it will delete and needs `--yes`. `yamlboard store status` shows both versions.
 
@@ -158,7 +160,8 @@ everyone is a reader. A change to `access.yml` counts within a minute, as today 
 
 - The board starts and opens every report and file dashboard. One line says that views and personal dashboards are not
   available. Only a mistake in the command stops the start: not a PostgreSQL URL, an unset variable, no driver.
-- Connecting takes 3 s at most, a statement 2 s. After a failure the process does not try again for 30 s: a server that
+- Connecting takes 3 s at most, a statement 2 s, counted by the server, and a transaction 4 s, counted by the board: a
+  server frozen in the middle of a session counts nothing (5.0 s for the first request, measured). After a failure the process does not try again for 30 s: a server that
   accepts and never answers cost 3.0 s per attempt (measured), which each click would otherwise pay.
 - **A state that was not read is not written**: the defaults shown meanwhile never replace what the store holds.
 - An edited dashboard stays in the session and can be downloaded; *Save* works again when the store does.
@@ -170,7 +173,7 @@ everyone is a reader. A change to `access.yml` counts within a minute, as today 
   the time.
 - The purge runs once a day at most, from whichever replica gets its lock, or with `yamlboard store purge`.
 - *Delete my data*, in the account menu, does it now, and asks whether to delete the shared dashboards too.
-  `yamlboard store forget --email ADDRESS` does it for someone who left. Database backups follow their own rules.
+  `yamlboard store forget --email ADDRESS --yes` does it for someone who left. Database backups follow their own rules.
 
 ## Never stored
 
@@ -223,7 +226,7 @@ A comes first and is small. B to F then run in parallel, each on its own files, 
 | | Package | Owns (tests and docs page included) | Size |
 |---|---|---|---|
 | A | Contract: `Store`, `Person`, `may`, `NoStore`, `SessionStore`, `MemoryStore`, the contract tests, `edit`'s signature | `store.py`, `tests/store_contract.py`, `tests/test_store.py` | S |
-| B | PostgreSQL: tables, migrations, timeouts, purge, `--store`, `yamlboard store …` | `store_pg.py`, `store_schema.py`, `cli.py`, `lite/build.py`, `docs/how-to/storage.md` | L |
+| B | PostgreSQL: tables, migrations, timeouts, purge, `--store`, `yamlboard store …` | `store_pg.py`, `store_schema.py`, `store_cmd.py`, `cli.py`, `lite/build.py`, `docs/how-to/storage.md` | L |
 | C | Identity and profiles: `profiles` in `access.yml`, `board.person()`, `board.store()`, *Delete my data* | `access.py`, `board.py`, `reference.py`, `docs/concepts/sign-in.md` | M |
 | D | Report state, and the *Send to dashboard* button | `report_state.py`, `local_settings.py`, `board_pages/report.py`, `report_view.py` | M |
 | E | Stored dashboards: list, save, share, copy, conflict; empty dashboards; cells kept or dropped; plain text | `dashboards.py`, `board_pages/dashboard.py`, `docs/concepts/dashboards.md` | L |
