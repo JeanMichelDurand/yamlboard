@@ -185,7 +185,7 @@ def test_a_file_is_found_from_any_directory(tmp_path, monkeypatch, folder, typed
     engine.dispose()
 
 
-@pytest.mark.parametrize("url", ["duckdb:///:memory:", "duckdb:///md:db", "duckdb:///~/a.duckdb", "duckdb:///${DIR}/a.duckdb",
+@pytest.mark.parametrize("url", ["duckdb:///:memory:", "duckdb:///md:db", "duckdb:///s3://b/a.duckdb", "duckdb:///~/a.duckdb", "duckdb:///${DIR}/a.duckdb",
                                  "duckdb:////data/a.duckdb", "sqlite://", "duckdb://", "sqlite:///file:/data/a.db?mode=ro&uri=true", ORA])
 def test_a_url_without_a_relative_file_is_kept(url):
     assert dd.absolute(url) == url
