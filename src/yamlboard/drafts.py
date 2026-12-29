@@ -116,4 +116,5 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
             state[INCOMING] = [*state.get(INCOMING, ()), {
                 "report": report.id, "title": title.strip() if title.strip() != report.title else None, "view": view,
                 "settings": own}]
-            st.switch_page(DASHBOARD_PAGE)
+            # An empty mapping: without one, switch_page raises on the report page's bound `report`
+            st.switch_page(DASHBOARD_PAGE, query_params={})

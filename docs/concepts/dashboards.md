@@ -23,6 +23,9 @@ Start the board with `yamlboard run REPORTS --edit`, open *Dashboards*, then:
    arrows resize it, Delete removes it. The buttons above the grid do the same.
 5. Press **Save**. The file is written in `dashboards/`, and the board shows it.
 
+On a report's page, the *Send to dashboard* icon beside its title adds the chart as you see it to a new dashboard or to
+one that exists, and opens the editor.
+
 **Edit** opens the editor on the dashboard shown. *Save* rewrites its file; if someone changed it meanwhile, nothing is
 overwritten and you can save yours as a copy. *Discard changes* writes nothing. Changes not saved are lost when the
 browser tab is closed or reloaded. A chart whose report is missing or broken is kept as the file has it.

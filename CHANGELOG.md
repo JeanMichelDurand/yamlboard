@@ -16,6 +16,8 @@
   drag a report from the list, move and resize the charts with the mouse, a finger or the keyboard, and set what the
   selected one shows (title, chart, values, grouping, period), with the real charts below. With `--edit`, *Save* writes
   the file, and never over someone else's change; without it, the dashboard is downloaded. It replaces *Edit layout*.
+- **Send to dashboard.** An icon on a report's page puts the chart as shown on a new dashboard, or on one that exists,
+  and opens the editor to place it.
 - Two dashboards with the same name are both listed, with their files' names; one hid the other.
 - What yamlboard does not know in a dashboard's file is kept when it is saved.
 

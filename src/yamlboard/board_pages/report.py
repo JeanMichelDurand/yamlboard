@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import streamlit as st
 
-from yamlboard import board, editing, local_settings, report_editor, report_view
+from yamlboard import board, drafts, editing, local_settings, report_editor, report_view
 from yamlboard.board import reports_dir, workspace
 from yamlboard.schema import Report
 
@@ -48,6 +50,12 @@ if st.session_state.pop(local_settings.NOTICE, False) and rid in st.session_stat
     st.toast("Opened as you left it in this browser. :material/restart_alt: goes back to the report's defaults.",
              icon=":material/history:")
 
+
+def _buttons(slot: Any) -> None:
+    if editing.enabled():
+        report_editor.edit_button(slot, report)
+    drafts.send_to_dashboard(slot, report)
+
+
 report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown
-report_view.show(report, ws.url(report), ws.reports, advanced, board.SOURCE,
-                 actions=(lambda slot: report_editor.edit_button(slot, report)) if editing.enabled() else None)
+report_view.show(report, ws.url(report), ws.reports, advanced, board.SOURCE, actions=_buttons)

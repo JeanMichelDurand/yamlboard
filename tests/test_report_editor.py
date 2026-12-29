@@ -55,6 +55,20 @@ def test_no_button_without_edit(app, monkeypatch):
     assert not {"yb:edit_open", "yb:edit_new"} & keys(app)
 
 
+@pytest.mark.parametrize("edit", [True, False])
+def test_the_chart_shown_sent_to_a_dashboard(app, folder, monkeypatch, edit):
+    if not edit:
+        monkeypatch.delenv("YAMLBOARD_EDIT")
+        app.run()
+    files = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    app.text_input(key="yb:send:sales:title").input("Sent").run()
+    app.button(key="yb:send:sales:add").click().run()
+    assert not errors(app)
+    draft = app.session_state["dash:draft"]
+    assert draft.dashboard.name == "My dashboard" and "dash:incoming" not in app.session_state
+    assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == files  # nothing written before they save
+
+
 def test_a_title_changed_and_saved(app, folder):
     file = folder / "sales.yml"
     before = file.read_text(encoding="utf-8")
