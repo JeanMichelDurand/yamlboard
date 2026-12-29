@@ -36,7 +36,9 @@ def toolbar(report: Report, yaml_text: str) -> None:
                         "in. An existing file is replaced.")
     row.button("Save", icon=":material/save:", on_click=save_file, args=(rid,), help="Write the YAML to the file")
     row.download_button("Download", yaml_text, f"{rid}.yml", "application/x-yaml", icon=":material/download:")
-    if row.button("Test its SQL", icon=":material/terminal:"):
+    if row.button("Test its SQL", icon=":material/terminal:", disabled=bool(report.sources),
+                  help="Not for `sources`: test each one's `sql` on the Query page, on its own database."
+                  if report.sources else None):
         dev_state.set_sql(report.sql.strip(), {p.name: p.type for p in report.parameters})
         st.switch_page(dev_state.page("query"))
     if msg := state.pop("save_msg", None):
@@ -45,4 +47,4 @@ def toolbar(report: Report, yaml_text: str) -> None:
 
 report_page.draw(dev_state.set_yaml, toolbar, state.url, board.SOURCE,
                  lambda: st.info("Connect to a database to see the report.", icon=":material/link_off:"),
-                 "the connection in the sidebar")
+                 "the connection in the sidebar", joined=dev_state.source_urls)

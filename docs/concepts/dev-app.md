@@ -6,7 +6,7 @@ description: "yamlboard dev is the report writer's tool: browse a database or op
 # The dev app
 
 ```bash
-yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
+yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY]
 ```
 
 A local web page in three tabs, on a database (`--url`) or a file (`--file`).
@@ -18,7 +18,8 @@ A local web page in three tabs, on a database (`--url`) or a file (`--file`).
 - **Report**: edit a report YAML, see whether it loads and what each field allows, and below it the report **as
   `yamlboard run` shows it**. The fields table is editable, and *Update the YAML* writes it back, with the chart,
   groups, measures, grains and filters into `view`. *Save* writes the file on this machine; *Download* sends it to
-  the browser.
+  the browser. A report with [`sources`](../how-to/join-datasources.md) runs on its own datasources, not on the page's
+  connection: from `--datasources`, else the nearest `datasources.yml` above `--yaml`.
 
 The draft's permissions follow the column types: text and booleans filter and group; dates and timestamps group by
 grain; numbers sum, average and so on; a number named as an identifier only counts distinct values; columns named

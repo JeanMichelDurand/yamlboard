@@ -89,6 +89,7 @@ alerts:
 - **The SQL lists the people expected**, not only those who logged something: start from the table of people, join the
   log to it, and leave out whoever is on leave. yamlboard writes only to people the result lists. The example is
   [`examples/timesheets`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/timesheets).
+  The people and the log can be in two databases: [join them](join-datasources.md).
 - **When.** Once when it starts, then at each `remind`, at most `max_reminders` times (with `by`, for each
   value). A value that goes back and forth over the limit does not start again in the same period. A new period starts
   again: with `period: yesterday`, that is every day. Nothing is sent when it ends. Without `period`, an alert that

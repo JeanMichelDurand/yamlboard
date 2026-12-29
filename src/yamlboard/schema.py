@@ -210,6 +210,7 @@ def _mapping(value: Any, key: str) -> dict:
 
 
 MAX_CACHE = 86400  # a day: the longest a query result is reused
+CACHE_TTL = 600  # seconds a query result is reused on the board, unless --cache-ttl says otherwise
 _CACHE = re.compile(r"^\s*(\d+)\s*([smhd]?)\s*$")
 _CACHE_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -794,6 +795,37 @@ def _reader_outside_in(sql: str) -> list[str]:
     return sorted({b for b in used if used.count(b) > inside.count(b)})
 
 
+# The most rows a source loads unless it sets ``max_rows``. The bytes have a limit of their own, which ``max_rows``
+# does not move (``sources.MAX_BYTES``, where both are measured).
+SOURCE_ROWS = 200_000
+_SOURCE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,62}")
+
+
+class SourceDef(_Strict):
+    """A table of a joined report: a query run on its own datasource, its rows loaded into the in-memory DuckDB where
+    the report's ``sql`` joins them. Aggregate and filter here, not after: every row it returns is loaded."""
+
+    datasource: str = F(description="A connection's name in `datasources.yml`")
+    sql: str = F(description="The query, in that database's SQL; `:name` binds a parameter of the report, "
+                             "`:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a "
+                             "snippet")
+    types: dict[str, FieldType] = F({}, description="The type of a column its database does not say, by column name: "
+                                                    "a date SQLite keeps as text, a column that can be all empty")
+    max_rows: int = F(SOURCE_ROWS, gt=0, strict=True,
+                      description="The most rows it may return: past it, the report fails, it is never cut")
+
+    @field_validator("types", mode="before")
+    @classmethod
+    def _types(cls, v: Any) -> Any:
+        return ({k: _normalise(t, _TYPE_ALIASES) for k, t in v.items()} if isinstance(v, dict)
+                else {} if v is None else v)
+
+    @property
+    def binds(self) -> set[str]:
+        """The names of the parameters and reader values it takes."""
+        return sql_binds(self.sql)
+
+
 class Report(_Model):
     id: str = F(description="The report's identifier: dashboards and saved views name it")
     title: str = F(description="Its name in the sidebar and on its page")
@@ -801,7 +833,9 @@ class Report(_Model):
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
     path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
-    datasource: str = F("default", description="A connection's name in `datasources.yml`")
+    datasource: str = F("default", description="A connection's name in `datasources.yml`; not with `sources`")
+    sources: dict[str, SourceDef] = F({}, description="Queries on several datasources, by table name: `sql` then runs "
+                                                      "in an in-memory DuckDB that holds each one's rows as a table")
     sql: str = F(description="The query: its columns are the result columns; `:name` binds a parameter "
                              "(write `cast(:name as date)`, not `:name::date`), "
                              "`{{ snippet('name') }}` inserts a snippet")
@@ -843,6 +877,12 @@ class Report(_Model):
         if not isinstance(data, dict):
             return data
         data = dict(data)
+        if data.get("sources"):
+            if data.get("datasource"):
+                raise ValueError("datasource and sources: write one of them (each source names its own datasource)")
+            data["datasource"] = ""  # none: never the default connection by mistake
+        elif data.get("sources", 0) is None:  # `sources:` with nothing after it
+            del data["sources"]
         if "customParametersFormType" in data and "ranges" not in data:
             forms = data.pop("customParametersFormType") or []
             data["ranges"] = ([f for f in forms if not isinstance(f, dict) or str(f.get("type", "")).upper() == "DATE_RANGE"]
@@ -945,10 +985,13 @@ class Report(_Model):
             if not unknown:
                 problems += _rule_problems(r, by_name)
 
-        used = {b for b in sql_binds(self.sql) if not b.startswith(READER_PREFIX)}
-        if outside := _reader_outside_in(self.sql):
-            problems.append(f"reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
-                            f"{', '.join(':' + b for b in outside)}")
+        problems += _source_problems(self.sources)
+        used = {b for b in sql_binds(self.sql).union(*(s.binds for s in self.sources.values()))
+                if not b.startswith(READER_PREFIX)}
+        for where, sql in (("", self.sql), *((f"sources.{n}: ", s.sql) for n, s in self.sources.items())):
+            if outside := _reader_outside_in(sql):
+                problems.append(f"{where}reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
+                                f"{', '.join(':' + b for b in outside)}")
         if used - params:
             problems.append(f"sql uses undeclared parameters: {', '.join(sorted(used - params))}")
         if params - used - applied:
@@ -971,8 +1014,10 @@ class Report(_Model):
 
     @property
     def reader_values(self) -> list[str]:
-        """The signed-in reader's values the SQL binds (``:reader_<name>``): the board's row-level security."""
-        return reader_binds(self.sql)
+        """The signed-in reader's values the SQL, or a source's, binds (``:reader_<name>``): the board's row-level
+        security."""
+        return list(dict.fromkeys(n for sql in (*(s.sql for s in self.sources.values()), self.sql)
+                                  for n in reader_binds(sql)))
 
     @property
     def param_map(self) -> dict[str, Parameter]:
@@ -988,6 +1033,17 @@ class Report(_Model):
             return self.view.grains[name]
         return field.grains[0] if field and field.grains else None
 
+
+
+def _source_problems(sources: Mapping[str, SourceDef]) -> list[str]:
+    """The names no table of the joining DuckDB can have."""
+    problems = [f"sources: {n!r} is not a table name (letters, digits and _, a letter first, 63 at most)"
+                for n in sources if not _SOURCE_NAME.fullmatch(n)]
+    problems += [f"sources: names starting with yb_ are reserved: {n!r}" for n in sources if n.lower().startswith("yb_")]
+    lower = [n.lower() for n in sources]
+    if dupes := sorted({n for n in lower if lower.count(n) > 1}):
+        problems.append(f"sources: the same table name in another case: {', '.join(dupes)}")
+    return problems
 
 
 def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
@@ -1031,27 +1087,38 @@ CHANNELS_FILE = "channels.yml"  # where alerts go (channels.py): not a report ei
 
 
 def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mapping[str, sn.Snippet]) -> dict[str, Any]:
-    """``data`` with the snippets of its ``sql`` expanded. A shape the model refuses is left for it to report."""
-    sql, own = data.get("sql"), data.get("snippets") or {}
-    if (not isinstance(sql, str) or not isinstance(own, dict)
-            or not all(isinstance(x, str) for item in own.items() for x in item)):
+    """``data`` with the snippets of its ``sql``, and of each source's, expanded. A shape the model refuses is left
+    for it to report."""
+    own = data.get("snippets") or {}
+    if not isinstance(own, dict) or not all(isinstance(x, str) for item in own.items() for x in item):
         return data
-    try:
-        return {**data, "sql": sn.expand(sql, {**shared, **{k: sn.Snippet(f"snippets.{k}", v) for k, v in own.items()}})}
-    except sn.SnippetError as e:
-        line = _sql_line(text, e.line)
-        where = f"sql line {e.line}" if line is None else f"line {line}"
-        raise ReportError(f"{source}: {where}: {e}") from e
+    known = {**shared, **{k: sn.Snippet(f"snippets.{k}", v) for k, v in own.items()}}
+
+    def expanded(node: dict[str, Any], *keys: str) -> dict[str, Any]:
+        """``node``, the mapping under ``keys``, its ``sql`` expanded."""
+        if not isinstance(node, dict) or not isinstance(node.get("sql"), str):
+            return node
+        try:
+            return {**node, "sql": sn.expand(node["sql"], known)}
+        except sn.SnippetError as e:
+            line = _sql_line(text, e.line, *keys)
+            where = f"{'.'.join((*keys, 'sql'))} line {e.line}" if line is None else f"line {line}"
+            raise ReportError(f"{source}: {where}: {e}") from e
+
+    data = expanded(data)
+    if isinstance(data.get("sources"), dict):
+        data = {**data, "sources": {k: expanded(v, "sources", str(k)) for k, v in data["sources"].items()}}
+    return data
 
 
-def _sql_line(text: str, line: int) -> int | None:
-    """The line of the file, from 1, of ``line`` of ``sql``; where ``sql`` starts when YAML folded its lines (any
-    style but ``|``); None when it is not a key of its own."""
-    root = yaml.compose(text, yaml.SafeLoader)
-    for key, value in root.value if isinstance(root, yaml.MappingNode) else ():
-        if key.value == "sql":  # a block's text starts on the line after its mark
-            return value.start_mark.line + 1 + (line if value.style == "|" else 0)
-    return None
+def _sql_line(text: str, line: int, *keys: str) -> int | None:
+    """The line of the file, from 1, of ``line`` of the ``sql`` under ``keys``; where ``sql`` starts when YAML folded
+    its lines (any style but ``|``); None when it is not a key of its own."""
+    node = yaml.compose(text, yaml.SafeLoader)
+    for name in (*keys, "sql"):
+        node = next((v for k, v in node.value if k.value == name), None) if isinstance(node, yaml.MappingNode) else None
+    # a block's text starts on the line after its mark
+    return None if node is None else node.start_mark.line + 1 + (line if node.style == "|" else 0)
 
 
 def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snippet] | None = None) -> Report:

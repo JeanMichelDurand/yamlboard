@@ -9,27 +9,50 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Any, TypeVar
 from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 import pandas as pd
 import yaml
-from sqlalchemy import Engine, TextClause, create_engine, event, make_url, text
+from sqlalchemy import Connection, Engine, TextClause, create_engine, event, make_url, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, probe, resolve_columns
-from yamlboard.schema import _BIND, _LITERALS, DATASOURCES_FILE, Aggregation, Report, cache_seconds, load_reports
+from yamlboard.schema import (
+    _BIND,
+    _LITERALS,
+    CACHE_TTL,
+    DATASOURCES_FILE,
+    MAX_CACHE,
+    Aggregation,
+    Report,
+    cache_seconds,
+    load_reports,
+)
 
 log = logging.getLogger("yamlboard")
-# What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement.
-DB_ERRORS = (SQLAlchemyError, pd.errors.DatabaseError)
+
+
+class SourceError(Exception):
+    """A source of a joined report that cannot be loaded (``sources``). Its message names the source, and holds no
+    secret."""
+
+
+class SourceSetupError(SourceError):
+    """A source whose connection cannot be made as written: a ``${VAR}`` with no value, a bad URL, a missing driver."""
+
+
+# What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement, a source.
+DB_ERRORS = (SQLAlchemyError, pd.errors.DatabaseError, SourceError)
+T = TypeVar("T")
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # A URL's password (``scheme://user:PW@``) and query string (``?Q``): where its secrets go.
 _SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
@@ -385,11 +408,25 @@ def dialect_of(engine: Engine) -> Dialect:
     return TimescaleDB(*found) if found else for_name(engine.dialect.name)
 
 
-def run(engine: Engine, statement: Statement) -> pd.DataFrame:
-    """Run a statement and roll back: yamlboard never writes to the source. Timestamps come back in UTC.
+def check_wanted(what: str) -> None:
+    """Raise ``Abandoned`` when the page this thread runs statements for is gone (``abandoned_when``)."""
+    if (gone := getattr(_WANTED, "gone", None)) is not None and gone.is_set():
+        log.info("%s dropped: the page that asked for it was rerun", what)
+        raise Abandoned(what)
 
-    Each run gets a UUID, logged with its SQL, binds, row count and time, and kept in the result's
-    ``attrs["run_id"]`` (or a failure's ``run_id`` attribute), so a run on screen can be found in the log.
+
+def describe(engine: Engine, text_: str) -> None:
+    """What the run log calls ``engine``, in place of its URL."""
+    _SHOWN[engine] = text_
+
+
+def execute(engine: Engine, statement: Statement,
+            read: Callable[[Connection, TextClause, dict[str, Any]], T]) -> tuple[T, str]:
+    """What ``read(connection, SQL, binds)`` makes of a statement's rows, and the run's id. The statement is rolled
+    back: yamlboard never writes to the source.
+
+    Each run gets a UUID, logged with its SQL, binds, row count (the ``len`` of what ``read`` returns) and time; a
+    failure carries it as its ``run_id`` attribute.
     """
     run_id = str(uuid.uuid4())
     # A reader value (row-level security) is the reader's email or entitlement: not written to the log, which
@@ -398,9 +435,7 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
              statement.sql, shown)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):
-        if (gone := getattr(_WANTED, "gone", None)) is not None and gone.is_set():
-            log.info("run %s dropped: the page that asked for it was rerun", run_id)
-            raise Abandoned(run_id)
+        check_wanted(f"run {run_id}")
         start = time.perf_counter()
         logs.ran(run_id)
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
@@ -408,14 +443,22 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
                 try:
                     d = for_name(engine.dialect.name)
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
-                    df = times.to_utc(pd.read_sql(sql_text(statement.sql), con, params=binds))
+                    result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
         except Exception as e:
             log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, redact(str(e)))
             e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
             raise
-    log.info("run %s: %d rows in %.3f s", run_id, len(df), time.perf_counter() - start)
+    log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]
+    return result, run_id
+
+
+def run(engine: Engine, statement: Statement) -> pd.DataFrame:
+    """Run a statement (``execute``). Timestamps come back in UTC, and the run's id in the result's
+    ``attrs["run_id"]``, so that a run on screen can be found in the log."""
+    df, run_id = execute(engine, statement,
+                         lambda con, sql, binds: times.to_utc(pd.read_sql(sql, con, params=binds)))
     df.attrs["run_id"] = run_id
     return df
 
@@ -423,6 +466,26 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
 def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:
     """Each field's real column name in the report's SQL result (a query that returns no rows)."""
     return resolve_columns(report, list(run(engine, probe(report, dialect_of(engine), params)).columns))
+
+
+def source_urls(report: Report, datasources: dict[str, str]) -> dict[str, str]:
+    """The URL of each of the report's ``sources``, by table name. ``ValueError``: one names an unknown datasource."""
+    if unknown := [f"{s.datasource!r} (source {name!r})" for name, s in report.sources.items()
+                   if s.datasource not in datasources]:
+        raise ValueError(f"unknown datasource {', '.join(unknown)}")
+    return {name: datasources[s.datasource] for name, s in report.sources.items()}
+
+
+def _cache_of(report: Report, caches: dict[str, int]) -> int | None:
+    """The ``cache`` a report that sets none takes from its datasource; from several, the shortest, the board's own
+    counting for each that sets none: no source's rows are kept longer than its datasource allows."""
+    if not report.sources:
+        return caches.get(report.datasource)
+    names = {s.datasource for s in report.sources.values()}
+    given = [caches[n] for n in names if n in caches]
+    if given and len(given) < len(names):
+        given.append(min(int(os.environ.get("YAMLBOARD_CACHE_TTL") or CACHE_TTL), MAX_CACHE))
+    return min(given, default=None)
 
 
 @dataclass
@@ -439,15 +502,21 @@ class Workspace:
         reports, errors = load_reports(reports_dir)
         datasources, caches = read_datasources(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
         # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
-        reports = {k: r.model_copy(update={"cache": caches[r.datasource]})
-                   if r.cache is None and r.datasource in caches else r for k, r in reports.items()}
+        reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
+                   for k, r in reports.items()}
         for report in reports.values():
-            if report.datasource not in datasources:
-                errors[report.id] = f"report {report.id!r}: unknown datasource {report.datasource!r}"
-            elif problem := _unsupported(report, datasources[report.datasource]):
+            try:
+                url = source_urls(report, datasources) if report.sources else datasources[report.datasource]
+            except KeyError as e:
+                errors[report.id] = f"report {report.id!r}: unknown datasource {e.args[0]!r}"
+                continue
+            except ValueError as e:
+                errors[report.id] = f"report {report.id!r}: {e}"
+                continue
+            if not report.sources and (problem := _unsupported(report, url)):  # DuckDB, which joins, lacks nothing
                 errors[report.id] = f"report {report.id!r}: {problem}"
-        return cls({k: _offered(r, datasources[r.datasource]) for k, r in reports.items() if k not in errors},
-                   errors, datasources, {k: r.path for k, r in reports.items()})
+        return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
+                    if k not in errors}, errors, datasources, {k: r.path for k, r in reports.items()})
 
     def file_of(self, key: str | None) -> str | None:
         """The file behind an error key: a report id, a file that did not load, or None."""
@@ -455,5 +524,6 @@ class Workspace:
             return None
         return self.files.get(key) or (key if Path(key).suffix in (".yml", ".yaml") else None)
 
-    def url(self, report: Report) -> str:
-        return self.datasources[report.datasource]
+    def url(self, report: Report) -> str | dict[str, str]:
+        """The report's datasource; with ``sources``, each one's, by its table name. For ``query.place``."""
+        return source_urls(report, self.datasources) if report.sources else self.datasources[report.datasource]

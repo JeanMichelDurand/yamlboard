@@ -298,6 +298,63 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
     return problems
 
 
+# --- where a report's statements run ----------------------------------------
+
+
+@dataclass(frozen=True)
+class SourceQuery:
+    """What loads one source of a joined report: its statement on its own datasource, its values in ``binds``."""
+
+    name: str  # the table it becomes
+    datasource: str
+    url: str
+    sql: str
+    binds: tuple[tuple[str, Any], ...]
+    types: tuple[tuple[str, FieldType], ...]
+    max_rows: int
+
+
+@dataclass(frozen=True)
+class Joined:
+    """The rows a joined report's statements read: every source's statement, with one reader's values.
+
+    Two are the same rows only when all of it is equal: this is what keeps a reader's rows from another
+    (``sources.engine_at``)."""
+
+    sources: tuple[SourceQuery, ...]
+    # When it was asked for: the cache's seconds, the number of the slot of that length, and the session's last refresh
+    # in that slot, else 0 (``board.cache_key``). None: outside the board.
+    slot: tuple[int, int, int] | None = None
+
+    @property
+    def key(self) -> tuple[str, ...]:
+        """Equal only for the same statements on the same values, each compared with its type (``1`` is not ``True``)."""
+        return tuple(repr(s) for s in self.sources)
+
+
+Place = str | Joined
+
+
+def place(report: Report, url: str | Mapping[str, str], params: Mapping[str, Any]) -> Place:
+    """Where the report's statements run with these parameters, for ``sources.engine_at``: ``url``, or, for a report
+    with ``sources``, their statements; ``url`` is then each source's, by table name (``Workspace.url``).
+
+    ``params`` are checked as for any statement: a source binding a reader value not given is refused."""
+    if isinstance(url, str):
+        if report.sources:
+            raise ValueError(f"report {report.id!r} joins several datasources: it does not run on one")
+        return url
+    values = coerce_parameters(report, params)
+    out = []
+    for name, source in report.sources.items():
+        used = source.binds
+        binds = {k: v for k, v in values.items() if k in used and not k.startswith(READER_PREFIX)}
+        sql = _expand_reader(source.sql.strip().rstrip(";").rstrip(), values, binds)
+        out.append(SourceQuery(name, source.datasource, url[name], sql, tuple(sorted(binds.items())),
+                               tuple(source.types.items()), source.max_rows))
+    return Joined(tuple(out))
+
+
 # --- column names -----------------------------------------------------------
 
 
