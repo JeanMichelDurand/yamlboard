@@ -11,6 +11,26 @@ in the reports directory's `dashboards/` (and its sub-directories).
 
 ![A yamlboard dashboard: stacked monthly sales by region, orders by product as a donut, database activity by wait class](../images/dashboard.png)
 
+## Make a dashboard
+
+Start the board with `yamlboard run REPORTS --edit`, open *Dashboards*, then:
+
+1. Press **New dashboard**, and name it.
+2. Drag a report from the list onto the grid, or press **+** beside it.
+3. Click a chart to set what it shows, beside the grid: its title, the chart, the values, the grouping, the period. The
+   charts below the editor are the real ones.
+4. Drag a chart to move it, or its corner to resize it. From the keyboard: arrows move the selected chart, Shift and
+   arrows resize it, Delete removes it. The buttons above the grid do the same.
+5. Press **Save**. The file is written in `dashboards/`, and the board shows it.
+
+**Edit** opens the editor on the dashboard shown. *Save* rewrites its file; if someone changed it meanwhile, nothing is
+overwritten and you can save yours as a copy. *Discard changes* writes nothing. Changes not saved are lost when the
+browser tab is closed or reloaded. A chart whose report is missing or broken is kept as the file has it.
+
+Without `--edit` the editor is the same, and **Download** replaces *Save*: put the file in `dashboards/` to list it.
+
+## The file
+
 ```json
 {
   "yamlboard_dashboard": 1,
@@ -38,9 +58,8 @@ one the chart is grouped by, else the only one that is `filterable`, in place of
 field. A chart with no such field, or with several and grouped by none, is not filtered and says so. A dashboard
 variable with values on the same date field wins over the period.
 
-On the page, readers change the period, the grain and one filter per variable; *Edit layout* moves, sizes and
-removes charts. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
-put the file in `dashboards/` to make it everyone's. A cell that cannot be drawn (no such report, a missing view
+On the page, readers change the period, the grain and one filter per variable. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
+put the file in `dashboards/` to make it everyone's. Two dashboards of the same name are listed with their files' names. A cell that cannot be drawn (no such report, a missing view
 file) says why; the others are drawn. The cells' queries run four at a time. With sign-in, a dashboard drops the
 charts of reports the reader may not see. The example is
 [`examples/reports/dashboards/overview.json`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/reports/dashboards/overview.json).

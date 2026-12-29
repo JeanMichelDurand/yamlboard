@@ -37,11 +37,15 @@ open one from the reader's disk, and write one from saved view files.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
-from collections.abc import Mapping, Sequence
+import re
+import unicodedata
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from yamlboard import charts, settings, times
@@ -53,6 +57,7 @@ MAX_COLUMNS = 6
 DEFAULT_COLUMNS = 2
 DEFAULT_HEIGHT = 320
 HEIGHTS = (150, 1200)  # the chart's height in pixels, bounds included
+KNOWN = ("yamlboard_dashboard", "name", "description", "grid", "settings", "variables", "colors", "cells")
 
 
 class DashboardError(ValueError):
@@ -184,7 +189,9 @@ class Cell:
     error: str | None = None
     height: int | None = None  # pixels; None: the grid's
     settings: Settings = field(default_factory=Settings)
-    key: int = 0  # its place in the file, which names its state on the page whatever its place on the grid
+    # Its place in the file, which names its state on the page whatever its place on the grid; a name of its own for one
+    # added on the page.
+    key: int | str = 0
     raw: Any = field(default_factory=dict)  # as the file writes it, to save it back
 
 
@@ -200,11 +207,15 @@ class Dashboard:
     variables: list[Variable] = field(default_factory=list)
     colors: dict[str, dict[str, str]] = field(default_factory=dict)  # a value's colour on every chart, by field
     sig: str = ""  # a digest of the file: the page's state of a dashboard starts over when its file changes
+    file: str = ""  # its path from the dashboards' directory; empty: opened from a disk, or not saved yet
+    twin: bool = False  # another file gives the same name in the same folder: the label says which one this is
+    extra: dict[str, Any] = field(default_factory=dict)  # what the file says that yamlboard does not know, saved back
 
     @property
     def label(self) -> str:
         """``folder - name``, as the board lists reports; the name alone at the top level."""
-        return f"{self.folder} - {self.name}" if self.folder else self.name
+        label = f"{self.folder} - {self.name}" if self.folder else self.name
+        return f"{label} ({PurePosixPath(self.file).name})" if self.twin else label
 
 
 def _int(grid: Mapping[str, Any], name: str, default: int, lo: int, hi: int) -> int:
@@ -283,6 +294,7 @@ def load(text: str | bytes, base: Path | None = None, name: str = "", folder: st
         settings=read_settings(doc.get("settings")), variables=_variables(doc.get("variables")),
         colors=read_colors(doc.get("colors")),
         sig=hashlib.sha1(text if isinstance(text, bytes) else text.encode()).hexdigest()[:12],
+        extra={k: v for k, v in doc.items() if k not in KNOWN},
     )
 
 
@@ -314,7 +326,26 @@ def dump(d: Dashboard, cells: Sequence[Cell], columns: int, height: int, shared:
     if colors := {f: dict(c) for f, c in (colors or {}).items() if c}:
         doc["colors"] = colors
     doc["cells"] = out
-    return doc
+    return {**doc, **d.extra}
+
+
+def with_view(cell: Cell, title: str | None, changed: Mapping[str, Any]) -> Cell:
+    """``cell`` with this title (None: the report's) and what ``changed`` sets of its view, as a file writes them. A
+    view of a file of its own is then written in the cell: the file, which other dashboards may use, stays as it is."""
+    raw = {k: v for k, v in cell.raw.items() if k != "title"} | ({"title": title} if title else {})
+    view = {**cell.view, **changed}
+    if changed:
+        raw |= {"report": cell.report, "view": view}
+    return replace(cell, title=title or None, view=view, raw=raw)
+
+
+def file_name(name: str, taken: Iterable[str]) -> str:
+    """The file for a new dashboard called ``name``: ``Sales by day`` is ``sales-by-day.json``, then
+    ``sales-by-day-2.json`` when a file of ``taken`` has it, whatever its case."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    stem = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:60].strip("-") or "dashboard"
+    held = {t.lower() for t in taken}
+    return next(f for n in itertools.count(1) if (f := f"{stem}{'' if n == 1 else f'-{n}'}.json") not in held)
 
 
 def load_dir(directory: str | Path) -> tuple[list[Dashboard], dict[str, str]]:
@@ -331,10 +362,13 @@ def load_dir(directory: str | Path) -> tuple[list[Dashboard], dict[str, str]]:
             text = path.read_text(encoding="utf-8")
             if _is_view(text):
                 continue
-            found.append(load(text, path.parent, path.stem, "" if rel.parent == Path() else rel.parent.as_posix()))
+            d = load(text, path.parent, path.stem, "" if rel.parent == Path() else rel.parent.as_posix())
+            found.append(replace(d, file=rel.as_posix()))
         except (OSError, DashboardError) as e:
             errors[str(path)] = f"{rel}: {e}"
-    return sorted(found, key=lambda d: (d.folder.lower(), d.name.lower())), errors
+    names = Counter(d.label for d in found)
+    found = [replace(d, twin=names[d.label] > 1) for d in found]
+    return sorted(found, key=lambda d: (d.folder.lower(), d.name.lower(), d.file)), errors
 
 
 def _is_view(text: str) -> bool:
