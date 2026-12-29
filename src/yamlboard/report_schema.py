@@ -38,7 +38,7 @@ _MODELS = {m.__name__: m for m in (schema.FieldDef, schema.Parameter, schema.Par
                                    schema.MeasureDef)}  # those with an older name for a key
 # The keys whose validator reads an empty value (``grains:`` and nothing after it) as the default.
 _EMPTY_IS_DEFAULT = {"FieldDef": ("grains", "measures", "colors"), "MeasureDef": ("axis",), "AxisDef": ("units",),
-                     "View": ("grains", "empty", "axes")}
+                     "View": ("grains", "empty", "axes"), "SourceDef": ("types",)}
 
 
 def _any_case(word: str) -> str:
@@ -192,6 +192,8 @@ def build() -> dict[str, Any]:
                                     "patternErrorMessage": "Write a duration of a day at most (90s, 10m, 2h) or off"},
                                    {"type": "integer", "minimum": 0, "maximum": schema.MAX_CACHE}, {"const": False},
                                    {"type": "null"}])
+    _or_null(props["sources"])
+    props["sources"]["anyOf"][0]["propertyNames"] = {"pattern": f"^{schema._SOURCE_NAME.pattern}$"}
     test, count = defs["DataTest"], defs["RowCount"]  # one kind per item, and it says something
     test["oneOf"] = [{"required": [k]} for k in schema.DATA_TEST_KINDS]
     for key in ("not_null", "unique"):

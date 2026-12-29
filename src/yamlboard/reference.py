@@ -22,6 +22,7 @@ from yamlboard import access, query, schema
 # The models, in the order of the page: a report, its parts, then access.yml. Title and anchor of each section.
 MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.Report, "Report", "report"),
+    (schema.SourceDef, "sources.NAME", "sources"),
     (schema.Parameter, "parameters[]", "parameters"),
     (schema.ParamRange, "ranges[]", "ranges"),
     (schema.ParamRule, "rules[]", "rules"),
@@ -146,7 +147,7 @@ def render() -> str:
         "# Report YAML and access.yml reference",
         "",
         ("Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in "
-         "its `alerts` and in `access.yml`. The older French key names a report may use are listed with each key."),
+         "its `sources` and `alerts` and in `access.yml`. The older French key names a report may use are listed with each key."),
         "",
     ]
     for model, title, anchor in MODELS:
