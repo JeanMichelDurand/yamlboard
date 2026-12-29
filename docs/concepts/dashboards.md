@@ -27,7 +27,12 @@ Start the board with `yamlboard run REPORTS --edit`, open *Dashboards*, then:
 overwritten and you can save yours as a copy. *Discard changes* writes nothing. Changes not saved are lost when the
 browser tab is closed or reloaded. A chart whose report is missing or broken is kept as the file has it.
 
-Without `--edit` the editor is the same, and **Download** replaces *Save*: put the file in `dashboards/` to list it.
+The editor starts from the file: a period picked while reading the dashboard is not in it. *Save* writes what you
+changed; the rest stays as the file has it, with what yamlboard does not know and the charts it cannot draw. *Discard
+changes* asks first. 200 charts at most can be put on a dashboard; a file that has more keeps them.
+
+Without `--edit` the editor is the same, and **Download** replaces *Save*: put the file in `dashboards/` to list it. A chart that points at
+a saved view file still does in the file downloaded: it opens from `dashboards/`, beside its views, not from your disk.
 
 ## The file
 

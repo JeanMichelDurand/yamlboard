@@ -33,6 +33,7 @@ class Card:
     width: int = 1  # grid columns, 1 to ``Layout.columns``
     height: int | None = None  # pixels, within ``dashboards.HEIGHTS``; None: the grid's
     source: str = ""  # of a card dropped or added in the editor: the ``key`` of the list entry it came from
+    note: str = ""  # on a second line: what tells two of the same title apart
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ class Layout:
 
 NEW = "new-"  # a card added in the browser is named so, then a number of its own
 _NEW_KEY = re.compile(re.escape(NEW) + r"[0-9a-z-]{1,40}")
-MAX_CARDS = 200  # on a grid: what a browser sends is not trusted to stop
+MAX_CARDS = 200  # on a grid, to add to: what a browser sends is not trusted to stop
 
 
 def _whole(value: Any) -> int | None:
@@ -67,26 +68,29 @@ def read(sent: Any, layout: Layout, reports: Sequence[Card], worklist: Sequence[
 
     A card is one of ``layout``'s, or comes from an entry of the lists: its title, its kind and its source are taken
     from there, never from what was sent. Any other is dropped, and so is one sent twice, or a worklist entry's
-    second card.
+    second card. No more are added to ``MAX_CARDS``; a dashboard that has more keeps them.
     """
     known = {c.key: c for c in layout.cards}
     entries = {c.key: c for c in [*reports, *worklist]}
     once = {c.key for c in worklist}
     cards: list[Card] = []
     seen: set[str] = set()
-    for raw in sent if isinstance(sent, list | tuple) else ():
+    sent = sent if isinstance(sent, list | tuple) else ()
+    room = MAX_CARDS - len(known.keys() & {k for c in sent if isinstance(c, Mapping) and isinstance(k := c.get("key"), str)})
+    for raw in sent:
         if not isinstance(raw, Mapping) or not isinstance(key := raw.get("key"), str) or key in seen:
             continue
         card = known.get(key)
         if card is None and _NEW_KEY.fullmatch(key) and isinstance(source := raw.get("source"), str):
             entry = entries.get(source)
             card = entry and replace(entry, key=key, source=source)
+        new = key not in known
         if card is None or (card.source in once and card.source in seen):
+            continue
+        if new and (room := room - 1) < 0:
             continue
         seen |= {key, card.source} - {""}
         cards.append(_sized(card, raw.get("width"), raw.get("height"), layout.columns))
-        if len(cards) == MAX_CARDS:
-            break
     return replace(layout, cards=tuple(cards),
                    selected=selected if any(c.key == selected for c in cards) else None)
 
@@ -106,6 +110,7 @@ HTML = """
       <div class="marker" hidden></div><p class="none"></p></div>
     <p class="help" id="help">Drag, or use the keyboard: arrows move the selected chart, Shift and arrows resize it,
       Delete removes it.</p>
+    <p class="help full" hidden></p>
   </div>
   <div class="live" role="status" aria-live="polite"></div>
 </div>
@@ -130,6 +135,8 @@ ul { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: aut
 .item { padding: 2px 2px 2px 4px; margin: 0 2px 6px; min-height: 32px; }
 .item:hover, .card:hover { border-color: var(--st-primary-color); }
 .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.names { flex: 1; min-width: 0; }
+.note { font-size: 12px; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { opacity: 0.75; font-size: 13px; margin: 0 2px; }
 svg { flex: none; display: block; }
 .grip { touch-action: none; cursor: grab; opacity: 0.6; padding: 6px 2px; }
@@ -145,12 +152,12 @@ button:disabled { opacity: 0.4; cursor: default; }
         border-radius: var(--st-base-radius, 8px); background: var(--st-secondary-background-color); }
 .area.over { border-color: var(--st-primary-color); }
 .grid { display: grid; gap: 8px; align-items: start; min-height: 162px; }
-.card { position: relative; padding: 6px 8px; align-items: flex-start; min-width: 0; }
+.card { position: relative; padding: 6px 8px; align-items: flex-start; align-content: flex-start; min-width: 0;
+        flex-wrap: wrap; row-gap: 2px; }
 .card.on { border-color: var(--st-primary-color); box-shadow: 0 0 0 1px var(--st-primary-color); }
 .card.moving, .item.moving { opacity: 0.4; }
-.card .text { flex: 1; min-width: 0; }
 .card .title { font-weight: 600; }
-.card .size { font-size: 12px; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .size { flex: 1 0 100%; box-sizing: border-box; padding-right: 14px; font-size: 12px; opacity: 0.75; }
 .card .icon { padding-top: 3px; }
 .corner { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize;
           touch-action: none; opacity: 0.6; }
@@ -228,6 +235,7 @@ function makeEditor(root) {
   const heightOf = (c) => c.height ?? ed.data.height
   const widthOf = (c) => between(c.width, 1, ed.data.columns)
   const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s")
+  const named = (c) => c.title + (c.note ? ", " + c.note : "")
   const size = (c) => plural(widthOf(c), "column") + " wide, " + heightOf(c) + " pixels high"
 
   // --- the changes: each one redraws, is sent, and is said to a screen reader
@@ -247,6 +255,7 @@ function makeEditor(root) {
   const card = (key) => [...grid.children].find((el) => el.dataset.key === key)
 
   function add(entry, index, focus) {
+    if (ed.cards.length >= ed.data.max) { live.textContent = $(".full").textContent; return }
     const id = Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e9).toString(36)
     const c = { ...entry, key: ed.data.prefix + id, source: entry.key }
     const cards = [...ed.cards]
@@ -294,18 +303,20 @@ function makeEditor(root) {
       tool: active.closest(".tools") && active.getAttribute("aria-label") }
     if (at(ed.selected) < 0) ed.selected = null
     drawList($(".reports"), ed.data.reports.filter((r) =>
-      r.title.toLowerCase().includes(find.value.trim().toLowerCase())), "No report.")
+      named(r).toLowerCase().includes(find.value.trim().toLowerCase())), "No report.")
     const used = new Set(ed.cards.map((c) => c.source))
     drawList($(".worklist ul"), ed.data.worklist.filter((w) => !used.has(w.key)),
       "All on the dashboard.")
     $(".worklist").hidden = !ed.data.worklist.length
     find.hidden = ed.data.reports.length <= 8
     grid.style.gridTemplateColumns = "repeat(" + ed.data.columns + ", minmax(0, 1fr))"
-    if (changed("grid", ed.cards.map((c) => [c.key, c.title, c.kind, widthOf(c), heightOf(c)]), ed.data.columns)) {
+    if (changed("grid", ed.cards.map((c) => [c.key, c.title, c.note, c.kind, widthOf(c), heightOf(c)]), ed.data.columns)) {
       grid.replaceChildren(...ed.cards.map(drawCard))
     }
     for (const el of grid.children) el.classList.toggle("on", el.dataset.key === ed.selected)
     $(".none").textContent = ed.cards.length ? "" : "Drag a report here, or press + beside it."
+    $(".full").textContent = "A dashboard has " + ed.data.max + " charts at most: remove one to add another."
+    $(".full").hidden = ed.cards.length < ed.data.max
     drawTools()
     if (held) {
       const same = held.card ? card(held.card)
@@ -326,14 +337,21 @@ function makeEditor(root) {
       li.dataset.key = entry.key
       const grip = svg("grip")
       grip.classList.add("grip")
-      const title = text("span", "title", entry.title)
-      title.title = entry.title
-      li.append(grip, icon(entry.kind), title,
-        button("Add " + entry.title, "+", () => add(entry, ed.cards.length, false)))
+      li.append(grip, icon(entry.kind), names(entry),
+        button("Add " + named(entry), "+", () => add(entry, ed.cards.length, false)))
       li.onpointerdown = (e) => press(e, { entry, el: li, title: entry.title })
       return li
     }))
     if (!entries.length) ul.append(text("li", "empty", none))
+  }
+
+  function names(c) {
+    const words = document.createElement("div")
+    words.className = "names"
+    words.title = named(c)
+    words.append(text("div", "title", c.title))
+    if (c.note) words.append(text("div", "note", c.note))
+    return words
   }
 
   function drawCard(c, i) {
@@ -344,22 +362,17 @@ function makeEditor(root) {
     el.setAttribute("role", "listitem")
     el.setAttribute("aria-describedby", "help")
     const kind = ed.data.kinds[c.kind] || "The report's chart"
-    el.setAttribute("aria-label", c.title + ", " + kind + ", " + size(c) + ", chart " + (i + 1) + " of " +
+    el.setAttribute("aria-label", named(c) + ", " + kind + ", " + size(c) + ", chart " + (i + 1) + " of " +
       ed.cards.length)
     el.style.gridColumn = "span " + widthOf(c)
-    el.style.height = heightOf(c) * SCALE + "px"
+    el.style.minHeight = heightOf(c) * SCALE + "px"  // more when its words need it
     const grip = svg("grip")
     grip.classList.add("grip")
-    const words = document.createElement("div")
-    words.className = "text"
-    const title = text("div", "title", c.title)
-    title.title = c.title
-    words.append(title, text("div", "size", kind + " \u00b7 " + widthOf(c) + " of " + ed.data.columns + " \u00b7 " +
-      heightOf(c) + " px"))
     const corner = text("span", "corner", "")
     corner.title = "Drag to resize"
     corner.onpointerdown = (e) => { e.stopPropagation(); press(e, { key: c.key, el, corner: true }) }
-    el.append(grip, icon(c.kind), words, corner)
+    el.append(grip, icon(c.kind), names(c), text("div", "size", kind + " \u00b7 " + widthOf(c) + " of " +
+      ed.data.columns + " \u00b7 " + heightOf(c) + " px"), corner)
     el.onpointerdown = (e) => press(e, { key: c.key, el, title: c.title })
     el.onfocus = () => select(c.key)
     el.onkeydown = (e) => keys(e, c.key)
@@ -377,20 +390,20 @@ function makeEditor(root) {
   // The same changes without a drag and without a keyboard, on the selected chart.
   function drawTools() {
     const i = at(ed.selected), c = ed.cards[i], key = ed.selected
-    if (!changed("tools", key, i, ed.cards.length, c && [c.title, widthOf(c), heightOf(c)], ed.data.columns)) return
+    if (!changed("tools", key, i, ed.cards.length, c && [named(c), widthOf(c), heightOf(c)], ed.data.columns)) return
     const tool = (label, glyph, off, act) => {
       const b = button(label, glyph, act)
       b.disabled = !c || off()
       return b
     }
-    $(".tools").replaceChildren(text("span", "name", c ? c.title : ed.cards.length ? "Select a chart" : ""),
+    $(".tools").replaceChildren(text("span", "name", c ? named(c) : ed.cards.length ? "Select a chart" : ""),
       tool("Move earlier", "\u2190", () => i === 0, () => move(key, i - 1)),
       tool("Move later", "\u2192", () => i === ed.cards.length - 1, () => move(key, i + 1)),
       tool("Narrower", "Narrower", () => widthOf(c) === 1, () => resize(key, widthOf(c) - 1, heightOf(c))),
       tool("Wider", "Wider", () => widthOf(c) === ed.data.columns, () => resize(key, widthOf(c) + 1, heightOf(c))),
       tool("Shorter", "Shorter", () => heightOf(c) === ed.data.heights[0], () => step(key, 0, -1)),
       tool("Taller", "Taller", () => heightOf(c) === ed.data.heights[1], () => step(key, 0, 1)),
-      tool("Remove", "\u00d7", () => false, () => remove(key)))
+      tool("Remove", "Remove", () => false, () => remove(key)))
   }
 
   // --- the keyboard
@@ -475,7 +488,7 @@ function makeEditor(root) {
       : between(Math.round(asked / STEP) * STEP, ...ed.data.heights)
     d.size = [w, h]
     d.el.style.gridColumn = "span " + w
-    d.el.style.height = h * SCALE + "px"
+    d.el.style.minHeight = h * SCALE + "px"
     d.el.querySelector(".size").textContent = w + " of " + ed.data.columns + " \u00b7 " + h + " px"
   }
   // Where the card would go: in the row the pointer is in, before the first chart it is left of the middle of. The
@@ -615,5 +628,5 @@ def edit(layout: Layout, reports: Sequence[Card], worklist: Sequence[Card], key:
         "n": state.get(seen, 0), "columns": layout.columns, "height": layout.height, "heights": list(HEIGHTS),
         "selected": layout.selected,
         "cards": [asdict(c) for c in layout.cards], "reports": [asdict(c) for c in reports],
-        "worklist": [asdict(c) for c in worklist], "prefix": NEW, "kinds": _kinds()})
+        "worklist": [asdict(c) for c in worklist], "prefix": NEW, "max": MAX_CARDS, "kinds": _kinds()})
     return changed

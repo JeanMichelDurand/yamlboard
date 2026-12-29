@@ -161,6 +161,16 @@ if dashboard and hidden:  # a cell of a report this reader may not see is not dr
 P = f"dash:{dashboard.label}:{dashboard.sig}:" if dashboard else ""  # a copy of a file has its own state
 
 
+def reset() -> None:
+    for k in [k for k in state if isinstance(k, str) and k.startswith(P)]:
+        del state[k]
+
+
+if draft and state.get("dashboard_edited") is not draft:
+    state["dashboard_edited"] = draft
+    reset()  # the editor starts from the file: a period picked to read the dashboard is not written in it
+
+
 def cells_now() -> dict[int | str, Cell]:
     """The dashboard's charts by key, with those added on the page, their titles and their views as changed there."""
     out: dict[int | str, Cell] = {c.key: c for c in dashboard.cells}
@@ -242,11 +252,6 @@ def init() -> None:
                 state.setdefault(k + flag, view_flag(c, report, flag) if mine is None else mine)
 
 
-def reset() -> None:
-    for k in [k for k in state if isinstance(k, str) and k.startswith(P)]:
-        del state[k]
-
-
 def dates_of(key: str) -> tuple | None:
     picked = state.get(key) or ()
     return (picked[0], picked[1]) if len(picked) == 2 else None  # a range being picked has one date
@@ -260,20 +265,30 @@ def shared() -> Settings:
 
 
 def own(c: Cell) -> Settings:
-    """A chart's own settings as the page shows them; a flag as its view has it is not the chart's own."""
+    """A chart's own settings as the page shows them; a flag changed to what its view has is not the chart's own. A
+    chart the page cannot draw offers none to change: they are the file's."""
+    if (report := cell_report(c)) is None:
+        return c.settings
     k = P + f"c{c.key}:"
     period = unset(state.get(k + "period", UNSET))
-    flags = {}
-    if (report := cell_report(c)) is not None:
-        flags = {f: v for f in ("hide_partial", "trim_empty")
-                 if (v := state.get(k + f)) is not None and v != view_flag(c, report, f)}
+    flags = {f: getattr(c.settings, f) for f in ("hide_partial", "trim_empty")}
+    for f, mine in flags.items():
+        if (v := state.get(k + f)) is not None and v != mine:
+            flags[f] = None if v == view_flag(c, report, f) else v
     return Settings(period, dates_of(k + "dates") if period == CUSTOM else None, unset(state.get(k + "grain", UNSET)),
                     unset(state.get(k + "chart", UNSET)), flags.get("hide_partial"), flags.get("trim_empty"))
 
 
 def variables() -> list[Variable]:
-    return [Variable(f, days_of(state.get(P + f"var:{f}") or ()) if is_date(f) else tuple(state.get(P + f"var:{f}") or ()))
-            for f in state[P + "vars"]]
+    """The variables as the page shows them; one not changed, as the file writes it."""
+    given = {v.field: v for v in dashboard.variables}
+    out = []
+    for f in state[P + "vars"]:
+        dated = is_date(f)
+        v = given.get(f, Variable(f))
+        values = days_of(state.get(P + f"var:{f}") or ()) if dated else tuple(state.get(P + f"var:{f}") or ())
+        out.append(v if values == (days_of(v.values) if dated else v.values) else replace(v, values=values))
+    return out
 
 
 def layout() -> list[Cell]:
@@ -282,10 +297,10 @@ def layout() -> list[Cell]:
     return [replace(by_key[k], width=min(w, columns), height=h) for k, w, h in state[P + "layout"] if k in by_key]
 
 
-def as_shown() -> str:
-    """The dashboard as the page shows it, to save."""
+def as_shown(name: str = "") -> str:
+    """The dashboard as the page shows it, to save, under another ``name`` when one is given."""
     cells = [replace(c, settings=own(c)) for c in layout()]
-    named = replace(dashboard, name=(state.get(P + "name") or "").strip() or dashboard.name,
+    named = replace(dashboard, name=name or (state.get(P + "name") or "").strip() or dashboard.name,
                     description=(state.get(P + "description", dashboard.description) or "").strip())
     return settings.dumps(dashboards.dump(named, cells, state[P + "columns"], state[P + "height"], shared(),
                                           variables(), state[P + "colors"]))
@@ -305,10 +320,11 @@ def forget() -> None:
 
 def save(copy: bool = False) -> None:
     """Write the dashboard as the page shows it, and show it from its file; what went wrong is said, nothing is lost."""
+    name = (state.get(P + "name") or "").strip() or dashboard.name
     if copy:
-        state[P + "name"] = f"{state.get(P + 'name') or dashboard.name} (copy)"
+        name += " (copy)"  # not in the page's state: a write that fails is tried again
     try:
-        file = drafts.save(draft, state.get(P + "name") or dashboard.name, as_shown(), copy)
+        file = drafts.save(draft, name, as_shown(name), copy)
     except editing.Changed as e:
         state["dashboard_conflict"] = str(e)
         return
@@ -446,13 +462,16 @@ def put_back() -> None:
         place(k, by_key[k].width, by_key[k].height)
 
 
+def twin(report: Report) -> str:
+    """The report's id, when another one has its title."""
+    return report.id if sum(r.title == report.title for r in ws.reports.values() if r.active) > 1 else ""
+
+
 def arrange() -> None:
     """The editor, and what the reader did in it since the last run into the page's state."""
     cards = [dashboard_editor.Card(str(c.key), title_of(c), kind_of(c, r) if (r := cell_report(c)) else "", c.width,
-                                   c.height) for c in layout()]
-    titles = [r.title for r in ws.reports.values() if r.active]
-    offered = [dashboard_editor.Card(f"report:{r.id}", r.title if titles.count(r.title) == 1 else f"{r.title} ({r.id})",
-                                     r.view.chart.value if r.view.rows else "")
+                                   c.height, note=twin(r) if r else "") for c in layout()]
+    offered = [dashboard_editor.Card(f"report:{r.id}", r.title, r.view.chart.value if r.view.rows else "", note=twin(r))
                for r in sorted(ws.reports.values(), key=lambda r: r.title.casefold()) if r.active]
     picked = state.get(P + "selected")
     given = dashboard_editor.Layout(state[P + "columns"], tuple(cards), state[P + "height"],
@@ -473,8 +492,11 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
     dated = None if report.ranges else dashboards.period_field(report, plan.row, plan.column)
     if report.ranges or dated:
         offered = settings.periods(report, report.ranges[0]) if report.ranges else q.period_names(dated.type)
-        if state.get(k + "period") not in (UNSET, CUSTOM, *offered):
-            state[k + "period"] = UNSET
+        if (now := state.get(k + "period")) not in (UNSET, CUSTOM, *offered):
+            if now == cell.settings.period:  # the file's: said not to apply, never dropped by looking at it
+                offered = [*offered, now]
+            else:
+                state[k + "period"] = UNSET
         st.selectbox("Period", [UNSET, *offered, CUSTOM], key=k + "period", **KEEP,
                      format_func=lambda n: period_name(n, "The dashboard's"))
         if state.get(k + "period") == CUSTOM:
@@ -482,8 +504,11 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
     offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
     grains = sorted(offered_grains, key=list(Grain).index)
     if grains and plan.mode != "Gantt":  # its bars run from day to day
-        if state.get(k + "grain") not in (UNSET, *grains):
-            state[k + "grain"] = UNSET
+        if (now := state.get(k + "grain")) not in (UNSET, *grains):
+            if now == cell.settings.grain:
+                grains = [*grains, now]
+            else:
+                state[k + "grain"] = UNSET
         st.selectbox("Grain", [UNSET, *grains], key=k + "grain", **KEEP,
                      format_func=lambda g: grain_name(g, "The dashboard's"))
     if plan.mode == "Chart":  # a map or a schedule has no periods to trim
@@ -521,19 +546,15 @@ def change_title(cell: Cell, widget: str) -> None:
 def chart_settings(cell: Cell) -> None:
     """The settings of the chart selected in the editor: its title, what it shows and how."""
     report, k = cell_report(cell), P + f"c{cell.key}:"
-
-    def title() -> None:
-        state[k + "e:title"] = cell.title or ""
-        st.text_input("Title", key=k + "e:title", on_change=change_title, args=(cell, k + "e:title"),
-                      placeholder=report.title if report else "")
-
     if report is None:
-        title()
-        st.caption(cell.error or f"No report `{cell.report}` can be shown here. Saving keeps this chart as it is.")
+        st.caption((cell.error or f"No report `{cell.report}` can be shown here.").rstrip(".") + ". Saving keeps what the file "
+                   "says of this chart.")
         return
     plan = dashboards.plan(cell, report, own(cell).over(shared()), variables())
     with st.container(gap="small"):
-        title()
+        state[k + "e:title"] = cell.title or ""
+        st.text_input("Title", key=k + "e:title", on_change=change_title, args=(cell, k + "e:title"),
+                      placeholder=report.title)
         modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else [])]
         if len(modes) > 1:
             state[k + "e:views"] = plan.mode
@@ -568,6 +589,10 @@ def chart_settings(cell: Cell) -> None:
         tune(cell, report, plan)
 
 
+# The settings stay beside the grid while a long one scrolls; on a phone they are below it.
+BESIDE = """<style>@media (min-width: 641px) { [data-testid="stColumn"]:has(> div .st-key-dashboard-chart-settings) {
+  position: sticky; top: 4rem; align-self: flex-start; max-height: calc(100vh - 5rem); overflow-y: auto; } }</style>"""
+
 if draft:
     edit_head = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
     state.setdefault(P + "name", dashboard.name)
@@ -598,19 +623,24 @@ if draft:
     untouched = as_shown() == settings.dumps(dashboards.dump(
         dashboard, dashboard.cells, dashboard.columns, dashboard.height, dashboard.settings, dashboard.variables,
         dashboard.colors))
-    save_slot.button("Close" if untouched else "Discard changes", key="dashboard:discard", on_click=forget,
-                     help=None if untouched else "Back to the dashboard as it was: nothing is written")
+    if untouched:
+        save_slot.button("Close", key="dashboard:discard", on_click=forget)
+    else:
+        with save_slot.popover("Discard changes"):
+            st.markdown("Your changes are not saved. The dashboard goes back to what it was.")
+            st.button("Yes, discard them", key="dashboard:discard", on_click=forget, type="primary")
     if why := state.get("dashboard_conflict"):
         with conflict.container(border=True):
             st.warning(f"Not saved: {why}. Your changes are still here.", icon=":material/sync_problem:")
             st.button("Save mine as a copy", key="dashboard:copy", on_click=save, args=(True,), type="primary")
-    with settings_side.container(border=True):  # beside the grid: seen without scrolling
+    st.html(BESIDE)
+    with settings_side.container(border=True, key="dashboard-chart-settings"):
         if (picked := by_key.get(state.get(P + "selected"))) is not None:
             st.markdown(f"**{title_of(picked)}**: what this chart shows")
             chart_settings(picked)
         else:
             st.caption("Click a chart to set what it shows." if ready else "Add a report: its settings open here.")
-    st.subheader("Preview", anchor=False)
+    st.subheader("Preview", anchor="preview")
 
 # --- the dashboard's settings and variables, above the grid ----------------------------------------------------
 fields = filter_fields()
@@ -648,6 +678,7 @@ if draft:
     grid.multiselect("Dashboard filters", list(dict.fromkeys([*fields, *state[P + "vars"]])), key=P + "vars", format_func=lambda f: fields.get(f, f),
                      width=360, **KEEP, help="A filter above the grid for each field picked, on every chart whose "
                      "report has it.")
+    grid.markdown("[See the preview](#preview)", width="content")
     colours = grid.popover(":material/palette:", help="A value's colour on every chart", type="tertiary")
     removed = [k for k in by_key if k not in {k for k, _, _ in state[P + "layout"]}]
     if removed:

@@ -141,9 +141,13 @@ class Variable:
 
     field: str
     values: tuple[Any, ...] = ()
+    raw: Mapping[str, Any] = field(default_factory=dict, compare=False)  # as the file writes it, to save it back
 
     def to_dict(self) -> dict[str, Any]:
-        return {"field": self.field, "values": [settings._value(v) for v in self.values]}
+        out = {**self.raw, "field": self.field, "values": [settings._value(v) for v in self.values]}
+        if self.raw and "values" not in self.raw and not self.values:
+            del out["values"]
+        return out
 
 
 def _variables(raw: Any) -> list[Variable]:
@@ -157,7 +161,7 @@ def _variables(raw: Any) -> list[Variable]:
             raise DashboardError(f"variable {v!r}: a field name and a list of values")
         if any(x.field == v["field"] for x in out):
             raise DashboardError(f"two variables on {v['field']!r}")
-        out.append(Variable(v["field"], tuple(v.get("values", []))))
+        out.append(Variable(v["field"], tuple(v.get("values", [])), v))
     return out
 
 
@@ -210,6 +214,7 @@ class Dashboard:
     file: str = ""  # its path from the dashboards' directory; empty: opened from a disk, or not saved yet
     twin: bool = False  # another file gives the same name in the same folder: the label says which one this is
     extra: dict[str, Any] = field(default_factory=dict)  # what the file says that yamlboard does not know, saved back
+    grid: dict[str, Any] = field(default_factory=dict)  # and what it says of its grid
 
     @property
     def label(self) -> str:
@@ -295,6 +300,7 @@ def load(text: str | bytes, base: Path | None = None, name: str = "", folder: st
         colors=read_colors(doc.get("colors")),
         sig=hashlib.sha1(text if isinstance(text, bytes) else text.encode()).hexdigest()[:12],
         extra={k: v for k, v in doc.items() if k not in KNOWN},
+        grid={k: v for k, v in grid.items() if k not in ("columns", "height")},
     )
 
 
@@ -318,7 +324,7 @@ def dump(d: Dashboard, cells: Sequence[Cell], columns: int, height: int, shared:
     doc: dict[str, Any] = {"yamlboard_dashboard": VERSION, "name": d.name}
     if d.description:
         doc["description"] = d.description
-    doc["grid"] = {"columns": columns, "height": height}
+    doc["grid"] = {"columns": columns, "height": height, **d.grid}
     if s := shared.to_dict():
         doc["settings"] = s
     if variables:
@@ -331,7 +337,10 @@ def dump(d: Dashboard, cells: Sequence[Cell], columns: int, height: int, shared:
 
 def with_view(cell: Cell, title: str | None, changed: Mapping[str, Any]) -> Cell:
     """``cell`` with this title (None: the report's) and what ``changed`` sets of its view, as a file writes them. A
-    view of a file of its own is then written in the cell: the file, which other dashboards may use, stays as it is."""
+    view of a file of its own is then written in the cell: the file, which other dashboards may use, stays as it is. What
+    is no cell stays as it is too."""
+    if not isinstance(cell.raw, Mapping):
+        return cell
     raw = {k: v for k, v in cell.raw.items() if k != "title"} | ({"title": title} if title else {})
     view = {**cell.view, **changed}
     if changed:

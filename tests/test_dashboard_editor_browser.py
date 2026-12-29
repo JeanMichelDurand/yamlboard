@@ -360,6 +360,23 @@ def test_dragging_to_the_window_s_edge_scrolls_the_page(editor):
     e.page.mouse.up()
 
 
+def test_a_small_card_shows_its_chart_and_its_size(editor):
+    e = editor("small=1")  # six a row
+    for size in e.cards.locator(".size").all():
+        text, card = size.bounding_box(), size.locator("..").bounding_box()
+        assert text["y"] + text["height"] <= card["y"] + card["height"]
+        assert size.evaluate("el => el.scrollWidth <= el.clientWidth"), size.inner_text()
+    assert e.card("Orders").locator(".note").inner_text() == "orders-emea"
+
+
+def test_a_full_dashboard_says_so(editor):
+    e = editor("full=1")
+    assert "200 charts at most" in e.page.locator(".full").inner_text()
+    e.item("Sales").get_by_role("button").click()
+    e.page.wait_for_timeout(300)
+    assert e.cards.count() == 201 and e.told()["changes"] == 0
+
+
 def test_the_list_of_reports_is_searched(editor):
     assert not editor().page.locator(".find").is_visible()  # two reports
     e = editor("many=1")
