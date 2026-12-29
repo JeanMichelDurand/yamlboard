@@ -225,7 +225,18 @@ def test_no_part_of_a_password_that_is_not_encoded_shows(monkeypatch, caplog, dr
     assert "%40" in str(failed.value) and "%40" in error_text(failed.value)
     said = "\n".join([str(failed.value), error_text(failed.value), engine_module.shown_url(url), caplog.text])
     assert not [p for p in parts if p in said], said
-    assert failed.value.__cause__ is None and failed.value.__suppress_context__
+    assert failed.value.__cause__ is None and failed.value.__context__ is None
+
+
+@pytest.mark.parametrize("url, shown", [
+    ("duckdb:///md:x?motherduck_token=S3cr", "duckdb:///md%3Ax?motherduck_token=***"),
+    ("postgresql+psycopg://u@h/db?password=S3cr&sslmode=require", "postgresql+psycopg://u@h/db?password=***&sslmode=require"),
+    ("mssql+pyodbc:///?odbc_connect=SERVER%3Dh%3BPWD%3DS3cr", "mssql+pyodbc:///?odbc_connect=***"),
+    ("duckdb:///md:x?motherduck_token=${TOK}", "duckdb:///md%3Ax?motherduck_token=${TOK}"),
+    ("postgresql://DOM/u:S3cr@h/db", "postgresql://***@h/db"),
+    ("postgresql://u:S3cr@S3cr@h/db?password=S3cr", "postgresql://***@h/db?password=***")])
+def test_a_shown_url_hides_what_its_options_and_login_hold(url, shown):
+    assert engine_module.shown_url(url) == shown
 
 
 def test_an_at_sign_elsewhere_in_a_url_is_no_password():

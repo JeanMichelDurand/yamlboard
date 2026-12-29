@@ -307,7 +307,7 @@ def test_iso_text_of_sqlite_is_drafted_as_dates(tmp_path):
 
     rows = [("2026-01-05", "2026-01-05 10:00:00", "2026-01-05T10:00:00Z", "2026-01-05", "2026-02-30", "2026-01-05", None),
             (None, "2026-02-06 11:30:00.25", "2026-02-06T11:30:00Z", "soon", "2026-02-06", "2026-02-06 11:30:00", None),
-            ("", None, None, None, None, None, None), ("2026-02-07", "", None, None, None, None, "")]
+            ("2026-02-07", None, None, None, None, None, "")]
     with closing(sqlite3.connect(tmp_path / "a.db")) as con:
         con.execute("create table t (day text, at text, iso text, note text, wrong text, mixed text, blank text)")
         con.executemany("insert into t values (?, ?, ?, ?, ?, ?, ?)", rows)
@@ -319,6 +319,11 @@ def test_iso_text_of_sqlite_is_drafted_as_dates(tmp_path):
     assert {n: f["type"] for n, f in fields.items()} == {
         "day": "date", "at": "timestamp", "iso": "string", "note": "string", "wrong": "string", "mixed": "string",
         "blank": "string"}
+    with closing(sqlite3.connect(tmp_path / "a.db")) as con:
+        con.execute("insert into t (day, at) values ('', '2026-02-06 11:30:00')")
+        con.commit()
+    empty = discover.preview(engine, "select * from t")  # '' is no NULL, which a filter on "no date" looks for
+    assert [discover.infer_type(empty[c]) for c in ("day", "at")] == [FieldType.STRING, FieldType.TIMESTAMP]
     assert fields["day"]["grains"] == discover.DATE_GRAINS and draft["view"]["rows"] == ["day"]
     report = parse_report(discover.to_yaml(draft))
     months = run(engine, q.default_view(report, dialect_of(engine), {}, columns_map=columns_for(engine, report, {})))

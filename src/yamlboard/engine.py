@@ -58,11 +58,18 @@ T = TypeVar("T")
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # A URL's password (``scheme://user:PW@``) and query string (``?Q``): where its secrets go.
 _SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
-# A URL with a login that has a password, and one more ``@`` after what SQLAlchemy reads as its end, the first one.
-_AT_AFTER_LOGIN = re.compile(r"[^:/]+://[^:/]*:[^@]*@[^@]*@")
-_NOT_ENCODED = ("the datasource's URL has an '@' after its login, so a part of the password may be read as the host. "
-                "Percent-encode the password (@ is %40, : is %3A, / is %2F, ? is %3F, % is %25). The driver's own "
-                "message is left out, as it could quote the password")
+# A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
+SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
+                        r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$", re.IGNORECASE)
+SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]", re.IGNORECASE)
+_OPTION = re.compile(r"([?&])([^=&]*)=([^&]*)")
+# A URL with a login that has a password, and one more ``@`` after what SQLAlchemy reads as its end, the first one; or
+# a login with a ``/``, which SQLAlchemy reads as the end of the host.
+_MISREAD = re.compile(r"[^:/]+://(?:[^:/]*:[^@]*@[^@]*@|[^:/@]+/[^@?]*:[^@]*@)")
+_NOT_ENCODED = ("the datasource's URL has an '@' or a '/' that may belong to its login, so a part of the password may be "
+                "read as the host. Percent-encode the user and the password (@ is %40, : is %3A, / is %2F, ? is %3F, "
+                "% is %25); if they are, check them and the host. The driver's own message is left out, as it could "
+                "quote the password")
 # What SQLAlchemy's text() reads as a bind (``TextClause._bind_params_regex``), and its escape ``\:name``.
 _TEXT_BIND = re.compile(r"(?<![:\w\\]):(\w+)(?!:)")
 # A DuckDB file's statements, one at a time: the connections one process opens to a file share one database,
@@ -164,21 +171,29 @@ def _restore(text_: str, back: dict[str, str]) -> str:
 
 
 def _misread_password(url: str) -> bool:
-    """Whether the password of ``url`` may hold an ``@`` that is not percent-encoded: SQLAlchemy then takes what
+    """Whether the login of ``url`` may hold an ``@`` or a ``/`` that is not percent-encoded: SQLAlchemy then takes what
     follows it for the host, the port and the database, which a driver's error quotes. A database or an option with an
     ``@`` of its own looks the same: such a URL still connects, only its connection errors lose their detail."""
-    return _AT_AFTER_LOGIN.match(url) is not None
+    return _MISREAD.match(url) is not None
 
 
 def shown_url(url: str) -> str:
-    """``url`` as written (``${VAR}`` kept), password hidden, for a log line or a caption."""
+    """``url`` as written (``${VAR}`` kept), its password and the secrets of its options hidden, for a log line or a
+    caption."""
     tokens, back = _placeholders(url)
+
+    def option(m: re.Match[str]) -> str:
+        value = unquote_plus(m[3])
+        secret = value not in back and (SECRET_KEY.search(unquote_plus(m[2])) or SECRET_VALUE.search(value))
+        return f"{m[1]}{m[2]}=***" if secret else m[0]
+
     try:
         if _misread_password(tokens):
             raise ValueError  # what reads as the host may be the password's end
-        return _restore(make_url(tokens).render_as_string(hide_password=True), back)
+        shown = make_url(tokens).render_as_string(hide_password=True)
     except Exception:  # noqa: BLE001 — unparsable: keep only what follows the login
-        return url.split("://", 1)[0] + "://***@" + url.split("@")[-1] if "@" in url else url
+        shown = tokens.split("://", 1)[0] + "://***@" + tokens.split("@")[-1] if "@" in tokens else tokens
+    return _restore(_OPTION.sub(option, shown), back)
 
 
 def load_datasources(path: str | Path) -> dict[str, str | ApiSource]:
@@ -324,7 +339,8 @@ def _hide_connect_errors(engine: Engine) -> None:
         try:
             return dialect.connect(*cargs, **cparams)
         except Exception as e:  # noqa: BLE001 — whatever the driver raises may quote the host it was given
-            raise SQLAlchemyError(f"cannot connect ({type(e).__name__}): {_NOT_ENCODED}") from None
+            kind = type(e).__name__
+        raise SQLAlchemyError(f"cannot connect ({kind}): {_NOT_ENCODED}")  # out of the except: it keeps no __context__
 
 
 # The timescaledb extension's (schema, version) per PostgreSQL engine that has connected, None without it.

@@ -8,10 +8,13 @@
   to add, ready to copy.
 
 ### Fixed
-- A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error and
-  in the run log, as the host's name. The error now says to encode it, and shows no part of it.
+- A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error,
+  in the run log and in the dev app's caption, as the host's name; so did a login with a `/`. The error now says to
+  encode it, and shows no part of it; *Save* in the dev app refuses to write such a URL.
+- A password or a token typed in a URL's options (`?password=`, `?motherduck_token=`) is hidden in the run log and in the
+  dev app's caption, as the login's password is.
 - A report drafted by `yamlboard dev` from SQLite types a text column as `date` or `timestamp` when every value of the
-  preview is one, written `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`: it gets date steps and periods.
+  preview but NULL is written `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`: it gets date steps and periods.
 - *Save* in the dev app took a DuckDB file or a workbook reached through a symbolic link and `..` for another file than
   the one it opens, and could add a second entry for it to `datasources.yml` or name an entry that is another file.
 

@@ -351,3 +351,10 @@ def test_nothing_opened_adds_nothing(opened, tmp_path):
     opened.session_state.url = dd.MEMORY
     save(opened, tmp_path / "r.yml")
     assert not (tmp_path / "datasources.yml").exists()
+
+
+@pytest.mark.parametrize("url", ["postgresql+psycopg://u:S3cr@tail@h/db", "postgresql+psycopg://DOM/u:S3cr@h/db"])
+def test_a_password_that_may_be_misread_is_not_written(url):
+    with pytest.raises(ValueError, match="%40") as refused:
+        dd.without_secrets(url, "default")
+    assert "S3cr" not in str(refused.value) and "tail" not in str(refused.value)

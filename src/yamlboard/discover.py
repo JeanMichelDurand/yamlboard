@@ -174,10 +174,10 @@ _TEXT_TIME = re.compile(r"(\d{4}-\d{2}-\d{2}) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(
 
 
 def _text_date(values: pd.Series) -> FieldType | None:
-    """``DATE`` when every non-empty value is a day written ``YYYY-MM-DD``, ``TIMESTAMP`` when every one is written
-    ``YYYY-MM-DD HH:MM:SS``, else None."""
-    texts = [v for v in values if v != ""]
-    if not texts or not all(isinstance(v, str) for v in texts):
+    """``DATE`` when every value but NULL is a day written ``YYYY-MM-DD``, ``TIMESTAMP`` when every one is written
+    ``YYYY-MM-DD HH:MM:SS``, else None: an empty text too, as a filter on "no date" looks for NULL."""
+    texts = list(values)
+    if not all(isinstance(v, str) for v in texts):
         return None
     for ftype, form in ((FieldType.DATE, _TEXT_DAY), (FieldType.TIMESTAMP, _TEXT_TIME)):
         if all(form.fullmatch(v) for v in texts):
