@@ -67,10 +67,49 @@ channels:
 
 The keys of each type (`email`, `slack`, `teams`): [alert channels](alert-channels.md).
 
+## Write to the person a row is about
+
+With `send_to`, each person gets an email about their own rows, instead of someone getting the list:
+
+```yaml
+alerts:
+  - name: Timesheet to complete        # the email's subject
+    send_to: email                     # a groupable text field that holds an address
+    measure: {field: hours, aggregation: sum}
+    period: last_week
+    when: {below: 35}
+    notify: [people]                   # an email channel with `domains`
+    remind: 1d
+    max_reminders: 3                   # per period; the default
+    message: "Please complete your timesheet: https://timesheet.example.com"
+```
+
+- **The channel** has `domains` in place of `to`: only addresses of those domains are written to
+  ([Email](alert-channels.md#email)).
+- **The SQL lists the people expected**, not only those who logged something: start from the table of people, join the
+  log to it, and leave out whoever is on leave. yamlboard writes only to people the result lists. The example is
+  [`examples/timesheets`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/timesheets).
+- **When.** Once when it starts, then at each `remind`, at most `max_reminders` times. A new period starts again: with
+  `period: yesterday`, that is every day. Nothing is sent when it ends. `last_7_days` is refused, as it changes every day.
+- **What they read.** The message, the period, and their own values. No link to the board, which may show everybody's
+  rows. `by` splits a person's values, by project for example. A sum of nothing is 0.
+- **An address that is missing or not allowed** gets nothing. The `operations` channel is told, without the address, and
+  the exit code is 3. The command's output names the address refused.
+
+Try it first. Neither command changes the state file:
+
+```bash
+yamlboard alert reports/ --dry-run                         # show each message and its address, send nothing
+yamlboard alert reports/ --send-people-to me@example.com   # send them all to me, and check no other alert
+```
+
+The state file then holds the addresses of the people told. Before reminding staff this way, check the rules on
+monitoring people at work that apply to you.
+
 ## When it speaks
 
 - When an alert starts, and when it ends. Not at each check. One message lists every group that changed.
-- A reminder while it lasts, if the alert has `remind`.
+- A reminder while it lasts, if the alert has `remind`. A run up to 5 minutes early still sends it.
 - When a check fails (the database is down, the SQL no longer runs, a report does not load), the `operations`
   channel is told, then told again when it works. Without that channel only the exit code says so. A report limited
   by `rights` sends no database error text, which can quote its data.

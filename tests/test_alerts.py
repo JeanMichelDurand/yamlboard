@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -336,3 +337,13 @@ def test_shape_is_refused_at_load(bad):
 def test_alert_names_are_unique():
     with pytest.raises(ReportError, match="duplicate alert names"):
         parse_report(yaml.safe_dump(report(ALERT, ALERT)))
+
+
+def test_a_reminder_does_not_skip_a_day_for_a_run_that_starts_early():
+    at, day = datetime(2026, 3, 2, 9, 1), 86400
+    told = {"k": {"sent": "2026-03-02T09:01:00Z"}}
+    due = at + timedelta(days=1)
+    assert alerts.changes({"k": True}, told, day, due - timedelta(minutes=5)) == {"k": "reminder"}
+    assert alerts.changes({"k": True}, told, day, due - timedelta(minutes=6)) == {}
+    # Counted from when it was due: checked every few minutes, it does not come earlier each day.
+    assert alerts._sent("reminder", told["k"], day, due - timedelta(minutes=5)) == alerts.times.iso(due)

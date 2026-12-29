@@ -6,6 +6,14 @@
 - **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each
   row on its line, coloured by a field, over what was planned, with a line for now. In reports and in dashboard cells,
   with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
+- **Alerts to the person a row is about.** `send_to` names the field that holds an address: each person gets an email
+  about their own rows, with a limited number of reminders, only in the mail domains the channel's `domains` lists.
+  `yamlboard alert --send-people-to ADDRESS` sends them all to one address, as a test. See `docs/how-to/alerts.md` and
+  `examples/timesheets`.
+- `reply_to` in an email channel.
+
+### Fixed
+- A reminder was skipped when a run started a minute earlier than the one before: up to 5 minutes early now counts.
 
 ## 1.8.0 (2026-12-29)
 

@@ -21,7 +21,7 @@ import pandas as pd
 
 from yamlboard import query as q
 from yamlboard import settings, times, url_state
-from yamlboard.channels import Channels, DeliveryError, Line, Message
+from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message, People, address
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, error_text, redact, run
 from yamlboard.schema import Aggregation, Alert, FieldType, Report
@@ -30,6 +30,11 @@ STATE_FILE = "alerts-state.json"
 CHECK_FAILED, DELIVERY_FAILED, BOTH_FAILED = 1, 3, 4  # exit codes; 2 is a wrong command line
 # Over no row, these are 0; the average, minimum, maximum and median of nothing have no value.
 _ZERO_OVER_NOTHING = (Aggregation.COUNT, Aggregation.COUNT_DISTINCT, Aggregation.SUM)
+MAX_REMINDERS = 3  # to a person, in a period: chosen, not measured
+# A scheduler starts a run a few minutes early or late: without this, a daily reminder skips the day a run starts a
+# minute earlier than the day before. Chosen, not measured.
+_EARLY = timedelta(minutes=5)
+_FAILURES_IN_A_ROW = 3  # then a channel's other people wait for the next check: a server that is down takes 30 s each
 
 
 @dataclass(frozen=True)
@@ -115,19 +120,54 @@ def scope(report: Report, alert: Alert, window: Window | None) -> Scope:
     return Scope(params, filters, tuple(r.start for r in ranges))
 
 
+def _split(alert: Alert) -> list[str]:
+    """The fields that cut an alert into groups: the person, then ``by``."""
+    return [name for name in (alert.send_to, alert.by) if name]
+
+
 def _statement(report: Report, alert: Alert, dialect, at: Scope, columns_map=None) -> q.Statement:
     """The measure and the row count, per value of ``by``."""
     measure = q.Measure(alert.measure.field, alert.measure.aggregation)
     measures = list(dict.fromkeys([measure, q.Measure()]))
-    group = [q.Group(alert.by)] if alert.by else []
-    field = report.field_map.get(alert.by) if alert.by else None
-    if field and field.type.temporal:
-        raise q.NotAllowed(f"by: {alert.by!r} is a date: `period` is what cuts the time")
-    on_rows = not field or field.groupable_rows
+    rows, columns = [], []
+    for name in _split(alert):
+        field = report.field_map.get(name)
+        if field and field.type.temporal:
+            raise q.NotAllowed(f"by: {name!r} is a date: `period` is what cuts the time")
+        (rows if not field or field.groupable_rows else columns).append(q.Group(name))
     values = q.coerce_parameters(report, at.params)
-    return q.aggregate(report, dialect, values, at.filters, rows=group if on_rows else [],
-                       columns=[] if on_rows else group, measures=measures, limit=q.MAX_GROUPS + 1,
+    return q.aggregate(report, dialect, values, at.filters, rows=rows, columns=columns, measures=measures, limit=q.MAX_GROUPS + 1,
                        columns_map=columns_map)
+
+
+def _personal_problem(report: Report, alert: Alert) -> str | None:
+    """What an alert with ``send_to`` cannot do."""
+    if alert.send_to is None:
+        return "`max_reminders` goes with `send_to`" if alert.max_reminders is not None else None
+    field = report.field_map.get(alert.send_to)
+    if field is None or field.type is not FieldType.STRING:
+        return f"send_to: {alert.send_to!r} is not a text field"
+    if alert.by == alert.send_to:
+        return "`by` splits a person's rows: it is another field than `send_to`"
+    if alert.when.no_data:
+        return "`send_to` cannot find a person with no row: list the people in the SQL and count, or sum, what they have"
+    if alert.period == "last_7_days":
+        return "with `send_to`, last_7_days is a new period every day, and an email: use last_week"
+    if alert.max_reminders is not None and alert.remind is None:
+        return "`max_reminders` needs `remind`"
+    return None
+
+
+def channel_problems(alert: Alert, channels: Channels) -> list[str]:
+    """What the alert's channels cannot do for it; a channel that does not exist is another check's."""
+    out = []
+    for name in alert.notify:
+        personal = "domains" in channels.entries.get(name, {})
+        if name in channels.entries and personal != (alert.send_to is not None):
+            out.append(f"alert {alert.name!r}: channel {name!r} "
+                       + ("writes to the people of a `send_to`, which is missing" if personal
+                          else "has no `domains`: `send_to` needs an email channel that has"))
+    return out
 
 
 def problems(report: Report) -> list[str]:
@@ -144,6 +184,8 @@ def problems(report: Report) -> list[str]:
                 raise q.NotAllowed("`change` compares periods: it needs `period`")
             if alert.when.no_data and alert.by and not alert.period:
                 raise q.NotAllowed("`no_data` with `by` needs `period`: the groups are those of the period before")
+            if problem := _personal_problem(report, alert):
+                raise q.NotAllowed(problem)
             for window in windows(alert.period) if alert.period else (None,):
                 _statement(report, alert, DIALECTS["duckdb"], scope(report, alert, window))
         except ValueError as e:  # NotAllowed, InvalidParameters
@@ -155,7 +197,7 @@ def problems(report: Report) -> list[str]:
 class Reading:
     """One group of an alert, now: ``on`` is None when there is no value to compare."""
 
-    group: Any  # the value of `by`
+    group: Any  # the value of `by`; with `send_to`, the address and that value
     on: bool | None
     value: str
 
@@ -215,30 +257,37 @@ def limit_text(alert: Alert) -> str:
 def _groups(alert: Alert, df: pd.DataFrame) -> dict[str, tuple[Any, float | None, int]]:
     """The result's rows by group key: (group value, measured value, row count)."""
     if len(df) > q.MAX_GROUPS:
-        raise q.NotAllowed(f"`by: {alert.by}` has more than {q.MAX_GROUPS} values")
-    first = 1 if alert.by else 0
+        raise q.NotAllowed(f"`by: {', '.join(_split(alert))}` has more than {q.MAX_GROUPS} values")
+    names = _split(alert)
+    first, at = len(names), [df.columns.get_loc(name) for name in names]
     counted = alert.measure.field == "*"  # the measure is the row count: one column
     out = {}
     for row in df.itertuples(index=False, name=None):
-        group = row[0] if alert.by else None
-        group = None if group is None or pd.isna(group) else getattr(group, "item", lambda g=group: g)()
+        values = [None if row[i] is None or pd.isna(row[i]) else getattr(row[i], "item", lambda g=row[i]: g)()
+                  for i in at]
+        group = (values[0], values[1] if alert.by else None) if alert.send_to else values[0] if values else None
         value, rows = row[first], int(row[first if counted else first + 1])
         if rows == 0 and alert.measure.aggregation in _ZERO_OVER_NOTHING:
             value = 0
+        if alert.send_to and alert.measure.aggregation is Aggregation.SUM and pd.isna(value):
+            value = 0  # a person listed with nothing to add up
         out[_key(group)] = (group, None if value is None or pd.isna(value) else float(value), rows)
     return out
 
 
 def _key(group: Any) -> str:
+    if isinstance(group, tuple):  # a person, and the value of `by`
+        return json.dumps([times.iso(v) for v in group], default=str, ensure_ascii=False)
     return json.dumps(times.iso(group), default=str, ensure_ascii=False)
 
 
 def evaluate(report: Report, alert: Alert, url: str, known: Mapping[str, Any]) -> dict[str, Reading]:
     """Each group's reading. The groups are those of the period, of the one before it, and ``known`` (key -> value,
-    those a channel was told are on): a group with no row left is read as none, not forgotten."""
+    those a channel was told are on): a group with no row left is read as none, not forgotten. A person is the
+    exception: whoever the result no longer lists has left or is away, and is not written to."""
     engine = engine_for(url)
     spans = windows(alert.period) if alert.period else (None,)
-    if not (alert.by or alert.when.change):
+    if not (alert.when.change or alert.by and not alert.send_to):
         spans = spans[:1]
     results, columns_map = [], None
     for window in spans:
@@ -249,6 +298,8 @@ def evaluate(report: Report, alert: Alert, url: str, known: Mapping[str, Any]) -
     now, before = results[0], results[1] if len(results) > 1 else {}
     groups = {k: v[0] for k, v in {**before, **now}.items()} if alert.by else {_key(None): None}
     groups = {**{k: v for k, v in known.items() if alert.by}, **groups}
+    if alert.send_to:
+        groups = {k: v[0] for k, v in now.items()}
     nothing = (0.0 if alert.measure.aggregation in _ZERO_OVER_NOTHING else None, 0)
     out = {}
     for key, group in groups.items():
@@ -274,6 +325,21 @@ def link(report: Report, alert: Alert, url: str | None, window: Window | None, g
     return f"{url.rstrip('/')}/?{urlencode(query)}"
 
 
+def _due(entry: Mapping[str, Any], remind: int | None) -> datetime | None:
+    """When a group's next reminder is."""
+    return times.parse_timestamp(entry["sent"]) + timedelta(seconds=remind) if remind else None
+
+
+def _early(remind: int) -> timedelta:
+    return min(_EARLY, timedelta(seconds=remind) / 10)
+
+
+def _sent(event: str, entry: Mapping[str, Any], remind: int | None, at: datetime) -> str:
+    """What to note as sent now: a reminder sent early counts from when it was due, or each would be earlier."""
+    due = _due(entry, remind) if event == "reminder" else None
+    return times.iso(max(at, due) if due else at)
+
+
 def changes(readings: Mapping[str, bool | None], told: Mapping[str, dict], remind: int | None,
             at: datetime) -> dict[str, str]:
     """What a channel is to be told, by group: start, reminder or end."""
@@ -281,22 +347,50 @@ def changes(readings: Mapping[str, bool | None], told: Mapping[str, dict], remin
     for key, on in readings.items():
         if on and key not in told:
             out[key] = "start"
-        elif on and remind and at - times.parse_timestamp(told[key]["sent"]) >= timedelta(seconds=remind):
+        elif on and remind and at >= _due(told[key], remind) - _early(remind):
             out[key] = "reminder"
         elif on is False and key in told:
             out[key] = "end"
     return out
 
 
-class _Run:
-    """One ``yamlboard alert``: its state, channels and outcome."""
+def people_changes(readings: Mapping[str, bool | None], told: Mapping[str, dict], alert: Alert, period: str,
+                   at: datetime) -> tuple[dict[str, str], list[str]]:
+    """What each person is to be told, by group: start or reminder; and the groups to forget, without a word. A new
+    period starts again, and a period has at most ``max_reminders``."""
+    current = {k: v for k, v in told.items() if v.get("period", "") == period}
+    most = MAX_REMINDERS if alert.max_reminders is None else alert.max_reminders
+    events = {k: e for k, e in changes(readings, current, alert.remind, at).items()
+              if e == "start" or e == "reminder" and current[k].get("reminders", 0) < most}
+    over = [k for k in told if k not in current or readings.get(k) is False or not period and k not in readings]
+    return events, over
 
-    def __init__(self, channels: Channels, path: Path, dry_run: bool):
-        self.channels, self.path, self.dry_run = channels, path, dry_run
+
+@dataclass(frozen=True)
+class _Mail:
+    """What one person is to be told of one alert."""
+
+    report: Report
+    alert: Alert
+    message: Message
+    events: dict[str, str]
+    extra: dict[str, dict]
+
+
+class _Run:
+    """One ``yamlboard alert``: its state, channels and outcome. ``test_to``: the messages to people go to that
+    address, and nothing else is checked, sent or kept."""
+
+    def __init__(self, channels: Channels, path: Path, dry_run: bool, test_to: str | None = None):
+        self.channels, self.path, self.dry_run, self.test_to = channels, path, dry_run, test_to
+        self.mail: dict[str, list[_Mail]] = {}  # by channel, sent once every alert is checked
+        self.unsent: dict[tuple[str, str], list[str]] = {}  # by report and alert: why some people were not told
+        self.personal: list[tuple[Report, Alert]] = []
         self.check_failed = self.delivery_failed = False
+        self.refused = False  # the last failure was one person's address
         self.at = times.now()
         self.state: dict[str, Any] = {"alerts": {}, "failures": {}}
-        if path.exists():
+        if path.exists() and not test_to:
             try:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
                 self.state = {"alerts": dict(loaded["alerts"]), "failures": dict(loaded["failures"])}
@@ -304,7 +398,7 @@ class _Run:
                 print(f"warn   {path} is not readable: taken as lost, alerts still on are sent again", file=sys.stderr)
 
     def save(self) -> None:
-        if self.dry_run:
+        if self.dry_run or self.test_to:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         new = self.path.with_name(self.path.name + ".new")
@@ -315,25 +409,27 @@ class _Run:
         return self.state[kind].setdefault(report, {}).setdefault(alert, {}).setdefault(channel, {})
 
     def send(self, channel: str, message: Message) -> bool:
+        if self.test_to and not message.to:
+            return False
         if self.dry_run:
             if channel not in self.channels.entries:
                 print(f"FAIL   channel {channel!r} is not defined", file=sys.stderr)
                 self.delivery_failed = True
                 return False
-            print(f"would send to {channel}: {message.subject()}")
+            print(f"would send to {channel}{f' ({message.to})' if message.to else ''}: {message.subject()}")
             print("".join(f"    {line}\n" for line in message.text().splitlines()), end="")
             return False
         try:
             self.channels.deliver(channel, message)
         except DeliveryError as e:
             print(f"FAIL   {e}", file=sys.stderr)
-            self.delivery_failed = True
+            self.delivery_failed, self.refused = True, isinstance(e, AddressRefused)
             return False
         print(f"sent   {channel}: {message.subject()}")
         return True
 
     def tell(self, kind: str, report: str, alert: str, channel: str, events: Mapping[str, str],
-             message: Message, extra: Mapping[str, dict]) -> None:
+             message: Message, extra: Mapping[str, dict], remind: int | None) -> None:
         """Send ``message``, one line per event in order; once delivered, note what the channel now knows."""
         if not events or not self.send(channel, message):
             return
@@ -342,15 +438,18 @@ class _Run:
             if event == "end":
                 del told[key]
             else:
-                told[key] = {"since": told.get(key, {}).get("since", now), "sent": now, **extra.get(key, {})}
+                entry = told.get(key, {}) if event == "reminder" else {}
+                told[key] = {"since": entry.get("since", now), "sent": _sent(event, entry, remind, self.at),
+                             **extra.get(key, {})}
         self.save()
 
     def failure(self, report: str, title: str, alert: str, error: str | None, remind: int | None = None,
-                private: bool = False) -> None:
+                private: bool = False, delivery: bool = False) -> None:
         """Tell the operations channel that a check failed, or (``error`` None) that it works again. ``private``:
-        the reason is printed but not sent."""
+        the reason is printed but not sent. ``delivery``: it ran, but not everyone could be told."""
         if error is not None:
-            self.check_failed = True
+            self.check_failed |= not delivery
+            self.delivery_failed |= delivery
             print(f"FAIL   {report}{' / ' + alert if alert else ''}: {error}", file=sys.stderr)
         channel = self.channels.operations
         if channel is None:
@@ -362,28 +461,37 @@ class _Run:
         since = told.get("", {}).get("since", times.iso(self.at))
         sent = "see the output of `yamlboard alert`" if private and error else error or ""
         message = Message("failure", report, title, alert, (Line(events[""], None, "", since),), error=sent)
-        self.tell("failures", report, alert, channel, events, message, {})
+        self.tell("failures", report, alert, channel, events, message, {}, remind)
 
     def alert(self, report: Report, alert: Alert, url: str) -> None:
         known = {k: v.get("group") for channel in alert.notify
                  for k, v in self.told("alerts", report.id, alert.name, channel).items()}
         try:
-            if found := problems(report.model_copy(update={"alerts": (alert,)})):
+            found = problems(report.model_copy(update={"alerts": (alert,)})) + channel_problems(alert, self.channels)
+            if found:
                 raise ValueError(found[0])
             readings = evaluate(report, alert, url, known)
             window = windows(alert.period)[0] if alert.period else None
-            links = {k: link(report, alert, self.channels.url, window, r.group) for k, r in readings.items()}
+            links = {} if alert.send_to else {
+                k: link(report, alert, self.channels.url, window, r.group) for k, r in readings.items()}
             whole = link(report, alert, self.channels.url, window)
+            people = {c: self.channels.people(c) for c in alert.notify} if alert.send_to else {}
         except Exception as e:  # noqa: BLE001 — any failure is this alert's; the others still run
             # A database's error can quote a value: a report limited by `rights` sends none of it.
             self.failure(report.id, report.title, alert.name, redact(error_text(e)), alert.remind,
                          private=bool(report.rights))
             return
-        self.failure(report.id, report.title, alert.name, None)
+        if not alert.send_to:
+            self.failure(report.id, report.title, alert.name, None)
         on = sum(bool(r.on) for r in readings.values())
         unknown = sum(r.on is None for r in readings.values())
         print(f"ok     {report.id} / {alert.name}: {on} of {len(readings)} on"
               + (f", {unknown} with no value" if unknown else ""))
+        if alert.send_to:
+            self.personal.append((report, alert))
+            for channel, who in people.items():
+                self.address(report, alert, channel, who, readings, window.text() if window else "")
+            return
         for channel in alert.notify:
             told = self.told("alerts", report.id, alert.name, channel)
             events = changes({k: r.on for k, r in readings.items()}, told, alert.remind, self.at)
@@ -394,7 +502,79 @@ class _Run:
             message = Message("alert", report.id, report.title, alert.name, lines, limit_text(alert),
                               window.text() if window else "", alert.message, whole)
             extra = {k: {"group": times.iso(readings[k].group)} for k in events}
-            self.tell("alerts", report.id, alert.name, channel, events, message, extra)
+            self.tell("alerts", report.id, alert.name, channel, events, message, extra, alert.remind)
+
+    def address(self, report: Report, alert: Alert, channel: str, who: People | None,
+                readings: Mapping[str, Reading], period: str) -> None:
+        """Prepare one message per person of ``readings``, and note who cannot be written to."""
+        why = self.unsent.setdefault((report.id, alert.name), [])
+        if who is None:  # a channel that does not exist
+            print(f"FAIL   channel {channel!r} is not defined", file=sys.stderr)
+            self.delivery_failed = True
+            return
+        usable: dict[str, str] = {}  # key -> address
+        refused = set()
+        for key, reading in readings.items():
+            value = reading.group[0]
+            if value is None or not str(value).strip():
+                why.append("some rows have no address")
+                continue
+            try:
+                usable[key] = who.allowed(value)
+            except ValueError as e:
+                if reading.on and value not in refused:
+                    refused.add(value)
+                    print(f"FAIL   {report.id} / {alert.name}: {_one_line(value)!r}: {e}", file=sys.stderr)
+        if refused:
+            why.append(f"{len(refused)} refused address{'es' if len(refused) > 1 else ''}")
+        told = self.told("alerts", report.id, alert.name, channel)
+        events, over = people_changes({k: readings[k].on for k in usable}, told, alert, period, self.at)
+        for key in over:
+            if key not in events:
+                del told[key]
+        field = report.field_map.get(alert.measure.field)
+        measured = field.title if field else "Rows"
+        by_person: dict[str, dict[str, str]] = {}
+        for key, event in events.items():
+            by_person.setdefault(usable[key].casefold(), {})[key] = event
+        for mine in by_person.values():
+            to = usable[next(iter(mine))]
+            lines = tuple(Line(event, self._label(report, alert, readings[k].group[1]),
+                               f"{measured}: {readings[k].value}", "") for k, event in mine.items())
+            message = Message("alert", report.id, report.title, alert.name, lines, limit_text(alert), period,
+                              alert.message, to=self.test_to or to, test_for=to if self.test_to else "")
+            extra = {k: {"period": period, "reminders": told[k].get("reminders", 0) + 1 if event == "reminder" else 0}
+                     for k, event in mine.items()}
+            self.mail.setdefault(channel, []).append(_Mail(report, alert, message, mine, extra))
+
+    def send_mail(self) -> None:
+        """Write to the people of every alert: to nobody when a channel has more than its ``max_people``."""
+        for channel, mails in self.mail.items():
+            most = self.channels.people(channel).max_people
+            people = {(m.message.test_for or m.message.to).casefold() for m in mails}
+            if len(people) > most:
+                for m in mails:
+                    why = f"{len(people)} people to write to, more than `max_people` ({most}): nobody was"
+                    if why not in (reasons := self.unsent[m.report.id, m.alert.name]):
+                        reasons.append(why)
+                continue
+            failed = 0
+            for i, m in enumerate(mails):
+                if failed == _FAILURES_IN_A_ROW:
+                    print(f"FAIL   channel {channel!r}: {failed} failures in a row, {len(mails) - i} messages left for "
+                          "the next check", file=sys.stderr)
+                    break
+                self.refused = False
+                before = self.delivery_failed
+                self.delivery_failed = False
+                self.tell("alerts", m.report.id, m.alert.name, channel, m.events, m.message, m.extra, m.alert.remind)
+                failed = failed + 1 if self.delivery_failed and not self.refused else 0
+                self.delivery_failed |= before
+        for report, alert in self.personal:
+            why = list(dict.fromkeys(self.unsent[report.id, alert.name]))
+            self.failure(report.id, report.title, alert.name,
+                         "not everyone could be written to: " + "; ".join(why) if why else None, alert.remind,
+                         delivery=True)
 
     @staticmethod
     def _label(report: Report, alert: Alert, group: Any) -> str | None:
@@ -425,10 +605,11 @@ class _Run:
 
 
 def run_alerts(ws: Workspace, channels: Channels, state: str | Path, dry_run: bool = False,
-               selected: list[str] | None = None) -> int:
-    """Check every alert of the workspace and tell the channels what changed; the exit code."""
+               selected: list[str] | None = None, test_to: str | None = None) -> int:
+    """Check every alert of the workspace and tell the channels what changed; the exit code. ``test_to``: only the
+    alerts to people, all sent to that address, whatever the state says and without changing it."""
     selected = selected or []
-    this = _Run(channels, Path(state), dry_run)
+    this = _Run(channels, Path(state), dry_run, address(test_to) if test_to else None)
     this.save()  # before anything is sent: a state that cannot be kept would send everything at each check
     for rid in selected:
         if rid not in ws.reports and rid not in ws.errors:
@@ -445,7 +626,9 @@ def run_alerts(ws: Workspace, channels: Channels, state: str | Path, dry_run: bo
         if selected and report.id not in selected:
             continue
         for alert in report.alerts if report.active else ():
-            this.alert(report, alert, ws.url(report))
+            if alert.send_to or not test_to:
+                this.alert(report, alert, ws.url(report))
+    this.send_mail()
     this.prune(ws, selected)
     this.save()
     if this.check_failed and this.delivery_failed:

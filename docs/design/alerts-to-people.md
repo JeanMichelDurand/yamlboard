@@ -1,6 +1,6 @@
 # Alerts sent to the person a row is about
 
-Status: proposed, 2026-12-29, for 1.9. Nothing is built.
+Status: built, 2026-12-29, for 1.9: [how to use it](../how-to/alerts.md#write-to-the-person-a-row-is-about).
 Extends [alerts](alerts.md) and their [delivery](alerts-delivery.md).
 
 ## Goal
@@ -38,9 +38,9 @@ The alert is checked once per address, as `by` does per value. `by` can still sp
 example. `send_to` is a text field readers may group by.
 
 **The SQL must list the people expected, not only those who logged time**: someone who never logged anything has no
-row in the time log. The query starts from the table of people, crosses it with the days of the period, and joins the
-time log to that. People on leave are left out there too: yamlboard does not know who is away. The example report
-will show it.
+row in the time log. The query starts from the table of people and joins the time log of the period to it. People on
+leave are left out there too: yamlboard does not know who is away, and never writes to someone the result no longer
+lists. The example is `examples/timesheets`.
 
 ## Who can be written to
 
@@ -65,16 +65,19 @@ No link to the board: its report may show everybody's rows. The author's message
 - **A new period starts again.** Someone who misses two weeks in a row is told about each. Alerts to a channel do not
   do this: still on, they stay silent without `remind`.
 - **Nothing when it ends.** They know they filled it in.
+- `last_7_days` is refused: it is a new period every day.
 - Hours and days are those of the schedule that runs `yamlboard alert`: weekdays at 9:00 means no email on Sunday.
 
 One fix comes with this, for every alert: a reminder is due a full `remind` after the last one, to the minute. A daily run
-that started at 9:01 yesterday and at 9:00 today sends nothing today. A small tolerance will absorb it.
+that started at 9:01 yesterday and at 9:00 today sent nothing today. A tolerance of 5 minutes absorbs it.
 
 ## When something is wrong
 
 | Case | What happens |
 |---|---|
-| No address, or one that is not allowed | Not sent. `operations` is told how many, not who. The command's output names the values refused. Exit code 3 |
+| An address that is not allowed | Not sent. `operations` is told how many, not who. The command's output names them. Exit code 3 |
+| Rows with no address | Not sent. `operations` is told that there are some: without an address, they cannot be told apart. Exit code 3 |
+| The server is down | After 3 failures in a row, the others wait for the next check. Exit code 3 |
 | The server refuses one address | The others are sent. That one is tried again at the next check. Exit code 3 |
 | The check fails | `operations` is told, as today. Nobody else |
 
@@ -84,7 +87,7 @@ A person's leader sees who is late through a second alert on the same report, wi
 
 - `--dry-run` prints each message with its address, and sends nothing.
 - `--send-people-to me@example.com` sends the personal messages to that one address, marked with the person each was
-  for, and does not change the state. `max_people` still applies.
+  for, and does not change the state. `max_people` still applies. No other alert is checked.
 
 ## Personal data
 
