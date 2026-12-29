@@ -19,8 +19,11 @@ Oracle 12c or later is needed (the paging uses `FETCH NEXT … ROWS`). Notes:
 - Unquoted names fold to upper case; a field `name` matches its column ignoring case anyway.
 - Time grains use `TRUNC(…, 'IW')` and so on: weeks start on Monday, as on the other databases.
 - Sessions run in UTC (`ALTER SESSION`).
-- A `TIMESTAMP WITH TIME ZONE` arrives without its zone, as the driver drops it: select `sys_extract_utc(col)`. In a
-  report that [joins several datasources](join-datasources.md) such a column is refused.
+- A `TIMESTAMP WITH TIME ZONE` field is shown, grouped and exported in UTC. Oracle's driver drops the zone, so the queries
+  of yamlboard convert the field to UTC in the database. Your own SQL needs nothing, with two exceptions:
+    - a source of a report that [joins several datasources](join-datasources.md) refuses such a column: select
+      `sys_extract_utc(col) as col`;
+    - the query preview of `yamlboard dev` shows the hours without their zone.
 - Use a read-only account: grant `select` on the views the reports read.
 
 A report on Oracle's active session history by wait class, with colours per value, is

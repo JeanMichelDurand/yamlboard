@@ -103,6 +103,110 @@ def test_every_grain_starts_its_period(db, grain):
         assert starts.dt.month.tolist() == [1, 4]
 
 
+# 23:00 in New York on 1 January is 04:00 on the 2nd in UTC. Oracle's driver drops the zone of `at`.
+_ZONED = """select id, at, cast(at as timestamp with local time zone) as local_at, plain from (
+select 1 as id, timestamp '2026-01-01 23:00:00 -05:00' as at, timestamp '2026-01-02 04:00:00' as plain from dual union all
+select 2, timestamp '2026-01-02 04:00:00 +00:00', timestamp '2026-01-02 04:00:00' from dual union all
+select 3, timestamp '2026-01-02 08:30:00 Asia/Tokyo', timestamp '2026-01-01 23:30:00' from dual union all
+select 4, null, null from dual)"""
+
+
+def test_only_a_column_with_a_lost_zone_is_converted_and_not_in_a_filter():
+    report, d = _report("oracle"), for_name("oracle")
+    group, day = q.Group("orderDate", Grain.DAY), q.Filter("orderDate", "between", ("2026-01-01", None))
+    names = {"orderDate": "ORDERDATE", "KIND": "Kind", "qty": "QTY"}
+    plain, zoned = (q.aggregate(report, d, P, [day], rows=[group], columns_map={**names, "orderDate": c}).sql
+                    for c in ("ORDERDATE", q.ZonedColumn("ORDERDATE")))
+    utc = """CAST("ORDERDATE" AT TIME ZONE 'UTC' AS TIMESTAMP(9))"""
+    assert "AT TIME ZONE" not in plain and zoned.count(utc) == 3 and zoned.replace(utc, '"ORDERDATE"') == plain
+    assert 'WHERE "ORDERDATE" >= ' in zoned
+
+
+@pytest.fixture
+def zoned_table():
+    """The rows of ``_ZONED`` in a table: Oracle does not plan it as rows made in the query."""
+    engine = create_engine(db_url("oracle"))
+    drop = "begin execute immediate 'drop table yb_zoned'; exception when others then null; end;"
+    with engine.begin() as con:
+        con.exec_driver_sql(drop)
+        con.exec_driver_sql(f"create table yb_zoned as {_ZONED}")
+    yield "select * from yb_zoned"
+    with engine.begin() as con:
+        con.exec_driver_sql(drop)
+    engine.dispose()
+
+
+@pytest.mark.db("oracle")
+@pytest.mark.parametrize("stored", [False, True])
+def test_oracles_time_zones_are_read_in_utc(zoned_table, stored):
+    engine = engine_for(db_url("oracle"))
+    d = dialect_of(engine)
+    names = ("at", "local_at", "plain")
+    report = Report.model_validate({
+        "id": "z", "title": "Z", "datasource": "db", "sql": zoned_table if stored else _ZONED, "fields": [
+            {"name": "id", "type": "integer", "measures": ["sum"]},
+            *({"name": n, "type": "timestamp", "filterable": True, "groupable": True, "grains": ["hour", "day", "month"],
+               "measures": ["count", "count_distinct"]} for n in names)]})
+    cmap = columns_for(engine, report, {})
+    assert [n for n, c in cmap.items() if isinstance(c, q.ZonedColumn)] == ["at"]
+
+    def same(make):
+        """The three columns hold the same instants: each statement gives the same for them all."""
+        one, *others = (run(engine, make(n)).astype(str).to_numpy().tolist() for n in names)
+        assert others == [one, one]
+        return one
+
+    late, early = "2026-01-02 04:00:00+00:00", "2026-01-01 23:30:00+00:00"
+    rows = run(engine, q.detail(report, d, {}, order=[("id", False)], columns_map=cmap))
+    assert rows["at"].astype(str).tolist() == [late, late, early, "NaT"]
+    for desc in (False, True):
+        same(lambda n, desc=desc: q.detail(report, d, {}, order=[(n, desc), ("id", False)], columns_map={
+            **cmap, "at": cmap[n], "local_at": cmap[n], "plain": cmap[n]}))
+    assert [r[0] for r in same(lambda n: q.distinct_values(report, d, {}, n, columns_map=cmap))] == [early, late, "NaT"]
+    for grain in (None, Grain.HOUR, Grain.DAY, Grain.MONTH):
+        same(lambda n, grain=grain: q.aggregate(report, d, {}, rows=[q.Group(n, grain)], columns_map=cmap))
+    days = same(lambda n: q.aggregate(report, d, {}, rows=[q.Group(n, Grain.DAY)], columns_map=cmap))
+    assert [(r[0][:10], r[1]) for r in days] == [("2026-01-01", "1"), ("2026-01-02", "2"), ("NaT", "1")]
+    assert same(lambda n: q.aggregate(report, d, {}, columns_map=cmap, measures=[
+        q.Measure(n, a) for a in (A.COUNT, A.COUNT_DISTINCT)])) == [["3", "2"]]
+    same(lambda n: q.extents(report, d, {}, q.Group(n, Grain.MONTH), columns_map=cmap))
+    for f, n_rows in ((("between", ("2026-01-02", "2026-01-02")), 2), (("between", (None, "2026-01-01")), 1),
+                      (("in", ("2026-01-02T04:00:00Z",)), 2), (("not_in", ("2026-01-02T04:00:00Z",)), 2),
+                      (("is_null", ()), 1), (("not_null", ()), 3)):
+        assert same(lambda n, f=f: q.count(report, d, {}, [q.Filter(n, *f)], columns_map=cmap)) == [[str(n_rows)]], f
+
+
+@pytest.mark.db("oracle")
+def test_a_board_alert_and_export_read_oracles_zones_in_utc(tmp_path, monkeypatch):
+    """The whole way: the board's cache keeps what the probe found, and the commands ask for it."""
+    from yamlboard import alerts, board, export_cmd
+
+    (tmp_path / "datasources.yml").write_text(yaml.safe_dump({"db": db_url("oracle")}))
+    (tmp_path / "z.yml").write_text(yaml.safe_dump({
+        "id": "z", "title": "Z", "datasource": "db", "sql": _ZONED,
+        "fields": [{"name": "id", "type": "integer", "measures": ["sum"]},
+                   {"name": "at", "type": "timestamp", "filterable": True, "groupable": True, "grains": ["day"]}],
+        "view": {"rows": [{"field": "at", "grain": "day"}], "measures": [{"field": "id", "aggregation": "sum"}]},
+        "alerts": [{"name": "a", "measure": {"field": "id", "aggregation": "sum"}, "date": "at", "period": "yesterday",
+                    "when": {"above": 0}, "notify": ["c"]}]}))
+    out = tmp_path / "z.csv"
+    for view, expected in (("detail", "2026-01-02"), ("aggregate", "2026-01-02")):
+        assert export_cmd.export_report(str(tmp_path), "z", view=view, fmt="csv", out=str(out)) == (0, "")
+        text = out.read_text("utf-8-sig")
+        assert expected in text and "23:00" not in text
+    ws = Workspace.open(tmp_path)
+    assert not ws.errors
+    report = ws.reports["z"]
+    monkeypatch.setenv("YAMLBOARD_TODAY", "2026-01-03")
+    reading, = alerts.evaluate(report, report.alerts[0], ws.url(report), {}).values()
+    assert reading.value == "3"  # the two rows of 2 January, in UTC
+    monkeypatch.setattr(board.st, "session_state", {})
+    board.st.cache_data.clear()
+    for _ in range(2):  # the second from the cache
+        cmap = board.resolved_columns(ws.url(report), report.model_dump_json(), {})
+        assert isinstance(cmap["at"], q.ZonedColumn)
+
+
 def test_median(db):
     engine, d, report, cmap = db
     stmt = lambda: q.aggregate(report, d, P, measures=[q.Measure("qty", A.MEDIAN)], columns_map=cmap)
