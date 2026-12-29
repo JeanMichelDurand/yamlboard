@@ -16,7 +16,16 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import AliasChoices, BaseModel, ConfigDict, StrictFloat, ValidationError, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    StrictFloat,
+    ValidationError,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 from pydantic import Field as F
 
 from yamlboard import snippets as sn
@@ -573,6 +582,11 @@ class Alert(_Strict):
         if not m:
             raise ValueError(f"remind: not a duration: {v!r} (write 30m, 12h or 1d)")
         return int(m.group(1)) * _CACHE_UNITS[m.group(2)]
+
+    @field_serializer("remind", when_used="json-unless-none")
+    def _remind_text(self, v: int) -> str:
+        """As the YAML writes it: the board hands a report over as JSON, and reads it again."""
+        return f"{v // 60}m"
 
 
 class ViewFilter(_Model):
