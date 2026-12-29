@@ -4,7 +4,7 @@ id: ticket_time
 title: Time spent on tickets
 description: Incidents opened in a period, with the hours the time log holds for each
 parameters:
-  - {name: start, title: Opened from, type: timestamp, default: "2026-12-01T00:00:00Z", required: true}
+  - {name: start, label: Opened from, type: timestamp, default: "2026-12-01T00:00:00Z", required: true}
 sources:
   tickets:
     datasource: servicenow

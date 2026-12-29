@@ -3,7 +3,7 @@ id: open_issues
 title: Open issues
 description: The issues of a team, by the person they are assigned to
 parameters:
-  - {name: team, title: Team, required: true, default: core}
+  - {name: team, label: Team, required: true, default: core}
 sources:
   issues:
     datasource: tracker

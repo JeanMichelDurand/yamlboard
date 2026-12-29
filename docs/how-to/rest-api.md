@@ -195,8 +195,9 @@ A report shows the whole answer or an error, never a part of it.
 
 - An `http://` address, unless it is this machine or the datasource has `allow_http: true`.
 - A redirect or a next page on another host, scheme or port: it would receive the credentials.
-- An answer over 200,000 rows (`max_rows` on the source changes it) or 100 MB once decompressed, over `max_pages` (200), or over the timeouts,
-  however slowly the server sends it. Only the look-up of the host's name has the system's own limit.
+- An answer over 200,000 rows (`max_rows` on the source changes it) or 100 MB once decompressed, over `max_pages`
+  (200), or over the timeouts, however slowly the server sends it. Only the look-up of the host's name has the
+  system's own limit.
 - A paging that comes back to a page already read, or gives the same rows twice in a row: the API ignores the paging
   values. Two pages of different rows can look alike when they hold few fields: ask the API for the id too.
 - Fewer rows than the total, more rows than the total, or a total that goes down while the pages are read.
