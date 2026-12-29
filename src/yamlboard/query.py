@@ -685,7 +685,7 @@ def aggregate(
     select += [f"{b.measure_expr(m)} AS {dialect.quote(m.alias)}" for m in measures]
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
     if keys:
-        sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc(k) for k in keys)}"]
+        sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc_group(k) for k in keys)}"]
     sql.append(dialect.limit(limit, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
 
@@ -708,7 +708,7 @@ def extents(
     q = b.d.quote
     sql = [f"SELECT {key} AS {q('yb_start')}, min({col}) AS {q('yb_lo')}, max({col}) AS {q('yb_hi')}", b.source(),
            b.where(filters),
-           f"GROUP BY {key}", f"ORDER BY {dialect.asc(key)}", dialect.limit(MAX_GROUPS + 1, ordered=True)]
+           f"GROUP BY {key}", f"ORDER BY {dialect.asc_group(key)}", dialect.limit(MAX_GROUPS + 1, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -767,7 +767,7 @@ def distinct_values(
     col = b.col(field)
     # GROUP BY, not DISTINCT: SQL Server orders a DISTINCT only by what it selects, and asc() adds a NULL key.
     sql = [f"SELECT {col} AS {dialect.quote(field)}", b.source(), b.where(filters), f"GROUP BY {col}",
-           f"ORDER BY {dialect.asc(col)}", dialect.limit(limit, ordered=True)]
+           f"ORDER BY {dialect.asc_group(col)}", dialect.limit(limit, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 

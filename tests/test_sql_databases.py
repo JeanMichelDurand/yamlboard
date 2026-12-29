@@ -314,6 +314,13 @@ def test_snowflake_aggregate_sql():
     assert stmt.sql.endswith("LIMIT 10")
 
 
+def test_mysql_sorts_a_grain_by_what_it_can_tell_is_grouped():
+    """Error 1055 under MySQL's default sql_mode for `key IS NULL`; a query without groups must not aggregate."""
+    d = DIALECTS["mysql"]
+    key = d.trunc(Grain.MONTH, "`d`")
+    assert d.asc_group(key) == f"min({key}) IS NULL, {key}" and "min(" not in d.asc(key)
+
+
 def test_a_median_report_is_refused_on_mariadb(tmp_path):
     (tmp_path / "orders.yml").write_text(yaml.safe_dump(_report_yaml("sqlite")), encoding="utf-8")
     (tmp_path / "datasources.yml").write_text('db: "mariadb+pymysql://u:${NOT_SET}@host/db"\n', encoding="utf-8")
