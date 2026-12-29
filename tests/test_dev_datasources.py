@@ -120,6 +120,15 @@ def test_a_raw_value_that_breaks_the_url_does_not_work(tmp_path, monkeypatch):
     assert not dd.works(change, url)
 
 
+def test_an_api_beside_it_is_left_alone(tmp_path):
+    f = tmp_path / "datasources.yml"
+    old = "default: {api: 'https://h.example.com/${ORACLE_PASSWORD}'}\n"
+    f.write_text(old)
+    change = saved(f, "default", ORA)
+    assert (change.name, change.variables[0][0]) == ("oracle", "ORACLE_PASSWORD_2")
+    assert f.read_text().startswith(old) and list(read_datasources(f)[0]) == ["default", "oracle"]
+
+
 @pytest.mark.parametrize("url, secret", [
     ("postgresql+psycopg://u:p/w:x@h/db", "p/w:x"),
     ("duckdb:///md:db?motherduck_token=abc123", "abc123"),

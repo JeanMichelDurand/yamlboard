@@ -13,6 +13,18 @@
   board, dashboards, `check`, `test`, `alert`, `export`, `sql` and `dev`; yamlboard lite refuses it. Tested on real
   MariaDB, PostgreSQL and Oracle servers, never on a real Snowflake, Databricks, BigQuery or SQL Server. See
   `docs/how-to/join-datasources.md`.
+- **Reports on a REST API.** An entry of `datasources.yml` with `api` holds the address and the sign-in (bearer, API
+  key, basic, OAuth2 client credentials), and a source's `request` the call: parameters sent as encoded values, five
+  kinds of paging, typed columns. It works alone or joined with databases, wherever a report opens except yamlboard
+  lite. The whole answer or an error: limits of rows, bytes, pages and time, a next page on another host refused, a
+  total that does not match reported. A reader without a value for a `:reader_<name>` sends no request. **Tested on a
+  stand-in server, never on a real API.** See `docs/how-to/rest-api.md`.
+- **ServiceNow tickets**, through the same datasource: sign-in, paging, dates and an example joined with a time log,
+  written from ServiceNow's documentation. **Never tried on a real ServiceNow instance.** See
+  `docs/how-to/servicenow.md` and `examples/api`.
+- **GraphQL APIs**, through the same datasource: `graphql` and its `variables`, cursor paging, errors in a 200 answer.
+  **Never tried on a real GraphQL API.** See `docs/how-to/graphql.md`.
+- `yamlboard check` and `yamlboard test` show what an API's answer leaves in doubt as warnings.
 - `yamlboard dev --datasources FILE`: where a report with `sources` finds its connections (default: the nearest
   `datasources.yml` above `--yaml`).
 - **Alerts to the person a row is about.** `send_to` names the field that holds an address: each person gets an email

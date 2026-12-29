@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from datetime import datetime, time, timedelta
 from typing import Any
 
@@ -28,6 +29,7 @@ import pandas as pd
 
 from yamlboard import times
 from yamlboard.dialects import Dialect
+from yamlboard.rest import ApiSource, Request
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -346,13 +348,28 @@ class SourceQuery:
 
 
 @dataclass(frozen=True)
+class ApiQuery:
+    """What loads one source that is an API: its request, and the values of its ``binds``, a reader's as a tuple."""
+
+    name: str
+    datasource: str
+    source: ApiSource | None = dc_field(repr=False)  # None: only shown (`yamlboard sql`)
+    # The datasource with its secrets, by ``ApiSource.identity``: neither its repr nor Streamlit's hash tells two apart.
+    identity: str
+    request: Request
+    binds: tuple[tuple[str, Any], ...]
+    types: tuple[tuple[str, FieldType], ...]
+    max_rows: int
+
+
+@dataclass(frozen=True)
 class Joined:
     """The rows a joined report's statements read: every source's statement, with one reader's values.
 
     Two are the same rows only when all of it is equal: this is what keeps a reader's rows from another
     (``sources.engine_at``)."""
 
-    sources: tuple[SourceQuery, ...]
+    sources: tuple[SourceQuery | ApiQuery, ...]
     # When it was asked for: the cache's seconds, the number of the slot of that length, and the session's last refresh
     # in that slot, else 0 (``board.cache_key``). None: outside the board.
     slot: tuple[int, int, int] | None = None
@@ -366,9 +383,9 @@ class Joined:
 Place = str | Joined
 
 
-def place(report: Report, url: str | Mapping[str, str], params: Mapping[str, Any]) -> Place:
+def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapping[str, Any]) -> Place:
     """Where the report's statements run with these parameters, for ``sources.engine_at``: ``url``, or, for a report
-    with ``sources``, their statements; ``url`` is then each source's, by table name (``Workspace.url``).
+    with ``sources``, their statements and requests; ``url`` is then each one's, by table name (``Workspace.url``).
 
     ``params`` are checked as for any statement: a source binding a reader value not given is refused."""
     if isinstance(url, str):
@@ -378,11 +395,16 @@ def place(report: Report, url: str | Mapping[str, str], params: Mapping[str, Any
     values = coerce_parameters(report, params)
     out = []
     for name, source in report.sources.items():
-        used = source.binds
+        used, types = source.binds, tuple(source.types.items())
+        if source.request is not None:
+            api = url[name] if isinstance(url[name], ApiSource) else None
+            out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
+                                tuple((k, values[k]) for k in sorted(used)), types, source.max_rows))
+            continue
         binds = {k: v for k, v in values.items() if k in used and not k.startswith(READER_PREFIX)}
         sql = _expand_reader(source.sql.strip().rstrip(";").rstrip(), values, binds)
         out.append(SourceQuery(name, source.datasource, url[name], sql, tuple(sorted(binds.items())),
-                               tuple(source.types.items()), source.max_rows))
+                               types, source.max_rows))
     return Joined(tuple(out))
 
 
