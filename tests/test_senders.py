@@ -50,11 +50,11 @@ class SMTP:
     def __init__(self, host, port, timeout, context=None):
         self.log.append(("connect", type(self).__name__, host, port, timeout))
 
-    def __enter__(self):
-        return self
+    def quit(self):
+        pass
 
-    def __exit__(self, *args):
-        return False
+    def close(self):
+        pass
 
     def starttls(self, context):
         self.log.append(("starttls",))
@@ -62,7 +62,8 @@ class SMTP:
     def login(self, user, password):
         self.log.append(("login", user, password))
 
-    def send_message(self, mail):
+    def send_message(self, mail, to_addrs):
+        assert to_addrs == [x.addr_spec for x in mail["To"].addresses]
         self.log.append(("send", mail))
         return self.refused
 

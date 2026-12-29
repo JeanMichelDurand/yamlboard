@@ -13,14 +13,16 @@ A sender is a ``Channel`` subclass registered under its ``type``, in a module of
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError
+from pydantic import Field as F
 
 from yamlboard.engine import _ENV, expand_env
 
@@ -33,6 +35,51 @@ class ChannelError(ValueError):
 
 class DeliveryError(RuntimeError):
     """A message did not reach its channel. Its text holds no secret."""
+
+
+class AddressRefused(DeliveryError):
+    """The server refused this one address: the others may still be written to."""
+
+
+# One plain address: no display name, no list, no quoted part, ASCII as SMTP servers without SMTPUTF8 need. Nor what
+# leads to another domain than the one after the @: `=?…?=`, which a header reads as other text (RFC 2047), and `%`
+# and `!`, which a mail server may read as a route (Postfix's allow_percent_hack and swap_bangpath, on by default).
+_LOCAL = r"(?!.*=\?)[A-Za-z0-9#$&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9#$&'*+/=?^_`{|}~-]+)*"
+_DOMAIN = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
+
+
+def address(value: Any) -> str:
+    """``value`` as one email address; ValueError when it is not one."""
+    text = str(value).strip()  # a CHAR column pads its values
+    if len(text) > 254 or not re.fullmatch(f"{_LOCAL}@{_DOMAIN}", text):
+        raise ValueError("not one plain email address")
+    return text
+
+
+def _domain(value: str) -> str:
+    if not re.fullmatch(_DOMAIN, value):
+        raise ValueError("a domain is written example.com, here and not in the environment")
+    return value.lower()
+
+
+Domain = Annotated[str, AfterValidator(_domain)]
+
+
+class People(BaseModel):
+    """The keys of a channel that writes to the people an alert names (``send_to``). They hold no ``${VAR}``: who may
+    be written to is read in the file."""
+
+    model_config = ConfigDict(frozen=True)
+
+    domains: list[Domain] = F(min_length=1)
+    max_people: int = F(100, ge=1, strict=True)
+
+    def allowed(self, value: Any) -> str:
+        """``value`` as an address of ``domains``; ValueError otherwise."""
+        found = address(value)
+        if found.rpartition("@")[2].lower() not in self.domains:
+            raise ValueError("its domain is not in the channel's `domains`")
+        return found
 
 
 @dataclass(frozen=True)
@@ -60,9 +107,13 @@ class Message:
     note: str = ""  # the author's `message`
     link: str | None = None  # the report with the alert's period
     error: str = ""  # a failed check's reason
+    to: str = ""  # the person written to, for an alert with `send_to`; "" for a channel's own recipients
+    test_for: str = ""  # in a test, the person `to` stands for
 
     def subject(self) -> str:
         name = self.alert or self.title
+        if self.to:
+            return f"[test for {self.test_for}] {name}" if self.test_for else name
         if self.kind == "failure":
             word = {"start": "failed", "reminder": "still fails", "end": "works again"}[self.lines[0].event]
             return f"[yamlboard] Check {word}: {name}"
@@ -72,6 +123,8 @@ class Message:
 
     def text(self) -> str:
         """The whole message as plain text."""
+        if self.to:
+            return self._personal()
         out = [f"{self.alert} (report {self.title})" if self.alert else f"Report {self.title}"]
         out += [f"{label}: {value}" for label, value in
                 (("Limit", self.limit), ("Period", self.period), ("Error", self.error)) if value]
@@ -86,11 +139,22 @@ class Message:
             out.append(f"Open the report: {self.link}")
         return "\n".join(out)
 
+    def _personal(self) -> str:
+        """What one person reads: the author's words first, and no link, as the board may show everybody's rows."""
+        facts = [f"Period: {self.period}"] if self.period else []
+        facts += [f"{x.group + ': ' if x.group else ''}{x.value} ({self.limit})" for x in self.lines]
+        return "\n\n".join(x for x in (self.note, "\n".join(facts), f"Sent by yamlboard, report {self.title}") if x)
+
 
 class Channel(BaseModel):
     """A sender's settings, the keys of its entry besides ``type``, and how it sends."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @classmethod
+    def key_problems(cls, keys: set[str]) -> list[str]:
+        """What is wrong with the keys given together, whatever their values."""
+        return []
 
     def send(self, message: Message) -> None:
         """Deliver ``message``; raise on any failure. Set a timeout on every network call and do not retry: the
@@ -133,14 +197,31 @@ class Channels:
             missing = sorted(k for k, f in cls.model_fields.items() if f.is_required() and k not in settings)
             out += [f"channel {name!r}: unknown key {k!r}" for k in unknown]
             out += [f"channel {name!r}: {k!r} is missing" for k in missing]
-            if not unknown and not missing and not _ENV.search(str(settings)):
+            pairs = [] if unknown or missing else cls.key_problems(set(settings))
+            out += [f"channel {name!r}: {p}" for p in pairs]
+            if "domains" in settings and not unknown:
+                try:
+                    self.people(name)
+                except ValidationError as e:
+                    out.append(f"channel {name!r}: {_details(e)}")
+                    continue
+            if not unknown and not missing and not pairs and not _ENV.search(str(settings)):
                 try:
                     cls.model_validate(settings)
                 except ValidationError as e:
                     out.append(f"channel {name!r}: {_details(e)}")
         if self.operations is not None and self.operations not in self.entries:
             out.append(f"operations: unknown channel {self.operations!r}")
+        elif self.operations is not None and "domains" in self.entries[self.operations]:
+            out.append(f"operations: channel {self.operations!r} has `domains`: it writes only to the people of an alert")
         return out
+
+    def people(self, name: str) -> People | None:
+        """Who channel ``name`` may write to; None when it has recipients of its own."""
+        entry = self.entries.get(name, {})
+        if "domains" not in entry:
+            return None
+        return People.model_validate({k: entry[k] for k in People.model_fields if k in entry})
 
     def deliver(self, name: str, message: Message) -> None:
         """Send ``message`` to channel ``name``, its ``${VAR}`` replaced from the environment; DeliveryError if it
@@ -159,7 +240,8 @@ class Channels:
             reason = _details(e) if isinstance(e, ValidationError) else f"{type(e).__name__}: {e}"
             for value in sorted(secrets, key=len, reverse=True):
                 reason = reason.replace(value, f"${{{secrets[value]}}}")
-            raise DeliveryError(f"channel {name!r}: {reason}") from None
+            kind = AddressRefused if isinstance(e, AddressRefused) else DeliveryError
+            raise kind(f"channel {name!r}: {reason}") from None
 
 
 def _details(e: ValidationError) -> str:

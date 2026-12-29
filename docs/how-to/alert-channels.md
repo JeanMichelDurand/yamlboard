@@ -52,6 +52,9 @@ A delivery that fails is not retried at once: the next check sends the message a
 | `host` | the SMTP server |
 | `sender` | the `From` address |
 | `to` | a list of addresses, or one text with commas between them (`${ALERT_TO}`) |
+| `domains` | in place of `to`: the mail domains of the people an alert's [`send_to`](alerts.md#write-to-the-person-a-row-is-about) may write to, each written whole: `example.com` does not allow `mail.example.com` |
+| `max_people` | with `domains`: when one run would write to more people than this (default 100), it writes to nobody and tells `operations` |
+| `reply_to` | the address that gets the answers |
 | `security` | `starttls` (default, port 587), `ssl` (TLS from the start, 465) or `none` (25) |
 | `port` | when the server does not use the usual one |
 | `user`, `password` | to sign in; both or neither, and never with `security: none` |
@@ -59,6 +62,11 @@ A delivery that fails is not retried at once: the next check sends the message a
 Messages are plain text. The server's certificate is verified. When the server refuses one of the addresses, the
 delivery fails although the others received the message, and they receive it again at each check until the address
 is corrected.
+
+A channel with `domains` sends one message per person. An address the server refuses does not stop the others: only that
+one is tried again at the next check. An address holding `%`, `!` or `=?` is never written to, as a mail server or a
+header can read another domain in it. After 3 other failures in a row, the rest waits for the next check. `domains` and
+`max_people` are written in the file, not taken from the environment.
 
 ## Slack
 
