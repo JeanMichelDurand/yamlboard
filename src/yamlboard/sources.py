@@ -63,6 +63,7 @@ log = logging.getLogger("yamlboard")
 # columns, 9 MB, 0.8 s and 62 MB; of 12 columns, 50 MB, 1.2 s and 204 MB; of 24, 113 MB, 2.2 s and 369 MB. A group-by
 # on any of them took under 30 ms. Bytes are what Arrow counts.
 MAX_BYTES = 100_000_000
+_SHOWN, _NEAR_CUT = 1_000, 3_000  # characters of a value of an API's that an error is made from, and those it drops
 REPORT_BYTES = 300_000_000  # of one report's sources together: it may declare any number of them
 KEPT_BYTES = 300_000_000  # of every load kept, whoever asked: past it, the least recently used are let go
 SERVES = 10  # seconds a load serves at least once it is there: the statements of one page, or of one command. One there
@@ -323,10 +324,18 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
         return from_dicts(rows, dict(s.types), s.max_rows, known=declared, shown=shown)
 
     def shown(text: str) -> str:
-        out = rest.quoted(redact(text), readers)
-        return "<left out>" if out is None else out
+        # Only the start is looked at: every secret of every API is looked for, in seconds when the text is long. A
+        # secret that the cut halves is not recognised, so what comes out near the cut is left out: it can be that half.
+        margin = max(_NEAR_CUT, 4 * max(map(len, (*readers, *secrets, *rest.held())), default=0))
+        cut = len(text) > margin + _SHOWN
+        out = rest.quoted(redact(rest.hide(text[:margin + _SHOWN], long)), readers, secrets)
+        if out is not None and cut:
+            out = out[:max(0, len(out) - margin)]
+        return out if out or not text else "<left out>"
 
-    readers = rest.reader_forms(binds)
+    readers = rest.reader_values(binds)
+    secrets = {value: label for value, (label, _) in s.source.secrets.items()}  # the short and the common ones too
+    long = {v: label for v, label in secrets.items() if len(v) >= rest.SHORT}
     out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
     notes += [f"source {s.name!r}: {redact(n)}" for n in said]
     return out

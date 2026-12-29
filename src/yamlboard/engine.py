@@ -26,7 +26,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 from yamlboard import logs, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
-from yamlboard.rest import ApiSource, forms, held
+from yamlboard.rest import ApiSource, held, hide
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -132,9 +132,12 @@ def redact(message: str) -> str:
     An API's sign-in token, which no variable holds, becomes ``***``.
     Longest values first, so one that contains another goes whole.
     """
-    shown = dict.fromkeys(held(), "***") | {value: f"${{{name}}}" for value, name in list(_SECRETS.items())}
-    for value in sorted(shown, key=len, reverse=True):
-        message = message.replace(value, shown[value])
+    api, urls = held(), dict(_SECRETS)
+    for value in sorted({*api, *urls}, key=len, reverse=True):
+        if value in urls:
+            message = message.replace(value, f"${{{urls[value]}}}")
+        if value in api:
+            message = hide(message, {value: api[value]})
     return message
 
 
@@ -217,10 +220,7 @@ def _secret_names(url: str) -> set[str]:
 def _remember_secrets(url: str | ApiSource) -> None:
     """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded."""
     if isinstance(url, ApiSource):
-        # Stripped where they are used: a secret read from a file often ends with a newline.
-        values = {(os.environ.get(name) or "").strip(): name for name in url.secret_variables}
-        for value, name in (url.address_secrets | values).items():
-            _SECRETS.update(dict.fromkeys(forms(value), name))
+        url.remember()
         return
     for name in _secret_names(url):
         if value := os.environ.get(name):

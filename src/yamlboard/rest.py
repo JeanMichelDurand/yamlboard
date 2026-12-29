@@ -30,11 +30,12 @@ import unicodedata
 import urllib.error
 import urllib.request
 import zlib
-from collections.abc import Container, Iterator, Mapping
+from collections.abc import Container, Iterable, Iterator, Mapping
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from functools import lru_cache, partial
+from html.entities import codepoint2name
 from http.client import HTTPConnection, HTTPException, HTTPResponse
 from typing import Annotated, Any, Literal, NamedTuple
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlencode, urljoin, urlsplit
@@ -53,11 +54,14 @@ MAX_NAME = 1000  # characters of a column's name: a long key is copied into each
 # Rows x columns, the empty ones too: rows that each have other keys are small in JSON and not in memory. Measured
 # 2026-12-29 (Python 3.10): at the limit, 10,000 rows x 500 columns took 0.18 GB and 200,000 x 25 0.27 GB.
 MAX_CELLS = 5_000_000
-# Of one answer, before it is parsed: its `,`, `{` and `[`, which its values cannot outnumber. Those inside a text count
-# too: they would have to be one character in twelve of the 100 MB a source may load. Measured 2026-12-29 (Python 3.10):
-# 200,000 rows x 24 columns are 5 million and take 350 MB; the worst found, objects of one number with a point, takes
-# 1.8 GB for 10 million, and 100 MB of them would take 3.6 GB.
+# Of one answer, before it is parsed (``_check_marks``): its `,`, `{` and `[`, which its values cannot outnumber, and the
+# different names in its objects, each a text of its own in memory. Those marks inside a text count too: they would have
+# to be one character in twelve of the 100 MB a source may load. Measured 2026-12-29 (Python 3.10), once parsed: 200,000
+# rows x 24 columns are 5 million marks and take 350 MB; the worst shapes found at the limits, objects of one number with
+# a point and an object of a million names, take 1.5 GB. One object of 8 million names took 2.2 to 2.4. The answer's
+# own text comes on top: 100 MB at most, four times that when it holds an emoji.
 MAX_MARKS = 8_000_000
+MAX_KEYS = 1_000_000
 _LINK_MAX = 16_384  # characters of the Link headers of an answer
 _ERROR_BYTES = 65_536  # of a refused request's answer, read for its reason
 _TOKEN_BYTES = 1_048_576
@@ -74,9 +78,12 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _IN_PATH = re.compile(r"[/\\%\x00-\x1f\x7f]")
 _SURROGATE = re.compile("[\ud800-\udfff]")  # half of a character: no encoding can carry it
 _PATH_SAFE = "!$&'()*+,;=:@-._~"  # what RFC 3986 lets stand in a segment
+_SIGN_IN = re.compile("auth|key|token|secret|cookie|credential|passw|signature|session", re.IGNORECASE)  # a header's name
 _READER = "reader_"  # schema.READER_PREFIX: the signed-in reader's values
 _READER_SHOWN = "<reader value>"  # as in the run log (engine.call)
-_SHORT = 4  # characters: replacing a shorter reader's value would garble the text around it
+SHORT = 4  # characters: replacing a shorter reader's value would garble the text around it
+_KNOWN = 6  # characters: a shorter secret is hidden in its own load's messages, not in every other
+_QUOTED_MAX = 20_000  # characters of a text of the API's that are looked at: 200 at most are shown
 _SEGMENT = 8  # characters: a shorter part of a secret path (`v2`, `api`) is hidden only with the whole path
 _IDENTITY = secrets.token_bytes(32)  # of this process alone: an identity says nothing of the secrets behind it
 
@@ -112,44 +119,114 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
-def forms(value: str) -> set[str]:
-    """``value`` as a message may quote it: as it is, decoded, encoded for an address, in JSON, in base64, respaced."""
-    plain = {value, unquote(value), unquote_plus(value), " ".join(value.split())}  # it may be written encoded
-    encoded = {f(v, safe=safe, errors="surrogatepass") for v in plain
-               for f, safe in ((quote, ""), (quote, _PATH_SAFE + "/"), (quote_plus, ""))}
-    lower = {re.sub("%[0-9a-fA-F]{2}", lambda m: m.group().lower(), v) for v in plain | encoded}
-    return (plain | encoded | lower | {json.dumps(v)[1:-1] for v in plain}
-            | {base64.b64encode(value.encode("utf-8", "surrogatepass")).decode()}) - {""}
+@lru_cache(maxsize=2048)
+def _pattern(value: str) -> re.Pattern[str]:
+    """``value`` however a message may quote it, whatever its case: respaced, encoded for an address (twice too), for
+    HTML or JSON, its quotes doubled as in SQL or escaped, in base64."""
+
+    def one(c: str, lead: str) -> str:
+        if c.isascii() and c.isalnum():
+            return c
+        n, name = ord(c), codepoint2name.get(ord(c))
+        units = c.encode("utf-16-be", "surrogatepass")
+        ways = ["".join(f"%(?:25){{0,3}}{b:02x}" for b in c.encode("utf-8", "surrogatepass")),
+                f"&(?:amp;){{0,3}}(?:#0{{0,4}}{n}|#x0{{0,4}}{n:x}{f'|{name}' if name else ''}{'|apos' if c == chr(39) else ''});",
+                lead + r"\\{1,4}".join(f"u{units[k:k + 2].hex()}" for k in range(0, len(units), 2)), re.escape(c)]
+        return f"(?:{'|'.join(ways)})"
+
+    def loose(run: str, whole: bool) -> str:
+        """Spaces, quotes and backslashes in a row, which a message may double, escape or merge: one unit, any of them in
+        any number. A repeat for each would be tried in every combination, which never ends. Each text is read in one
+        way only, for the same reason: here a backslash is always one, and so it is just after (``lead``). The bare
+        one is tried last: it may begin a longer form."""
+        kinds = {c for c in run if not c.isspace() and c != "+"} | ({"\\"} if re.search(r"['\"`\\]", run) else set())
+        ways, lead = [one(c, r"\\") for c in sorted(kinds, key="\\".__eq__)], r"\\" if kinds else r"\\{1,4}"
+        if len(run) > len(re.sub(r"[\s+]", "", run)):
+            ways.insert(0, r"\s|\+|%(?:25){0,3}2[0b]|&(?:amp;){0,3}(?:nbsp|plus|#0{0,4}(?:160|32|43)|#x0{0,4}(?:a0|20|2b));"
+                           rf"|{lead}u00(?:a0|20|2b)")
+        return f"(?:{'|'.join(ways)}){{{len(run) if whole else 1},{min(8 * len(run) + 8, len(run) + 200)}}}"
+
+    def way(text: str) -> str:
+        out, before = [], ""
+        for part in re.findall(r"[\s+'\"`\\]+|[^\s+'\"`\\]", re.sub(r"\s+", " ", text)):
+            if re.match(r"[\s+'\"`\\]", part):
+                out.append(loose(part, part == text))
+            else:
+                after = re.search(r"['\"`\\]", before)  # the unit before has taken the backslashes, but this one's own
+                out.append(("" if after or part != "/" else r"(?:\\{1,4}(?=[/%&]))?") + one(part, r"\\" if after else r"\\{1,4}"))
+            before = part
+        return "".join(out)
+
+    texts = {value, unquote(value), unquote_plus(value)}  # it may be written encoded
+    texts |= {unicodedata.normalize(form, t) for t in texts for form in ("NFC", "NFD")}
+    ways = [way(t) for t in texts if t]
+    raw = value.encode("utf-8", "surrogatepass")
+    for before in (0, 1, 2) if len(raw) >= _SEGMENT else (0,):  # in base64, what comes first moves it: `Bearer abc`
+        said = base64.b64encode(bytes(before) + raw).decode().rstrip("=")
+        said = said[(0, 2, 3)[before]:(before + len(raw)) * 8 // 6 if len(raw) >= _SEGMENT else None]
+        ways.append("".join("[+-]" if c == "+" else "[/_]" if c == "/" else c for c in said)
+                    + ("[0-9A-Za-z+/_-]?" if (before + len(raw)) % 3 else "") + "={0,2}")
+    return re.compile("|".join(sorted(ways, key=len, reverse=True)), re.IGNORECASE)
 
 
-# What the last loads signed in with, their tokens included, each in its ``forms``: ``engine.redact`` takes them out of
-# whatever is said after the load too. The oldest go first.
-_HELD: dict[str, None] = {}
-_HELD_MAX = 2000
+def hide(text: str, secrets: Mapping[str, str]) -> str:
+    """``text`` with each secret replaced by its label, longest first: one that holds another goes whole."""
+    for value in sorted(secrets, key=len, reverse=True):
+        text = _pattern(value).sub(lambda _, label=secrets[value]: label, text)  # type: ignore[misc]
+    return text
+
+
+# What the last loads signed in with, their tokens included, and what to show in its place: ``engine.redact`` takes it
+# out of whatever is said after the load too, by any datasource. So it holds no short or common word (``ApiSource.
+# secrets``). The oldest go first.
+_HELD: dict[str, str] = {}
+_HELD_MAX = 500
 _HELD_LOCK = threading.Lock()
 
 
-def held() -> list[str]:
-    """The secrets of the last loads, in every form a message may quote."""
+def _hold(value: str, label: str) -> None:
     with _HELD_LOCK:
-        return list(_HELD)
+        _HELD.pop(value, None)
+        _HELD[value] = label
+        while len(_HELD) > _HELD_MAX:
+            del _HELD[next(iter(_HELD))]
 
 
-def reader_forms(params: Mapping[str, Any]) -> list[str]:
-    """The signed-in reader's values among ``params``, in every form an API may quote them, longest first."""
+def held() -> dict[str, str]:
+    """The secrets of the last loads, and the label of each."""
+    with _HELD_LOCK:
+        return dict(_HELD)
+
+
+def reader_values(params: Mapping[str, Any]) -> list[str]:
+    """The signed-in reader's values among ``params``, longest first."""
     values = [v for k, given in params.items() if k.lower().startswith(_READER)
               for v in (given if isinstance(given, list | tuple | set | frozenset) else [given]) if v not in (None, "")]
-    return sorted({f for v in values for f in forms(str(v))}, key=len, reverse=True)
+    return sorted({str(v) for v in values}, key=len, reverse=True)
 
 
-def quoted(text: str, readers: list[str]) -> str | None:
-    """A text of the API's without the ``reader_forms``, whatever their case. None when it holds one too short to be told
-    from the text around it: it is then not quoted at all."""
-    long = "|".join(re.escape(r) for r in readers if len(r) >= _SHORT)
-    parts = re.split(long, text, flags=re.IGNORECASE) if long else [text]
-    if any(r.lower() in part.lower() for r in readers if len(r) < _SHORT for part in parts):
+def quoted(text: str, readers: list[str], short: Iterable[str] = ()) -> str | None:
+    """A text of the API's without the ``reader_values``. None when it holds one, or a ``short`` secret, that cannot be
+    told from the text around it: it is then not quoted at all."""
+    text = text[:_QUOTED_MAX]
+    parts = [text]
+    for r in readers:
+        if len(r) >= SHORT:
+            parts = [p for part in parts for p in _pattern(r).split(part)]
+    if any(_pattern(v).search(part) for v in (*readers, *short) if v.strip() and len(v) < SHORT for part in parts):
         return None
     return _READER_SHOWN.join(parts)
+
+
+def _telling(value: str, alone: bool = False) -> bool:
+    """Whether a part of an address or a header's value looks like a secret, not like a word another message may hold:
+    ``customers``, ``incident_table``, ``v2``. ``alone``: a variable holds nothing else, so two words may be one."""
+    def words(part: str) -> bool:
+        found = re.split(r"[-_., ]", part)
+        return all(re.fullmatch(r"[A-Za-z]?[a-z]{0,15}|[A-Z]{1,16}|[a-z]?[0-9]{1,4}", w) for w in found) and (
+            len(found) == 1 or not alone)
+
+    return any(len(part) >= _SEGMENT and not words(part) for part in re.split(r"[/?#&=\\:;]", value))
 
 
 def _split(url: str) -> tuple[str, str]:
@@ -320,16 +397,46 @@ class ApiSource(_Model):
         return plain, hidden
 
     @property
-    def secret_variables(self) -> set[str]:
-        """The names of the ``${VAR}`` whose values must show nowhere."""
-        return set(_ENV.findall("\n".join(self._texts()[1])))
+    def secrets(self) -> dict[str, tuple[str, bool]]:
+        """Each secret value of the settings: what to show in its place, and whether to hide it in every later message.
+        Not when it is short or a common word, which other datasources' errors may hold: it is then hidden in what this
+        API says alone."""
+        out: dict[str, tuple[str, bool]] = {}
 
-    @property
-    def address_secrets(self) -> dict[str, str]:
-        """What a ``${VAR}`` in the place of a host brings after it, and the variable's name: ``${URL}`` may hold a whole
-        address, whose path is as secret as one written ``/${TOKEN}``."""
-        hosts = [_split(url)[0] for url in (self.api, getattr(self.auth, "token_url", ""))]
-        return {value: _ENV.findall(host)[0] for host in hosts for value in _past_host(host)}
+        def add(value: str, label: str, everywhere: bool) -> None:
+            if value := value.strip():
+                before = out.get(value, (label, False))
+                out[value] = before[0], before[1] or everywhere
+
+        def read(text: str) -> list[tuple[str, str]]:
+            """The values of a text's variables, and the text's own."""
+            found = [(os.environ.get(name, ""), f"${{{name}}}") for name in _ENV.findall(text)]
+            return [*found, (_ENV.sub(lambda m: os.environ.get(m.group(1), ""), text), "***")]
+
+        auth = self.auth.model_dump() if self.auth else {}
+        for given in (v.get_secret_value() for v in auth.values() if isinstance(v, SecretStr)):
+            for value, label in read(given):
+                add(value, label, len(value) >= _KNOWN)
+        for name, given in ((n, v.get_secret_value()) for n, v in self.headers.items()):
+            for value, label in read(given):
+                # A header written `X-Version: 2` is no secret.
+                if _ENV.search(given) or len(value) >= _KNOWN:
+                    sure = _SIGN_IN.search(name) is not None
+                    for part in {value, value.strip().partition(" ")[2]}:  # `Token abc`
+                        add(part, label, len(part) >= _KNOWN if sure else _telling(part, alone=True))
+        for url in (self.api, auth.get("token_url", "")):  # a token in the path, not the host
+            host, path = _split(url)
+            for value, label in read(path)[:-1]:
+                add(value, label, _telling(value, alone=True))
+            for value in _past_host(host):  # `${URL}` may hold a whole address, its path as secret
+                add(value, f"${{{_ENV.findall(host)[0]}}}", _telling(value))
+        return out
+
+    def remember(self) -> None:
+        """Have ``engine.redact`` take the secrets out of every message to come."""
+        for value, (label, everywhere) in self.secrets.items():
+            if everywhere:
+                _hold(value, label)
 
     @property
     def identity(self) -> str:
@@ -1072,15 +1179,11 @@ class _Client:
     def __init__(self, source: ApiSource, request: Request, notes: list[str] | None = None):
         self.source, self.notes = source, notes
         self.where = f"{request.sends} {request.path or '/'} on {self._shown(source.api)}"
-        self.secrets: set[str] = set()
-        self.readers: list[str] = []  # reader_forms, when the values are known
+        source.remember()
+        self.secrets = {value: "***" for value in source.secrets}
+        self.readers: list[str] = []  # reader_values, when they are known
         self.deadline = time.monotonic() + source.total_timeout
         self.api = self._url("api", source.api).rstrip("/")
-        for url in (source.api, getattr(source.auth, "token_url", "")):  # a token in the path, not the host
-            for var in _ENV.findall(_split(url)[1]):
-                self._hide(os.environ.get(var, "").strip())
-        for value in source.address_secrets:
-            self._hide(value)
         self.auth = source.auth
         self.headers = {"Accept": "application/json", "User-Agent": "yamlboard"}
         for name, value in source.headers.items():
@@ -1130,24 +1233,13 @@ class _Client:
             value.encode("latin-1" if name != "auth.password" else "utf-8")
         except UnicodeEncodeError:
             raise RestError(f"{name}: holds a character a header cannot carry") from None
-        # A header written `X-Version: 2` is no secret: hiding every 2 would garble the message.
-        if name.startswith("auth.") or _ENV.search(text) or len(value) >= 6:
-            self._hide(value)
-            if name.startswith("headers.") and " " in value:
-                self._hide(value.split(" ", 1)[1])  # `Token abc`
         return value
 
     def _hide(self, value: str) -> None:
-        found = forms(value)
-        self.secrets |= found
-        if len(value) < _SHORT:
-            return  # in this load's messages only: every other would lose each of its characters
-        with _HELD_LOCK:
-            for form in found:
-                _HELD.pop(form, None)
-                _HELD[form] = None
-            while len(_HELD) > _HELD_MAX:
-                del _HELD[next(iter(_HELD))]
+        """A secret the settings do not hold: a token, a Basic header."""
+        self.secrets[value] = "***"
+        if len(value) >= _KNOWN:
+            _hold(value, "***")
 
     def _basic(self, user: str, password: str) -> str:
         value = base64.b64encode(f"{user}:{password}".encode()).decode()
@@ -1162,10 +1254,8 @@ class _Client:
             raise RestError(f"{name} {e}") from None
 
     def clean(self, message: str) -> str:
-        """``message`` without a secret, longest first: one that holds another goes whole."""
-        for value in sorted(self.secrets, key=len, reverse=True):
-            message = message.replace(value, "***")
-        return message
+        """``message`` without a secret; a short one is looked for in the API's words alone (``words``)."""
+        return hide(message, {v: label for v, label in self.secrets.items() if len(v) >= SHORT})
 
     def error(self, message: str) -> RestError:
         error = RestError(self.clean(f"{self.where}: {message}"))
@@ -1174,15 +1264,17 @@ class _Client:
 
     def words(self, text: str) -> str | None:
         """Something of the answer, to be quoted: no secret, no reader's value; None when it cannot be told."""
-        return quoted(self.clean(text), self.readers)
+        return quoted(self.clean(text[:_QUOTED_MAX]), self.readers, self.secrets)
 
     def said(self, text: Any) -> str:
-        """`: ` and the API's own words, on one line and short; nothing when it is no text."""
+        """`: ` and the API's own words, on one line and short, or why they are not given; nothing when it is no text."""
         if not isinstance(text, str) or not text.strip():
             return ""
-        # Cleaned before its spaces change and after, then cut: half a secret, or one respaced, is not recognised.
-        text = self.words(_CONTROL.sub("", " ".join(self.clean(text).split())))
-        return ": " + text[:_REASON_MAX] if text else ""
+        text = _CONTROL.sub("", " ".join(text.split()))
+        if (words := self.words(text)) is None:
+            whose = "setting" if quoted(self.clean(text[:_QUOTED_MAX]), self.readers) is not None else "value of the reader's"
+            return f" (its reason holds a short {whose}: left out)"
+        return ": " + words[:_REASON_MAX] if words else ""  # cut last: half a secret is not recognised
 
     def note(self, message: str) -> None:
         """Something the author should look at, in a result that is given all the same."""
@@ -1425,7 +1517,7 @@ def fetch(source: ApiSource, request: Request, params: Mapping[str, Any], *, max
         client = _Client(source, request, notes)
     except RestError as e:
         raise SetupError(str(e)) from None
-    client.readers = reader_forms(params)
+    client.readers = reader_values(params)
     try:
         return _fetch(client, request, params, max_rows, max_bytes)
     except _Quoting as e:
@@ -1770,6 +1862,25 @@ def _whole_text(value: Any) -> Any:
     return _SURROGATE.sub("\ufffd", value) if isinstance(value, str) else value
 
 
+def _check_marks(text: str) -> None:
+    """Refuse an answer that would fill the memory once parsed, before it is."""
+    if sum(map(text.count, ",{[")) > MAX_MARKS:
+        raise RestError(f"the answer holds more than {MAX_MARKS:,} values: ask for fewer rows or columns, or for smaller "
+                        "pages")
+    if text.count(":") <= MAX_KEYS:
+        return
+    names: set[str] = set()
+    for start in range(0, len(text), 1_000_000):  # one cut in two between pieces counts as another
+        piece = text[start:start + 1_000_000]
+        names.update(_NAME.findall(piece.replace("\\\\", "").replace('\\"', "") if "\\" in piece else piece))
+        if len(names) > MAX_KEYS:
+            raise RestError(f"the answer's objects have more than {MAX_KEYS:,} different names: ask for a list of rows, or "
+                            "for smaller pages")
+
+
+_NAME = re.compile(r'"([^"]*)"\s*:')
+
+
 def _parsed(client: _Client, answer: _Answer, request: Request) -> Any:
     """The page's JSON, numbers with their digits, MISSING for a 204; an error the API reports in it is raised."""
     if answer.status == 204 or answer.status >= 400:  # one of `ends`: no such page
@@ -1777,9 +1888,7 @@ def _parsed(client: _Client, answer: _Answer, request: Request) -> Any:
     try:
         # As json.loads does with bytes, which lets half characters through, written as they are or as `\\ud800`.
         text = answer.body.decode(json.detect_encoding(answer.body), "surrogatepass")
-        if sum(map(text.count, ",{[")) > MAX_MARKS:
-            raise RestError(f"the answer holds more than {MAX_MARKS:,} values: ask for fewer rows or columns, or for "
-                            "smaller pages")
+        _check_marks(text)
         content = json.loads(text, parse_float=Decimal, parse_constant=_not_finite)
         if _SURROGATE.search(text) or re.search(r"\\u[dD][89a-fA-F]", text):
             content = _whole_text(content)

@@ -210,9 +210,9 @@ A report shows the whole answer or an error, never a part of it.
 - Fewer rows than the total, more rows than the total, or a total that goes down while the pages are read.
 - More than 5 million values, rows by columns: a list whose rows all have other keys fills the memory. Choose the
   columns with `fields`. Without `fields`, also more than 1,000 columns, or a column's name over 1,000 characters.
-- An answer (one page) of more than 8 million values, counted by its commas, `{` and `[`, those inside texts included:
-  parsing it could take more than 1.5 GB of memory. 200,000 rows of 24 values pass. Ask the API for fewer columns, or
-  for smaller pages.
+- An answer (one page) of more than 8 million values, counted by its commas, `{` and `[`, those inside texts included,
+  or whose objects have more than a million different names. Just under these limits, an answer can take 1.5 GB of memory.
+  200,000 rows of 24 values pass. Ask the API for fewer columns, or for smaller pages.
 - A part of an answer (206), and an answer that is not ready (202).
 - An answer that is not JSON, such as a sign-in page.
 
@@ -222,6 +222,9 @@ After a 429 or a 503, the request is sent again up to three times, after the tim
 An error names the request as the author wrote it, and quotes the reason the API gives, 200 characters at most: that
 text can repeat a value the reader typed. The [run log](run-log.md) has the request, the parameters' values as for
 SQL, and `<reader value>` for a signed-in reader's. An error shows the same when the API quotes that value; when the value
-has fewer than four characters, it leaves out what the API says. The datasource's secrets are removed from both,
+has fewer than four characters, what the API says is left out, and the error tells so: `(its reason holds a short value of
+the reader's: left out)`. The same goes for a setting that short that a variable holds, such as `v2` in
+`api: https://crm.example.com/${VERSION}`: `(its reason holds a short setting: left out)`. Write a setting that is no
+secret in the file itself, and the reason is shown. The datasource's secrets are removed from both,
 the token of an `oauth2` sign-in and the path of an address held in a variable (`api: ${CRM_URL}`) included. An error of
 the report's own SQL, on the rows of the answer, can still quote a value of those rows.

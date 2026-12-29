@@ -110,13 +110,18 @@ A source has `sql` or a `request`, never both. `rest.py` is the client: it knows
   key) is logged, and shown by `check` and `test` as a warning. `validate` sends nothing, so it has none.
 - **Cost.** 200,000 rows of 6 columns, 1,000 a page from the same machine: 2 to 3.5 s and 250 to 340 MB at the peak, for
   18 MB kept. A real API adds its own time, page after page.
-- **An answer's memory.** Of `{"a":1.5}`, parsed, a hundred million characters of it would take 3.6 GB. Its `,`, `{` and `[` are
-  counted before it is parsed (0.15 s for 80 MB): 8 million at most, 1.5 GB for the worst shape found, per answer. The
-  count includes those inside texts, so it can refuse an answer whose texts are lists of short values, never let one
-  through. 200,000 rows of 24 columns are 5 million and take 350 MB.
+- **An answer's memory.** Parsed, an answer takes many times its size. Its `,`, `{` and `[` are counted first, 8 million at
+  most, and the different names in its objects, a million at most: 1.5 GB for the worst shapes found, per answer, beside its
+  text (100 MB at most, four times that when it holds an emoji). One
+  object of 8 million names would take 2.4 GB. The first count includes the marks inside texts, so it can refuse an
+  answer whose texts are lists of short values. 200,000 rows of 24 columns are 5 million, take 350 MB beside their
+  80 MB of text, and 0.9 s to count.
 - **What the API says back.** An error quotes the API, and the API may quote what it was sent. The client, then the
   columns' errors, take out the secrets (the sign-in's token included, which `engine.redact` knows after the load) and
-  the reader's values, before the text is cut: half a secret would not be recognised.
+  the reader's values, before the text is cut: half a secret would not be recognised. Both are found whatever their
+  case, encoded for an address (twice too), HTML, JSON or base64, with quotes doubled as in SQL. A short secret, or a
+  common word in an address or a header (`/v2`, `customers`), is hidden in what this API says and in its columns' errors
+  only: `engine.redact` reads every datasource's errors, and would garble them.
 - **Exit code.** Settings that cannot be used (`rest.SetupError`: a `${VAR}` without a value) are a `SourceSetupError`, as
   for a database: `export` exits 2.
 - **The run log** has one run per source: the request as the author wrote it, its binds as for SQL.
