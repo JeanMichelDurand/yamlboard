@@ -33,6 +33,7 @@ def fresh(monkeypatch):
     rest._TOKENS.clear()
     monkeypatch.setattr(rest, "_sleep", lambda s: None)
     monkeypatch.setattr(eng, "_SECRETS", {})
+    monkeypatch.setattr(rest, "_HELD", {})
     monkeypatch.setenv("YB_TEST_TOKEN", SECRET)
     yield
     sources.forget()
@@ -373,6 +374,40 @@ def test_the_path_of_an_address_in_a_variable_shows_nowhere(folder, server, monk
     ws = Workspace.open(folder)
     eng._remember_secrets(ws.datasources["desk"])
     assert "S3cret" not in eng.redact("Could not convert '/hook/Sup3rS3cretTok' or 'hook%2FSup3rS3cretTok' or 'Sup3rS3cretTok'")
+
+
+def test_an_address_of_common_words_does_not_garble_other_errors(folder, monkeypatch):
+    said = 'no such table "customers" in erp; GET /v2/orders; column a of abcdef'
+    for address in ("https://h.example.com/customers", "https://h.example.com/v2", "https://a@h.example.com"):
+        monkeypatch.setenv("U", address)
+        monkeypatch.setenv("T", "abc")
+        eng._remember_secrets(rest.ApiSource(api="${U}", headers={"X-Lang": "${T}"}))
+        assert eng.redact(said) == said
+
+
+def test_a_short_secret_in_an_answer_is_not_in_the_error(folder, server, monkeypatch, caplog):
+    monkeypatch.setenv("YB_TEST_TOKEN", "zq9")
+    server.answer = lambda call: (200, {}, {"result": [{"id": "key zq9"}]})
+    write(folder, sources={"t": {"datasource": "desk", "types": {"id": "integer"}, "request": {
+        "path": "/", "query": {"s": ":since"}, "records": "result"}}})
+    with pytest.raises(SourceError, match="'<left out>' is not a integer"):
+        rows(folder, "select 1")
+    assert "zq9" not in caplog.text
+
+
+@pytest.mark.parametrize("size", [290, 300, 310, 1000])
+def test_a_long_value_is_cut_before_it_is_cleaned_without_half_a_secret(folder, server, monkeypatch, size):
+    secret, seen = ("Zq9xK" * size)[:size], []
+    monkeypatch.setenv("YB_TEST_TOKEN", secret)
+    monkeypatch.setattr("yamlboard.sources.redact", lambda text: seen.append(len(text)) or eng.redact(text))
+    write(folder, sources={"t": {"datasource": "desk", "types": {"id": "integer"}, "request": {
+        "path": "/", "query": {"s": ":since"}, "records": "result"}}})
+    for said, expected in (("no " + "x" * 1_000_000, "no xxx"), (secret * 40, "")):
+        server.answer = lambda call, said=said: (200, {}, {"result": [{"id": said}]})
+        with pytest.raises(SourceError, match=expected) as e:
+            rows(folder, "select 1")
+        assert "is not a integer" in str(e.value) and "Zq9" not in str(e.value)
+    assert max(seen) <= 6000
 
 
 @pytest.mark.parametrize("region, message", [
