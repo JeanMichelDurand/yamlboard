@@ -10,8 +10,8 @@ same route, see [the seam](#the-seam-for-api-sources).
    (filters, groups, pivots, tests, alerts) is the ordinary route, on a DuckDB engine.
 2. **Loaded rows are identified by everything that chose them**: each source's datasource, SQL text and bound values,
    the signed-in reader's included. Two readers share a load only when every one of those is equal.
-3. **A limit fails, it never cuts.** Rows and bytes are limited per source; past either, the report shows an error
-   that names the source and what to do.
+3. **A limit fails, it never cuts.** Rows and bytes are limited per source, and bytes for all of a report's sources
+   together (300 MB); past any, the report shows an error that names the source and what to do.
 4. **One load serves the page.** Changing a filter, a group or a chart queries DuckDB again, not the sources. Changing
    a parameter that a source binds loads again.
 5. **The joining DuckDB reads nothing else**: no file, no network, no other database. Only the sources' rows.
@@ -51,9 +51,16 @@ The `Joined` is also what keys the board's result cache, where the URL was.
 
 ## Cache
 
-The report's `cache` sets how long a load is reused, as for a result: both end at the same clock slot, so what is shown
-is never older than `cache`. The refresh button loads again. With `cache: off`, or on the command line, a load is
-reused for 10 seconds: one page runs several statements, which must read the same rows.
+The report's `cache` sets how long a load is reused, as for a result: both end at the same clock slot. But a load
+serves for 10 seconds at least once it is there, whatever the slot, `cache: off` or the command line: one page runs
+several statements, which must read the same rows, and a load slower than what is left of its slot would be made again
+for each. So what is shown can be older than `cache` by the time of a load and 10 seconds.
+
+A refresh loads again for whoever asks. It is identified by its time, not counted: two sessions reach the same count,
+and the second would have been given what the first one's refresh found.
+
+A load is also identified by its expanded URLs, so a `${VAR}` that changes leads to another load. Only a hash of them
+is kept, keyed with a random value of the process.
 
 A report without a `cache` takes the shortest one among its sources' datasources, the board's default counting for each
 that sets none.
@@ -71,6 +78,12 @@ The rows arrive as Python values, and a table needs a type per column. In order:
 2. The values: whole numbers, decimals (their scale kept), floats, dates, timestamps (in UTC), texts.
 3. No value at all (no row, or only NULL): what the driver says of the column.
 4. Else text. SQLite says nothing of its columns, so a report on SQLite that can be empty should write `types:`.
+
+A column holds one kind of value, in whatever order its rows come: numbers, true or false, texts, dates, durations,
+times, bytes, or nested values (as JSON). A whole number is never rounded. A decimal with more digits than a column holds
+(Oracle's 1/3 has 40) becomes a float when it comes from SQL, and is refused when it comes from an API.
+
+An Oracle `TIMESTAMP WITH TIME ZONE` is refused: the driver hands it over without its zone, hours off.
 
 ## The seam for API sources
 

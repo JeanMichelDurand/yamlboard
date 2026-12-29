@@ -52,7 +52,8 @@ Every row a source returns is loaded into the board's memory. Filter and group i
 best. A source fails, and the report says which one, when it returns:
 
 - more than 200,000 rows. A source's own `max_rows` changes this limit;
-- more than 100 MB. This one is fixed.
+- more than 100 MB. This one is fixed, and so is the next;
+- more than 300 MB together with the report's other sources.
 
 Rows are never cut: a total on part of the rows would be wrong without a sign of it.
 
@@ -79,6 +80,12 @@ Types come from the values: numbers, dates, timestamps (in UTC), texts. Two case
 - **A column with no value at all**, or a source with no row. The database's own type is used where the driver gives
   it. SQLite's does not: the column is a text, and `sum()` of it fails.
 
+A column holds one kind of value: numbers beside texts, or `true` beside `1`, are an error. So is a whole number that
+would be rounded (past 2^53, beside floating-point values): cast the column in the source's `sql`.
+
+**Oracle**: a `TIMESTAMP WITH TIME ZONE` column is refused, because Oracle's driver drops its zone. Select it in UTC:
+`sys_extract_utc(opened_at) as opened_at`.
+
 ```yaml
 sources:
   logged:
@@ -99,8 +106,8 @@ The loaded rows follow the report's [`cache`](cache.md), as a result does. Chang
 queries the loaded rows, not the databases. Changing a parameter that a source binds loads the sources again, and so does the
 refresh button.
 
-Without a `cache` of its own, the report takes the shortest one of its datasources. With `cache: off` the rows still
-serve one page: they are loaded again after 10 seconds.
+Without a `cache` of its own, the report takes the shortest one of its datasources. Loaded rows always serve for
+10 seconds at least, so that a page loads them once: also with `cache: off`, and with `--cache-ttl 0`.
 
 ## Try it
 

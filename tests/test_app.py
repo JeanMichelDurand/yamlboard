@@ -381,7 +381,7 @@ def test_refresh_runs_the_queries_again(app, monkeypatch):
     app.run()
     assert len(calls) == before  # from the cache
     app.button(key="sales:refresh").click().run()
-    assert len(calls) > before and app.session_state["yb:refresh"] == 1
+    assert len(calls) > before and app.session_state["yb:refresh"]
     assert app.selectbox(key="sales:refresh_every").options == ["Off", "30 s", "1 min", "5 min", "15 min"]
 
 

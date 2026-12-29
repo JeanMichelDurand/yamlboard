@@ -201,10 +201,10 @@ def typed(values, declared=None, described=None, batch=2):
     ([Decimal("1E+3")], pa.decimal128(18, 0), [Decimal(1000)]),
     ([2**64, 1, 2], pa.decimal128(38, 0), [Decimal(2**64), Decimal(1), Decimal(2)]),
     ([Decimal(1), Decimal("NaN")], pa.float64(), ...),
-    ([Decimal("1" * 40), 1], pa.float64(), ...),
+    ([Decimal(1) / 3, Decimal("0." + "3" * 40)], pa.float64(), [1 / 3, 1 / 3]),  # Oracle's 1/3 has 40 digits
+    ([2**53, 0.5], pa.float64(), None),
     ([1, 2, 0.5], pa.float64(), None),
     ([True, None, False], pa.bool_(), None),
-    ([True, 2], pa.int64(), [1, 2]),
     ([date(2026, 1, 2), None], pa.date32(), None),
     ([date(2026, 1, 2), date(2026, 1, 3), datetime(2026, 1, 2, 3)], pa.timestamp("us"),
      [datetime(2026, 1, 2), datetime(2026, 1, 3), datetime(2026, 1, 2, 3)]),
@@ -224,10 +224,23 @@ def test_values_keep_their_type(values, kind, out):
         assert got == (values if out is None else out)
 
 
-@pytest.mark.parametrize("values", [[1, "a"], [1, 2, "a"], [date(2026, 1, 1), "x"], ["a", "b", b"c"], [True, "a"]])
+@pytest.mark.parametrize("values", [[1, "a"], [1, 2, "a"], [date(2026, 1, 1), "x"], ["a", "b", b"c"], [True, "a"],
+                                    [True, 2], [True, True, 2], [0.5, 1, True], [{"a": 1}, "x"], [[1], None, "x"]])
 def test_mixed_types_are_an_error_not_a_guess(values):
-    with pytest.raises(sources.BadRows, match="'a' mixes .*types"):
-        typed(values)
+    for ordered in (values, values[::-1]):  # in one batch or in two, and whichever comes first
+        for batch in (1, 2, 3):
+            with pytest.raises(sources.BadRows, match="'a' mixes .*types"):
+                typed(ordered, batch=batch)
+
+
+@pytest.mark.parametrize("values", [
+    [2**53 + 1, 0.5], [-(2**63), 1.5, 2**63 - 1], [2**64 + 1, 0.5], [Decimal("1" * 40), 1], [Decimal(2**60 + 1), 0.5],
+    [Decimal("12345678901234567890.12"), 0.5], [2**60 + 1, Decimal("NaN")], [10**400]])
+def test_a_large_number_is_never_rounded(values):
+    for ordered in (values, values[::-1]):
+        for batch in (1, 2, 3):
+            with pytest.raises(sources.BadRows, match="'a': .* would be rounded.*cast it"):
+                typed(ordered, batch=batch)
 
 
 @pytest.mark.parametrize("declared, values, kind, out", [
@@ -310,6 +323,24 @@ def test_records_of_an_api_make_a_table():
         sources.from_dicts(rows, {}, 1)
 
 
+@pytest.mark.parametrize("values, kind, out", [
+    ([Decimal("0.10"), 2, None], pa.decimal128(18, 2), [Decimal("0.10"), Decimal("2.00"), None]),
+    ([Decimal("0." + "3" * 30), 7], pa.decimal128(38, 30), [Decimal("0." + "3" * 30), Decimal(7)]),
+    ([2**64, -(10**37)], pa.decimal128(38, 0), [Decimal(2**64), Decimal(-(10**37))]),
+    ([Decimal("0.1"), 0.5], pa.float64(), [0.1, 0.5]),  # the same digits
+    ([Decimal("0." + "3" * 40)], None, None), ([10**39 + 1], None, None), ([Decimal("0.12345678901234567891"), 0.5], None, None),
+])
+def test_an_apis_numbers_are_exact_or_refused(values, kind, out):
+    rows = [{"a": v} for v in values]
+    if kind is None:
+        with pytest.raises(sources.BadRows, match="'a': .* would be rounded"):
+            sources.from_dicts(rows, {}, 10)
+        assert sources.from_dicts(rows, {"a": F.STRING}, 10)["a"].to_pylist() == [str(v) for v in values]
+    else:
+        table = sources.from_dicts(rows, {}, 10)
+        assert (table.schema.field("a").type, table["a"].to_pylist()) == (kind, out)
+
+
 # --- limits and errors ----------------------------------------------------------------------------------------
 
 
@@ -325,6 +356,39 @@ def test_a_source_past_its_bytes_fails(monkeypatch):
         sources.engine_at(q.Joined((make(sql="select repeat('x', 1000) as x from range(5000)", max_rows=9999),)))
 
 
+@pytest.mark.parametrize("sql", ["select i, repeat('x', 2000000) as x from range(1000) r(i)",
+                                 "select i, repeat('x', if(i < 300, 1, 2000000)) as x from range(5000) r(i)"])
+def test_wide_rows_are_stopped_before_many_are_read(monkeypatch, sql):
+    """Only a batch already asked for can pass the limit: one row at first, then as many as the widest seen allows."""
+    monkeypatch.setattr(sources, "MAX_BYTES", 5_000_000)
+    monkeypatch.setattr(sources, "_FETCH_ROWS", 20)
+    asked, real = [], sources.Rows.add
+    monkeypatch.setattr(sources.Rows, "add", lambda self, rows: asked.append(len(rows)) or real(self, rows))
+    with pytest.raises(SourceError, match="more than 5 MB at row"):
+        sources.engine_at(q.Joined((make(sql=sql, max_rows=9999),)))
+    assert asked[0] == 1 and asked[-1] <= 20 and (sum(asked) < 6 or "300" in sql)
+
+
+def test_the_sources_of_a_report_have_a_limit_together(monkeypatch):
+    monkeypatch.setattr(sources, "REPORT_BYTES", 2_000_000)
+    wide = "select repeat('x', 1000) as x from range(900)"
+    assert sources.engine_at(q.Joined((make("a", wide), make("b", wide))))
+    with pytest.raises(SourceError, match="more than 2 MB together at source 'c', the limit of a report"):
+        sources.engine_at(q.Joined((make("a", wide), make("b", wide), make("c", wide))))
+
+
+def test_oracles_time_zones_are_refused_and_not_dropped():
+    class Code:
+        def __init__(self, name):
+            self.name = "DB_TYPE_" + name
+
+    kept = [("D", Code("DATE")), ("T", Code("TIMESTAMP")), ("L", Code("TIMESTAMP_LTZ"))]
+    sources._refuse_lost_zones("oracle", kept)
+    sources._refuse_lost_zones("postgresql", [("AT", 1184)])
+    with pytest.raises(sources.BadRows, match=r"column 'AT': .*sys_extract_utc\(AT\) as AT"):
+        sources._refuse_lost_zones("oracle", [*kept, ("AT", Code("TIMESTAMP_TZ"))])
+
+
 def test_two_columns_of_one_name_are_refused():
     with pytest.raises(sources.BadRows, match="two columns named a"):
         sources.Rows(["a", "b", "A"], {}, [None] * 3, 10)
@@ -336,15 +400,21 @@ def test_a_type_for_no_column_is_refused():
 
 
 def test_a_failure_names_the_source_and_no_secret(monkeypatch, caplog):
-    pytest.importorskip("psycopg")  # an extra: a missing driver fails before there is a run to name
     monkeypatch.setenv("YB_TEST_PW", "hunter2")
-    url = "postgresql+psycopg://yb:${YB_TEST_PW}@127.0.0.1:1/yb?application_name=${YB_TEST_PW}"
+    url = "duckdb:///:memory:?access_mode=${YB_TEST_PW}"  # DuckDB quotes the setting it does not know
     with caplog.at_level("INFO", logger="yamlboard"), pytest.raises(SourceError, match="source 't'") as e:
         sources.engine_at(q.Joined((make(url=url),)))
     assert e.value.__cause__ is None and e.value.run_id in caplog.text
     assert "hunter2" not in str(e.value) + caplog.text
     with pytest.raises(SourceError, match="source 't'.*nope"):
         sources.engine_at(q.Joined((make(sql="select nope"),)))
+
+
+@pytest.mark.parametrize("url", ["postgresql+psycopg://u:${YB_TEST_NONE}@h/x", "nodialect://h/x", "sqlite+bad:///x", "::"])
+def test_a_connection_that_cannot_be_made_as_written_is_told_apart(monkeypatch, url):
+    monkeypatch.delenv("YB_TEST_NONE", raising=False)
+    with pytest.raises(eng.SourceSetupError, match="source 't'"):
+        sources.engine_at(q.Joined((make(url=url),)))
 
 
 def test_the_log_names_each_sources_run_and_masks_reader_values(caplog):
@@ -456,6 +526,7 @@ def test_threads_share_a_failure_and_the_next_one_tries_again(loads):
     loads.hold.set()
     [t.join(20) for t in threads]
     assert len(errors) == 4 and len({str(e) for e in errors}) == 1 and len(loads) == 1
+    assert len({e.run_id for e in errors}) == 1 and len({id(e) for e in errors}) == 4
     cell()
     assert len(loads) == 2
 
@@ -483,17 +554,74 @@ def test_a_load_is_reused_while_it_is_fresh(loads, monkeypatch):
     monkeypatch.setattr(sources.time, "time", lambda: now[0])
     place = q.Joined((make(),))
     first = sources.engine_at(place)
-    now[0] += sources.UNCACHED - 1
+    now[0] += sources.SERVES - 1
     assert sources.engine_at(place) is first
     now[0] += 2
     assert sources.engine_at(place) is not first and len(loads) == 2
+    now[0] = 1020.0  # a slot of 60 seconds starts
     slot = q.Joined((make(),), slot=(60, int(now[0] // 60), 0))
     second = sources.engine_at(slot)
     now[0] = (now[0] // 60 + 1) * 60 - 1
     assert sources.engine_at(slot) is second
     now[0] += 1  # the slot ends: the rows are dropped, not only unused
     sources.engine_at(place)
-    assert (slot.slot, *slot.key) not in sources._LOADS
+    assert not any(k[0] == 60 for k in sources._LOADS)
+
+
+@pytest.mark.parametrize("cache", [1, 600])
+def test_a_load_that_outlasts_its_slot_serves_the_page(loads, monkeypatch, cache):
+    """A page of six statements, whose slot ends while its sources load."""
+    now = [1199.5]
+    monkeypatch.setattr(sources.time, "time", lambda: now[0])
+    spy = sources._load_source
+
+    def slow(s):
+        now[0] += 1.5
+        return spy(s)
+
+    monkeypatch.setattr(sources, "_load_source", slow)
+    for _ in range(6):
+        sources.engine_at(q.Joined((make(),), slot=(cache, int(now[0] // cache), 0)))
+        now[0] += 0.3
+    assert len(loads) == 1
+    now[0] += sources.SERVES  # then a load of the slot before is not used any more
+    sources.engine_at(q.Joined((make(),), slot=(cache, int(now[0] // cache), 0)))
+    assert len(loads) == 2
+
+
+def test_a_refresh_loads_again_for_whoever_asks(loads, monkeypatch):
+    """Two readers of the same rows: the second one's refresh does not get what the first one's found, with a cache
+    or without, in a joined report as in any other."""
+    board.st.cache_data.clear()
+    ran, real = [], board.run
+    monkeypatch.setattr(board, "run", lambda *a: ran.append(a) or real(*a))
+    for ttl in (600, 0):
+        loads.clear()
+        for session in ({}, {}):
+            monkeypatch.setattr(board.st, "session_state", session)
+            board.fetch(q.Joined((make(),)), "select * from t", {}, ttl)
+            board.refresh()
+            for _ in range(2):
+                board.fetch(q.Joined((make(),)), "select * from t", {}, ttl)
+        assert len(loads) == 3  # the first page, shared, and each reader's refresh
+    ran.clear()
+    for session in ({}, {}):
+        monkeypatch.setattr(board.st, "session_state", session)
+        board.refresh()
+        board.fetch(MEMORY, "select 1 as a", {}, 600)
+    assert len(ran) == 2
+
+
+def test_a_changed_variable_is_another_database(tmp_path, monkeypatch, caplog):
+    for i in (1, 2):
+        with duckdb.connect(str(tmp_path / f"secret{i}.duckdb")) as con:
+            con.execute(f"create table x as select {i} as a")
+    place = q.Joined((make(sql="select * from x", url=f"duckdb:///{tmp_path}/${{YB_TEST_DB}}.duckdb"),))
+    with caplog.at_level("DEBUG"):
+        for i in (1, 2, 1):
+            monkeypatch.setenv("YB_TEST_DB", f"secret{i}")
+            assert read(place, "select a from t") == [(i,)]
+    assert "secret" not in caplog.text + repr(list(sources._LOADS))
 
 
 def test_the_least_recently_used_load_is_let_go_but_not_under_a_reader(monkeypatch):
@@ -504,9 +632,9 @@ def test_the_least_recently_used_load_is_let_go_but_not_under_a_reader(monkeypat
         sources.engine_at(places[1])
         sources.engine_at(places[0])
         sources.engine_at(places[2])
-        assert [k[1:] for k in sources._LOADS] == [places[0].key, places[2].key]
+        assert [k[2] for k in sources._LOADS] == [places[0].key[0], places[2].key[0]]
         sources.engine_at(places[1])
-        assert len(sources._LOADS) == 2 and (None, *places[0].key) not in sources._LOADS
+        assert len(sources._LOADS) == 2 and places[0].key[0] not in [k[2] for k in sources._LOADS]
         assert con.exec_driver_sql("select count(*) from t").scalar() == 1000  # still open here
 
 
@@ -555,6 +683,10 @@ def test_export_writes_the_joined_rows(folder):
     sources.forget()
     code, message = export_cmd.export_report(str(folder), "costs", view="detail", fmt="csv", out=str(out))
     assert code == export_cmd.DB_FAILED and "source 'project'" in message
+    for url in ("postgresql+psycopg://u:${YB_TEST_NONE}@h/x", "sqlite+bad:///x"):  # as for a report on one datasource
+        (folder / "datasources.yml").write_text(yaml.safe_dump({"timelog": f"sqlite:///{folder}/time.db", "erp": url}))
+        code, message = export_cmd.export_report(str(folder), "costs", view="detail", fmt="csv", out=str(out))
+        assert code == export_cmd.USAGE and "source 'project'" in message
 
 
 def test_an_alert_loads_the_sources_for_each_period(folder, loads, monkeypatch):
@@ -799,4 +931,12 @@ def test_an_oracle_source(tmp_path):
                      "NOTE": "VARCHAR", "DOC": "VARCHAR", "RATIO": "DOUBLE"}
     empty = {r[0]: r[1] for r in read(q.place(report, urls, {"since": "2040-01-01"}), "describe o")}
     assert empty == {**names, "AMOUNT": "DOUBLE"}
+    zoned = "timestamp '2026-01-01 23:00:00 -05:00'"
+    with pytest.raises(SourceError, match=r"source 'z' .*column 'AT': .*sys_extract_utc\(AT\)"):
+        read(q.Joined((make("z", f"select 1 as id, {zoned} as at from dual", url=urls["o"]),)), "select * from z")
+    for utc in (f"sys_extract_utc({zoned})", f"cast({zoned} as timestamp with local time zone)"):
+        assert read(q.Joined((make("z", f"select {utc} as at from dual", url=urls["o"]),)), "select * from z") == \
+            [(pd.Timestamp("2026-01-02 04:00", tz="UTC"),)]
+    assert read(q.Joined((make("z", "select 1/3 as x from dual", url=urls["o"]),)), "select round(x, 9) from z") == \
+        [(round(1 / 3, 9),)]
     exec_all(db_url("oracle"), drop)

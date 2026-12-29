@@ -9,12 +9,15 @@ each in a DuckDB database of its own. The rest of yamlboard runs its statements 
 from __future__ import annotations
 
 import gc
+import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as clock
@@ -32,6 +35,7 @@ from sqlalchemy.pool import QueuePool
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.engine import (
     SourceError,
+    SourceSetupError,
     abandoned_when,
     check_wanted,
     describe,
@@ -39,6 +43,7 @@ from yamlboard.engine import (
     engine_for,
     error_text,
     execute,
+    expand_env,
 )
 from yamlboard.query import Joined, Place, SourceQuery, Statement
 from yamlboard.schema import FieldType
@@ -51,9 +56,11 @@ log = logging.getLogger("yamlboard")
 # columns, 9 MB, 0.8 s and 62 MB; of 12 columns, 50 MB, 1.2 s and 204 MB; of 24, 113 MB, 2.2 s and 369 MB. A group-by
 # on any of them took under 30 ms. Bytes are what Arrow counts.
 MAX_BYTES = 100_000_000
+REPORT_BYTES = 300_000_000  # of one report's sources together: it may declare any number of them
 KEPT_BYTES = 300_000_000  # of every load kept, whoever asked: past it, the least recently used are let go
-UNCACHED = 10  # seconds a load serves the statements of one page, or of one command, when the report has no cache
+SERVES = 10  # seconds a load serves at least once it is there: the statements of one page, or of one command
 _BATCH_ROWS = 10_000
+_FETCH_ROWS = 1_000  # at a time from a driver, which hands over a whole batch before its size is known
 _BATCH_BYTES = 4_000_000
 
 
@@ -67,12 +74,14 @@ def dialect_at(place: Place) -> Dialect:
 
 def engine_at(place: Place) -> Engine:
     """The engine to run a report's statements on. For a joined report, its sources are loaded first, unless a load
-    of the same statements and values is still fresh; threads that ask for the same one wait for a single load, and
+    of the same statements and values is still fresh: until its cache's slot ends, and for ``SERVES`` seconds at least,
+    or a load slower than what is left of the slot would be made again for each statement of a page. Threads that ask for the same one wait for a single load, and
     share its failure (``SourceError``)."""
     if isinstance(place, str):
         return engine_for(place)
     check_wanted("a load of sources")
-    key = (place.slot, *place.key)
+    seconds, slot, refreshed = place.slot or (0, 0, 0)
+    key = (seconds, refreshed, *place.key, *(_address(s.url) for s in place.sources))
     with _LOCK:
         _drop(key)
         load = _LOADS.pop(key, None)
@@ -83,14 +92,13 @@ def engine_at(place: Place) -> Engine:
     if not mine:
         load.done.wait()
         if load.engine is None:
-            raise SourceError(str(load.error)) if isinstance(load.error, SourceError) else load.error or SourceError(
-                "the sources' load was interrupted")
+            raise _again(load.error)
         return load.engine
     try:
         # Not dropped half way when the page is gone: a rerun of the page asks for the same rows.
         with abandoned_when(threading.Event()):
             engine, load.size = _load(place)
-        load.until = (place.slot[1] + 1) * place.slot[0] if place.slot and place.slot[0] else time.time() + UNCACHED
+        load.until = max((slot + 1) * seconds, time.time() + SERVES)
         load.engine = engine
         return engine
     except Exception as e:
@@ -98,12 +106,34 @@ def engine_at(place: Place) -> Engine:
         raise
     finally:
         with _LOCK:
-            if load.engine is None:
-                _LOADS.pop(key, None)
+            if load.engine is None and _LOADS.get(key) is load:
+                del _LOADS[key]
             freed = _drop(key)
         load.done.set()
         if freed:
             gc.collect()  # an engine is in reference cycles: its database would keep its memory until a later pass
+
+
+def _again(error: Exception | None) -> Exception:
+    """The failure of a load for another thread that waited for it: an exception of its own, as a raise changes one."""
+    if not isinstance(error, SourceError):
+        return error or SourceError("the sources' load was interrupted")
+    copy = type(error)(str(error))
+    copy.__dict__.update(error.__dict__)  # its run_id
+    return copy
+
+
+_SALT = os.urandom(32)
+
+
+def _address(url: str) -> bytes:
+    """What tells the database a URL leads to from that of the same URL when a ``${VAR}`` had another value: a keyed
+    hash, so that no password is kept or shown."""
+    try:
+        full = expand_env(url)
+    except ValueError:  # no value: the load says so
+        return b""
+    return hashlib.blake2b(full.encode(), key=_SALT, digest_size=32).digest()
 
 
 def forget() -> None:
@@ -150,6 +180,9 @@ def _load(place: Joined) -> tuple[Engine, int]:
     for s in place.sources:
         table, run_id = _load_source(s)
         size += table.nbytes
+        if size > REPORT_BYTES:
+            raise SourceError(f"the sources hold more than {REPORT_BYTES // 1_000_000:,} MB together at source "
+                              f"{s.name!r}, the limit of a report: select fewer columns, aggregate or filter in their sql")
         runs.append(f"{s.name} (run {run_id})")
         root.register("yb_rows", table)
         root.execute(f'CREATE TABLE "{s.name}" AS SELECT * FROM yb_rows')
@@ -173,24 +206,31 @@ def _load(place: Joined) -> tuple[Engine, int]:
 
 def _load_source(s: SourceQuery) -> tuple[pa.Table, str]:
     """One source's rows, and its run's id. ``SourceError``, which names the source, whatever fails."""
-    def fail(message: str, run_id: str | None = None) -> SourceError:
-        error = SourceError(f"source {s.name!r} (datasource {s.datasource!r}): {message}")
+    def fail(message: str, run_id: str | None = None, kind: type[SourceError] = SourceError) -> SourceError:
+        error = kind(f"source {s.name!r} (datasource {s.datasource!r}): {message}")
         if run_id:
             error.run_id = run_id  # type: ignore[attr-defined]
         return error
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pa.Table:
         with con.execution_options(stream_results=True).execute(sql, binds) as result:
-            described = _described(con.engine.dialect.name, result.cursor.description or ())
+            description = result.cursor.description or ()
+            _refuse_lost_zones(con.engine.dialect.name, description)
+            described = _described(con.engine.dialect.name, description)
             rows = Rows(list(result.keys()), dict(s.types), described, s.max_rows)
-            size = 100
+            size, widest = 1, 1  # from one row up: how wide the rows are is known only once some are read
             while batch := result.fetchmany(size):
+                before = rows.nbytes
                 rows.add(batch)
-                size = max(1, min(_BATCH_ROWS, _BATCH_BYTES * rows.count // max(rows.nbytes, 1)))
+                widest = max(widest, (rows.nbytes - before) // len(batch))
+                size = max(1, min(size * 10, _FETCH_ROWS, _BATCH_BYTES // widest))
             return rows.table()
 
     try:
         engine = engine_for(s.url)
+    except Exception as e:  # noqa: BLE001 — nothing was connected to: what is written is wrong, or a driver is missing
+        raise fail(error_text(e), kind=SourceSetupError) from None
+    try:
         # One row past the limit tells a source at its limit from one that goes past it.
         limit = dialect_of(engine).limit(s.max_rows + 1)
         return execute(engine, Statement(f"SELECT * FROM (\n{s.sql}\n) yb_src {limit}", dict(s.binds)), read)
@@ -216,21 +256,27 @@ _DECLARED = {FieldType.STRING: _TEXT, FieldType.INTEGER: _INT, FieldType.NUMBER:
 def from_dicts(rows: Sequence[Mapping[str, Any]], types: Mapping[str, FieldType], max_rows: int,
                max_bytes: int | None = None) -> pa.Table:
     """Rows as mappings (an API's records): a column per key of any row, NULL where a row lacks it, and per column of
-    ``types``, even with no row. For a source that is not SQL."""
+    ``types``, even with no row. For a source that is not SQL. No number is rounded: one that no column type holds as
+    it is written is refused."""
     names = list(dict.fromkeys([*types, *(k for row in rows for k in row)]))
-    out = Rows(names, types, [None] * len(names), max_rows, max_bytes)
+    out = Rows(names, types, [None] * len(names), max_rows, max_bytes, exact=True)
     for i in range(0, len(rows), _BATCH_ROWS):
         out.add([[row.get(n) for n in names] for row in rows[i:i + _BATCH_ROWS]])
     return out.table()
 
 
 class Rows:
-    """The rows of one source, added in batches and kept as typed columns (``table``). ``BadRows`` past a limit."""
+    """The rows of one source, added in batches and kept as typed columns (``table``). ``BadRows`` past a limit.
+
+    ``exact``: no decimal is rounded. Without it, one with more digits than a column holds is, to 15 significant ones:
+    what a database makes of 1/3. A whole number, or the whole part of one, never is."""
 
     def __init__(self, names: Sequence[str], types: Mapping[str, FieldType],
-                 described: Sequence[pa.DataType | None], max_rows: int, max_bytes: int | None = None) -> None:
+                 described: Sequence[pa.DataType | None], max_rows: int, max_bytes: int | None = None,
+                 exact: bool = False) -> None:
         self.names, self.described = list(names), list(described)
         self.max_rows, self.max_bytes = max_rows, MAX_BYTES if max_bytes is None else max_bytes
+        self.exact = exact
         self.count = self.nbytes = 0
         if not self.names:
             raise BadRows("no column: write `types:` for the columns to have when there is no row")
@@ -242,6 +288,7 @@ class Rows:
             raise BadRows(f"types: no such column: {', '.join(unknown)}; it has {', '.join(self.names)}")
         self.declared = [declared.get(n) for n in lower]
         self.chunks: list[list[pa.Array]] = [[] for _ in self.names]
+        self.kinds: list[set[str]] = [set() for _ in self.names]  # over every batch: rows in another order fail alike
 
     def add(self, rows: Sequence[Sequence[Any]]) -> None:
         self.count += len(rows)
@@ -271,8 +318,33 @@ class Rows:
             if pa.types.is_null(kind):
                 known = self.declared[i]
                 kind = _DECLARED[known] if known is not None else self.described[i] or _TEXT
-            columns.append(pa.chunked_array([c if c.type == kind else pc.cast(c, kind) for c in chunks], type=kind))
+            columns.append(pa.chunked_array([self._cast(c, kind, i) for c in chunks], type=kind))
         return pa.table(columns, names=self.names)
+
+    def _cast(self, chunk: pa.Array, kind: pa.DataType, column: int) -> pa.Array:
+        if chunk.type == kind:
+            return chunk
+        if kind == _FLOAT and not pa.types.is_null(chunk.type):
+            return pa.array([self._float(v, column) for v in chunk.to_pylist()], _FLOAT)
+        return pc.cast(chunk, kind)
+
+    def _float(self, value: Any, column: int) -> float | None:
+        """A number as a float, for a column whose other values are floats, or that no decimal type holds. ``BadRows``
+        when that would change it."""
+        if value is None or isinstance(value, float):
+            return value
+        if isinstance(value, Decimal) and not value.is_finite():
+            return float(value)
+        try:
+            near = float(value)
+        except OverflowError:
+            near = float("inf")
+        if near == value or isinstance(value, Decimal) and (
+                Decimal(repr(near)) == value or not self.exact and abs(value) < 2**53):
+            return near
+        raise BadRows(f"column {self.names[column]!r}: {str(value)[:50]} would be rounded (more digits than its column "
+                      "holds, or beside floating-point values): cast it in its sql, or give the column the type string "
+                      "in `types:`")
 
     def _as(self, declared: FieldType, value: Any, column: int) -> Any:
         """``value`` as its declared type; an empty text is NULL but in a text column."""
@@ -288,13 +360,13 @@ class Rows:
         kinds = {type(v) for v in values} - {type(None)}
         if not kinds:
             return pa.nulls(len(values))
-        if kinds <= {int, bool} and kinds != {bool}:
-            values = [None if v is None else int(v) for v in values]
-            try:
+        self.kinds[column] |= {_kind(k) for k in kinds}
+        if len(self.kinds[column]) > 1:
+            raise self._mixed(column, self.kinds[column])
+        if kinds == {int}:
+            with suppress(OverflowError, pa.ArrowInvalid):  # past 64 bits: MySQL's unsigned, a sum
                 return pa.array(values, _INT)
-            except (OverflowError, pa.ArrowInvalid):
-                kinds = {int, Decimal}  # past 64 bits: MySQL's unsigned, a sum
-        if kinds <= {int, bool, Decimal, float} and kinds != {bool}:
+        if kinds <= _NUMBERS:
             if float not in kinds and all(v is None or not isinstance(v, Decimal) or v.is_finite() for v in values):
                 try:
                     array = pa.array([None if v is None else Decimal(v) for v in values])
@@ -302,7 +374,7 @@ class Rows:
                         return array
                 except pa.ArrowInvalid:  # more digits than any decimal type
                     pass
-            return pa.array([None if v is None else float(v) for v in values], _FLOAT)
+            return pa.array([self._float(v, column) for v in values], _FLOAT)
         if all(issubclass(k, date) for k in kinds):  # a datetime is one
             if any(issubclass(k, datetime) for k in kinds):
                 return pa.array([None if v is None else parse_timestamp(v) for v in values], _INSTANT)
@@ -314,8 +386,6 @@ class Rows:
             return pa.array(values, _CLOCK)
         if kinds <= {bytes, bytearray, memoryview}:
             return pa.array([None if v is None else bytes(v) for v in values], _BYTES)
-        if kinds & _SCALARS and len(kinds) > 1:
-            raise self._mixed(column, {k.__name__ for k in kinds})
         return pa.array([None if v is None else _text(v) for v in values], _TEXT)
 
     def _mixed(self, column: int, kinds: Collection[str]) -> BadRows:
@@ -323,7 +393,18 @@ class Rows:
                        "its type in `types:`")
 
 
-_SCALARS = {int, bool, float, Decimal, str, bytes, date, datetime, timedelta, clock}
+_NUMBERS = {int, float, Decimal}
+
+
+def _kind(python: type) -> str:
+    """What values of a Python type are. A column holds one kind."""
+    if python in _NUMBERS:
+        return "numbers"
+    for types, name in ((bool, "true or false"), (str, "texts"), (date, "dates"), (timedelta, "durations"),
+                        (clock, "times"), ((bytes, bytearray, memoryview), "bytes")):
+        if issubclass(python, types):  # type: ignore[arg-type]
+            return name
+    return "other values"  # nested ones, UUIDs
 
 
 def _both(a: pa.DataType, b: pa.DataType) -> pa.DataType | None:
@@ -426,6 +507,16 @@ _NAMES = (  # by the start of the name, in lower case
     (("float", "double", "real", "decimal", "numeric", "bignumeric", "number", "binary_float", "binary_double"), _FLOAT),
     (("bool",), _BOOL), (("timestamp", "datetime"), _INSTANT), (("date",), _DAY), (("time",), _CLOCK),
     (("binary", "blob", "bytes", "raw", "varbinary"), _BYTES))
+
+
+def _refuse_lost_zones(dialect: str, description: Iterable[Sequence[Any]]) -> None:
+    """Oracle's driver reads a TIMESTAMP WITH TIME ZONE without its zone: hours off, and nothing says so. (WITH LOCAL
+    TIME ZONE comes in the session's, UTC.)"""
+    if dialect != "oracle":
+        return
+    if lost := [str(c[0]) for c in description if getattr(c[1], "name", "") == "DB_TYPE_TIMESTAMP_TZ"]:
+        raise BadRows(f"column {', '.join(map(repr, lost))}: Oracle's driver drops the zone of a TIMESTAMP WITH TIME ZONE. "
+                      f"Select it in UTC: sys_extract_utc({lost[0]}) as {lost[0]}")
 
 
 def _described(dialect: str, description: Iterable[Sequence[Any]]) -> list[pa.DataType | None]:

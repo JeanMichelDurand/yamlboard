@@ -322,8 +322,8 @@ class Joined:
     (``sources.engine_at``)."""
 
     sources: tuple[SourceQuery, ...]
-    # When it was asked for: the cache's seconds, the number of the slot of that length, and the session's refresh
-    # count. None: outside the board.
+    # When it was asked for: the cache's seconds, the number of the slot of that length, and the session's last refresh
+    # (``board.REFRESH``). None: outside the board.
     slot: tuple[int, int, int] | None = None
 
     @property

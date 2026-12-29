@@ -21,9 +21,13 @@ def test_the_slot_moves_with_time_and_refreshes(monkeypatch):
     monkeypatch.setattr(board.st, "session_state", state)
     assert board.cache_key() == (3, 0)
     board.refresh()
-    assert board.cache_key() == (3, 1)
+    slot, first = board.cache_key()
+    assert slot == 3 and first
     monkeypatch.setattr(board.time, "time", lambda: 125.0)
-    assert board.cache_key() == (4, 1)
+    assert board.cache_key() == (4, first)
+    monkeypatch.setattr(board.time, "time_ns", lambda: 5)  # the clock went back: a new refresh all the same
+    board.refresh()
+    assert board.cache_key() == (4, first + 1)
 
 
 def test_cli_passes_the_cache_ttl(monkeypatch, tmp_path):

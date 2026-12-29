@@ -273,7 +273,7 @@ def import_folder() -> None:
 
 
 MAX_CACHE_TTL = 86400
-REFRESH = "yb:refresh"  # a counter in the session: auto-refresh and the refresh button move it on
+REFRESH = "yb:refresh"  # in the session: when auto-refresh or the refresh button last asked for new rows (ns); 0: never
 
 
 def cache_ttl(default: int = CACHE_TTL, own: int | None = None) -> int:
@@ -286,8 +286,9 @@ def cache_ttl(default: int = CACHE_TTL, own: int | None = None) -> int:
 
 def cache_key(default: int = CACHE_TTL, own: int | None = None) -> tuple[int, int] | None:
     """What keys a cached result besides its query: the TTL's current slot (a result is at most ``ttl`` seconds
-    old) and the session's refresh count (a refresh runs the query again). None: no cache. The reader's values are
-    in the query's binds already: a result is never shared between readers with different values."""
+    old) and the session's last refresh (it runs the query again, and finds no other session's result). None: no
+    cache. The reader's values are in the query's binds already: a result is never shared between readers with
+    different values."""
     ttl = cache_ttl(default, own)
     if ttl <= 0:
         return None
@@ -295,7 +296,9 @@ def cache_key(default: int = CACHE_TTL, own: int | None = None) -> tuple[int, in
 
 
 def refresh() -> None:
-    st.session_state[REFRESH] = int(st.session_state.get(REFRESH, 0)) + 1
+    """Run the queries of this session again. The time, not a count: a count is the same in two sessions, and the
+    second to refresh would get what the first one's refresh found."""
+    st.session_state[REFRESH] = max(time.time_ns(), int(st.session_state.get(REFRESH, 0)) + 1)
 
 
 def _now(place: q.Place, ttl: int, slot: tuple[int, int] | None) -> q.Place:
@@ -363,8 +366,8 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) ->
 
 def auto_refresh(key: str, every: float | None) -> None:
     """Rerun the whole page every ``every`` seconds, its queries anew. A fragment's timer reruns only the fragment:
-    on a timer run (not one the page started, which sets ``key`` first) it moves the refresh count on and reruns the
-    page."""
+    on a timer run (not one the page started, which sets ``key`` first) it asks for new rows (``refresh``) and
+    reruns the page."""
     if not every:
         return
     st.session_state[key] = True
