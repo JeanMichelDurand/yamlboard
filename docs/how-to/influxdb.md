@@ -122,8 +122,8 @@ result_columns:
 ```
 
 - The query goes to [`/api/v2/query`][v2], as written, with `params.name` for a value. The values travel apart, in the
-  request's `extern`, as Flux that is already parsed: a text stays a text, whatever a reader types. A date is sent as its
-  first instant in UTC.
+  request's `extern`, as Flux that is already parsed: a text stays a text, whatever a reader types. InfluxDB Cloud
+  documents `extern` too, but it was not tried there. A date is sent as its first instant in UTC.
 - Flux does not convert types: compare a `number` parameter with a column of floats, an `integer` one with a column of
   integers.
 - `params` and the query must name the same parameters, as for InfluxDB 3. Flux has no empty value: give each parameter a
