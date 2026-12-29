@@ -37,6 +37,8 @@ too, with the reader who saw it and the id of the run that produced it. Values a
 2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=Ab3x… tid=0a1b… email=bob@example.com report=sales view=Chart] run 1293ca53-… served from the cache
 ```
 
+To record sign-ins, refusals and exports for a security team, see the [audit trail](audit-trail.md).
+
 ## Read it back: `yamlboard log`
 
 `yamlboard log` reads the log, its rotated files included, and lists one line per run, oldest first: time, reader (the

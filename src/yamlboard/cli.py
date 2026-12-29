@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import __version__, access, cases, chart_engine, data_tests, discover, logs, rest, times
+from yamlboard import __version__, access, audit, cases, chart_engine, data_tests, discover, logs, rest, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, error_text, redact, run
@@ -25,6 +25,9 @@ from yamlboard.sources import engine_at, notes_of
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
             "The app does not start if it cannot write there")
+AUDIT_HELP = ("record who signed in, was refused, read and exported which report, as JSON lines added to FILE (- for "
+              "standard output); default: $YAMLBOARD_AUDIT, else no record. Nothing is shown or exported that it "
+              "cannot record")
 
 # Navy for the selected controls and the main button, instead of Streamlit's red (red means an error here),
 # a blue-grey for the sidebar and the inputs. The same colours as the icon (assets/yamlboard.svg).
@@ -441,6 +444,12 @@ def _chart_engine(env: dict[str, str], args: argparse.Namespace) -> None:
 
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
     env = dict(os.environ)
+    try:
+        if trail := audit.check(args.audit):
+            env[audit.VAR] = trail
+    except audit.AuditError as e:
+        print(f"yamlboard: {e}: not starting", file=sys.stderr)
+        return 2
     for name in ("YAMLBOARD_REPORTS", IMPORT_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.reports:
@@ -796,12 +805,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rights", action="append", default=[], metavar="NAME[,NAME]",
                    help="export as a holder of these access.yml rights, needed for a report that names rights; the command line is the only proof asked, whoever can run it can name any right")
     p.add_argument("--log-dir", help=LOG_HELP)
+    p.add_argument("--audit", metavar="FILE", help=AUDIT_HELP)
 
     p = sub.add_parser("run", help="open the reports in the Streamlit app (extra args go to streamlit)")
     p.add_argument("reports", nargs="?", help="directory of report YAML files (none: start empty and import a "
                    "folder from the sidebar)")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
     p.add_argument("--log-dir", help=LOG_HELP)
+    p.add_argument("--audit", metavar="FILE", help=AUDIT_HELP)
     p.add_argument("--cache-ttl", type=_seconds, metavar="SECONDS",
                    help="how long a query result is reused (default 600; 0: never)")
     p.add_argument("--today", type=_day, metavar="DAY",

@@ -1,0 +1,90 @@
+---
+title: "Audit trail: who signed in, read and exported"
+description: "yamlboard run --audit records sign-ins, refusals, reports read and files exported as JSON lines for a security team's own tools: the keys, the events, what is not seen, replicas and rotation."
+---
+
+# Record who read what
+
+```bash
+yamlboard run reports --audit /var/log/yamlboard/audit.jsonl
+```
+
+yamlboard then adds one JSON object a line to the file: each sign-in, each refusal, each report read and each file
+exported. It is off by default. `--audit -` writes to standard output, and `YAMLBOARD_AUDIT` does the same as the option,
+which wins. [`yamlboard export`](export.md) takes both. The dev app, a tool for the reports' authors, has no audit trail.
+
+```json
+{"v":1,"time":"2026-12-29T19:54:45.617+00:00","event":"export","outcome":"ok","reason":null,"channel":"board","instance":"board-1","session":"7be84b3977194b6198c6585eb4cab9b8","sub":"Ab3x","tid":null,"email":"bob@example.com","report":"sales","view":"Chart","dashboard":null,"format":"csv","rows":212,"cached":null,"run_id":"8ca6d9e5-1f52-4457-958d-0ee6c6fc7ea8"}
+```
+
+The [run log](run-log.md) is something else: it is always on, holds the SQL, and is there to find out why a report is slow
+or fails. `run_id` leads from one to the other.
+
+## The keys
+
+Every line has all of them, in this order; a key that does not apply is `null`.
+
+| Key | Meaning |
+|---|---|
+| `v` | The version of this list, `1`. It changes when a key or a value changes its meaning or goes; a new key alone does not change it |
+| `time` | UTC, ISO 8601 with its offset |
+| `event` | `sign_in`, `sign_out`, `read` or `export` |
+| `outcome` | `ok`, `refused` or `failed` |
+| `reason` | Why it was refused or failed, one of the codes below |
+| `channel` | `board`, or `command` for `yamlboard export` |
+| `instance` | The host name: in a container its id, in Kubernetes the pod's name |
+| `session` | A random id for one browser tab, the same on all its lines |
+| `sub`, `tid`, `email` | The reader, as in the [run log](run-log.md#who-ran-what). `null` without [sign-in](../concepts/sign-in.md), and for `yamlboard export` |
+| `report` | The report's id |
+| `view` | What was shown: `Chart`, `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt`, `Detail`, `Dashboard`; for `yamlboard export`, `aggregate` or `detail`; `null` for a filter's list of values |
+| `dashboard` | The dashboard's name |
+| `format` | The exported file's: `csv`, `json`, `xlsx` |
+| `rows` | How many rows the database returned, or the file holds |
+| `cached` | For a `read`: whether the result came from the cache |
+| `run_id` | The run that produced the rows, as in the run log |
+
+It never holds SQL, a filter's or a parameter's value, a row, a password or a token. A refusal is a code, not the message
+the reader saw, which can quote what they typed.
+
+## The events
+
+| Event | When |
+|---|---|
+| `sign_in` `ok` | Once for each browser tab a signed-in reader opens |
+| `sign_in` `refused` | `access.yml` keeps out a reader the provider signed in: `tenant` (another organisation), `account` (not in `allow`), `no_identity` (no address the provider vouches for) |
+| `sign_out` | The reader presses *Sign out* |
+| `read` `ok` | A result is about to be shown. Once a tab for the same result: a click that shows it again adds nothing, new rows do. A view that asks the database several things (its rows, their count, the dates they span) adds a line for each |
+| `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in); or asks for something the report does not allow (`request`) |
+| `read` `failed` | The `database` failed |
+| `export` `ok` | A file is built, just before the browser gets it or `yamlboard export` writes it |
+| `export` `refused`, `failed` | `yamlboard export` only: `rights`, `reader_values`; `configuration`, `database`, `write`, `error` |
+
+An `export` `ok` followed by an `export` `failed` with `write` is a file that could not be put in its place.
+
+## What it does not see
+
+- What the browser does with what it has: a chart saved as an image, a table copied or saved with the table's own
+  download icon, a screenshot. The `read` before it is recorded.
+- A sign-in that the provider refuses: the board never hears of it. Your provider has its own log.
+- [Alerts](alerts.md), which send figures on a schedule, and the files on disk read without yamlboard.
+
+## When it cannot be written
+
+yamlboard does not start: `run` and `export` exit with 2. The file's directory must exist: it is not created, because a
+mistyped path would hold a trail that nobody collects.
+
+Once the board runs, it refuses: a result that cannot be recorded is not shown, and a file is not given. The page says
+that the record cannot be written; a download just fails. The run log has the reason. `yamlboard export` writes no
+file and exits with 5. Readers lose the board while the disk is full, and that is the choice: the trail is off unless
+someone needs it, and one with silent gaps proves nothing. Signing out always works.
+
+## Files, rotation and replicas
+
+- Lines are only ever added. A new file is readable by its owner and group (mode 640, less your `umask`).
+- yamlboard does not rotate it. It opens the file for each line, so `logrotate` can rename it, with no signal and no
+  `copytruncate`.
+- Each line is plain ASCII: a line break in a name is written `\n` inside its string, and cannot start a line.
+- With several replicas, give each its own file, or use standard output and let the platform collect it. `instance` tells
+  them apart. A reader's tab stays on one replica, so `session` does not cross them.
+- Standard output also has Streamlit's few lines at start: keep the lines that start with `{"v":`.
+- Anyone who can write the file can change it. Send the lines to another machine as they come if that matters.

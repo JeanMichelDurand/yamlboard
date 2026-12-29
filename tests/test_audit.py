@@ -1,0 +1,298 @@
+"""The audit trail: its lines, what the board and ``yamlboard export`` put in it, and what happens when it fails."""
+
+import json
+import os
+import shutil
+import stat
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import EXAMPLES
+from tests.test_access import ACCESS_YML, TENANT
+from yamlboard import access, audit, cli, logs
+
+APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
+BOB = {"sub": "bob-1", "tid": TENANT, "preferred_username": "bob@example.com", "name": "Bob"}
+
+
+@pytest.fixture(autouse=True)
+def off(monkeypatch):
+    monkeypatch.delenv(audit.VAR, raising=False)
+    monkeypatch.setattr(audit, "_target", None)
+    monkeypatch.setattr(audit, "_torn", False)
+
+
+@pytest.fixture
+def trail(tmp_path):
+    return tmp_path / "audit.jsonl"
+
+
+def events(path):
+    return [json.loads(text) for text in path.read_text("ascii").splitlines()] if path.exists() else []
+
+
+def brief(path, *keys):
+    return [tuple(e[k] for k in keys) for e in events(path)]
+
+
+# --- a line --------------------------------------------------------------------------------------------------------
+
+def test_every_line_has_every_key_in_order(trail):
+    audit.start(str(trail))
+    audit.write("read", report="sales", rows=3, email="")
+    (event,) = events(trail)
+    assert tuple(event) == audit.KEYS
+    assert event["v"] == audit.VERSION and event["time"].endswith("+00:00")
+    assert event["report"] == "sales" and event["rows"] == 3 and event["email"] is None and event["sub"] is None
+
+
+@pytest.mark.parametrize("value", ['x"}\n{"v":1,"event":"sign_in"', "a\r\nb", "a\u2028b\u2029c\x85d", "\x00\x1b[2K", "\ud800"])
+def test_a_value_cannot_end_or_forge_a_line(trail, value):
+    audit.start(str(trail))
+    audit.write("sign_in", sub=value)
+    raw = trail.read_bytes()
+    assert raw.count(b"\n") == 1 and all(32 <= c < 127 for c in raw[:-1])
+    assert events(trail)[0]["sub"] == value
+
+
+def test_only_known_events_reasons_and_keys():
+    for bad in ({"event": "login"}, {"event": "read", "outcome": "no"}, {"event": "read", "reason": "ORA-00942"},
+                {"event": "read", "sql": "select 1"}):
+        with pytest.raises(ValueError):
+            audit.line(**bad)
+    assert set(access.REFUSALS) <= set(audit.REASONS)
+
+
+def test_off_writes_nothing(trail):
+    audit.start()
+    audit.write("read")
+    assert not audit.active() and not trail.exists()
+
+
+def test_a_renamed_file_is_made_again(trail):
+    audit.start(str(trail))
+    audit.write("sign_in")
+    trail.rename(trail.with_suffix(".1"))
+    audit.write("sign_out")
+    assert brief(trail, "event") == [("sign_out",)]
+    if os.name == "posix":
+        assert not stat.S_IMODE(trail.stat().st_mode) & 0o027
+
+
+def test_a_half_written_line_is_refused_then_ended(trail, monkeypatch):
+    audit.start(str(trail))
+    real = os.write
+    monkeypatch.setattr(os, "write", lambda fd, data: real(fd, data[:20]))
+    with pytest.raises(audit.AuditError, match="disk is full"):
+        audit.write("read")
+    monkeypatch.setattr(os, "write", real)
+    audit.write("sign_out")
+    half, whole = trail.read_text().splitlines()
+    assert len(half) == 20 and json.loads(whole)["event"] == "sign_out"
+
+
+def test_standard_output(capfd):
+    audit.start("-")
+    audit.write("sign_in", sub="a")
+    assert json.loads(capfd.readouterr().out)["sub"] == "a"
+
+
+# --- the commands --------------------------------------------------------------------------------------------------
+
+def test_run_does_not_start_without_its_trail(monkeypatch, tmp_path, trail, capsys):
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(env) or 0)
+    run = ["run", str(EXAMPLES), "--log-dir", str(tmp_path / "logs")]
+    assert cli.main([*run, "--audit", str(tmp_path / "missing" / "a.jsonl")]) == 2 and not seen
+    assert "not starting" in capsys.readouterr().err
+    assert cli.main([*run, "--audit", str(trail)]) == 0 and seen[audit.VAR] == str(trail)
+    monkeypatch.setenv(audit.VAR, "-")
+    assert cli.main(run) == 0 and seen[audit.VAR] == "-"
+
+
+def _export(tmp_path, *extra, name="sales", reports=EXAMPLES):
+    out = tmp_path / "out.csv"
+    return cli.main(["export", name, "--reports", str(reports), "--format", "csv", "-o", str(out), *extra]), out
+
+
+KEEP = ("event", "outcome", "reason", "channel", "report", "view", "format")
+
+
+def test_export_is_recorded(tmp_path, trail, folder):
+    ask = ("--audit", str(trail))
+    assert _export(tmp_path, *ask)[0] == 0
+    assert _export(tmp_path, *ask, "-p", "nope")[0] == 2
+    assert _export(tmp_path, *ask, name="ash-activity", reports=folder)[0] == 4
+    assert brief(trail, *KEEP) == [
+        ("export", "ok", None, "command", "sales", "aggregate", "csv"),
+        ("export", "failed", "configuration", "command", "sales", "aggregate", "csv"),
+        ("export", "refused", "rights", "command", "ash-activity", "aggregate", "csv")]
+    first = events(trail)[0]
+    assert first["rows"] > 0 and first["run_id"]
+
+
+def test_export_writes_no_file_it_cannot_record(tmp_path, trail, monkeypatch, capsys):
+    code, out = _export(tmp_path, "--audit", str(tmp_path / "missing" / "a"))
+    assert code == 2 and not out.exists()
+
+    def full(*args, **known):
+        raise audit.AuditError("cannot write the audit trail")
+
+    monkeypatch.setattr(audit, "write", full)
+    code, out = _export(tmp_path, "--audit", str(trail))
+    assert code == 5 and not out.exists() and "nothing was written" in capsys.readouterr().err
+
+
+# --- the board -----------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def folder(tmp_path):
+    out = tmp_path / "reports"
+    shutil.copytree(EXAMPLES, out)
+    (out / "access.yml").write_text(ACCESS_YML)
+    return out
+
+
+@pytest.fixture
+def board(monkeypatch, folder, trail, tmp_path):
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board as b
+
+    for name in b.AUTH_PACKAGES:
+        pytest.importorskip(name)
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    monkeypatch.setenv(audit.VAR, str(trail))
+    monkeypatch.setattr(b, "missing_providers", lambda names: [])
+    b._access.clear()
+    b._workspace.clear()
+
+    def make(claims, **address):
+        monkeypatch.setattr(b, "claims", lambda: claims)
+        at = AppTest.from_file(str(APP), default_timeout=60)
+        for key, value in address.items():
+            at.query_params[key] = value
+        return at.run()
+
+    return make
+
+
+def test_a_reader_signs_in_and_reads(board, trail):
+    at = board(BOB, report="Sales")
+    assert not at.exception and not at.error
+    first, *reads = events(trail)
+    assert (first["event"], first["outcome"], first["channel"]) == ("sign_in", "ok", "board")
+    assert "Chart" in {e["view"] for e in reads}
+    for e in reads:
+        assert (e["event"], e["outcome"], e["report"]) == ("read", "ok", "sales") and e["run_id"]
+        assert (e["sub"], e["tid"], e["email"]) == ("bob-1", TENANT, "bob@example.com")
+        assert e["session"] == first["session"]
+    n = len(events(trail))
+    at.run()  # the same results again, from the cache
+    assert len(events(trail)) == n
+
+
+def test_nothing_of_the_query_is_recorded(board, trail):
+    board(BOB, report="Sales")
+    text = trail.read_text().lower()
+    assert "select" not in text and "bind" not in text and "2026-" not in text.replace('"time":"2026-', "")
+
+
+def test_refusals_are_recorded_once(board, trail):
+    at = board({"sub": "x", "email": "x@elsewhere.org", "email_verified": True, "name": "X"})
+    at.run()
+    assert brief(trail, "event", "outcome", "reason", "sub", "email") == [
+        ("sign_in", "refused", "account", "x", "x@elsewhere.org")]
+
+
+def test_an_address_naming_a_hidden_report_is_a_refusal(board, trail):
+    board(BOB, report="Database activity")
+    refused = [e for e in events(trail) if e["outcome"] == "refused"]
+    assert [(e["event"], e["report"], e["reason"], e["sub"]) for e in refused] == [
+        ("read", "ash-activity", "rights", "bob-1")]
+
+
+def test_a_dashboard_s_reads_name_it(board, trail):
+    from streamlit.testing.v1 import AppTest
+
+    at = board(BOB)
+    assert isinstance(at, AppTest)
+    trail.unlink()
+    at.switch_page("board_pages/dashboard.py").run()
+    assert not at.exception
+    reads = [e for e in events(trail) if e["view"] == "Dashboard"]
+    assert reads and all(e["dashboard"] and e["report"] and e["sub"] == "bob-1" for e in reads)
+    assert len({e["session"] for e in events(trail)}) == 1
+
+
+def test_nothing_is_shown_that_cannot_be_recorded(board, trail, monkeypatch):
+    real = audit.write
+
+    def full(event, outcome="ok", **known):
+        if event == "read":
+            raise audit.AuditError(f"cannot write the audit trail {trail}: No space left on device")
+        real(event, outcome, **known)
+
+    monkeypatch.setattr(audit, "write", full)
+    at = board(BOB, report="Sales")
+    assert not at.exception and not at.dataframe
+    assert "record cannot be written" in at.error[0].value and str(trail) not in at.error[0].value
+
+
+def test_the_board_stops_without_its_trail(board, trail, monkeypatch, tmp_path):
+    monkeypatch.setenv(audit.VAR, str(tmp_path / "missing" / "a"))
+    at = board(BOB)
+    assert "cannot write the audit trail" in at.error[0].value and not at.selectbox
+
+
+def test_a_request_the_report_does_not_allow(board, trail, monkeypatch):
+    from yamlboard import board as b
+    from yamlboard import query as q
+
+    audit.start(str(trail))
+    monkeypatch.setattr(b, "claims", lambda: None)
+    with logs.context(report="sales"), b.shown_errors():
+        raise q.NotAllowed("median of 'secret value' is not allowed")
+    assert brief(trail, "event", "outcome", "reason", "report") == [("read", "refused", "request", "sales")]
+    assert "secret" not in trail.read_text()
+
+
+def test_a_download_is_recorded_when_it_is_built(trail, monkeypatch):
+    import pandas as pd
+
+    from yamlboard import board as b
+
+    audit.start(str(trail))
+    monkeypatch.setattr(b, "claims", lambda: None)
+    df = pd.DataFrame({"a": [1, 2]})
+    df.attrs["run_id"] = "r-1"
+    with logs.context(report="sales", view="Detail"):
+        build = b.SOURCE.recorded("detail", "CSV", df, lambda: "a\n1\n2\n")
+    assert events(trail) == []
+    assert build() == build() == "a\n1\n2\n"
+    assert brief(trail, "event", "report", "view", "format", "rows", "run_id") == [
+        ("export", "sales", "Detail", "csv", 2, "r-1")] * 2
+
+    def full(*args, **known):
+        raise audit.AuditError("full")
+
+    monkeypatch.setattr(audit, "write", full)
+    with pytest.raises(b.NotAudited):
+        build()
+
+
+def test_a_reader_signs_out_even_without_a_trail(trail, monkeypatch):
+    import streamlit as st
+
+    from yamlboard import board as b
+
+    left = []
+    monkeypatch.setattr(st, "logout", lambda: left.append(1))
+    monkeypatch.setattr(b, "claims", lambda: None)
+    audit.start(str(trail))
+    b._sign_out()
+    assert brief(trail, "event") == [("sign_out",)]
+    monkeypatch.setattr(audit, "write", lambda *a, **k: (_ for _ in ()).throw(audit.AuditError("full")))
+    b._sign_out()
+    assert left == [1, 1]

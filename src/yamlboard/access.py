@@ -64,6 +64,12 @@ class AccessError(ValueError):
     """``access.yml`` does not load: the board refuses to start rather than show reports to everyone."""
 
 
+# Why a reader may not open the board: the audit trail's code, and what the page says.
+REFUSALS = {"tenant": "your organisation's accounts are not allowed here",
+            "account": "your account is not allowed here",
+            "no_identity": "your provider did not vouch for an email address"}
+
+
 def _lower(values: Iterable[Any]) -> tuple[str, ...]:
     return tuple(str(v).strip().lower() for v in values if str(v).strip())
 
@@ -227,12 +233,16 @@ class Access(BaseModel):
 
     def refusal(self, who: Reader) -> str | None:
         """Why this reader may not open the board; None: they may."""
+        return REFUSALS.get(self.refusal_code(who) or "")
+
+    def refusal_code(self, who: Reader) -> str | None:
+        """The key of ``REFUSALS`` that keeps this reader out; None: they may come in."""
         if self.tenants and who.tenant and who.tenant.lower() not in self.tenants:
-            return "your organisation's accounts are not allowed here"
+            return "tenant"
         if self.allow is not None and not self.allow.matches(who):
-            return "your account is not allowed here"
+            return "account"
         if self.allow is None and not (who.email or who.groups or who.roles):
-            return "your provider did not vouch for an email address"
+            return "no_identity"
         return None
 
     def rights_of(self, who: Reader) -> frozenset[str]:

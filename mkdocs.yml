@@ -88,6 +88,7 @@ nav:
       - Project activity report pack: how-to/project-activity.md
       - Cache query results: how-to/cache.md
       - Read the run log: how-to/run-log.md
+      - Audit trail: how-to/audit-trail.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md

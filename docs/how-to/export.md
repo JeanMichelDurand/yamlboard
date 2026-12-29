@@ -8,7 +8,7 @@ description: "yamlboard export runs a report headless and writes a CSV or Excel 
 ```bash
 yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
-                 [--datasources FILE] [--log-dir DIR]
+                 [--datasources FILE] [--log-dir DIR] [--audit FILE]
 ```
 
 Runs a report with no browser and writes the file. It is the board's own code: the report's SQL, the query builder
@@ -53,7 +53,7 @@ name in the schedule is a record of intent, not a barrier.
 | 2 | usage or configuration: unknown report or view, invalid parameter, broken report, datasources or `access.yml` |
 | 3 | written, but cut: more than 10,000 groups or rows |
 | 4 | refused by the access rules |
-| 5 | the file could not be written |
+| 5 | the file could not be written, or not recorded in the [audit trail](audit-trail.md) |
 
 A scheduler can retry on 1, alert on 2, 4 and 5, and decide for itself whether a cut file (3) is a failure.
 

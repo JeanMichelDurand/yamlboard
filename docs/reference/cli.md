@@ -14,7 +14,7 @@ yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--sel
                 [--dry-run] [--send-people-to ADDRESS]
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
-yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
+yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR] [--charts ENGINE]
 yamlboard schema [-o FILE]
@@ -26,7 +26,7 @@ yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv]
 # a report to a file, no browser
 yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
-                 [--datasources FILE] [--log-dir DIR]
+                 [--datasources FILE] [--log-dir DIR] [--audit FILE]
 ```
 
 `--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
@@ -55,6 +55,7 @@ to Streamlit.
 | Option | Variable | Meaning |
 |---|---|---|
 | `--log-dir DIR` | `YAMLBOARD_LOG_DIR` | Where the [run log](../how-to/run-log.md) is written (default `logs/`) |
+| `--audit FILE` | `YAMLBOARD_AUDIT` | Where the [audit trail](../how-to/audit-trail.md) is written, on `run` and `export`; `-`: standard output (default: none) |
 | | `YAMLBOARD_LOG_LEVEL` | `WARNING` keeps only the failures |
 | `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |

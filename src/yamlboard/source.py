@@ -31,6 +31,10 @@ class Source:
     # The signed-in reader's values (access.yml `reader`) for the reports binding them; None, or a None result:
     # nobody signed in, and such a report is refused. Only the board has sign-in.
     reader: Callable[[], dict[str, tuple[Any, ...]] | None] | None = None
+    # The board's audit trail: told of a request the report does not allow; and given a download (its view, its format,
+    # its rows, what builds it), what builds it once recorded. None: no trail.
+    refused: Callable[[q.NotAllowed], None] | None = None
+    recorded: Callable[[str, str, pd.DataFrame, Callable[[], Any]], Callable[[], Any]] | None = None
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:
@@ -38,6 +42,8 @@ class Source:
         try:
             yield
         except q.NotAllowed as e:
+            if self.refused:
+                self.refused(e)
             st.error(str(e), icon=":material/block:")
         except self.errors as e:
             self.error(e)

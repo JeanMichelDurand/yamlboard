@@ -604,7 +604,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 if fmt == "XLSX" and not source.deferred_downloads and df.size > EAGER_XLSX_CELLS:
                     st.caption(f"Excel: up to {EAGER_XLSX_CELLS:,} cells here (rows × columns); take the CSV.")
                     continue
-                st.download_button(export.LABELS[fmt], data(lambda fmt=fmt: export.render(df, fmt, sheet=name)),
+                build = functools.partial(export.render, df, fmt, sheet=name)
+                if source.recorded:
+                    build = source.recorded(name, fmt, df, build)
+                st.download_button(export.LABELS[fmt], data(build),
                                    f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
                                    key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
         if view:  # rerun the whole page, from the detail's fragment too

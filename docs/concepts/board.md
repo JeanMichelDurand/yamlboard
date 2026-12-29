@@ -8,7 +8,7 @@ description: "What readers see on the yamlboard board: parameters and periods, c
 `yamlboard run DIR` shows the reports of a folder. The chart and the rows get the room.
 
 ```bash
-yamlboard run reports [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+yamlboard run reports [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
 ```
 
 Started without a folder, the board opens empty and asks for one in the sidebar (*Import a folder*). An imported
