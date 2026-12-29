@@ -103,6 +103,8 @@ yamlboard alert reports/ --dry-run                         # show each message a
 yamlboard alert reports/ --send-people-to me@example.com   # send them all to me, and check no other alert
 ```
 
+An option given an empty value, as by a script's variable that is not set, is refused: nothing is sent.
+
 The state file then holds the addresses of the people told. Before reminding staff this way, check the rules on
 monitoring people at work that apply to you.
 

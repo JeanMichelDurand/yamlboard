@@ -390,7 +390,7 @@ class _Run:
         self.refused = False  # the last failure was one person's address
         self.at = times.now()
         self.state: dict[str, Any] = {"alerts": {}, "failures": {}}
-        if path.exists() and not test_to:
+        if path.exists() and test_to is None:
             try:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
                 self.state = {"alerts": dict(loaded["alerts"]), "failures": dict(loaded["failures"])}
@@ -398,7 +398,7 @@ class _Run:
                 print(f"warn   {path} is not readable: taken as lost, alerts still on are sent again", file=sys.stderr)
 
     def save(self) -> None:
-        if self.dry_run or self.test_to:
+        if self.dry_run or self.test_to is not None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         new = self.path.with_name(self.path.name + ".new")
@@ -409,7 +409,7 @@ class _Run:
         return self.state[kind].setdefault(report, {}).setdefault(alert, {}).setdefault(channel, {})
 
     def send(self, channel: str, message: Message) -> bool:
-        if self.test_to and not message.to:
+        if self.test_to is not None and not message.to:
             return False
         if self.dry_run:
             if channel not in self.channels.entries:
@@ -542,7 +542,8 @@ class _Run:
             lines = tuple(Line(event, self._label(report, alert, readings[k].group[1]),
                                f"{measured}: {readings[k].value}", "") for k, event in mine.items())
             message = Message("alert", report.id, report.title, alert.name, lines, limit_text(alert), period,
-                              alert.message, to=self.test_to or to, test_for=to if self.test_to else "")
+                              alert.message, to=to if self.test_to is None else self.test_to,
+                              test_for="" if self.test_to is None else to)
             extra = {k: {"period": period, "reminders": told[k].get("reminders", 0) + 1 if event == "reminder" else 0}
                      for k, event in mine.items()}
             self.mail.setdefault(channel, []).append(_Mail(report, alert, message, mine, extra))
@@ -609,7 +610,7 @@ def run_alerts(ws: Workspace, channels: Channels, state: str | Path, dry_run: bo
     """Check every alert of the workspace and tell the channels what changed; the exit code. ``test_to``: only the
     alerts to people, all sent to that address, whatever the state says and without changing it."""
     selected = selected or []
-    this = _Run(channels, Path(state), dry_run, address(test_to) if test_to else None)
+    this = _Run(channels, Path(state), dry_run, address(test_to) if test_to is not None else None)
     this.save()  # before anything is sent: a state that cannot be kept would send everything at each check
     for rid in selected:
         if rid not in ws.reports and rid not in ws.errors:
@@ -626,7 +627,7 @@ def run_alerts(ws: Workspace, channels: Channels, state: str | Path, dry_run: bo
         if selected and report.id not in selected:
             continue
         for alert in report.alerts if report.active else ():
-            if alert.send_to or not test_to:
+            if alert.send_to or test_to is None:
                 this.alert(report, alert, ws.url(report))
     this.send_mail()
     this.prune(ws, selected)

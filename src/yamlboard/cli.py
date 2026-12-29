@@ -117,10 +117,17 @@ def _alert(args: argparse.Namespace) -> int:
     if not Path(args.reports).is_dir():
         print(f"error  {args.reports} is not a folder", file=sys.stderr)
         return alerts.CHECK_FAILED
+    # An option left empty, as by a script's variable that is not set, is not the option left out: that would write to
+    # everyone in place of a test address, or start from another state file and send everything again.
+    for option in ("send_people_to", "state", "channels", "datasources", "select"):
+        given = getattr(args, option)
+        if any(not x.strip() for x in ([given] if isinstance(given, str) else given or [])):
+            print(f"error  --{option.replace('_', '-')} is empty: nothing was checked or sent", file=sys.stderr)
+            return alerts.CHECK_FAILED
     try:
         ws = Workspace.open(args.reports, args.datasources)
         found = channels.load(_channels_file(args))
-        if args.send_people_to:
+        if args.send_people_to is not None:
             channels.address(args.send_people_to)
     except (OSError, ValueError) as e:
         print(f"error  {redact(str(e))}", file=sys.stderr)

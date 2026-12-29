@@ -12,8 +12,9 @@ import duckdb
 import pytest
 import yaml
 
-from yamlboard import channels
+from yamlboard import alerts, channels
 from yamlboard.cli import main
+from yamlboard.engine import Workspace
 
 SMTP = smtplib.SMTP  # the real client: the fixture replaces it
 EXAMPLE = Path(__file__).parents[1] / "examples" / "timesheets"
@@ -221,6 +222,27 @@ def test_dry_run_and_test_address(folder, capsys):
     assert not folder.state.exists()
     assert folder.run("2026-03-02", "--send-people-to", "not an address") == (1, [])
     assert folder.run("2026-03-02") == (0, ["ann@example.com", "bob@example.com", "lead@example.com"])
+
+
+@pytest.mark.parametrize("option", ["--send-people-to", "--state", "--channels", "--datasources", "--select"])
+@pytest.mark.parametrize("value", ["", " "])
+def test_an_option_left_empty_sends_nothing(folder, capsys, monkeypatch, option, value):
+    """As from a script's variable that is not set: the option's absence would write to everyone."""
+    monkeypatch.chdir(folder.root)
+    folder.log("2026-02-24", ann=1)
+    folder.state.write_text(before := '{"alerts": {}, "failures": {}}')
+    assert folder.run("2026-03-02", option, value) == (1, [])
+    assert option in capsys.readouterr().err
+    assert folder.state.read_text() == before and not (folder.root / "alerts-state.json").exists()
+
+
+def test_an_empty_test_address_is_refused_by_the_function_too(folder):
+    folder.log("2026-02-24", ann=1)
+    folder.server.connections = 0
+    with pytest.raises(ValueError, match="not one plain"):
+        alerts.run_alerts(Workspace.open(str(folder.root)), channels.load(folder.root / "channels.yml"), folder.state,
+                          test_to="")
+    assert not folder.server.connections and not folder.state.exists()
 
 
 def test_a_failed_check_writes_to_nobody_but_operations(folder):

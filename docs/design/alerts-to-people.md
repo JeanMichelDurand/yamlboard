@@ -93,6 +93,8 @@ A person's leader sees who is late through a second alert on the same report, wi
 - `--dry-run` prints each message with its address, and sends nothing.
 - `--send-people-to me@example.com` sends the personal messages to that one address, marked with the person each was
   for, and does not change the state. `max_people` still applies. No other alert is checked.
+- An option of `yamlboard alert` left empty (a variable not set in a script) is refused, and nothing is sent. Taken as
+  left out, `--send-people-to ""` would write to everyone.
 
 ## Personal data
 
