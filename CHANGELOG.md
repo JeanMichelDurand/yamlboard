@@ -26,6 +26,8 @@
   kept by name in views and links, and ends now on every run. See `docs/concepts/fields.md`.
 
 ### Fixed
+- The board and the dashboards failed on every report with an alert that has a `remind` (`remind: not a duration`), since
+  1.8.0.
 - **Oracle: a `TIMESTAMP WITH TIME ZONE` field was hours off**, in every view, export and alert, with no error: the driver
   drops its zone. It is now converted to UTC by the database, so **such a field shows other hours, and some rows move to
   another day**. A report whose SQL already converts it does not change.
