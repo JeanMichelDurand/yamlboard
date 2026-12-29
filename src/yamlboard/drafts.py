@@ -1,0 +1,119 @@
+"""The dashboard being built or edited in this session: started on the Dashboards page, or by *Send to dashboard* on a
+report, and written to the reports folder's ``dashboards/`` where the board edits its files (``editing``).
+
+The draft holds the dashboard as it was when the reader took it, and the version of its file, so that saving over what
+someone else wrote meanwhile is refused. What the reader changed is the page's state (``board_pages/dashboard.py``).
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import streamlit as st
+
+from yamlboard import dashboards, editing, settings
+from yamlboard.board import dashboards_dir, hidden_reports
+from yamlboard.dashboards import Dashboard
+from yamlboard.schema import Report
+
+DRAFT = "dash:draft"
+INCOMING = "dash:incoming"  # what a report page sent, until the Dashboards page places it: report, title, view, settings
+DASHBOARD_PAGE = "board_pages/dashboard.py"  # for st.switch_page, relative to app.py
+NEW_NAME = "My dashboard"
+_NEW = "\0new"
+
+
+@dataclass(frozen=True)
+class Draft:
+    dashboard: Dashboard
+    version: str | None = None  # of its file, as ``editing.read`` gave it; None: a new file, or a board that writes none
+
+
+def current() -> Draft | None:
+    return st.session_state.get(DRAFT)
+
+
+def stop() -> None:
+    st.session_state.pop(DRAFT, None)
+
+
+def new(name: str = NEW_NAME) -> None:
+    st.session_state[DRAFT] = Draft(Dashboard(name, [], sig=uuid.uuid4().hex[:12]))
+
+
+def take(d: Dashboard) -> None:
+    """Edit ``d``. Raises ``editing.EditError``, ``OSError`` or ``DashboardError`` when its file cannot be."""
+    version = None
+    folder = dashboards_dir()
+    if d.file and folder is not None and editing.enabled():
+        path = folder / d.file
+        text, version = editing.read(path.resolve())
+        d = replace(dashboards.load(text, path.parent, path.stem, d.folder), file=d.file, twin=d.twin)
+    st.session_state[DRAFT] = Draft(d, version)
+
+
+def save(draft: Draft, name: str, text: str, copy: bool = False) -> str:
+    """Write the draft, a new file unless it came from one (``copy``: a new one all the same, beside it). Its path from
+    the dashboards' directory. Raises ``editing.EditError`` (``Changed``) or ``OSError``; the draft is still there then."""
+    folder = dashboards_dir()
+    if folder is None:
+        raise editing.EditError("no folder of reports")
+    if draft.version is not None and not copy:
+        editing.save((folder / draft.dashboard.file).resolve(), text, draft.version)
+        return draft.dashboard.file
+    beside = PurePosixPath(draft.dashboard.file).parent
+    here = Path(folder, beside)
+    file = dashboards.file_name(name, [p.name for p in here.iterdir()] if here.is_dir() else [])
+    editing.save((here / file).resolve(), text, None)
+    return (beside / file).as_posix()
+
+
+def view_shown(report: Report) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The report as its page shows it, as a dashboard's cell keeps it: its view, and its settings."""
+    state: Mapping[str, Any] = st.session_state
+    view = settings.export(state, {report.id: report})["reports"].get(report.id, {})
+    own: dict[str, Any] = {}
+    for rg in report.ranges[:1]:  # a view keeps no date, a cell does
+        days = state.get(f"{report.id}:range:{rg.start}") or ()
+        if state.get(f"{report.id}:period:{rg.start}") == settings.CUSTOM and len(days) == 2:
+            own = dashboards.Settings(settings.CUSTOM, (days[0], days[1])).to_dict()
+    return view, own
+
+
+def send_to_dashboard(slot: Any, report: Report) -> None:
+    """The *Send to dashboard* icon, in ``slot``: the report as shown becomes a chart of a new dashboard or of one that
+    exists, which opens for the reader to place it. Nothing is written before they save."""
+    state = st.session_state
+    key = f"yb:send:{report.id}"
+    with slot.popover(":material/dashboard_customize:", type="tertiary", help="Send to dashboard"):
+        draft, folder = current(), dashboards_dir()
+        found: dict[str, Dashboard] = {}
+        if draft is not None:
+            name = state.get(f"dash:{draft.dashboard.label}:{draft.dashboard.sig}:name", draft.dashboard.name)
+            st.markdown(f"To **{name}**, the dashboard you are editing.")
+            target = None
+        else:
+            hidden = set() if editing.enabled() else hidden_reports()
+            found = {d.label: d for d in (dashboards.load_dir(folder)[0] if folder else [])
+                     if any(c.report not in hidden for c in d.cells)}
+            target = st.selectbox("Dashboard", [_NEW, *found], key=key + ":to",
+                                  format_func=lambda o: "A new dashboard" if o == _NEW else o)
+        title = st.text_input("Title of the chart", report.title, key=key + ":title")
+        if st.button("Add this chart", icon=":material/add:", type="primary", key=key + ":add"):
+            view, own = view_shown(report)
+            try:
+                if target == _NEW:
+                    new()
+                elif target is not None:
+                    take(found[target])
+            except (editing.EditError, OSError, dashboards.DashboardError) as e:
+                st.error(str(e), icon=":material/error:")
+                return
+            state[INCOMING] = [*state.get(INCOMING, ()), {
+                "report": report.id, "title": title.strip() if title.strip() != report.title else None, "view": view,
+                "settings": own}]
+            st.switch_page(DASHBOARD_PAGE)

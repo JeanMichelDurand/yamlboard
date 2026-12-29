@@ -6,6 +6,12 @@
 - **`yamlboard run REPORTS --edit`: the board, with editing.** Whoever opens it writes the folder's files and runs SQL,
   so it listens on this machine only, and does not start on a folder with access rules. Without `--edit`, nothing
   changes.
+- **Build a dashboard by dragging reports onto it.** *New dashboard* and *Edit*, on the Dashboards page, open an editor:
+  drag a report from the list, move and resize the charts with the mouse, a finger or the keyboard, and set what the
+  selected one shows (title, chart, values, grouping, period), with the real charts below. With `--edit`, *Save* writes
+  the file, and never over someone else's change; without it, the dashboard is downloaded. It replaces *Edit layout*.
+- Two dashboards with the same name are both listed, with their files' names; one hid the other.
+- What yamlboard does not know in a dashboard's file is kept when it is saved.
 
 ## 1.9.0 (2026-12-29)
 

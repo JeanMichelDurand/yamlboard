@@ -41,7 +41,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/rest.py` | The HTTP client of API datasources (`api:` in `datasources.yml`, a source's `request:`): sign-in, values encoded in the request, paging, limits, secrets kept out of errors. Knows nothing of reports; standard library only |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `gantt.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, Altair, a CCv2 table) |
-| `src/yamlboard/dashboard_editor.py` | The drag-and-drop editor of a dashboard's grid (a CCv2 component), not on a page yet; its browser tests run with `YAMLBOARD_TEST_BROWSER=chromium` and the `browser` group |
+| `src/yamlboard/dashboard_editor.py`, `drafts.py` | The drag-and-drop editor of a dashboard's grid (a CCv2 component; browser tests: `YAMLBOARD_TEST_BROWSER=chromium`, the `browser` group); the dashboard being edited: opened, saved, sent from a report |
 | `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build` and `gantt.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/alerts.py`, `channels.py`, `senders/` | `yamlboard alert`: conditions, state, `channels.yml` and the sender interface (`docs/design/alerts-delivery.md`); server-only |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |

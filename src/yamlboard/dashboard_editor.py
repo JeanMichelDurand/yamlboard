@@ -1,5 +1,5 @@
 """The dashboard editor: the reports and the worklist on the left, the dashboard's grid on the right, and cards moved
-between them with a mouse, a finger or the keyboard (docs/design/storage.md, "The editor").
+between them with a mouse, a finger or the keyboard (docs/concepts/dashboards.md, "Make a dashboard").
 
 It moves cards; what a card's chart shows is the page's business, and the page draws the real charts below. The
 browser holds the layout while it is edited, and sends a numbered copy after each change: an answer older than the
@@ -40,6 +40,7 @@ class Layout:
     columns: int  # 1 to ``dashboards.MAX_COLUMNS``
     cards: tuple[Card, ...] = ()  # in reading order: they fill the grid row by row
     height: int = DEFAULT_HEIGHT  # of a card that sets none
+    selected: str | None = None  # the ``key`` of the card whose settings the page shows
 
 
 # --- the layout the browser sends ------------------------------------------------------------------------------
@@ -60,8 +61,9 @@ def _sized(card: Card, width: Any, height: Any, columns: int) -> Card:
                    height=None if h is None else min(max(h, HEIGHTS[0]), HEIGHTS[1]))
 
 
-def read(sent: Any, layout: Layout, reports: Sequence[Card], worklist: Sequence[Card]) -> Layout:
-    """The layout whose cards the browser ``sent``, in its order.
+def read(sent: Any, layout: Layout, reports: Sequence[Card], worklist: Sequence[Card] = (),
+         selected: Any = None) -> Layout:
+    """The layout whose cards the browser ``sent``, in its order, and the one of them it ``selected``.
 
     A card is one of ``layout``'s, or comes from an entry of the lists: its title, its kind and its source are taken
     from there, never from what was sent. Any other is dropped, and so is one sent twice, or a worklist entry's
@@ -85,7 +87,8 @@ def read(sent: Any, layout: Layout, reports: Sequence[Card], worklist: Sequence[
         cards.append(_sized(card, raw.get("width"), raw.get("height"), layout.columns))
         if len(cards) == MAX_CARDS:
             break
-    return replace(layout, cards=tuple(cards))
+    return replace(layout, cards=tuple(cards),
+                   selected=selected if any(c.key == selected for c in cards) else None)
 
 
 # --- the component ---------------------------------------------------------------------------------------------
@@ -231,11 +234,14 @@ function makeEditor(root) {
   function change(cards, selected, said, focus) {
     ed.cards = cards
     ed.selected = selected
-    ed.n += 1
     draw()
     live.textContent = said
     if (focus) (selected ? card(selected) : grid.querySelector(".card") || $(".item button"))?.focus()
-    send("layout", { n: ed.n, cards: cards.map((c) => (
+    tell()
+  }
+  function tell() {
+    ed.n += 1
+    send("layout", { n: ed.n, selected: ed.selected, cards: ed.cards.map((c) => (
       { key: c.key, source: c.source, width: c.width, height: c.height })) })
   }
   const card = (key) => [...grid.children].find((el) => el.dataset.key === key)
@@ -282,7 +288,8 @@ function makeEditor(root) {
       r.title.toLowerCase().includes(find.value.trim().toLowerCase())), "No report.")
     const used = new Set(ed.cards.map((c) => c.source))
     drawList($(".worklist ul"), ed.data.worklist.filter((w) => !used.has(w.key)),
-      ed.data.worklist.length ? "All on the dashboard." : "Charts sent from a report wait here.")
+      "All on the dashboard.")
+    $(".worklist").hidden = !ed.data.worklist.length
     find.hidden = ed.data.reports.length <= 8
     grid.style.gridTemplateColumns = "repeat(" + ed.data.columns + ", minmax(0, 1fr))"
     grid.replaceChildren(...ed.cards.map(drawCard))
@@ -351,6 +358,7 @@ function makeEditor(root) {
     ed.selected = key
     for (const el of grid.children) el.classList.toggle("on", el.dataset.key === key)
     drawTools()
+    tell()  // the page shows its settings
   }
 
   // The same changes without a drag and without a keyboard, on the selected chart.
@@ -542,7 +550,7 @@ function makeEditor(root) {
     const first = ed.data === null
     ed.data = data
     // An answer to an older copy than the last one sent: the lists count, not its cards.
-    if (first || data.n >= ed.n) { ed.n = data.n; ed.cards = data.cards }
+    if (first || data.n >= ed.n) { ed.n = data.n; ed.cards = data.cards; ed.selected = data.selected }
     draw()
   }
   return ed
@@ -569,6 +577,7 @@ def _kinds() -> dict[str, str]:
 
 def edit(layout: Layout, reports: Sequence[Card], worklist: Sequence[Card], key: str) -> Layout | None:
     """Draw the editor on ``layout``; the layout as the reader changed it since the last run, None: they did not.
+    Selecting a card is a change too (``Layout.selected``): the page shows its settings.
 
     ``key`` names the component's state: another key starts over. The keys of ``reports`` and of ``worklist`` are
     distinct, across both. A card added from a list gets a new ``key`` and that entry's as its ``source``, and keeps
@@ -585,10 +594,11 @@ def edit(layout: Layout, reports: Sequence[Card], worklist: Sequence[Card], key:
     changed = None
     if n is not None and n > state.get(seen, 0):
         state[seen] = n
-        changed = layout = read(sent.get("cards"), layout, reports, worklist)
+        changed = layout = read(sent.get("cards"), layout, reports, worklist, sent.get("selected"))
     editor = st.components.v2.component("yamlboard_dashboard_editor", html=HTML, css=CSS, js=JS)  # as sort_table
     editor(key=key, on_layout_change=lambda: None, data={
         "n": state.get(seen, 0), "columns": layout.columns, "height": layout.height, "heights": list(HEIGHTS),
+        "selected": layout.selected,
         "cards": [asdict(c) for c in layout.cards], "reports": [asdict(c) for c in reports],
         "worklist": [asdict(c) for c in worklist], "prefix": NEW, "kinds": _kinds()})
     return changed

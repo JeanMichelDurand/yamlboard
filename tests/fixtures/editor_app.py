@@ -34,11 +34,12 @@ def editor() -> None:
     state["runs"] = state.get("runs", 0) + 1
     reports = REPORTS + [Card("report:run", f"Run {state['runs']}")] * ("tick" in q)  # Streamlit skips data that is the same
     if (changed := edit(state["layout"], reports, WORKLIST, "editor")) is not None:
+        state["changes"] = state.get("changes", 0) + (changed.cards != state["layout"].cards)
         state["layout"] = changed
-        state["changes"] = state.get("changes", 0) + 1
     st.button("Reset", on_click=reset)
     told = [asdict(c) for c in state["layout"].cards]
-    st.text(json.dumps({"runs": state["runs"], "changes": state.get("changes", 0), "cards": told}))
+    st.text(json.dumps({"runs": state["runs"], "changes": state.get("changes", 0), "selected": state["layout"].selected,
+                        "cards": told}))
 
 
 editor()

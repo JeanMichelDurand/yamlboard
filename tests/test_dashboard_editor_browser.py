@@ -185,6 +185,7 @@ def test_the_corner_resizes(editor):
 def test_a_click_or_a_drop_elsewhere_changes_nothing(editor):
     e = editor()
     e.card("Stock").click()
+    e.python(lambda t: t["selected"] == "c1", "the page shows its settings")
     assert e.focused() == "Stock" and "Stock" in e.page.locator(".tools .name").inner_text()
     e.drag(e.card("Stock"), 600, 880)
     e.grab(e.card("Stock"), *e.left_of(e.card("Orders")))

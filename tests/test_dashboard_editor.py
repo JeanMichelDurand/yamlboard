@@ -66,6 +66,11 @@ def test_a_report_is_added_several_times_a_worklist_entry_once():
     assert [(c.key, c.source) for c in again] == [("new-3", "item:1"), ("new-1", "report:sales")]
 
 
+def test_the_selected_card_is_one_of_the_grid():
+    for key, kept in (("c1", "c1"), ("c0", None), ("report:sales", None), (["c1"], None), (None, None)):
+        assert read([raw("c1")], LAYOUT, REPORTS, WORKLIST, key).selected == kept
+
+
 def test_a_grid_has_an_end(monkeypatch):
     monkeypatch.setattr(dashboard_editor, "MAX_CARDS", 2)
     assert len(sent(*(raw(f"new-{i}", "report:sales") for i in range(5)))) == 2
