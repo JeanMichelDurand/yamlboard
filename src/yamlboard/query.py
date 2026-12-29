@@ -323,7 +323,7 @@ class Joined:
 
     sources: tuple[SourceQuery, ...]
     # When it was asked for: the cache's seconds, the number of the slot of that length, and the session's last refresh
-    # (``board.REFRESH``). None: outside the board.
+    # in that slot, else 0 (``board.cache_key``). None: outside the board.
     slot: tuple[int, int, int] | None = None
 
     @property

@@ -21,7 +21,7 @@ from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, error_text, run
 from yamlboard.schema import CACHE_TTL, Report
 from yamlboard.source import Source
-from yamlboard.sources import dialect_at, engine_at
+from yamlboard.sources import dialect_at, engine_at, refreshed_at
 
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
@@ -286,19 +286,28 @@ def cache_ttl(default: int = CACHE_TTL, own: int | None = None) -> int:
 
 def cache_key(default: int = CACHE_TTL, own: int | None = None) -> tuple[int, int] | None:
     """What keys a cached result besides its query: the TTL's current slot (a result is at most ``ttl`` seconds
-    old) and the session's last refresh (it runs the query again, and finds no other session's result). None: no
-    cache. The reader's values are in the query's binds already: a result is never shared between readers with
-    different values."""
+    old) and the session's last refresh in that slot, else 0: what the others found in a later slot is newer than the
+    refresh, and shared again. None: no cache. The reader's values are in the query's binds already: a result is never
+    shared between readers with different values."""
     ttl = cache_ttl(default, own)
     if ttl <= 0:
         return None
-    return int(time.time() // ttl), int(st.session_state.get(REFRESH, 0))
+    slot, refreshed = int(time.time() // ttl), int(st.session_state.get(REFRESH, 0))
+    return slot, refreshed if refreshed > slot * ttl * 10**9 else 0
 
 
-def refresh() -> None:
+def refresh(every: float | None = None) -> None:
     """Run the queries of this session again. The time, not a count: a count is the same in two sessions, and the
-    second to refresh would get what the first one's refresh found."""
-    st.session_state[REFRESH] = max(time.time_ns(), int(st.session_state.get(REFRESH, 0)) + 1)
+    second to refresh would get what the first one's refresh found. ``every``, the seconds of an auto-refresh: the time
+    is rounded down to it, so that the viewers of one report share what the first of them finds."""
+    last, now = int(st.session_state.get(REFRESH, 0)), time.time_ns()
+    if every:
+        step = int(every * 10**9)
+        at = max(now // step * step, last)  # not before what the button found
+    else:
+        at = max(now, last + 1)
+    st.session_state[REFRESH] = at
+    refreshed_at(at)
 
 
 def _now(place: q.Place, ttl: int, slot: tuple[int, int] | None) -> q.Place:
@@ -376,7 +385,7 @@ def auto_refresh(key: str, every: float | None) -> None:
     def tick() -> None:
         if st.session_state.pop(key, False):
             return
-        refresh()
+        refresh(every)
         st.rerun(scope="app")
 
     tick()
