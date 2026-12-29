@@ -81,6 +81,8 @@ that started at 9:01 yesterday and at 9:00 today sent nothing today. A tolerance
 tenth of `remind` when that is less.
 
 Two runs at once on a state file would each send what the other sends: the second one stops, and sends nothing.
+On a disk without file locks nothing can tell them apart: ordinary alerts go on with a warning, as in 1.8.0, and those
+with `send_to` write to nobody.
 
 ## When something is wrong
 
@@ -89,6 +91,7 @@ Two runs at once on a state file would each send what the other sends: the secon
 | An address that is not allowed | Not sent. `operations` is told how many, not who. The command's output names them. Exit code 3 |
 | Rows with no address | Not sent. `operations` is told that there are some: without an address, they cannot be told apart. Exit code 3 |
 | An address written in several ways (`Ann@`, `ann@`, outer spaces) | Not sent: the database added up each one alone, so each value is a part of the person's. `operations` is told how many, and to use `lower(trim(…))` in the report's SQL. Exit code 3 |
+| The state file cannot be locked (a disk without file locks) | Nobody is written to, and `operations` is told. Exit code 3 |
 | The server is down | After 3 failures in a row, the others wait for the next check. Exit code 3 |
 | The connection fails after the server accepted a message | Sent: it is not sent again |
 | The server refuses one address | The others are sent. That one is tried again at the next check. Exit code 3 |

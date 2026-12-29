@@ -384,9 +384,10 @@ def _lock(fd: int) -> None:
 
 
 @contextlib.contextmanager
-def locked(state: Path) -> Iterator[None]:
+def locked(state: Path) -> Iterator[bool]:
     """Hold ``state`` for one run: two at once would each send what the other sends. The lock is on a file beside it,
-    as the state is replaced at each save; that file stays, since removing it would let two runs lock two files."""
+    as the state is replaced at each save; that file stays, since removing it would let two runs lock two files.
+    BlockingIOError when another run holds it; False when the disk has no file locks."""
     path = state.with_name(state.name + ".lock")
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -400,10 +401,12 @@ def locked(state: Path) -> Iterator[None]:
             if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):  # EACCES: Windows
                 raise BlockingIOError(f"another `yamlboard alert` is running with {state}: nothing was checked or "
                                       "sent") from None
-            raise OSError(f"{path} cannot be locked, so two runs could send everything twice: {e}. Nothing was checked "
-                          "or sent; keep the state on another disk (`--state`)") from None
+            print(f"warn   {path} cannot be locked ({e}): two runs at once could send everything twice. Keep the state "
+                  "on a disk that has file locks (`--state`)", file=sys.stderr)
+            yield False
+            return
         try:
-            yield
+            yield True
         finally:
             if not fcntl:  # Windows may take a while to do it at the close
                 msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
@@ -434,6 +437,7 @@ class _Run:
         self.personal: list[tuple[Report, Alert]] = []
         self.check_failed = self.delivery_failed = False
         self.refused = False  # the last failure was one person's address
+        self.held = True  # the state file is locked, or this run does not need it to be
         self.at = times.now()
         self.state: dict[str, Any] = {"alerts": {}, "failures": {}}
         if path.exists() and test_to is None:
@@ -618,7 +622,14 @@ class _Run:
             self.mail.setdefault(channel, []).append(_Mail(report, alert, message, mine, extra))
 
     def send_mail(self) -> None:
-        """Write to the people of every alert: to nobody when a channel has more than its ``max_people``."""
+        """Write to the people of every alert: to nobody when a channel has more than its ``max_people``, or when
+        another run could be writing to them too."""
+        if not self.held:
+            self.mail = {}
+            why = ("nobody was: the state file cannot be locked, and two runs at once would write to them twice. Keep it "
+                   "on a disk that has file locks (`--state`)")
+            for report, alert in self.personal:
+                self.unsent[report.id, alert.name].append(("lock", why))
         for channel, mails in self.mail.items():
             most = self.channels.people(channel).max_people
             people = {(m.message.test_for or m.message.to).casefold() for m in mails}
@@ -683,8 +694,10 @@ def run_alerts(ws: Workspace, channels: Channels, state: str | Path, dry_run: bo
     state = Path(state)
     if test_to is not None:
         test_to = address(test_to)
-    with contextlib.nullcontext() if dry_run or test_to is not None else locked(state):
-        return _check_and_send(ws, _Run(channels, state, dry_run, test_to), selected or [])
+    with contextlib.nullcontext(True) if dry_run or test_to is not None else locked(state) as held:
+        this = _Run(channels, state, dry_run, test_to)
+        this.held = held
+        return _check_and_send(ws, this, selected or [])
 
 
 def _check_and_send(ws: Workspace, this: _Run, selected: list[str]) -> int:

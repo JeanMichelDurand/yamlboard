@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import smtplib
 import socketserver
@@ -284,6 +285,26 @@ def test_a_failed_check_does_not_hide_the_next_problem(folder):
     assert ops_told(folder, "2026-03-02") == []
     folder.sql("alter table gone rename to hours")
     assert "max_people" in ops_told(folder, "2026-03-02")[0][1]
+
+
+def test_a_disk_without_locks_writes_to_nobody_but_channels(folder, monkeypatch, capsys):
+    """Two runs at once could not be told apart: an ordinary alert goes on, one to people does not."""
+    def no_locks(fd):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    lead = {**ALERT, "name": "List", "send_to": None, "by": "email", "notify": ["lead"]}
+    folder.report({k: v for k, v in ALERT.items() if k != "remind"}, lead)
+    folder.log("2026-02-24", ann=1)
+    lock = alerts._lock
+    monkeypatch.setattr(alerts, "_lock", no_locks)
+    assert folder.run("2026-03-02", "--send-people-to", "me@example.com") == (0, ["me@example.com"])  # needs no lock
+    assert folder.run("2026-03-02") == (3, ["it@example.com", "lead@example.com"])
+    ops = next(m for m in folder.server.sent if m["To"] == "it@example.com").get_content()
+    assert "nobody was: the state file cannot be locked" in ops and "Timesheet to complete" in ops
+    assert "warn   " in capsys.readouterr().err
+    assert folder.run("2026-03-02") == (3, [])  # operations knows
+    monkeypatch.setattr(alerts, "_lock", lock)
+    assert folder.run("2026-03-02") == (0, ["ann@example.com", "it@example.com"])  # and is told that it works again
 
 
 def test_a_refused_address_does_not_stop_the_others_and_is_tried_again(folder):

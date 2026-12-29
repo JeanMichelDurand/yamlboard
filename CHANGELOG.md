@@ -17,7 +17,8 @@
 - A reminder was skipped when a run started a minute earlier than the one before: a run early by up to 5 minutes, or
   by a tenth of `remind` when that is less, now sends it.
 - Two `yamlboard alert` at once on the same state file sent messages twice, or crashed. The second one now stops with exit
-  code 1 and sends nothing. The lock was tried on Linux; **its Windows version has only run on a stand-in**.
+  code 1 and sends nothing. On a disk without file locks the command warns and goes on, but writes to nobody for an
+  alert with `send_to`. The lock was tried on Linux; **its Windows version has only run on a stand-in**.
 - An email the server had accepted counted as failed, and was sent again at every check, when the connection ended badly.
 - `yamlboard alert` refuses an option left empty (`--state ""`), which it took as left out.
 - A check that starts failing for another kind of reason is told to `operations` again, instead of being hidden by the

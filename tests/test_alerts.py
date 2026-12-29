@@ -422,11 +422,15 @@ def test_the_lock_on_windows(tmp_path, monkeypatch):
 
     monkeypatch.setattr(alerts, "fcntl", None)
     monkeypatch.setattr(alerts, "msvcrt", Msvcrt, raising=False)
-    with alerts.locked(tmp_path / "a.json"):
+    with alerts.locked(tmp_path / "a.json") as held_now:
+        assert held_now
         with pytest.raises(BlockingIOError, match="another"), alerts.locked(tmp_path / "a.json"):
             pass
         assert held
     assert not held
+    monkeypatch.setattr(alerts, "_lock", no_locks)
+    with alerts.locked(tmp_path / "a.json") as held_now:
+        assert not held_now  # and nothing to unlock at the end
 
 
 def test_a_run_that_fails_releases_the_lock(folder):
@@ -439,14 +443,20 @@ def test_a_run_that_fails_releases_the_lock(folder):
     assert folder.run("2026-03-02") == 0
 
 
-def test_a_file_system_without_locks_is_said(folder, capsys):
-    def unsupported(fd):
-        raise OSError(errno.ENOTSUP, "Operation not supported")
+def no_locks(fd):
+    raise OSError(errno.ENOTSUP, "Operation not supported")
 
-    folder.monkeypatch.setattr(alerts, "_lock", unsupported)
+
+def test_a_disk_without_locks_warns_and_goes_on(folder, capsys):
+    folder.monkeypatch.setattr(alerts, "_lock", no_locks)
     folder.orders("2026-03-01", North=1)
-    assert folder.run("2026-03-02") == alerts.CHECK_FAILED and not SENT
-    assert "cannot be locked" in capsys.readouterr().err
+    assert folder.run("2026-03-02", "--dry-run") == 0 and "locked" not in capsys.readouterr().err
+    assert folder.run("2026-03-02") == 0 and len(SENT) == 1
+    assert "warn   " in (err := capsys.readouterr().err) and "cannot be locked" in err
+    assert folder.run("2026-03-02") == 0 and not SENT  # the state is kept
+    DOWN.add("team")
+    folder.orders("2026-03-02", North=5)
+    assert folder.run("2026-03-03") == alerts.DELIVERY_FAILED  # the usual exit code
 
 
 def test_a_reminder_does_not_skip_a_day_for_a_run_that_starts_early():

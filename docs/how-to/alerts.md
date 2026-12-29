@@ -151,7 +151,8 @@ The state file holds what each channel was last told. It is `alerts-state.json` 
 - **One run at a time** per state file: a second one started meanwhile stops with exit code 1, and checks and sends
   nothing. It is held by a lock on `alerts-state.json.lock`, beside the state file, which the system releases when
   the run ends, even killed: that file stays, and need not be removed. Two machines, each with its own copy of the state,
-  do not see each other. A disk without file locks (some network shares) is refused.
+  do not see each other. On a disk without file locks (some network shares), the command warns and runs all the same,
+  except for the alerts with `send_to`: they write to nobody, `operations` is told, and the exit code is 3.
 
 ### In CI
 
