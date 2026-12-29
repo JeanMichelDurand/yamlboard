@@ -5,7 +5,10 @@ import gzip
 import json
 import logging
 import re
+import socket
 import ssl
+import subprocess
+import sys
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -141,11 +144,12 @@ def test_post_sends_a_json_body_with_typed_values(server):
     get(server, {"method": "POST", "body": body},
         {"n": 3, "price": Decimal("1.50"), "tags": ("a", 'b"}'), "on": False, "name": "abc"})
     assert server.calls[0].method == "POST"
-    assert server.calls[0].json == {"n": 3, "price": "1.50", "tags": ["a", 'b"}'], "nested": [{"on": False}, "x-abc"],
+    assert server.calls[0].json == {"n": 3, "price": 1.5, "tags": ["a", 'b"}'], "nested": [{"on": False}, "x-abc"],
                                     "null": None}
+    assert b'"price": 1.50,' in server.calls[0].raw  # with its digits
 
 
-@pytest.mark.parametrize("value", ["a/b", "..", ".", "a\\b", "%2e%2e", "%2f", "x\n", "", None, ["a", "b"]])
+@pytest.mark.parametrize("value", ["a/b", "..", ".", "\u2025", "a\uff0fb", "a\\b", "%2e%2e", "%2f", "x\n", "", None, ["a", "b"]])
 def test_a_parameter_cannot_leave_its_path_segment(server, value):
     assert "parameter 'id'" in refused(server, {"path": "/users/:id/orders"}, {"id": value})
     assert server.calls == []
@@ -159,7 +163,7 @@ def test_a_path_parameter_is_encoded(server):
     assert "not allowed inside" in refused(server, {"path": "/items(:id)/x"}, {"id": "4)"})
 
 
-@pytest.mark.parametrize("value", ["a^ORactive=true", "a,b", "a' or 1 eq 1", "a b", "javascript:x", "a\n"])
+@pytest.mark.parametrize("value", ["a^ORactive=true", "a,b", "a' or 1 eq 1", "a b", "javascript:x", "a\n", "\u2474"])
 def test_a_text_inside_a_longer_one_cannot_add_a_condition(server, value):
     assert "not allowed inside a longer text" in refused(server, {"query": {"q": "active=true^team=:team"}},
                                                          {"team": value})
@@ -296,6 +300,53 @@ def test_where_the_rows_are(server):
     assert get(server, {"records": "result"}) == []
 
 
+def test_numbers_keep_their_digits_where_the_type_says_so(server):
+    long, whole = "12345678901234567.89", "123456789012345678901234567890"
+    server.answer = lambda call: (200, {}, f'[{{"a": {long}, "b": {whole}, "c": 9007199254740993.0, "d": 1.50}}]'.encode())
+    fields = {"text": {"path": "a", "type": "string"}, "exact": {"path": "a", "type": "decimal"},
+              "about": {"path": "a", "type": "number"}, "plain": "a", "whole": {"path": "b", "type": "integer"},
+              "as_text": {"path": "b", "type": "string"}, "odd": {"path": "c", "type": "integer"}, "zero": "d"}
+    row, = get(server, {"fields": fields})
+    assert row == {"text": long, "exact": Decimal(long), "about": float(long), "plain": float(long), "whole": int(whole),
+                   "as_text": whole, "odd": 9007199254740993, "zero": 1.5}
+    assert [type(row[n]) for n in ("exact", "about", "plain")] == [Decimal, float, float]
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999", "NaN", "Infinity"])
+def test_a_number_that_is_not_finite_is_an_error(server, number):
+    server.answer = lambda call: (200, {}, f'[{{"a": {number}}}]'.encode())
+    for request in ({}, {"fields": ["a"]}, {"fields": {"a": {"path": "a", "type": "number"}}},
+                    {"fields": {"a": {"path": "a", "type": "integer"}}}):
+        refused(server, request)
+    server.answer = lambda call: (200, {}, [{"a": number}])
+    for kind in ("number", "decimal", "integer"):
+        refused(server, {"fields": {"a": {"path": "a", "type": kind}}})
+
+
+def test_half_a_character(server):
+    for request in ({"query": {"q": ":v"}}, {"query": {"q": "a-:v"}}, {"method": "POST", "body": {"q": ":v"}},
+                    {"path": "/a/:v"}):
+        assert "parameter 'v'" in refused(server, request, {"v": "a\ud800"})
+    assert not server.calls
+    server.answer = lambda call: (200, {}, b'[{"name": "cut \\ud83d", "whole": "\\ud83d\\ude00"}]')
+    assert get(server) == [{"name": "cut \ufffd", "whole": "\U0001f600"}]
+
+
+@pytest.mark.parametrize("body", [b"[" * 100_000, b'{"a":' * 100_000, b'[{"a": 1e99999999999999999999}]', b"\xff\xfe[",
+                                  b'[{"a": "' + b"9" * 9 + b'-99-99"}]'])
+def test_no_other_error_leaves_fetch(server, body):
+    server.answer = lambda call: (200, {}, body)
+    for request in ({"fields": {"a": {"path": "a", "type": "date"}}}, {"fields": {"a": {"path": "a", "type": "integer"}}}):
+        refused(server, request)
+
+
+def test_a_millisecond_is_not_lost(server):
+    at = datetime(2026, 12, 29, 8)
+    for ms in range(0, 1000, 37):
+        get(server, {"query": {"at": ":at"}, "timestamps": "epoch_ms"}, {"at": at + timedelta(milliseconds=ms)})
+        assert server.calls[-1].query["at"] == str(1798531200000 + ms)
+
+
 def test_an_answer_that_is_not_json(server):
     server.answer = lambda call: (200, {"Content-Type": "text/html"}, b"<html>sign in</html>")
     assert "not JSON (text/html)" in refused(server)
@@ -320,7 +371,7 @@ def by_offset(call):
 
 @pytest.mark.parametrize(("size", "extra", "calls"), [
     (3, {}, 4),  # the last page is short: one more to be sure
-    (7, {}, 2), (3, {"total": "total"}, 3), (7, {"total": "total"}, 1), (3, {"total_header": "X-Total-Count"}, 3)])
+    (7, {}, 2), (3, {"total": "total"}, 3), (7, {"total": "total"}, 2), (3, {"total_header": "X-Total-Count"}, 3)])
 def test_offset_paging(server, size, extra, calls):
     server.answer = by_offset
     assert get(server, {"records": "rows", "paging": {"type": "offset", "size": size, **extra}}) == ROWS
@@ -347,8 +398,9 @@ def test_an_api_that_caps_its_pages_is_noticed(server):
         start = int(call.query["offset"])
         return 200, {}, ROWS[start:start + 2]
 
-    server.answer = capped
-    assert "rows may be missing" in refused(server, {"paging": {"type": "offset", "size": 3}})
+    server.answer = capped  # two rows whatever is asked for
+    assert get(server, {"paging": {"type": "offset", "size": 3}}) == ROWS
+    assert [c.query["offset"] for c in server.calls] == ["0", "2", "4", "6", "7"]
     server.answer = lambda call: (200, {}, {"rows": ROWS[:5], "total": 7})  # one page is enough by the total alone
     assert "5 rows where the API counts 7" in refused(
         server, {"records": "rows", "paging": {"type": "offset", "size": 100, "total": "total"}})
@@ -419,15 +471,131 @@ def test_cursor_paging(server):
     ({"type": "next_link", "path": "link"}, "already read"),
     ({"type": "link_header"}, "already read"),
     ({"type": "cursor", "cursor": "counter", "max_pages": 5}, "more than 5 pages"),
-    ({"type": "offset", "size": 1, "max_pages": 5}, "ignore the paging values"),
-    ({"type": "page", "max_pages": 5}, "ignore the paging values"),
+    ({"type": "offset", "size": 1, "max_pages": 5}, "more than 5 pages"),
+    ({"type": "page", "max_pages": 5}, "more than 5 pages"),
     ({"type": "offset", "size": 1, "max_pages": 5, "total": "huge"}, "more than 5 pages"),
 ])
 def test_paging_that_never_ends(server, paging, message):
     server.answer = lambda call: (200, {"Link": '</a?page=2>; rel="next"'}, {
-        "rows": ROWS[:1], "next": "same", "link": "/a?page=2", "counter": len(server.calls), "huge": 10**9})
+        "rows": [{"id": len(server.calls)}], "next": "same", "link": "/a?page=2", "counter": len(server.calls),
+        "huge": 10**9})
     assert message in refused(server, {"path": "/a", "records": "rows", "paging": paging})
     assert len(server.calls) <= 5
+
+
+@pytest.mark.parametrize("paging", [
+    {"type": "offset", "size": 7}, {"type": "offset", "size": 7, "total": "total"}, {"type": "page"},
+    {"type": "page", "size": 7, "total": "total"}, {"type": "cursor", "cursor": "counter"}])
+def test_an_api_that_ignores_the_paging_values(server, paging):
+    # Rows that are the same in the chosen columns only are different rows.
+    server.answer = lambda call: (200, {}, {"rows": ROWS, "total": 21, "counter": len(server.calls)})
+    assert "pages 1 and 2 hold the same rows" in refused(server, {"records": "rows", "paging": paging})
+    server.answer = lambda call: (200, {}, {"rows": [{"id": len(server.calls), "a": 1}], "counter": len(server.calls)}
+                                  if len(server.calls) < 4 else {"rows": []})
+    server.calls.clear()
+    if "total" not in paging and paging.get("size") is None:
+        assert get(server, {"records": "rows", "fields": ["a"], "paging": paging}) == [{"a": 1}] * 3
+
+
+@pytest.mark.parametrize("paging", [{"type": "offset", "size": 3}, {"type": "page", "size": 3}])
+def test_a_total_that_is_not_the_number_of_rows(server, paging):
+    paging = {**paging, "total": "total"}
+
+    def answer(total):
+        def paged(call):
+            start = int(call.query["offset"]) if "offset" in call.query else 3 * int(call.query["page"]) - 3
+            rows = ROWS[start:start + 3]
+            return 200, {}, {"rows": rows, "total": len(rows) if total is None else total}
+        return paged
+
+    server.answer = answer(None)  # the page's own count
+    message = refused(server, {"records": "rows", "paging": paging})
+    assert "there are more after them" in message or "rows where the API counts" in message
+    server.answer = answer(2)
+    assert "3 rows where the API counts 2" in refused(server, {"records": "rows", "paging": paging})
+    server.answer = answer(5)
+    assert "6 rows where the API counts 5" in refused(server, {"records": "rows", "paging": paging})
+
+
+def test_a_total_that_changes_while_the_pages_are_read(server):
+    totals = iter([7, 6])
+    server.answer = lambda call: (200, {}, {"rows": by_offset(call)[2]["rows"], "total": next(totals)})
+    assert "went from 7 to 6" in refused(server, {"records": "rows", "paging": {
+        "type": "offset", "size": 3, "total": "total"}})
+
+
+def test_a_page_past_the_end_that_is_not_found(server):
+    server.answer = lambda call: by_offset(call) if call.query["offset"] == "0" else (404, {}, {})
+    assert get(server, {"records": "rows", "paging": {"type": "offset", "size": 7, "total": "total"}}) == ROWS
+
+
+def test_a_cap_is_found_behind_hidden_rows(server):
+    def capped(call):
+        start = int(call.query["offset"])
+        return 200, {}, {"rows": ROWS[start:start + 2], "total": 7}
+
+    server.answer = capped
+    assert "at most 2 rows a page" in refused(server, {"records": "rows", "paging": {
+        "type": "offset", "size": 4, "total": "total", "hidden_rows": True}})
+
+
+def test_a_page_number_with_pages_shorter_than_asked_for(server):
+    def capped(call):
+        start = 2 * int(call.query["page"]) - 2
+        return 200, {}, ROWS[start:start + 2]
+
+    server.answer = capped
+    assert "rows may be missing" in refused(server, {"paging": {"type": "page", "size_param": "n", "size": 3}})
+
+
+@pytest.mark.parametrize(("paging", "trace", "headers"), [
+    ({"type": "next_link", "path": "links.next"}, {"links": {"next": None}}, {}),
+    ({"type": "cursor", "cursor": "meta.next"}, {"meta": {"next": None}}, {}),
+    ({"type": "link_header"}, {}, {"Link": '</a?page=1>; rel="last"'})])
+def test_a_first_page_that_says_nothing_of_a_next_one(server, caplog, paging, trace, headers):
+    source = ApiSource(api=server.address)
+
+    def ask(**extra):
+        notes = []
+        rows = fetch(source, Request(records="rows", paging={**paging, **extra}), {}, max_rows=99, max_bytes=9999,
+                     notes=notes)
+        assert rows == ROWS
+        return notes
+
+    server.answer = lambda call: (200, {}, {"rows": ROWS})
+    for extra in ({}, {"size": 8}):
+        notes = ask(**extra)
+        assert len(notes) == 1 and "Check `paging`" in notes[0] and notes[0] in caplog.text
+        assert (paging.get("path") or paging.get("cursor") or "Link header") in notes[0]
+    with pytest.raises(RestError, match="the first page is full"):
+        ask(size=7)
+    server.answer = lambda call: (200, headers, {"rows": ROWS, **trace})  # it says there is none
+    assert ask() == ask(size=7) == []
+
+
+def test_a_next_page_without_paging_is_told(server):
+    server.answer = lambda call: (200, {"Link": '</a?page=2>; rel="next"'}, ROWS)
+    notes = []
+    fetch(ApiSource(api=server.address), Request(), {}, max_rows=99, max_bytes=9999, notes=notes)
+    assert "only the first page is read" in notes[0]
+
+
+def test_a_column_no_row_has_is_told(server):
+    server.answer = lambda call: (200, {}, ROWS)
+    notes = []
+    fetch(ApiSource(api=server.address), Request(fields=["id", "nmae"]), {}, max_rows=99, max_bytes=9999, notes=notes)
+    assert len(notes) == 1 and "'nmae'" in notes[0]
+
+
+@pytest.mark.parametrize("value", ["<" * 60_000, "<a>" + ";x" * 30_000, "<a>;x" + " " * 60_000 + "=", "<a>;" * 15_000])
+def test_a_long_link_header_takes_no_time(server, value):
+    server.answer = lambda call: (200, {"Link": value}, ROWS)
+    start = time.monotonic()
+    assert "Link header is over" in refused(server, {"paging": {"type": "link_header"}})
+    with pytest.raises(RestError):
+        rest._next_in_header([value])
+    rest._next_in_header([value[:16_000]])
+    assert time.monotonic() - start < 1
 
 
 def test_pages_the_api_does_not_page(server):
@@ -675,10 +843,126 @@ def test_timeouts(server):
     assert "no answer within 0.2 s" in refused(server, timeout=0.2)
     server.answer = drip
     assert "no answer within 0.2 s" in refused(server, timeout=0.2)
-    server.answer = lambda call: (time.sleep(0.1), (200, {}, {"rows": ROWS, "n": len(server.calls)}))[1]
+    server.answer = lambda call: (time.sleep(0.1), (200, {}, {"rows": [len(server.calls)], "n": len(server.calls)}))[1]
     message = refused(server, {"records": "rows", "paging": {"type": "cursor", "cursor": "n"}}, total_timeout=0.4)
     assert "0.4 s" in message or "no answer within" in message
     assert time.monotonic() - start < 4
+
+
+HEAD = b"HTTP/1.1 200 OK\r\n"
+CHUNKED = HEAD + b"Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+
+@pytest.fixture
+def slow():
+    """The address of a server that sends ``first``, then ``again`` until the client goes, a piece each 0.05 s."""
+    listening = []
+
+    def start(first: bytes, again: bytes) -> str:
+        listener = socket.create_server(("127.0.0.1", 0))
+        listening.append(listener)
+
+        def serve(connection):
+            with connection:
+                try:
+                    connection.recv(65_536)
+                    connection.sendall(first)
+                    while True:
+                        connection.sendall(again)
+                        time.sleep(0.05)
+                except OSError:
+                    pass
+
+        def accept():
+            while True:
+                try:
+                    connection, _ = listener.accept()
+                except OSError:
+                    return
+                threading.Thread(target=serve, args=(connection,), daemon=True).start()
+
+        threading.Thread(target=accept, daemon=True).start()
+        return f"127.0.0.1:{listener.getsockname()[1]}"
+
+    yield start
+    for listener in listening:
+        listener.shutdown(socket.SHUT_RDWR)
+        listener.close()
+
+
+SLOW = {"status": (b"", b"H"), "header": (HEAD, b"X"), "headers": (HEAD, b"X: y\r\n"),
+        "continue": (b"", b"HTTP/1.1 100 Continue\r\n\r\n"), "chunk": (CHUNKED, b"0"),
+        "extension": (CHUNKED + b"1;", b"x"), "trailers": (CHUNKED + b"2\r\n[]\r\n0\r\n", b"X: y\r\n"),
+        "body": (HEAD + b"Content-Length: 9999\r\n\r\n", b" "),
+        "handshake": (b"\x16\x03\x03\x40\x00", b"\x02")}  # a TLS record that is never whole
+
+
+@pytest.mark.parametrize("part", SLOW)
+def test_a_slow_server_does_not_outlast_the_timeout(slow, part):
+    scheme = "https" if part == "handshake" else "http"
+    source = ApiSource(api=f"{scheme}://{slow(*SLOW[part])}", timeout=0.3)
+    start = time.monotonic()
+    with pytest.raises(RestError, match=r"no answer within 0\.3 s"):
+        fetch(source, Request(), {}, max_rows=9, max_bytes=99_999)
+    assert time.monotonic() - start < 1
+
+
+def test_a_slow_proxy_does_not_outlast_the_timeout(slow, monkeypatch):
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("https_proxy", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "http://" + slow(HEAD, b"X: y\r\n"))
+    start = time.monotonic()
+    with pytest.raises(RestError, match="no answer within"):
+        fetch(ApiSource(api="https://api.example.com", timeout=0.3), Request(), {}, max_rows=9, max_bytes=999)
+    assert time.monotonic() - start < 1
+
+
+def test_a_slow_sign_in_holds_no_request_over_its_time(slow):
+    auth = {"type": "oauth2", "token_url": f"http://{slow(HEAD, b'X')}/token", "client_id": "a", "client_secret": SECRET}
+    source = ApiSource(api="http://127.0.0.1:1", auth=auth, total_timeout=0.4)
+    took = []
+
+    def ask():
+        start = time.monotonic()
+        with pytest.raises(RestError):
+            fetch(source, Request(), {}, max_rows=9, max_bytes=99)
+        took.append(time.monotonic() - start)
+
+    threads = [threading.Thread(target=ask) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(took) == 5 and max(took) < 1.2
+
+
+def test_too_many_values_are_an_error_before_they_fill_the_memory(server, monkeypatch):
+    monkeypatch.setattr(rest, "MAX_CELLS", 40)
+    server.answer = lambda call: (200, {}, [{f"k{n}": 1} for n in range(7)])
+    assert "more than 40 values" in refused(server)
+    assert "more than 40 values" in refused(server, {"fields": [f"k{n}" for n in range(6)]})
+    assert len(get(server, {"fields": ["k1", "k2"]})) == 7
+
+
+def test_a_part_of_the_answer_is_refused(server):
+    server.answer = lambda call: (206, {"Content-Range": "bytes 0-9/99"}, ROWS)
+    assert "answered 206" in refused(server)
+    server.answer = lambda call: (202, {}, {"status": "queued"})
+    assert "answered 202" in refused(server)
+
+
+def test_a_host_name_that_is_not_ascii_goes_through_a_proxy(server, monkeypatch):
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("http_proxy", server.address)
+    server.answer = lambda call: (200, {}, ROWS)
+    source = ApiSource(api="http://bücher.example", allow_http=True)
+    fetch(source, Request(path="/a"), {}, max_rows=99, max_bytes=9999)
+    assert server.calls[0].target == "http://xn--bcher-kva.example/a"
+    assert server.calls[0].headers["Host"] == "xn--bcher-kva.example"
+    with pytest.raises(ValidationError, match="xn--"):
+        ApiSource(api="https://straße.example")
 
 
 def test_row_and_byte_limits_are_errors(server):
@@ -749,10 +1033,24 @@ def test_no_secret_in_an_error_a_log_or_a_repr(server, monkeypatch, caplog, auth
         assert not [f for f in (*forms, "other-secret", SECRET[:6]) if f in message]
     server.answer = lambda call: (200, {}, ROWS)
     get(server, {"path": "/a/:who"}, {"who": "ann@example.com"}, **source)
-    assert "GET /a/:who on 127.0.0.1" in caplog.text and "7 rows, 1 pages" in caplog.text
+    assert "GET /a/:who on 127.0.0.1" in caplog.text and "7 rows, 1 requests" in caplog.text
     assert not [f for f in (*forms, "other-secret", "ann@example.com") if f in caplog.text]
     made = ApiSource(api=server.address, **source)
     assert SECRET not in repr(made) + str(made) + made.model_dump_json() and "other-secret" not in repr(made)
+
+
+@pytest.mark.parametrize("shown", ["two  spaces-key", "two spaces-key", "two \n spaces-key"])
+def test_a_secret_with_spaces_is_hidden_whatever_its_spaces(server, shown):
+    auth = {"type": "basic", "user": "ann", "password": "two  spaces-key"}
+    for status, body in ((403, {"message": f"no: {shown}"}), (200, {"errors": [{"message": shown}]})):
+        server.answer = lambda call, status=status, body=body: (status, {}, body)
+        assert "spaces-key" not in refused(server, {"graphql": "{a}"}, auth=auth)
+
+
+def test_the_module_loads_without_ssl():
+    """lite's Python has none, and reads the schema."""
+    code = "import sys; sys.modules['ssl'] = sys.modules['_ssl'] = None; import yamlboard.rest"
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
 
 
 def test_a_setting_that_is_wrong_is_named_without_its_value(server, monkeypatch):

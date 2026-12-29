@@ -14,25 +14,28 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import ipaddress
 import json
 import logging
 import math
 import os
 import re
+import socket
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import zlib
 from collections.abc import Iterator, Mapping
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
-from functools import lru_cache
-from http.client import HTTPException
+from functools import lru_cache, partial
+from http.client import HTTPConnection, HTTPException, HTTPResponse
 from typing import Annotated, Any, Literal, NamedTuple
-from urllib.parse import quote, quote_plus, urlencode, urljoin, urlsplit
+from urllib.parse import quote, quote_plus, unquote, urlencode, urljoin, urlsplit
 
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator, model_validator
 from pydantic import Field as F
@@ -44,6 +47,10 @@ RETRIES = 3  # more tries after a 429 or a 503
 MAX_WAIT = 30  # seconds: a Retry-After over it is an error, not a page that seems stuck
 MAX_REDIRECTS = 5
 MAX_COLUMNS = 1000  # an object keyed by id would flatten into a column per id
+# Rows x columns, the empty ones too: rows that each have other keys are small in JSON and not in memory. Measured
+# 2026-12-29 (Python 3.10): at the limit, 10,000 rows x 1,000 columns took 0.36 GB and 200,000 x 50 0.48 GB.
+MAX_CELLS = 10_000_000
+_LINK_MAX = 16_384  # characters of the Link headers of an answer
 _ERROR_BYTES = 65_536  # of a refused request's answer, read for its reason
 _TOKEN_BYTES = 1_048_576
 _TOKEN_LIFE = 300  # seconds a token is kept when its answer has no expires_in
@@ -56,6 +63,8 @@ _BIND = re.compile(r"\\:|:([A-Za-z_]\w*)")  # `:name`, or `\:` for a colon
 _HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 _OWN_HEADERS = {"host", "content-length", "content-type", "transfer-encoding", "connection", "accept-encoding"}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_IN_PATH = re.compile(r"[/\\%\x00-\x1f\x7f]")
+_SURROGATE = re.compile("[\ud800-\udfff]")  # half of a character: no encoding can carry it
 _PATH_SAFE = "!$&'()*+,;=:@-._~"  # what RFC 3986 lets stand in a segment
 _READER = "reader_"  # schema.READER_PREFIX: the signed-in reader's values
 
@@ -88,8 +97,22 @@ def _is_local(host: str) -> bool:
         return False
 
 
+def _ascii_host(url: str) -> str:
+    """``url`` with its host in ASCII (punycode), as a proxy and a certificate need it."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if host.isascii():
+        return url
+    # Python's codec is the older IDNA: it would send these to another name than a browser does.
+    if re.search("[\u00df\u03c2\u200c\u200d]", host):
+        raise ValueError("has a host name to write in its xn-- form")
+    port = f":{parts.port}" if parts.port is not None else ""
+    return parts._replace(netloc=host.encode("idna").decode() + port).geturl()
+
+
 def _address(url: str, allow_http: bool) -> str:
-    """``url`` when a request may carry credentials to it. No message quotes it: it may hold a secret."""
+    """``url``, its host in ASCII, when a request may carry credentials to it. No message quotes it: it may hold a
+    secret."""
     if _CONTROL.search(url) or " " in url or "\\" in url:
         raise ValueError("holds a space, a backslash or a control character")
     try:
@@ -103,6 +126,11 @@ def _address(url: str, allow_http: bool) -> str:
         raise ValueError("must not hold a login: use `auth`")
     if parts.query or parts.fragment:
         raise ValueError("must not hold a `?` or a `#`")
+    try:
+        url = _ascii_host(url)
+    except UnicodeError:
+        raise ValueError("is not a valid address") from None
+    host = urlsplit(url).hostname or ""
     if parts.scheme == "http" and not allow_http and not _is_local(host):
         raise ValueError("must be an https:// address (`allow_http: true` sends everything unencrypted)")
     return url
@@ -215,16 +243,11 @@ class _Counted(_Paging):
     total: str | None = F(None, description="Path in the answer to the number of rows of all the pages: the last page is "
                                             "then known. Without it, pages are read until an empty one")
     total_header: str | None = F(None, description="The same number, from a header such as `X-Total-Count`")
-    hidden_rows: bool = F(False, description=(
-        "The total counts rows the account may not read, which the pages leave out (ServiceNow does): fewer rows than "
-        "the total is then a warning in the log. Without it, an error"))
 
     @model_validator(mode="after")
     def _one_total(self) -> _Counted:
         if self.total is not None and self.total_header is not None:
             raise ValueError("`total` or `total_header`, not both")
-        if self.hidden_rows and self.total is None and self.total_header is None:
-            raise ValueError("`hidden_rows` needs `total` or `total_header`")
         return self
 
 
@@ -235,6 +258,15 @@ class OffsetPaging(_Counted):
     offset: str = F("offset", description="The value that takes the number of rows to skip")
     limit: str = F("limit", description="The value that takes the number of rows of a page")
     size: int = F(100, ge=1, description="Rows asked for per page, no more than the API allows")
+    hidden_rows: bool = F(False, description=(
+        "The total counts rows the account may not read, which the pages leave out (ServiceNow does): fewer rows than "
+        "the total is then a warning. Without it, an error"))
+
+    @model_validator(mode="after")
+    def _hidden(self) -> OffsetPaging:
+        if self.hidden_rows and self.total is None and self.total_header is None:
+            raise ValueError("`hidden_rows` needs `total` or `total_header`")
+        return self
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -261,20 +293,26 @@ class PagePaging(_Counted):
         return (self.page, *([self.size_param] if self.size_param else []))
 
 
-class NextLinkPaging(_Paging):
+class _Linked(_Paging):
+    size: int | None = F(None, ge=1, description=(
+        "Rows the request asks for per page, when it does (it is not sent): a first page this full that says nothing "
+        "of a next one is an error, not a warning"))
+
+
+class NextLinkPaging(_Linked):
     """The answer holds the address of the next page."""
 
     type: Literal["next_link"] = F(description="`next_link`")
     path: str = F(description="Path in the answer to the next page's address; the last page has none")
 
 
-class LinkHeaderPaging(_Paging):
+class LinkHeaderPaging(_Linked):
     """The ``Link`` header holds the address of the next page (``rel="next"``)."""
 
     type: Literal["link_header"] = F(description="`link_header`")
 
 
-class CursorPaging(_Paging):
+class CursorPaging(_Linked):
     """The answer holds a cursor to send back for the next page."""
 
     type: Literal["cursor"] = F(description="`cursor`")
@@ -292,7 +330,7 @@ class CursorPaging(_Paging):
 
 Paging = Annotated[OffsetPaging | PagePaging | NextLinkPaging | LinkHeaderPaging | CursorPaging,
                    F(discriminator="type")]
-ColumnType = Literal["string", "integer", "number", "boolean", "date", "timestamp"]
+ColumnType = Literal["string", "integer", "number", "decimal", "boolean", "date", "timestamp"]
 
 
 class Column(_Model):
@@ -300,8 +338,9 @@ class Column(_Model):
 
     path: str = F(min_length=1, description="Path to the value in the row: `assignee.name`, `labels.0`")
     type: ColumnType | None = F(None, description=(
-        "What the value is converted to: string, integer, number, boolean, date or timestamp (UTC when it gives no "
-        "zone); an empty text is then NULL, except for a string. Without it, the value as the answer has it"))
+        "What the value is converted to: string, integer, number, decimal, boolean, date or timestamp (UTC when it "
+        "gives no zone); an empty text is then NULL, except for a string. `decimal`, `integer` and `string` keep every "
+        "digit, `number` about 16. Without it, the value as the answer has it, a number with a point as `number`"))
 
 
 class Request(_Model):
@@ -388,6 +427,8 @@ class Request(_Model):
                     raise ValueError("query: a name without a value")
                 if not isinstance(leaf, str | int | float | date | None):
                     raise ValueError(f"{what}: {type(leaf).__name__} is not a JSON value")  # noqa: TRY004
+                if isinstance(leaf, float) and not math.isfinite(leaf):
+                    raise ValueError(f"{what}: {leaf} is not a JSON value")
 
     def _check_paging(self) -> None:
         paging = self.paging
@@ -456,6 +497,11 @@ def _same_name(names: Any) -> str | None:
 # --- a parameter's value in a request ---------------------------------------------------------------------------
 
 
+def _compatible(text: str) -> str:
+    """``text`` as a server that folds look-alikes reads it: ``\uff07`` is then a ``'``, and ``\u2474`` is ``(1)``."""
+    return unicodedata.normalize("NFKC", text)
+
+
 class _Values:
     """The report's parameters, written into one request."""
 
@@ -479,6 +525,8 @@ class _Values:
     def text(self, name: str, value: Any) -> str:
         """One value as it is written in an address or in a longer text."""
         if isinstance(value, str):
+            if _SURROGATE.search(value):
+                raise RestError(f"parameter {name!r} holds half a character: it is not valid text")
             return value
         if isinstance(value, bool):
             return "true" if value else "false"
@@ -486,7 +534,8 @@ class _Values:
             utc = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
             style = self.request.timestamps
             if style.startswith("epoch"):
-                return str(math.floor(utc.timestamp() * (1000 if style == "epoch_ms" else 1)))
+                unit = timedelta(milliseconds=1) if style == "epoch_ms" else timedelta(seconds=1)
+                return str((utc - datetime(1970, 1, 1, tzinfo=timezone.utc)) // unit)  # a double loses a millisecond
             short = utc.replace(tzinfo=None).isoformat("T" if style == "iso" else " ")
             return short + ("Z" if style == "iso" else "")
         if isinstance(value, date):
@@ -504,7 +553,7 @@ class _Values:
         out = []
         for v in value if isinstance(value, list) else [value]:
             text = self.text(name, v)
-            if isinstance(v, str) and not self.plain.fullmatch(text):
+            if isinstance(v, str) and not self.plain.fullmatch(_compatible(text)):
                 raise RestError(f"parameter {name!r} holds a character that is not allowed inside a longer text "
                                 "(letters, digits, _-.@ and the request's `allow_in_text`)")
             out.append(text)
@@ -546,7 +595,7 @@ class _Values:
             text = self.text(name, v)  # refuses what JSON cannot say
             if isinstance(v, datetime) and self.request.timestamps.startswith("epoch"):
                 return int(text)
-            return v if isinstance(v, bool | int | float) else text
+            return v if isinstance(v, bool | int | float | Decimal) else text
 
         value = self.value(name)
         return MISSING if value is MISSING else [one(v) for v in value] if isinstance(value, list) else one(value)
@@ -560,14 +609,14 @@ class _Values:
                 value = self.value(name)
                 # Encoded, these would pass a strict server; one that decodes before it splits the path would not
                 # see one segment any more.
-                if isinstance(value, list) or (isinstance(value, str) and re.search(r"[/\\%\x00-\x1f\x7f]", value)):
+                if isinstance(value, list) or (isinstance(value, str) and _IN_PATH.search(_compatible(value))):
                     raise RestError(f"parameter {name!r} cannot be part of a path: one value, without / \\ or %")
             if names and segment == f":{names[0]}":
                 segment = quote(self.text(names[0], self.value(names[0])), safe="")
             else:
                 segment = quote(self.fill(segment), safe=_PATH_SAFE + "%")
-            if names and segment in (".", ".."):
-                raise RestError(f"parameter {names[0]!r} cannot be {segment!r} in a path")
+            if names and _compatible(unquote(segment)) in (".", ".."):
+                raise RestError(f"parameter {names[0]!r} cannot be {unquote(segment)!r} in a path")
             out.append(segment)
         return "/".join(out)
 
@@ -596,7 +645,33 @@ def _at(value: Any, path: str) -> Any:
 
 
 def _json_text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False)
+    """``value`` as JSON, a Decimal as a number with its digits (``json`` cannot write one)."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{json.dumps(str(k), ensure_ascii=False)}: {_json_text(v)}"
+                               for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_json_text, value)) + "]"
+    return str(value) if isinstance(value, Decimal) else json.dumps(value, ensure_ascii=False)
+
+
+_NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]{1,6})?")
+
+
+def _double(value: Any) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError
+    return number
+
+
+def _plain(value: Any) -> Any:
+    """A value whose column has no type: a number with a point as a double, a list as its JSON text."""
+    if isinstance(value, Decimal):
+        try:
+            return _double(value)
+        except ValueError:
+            raise RestError("a number is too large for a double: give its column a type, `decimal` or `string`") from None
+    return _json_text(value) if isinstance(value, dict | list) else value
 
 
 _INSTANT = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2})?(?:[.,](\d{1,9}))?\s*(Z|[+-]\d{2}:?\d{2})?)?",
@@ -618,12 +693,10 @@ def _typed(value: Any, kind: str | None) -> Any:
     """``value`` as its column's type; ValueError when it is not one."""
     if value is MISSING or value is None:
         return None
-    if isinstance(value, dict | list):
-        if kind not in (None, "string"):
-            raise ValueError
-        return _json_text(value)
     if kind is None:
-        return value
+        return _plain(value)
+    if isinstance(value, dict | list) and kind != "string":
+        raise ValueError
     if kind == "string":
         return value if isinstance(value, str) else _json_text(value)
     if isinstance(value, str):
@@ -635,19 +708,19 @@ def _typed(value: Any, kind: str | None) -> Any:
         return known[str(value).lower()]
     if isinstance(value, bool):
         raise ValueError  # noqa: TRY004 — one error for a value that does not fit
-    if kind == "integer":
-        if isinstance(value, float):
-            if not value.is_integer():
-                raise ValueError
-            return int(value)
-        if isinstance(value, str) and not re.fullmatch(r"[+-]?[0-9]{1,40}(\.0*)?", value):
+    if kind in ("integer", "number", "decimal"):
+        if isinstance(value, str) and not _NUMBER.fullmatch(value):
             raise ValueError
-        return int(value.partition(".")[0]) if isinstance(value, str) else value
-    if kind == "number":
-        number = float(value)
-        if not math.isfinite(number):
+        if kind == "number":
+            return _double(value)
+        exact = Decimal(value)
+        if exact and not -40 <= exact.as_tuple().exponent <= exact.adjusted() + 40 <= 80:
+            raise ValueError  # `1e999999` would be a million digits
+        if kind == "decimal":
+            return exact
+        if int(exact) != exact:
             raise ValueError
-        return number
+        return int(exact)
     if not isinstance(value, str):
         raise ValueError  # noqa: TRY004
     at = _instant(value)
@@ -658,6 +731,9 @@ def _typed(value: Any, kind: str | None) -> Any:
     return at.date()
 
 
+_TOO_WIDE = f"the answer has more than {MAX_COLUMNS} columns: choose them with `fields`"
+
+
 def _flat(value: dict, out: dict[str, Any], prefix: str = "") -> dict[str, Any]:
     """An object's values as columns: ``{a: {b: 1}}`` is ``a_b``, a list its JSON text."""
     for key, v in value.items():
@@ -665,13 +741,16 @@ def _flat(value: dict, out: dict[str, Any], prefix: str = "") -> dict[str, Any]:
         if isinstance(v, dict) and v:
             _flat(v, out, f"{name}_")
             continue
+        if len(out) >= MAX_COLUMNS:
+            raise RestError(_TOO_WIDE)
         if name in out:
             raise RestError(f"two values of a row are both named {name!r}: choose the columns with `fields`")
-        out[name] = _json_text(v) if isinstance(v, list) else None if v == {} else v
+        out[name] = None if v == {} else _plain(v)
     return out
 
 
-def _rows(answer: Any, request: Request, already: int) -> list[dict[str, Any]]:
+def _records(answer: Any, request: Request) -> list[Any]:
+    """The answer's rows as the API gives them."""
     found = _at(answer, request.records)
     where = f"`records: {request.records}`" if request.records else "the answer"
     if found is MISSING or found is None:
@@ -680,8 +759,15 @@ def _rows(answer: Any, request: Request, already: int) -> list[dict[str, Any]]:
         found = [found]
     if not isinstance(found, list):
         raise RestError(f"{where}: neither a list nor an object")
+    return found
+
+
+def _rows(records: list[Any], request: Request, already: int, met: set[str]) -> list[dict[str, Any]]:
+    """The records as rows of the report's columns; ``met`` gathers the columns some record has a value for."""
+    if (already + len(records)) * len(request.fields or ()) > MAX_CELLS:
+        raise RestError(f"more than {MAX_CELLS} values: ask for fewer rows or columns")
     out = []
-    for n, item in enumerate(found, already + 1):
+    for n, item in enumerate(records, already + 1):
         if not isinstance(item, dict):
             item = {"value": item}
         if request.fields is None:
@@ -689,9 +775,14 @@ def _rows(answer: Any, request: Request, already: int) -> list[dict[str, Any]]:
             continue
         row = {}
         for name, column in request.fields.items():
+            value = _at(item, column.path)
+            if value is not MISSING:
+                met.add(name)
             try:
-                row[name] = _typed(_at(item, column.path), column.type)
-            except (ValueError, KeyError, OverflowError):
+                row[name] = _typed(value, column.type)
+            except RestError as e:
+                raise RestError(f"column {name!r}, row {n}: {e}") from None
+            except (ValueError, KeyError, ArithmeticError):
                 raise RestError(f"column {name!r}, row {n}: its value is not of type {column.type}") from None
         out.append(row)
     return out
@@ -701,7 +792,10 @@ def _same_columns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Every row with every column, in the order they first appear."""
     names = dict.fromkeys(k for row in rows for k in row)
     if len(names) > MAX_COLUMNS:
-        raise RestError(f"the answer has more than {MAX_COLUMNS} columns: choose them with `fields`")
+        raise RestError(_TOO_WIDE)
+    if len(names) * len(rows) > MAX_CELLS:
+        raise RestError(f"more than {MAX_CELLS} values, rows by columns: ask for fewer rows, or choose the columns with "
+                        "`fields`")
     if twice := _same_name(names):
         raise RestError(f"two columns are named {twice!r}, ignoring case: choose the columns with `fields`")
     return [{k: row.get(k) for k in names} for row in rows]
@@ -715,6 +809,100 @@ class _Answer(NamedTuple):
     headers: Any
     body: bytes
     url: str
+
+
+class _Timed(io.RawIOBase):
+    """A socket's bytes until a moment, whatever the server sends: a socket's own timeout starts again at each byte."""
+
+    def __init__(self, sock: Any, until: float):
+        self.sock, self.until = sock, until
+        self.raw = sock.makefile("rb", buffering=0)  # keeps the socket open when urllib lets go of it
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int | None:
+        self.sock.settimeout(_until(self.until))
+        return self.raw.readinto(buffer)
+
+    def close(self) -> None:
+        self.raw.close()
+        super().close()
+
+
+def _until(moment: float) -> float:
+    left = moment - time.monotonic()
+    if left <= 0:
+        raise TimeoutError
+    return left
+
+
+class _Response(HTTPResponse):
+    """An answer whose every line has the same end: the status, the headers, a chunk's size, what a proxy says."""
+
+    def __init__(self, until: float, sock: Any, *args: Any, **kwargs: Any):
+        super().__init__(sock, *args, **kwargs)
+        timed = io.BufferedReader(_Timed(sock, until))
+        self.fp.close()
+        self.fp = timed
+
+
+class _Limited:
+    """A connection that is over at ``until``: opened, asked and read by then. Only the look-up of the host's name is
+    left to the system's own limit."""
+
+    def __init__(self, *args: Any, until: float, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self.until = until
+        self.response_class = partial(_Response, until)
+        self._create_connection = self._dial
+
+    def _dial(self, address: tuple[str, int], timeout: Any = None, source_address: Any = None) -> Any:
+        failure: OSError | None = None
+        for family, kind, proto, _, where in socket.getaddrinfo(*address, 0, socket.SOCK_STREAM):
+            sock = None
+            try:
+                sock = socket.socket(family, kind, proto)
+                sock.settimeout(_until(self.until))
+                sock.connect(where)
+                sock.settimeout(_until(self.until))  # the TLS handshake's, which counts it as a whole
+                return sock
+            except OSError as e:
+                failure = e
+                if sock is not None:
+                    sock.close()
+        raise failure or OSError("no address")
+
+    def send(self, data: Any) -> None:
+        if self.sock is None:
+            self.connect()
+        for start in range(0, len(data), 16_384):  # over TLS, each of these has the socket's whole timeout
+            self.sock.settimeout(_until(self.until))
+            super().send(data[start:start + 16_384])
+
+
+class _Http(_Limited, HTTPConnection):
+    pass
+
+
+def _handlers(until: float) -> list[Any]:
+    """urllib's two ways to open an address, on the connections above."""
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, request: Any) -> Any:
+            return self.do_open(partial(_Http, until=until), request)
+
+    context = _tls()
+    from http.client import HTTPSConnection  # absent with ssl, see _tls
+
+    class Https(_Limited, HTTPSConnection):
+        pass
+
+    class HttpsHandler(urllib.request.HTTPSHandler):
+        def https_open(self, request: Any) -> Any:
+            return self.do_open(partial(Https, until=until, context=context), request)
+
+    return [Http, HttpsHandler(context=context)]
 
 
 class _AsIs(urllib.request.HTTPErrorProcessor):
@@ -734,7 +922,7 @@ def _tls() -> Any:
 
 
 def _origin(url: str) -> tuple[str, str, int]:
-    parts = urlsplit(url)
+    parts = urlsplit(_ascii_host(url))
     return parts.scheme, (parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else 80)
 
 
@@ -746,8 +934,8 @@ _TOKEN_LOCKS: dict[str, threading.Lock] = {}
 class _Client:
     """One ``fetch``'s calls: the datasource with its ``${VAR}`` replaced, its secrets, its deadline."""
 
-    def __init__(self, source: ApiSource, request: Request):
-        self.source = source
+    def __init__(self, source: ApiSource, request: Request, notes: list[str] | None = None):
+        self.source, self.notes = source, notes
         self.where = f"{request.sends} {request.path or '/'} on {self._shown(source.api)}"
         self.secrets: set[str] = set()
         self.deadline = time.monotonic() + source.total_timeout
@@ -791,8 +979,8 @@ class _Client:
             return os.environ[m.group(1)]
 
         out = _ENV.sub(sub, text).strip()  # a secret read from a file often ends with a newline
-        if _CONTROL.search(out):
-            raise RestError(f"{name}: holds a control character")
+        if _CONTROL.search(out) or _SURROGATE.search(out):
+            raise RestError(f"{name}: holds a control character, or is not valid text")
         return out
 
     def _secret(self, name: str, text: str) -> str:
@@ -812,7 +1000,7 @@ class _Client:
 
     def _hide(self, value: str) -> None:
         self.secrets |= {value, quote(value, safe=""), quote_plus(value), json.dumps(value)[1:-1],
-                         base64.b64encode(value.encode()).decode()} - {""}
+                         " ".join(value.split()), base64.b64encode(value.encode()).decode()} - {""}
 
     def _basic(self, user: str, password: str) -> str:
         value = base64.b64encode(f"{user}:{password}".encode()).decode()
@@ -835,6 +1023,21 @@ class _Client:
     def error(self, message: str) -> RestError:
         return RestError(self.clean(f"{self.where}: {message}"))
 
+    def said(self, text: Any) -> str:
+        """`: ` and the API's own words, on one line and short; nothing when it is no text."""
+        if not isinstance(text, str) or not text.strip():
+            return ""
+        # Cleaned before its spaces change and after, then cut: half a secret, or one respaced, is not recognised.
+        text = self.clean(_CONTROL.sub("", " ".join(self.clean(text).split())))
+        return ": " + text[:_REASON_MAX]
+
+    def note(self, message: str) -> None:
+        """Something the author should look at, in a result that is given all the same."""
+        text = self.clean(f"{self.where}: {message}")
+        log.warning("%s", text)
+        if self.notes is not None:
+            self.notes.append(text)
+
     # one request
 
     def _left(self) -> float:
@@ -848,7 +1051,7 @@ class _Client:
         allowed = min(self.source.timeout, self._left())
         until = time.monotonic() + allowed
         request = urllib.request.Request(url, data=data, method=method, headers={**headers, "Accept-Encoding": "gzip"})
-        handlers: list[Any] = [_AsIs, urllib.request.HTTPSHandler(context=_tls())]
+        handlers: list[Any] = [_AsIs, *_handlers(until)]
         if _is_local(urlsplit(url).hostname or ""):
             handlers.append(urllib.request.ProxyHandler({}))  # a proxy has another localhost
         try:
@@ -880,9 +1083,8 @@ class _Client:
         gzip = zlib.decompressobj(31) if encoding != "identity" else None
         out, began = bytearray(), False
         while True:
-            if time.monotonic() > until:
-                raise TimeoutError
-            chunk = response.read1(65_536)  # what has come, so that a slow answer meets the deadline
+            _until(until)  # a fast answer that never ends is not waited for either
+            chunk = response.read1(65_536)
             if not chunk:
                 break
             began = True
@@ -924,22 +1126,26 @@ class _Client:
         except (ValueError, RecursionError):
             return ""
         for path in ("error.message", "error_description", "errors.0.message", "message", "detail", "title", "error"):
-            found = _at(data, path)
-            if isinstance(found, str) and found.strip():
-                text = self.clean(" ".join(found.split()))  # cleaned whole, then cut: a cut secret is not recognised
-                return ": " + _CONTROL.sub("", text)[:_REASON_MAX]
+            if said := self.said(_at(data, path)):
+                return said
         return ""
 
     # sign-in
 
     def _token(self, refused: str | None = None) -> str:
         """The current token; a new one when it expired or is the one the API just ``refused``."""
-        with _TOKEN_LOCKS.setdefault(self.key, threading.Lock()):  # pages opened together ask for one token
+        lock = _TOKEN_LOCKS.setdefault(self.key, threading.Lock())  # requests sent together ask for one token
+        if not lock.acquire(timeout=self._left()):
+            self._left()
+            raise self.error("no token: another request is still waiting for the sign-in")
+        try:
             token, expires = _TOKENS.get(self.key, ("", 0.0))
             if not token or token == refused or time.monotonic() >= expires:
                 _TOKENS.pop(self.key, None)
                 token, life = self._new_token()
                 _TOKENS[self.key] = token, time.monotonic() + life - min(60, life / 10)
+        finally:
+            lock.release()
         self._hide(token)
         return token
 
@@ -967,8 +1173,10 @@ class _Client:
             raise self.error("no token: the sign-in gave a token that is not a bearer token")
         return token, life
 
-    def call(self, method: str, url: str, data: bytes | None, limit: int, page: int) -> _Answer:
-        """One page, signed in; a redirect is followed on this host only."""
+    def call(self, method: str, url: str, data: bytes | None, limit: int, page: int,
+             past_the_end: bool = False) -> _Answer:
+        """One page, signed in; a redirect is followed on this host only. ``past_the_end``: the page should not exist,
+        and a 404 says so."""
         headers = self.headers | ({"Content-Type": "application/json"} if data is not None else {})
         renewed = False
         redirects = 0
@@ -989,7 +1197,11 @@ class _Client:
                     raise self.error(f"more than {MAX_REDIRECTS} redirects{at}")
                 url = self.follow(answer.headers["Location"], url, "a redirect")
                 continue
-            if not 200 <= answer.status < 300:
+            if past_the_end and answer.status in (404, 416):
+                return answer._replace(status=204, body=b"")
+            if answer.status == 206:
+                raise self.error(f"answered 206{at}: a part of the answer, which was not asked for")
+            if answer.status not in (200, 201, 203, 204):  # a 202 has nothing yet
                 raise self.error(f"answered {answer.status}{at}{self._reason(answer)}")
             return answer
 
@@ -1013,7 +1225,7 @@ class _Client:
 
 def _retry_after(value: str | None) -> float | None:
     """A Retry-After in seconds, from a number or a date."""
-    if value is None:
+    if value is None or len(value) > 100:
         return None
     if re.fullmatch(r"[0-9]{1,9}", value.strip()):
         return float(value)
@@ -1025,15 +1237,19 @@ def _retry_after(value: str | None) -> float | None:
         return None
 
 
-_LINK = re.compile(r"<([^>]*)>((?:\s*;\s*[\w!#$&+.^`|~*-]+(?:\s*=\s*(?:\"[^\"]*\"|[^\s\";,]*))?)*)")
-_REL = re.compile(r";\s*rel\s*=\s*(?:\"([^\"]*)\"|([^\s\";,]+))", re.IGNORECASE)
+_PARAM = r"\s*;\s*([\w!#$&+.^`|~*-]+)(?:\s*=\s*(?:\"([^\"]*)\"|([^\s\";,]*)))?"
+_LINK = re.compile(rf"<([^<>]*)>((?:{re.sub(r'[(](?![?])', '(?:', _PARAM)})*)")
+_LINK_PARAM = re.compile(_PARAM)
 
 
 def _next_in_header(values: list[str]) -> str | None:
     """The address of ``rel="next"`` in Link headers."""
-    for link, params in _LINK.findall(", ".join(values)):
-        rel = _REL.search(params)
-        if rel and "next" in (rel.group(1) or rel.group(2) or "").lower().split():
+    text = ", ".join(values)
+    if len(text) > _LINK_MAX:
+        raise RestError(f"its Link header is over {_LINK_MAX} characters")
+    for link, params in _LINK.findall(text):
+        rels = [quoted or bare for name, quoted, bare in _LINK_PARAM.findall(params) if name.lower() == "rel"]
+        if rels and "next" in rels[0].lower().split():  # RFC 8288: the first counts
             return link
     return None
 
@@ -1041,164 +1257,316 @@ def _next_in_header(values: list[str]) -> str | None:
 # --- the pages --------------------------------------------------------------------------------------------------
 
 
-def fetch(source: ApiSource, request: Request, params: Mapping[str, Any], *, max_rows: int,
-          max_bytes: int) -> list[dict[str, Any]]:
+def fetch(source: ApiSource, request: Request, params: Mapping[str, Any], *, max_rows: int, max_bytes: int,
+          notes: list[str] | None = None) -> list[dict[str, Any]]:
     """The rows ``request`` gets from ``source``, every page of them.
 
     ``params`` are the report's parameters as Python values (a naive datetime is UTC), a signed-in reader's as lists.
     ``max_bytes`` counts all the pages, decompressed. A limit that is reached, a page that fails and a paging that
     does not end raise ``RestError``: what comes back is the whole result.
+
+    ``notes`` receives what the author should look at though the rows are given, such as a paging that may be wrong; the
+    log has it too, as a warning.
     """
-    client = _Client(source, request)
-    values = _Values(request, params)
+    client = _Client(source, request, notes)
     try:
-        path, query = values.path(), values.query()
-        body = ({"query": request.graphql, "variables": values.json(request.variables)}
-                if request.graphql is not None else values.json(request.body))
+        return _fetch(client, request, params, max_rows, max_bytes)
     except RestError as e:
-        raise client.error(str(e)) from None
+        raise (e if str(e).startswith(client.where) else client.error(str(e))) from None
+    except Exception as e:  # noqa: BLE001 — a caller handles one error, and this one's text may hold a secret
+        raise client.error(f"the answer could not be read ({type(e).__name__})") from None
+
+
+def _fetch(client: _Client, request: Request, params: Mapping[str, Any], max_rows: int,
+           max_bytes: int) -> list[dict[str, Any]]:
     start = time.monotonic()
+    pages = _Pages(client, request, _Values(request, params), max_rows, max_bytes)
     rows: list[dict[str, Any]] = []
-    pages, size = 0, 0
-    for answer, found in _pages(client, request, path, query, body, max_rows, max_bytes):
-        rows += found
-        pages += 1
-        size += len(answer.body)
-    try:
-        rows = _same_columns(rows)
-    except RestError as e:
-        raise client.error(str(e)) from None
+    met: set[str] = set()
+    for records in pages.read():
+        try:
+            rows += _rows(records, request, len(rows), met)
+        except RecursionError:
+            raise RestError("the answer is nested too deeply") from None
+    rows = _same_columns(rows)
+    if rows and (never := [n for n in request.fields or () if n not in met]):
+        client.note(f"no row has a value for {', '.join(map(repr, never))}: check the paths in `fields`")
     # No value of a parameter: it may be the reader's own (engine.run masks those too).
-    log.info("%s: %d rows, %d pages, %d bytes in %.3f s", client.where, len(rows), pages, size, time.monotonic() - start)
+    log.info("%s: %d rows, %d requests, %d bytes in %.3f s", client.where, len(rows), pages.requests, pages.bytes,
+             time.monotonic() - start)
     return rows
 
 
-def _pages(client: _Client, request: Request, path: str, query: list[tuple[str, str]], body: Any, max_rows: int,
-           max_bytes: int) -> Iterator[tuple[_Answer, list[dict[str, Any]]]]:
-    paging = request.paging
-    sent: dict[str, Any] = {}  # the paging values of the page to ask for
-    link: str | None = None  # or its whole address
-    seen: set[str] = set()
-    count = read = 0
-    short, before, hint = False, None, ""
-    if isinstance(paging, OffsetPaging):
-        sent = {paging.offset: 0, paging.limit: paging.size}
-    elif isinstance(paging, PagePaging):
-        sent = {paging.page: paging.first} | ({paging.size_param: paging.size} if paging.size_param else {})
-    page = 0
-    while True:
-        page += 1
-        if paging is not None and page > paging.max_pages:
-            raise client.error(f"more than {paging.max_pages} pages (`max_pages`){hint}")
-        page_query, page_body = query, body
-        if sent and request.graphql is not None:
-            page_body = {**body, "variables": {**body["variables"], **sent}}
-        elif sent and paging.into == "body":
-            page_body = {**body, **sent}
-        elif sent:
-            page_query = query + [(k, str(v)) for k, v in sent.items()]
-        url = link or client.api + path + (f"?{urlencode(page_query, quote_via=quote, safe='')}" if page_query else "")
-        data = (json.dumps(page_body, ensure_ascii=False).encode()
-                if request.sends == "POST" and page_body is not None else None)
-        answer = client.call(request.sends, url, data, max_bytes - read, page)
-        read += len(answer.body)
-        where = f"page {page}: " if page > 1 else ""
-        content = _parsed(client, answer, request, where)
-        try:
-            found = [] if content is MISSING else _rows(content, request, count)
-        except RestError as e:
-            raise client.error(f"{where}{e}") from None
-        except RecursionError:
-            raise client.error(f"{where}the answer is nested too deeply") from None
-        count += len(found)
-        if count > max_rows:
-            raise client.error(f"more than {max_rows} rows: ask for fewer, or have the API add them up{hint}")
-        yield answer, found
-        if paging is None:
-            return
-        hint = (f" (pages {page - 1} and {page} hold the same rows: does the API ignore the paging values?)"
-                if found and found == before else "")
-        before = found
+def _keys(records: list[Any]) -> set[str]:
+    return {_json_text(r) for r in records}
 
-        if isinstance(paging, OffsetPaging | PagePaging):
-            if paging.size and len(found) > paging.size:
-                raise client.error(f"{where}{len(found)} rows where {paging.size} were asked for: the API ignores the "
-                                   "paging values")
-            total = _total(client, paging, answer, content)
-            if total is not None:
-                if page * paging.size >= total:
-                    if count < total and not paging.hidden_rows:
-                        raise client.error(f"{count} rows where the API counts {total}: lower `size` to what it allows, "
-                                           "or set `hidden_rows: true` if the account may not read them all")
-                    if count < total:
-                        log.warning("%s: %d rows where the API counts %d", client.where, count, total)
-                    return
-            elif not found:
-                return
-            elif short:
-                raise client.error(f"page {page - 1} had fewer than {paging.size} rows, yet page {page} has some: rows "
-                                   "may be missing. Lower `size` to what the API allows, or give `total`")
-            short = bool(paging.size) and len(found) < paging.size
-            if isinstance(paging, OffsetPaging):
-                sent[paging.offset] += paging.size
-            else:
-                sent[paging.page] += 1
-            continue
 
-        if isinstance(paging, CursorPaging):
-            more = MISSING if paging.more is None else _at(content, paging.more)
-            if paging.more is not None and not isinstance(more, bool):
-                raise client.error(f"{where}`more: {paging.more}` is not true or false in the answer")
-            if more is False:
-                return
-            token = _at(content, paging.cursor)
-            if token is MISSING or token is None or token == "":
-                if more is True:
-                    raise client.error(f"{where}more pages, but no cursor at `{paging.cursor}`")
-                return
-            if not isinstance(token, str | int) or isinstance(token, bool):
-                raise client.error(f"{where}`cursor: {paging.cursor}` is not a text or a number")
-            sent, key = {paging.param: token}, str(token)
+class _Pages:
+    """The pages of one request, in order, checked against each other: the whole list, or an error."""
+
+    def __init__(self, client: _Client, request: Request, values: _Values, max_rows: int, max_bytes: int):
+        self.client, self.request, self.paging = client, request, request.paging
+        self.max_rows, self.max_bytes = max_rows, max_bytes
+        self.path, self.query = values.path(), values.query()
+        self.body = ({"query": request.graphql, "variables": values.json(request.variables)}
+                     if request.graphql is not None else values.json(request.body))
+        self.requests = self.bytes = 0
+        self.page = self.count = 0
+
+    def read(self) -> Iterator[list[Any]]:
+        if self.paging is None:
+            answer, _, records = self._next({})
+            yield records
+            if _next_in_header(answer.headers.get_all("Link") or []):
+                self.client.note("the answer has a next page (its Link header says so), and `paging` is not set: only the "
+                                 "first page is read")
+        elif isinstance(self.paging, OffsetPaging | PagePaging):
+            yield from self._counted(self.paging)
         else:
-            if isinstance(paging, LinkHeaderPaging):
-                target = _next_in_header(answer.headers.get_all("Link") or [])
+            yield from self._linked(self.paging)
+
+    # one page
+
+    def _ask(self, sent: dict[str, Any], link: str | None = None, past_the_end: bool = False) -> tuple[_Answer, Any]:
+        """The answer to the request with the paging values ``sent``, or at the address ``link``."""
+        query, body, request = self.query, self.body, self.request
+        if sent and request.graphql is not None:
+            body = {**body, "variables": {**body["variables"], **sent}}
+        elif sent and self.paging.into == "body":
+            body = {**body, **sent}
+        elif sent:
+            query = query + [(k, str(v)) for k, v in sent.items()]
+        url = link or self.client.api + self.path + (
+            f"?{urlencode(query, quote_via=quote, safe='')}" if query else "")
+        data = _json_text(body).encode() if request.sends == "POST" and body is not None else None
+        answer = self.client.call(request.sends, url, data, self.max_bytes - self.bytes, self.page, past_the_end)
+        self.requests += 1
+        self.bytes += len(answer.body)
+        return answer, _parsed(self.client, answer, request)
+
+    def _next(self, sent: dict[str, Any], link: str | None = None, before: list[Any] | None = None,
+              past_the_end: bool = False) -> tuple[_Answer, Any, list[Any]]:
+        """The next page: its answer, its content and its rows as the API gives them."""
+        self.page += 1
+        if self.paging is not None and self.page > self.paging.max_pages:
+            raise RestError(f"more than {self.paging.max_pages} pages (`max_pages`)")
+        answer, content = self._ask(sent, link, past_the_end)
+        try:
+            records = [] if content is MISSING else _records(content, self.request)
+        except RestError as e:
+            if not past_the_end:
+                raise RestError(f"{self._where()}{e}") from None
+            records = []
+        if records and records == before:
+            raise RestError(f"pages {self.page - 1} and {self.page} hold the same rows: the API ignores the paging values, "
+                            "or gives its last page again (`total` then says where to stop). If they are different "
+                            "rows, ask for a column that tells them apart")
+        self.count += len(records)
+        if self.count > self.max_rows:
+            raise RestError(f"more than {self.max_rows} rows: ask for fewer, or have the API add them up")
+        return answer, content, records
+
+    def _where(self) -> str:
+        return f"page {self.page}: " if self.page > 1 else ""
+
+    # pages asked for by a number
+
+    def _counted(self, paging: OffsetPaging | PagePaging) -> Iterator[list[Any]]:
+        known = paging.total is not None or paging.total_header is not None
+        yield from self._to_total(paging) if known else self._to_empty(paging)
+
+    def _sent(self, paging: OffsetPaging | PagePaging, offset: int) -> dict[str, Any]:
+        if isinstance(paging, OffsetPaging):
+            return {paging.offset: offset, paging.limit: paging.size}
+        size = {paging.size_param: paging.size} if paging.size_param else {}
+        return {paging.page: paging.first + self.page} | size
+
+    def _check_size(self, paging: OffsetPaging | PagePaging, records: list[Any]) -> None:
+        if paging.size and len(records) > paging.size:
+            raise RestError(f"{self._where()}{len(records)} rows where {paging.size} were asked for: the API ignores the "
+                            "paging values")
+
+    def _to_empty(self, paging: OffsetPaging | PagePaging) -> Iterator[list[Any]]:
+        """No total: until a page is empty. A page shorter than asked for is the last, or the API caps its pages: the
+        next offset follows the rows received, which reads both whole."""
+        offset, cap, before = 0, paging.size, None
+        capped = False
+        while True:
+            _, _, records = self._next(self._sent(paging, offset), before=before)
+            self._check_size(paging, records)
+            if not records:
+                return
+            if before is not None and cap and len(before) < cap:  # rows after a short page
+                if capped or isinstance(paging, PagePaging):
+                    raise RestError(f"page {self.page - 1} had fewer than {cap} rows, yet page {self.page} has some: rows "
+                                    "may be missing. Lower `size` to what the API allows, or give `total`")
+                capped, cap = True, len(before)
+            # Not a cap but rows left out of the pages: the offsets then overlap, or the lengths differ.
+            if capped and (len(records) > cap or _keys(records) & _keys(before)):
+                raise RestError(f"{self._where()}the pages' lengths vary: the API leaves rows out of them. Give `total` "
+                                "with `hidden_rows: true`")
+            yield records
+            before = records
+            offset += len(records)
+
+    def _to_total(self, paging: OffsetPaging | PagePaging) -> Iterator[list[Any]]:
+        """Until the total is read, and no further."""
+        size = paging.size or 0  # the schema asks for it with a total
+        hidden = isinstance(paging, OffsetPaging) and paging.hidden_rows
+        before: list[Any] | None = None
+        total: int | None = None
+        probe: tuple[int, set[str]] | None = None
+        while True:
+            offset = self.page * size
+            answer, content, records = self._next(self._sent(paging, offset), before=before)
+            self._check_size(paging, records)
+            now = self._total(paging, answer, content)
+            if total is not None and now < total:
+                raise RestError(f"{self._where()}the total went from {total} to {now}: rows were deleted while they were "
+                                "read, and others may have been missed. Try again")
+            if total is not None and now > total:
+                self.client.note(f"the total went from {total} to {now} while the pages were read: a row may be missing "
+                                 "or there twice")
+            total = now
+            if self.count > total:
+                raise RestError(f"{self.count} rows where the API counts {total}: that is not the number of rows of all the "
+                                "pages, or the API ignores the paging values")
+            yield records
+            if probe is not None and probe[1]:
+                self._check_probe(probe, before or [], records)
+                probe = probe[0], set()
+            if hidden and probe is None and 0 < len(records) < min(size, total - offset):
+                # Rows the account may not read, or a page the API cuts shorter than asked for? What follows the
+                # rows received is then in no page: asked for once.
+                _, content = self._ask(self._sent(paging, offset + len(records)))
+                found = [] if content is MISSING else _records(content, self.request)
+                probe = len(records), _keys(found) - _keys(records)
+            before = records
+            if self.page * size < total:
+                continue
+            if probe is not None and probe[1]:
+                self._check_probe(probe, [], [])
+            if self.count < total:
+                message = f"{self.count} rows where the API counts {total}"
+                if not hidden:
+                    raise RestError(f"{message}: lower `size` to what it allows" + (
+                        ", or set `hidden_rows: true` if the account may not read them all"
+                        if isinstance(paging, OffsetPaging) else ""))
+                self.client.note(message)
+            elif self.page == 1 and records:
+                # A `total` that is the page's own count says the same thing: only a next page can tell.
+                _, _, more = self._next(self._sent(paging, len(records)), before=before, past_the_end=True)
+                if more:
+                    raise RestError(f"the API counts {total} rows, yet there are more after them: that is not the number "
+                                    "of rows of all the pages")
+            return
+
+    @staticmethod
+    def _check_probe(probe: tuple[int, set[str]], *pages: list[Any]) -> None:
+        if probe[1] - _keys([r for page in pages for r in page]):
+            raise RestError(f"the API gives at most {probe[0]} rows a page: lower `size` to that, or rows are missing")
+
+    def _total(self, paging: OffsetPaging | PagePaging, answer: _Answer, content: Any) -> int:
+        found = _at(content, paging.total) if paging.total is not None else answer.headers.get(paging.total_header)
+        if not isinstance(found, bool) and re.fullmatch(r"[0-9]{1,18}", str(found).strip()):
+            return int(found)
+        raise RestError(f"{self._where()}no number of rows at `{paging.total or paging.total_header}`: the last page is "
+                        "unknown")
+
+    # pages the API leads to
+
+    def _linked(self, paging: NextLinkPaging | LinkHeaderPaging | CursorPaging) -> Iterator[list[Any]]:
+        sent: dict[str, Any] = {}
+        link: str | None = None
+        before: list[Any] | None = None
+        seen: set[str] = set()
+        while True:
+            answer, content, before = self._next(sent, link, before)
+            yield before
+            if isinstance(paging, CursorPaging):
+                target = self._cursor(paging, content)
             else:
-                target = _at(content, paging.path)
+                target = (self._link(answer) if isinstance(paging, LinkHeaderPaging) else _at(content, paging.path))
+            if target is MISSING and self.page == 1 and before:
+                self._no_trace(paging, len(before))
             if target is MISSING or target is None or target == "":
                 return
-            if not isinstance(target, str):
-                raise client.error(f"{where}`path: {paging.path}` is not an address")
-            link = key = client.follow(target, answer.url, "the next page")
-            seen.add(answer.url)
-        if key in seen:
-            raise client.error(f"page {page} leads back to a page already read: the paging never ends")
-        seen.add(key)
+            if isinstance(paging, CursorPaging):
+                sent, key = {paging.param: target}, str(target)
+            else:
+                if not isinstance(target, str):
+                    raise RestError(f"{self._where()}`path: {paging.path}` is not an address")
+                link = key = self.client.follow(target, answer.url, "the next page")
+                seen.add(answer.url)
+            if key in seen:
+                raise RestError(f"page {self.page} leads back to a page already read: the paging never ends")
+            seen.add(key)
+
+    def _link(self, answer: _Answer) -> Any:
+        """The next page's address, None when the header names none, MISSING without a header."""
+        headers = answer.headers.get_all("Link")
+        return _next_in_header(headers) if headers else MISSING
+
+    def _cursor(self, paging: CursorPaging, content: Any) -> Any:
+        more = None if paging.more is None else _at(content, paging.more)
+        if paging.more is not None and not isinstance(more, bool):
+            raise RestError(f"{self._where()}`more: {paging.more}` is not true or false in the answer")
+        if more is False:
+            return None
+        token = _at(content, paging.cursor)
+        if more is True and (token is MISSING or token is None or token == ""):
+            raise RestError(f"{self._where()}more pages, but no cursor at `{paging.cursor}`")
+        if isinstance(token, bool | dict | list):
+            raise RestError(f"{self._where()}`cursor: {paging.cursor}` is not a text or a number")
+        return token
+
+    def _no_trace(self, paging: NextLinkPaging | LinkHeaderPaging | CursorPaging, rows: int) -> None:
+        """The first page says nothing of a next one, not even that there is none: a wrong path looks like this."""
+        what = ("no Link header" if isinstance(paging, LinkHeaderPaging) else
+                f"nothing at `{paging.path if isinstance(paging, NextLinkPaging) else paging.cursor}`")
+        if paging.size and rows >= paging.size:
+            raise RestError(f"the first page is full ({rows} rows) and has {what}: whether there are others is unknown. "
+                            "Check `paging`")
+        self.client.note(f"the first page has {what}: it is read as the only one. Check `paging`"
+                         + ("" if paging.size else ", and give its `size` so that a full page is an error"))
 
 
-def _parsed(client: _Client, answer: _Answer, request: Request, where: str) -> Any:
-    """The page's JSON, MISSING for a 204; an error the API reports in it is raised."""
+class _NotFinite(ValueError):
+    """NaN or Infinity, which some writers put in JSON."""
+
+
+def _not_finite(_: str) -> None:
+    raise _NotFinite
+
+
+def _whole_text(value: Any) -> Any:
+    """``value`` with each half character replaced (U+FFFD): an API that cut a text in the middle of an emoji leaves one,
+    and no database takes it."""
+    if isinstance(value, dict):
+        return {_whole_text(k): _whole_text(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_whole_text(v) for v in value]
+    return _SURROGATE.sub("\ufffd", value) if isinstance(value, str) else value
+
+
+def _parsed(client: _Client, answer: _Answer, request: Request) -> Any:
+    """The page's JSON, numbers with their digits, MISSING for a 204; an error the API reports in it is raised."""
     if answer.status == 204:
         return MISSING
     try:
-        content = json.loads(answer.body, parse_constant=lambda _: None)
-    except (ValueError, RecursionError):
+        content = json.loads(answer.body, parse_float=Decimal, parse_constant=_not_finite)
+        if re.search(rb"\\u[dD][89a-fA-F]", answer.body):
+            content = _whole_text(content)
+    except _NotFinite:
+        raise RestError("the answer holds NaN or Infinity, which is not a value") from None
+    except (ValueError, ArithmeticError, RecursionError):
         kind = (answer.headers.get_content_type() or "").lower()
-        raise client.error(f"{where}the answer is not JSON" + (f" ({kind})" if "json" not in kind else "")) from None
+        raise RestError("the answer is not JSON" + (f" ({kind})" if "json" not in kind else "")) from None
     path = request.error or ("errors" if request.graphql is not None else None)
     if path is not None:
         found = _at(content, path)
         if found is not MISSING and found not in (None, "", [], {}, False):
             first = found[0] if isinstance(found, list) else found
             text = _at(first, "message") if isinstance(first, dict) else first
-            reason = " ".join(client.clean(text).split())[:_REASON_MAX] if isinstance(text, str) else ""
-            raise client.error(f"{where}the API reports an error" + (f": {_CONTROL.sub('', reason)}" if reason else ""))
+            raise RestError(f"the API reports an error{client.said(text)}")
     return content
-
-
-def _total(client: _Client, paging: OffsetPaging | PagePaging, answer: _Answer, content: Any) -> int | None:
-    if paging.total is None and paging.total_header is None:
-        return None
-    found = _at(content, paging.total) if paging.total is not None else answer.headers.get(paging.total_header)
-    if not isinstance(found, bool) and re.fullmatch(r"[0-9]{1,18}", str(found).strip()):
-        return int(found)
-    raise client.error(f"no number of rows at `{paging.total or paging.total_header}`: the last page is unknown")

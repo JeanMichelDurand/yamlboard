@@ -82,12 +82,14 @@ fields:
 
 - `sysparm_limit` is the number of rows of a page, [10,000 by default][limit]; `sysparm_offset` is the number to skip.
 - `X-Total-Count` is the number of rows the query finds. It [counts rows the account may not read][acl], which the pages
-  leave out: `hidden_rows: true` accepts fewer rows than the total, and the [run log](run-log.md) says how many. It
-  would accept as well an instance that returns shorter pages than `size` asks for: keep `size` at 1000.
+  leave out: `hidden_rows: true` accepts fewer rows than the total, and the log has a warning with both numbers. The first page that is shorter than
+  `size` is checked with one more request, so that an instance that gives fewer rows a page is an error and not taken for
+  hidden rows.
 - `ORDERBYsys_id` keeps the rows in one order, [so that none is read twice][order] or missed. A record created
   or deleted between two pages can still move the others: read closed periods when the count must be exact.
 - ServiceNow also gives the next page in a [`Link` header][rest]. `paging: {type: link_header}`, with `sysparm_limit`
-  in `query`, follows it. An answer without the header would then look like the last page.
+  in `query`, follows it. Give it `size` too, the same number: a full first
+  page without the header is then an error.
 - An administrator can [limit the requests of an hour][rate]. ServiceNow then answers 429 with the time to wait; over
   30 seconds, the report shows it as an error.
 
