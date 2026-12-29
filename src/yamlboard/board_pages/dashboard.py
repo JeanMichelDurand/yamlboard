@@ -130,7 +130,10 @@ def make(doc: dict) -> None:
 def start(d: Dashboard | None) -> None:
     """Edit ``d``, or a new dashboard."""
     try:
-        drafts.new() if d is None else drafts.take(d)
+        if d is None:
+            drafts.new()
+        else:
+            drafts.take(d)
     except (editing.EditError, OSError, DashboardError) as e:
         state["dashboard_msg"] = f"This dashboard cannot be edited: {e}"
 
@@ -529,8 +532,7 @@ def chart_settings(cell: Cell) -> None:
         st.caption(cell.error or f"No report `{cell.report}` can be shown here. Saving keeps this chart as it is.")
         return
     plan = dashboards.plan(cell, report, own(cell).over(shared()), variables())
-    columns = st.columns(3)
-    with columns[0]:
+    with st.container(gap="small"):
         title()
         modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else [])]
         if len(modes) > 1:
@@ -543,7 +545,7 @@ def chart_settings(cell: Cell) -> None:
                 state[k + "chart"] = state[k + "e:chart"]
 
             st.selectbox("Chart", list(ChartType), key=k + "e:chart", format_func=chart_name, on_change=set_chart)
-    with columns[1]:
+
         def pick(label: str, name: str, value: str | None, fields: list[str], none: str, **more: Any) -> None:
             state[k + f"e:{name}"] = UNSET if value is None else value
             options = [UNSET, *fields] if value is None or value in fields else [UNSET, value, *fields]
@@ -562,7 +564,7 @@ def chart_settings(cell: Cell) -> None:
             pick("Split by", "column", plan.column,
                  [f.name for f in report.fields if f.groupable_columns and f.name != plan.row], "Nothing", disabled=alone,
                  help="One colour for each value. Not with several values shown, nor on a pie or a donut.")
-    with columns[2]:
+    with st.expander("Period and grain"):
         tune(cell, report, plan)
 
 
@@ -576,7 +578,9 @@ if draft:
     save_slot = edit_head.container(horizontal=True, width="content", gap="small", vertical_alignment="bottom")
     conflict = st.container()
     edit_grid = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
-    arrange()
+    editor_side, settings_side = st.columns([7, 3], gap="medium")
+    with editor_side:
+        arrange()
     by_key = cells_now()
     init()
     ready = bool(state[P + "layout"])
@@ -600,10 +604,12 @@ if draft:
         with conflict.container(border=True):
             st.warning(f"Not saved: {why}. Your changes are still here.", icon=":material/sync_problem:")
             st.button("Save mine as a copy", key="dashboard:copy", on_click=save, args=(True,), type="primary")
-    if (picked := by_key.get(state.get(P + "selected"))) is not None:
-        with st.container(border=True):
+    with settings_side.container(border=True):  # beside the grid: seen without scrolling
+        if (picked := by_key.get(state.get(P + "selected"))) is not None:
             st.markdown(f"**{title_of(picked)}**: what this chart shows")
             chart_settings(picked)
+        else:
+            st.caption("Click a chart to set what it shows." if ready else "Add a report: its settings open here.")
     st.subheader("Preview", anchor=False)
 
 # --- the dashboard's settings and variables, above the grid ----------------------------------------------------

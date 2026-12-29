@@ -116,7 +116,7 @@ CSS = """
           color: var(--st-text-color); container-type: inline-size; flex-wrap: wrap; position: relative; }
 .lists { flex: 1 1 200px; max-width: 280px; min-width: 0; }
 .board { flex: 4 1 380px; min-width: 0; }
-@container (max-width: 640px) { .lists { max-width: none; } ul { max-height: 180px !important; } }
+@container (max-width: 595px) { .lists { max-width: none; } ul { max-height: 180px !important; } }
 h4 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
 section + section { margin-top: 16px; }
 ul { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
@@ -139,8 +139,8 @@ button:hover:not(:disabled) { color: var(--st-primary-color); }
 button:disabled { opacity: 0.4; cursor: default; }
 :focus-visible { outline: 2px solid var(--st-primary-color); outline-offset: 1px; }
 .tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 8px; }
-.tools button { border-color: var(--st-border-color); }
-.tools .name { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools button { font-size: 13px; border-color: var(--st-border-color); }
+.tools .name { flex: 1 0 100%; min-height: 1.5em; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .area { position: relative; min-height: 180px; border: 1px dashed var(--st-border-color); padding: 8px;
         border-radius: var(--st-base-radius, 8px); background: var(--st-secondary-background-color); }
 .area.over { border-color: var(--st-primary-color); }
@@ -276,6 +276,15 @@ function makeEditor(root) {
   }
 
   // --- drawing
+  // A part is replaced only when it changed: a rerun between a press and its release would take the button away, and
+  // the click with it.
+  let drawn = {}
+  function changed(part, ...shown) {
+    const now = JSON.stringify(shown)
+    if (drawn[part] === now) return false
+    drawn[part] = now
+    return true
+  }
   function draw() {
     if (ed.drag) { ed.waiting = true; return }  // a drag outlives a rerun: drawn when it ends
     ed.waiting = false
@@ -292,7 +301,10 @@ function makeEditor(root) {
     $(".worklist").hidden = !ed.data.worklist.length
     find.hidden = ed.data.reports.length <= 8
     grid.style.gridTemplateColumns = "repeat(" + ed.data.columns + ", minmax(0, 1fr))"
-    grid.replaceChildren(...ed.cards.map(drawCard))
+    if (changed("grid", ed.cards.map((c) => [c.key, c.title, c.kind, widthOf(c), heightOf(c)]), ed.data.columns)) {
+      grid.replaceChildren(...ed.cards.map(drawCard))
+    }
+    for (const el of grid.children) el.classList.toggle("on", el.dataset.key === ed.selected)
     $(".none").textContent = ed.cards.length ? "" : "Drag a report here, or press + beside it."
     drawTools()
     if (held) {
@@ -307,6 +319,7 @@ function makeEditor(root) {
   }
 
   function drawList(ul, entries, none) {
+    if (!changed(none, entries)) return
     ul.replaceChildren(...entries.map((entry) => {
       const li = document.createElement("li")
       li.className = "item"
@@ -325,7 +338,7 @@ function makeEditor(root) {
 
   function drawCard(c, i) {
     const el = document.createElement("div")
-    el.className = "card" + (c.key === ed.selected ? " on" : "")
+    el.className = "card"
     el.dataset.key = c.key
     el.tabIndex = 0
     el.setAttribute("role", "listitem")
@@ -364,6 +377,7 @@ function makeEditor(root) {
   // The same changes without a drag and without a keyboard, on the selected chart.
   function drawTools() {
     const i = at(ed.selected), c = ed.cards[i], key = ed.selected
+    if (!changed("tools", key, i, ed.cards.length, c && [c.title, widthOf(c), heightOf(c)], ed.data.columns)) return
     const tool = (label, glyph, off, act) => {
       const b = button(label, glyph, act)
       b.disabled = !c || off()
@@ -372,10 +386,10 @@ function makeEditor(root) {
     $(".tools").replaceChildren(text("span", "name", c ? c.title : ed.cards.length ? "Select a chart" : ""),
       tool("Move earlier", "\u2190", () => i === 0, () => move(key, i - 1)),
       tool("Move later", "\u2192", () => i === ed.cards.length - 1, () => move(key, i + 1)),
-      tool("Narrower", "W \u2212", () => widthOf(c) === 1, () => resize(key, widthOf(c) - 1, heightOf(c))),
-      tool("Wider", "W +", () => widthOf(c) === ed.data.columns, () => resize(key, widthOf(c) + 1, heightOf(c))),
-      tool("Lower", "H \u2212", () => heightOf(c) === ed.data.heights[0], () => step(key, 0, -1)),
-      tool("Higher", "H +", () => heightOf(c) === ed.data.heights[1], () => step(key, 0, 1)),
+      tool("Narrower", "Narrower", () => widthOf(c) === 1, () => resize(key, widthOf(c) - 1, heightOf(c))),
+      tool("Wider", "Wider", () => widthOf(c) === ed.data.columns, () => resize(key, widthOf(c) + 1, heightOf(c))),
+      tool("Shorter", "Shorter", () => heightOf(c) === ed.data.heights[0], () => step(key, 0, -1)),
+      tool("Taller", "Taller", () => heightOf(c) === ed.data.heights[1], () => step(key, 0, 1)),
       tool("Remove", "\u00d7", () => false, () => remove(key)))
   }
 
@@ -511,6 +525,7 @@ function makeEditor(root) {
   function end() {
     const d = ed.drag
     ed.drag = null
+    if (d.on) drawn = {}  // what a drag left on the cards is drawn over
     d.away()
     d.ghost?.remove()
     d.el.classList.remove("moving")

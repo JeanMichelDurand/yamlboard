@@ -82,8 +82,15 @@ class Editor:
     def item(self, title):
         return self.page.locator(".item").filter(has=self.page.get_by_text(title, exact=True))
 
+    def box(self, target):
+        """Where ``target`` is; a rerun may replace it while it is asked."""
+        until = time.monotonic() + 15
+        while not (box := target.bounding_box()) and time.monotonic() < until:
+            self.page.wait_for_timeout(10)
+        return box
+
     def centre(self, target):
-        b = target.bounding_box()
+        b = self.box(target)
         return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
 
     def grab(self, target, x, y):
@@ -98,7 +105,7 @@ class Editor:
         self.page.mouse.up()
 
     def left_of(self, card):
-        b = card.bounding_box()
+        b = self.box(card)
         return b["x"] + 8, b["y"] + 12
 
     def focused(self):
@@ -237,7 +244,7 @@ def test_everything_from_buttons(editor):
     e.card("Orders").click()
     tool.click()
     e.titles("Stock", "Orders", "Margin")
-    for name in ("Wider", "Wider", "Higher"):
+    for name in ("Wider", "Wider", "Taller"):
         e.page.locator(".tools").get_by_role("button", name=name, exact=True).click()
     e.python(lambda t: (t["cards"][1]["width"], t["cards"][1]["height"]) == (3, 350))  # one rerun can take several
     assert e.page.locator(".tools").get_by_role("button", name="Wider", exact=True).is_disabled()
@@ -287,6 +294,20 @@ def test_a_rerun_during_a_drag_does_not_lose_it(editor):
     assert e.focused() == "Orders"
 
 
+def test_a_rerun_during_a_click_does_not_lose_it(editor):
+    e = editor()
+    add = e.item("Sales").get_by_role("button")
+    held = add.element_handle()
+    e.card("Stock").click()  # its answer comes back while the button is held
+    e.page.mouse.move(*e.centre(add))
+    e.page.mouse.down()
+    e.python(lambda t: t["selected"] == "c1", "the page heard of the click before")
+    e.page.wait_for_timeout(500)
+    assert held.evaluate("b => b.isConnected")
+    e.page.mouse.up()
+    e.titles("Orders", "Stock", "Margin", "Sales")
+
+
 def test_the_page_can_replace_the_layout(editor):
     e = editor()
     e.card("Orders").focus()
@@ -311,11 +332,16 @@ def test_a_finger_drags_from_the_grip_and_scrolls_elsewhere(editor, browser):
             touch.send("Input.dispatchTouchEvent", {"type": "touchMove" if i else "touchStart",
                                                     "touchPoints": [{"x": x, "y": y}]})
             e.page.wait_for_timeout(20)
+        e.page.wait_for_timeout(200)  # at rest, not a flick: Chromium takes a tap on a list still gliding as "stop"
         touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
     x, y = e.centre(e.item("Report 1").locator(".title"))
     swipe((x, y), (x, y - 100))
-    assert e.page.locator(".reports").evaluate("ul => ul.scrollTop") > 20 and e.told()["changes"] == 0
+    until = time.monotonic() + 15  # the browser scrolls after the touch, not during it
+    while e.page.locator(".reports").evaluate("ul => ul.scrollTop") <= 20:
+        assert time.monotonic() < until, "the list did not scroll"
+        e.page.wait_for_timeout(30)
+    assert e.told()["changes"] == 0
     e.card("Margin").scroll_into_view_if_needed()
     swipe(e.centre(e.card("Margin").locator(".grip")), e.left_of(e.card("Orders")))
     e.titles("Margin", "Orders", "Stock")

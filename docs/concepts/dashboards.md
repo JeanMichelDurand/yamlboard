@@ -17,8 +17,8 @@ Start the board with `yamlboard run REPORTS --edit`, open *Dashboards*, then:
 
 1. Press **New dashboard**, and name it.
 2. Drag a report from the list onto the grid, or press **+** beside it.
-3. Click a chart to set what it shows: its title, the chart, the values, the grouping, the period. The charts below the
-   editor are the real ones.
+3. Click a chart to set what it shows, beside the grid: its title, the chart, the values, the grouping, the period. The
+   charts below the editor are the real ones.
 4. Drag a chart to move it, or its corner to resize it. From the keyboard: arrows move the selected chart, Shift and
    arrows resize it, Delete removes it. The buttons above the grid do the same.
 5. Press **Save**. The file is written in `dashboards/`, and the board shows it.

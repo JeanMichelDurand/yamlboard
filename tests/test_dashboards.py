@@ -364,6 +364,7 @@ def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
     at = editing_board
     at.button(key="dashboard:new").click().run()
     assert at.title[0].value == "New dashboard" and at.button(key="dashboard:write").disabled
+    assert "None" not in [m.value.strip("`") for m in at.markdown]  # an expression alone on its line is written on the page
     assert {"report:sales", "report:planning"} <= {c.key for c in arranged["reports"]}
     arranged["to"] = lambda layout: replace(layout, cards=(report_card("1"), replace(report_card("2"), width=2)),
                                             selected="new-1")
