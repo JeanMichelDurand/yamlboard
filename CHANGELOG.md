@@ -1,14 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-29)
 
 ### Added
 - **Project activity report pack**, `examples/project-activity`: missing timesheets (with its alerts), time logged
   against estimate, progress of the backlog, schedule, and a dashboard of the four. It runs with no setup on made-up
   data; the files of `snippets/` are what to replace with your tables. Hours off (whole or part days), and each person's
-  first and last day, are not counted as missing. Only the timesheets name people. Tried on
-  DuckDB and SQLite; its joined example with MySQL, Oracle and ServiceNow only on stand-ins. See
-  `docs/how-to/project-activity.md`.
+  first and last day, are not counted as missing. Only the timesheets name people. Its queries were tried on DuckDB,
+  SQLite, Oracle 23 and MySQL; its joined example only on stand-ins. See `docs/how-to/project-activity.md`.
 - **Gantt charts.** A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: each
   row on its line, coloured by a field, over what was planned, with a line for now. In reports and in dashboard cells,
   with Vega-Lite and with Plotly. See `docs/concepts/views.md`.
@@ -48,12 +47,16 @@
 - *Put … on a second axis*, under the measures: one click gives the last measure its own scale,
   as a line over the columns.
 - **`yamlboard dev`: *Save* writes the connection too.** It creates `datasources.yml`, or adds a line to it when the
-  connection is not there. Existing lines are never changed, and a password typed in is written as `${VAR}`. See
+  connection is not there. Existing lines are never changed, and a password typed in is written as `${VAR}`. A database
+  file is written with its whole path. See
   `docs/concepts/dev-app.md`.
 
 ### Fixed
 - The board and the dashboards failed on every report with an alert that has a `remind` (`remind: not a duration`), since
   1.8.0.
+- **MySQL with its default settings: every chart grouped by a date failed** (error 1055, `only_full_group_by`). The tests
+  ran on MariaDB alone, which allows it; they now run on MySQL 8.4 too.
+- MySQL and MariaDB: `yamlboard test` failed on a column named by a word they reserve, such as `rank` or `key`.
 - **Oracle: a `TIMESTAMP WITH TIME ZONE` field was hours off**, in every view, export and alert, with no error: the driver
   drops its zone. It is now converted to UTC by the database, so **such a field shows other hours, and some rows move to
   another day**. A report whose SQL already converts it does not change.

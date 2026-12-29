@@ -969,8 +969,9 @@ def servers(tmp_path):
     exec_all(db_url("mariadb"), "drop table if exists yb_src_my",
              "create table yb_src_my (id int, hours decimal(8,2), seen datetime, d date, f double, big bigint unsigned, "
              "spent time, txt text)",
-             "insert into yb_src_my select seq, seq / 4, '2026-01-01 08:00:00' + interval seq day, '2026-01-01', 0.5, "
-             "18446744073709551615, '01:30:00', 'é' from seq_1_to_2000")
+             "insert into yb_src_my values " + ", ".join(
+                 f"({i}, {i} / 4, '2026-01-01 08:00:00' + interval {i} day, '2026-01-01', 0.5, 18446744073709551615, "
+                 "'01:30:00', 'é')" for i in range(1, 2001)))
     yield tmp_path
     exec_all(db_url("postgres"), "drop table yb_src_pg")
     exec_all(db_url("mariadb"), "drop table yb_src_my")

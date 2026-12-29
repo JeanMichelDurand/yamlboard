@@ -314,6 +314,28 @@ def test_snowflake_aggregate_sql():
     assert stmt.sql.endswith("LIMIT 10")
 
 
+def test_mysql_sorts_a_grain_by_what_it_can_tell_is_grouped():
+    """Error 1055 under MySQL's default sql_mode for `key IS NULL`; a query without groups must not aggregate."""
+    d = DIALECTS["mysql"]
+    key = d.trunc(Grain.MONTH, "`d`")
+    assert d.asc_group(key) == f"min({key}) IS NULL, {key}" and "min(" not in d.asc(key)
+
+
+@pytest.mark.db("mariadb")
+def test_mariadb_data_tests_on_reserved_names(tmp_path):
+    """MySQL reserves rank and groups, MariaDB does not; both reserve key."""
+    from yamlboard import data_tests
+    names = ("rank", "groups", "key", "Plain")
+    report = Report.model_validate({
+        "id": "r", "title": "R", "sql": "select " + ", ".join(f"1 as `{n}`" for n in names),
+        "result_columns": [{"name": n, "type": "integer"} for n in names],
+        "tests": [{"not_null": ["rank", "groups", "key", "Plain"]}, {"unique": ["rank", "key"]},
+                  {"accepted_values": {"groups": [1]}}]})
+    engine = engine_for(db_url("mariadb"))
+    checks = data_tests.build(report, dialect_of(engine), {})
+    assert len(checks) == 6 and all(run(engine, c.statement).iloc[0, 0] == 0 for c in checks)
+
+
 def test_a_median_report_is_refused_on_mariadb(tmp_path):
     (tmp_path / "orders.yml").write_text(yaml.safe_dump(_report_yaml("sqlite")), encoding="utf-8")
     (tmp_path / "datasources.yml").write_text('db: "mariadb+pymysql://u:${NOT_SET}@host/db"\n', encoding="utf-8")

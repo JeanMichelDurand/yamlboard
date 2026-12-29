@@ -19,6 +19,7 @@ from urllib.parse import quote
 import yaml
 from sqlalchemy import make_url
 
+from yamlboard.discover import _UNQUOTES_DATABASE, _sqlite_url
 from yamlboard.engine import _ENV, _placeholders, _restore, expand_env, read_datasources
 from yamlboard.schema import DATASOURCES_FILE
 
@@ -113,10 +114,28 @@ def _harmless(odbc: str) -> Any:
     return odbc if pairs is None else tuple((k, m[3]) for m in pairs if m[2] and (k := m[2].lower()) in _HARMLESS)
 
 
+def absolute(url: str) -> str:
+    """``url`` with the whole path of the database file it names: a relative one is read from the directory yamlboard
+    is started in, so elsewhere it is missing, or another file of the same name. Kept as written: ``~``, a path that
+    starts with a ``${VAR}``, no file of this machine (in memory, MotherDuck, ``s3://``)."""
+    m = re.match(r"((?:duckdb|sqlite|excel)(?:\+\w+)?:///)(file:)?([^?]*)", url)
+    if not m or not m[3] or m[3].startswith((":", "/", "~", "$")) or os.path.isabs(m[3]) or (
+            re.match(r"[A-Za-z][\w+.-]+:", m[3])):
+        return url
+    name = re.sub(r"^(\./+)+", "", m[3])  # a ``..`` stays: what it follows may be a link
+    if m[2]:
+        here = _sqlite_url(os.getcwd()).removeprefix("sqlite:///file:").partition("?")[0]
+        path = f"{here.rstrip('/')}/{name}"
+    else:
+        here = os.getcwd()
+        path = os.path.join(quote(here, safe="/:\\") if _UNQUOTES_DATABASE else here, name)
+    return url if "?" in path else f"{m[1]}{m[2] or ''}{path}{url[m.end():]}"
+
+
 def _parts(url: str) -> tuple[Any, dict[str, str]]:
     """What tells one connection from another, without its passwords nor how DuckDB opens the file; and its MotherDuck
     token when its value is known, as it says whose account it is."""
-    full = _ENV.sub(lambda m: os.environ.get(m.group(1), f"ybvar{m.group(1)}"), url)
+    full = _ENV.sub(lambda m: os.environ.get(m.group(1), f"ybvar{m.group(1)}"), absolute(url))
     try:
         u = make_url(full)
     except Exception:  # noqa: BLE001 — unparsable (a ${PORT} that is not set): compared as written
@@ -192,7 +211,7 @@ def works(change: Change, url: str) -> bool:
     """Whether the line written connects as ``url`` does, with the variables this process has."""
     try:
         written = yaml.safe_load(change.line or "")[change.name]
-        return make_url(expand_env(written)) == make_url(expand_env(url))
+        return make_url(expand_env(written)) == make_url(expand_env(absolute(url)))
     except Exception:  # noqa: BLE001 — a variable not set, or whose value breaks the URL
         return False
 
@@ -223,7 +242,7 @@ def plan(path: Path, name: str, url: str, report: Path | None = None) -> Change:
         return Change(path, name if name in there else there[0])
     if name in entries:
         name = _free(re.split(r"[+:]", url, maxsplit=1)[0], entries)
-    written, variables = without_secrets(url, name, _ENV.findall(path.read_text(encoding="utf-8")) if path.exists() else ())
+    written, variables = without_secrets(absolute(url), name, _ENV.findall(path.read_text(encoding="utf-8")) if path.exists() else ())
     line = f"{_key(name)}: {json.dumps(written, ensure_ascii=False)}\n"
     if entries and not path.exists():
         line = f'default: "{MEMORY}"\n{line}'

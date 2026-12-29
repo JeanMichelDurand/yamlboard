@@ -2,12 +2,12 @@
 # Each source runs on its own datasource, in that database's SQL; `sql` then joins their rows in DuckDB.
 id: project_costs
 title: Project costs
-description: Hours logged against each project's budget
+description: Hours logged on each project, and their cost at its hourly rate
 parameters:
   - {name: start, type: date, label: From, required: true}
   - {name: end, type: date, label: To, required: true}
 ranges:
-  - {start: start, end: end, label: Period, default: last_6_months}
+  - {start: start, end: end}
 sources:
   logged:
     datasource: timelog

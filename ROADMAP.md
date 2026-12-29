@@ -102,10 +102,11 @@ month or more); sizes are estimates.
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
+| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
+| Edit a report from its own page, in a popup of `yamlboard dev`, with forms for its fields and chart | Change a report where it is read, without going to its YAML | P1 | L |
 | Optional storage in PostgreSQL | What the rest of this version needs. Without it, the board works as today | P1 | L |
 | Each report reopens as its reader left it, on any machine | Today the state stays in one browser | P1 | M |
 | Personal and shared dashboards | People build their own, and share the good ones | P1 | L |
-| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
 | "Send to dashboard" on a report, into a worklist the editor opens | Collect charts while exploring, arrange them later | P1 | M |
 | Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
 | InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
@@ -116,7 +117,9 @@ month or more); sizes are estimates.
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
 
-- Embedding, left from 1.8, comes first, with the reader identity and the Snowflake and Databricks apps.
+- The dashboard editor and the report popup come first: creating and setting up reports and dashboards by hand is the
+  weakest part of yamlboard today.
+- Embedding, left from 1.8, comes next, with the reader identity and the Snowflake and Databricks apps.
 - Reports stay files in Git. The storage holds people's states and dashboards, never a report's SQL or its results.
 - A shared dashboard shows each reader only the reports and rows they may see.
 - Storage and datasources are separate work: neither waits for the other.

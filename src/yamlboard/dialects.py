@@ -138,6 +138,10 @@ class Dialect:
         """Ascending, NULL last: DuckDB's, PostgreSQL's, Oracle's and Snowflake's own order."""
         return expr
 
+    def asc_group(self, key: str) -> str:
+        """``asc`` of one of the statement's own ``GROUP BY`` keys."""
+        return self.asc(key)
+
     def desc_nulls_last(self, expr: str) -> str:
         return f"{expr} DESC NULLS LAST"
 
@@ -455,6 +459,9 @@ class MariaDB(Dialect):
     def quote(self, ident: str) -> str:
         return "`" + ident.replace("`", "``") + "`"
 
+    def ref(self, ident: str) -> str:
+        return self.quote(ident)  # a column's name ignores case here, and MySQL reserves more words (rank, groups)
+
     def trunc(self, grain: Grain, expr: str) -> str:
         return _MARIADB_GRAINS[grain].format(x=expr)
 
@@ -473,6 +480,11 @@ class MariaDB(Dialect):
 
     def asc(self, expr: str) -> str:
         return f"{expr} IS NULL, {expr}"  # NULL sorts first ascending here
+
+    def asc_group(self, key: str) -> str:
+        # MySQL's default sql_mode (ONLY_FULL_GROUP_BY) does not see that `key IS NULL` is a grouped value when the key
+        # is an expression, as a grain is (error 1055). A group's rows all have the same key: min() is that key.
+        return f"min({key}) IS NULL, {key}"
 
     def integer(self, expr: str) -> str:
         return f"CAST({expr} AS SIGNED)"
