@@ -33,7 +33,7 @@ def save_file(rid: str) -> None:
         if change and (named := yaml.safe_load(text).get("datasource", "default")) != change.name:
             if new and (renamed := dev_datasources.renamed(text, change.name)):
                 text = renamed
-                notes.append(("info", f"The report reads the datasource `{change.name}`: `{named}` is another one."))
+                notes.append(("info", f"The report now reads `{change.name}`: `{named}` is already another connection."))
             else:
                 notes.append((
                     "warning", (f"The report still reads the datasource `{named}`. This connection is `{change.name}`: "
