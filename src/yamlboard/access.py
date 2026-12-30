@@ -302,7 +302,7 @@ def load(folder: str | Path | None) -> Access | None:
     if not found:
         return None
     path = found[0]
-    if not path.is_file():
+    if not os.path.isfile(path):
         raise AccessError(f"{path}: not a file. Without its rules every report would show: put the file there, or remove it")
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
