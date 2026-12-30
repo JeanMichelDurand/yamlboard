@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import traceback
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -80,7 +81,7 @@ class Run:
     not_delivered: bool = False
     left_out: int = 0  # people not written to, for `operations`
     in_a_row: int = 0
-    unposted: set[str] = field(default_factory=set)  # the mailings with a channel to try again
+    unposted: set[str] = field(default_factory=set)  # the mailings to try again, whoever was written to: a channel, or an error
 
     @property
     def notes(self) -> bool:
@@ -218,20 +219,35 @@ class Run:
         for email, who in people:
             if self.in_a_row >= FAILURES_IN_A_ROW:
                 return False
-            with logs.context(sub=who.person.subject, email=who.person.email):
-                message = self.message(m, email, who, read)
-            if message is None:
-                whole = False
-            elif isinstance(message, str):
-                self.left(m, email, message)
-                self.deal(m, email)
-            elif self.notes and not self.mailings.wanted(m, email):
-                continue  # stopped while the queries ran, or taken over by another run
-            elif self.deliver(message):
-                self.deal(m, email)
-            else:
+            try:
+                whole &= self.write(m, email, who, read)
+            except store.StoreError:
+                raise
+            except Exception as e:  # noqa: BLE001 — whatever it is, it is this message's: the others still leave
+                self.broke(f"{m.name} to {email}", e)
                 whole = False
         return whole
+
+    def write(self, m: Mailing, email: str, who: Rights, read: Reads) -> bool:
+        """Compute what ``email`` gets, and send it; whether they are dealt with."""
+        with logs.context(sub=who.person.subject, email=who.person.email):
+            message = self.message(m, email, who, read)
+        if message is None:
+            return False
+        if isinstance(message, str):
+            self.left(m, email, message)
+        elif self.notes and not self.mailings.wanted(m, email):
+            return True  # stopped while the queries ran, or taken over by another run
+        elif not self.deliver(message):
+            return False
+        self.deal(m, email)
+        return True
+
+    def broke(self, what: str, e: Exception) -> None:
+        """An error nobody foresaw: where it was, not its text, which can hold a value of someone's rows."""
+        at = traceback.extract_tb(e.__traceback__)[-1]
+        print(f"FAIL   {what}: {type(e).__name__} at {Path(at.filename).name}:{at.lineno}", file=sys.stderr)
+        self.query_failed = True
 
     def deliver(self, message: DashboardMail) -> bool:
         if self.dry_run:
@@ -273,7 +289,16 @@ class Run:
         return {m.id: mine for m in due if (mine := self.mailings.claim(m)) is not None}
 
     def send(self, taken: Mapping[str, Mailing]) -> None:
-        todo = {id: self.pending(m) for id, m in taken.items()}
+        todo: dict[str, list[tuple[str, Rights]] | None] = {}
+        for id, m in taken.items():
+            try:
+                todo[id] = self.pending(m)
+            except store.StoreError:
+                raise
+            except Exception as e:  # noqa: BLE001 — as in ``one``: the other mailings still leave
+                self.broke(m.name, e)
+                todo[id] = []
+                self.unposted.add(id)
         people = self.channels.sends_dashboards()
         most = people.max_people if people else 0
         everyone = {email for those in todo.values() for email, _ in those or ()}

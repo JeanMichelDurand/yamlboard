@@ -117,7 +117,8 @@ yamlboard send reports --send-people-to me@example.com    # every message, due o
 
 - **Exit codes**: 0; 1 when a query failed or nothing could be checked; 3 when someone was not written to; 4 for both.
 - **After a failure**, the next run writes to those who were not written to, for 24 hours. A message goes without a chart
-  that could not be read, and says so.
+  that could not be read, and says so. The log says why: a variable that cron does not have, a driver that is missing. One
+  message that fails does not stop the others.
 - **Several runs at once** do not send twice. A run killed at the wrong moment may send one message again, and what it was
   sending waits for an hour.
 - After a stop of the cron, a schedule sends once, not once for each time missed.

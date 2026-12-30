@@ -14,7 +14,7 @@ import yaml
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from yamlboard import access, board, channels, logs, mailings
+from yamlboard import access, board, channels, dashboard_figures, logs, mailings, send_cmd
 from yamlboard.channels import Channels
 from yamlboard.cli import main
 from yamlboard.dashboard_figures import Panel, Reads, panels, seen_by
@@ -451,6 +451,49 @@ def own_log(monkeypatch):
     yield
     for h in log.handlers:
         h.close()
+
+
+@pg
+@pytest.mark.parametrize("missing", ["variable", "driver"])
+def test_a_datasource_that_cannot_be_opened_stops_only_its_charts(world, smtp, monkeypatch, own_log, capfd, missing):
+    path = world.folder / "datasources.yml"
+    path.write_text(path.read_text() + "other: duckdb:///${YB_NOT_SET}\n")
+    raw = yaml.safe_load((world.folder / "sales.yml").read_text())
+    (world.folder / "sales.yml").write_text(yaml.safe_dump(raw | {"datasource": "other"}))
+    if missing == "driver":
+        real = dashboard_figures.engine_at
+
+        def engine_at(place):
+            if "YB_NOT_SET" in str(place):
+                raise ModuleNotFoundError("No module named 'YB_NOT_SET'")
+            return real(place)
+        monkeypatch.setattr(dashboard_figures, "engine_at", engine_at)
+    (world.folder / "dashboards" / "bad.json").write_text(dashboard({"report": "sales"}, {"report": "mine"}, name="Bad"))
+    ana = world.sign_in(person("ana", "g-all"))
+    for file in ("bad.json", "week.json"):
+        world.kept.ask(ana, f"file:{file}", file, ["ana@example.com"], When())
+    assert world.send() == 1 and [m["Subject"] for m in smtp.sent] == ["Bad", "Week & month"]
+    assert "could not be read from its database" in body(smtp.sent[0]) and "South" in body(smtp.sent[0])
+    said, log = "".join(capfd.readouterr()), (world.folder.parent / "logs" / "yamlboard-send.log").read_text()
+    assert "YB_NOT_SET" in log and "YB_NOT_SET" not in said + body(smtp.sent[0]) and world.kept.sent_by(ana) == []
+
+
+@pg
+def test_an_error_nobody_foresaw_stops_one_message(world, smtp, monkeypatch, capsys):
+    real = send_cmd.panels
+    monkeypatch.setattr(send_cmd, "panels", lambda d, ws, values, read: real(d, ws, values, read)
+                        if "South" in values["regions"] else {}["North"])
+    ana = world.sign_in(person("ana", "g-all"))
+    world.sign_in(person("ben"))
+    m = world.kept.ask(ana, FILE, "Week", ["ben@example.com", "ana@example.com"], When())
+    assert world.send() == 1 and to(smtp) == ["ana@example.com"] and world.kept.everything()[0].done == ("ana@example.com",)
+    said = capsys.readouterr().err
+    assert "Week to ben@example.com: KeyError at test_send.py" in said and "North" not in said
+    real_pending = send_cmd.Run.pending
+    monkeypatch.setattr(send_cmd.Run, "pending", lambda self, x: {}["x"] if x.id == m.id else real_pending(self, x))
+    world.kept.ask(ana, FILE, "Other", ["ana@example.com"], When())
+    assert world.send() == 1 and to(smtp) == ["ana@example.com"] * 2
+    assert [x.name for x in world.kept.everything()] == ["Week"]
 
 
 FAILS = "SELECT region, shop, day, error('cannot read ' || region) AS amount FROM sale WHERE region IN (:reader_regions)"

@@ -20,7 +20,7 @@ import pandas as pd
 from yamlboard import charts, dashboards, kept_dashboards, kpi, logs, times
 from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, run
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, error_text, redact, run
 from yamlboard.schema import ChartType, Report
 from yamlboard.sources import engine_at
 
@@ -83,8 +83,8 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
     title = cell.title or (report.title if report else cell.report) or "Chart"
     if report is None or not report.active or cell.error:
         return Panel(title, note="This chart cannot be shown.", failed=True)
-    plan = dashboards.plan(cell, report, cell.settings.over(d.settings), d.variables)
     try:
+        plan = dashboards.plan(cell, report, cell.settings.over(d.settings), d.variables)
         params = q.coerce_parameters(report, plan.raw_params, values)
         plan = dashboards.with_grains(plan, report, params)
         about = " · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *(
@@ -100,6 +100,11 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
     except DB_ERRORS as e:  # nor in the message: a value of someone else's row
         # Not its text: it can quote the row-level values of the person it is for. The run's own line of the log says more.
         log.warning("report %s of the dashboard %s: %s, run %s", report.id, d.label, type(e).__name__, getattr(e, "run_id", "-"))
+        return Panel(title, note="This chart could not be read from its database.", failed=True)
+    except Exception as e:  # noqa: BLE001 — a datasource that cannot be opened (a variable not set, a driver missing) is this chart's
+        # An error met while reading rows can quote one: only what comes before any run is written.
+        said = f"{type(e).__name__}, run {e.run_id}" if hasattr(e, "run_id") else redact(error_text(e))
+        log.warning("report %s of the dashboard %s: %s", report.id, d.label, said)
         return Panel(title, note="This chart could not be read from its database.", failed=True)
 
 

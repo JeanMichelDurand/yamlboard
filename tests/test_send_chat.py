@@ -21,7 +21,7 @@ from tests.test_send import (  # noqa: F401 — fixtures
     to,
     world,
 )
-from yamlboard import channels, kept_dashboards
+from yamlboard import channels, kept_dashboards, send_cmd
 from yamlboard.channels import Channels
 from yamlboard.cli import main
 from yamlboard.dashboard_mail import DashboardPost
@@ -134,6 +134,22 @@ def test_a_channel_that_is_down_is_tried_again_alone(world, chat, smtp, posts): 
     posts.down.clear()
     assert world.send() == 0 and [a for a, _ in posts.sent] == [TEAMS, SLACK] and len(smtp.sent) == 1
     assert world.kept.sent_by(ana) == []
+
+
+@pg
+def test_the_channel_has_its_post_when_the_emails_cannot_leave(world, chat, smtp, posts, monkeypatch):  # noqa: F811
+    ana = world.sign_in(person("ana", "g-all"))
+    world.sign_in(person("ben"))
+    broken, real = {"on": True}, send_cmd.panels
+    monkeypatch.setattr(send_cmd, "panels", lambda *args: {}["x"] if broken["on"] else real(*args))
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com", "ben@example.com", "channel:team"], When())
+    assert world.send() == 1 and [a for a, _ in posts.sent] == [SLACK] and not smtp.sent
+    broken["on"], smtp.down = False, True
+    assert world.send() == 3 and len(posts.sent) == 1  # once
+    smtp.down = False
+    chat.write_text(chat.read_text().replace("- example.com", "- example.com\n    max_people: 1", 1))
+    world.kept.ask(ana, FILE, "Week", ["channel:Shops", "ben@example.com"], When())
+    assert world.send() == 3 and [a for a, _ in posts.sent] == [SLACK, TEAMS]
 
 
 @pg
