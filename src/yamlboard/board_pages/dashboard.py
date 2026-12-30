@@ -30,6 +30,7 @@ from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
 from yamlboard import (
+    board,
     chart_engine,
     chart_table,
     charts,
@@ -175,7 +176,7 @@ def start(d: Dashboard | None, kept: Stored | None = None) -> None:
 opened: Dashboard | None = state.get("dashboard_opened")
 draft = drafts.current()
 with st.sidebar:
-    st.header(theme.current().title, anchor=False)
+    st.header(board.title(), anchor=False)
     if errors:
         with st.expander(f"{len(errors)} dashboard(s) not loaded", icon=":material/error:"):
             for err in errors.values():

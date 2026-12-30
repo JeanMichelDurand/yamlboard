@@ -40,7 +40,7 @@ report_state.start(ws.reports, str(reports_dir()))
 report_editor.after_save(ws.reports)
 
 with st.sidebar:
-    st.header(theme.current().title, anchor=False)
+    st.header(board.title(), anchor=False)
     if ws.errors:
         with st.expander(f"{len(ws.errors)} report(s) not loaded", icon=":material/error:"):
             for err in ws.errors.values():

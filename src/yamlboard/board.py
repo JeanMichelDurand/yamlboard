@@ -20,7 +20,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import access, audit, logs, store, theme, ui, uploads
+from yamlboard import access, audit, kept_dashboards, logs, store, theme, ui, uploads
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
 from yamlboard.schema import CACHE_TTL, Report
@@ -474,10 +474,15 @@ def recheck(report: Report) -> None:
         st.rerun(scope="app")
 
 
+def title() -> str:
+    """The board's title where Streamlit reads Markdown: as plain text, whatever it holds."""
+    return kept_dashboards.as_text(theme.current().title)
+
+
 def _sign_in(rules: access.Access) -> None:
     _, middle, _ = st.columns([1, 2, 1])
     with middle.container(border=True):
-        st.subheader(f"Sign in to {theme.current().title}", anchor=False)
+        st.subheader(f"Sign in to {title()}", anchor=False)
         st.caption("This board shows each reader the reports their account allows.")
         for name, label in rules.providers.items():
             st.button(f"Sign in with {label}", key=f"yb:login:{name}", on_click=st.login, args=(name,),

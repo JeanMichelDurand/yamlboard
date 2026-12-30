@@ -275,6 +275,35 @@ def test_the_page_draws_the_side_the_reader_sees(write, monkeypatch, side):
     assert spec["encoding"]["color"]["scale"]["range"][0] == {"light": "#0f766e", "dark": "#2dd4bf"}[side]
 
 
+TITLE = "R&D ![x](https://example.com/p.png) *plan* $5 to $6"
+
+
+@pytest.mark.parametrize("page", ["report", "dashboard", "sign-in"])
+def test_the_title_is_plain_text(write, monkeypatch, page):
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board, kept_dashboards
+
+    monkeypatch.setenv(theme.VAR, str(write(f"title: {TITLE!r}")))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(EXAMPLES))
+    if page == "sign-in":
+        def show():
+            from types import SimpleNamespace
+
+            from yamlboard import board
+            board._sign_in(SimpleNamespace(providers={"google": "Google"}))
+
+        at = AppTest.from_function(show).run()
+        shown = at.subheader[0].value.removeprefix("Sign in to ")
+    else:
+        at = AppTest.from_file(str(APP), default_timeout=60).run()
+        at = at.switch_page("board_pages/dashboard.py").run() if page == "dashboard" else at
+        shown = at.sidebar.header[0].value
+    assert not at.exception
+    assert shown == board.title() == kept_dashboards.as_text(TITLE)
+    assert "![" not in shown.replace("\\!", "").replace("\\[", "") and " $" not in shown and " *" not in shown
+
+
 def test_what_a_dark_board_draws_itself_is_light(write, monkeypatch):
     from tests.test_gantt import NOW, REPORT, rows
 
