@@ -92,7 +92,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
 | `examples/streamlit-cloud/` | The entry file, requirements and options that put a demo on Streamlit Community Cloud, with copies of four example reports as they were in the version it pins; `tests/test_streamlit_cloud.py` runs it |
 | `docs/blog/`, `packaging/blog_feed.py` | The blog (Material's plugin) and the MkDocs hook that writes its RSS feed. An article says on what version it was run, and is not brought up to date |
-| `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
+| `docs/design/` | One page per design decided before it was built (`row-level-security.md`); `adr/`: one page per decision on yamlboard as a whole |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
 | `action.yml`, `.github/workflows/action.yml` | The yamlboard GitHub Action (composite: validate, check, `--format github` annotations) and the workflow that runs it on `examples/` |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
