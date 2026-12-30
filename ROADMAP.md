@@ -244,7 +244,7 @@ report pack is built first, because it is part of the proof:
 | Propose a change from the board: the editor opens a pull request on GitHub or GitLab | People who do not use Git can contribute, and the review stays | P1 | L |
 | The board follows a Git branch: a merged change appears with no new deployment | From approved to visible in a minute | P1 | M |
 | Keep reports and dashboards in a database you already have, instead of files: PostgreSQL first, then Oracle and MySQL or MariaDB if asked for | A company without Git, or whose servers cannot reach it, still changes its reports from the board | P1 | XL |
-| Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection it was started with; any other is still written by hand | P1 | M |
+| Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection its page uses; from the board, the file is still written by hand | P1 | M |
 | First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What can stop a newcomer | P1 | M |
 | On a pull request, a comment with what changes: SQL, fields, and figures before and after | The reviewer sees the effect, not only the text | P2 | M |
 | History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S |
@@ -256,6 +256,9 @@ report pack is built first, because it is part of the proof:
   author only, until someone with the right to publish does so.
 - Whoever publishes a report writes SQL that runs with the board's access to the data. So it is a right given by name, and off by
   default.
+- Whoever can write to that database can change a report without the board's right: give it an account of its own. The guide will
+  say how.
+- A second person's approval before a report is published can be required, as a review does in Git.
 - The same YAML in both places: a command copies reports and dashboards from files to the database and back, so nothing is locked in,
   and `yamlboard validate` and `test` work on both.
 - Personal and shared dashboards can already be kept in PostgreSQL since 1.11. This adds the reports, and the dashboards that are
