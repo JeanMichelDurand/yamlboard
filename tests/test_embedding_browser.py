@@ -210,7 +210,7 @@ def test_a_link_stays_in_the_frame_with_the_targets_rights_and_rows(site, reader
     assert "/embed?report=margins&" in shown
     bob.board.get_by_text("Detail", exact=True).first.click()
     bob.board.get_by_role("link", name="Lamps").wait_for(timeout=20_000)
-    assert bob.board.get_by_role("link").count() == 1  # the one product clicked
+    assert bob.board.locator("a[href*='report=']").count() == 1  # the one product clicked (Streamlit 1.69 has a link of its own)
     bob.board.get_by_role("link", name="Lamps").click()
     bob.shows("Sales of your regions")
     bob.until(lambda: bob.regions() == {"South", "East"})
