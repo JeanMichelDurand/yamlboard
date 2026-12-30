@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:                            # oldest supported Python (requires-python) and newest, on DuckDB 1.x;
           - {python: "3.10", duckdb: "<2"}  # DuckDB 2 needs Python 3.11+ (its PyPI requires_python, 2.0.1)
-          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,trino,redshift,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
+          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,trino,redshift,mssql,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
           - {python: "3.13", duckdb: ">=2,<3"}
           - {python: "3.14", duckdb: "<2"}
     name: test (Python ${{ matrix.python }}, duckdb${{ matrix.duckdb }})
@@ -220,6 +220,36 @@ jobs:
       - run: python -m pip install . pytest
       - run: python -m pytest -m db -k arangodb -rs
 
+  influxdb:
+    runs-on: ubuntu-latest
+    env:
+      YAMLBOARD_TEST_INFLUXDB2_URL: http://127.0.0.1:8086
+      YAMLBOARD_TEST_INFLUXDB2_TOKEN: yamlboard-throwaway     # a server that lives as long as this job
+      YAMLBOARD_TEST_INFLUXDB3_URL: http://127.0.0.1:8181
+      YAMLBOARD_TEST_REQUIRE: influxdb2,influxdb3
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install . pytest
+      - name: start InfluxDB 2 and 3       # by hand: a service takes no command, and InfluxDB 3 makes its own token
+        run: |
+          docker run -d --name influx2 -p 127.0.0.1:8086:8086 -e DOCKER_INFLUXDB_INIT_MODE=setup \
+            -e DOCKER_INFLUXDB_INIT_USERNAME=admin -e DOCKER_INFLUXDB_INIT_PASSWORD=yamlboard-throwaway \
+            -e DOCKER_INFLUXDB_INIT_ORG=acme -e DOCKER_INFLUXDB_INIT_BUCKET=yamlboard_test \
+            -e DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=yamlboard-throwaway influxdb:2
+          docker run -d --name influx3 -p 127.0.0.1:8181:8181 influxdb:3-core influxdb3 serve --node-id ci --object-store memory
+          for i in $(seq 60); do
+            token=$(docker exec influx3 influxdb3 create token --admin 2>/dev/null | grep -o 'apiv3_[A-Za-z0-9_-]*' | head -1) || true
+            [ -n "$token" ] && break; sleep 1
+          done
+          echo "::add-mask::$token"
+          echo "YAMLBOARD_TEST_INFLUXDB3_TOKEN=$token" >> "$GITHUB_ENV"
+          curl -s --retry 60 --retry-delay 1 --retry-all-errors -f -o /dev/null -H "Authorization: Token yamlboard-throwaway" \
+            "http://127.0.0.1:8086/api/v2/buckets?org=acme&name=yamlboard_test"
+      - run: python -m pytest -m db -k influxdb -rs
+
   # Oracle Free in its own job: its image is the largest (6.5 GB unpacked, README, measured 2026-12-23) and the
   # slowest to start, so it runs beside the others rather than holding them up.
   oracle:
@@ -312,7 +342,7 @@ jobs:
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test, floor, databases, oracle, trino, neo4j, arangodb, browser, replicas, docs]
+    needs: [lint, test, floor, databases, oracle, trino, neo4j, arangodb, influxdb, browser, replicas, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
