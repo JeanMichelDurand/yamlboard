@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Security
+- A password in the address of a proxy, given as an option of a datasource's URL (`https_proxy=http://user:PASSWORD@proxy`), was
+  written in the run log with that URL, and shown by `yamlboard dev`. The option is now `***`. A password that comes from a
+  `${VAR}` was not concerned. If yours was typed there, change it, and clear the old logs.
+
 ### Added
 - **ClickHouse datasource.** `pip install "yamlboard[clickhouse]"` and a `clickhousedb://` URL: filters, periods in UTC,
   exact medians, row-level security, `timeout` and joined sources, as on the other databases. ClickHouse has no
@@ -38,6 +43,7 @@
 - `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
 
 ### Fixed
+- `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
 - A file of the reports folder that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
   the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and
   `yamlboard dev --yaml` on such a file, or one that is not there, say so in one line, as `sql` does of a `-p` or `-r` without `=`.
