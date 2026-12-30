@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import altair as alt
+import numpy as np
 import pandas as pd
 
 from yamlboard import charts, dashboards, kpi, times
@@ -202,6 +203,8 @@ def alternative(report: Report, kind: ChartType, df: pd.DataFrame, totals: pd.Da
     return " ".join([*words, tr("The table below has the figures.")])
 
 
+INFINITE = mark("The table has infinite values (inf), which the chart leaves out.")
+
 # --- the card -----------------------------------------------------------------
 
 
@@ -230,6 +233,8 @@ def card(report: Report, kind: ChartType, df: pd.DataFrame, rows: Sequence[q.Gro
         return Card(heading, table=numbers, notes=notes if len(df) else [*notes, tr("No rows.")])
     spec = specification(df if chart_df is None else chart_df, kind, report, x, shown, None if kind.one_dimension else color,
                          colors, fmt, measure_colors)
+    if any(np.isinf(f[m.alias].astype(float)).any() for f in (df, totals) if f is not None for m in shown if m.alias in f):
+        notes.append(known(INFINITE))
     return Card(heading, chart=spec, alternative=alternative(report, kind, df, totals, rows, columns, shown, heading),
                 table=numbers, notes=notes)
 
@@ -314,7 +319,12 @@ def about(report: Report, plan: Plan, params: Mapping[str, Any], read: float | N
 
 
 def _points(spec: Any) -> int:
+    """The rows a specification holds. Altair keeps them in its ``datasets``, once each, which its layers name; a layer may
+    also have its own."""
     if isinstance(spec, dict):
+        if "datasets" in spec:
+            rest = {k: v for k, v in spec.items() if k != "datasets"}
+            return sum(map(len, spec["datasets"].values())) + _points(rest)
         data = spec.get("data")
         own = len(data["values"]) if isinstance(data, dict) and isinstance(data.get("values"), list) else 0
         return own + sum(_points(v) for k, v in spec.items() if k != "data")

@@ -68,6 +68,7 @@ set there.
   and the command exits with 3.
 - Columns or bars side by side are not drawn when a value of the split has the invisible character U+2028: the page has the chart in
   words and its table.
+- An infinite number is `inf` in the table. The chart leaves it out, and the page says so.
 - Numbers are rounded to two decimals in the table. For the exact ones, take the CSV or Excel file.
 - A file with a chart takes 0.9 MB: the library that draws it is inside, with its licences at the end of the page's source. One without takes a few kilobytes.
 - `formats` in a report limits the downloads of the board: with `formats: [CSV]`, there is no HTML page, and a dashboard's page

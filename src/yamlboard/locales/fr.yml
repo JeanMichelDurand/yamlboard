@@ -412,6 +412,7 @@
 "More than {n} groups: these are the first {n}.": "Plus de {n} groupes : voici les {n} premiers."
 "No rows.": "Aucune ligne."
 "The table below has the figures.": "Le tableau ci-dessous donne les chiffres."
+"The table has infinite values (inf), which the chart leaves out.": "Le tableau a des valeurs infinies (inf), que le graphique laisse de côté."
 "This file has too many points for one more chart: here are its numbers alone. The board draws it.": "Ce fichier a trop de points pour un graphique de plus : voici ses chiffres seuls. Le site le trace."
 "This table is cut: the first {shown} of {n} rows.": "Ce tableau est coupé : les {shown} premières lignes sur {n}."
 "no": "non"

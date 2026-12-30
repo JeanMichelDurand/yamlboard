@@ -396,11 +396,39 @@ def test_a_dashboard_with_a_failed_chart_leaves_the_last_file(week, capsys):
 
 
 def test_a_file_has_so_many_points(week, monkeypatch):
-    one = html_report._points(json.loads(next(s for s in Parsed(exported_dashboard(week)).scripts if s.startswith("{")))["charts"][0])
-    monkeypatch.setattr(html_report, "MAX_POINTS", 2 * one - 1)
+    text = exported_dashboard(week)
+    drawn = json.loads(next(s for s in Parsed(text).scripts if s.startswith("{")))["charts"]
+    rows = [sum(map(len, spec["datasets"].values())) for spec in drawn]
+    assert len(rows) == 2 and rows[0] == rows[1] > 5 and [html_report._points(spec) for spec in drawn] == rows
+    monkeypatch.setattr(html_report, "MAX_POINTS", 2 * rows[0])
+    assert exported_dashboard(week) and html_report.UNDRAWN not in exported_dashboard(week), "both fit"
+    monkeypatch.setattr(html_report, "MAX_POINTS", 2 * rows[0] - 1)
     text = exported_dashboard(week, code=3)
     data = json.loads(next(s for s in Parsed(text).scripts if s.startswith("{")))
     assert len(data["charts"]) == 1 and html_report.UNDRAWN in Parsed(text).texts and len(Parsed(text).all("table")) == 2
+
+
+def test_the_points_of_a_chart_are_its_rows():
+    def points(df, measures, color):
+        return html_report._points(html_report.specification(df, ChartType.COLUMN, REPORT, DAY if color else V, measures, color, None,
+                                                             ChartFormat(), None))
+
+    assert points(SPLIT, [ROWS], V) == len(SPLIT) == 3
+    # The lines over a split measure: two layers, the line and its points, name one set of rows, a row for each month.
+    assert points(SPLIT.merge(TOTALS, on="d"), [ROWS, AVG], V) == len(SPLIT) + len(TOTALS) == 5
+    both = frame([("a", 1, 2.0), ("b", 3, 4.0), ("c", 5, 6.0)], "v", ROWS.alias, AVG.alias)
+    assert points(both, [ROWS, AVG], None) == 2 * len(both), "a row for each measure"
+    assert html_report._points({"layer": [{"data": {"values": [{}, {}]}}, {"data": {"name": "x"}}]}) == 2  # its own
+
+
+def test_an_infinite_number_is_said():
+    def card(value):
+        df = frame([("a", 1.0), ("b", value)], "v", AVG.alias)
+        return html_report.card(REPORT, ChartType.COLUMN, df, [V], [], [AVG], ChartFormat())
+
+    assert html_report.INFINITE in card(float("inf")).notes and html_report.INFINITE in card(float("-inf")).notes
+    assert not card(2.0).notes and not card(None).notes
+    assert "Infinity" not in html_file.render(Page("T", [card(float("inf"))]))
 
 
 # --- no false total ---------------------------------------------------------------------------------------------------
