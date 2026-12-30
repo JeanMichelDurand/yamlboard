@@ -21,7 +21,7 @@ REQUIREMENTS = ["pydantic", "pyyaml", "sqlalchemy", "altair", "pytz", "openpyxl"
 PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
 SERVER_ONLY = {"__main__.py", "access.py", "app.py", "audit.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py",
-               "export_cmd.py", "init_cmd.py", "reference.py", "channels.py",  # reference.py: the docs' page
+               "export_cmd.py", "init_cmd.py", "import_cmd.py", "assistant.py", "strict.py", "reference.py", "channels.py",  # reference.py: the docs' page
                "alerts.py", "drafts.py", "kept_dashboards.py", "sources.py", "editing.py", "report_editor.py", "data_tests.py", "report_state.py",
                "store_cmd.py", "store_pg.py", "store_schema.py", "mailings.py", "mailings_pg.py", "mailing_form.py",
                "dashboard_figures.py", "dashboard_mail.py", "send_cmd.py", "reader_alerts.py", "reader_alerts_pg.py",
@@ -155,6 +155,8 @@ def _crawl_files(out: Path, url: str) -> None:
         f"yamlboard lite ({url}) runs its file side in the browser: open a file, query it with SQL on DuckDB-WASM, "
         "chart it, draft a report.\n\n"
         f"## Docs\n\n{guide}- [README]({REPO}#readme): what yamlboard is, install, quickstart\n"
+        f"- [Instructions for an AI assistant]({REPO}/blob/main/src/yamlboard/skills/yamlboard/SKILL.md): install yamlboard, "
+        "write a report or a dashboard, move one from another tool. `yamlboard assistant --for TOOL` puts them in a project\n"
         f"- [AGENTS.md]({REPO}/blob/main/AGENTS.md): how the code is laid out and the rules for changing it\n"
         f"- [Releases]({REPO}/releases): wheel, sdist and standalone executables\n"
         "- [PyPI](https://pypi.org/project/yamlboard/): `pip install yamlboard`\n", encoding="utf-8")

@@ -66,6 +66,8 @@ nav:
       - yamlboard lite: concepts/lite.md
   - How-to guides:
       - Start a project: how-to/new-project.md
+      - Import from Metabase or Redash: how-to/import.md
+      - Write reports with an AI assistant: how-to/ai-assistants.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md
@@ -89,6 +91,8 @@ nav:
       - Run in Docker: how-to/docker.md
       - Verify a release: how-to/verify-release.md
       - Run on Kubernetes: how-to/kubernetes.md
+      - Run as a Databricks App: how-to/databricks-apps.md
+      - Run in Snowflake: how-to/snowflake-services.md
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md

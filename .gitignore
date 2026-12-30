@@ -9,4 +9,5 @@ build/
 .ruff_cache/
 logs/
 packaging/winget/out/
+packaging/out/
 site/

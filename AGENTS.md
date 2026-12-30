@@ -53,6 +53,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/metrics.py` | `run --metrics`: counters per report and datasource, in Prometheus' text, on a port of their own. A label is a name of the reports folder, never a reader's name or value |
 | `src/yamlboard/mailings.py`, `mailings_pg.py`, `mailing_form.py`, `send_cmd.py`, `dashboard_figures.py`, `dashboard_mail.py` | Dashboards sent by email: when, to whom and with whose rights (pure); their table; the board's form; `yamlboard send`; a dashboard's figures with no browser; the message (`docs/design/send-dashboards.md`) |
 | `src/yamlboard/reader_alerts.py`, `reader_alerts_pg.py`, `reader_alerts_form.py`, `reader_alerts_run.py` | Alerts a reader sets for themselves: the document and its message (pure), its table, the board's form, their part of `yamlboard alert` (`docs/design/reader-alerts.md`) |
+| `src/yamlboard/strict.py` | `validate --strict`: a report's unknown keys, from the JSON Schema's model; what a dashboard would leave out, from `dashboards.plan`. A new key of a dashboard cell's view goes in `settings.KEYS` |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
@@ -60,6 +61,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/report_editor.py`, `report_forms.py`, `yaml_edit.py` | *Edit* and *New report* of `run --edit`: the dialog; what its forms write and the tab a mistake belongs to; a YAML text changed in place, its comments kept. The last two know no Streamlit |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
 | `src/yamlboard/init_cmd.py` | `yamlboard init`: the files of a new project, as texts in the module |
+| `src/yamlboard/assistant.py`, `skills/yamlboard/` | `yamlboard assistant`: the instructions for users' AI assistants, one text for every tool, and the folder each reads. A change to a command, a key or an error message they name changes them too: `tests/test_assistant.py` runs their commands and examples |
+| `src/yamlboard/import_cmd.py` | `yamlboard import`: Metabase's and Redash's saved SQL to report drafts |
 | `src/yamlboard/dbt.py` | `yamlboard dbt`: draft reports from a dbt `manifest.json` |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
@@ -77,6 +80,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
 | `action.yml`, `.github/workflows/action.yml` | The yamlboard GitHub Action (composite: validate, check, `--format github` annotations) and the workflow that runs it on `examples/` |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+| `packaging/make_packages.py`, `packaging/schemastore/`, `packaging/README.md` | The conda-forge recipe and the winget manifests of a release, filled in, SchemaStore's entry, and what a maintainer does with them; nothing is submitted |
 | `docs/`, `mkdocs.yml` | The documentation site (MkDocs Material), published by lite.yml under `docs/` of the lite site |
 | `src/yamlboard/reference.py` | Writes `docs/reference/report-yaml.md` from the schema's field descriptions; `tests/test_reference.py` fails on drift |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |

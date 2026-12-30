@@ -1,15 +1,19 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: init, validate, check, sql, dbt, schema, run, dev, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: init, assistant, import, validate, check, sql, dbt, schema, run, dev, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
 
 ```bash
 # a ready project that runs at once
-yamlboard init [FOLDER]
+yamlboard init [FOLDER] [--for TOOL]...
+# the instructions of an AI assistant: claude, codex, copilot, kiro, coco, coco-workspace, genie
+yamlboard assistant [FOLDER] --for TOOL...
+# drafts from Metabase's or Redash's saved SQL
+yamlboard import metabase|redash FILE [FILE …] [--out DIR] [--datasource NAME] [--database ID=NAME] [--run]
 # exit 1 if a file does not load
-yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE]
+yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE] [--strict]
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
 yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]...
 yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--select REPORT_ID]...
@@ -47,8 +51,10 @@ to Streamlit.
 
 | Command | What it does |
 |---|---|
-| `init` | [Writes a new project](../how-to/new-project.md) into FOLDER (default: here); overwrites nothing |
-| `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1 |
+| `init` | [Writes a new project](../how-to/new-project.md) into FOLDER (default: here); overwrites nothing. `--for`: with the instructions of `assistant` |
+| `assistant` | Writes into a project the [instructions of an AI assistant](../how-to/ai-assistants.md); keeps the files you changed |
+| `import` | [Drafts a report per saved SQL question](../how-to/import.md) of Metabase or Redash, from their JSON; lists what it cannot convert |
+| `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1. `--strict` also refuses [misspelt keys and dashboards that would leave something out](../how-to/ci.md#strict-misspelt-keys-and-dashboards) |
 | `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails: [reports in CI](../how-to/ci.md) |
 | `alert` | Checks the reports' [alerts](../how-to/alerts.md) and tells their channels what started or ended; exit codes there |
 | `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |

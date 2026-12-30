@@ -19,6 +19,21 @@
 - **Reports on what a data warehouse costs**, `examples/warehouse-costs`, for Snowflake, BigQuery and Databricks: cost per day and
   per warehouse, idle time, what grew in a week, the costliest queries and people, with a dashboard. **Never run on a real
   account**: the queries ran on small tables with the documented columns. See `docs/how-to/warehouse-costs.md`.
+- **Guides to run the board in Databricks and Snowflake**, as a Databricks App and in Snowpark Container Services. Written from the
+  vendors' documentation, **never run there**. See `docs/how-to/databricks-apps.md` and `docs/how-to/snowflake-services.md`.
+- **`yamlboard import metabase|redash`** drafts a report per saved SQL question, from the tool's JSON files. Variables
+  become bound parameters; what cannot be converted (query-builder questions, `[[ ]]` clauses, field filters, SQL or
+  names in a variable) is listed with its reason. See `docs/how-to/import.md`.
+- **Instructions for AI assistants.** `yamlboard assistant --for claude` (or `codex`, `copilot`, `kiro`, `coco`, `coco-workspace`,
+  `genie`) writes into your project how to install yamlboard, connect a database, write reports and dashboards, check them, and move from
+  another BI tool. One text, in the open Agent Skills format; a file you changed is kept. `yamlboard init --for` does it with a new project.
+  Tried with Claude only. See `docs/how-to/ai-assistants.md`.
+- **`yamlboard validate --strict`** also refuses what loads without an error: a key of a report that yamlboard does not know (it
+  names the nearest one), and a dashboard that does not load or whose charts would leave something out. The project of `yamlboard init` uses
+  it in its CI. Without `--strict` nothing changes. See `docs/how-to/ci.md`.
+
+### Changed
+- `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
 
 ## 1.12.0 (2026-12-30)
 
