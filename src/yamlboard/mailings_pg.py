@@ -56,12 +56,12 @@ class PostgresMailings:
             binds = {"id": self._store._person(conn, who), "identity": mailings.dump_reader(reader), "at": at, "email": email}
             later = conn.execute(text(f"SELECT max(signed_in_at) AT TIME ZONE 'UTC' FROM yamlboard_people WHERE {_OTHERS} AND "
                                       "signed_in_at > CAST(:at AS timestamp) AT TIME ZONE 'UTC'"), binds).scalar() if email else None
-            conn.execute(text("UPDATE yamlboard_people SET identity = CASE WHEN :passed THEN NULL ELSE CAST(:identity AS json) END, "
+            noted = conn.execute(text("UPDATE yamlboard_people SET identity = CASE WHEN :passed THEN NULL ELSE CAST(:identity AS json) END, "
                               "signed_in_at = CAST(:since AS timestamp) AT TIME ZONE 'UTC' WHERE id = :id AND "
                               "(signed_in_at IS NULL OR signed_in_at < CAST(:at AS timestamp) AT TIME ZONE 'UTC' OR "
                               "(identity IS NOT NULL AND signed_in_at = CAST(:at AS timestamp) AT TIME ZONE 'UTC'))"),
-                         {**binds, "passed": later is not None, "since": later or at})
-            if email and later is None:
+                         {**binds, "passed": later is not None, "since": later or at}).rowcount
+            if email and later is None and noted:
                 conn.execute(text("UPDATE yamlboard_people SET identity = NULL, signed_in_at = CAST(:at AS timestamp) AT TIME ZONE "
                                   f"'UTC' WHERE {_OTHERS} AND signed_in_at <= CAST(:at AS timestamp) AT TIME ZONE 'UTC'"), binds)
 

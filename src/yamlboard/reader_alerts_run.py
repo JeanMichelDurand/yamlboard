@@ -220,8 +220,9 @@ class Run:
                 print(f"would send to {d.message.to}: {d.message.subject()}")
                 print("".join(f"    {line}\n" for line in d.message.text().splitlines()), end="")
                 continue
-            if self.people.passed(d.alert.owner):
-                print(f"skip   {self._name(d.alert)}: {mailings.PASSED_ON}")  # while the checks ran
+            now = self.people.owner(d.alert.owner)
+            if now is None or (now.reader.email or "").lower() != d.to.lower():
+                print(f"skip   {self._name(d.alert)}: their address is another one, or another account's, since the check")
                 continue
             if self.notes and not self.kept.claim(d.alert):
                 continue  # deleted meanwhile, or another run's

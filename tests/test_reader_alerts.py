@@ -245,6 +245,27 @@ def test_an_address_that_passes_while_the_checks_run_gets_nothing(mine, world, t
     assert two.subjects() == []
 
 
+@pg
+def test_an_alert_does_not_go_to_the_address_its_person_just_left(world, two, monkeypatch):  # noqa: F811
+    send = reader_alerts_run.Run.send
+
+    def late(run, due):
+        world.now += timedelta(minutes=1)
+        world.sign_in(person("dan", "g-all") | {"email": "dan.new@example.com"})
+        two("dan2", 62)
+        send(run, due)
+
+    monkeypatch.setattr(reader_alerts_run.Run, "send", late)
+    assert two.subjects() == []
+
+
+@pg
+def test_two_accounts_that_sign_in_in_the_same_second_do_not_both_lose_the_address(world, two):  # noqa: F811
+    two("dan2", 0)
+    two("dan", 0)  # his session opens the board again
+    assert mailings_pg.PostgresMailings(world.store).known("dan@example.com").person.subject != two.dan.subject
+
+
 def change(world, id, **more) -> str:  # noqa: F811
     """Change a report's file; its text before."""
     path = world.folder / f"{id}.yml"

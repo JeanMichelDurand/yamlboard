@@ -367,6 +367,22 @@ def test_an_address_that_passed_does_not_go_back_to_its_first_account(world, smt
 
 
 @pg
+def test_an_address_that_passes_during_the_run_gets_nothing(world, smtp, monkeypatch, capsys):
+    ana, _ = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben", "g-pay", "g-all"))
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com", "ben@example.com"], When())
+    turn = send_cmd.Run.turn
+
+    def late(run, todo):
+        world.now += timedelta(minutes=1)
+        world.sign_in(person("ben2") | {"email": "ben@example.com"})
+        return turn(run, todo)
+
+    monkeypatch.setattr(send_cmd.Run, "turn", late)
+    assert world.send() == 3 and "ben@example.com" not in to(smtp)
+    assert "another account signed in with this address" in capsys.readouterr().err
+
+
+@pg
 def test_a_weekly_one_goes_each_week(world, smtp):
     ana = world.sign_in(person("ana", "g-all"))
     world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When(Every.WEEK, 7, 0))
