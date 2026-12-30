@@ -60,10 +60,11 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
     fields = report.field_map
     columns = [(fields[g.field].title, charts._text(df[g.field], fields[g.field].type.temporal, g.grain)) for g in groups]
     shares = {} if _refused(report, groups, measures, kind, fmt) else _shares(df, kind, groups, measures, fmt or ChartFormat())
+    names = charts.series_names(report, measures)
     for m in measures:
-        columns.append((charts.measure_label(report, m), df[m.alias]))
+        columns.append((names[m.alias], df[m.alias]))
         if m.alias in shares:
-            columns.append((f"{charts.measure_label(report, m)} (%)", shares[m.alias].round(1)))
+            columns.append((f"{names[m.alias]} (%)", shares[m.alias].round(1)))
     if charts.LINE in df:
         name = next(iter(df[charts.LINE_NAME].dropna()), tr("Share"))
         columns.append((f"{name} (%)", df[charts.LINE].round(1)))

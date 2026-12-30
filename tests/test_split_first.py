@@ -135,33 +135,67 @@ def test_vega(kind, second):
     assert len(lines) == 2
 
 
+def alike():
+    """A report of two fields with one label."""
+    raw = json.loads(json.dumps(YAML))
+    raw["fields"][2]["label"] = raw["fields"][3]["label"] = "Same"
+    raw["fields"][3]["measures"] = ["avg"]
+    raw["view"]["measures"] = [{"field": "*"}, {"field": "hours", "aggregation": "avg"}, {"field": "person", "aggregation": "avg"}]
+    return Report.model_validate(raw)
+
+
 @pytest.mark.parametrize("plotly", [False, True])
 @pytest.mark.parametrize("color", ["cat", None])
-def test_two_measures_with_one_label(plotly, color):
-    """Nothing refuses two fields with one label: the chart draws, one colour for that label."""
+@pytest.mark.parametrize("second", [Series(), Series(None, AxisSide.SECONDARY), Series(ChartType.LINE, AxisSide.SECONDARY)])
+def test_two_measures_with_one_label(plotly, color, second):
+    """Nothing refuses two fields with one label: each is drawn with its own values, name and colour."""
     if plotly:
         pytest.importorskip("plotly")
         from yamlboard import charts_plotly as engine
     else:
         engine = charts
-    raw = json.loads(json.dumps(YAML))
-    raw["fields"][2]["label"] = raw["fields"][3]["label"] = "Same"
-    raw["fields"][3]["measures"] = ["avg"]
-    raw["view"]["measures"] = [{"field": "*"}, {"field": "hours", "aggregation": "avg"}, {"field": "person", "aggregation": "avg"}]
-    report = Report.model_validate(raw)
+    report = alike()
     measures = q.view_measures(report)
     base = SPLIT if color else TOTALS.assign(**{ROWS.alias: [4, 2]})
-    df = base.assign(**{m.alias: [float(i) for i in range(len(base))] for m in measures[1:]})
-    made = engine.build(df, ChartType.COLUMN, report, "day", measures, color, Grain.MONTH)
-    spec = made.to_dict() if engine is charts else made.to_plotly_json()
-    if engine is charts:
-        for leaf in leaves(spec):
-            for channel in leaf.get("encoding", {}).values():
-                scale = channel.get("scale", {}) if isinstance(channel, dict) else {}
-                if "domain" in scale and "range" in scale:
-                    assert len(scale["domain"]) == len(scale["range"]) == len(set(scale["domain"]))
-    else:
-        assert sum(str(t.get("name")).lower().endswith("same") for t in spec["data"]) == 2
+    df = base.assign(**{m.alias: [10.0 ** i] * len(base) for i, m in enumerate(measures) if i})
+    names = charts.series_names(report, measures)
+    assert list(names.values()) == ["Row count", "Average of Same (hours)", "Average of Same (person)"]
+    made = engine.build(df, ChartType.COLUMN, report, "day", measures, color, Grain.MONTH,
+                        fmt=ChartFormat(series={measures[2].alias: second}))
+    if plotly:
+        drawn = {t["name"]: t for t in made.to_plotly_json()["data"]}
+        for i, m in enumerate(measures[1:], 1):
+            assert {float(v) for v in drawn[names[m.alias]]["y"] if v is not None and not math.isnan(v)} == {10.0 ** i}
+        looks = [str(drawn[names[m.alias]].get("line", {}).get("color") or drawn[names[m.alias]]["marker"]["color"]) for m in measures[1:]]
+        assert len(set(looks)) == 2
+        return
+    spec = made.to_dict()
+    scales = [c["scale"] for leaf in leaves(spec) for c in leaf.get("encoding", {}).values()
+              if isinstance(c, dict) and {"domain", "range"} <= set(c.get("scale") or {})]
+    assert scales
+    for scale in scales:
+        assert len(scale["domain"]) == len(set(scale["domain"])) == len(scale["range"]) == len(set(scale["range"]))
+    if color is None:
+        rows = [r for d in spec["datasets"].values() for r in d if charts.MEASURE in r]
+        assert {r[charts.VALUE] for r in rows if r[charts.MEASURE] == names[measures[2].alias]} == {100.0}
+
+
+def test_two_aggregations_called_alike_in_french():
+    """The report's own ``moyenne``, beside the built-in average: two names, and each its own column of the table."""
+    from yamlboard import i18n
+    raw = json.loads(json.dumps(YAML))
+    raw["aggregations"] = {"mine": {"function": "avg", "label": "moyenne", "types": ["number"]}}
+    raw["fields"][2]["measures"] = ["avg", "mine"]
+    raw["view"] = {"rows": ["day"], "measures": [{"field": "hours", "aggregation": a} for a in ("avg", "mine")]}
+    report = Report.model_validate(raw)
+    measures = q.view_measures(report)
+    with i18n.spoken("fr"):
+        assert len({charts.measure_label(report, m) for m in measures}) == 1
+        names = charts.series_names(report, measures)
+        table = chart_table.numbers(pd.DataFrame({"day": TOTALS["day"], **{m.alias: [1.0, 2.0] for m in measures}}), report,
+                                    [q.Group("day", Grain.MONTH)], measures)
+    assert [n.rsplit(" ", 1)[1] for n in names.values()] == ["(avg)", "(mine)"]
+    assert list(table.columns)[1:] == list(names.values())
 
 
 def test_unsplit_columns_on_two_axes_take_clicks_on_one_layer():

@@ -64,6 +64,8 @@
 - `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
 
 ### Fixed
+- **A chart of several measures, two of them with the same name** (two fields with one `label`), drew the values of both under each.
+  They are now apart, each with its own colour, and the field's name follows: *Average of Orders (web)*. Saved colours do not change.
 - `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
 - A report file that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
   the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and

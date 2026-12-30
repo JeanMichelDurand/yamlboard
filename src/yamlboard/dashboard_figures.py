@@ -228,9 +228,10 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
     if more:
         said.append(tr("More than {n} groups: only the first were read", n=number(q.MAX_GROUPS)))
     others = plan.shown[1:] if plan.kept else []
+    names_of = charts.series_names(report, plan.shown)
     if others:
         said.append(tr("{measures}: all the values of {field} together", field=fields[columns[0].field].title,
-                       measures=", ".join(charts.measure_label(report, x) for x in others)))
+                       measures=", ".join(names_of[x.alias] for x in others)))
     note = "; ".join(said) + ("." if said else "")
     across = list(dict.fromkeys(label[columns[0].field])) if rows and columns else []
     if across and len(across) <= MAX_COLUMNS and (others or len(plan.shown) == 1):
@@ -238,9 +239,9 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
         whole = {(r, x): v for x in others for r, v in zip(label[first.field], df[x.alias], strict=True)}
         table = [(n, *(_number(plan, m, cells.get((n, c))) for c in across),
                   *(_number(plan, x, whole.get((n, x))) for x in others)) for n in names]
-        header = (fields[first.field].title, *across, *(charts.measure_label(report, x) for x in others))
+        header = (fields[first.field].title, *across, *(names_of[x.alias] for x in others))
         return Panel(title, about, header, tuple(table), note)
-    header = (*(fields[g.field].title for g in groups), *(charts.measure_label(report, x) for x in plan.shown))
+    header = (*(fields[g.field].title for g in groups), *names_of.values())
     place = {n: i for i, n in enumerate(names)}
     lines = [(place[n], (*(label[g.field].loc[i] for g in groups), *(_number(plan, x, df[x.alias].loc[i]) for x in plan.shown)))
              for i, n in label[first.field].items() if n in place]

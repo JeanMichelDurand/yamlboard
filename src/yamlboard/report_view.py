@@ -1005,15 +1005,14 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 index = [g.field for g in rows]
                 names: dict[str, Any] = {}
                 if kept:  # the split measure's columns, then the others' own
-                    pivot = table.set_index(index).rename(columns={m.alias: measure_label(report, m) for m in chosen[1:]})
+                    pivot = table.set_index(index).rename(columns=charts.series_names(report, chosen))
                 elif columns and index:
                     # One row per group already; pivot_table would drop the NULL groups the chart shows.
                     pivot = df.set_index([*index, columns[0].field])[chosen[0].alias].unstack(columns[0].field)
                     pivot.columns = [tr("(empty)") if pd.isna(c) else str(c) for c in pivot.columns]
                 else:
                     pivot, index = df, index[:1]
-                    names = {f: fields[f].title for f in df.columns if f in fields} | {
-                        m.alias: measure_label(report, m) for m in chosen}
+                    names = {f: fields[f].title for f in df.columns if f in fields} | charts.series_names(report, chosen)
                 # A group's value as a link, where it is a value of the field and not a period.
                 to = links.targets(report, reports, index) if linked and rows and not rows[0].grain else {}
                 flat = pivot.reset_index() if columns and index else pivot

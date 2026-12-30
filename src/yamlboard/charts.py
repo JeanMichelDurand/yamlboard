@@ -135,6 +135,33 @@ def measure_key(report: Report, m: q.Measure) -> str:
         return measure_label(report, m)
 
 
+def series_names(report: Report, measures: Iterable[q.Measure]) -> dict[str, str]:
+    """What a chart or a table of several measures calls each, by alias: its label, and what tells it from another of the
+    same label (two fields with one label, an aggregation called as a built-in one is in the reader's language)."""
+    measures = list(measures)
+    names = {m.alias: measure_label(report, m) for m in measures}
+    for label in {n for n in names.values() if list(names.values()).count(n) > 1}:
+        alike = [m for m in measures if names[m.alias] == label]
+        for tell in (lambda m: m.field, lambda m: m.aggregation.value, lambda m: m.alias):
+            own = {m.alias: f"{label} ({tell(m)})" for m in alike}
+            if len(set(own.values())) == len(own) and not set(own.values()) & set(names.values()):
+                break
+        names |= own
+    return names
+
+
+def series_hues(report: Report, measures: Iterable[q.Measure], by_key: Mapping[str, str]) -> dict[str, str]:
+    """The colour of each measure, by alias, of those of their keys: two of one key do not look alike."""
+    hues: dict[str, str] = {}
+    seen: set[str] = set()
+    for m in measures:
+        key = measure_key(report, m)
+        hues[m.alias] = theme.apart([*by_key.values(), *hues.values()], [*theme.series(), theme.line(), theme.ink()]) \
+            if key in seen else by_key[key]
+        seen.add(key)
+    return hues
+
+
 def measure_labels(report: Report, measures: Iterable[q.Measure]) -> dict[str, str]:
     """What the page calls each measure, by the key of its colour."""
     return {measure_key(report, m): measure_label(report, m) for m in measures}
@@ -895,7 +922,7 @@ def split_titles(kind: ChartType, report: Report, measures: Sequence[q.Measure],
     """The title of each axis: the measures on it."""
     out = {}
     for side in AxisSide:
-        names = [measure_label(report, m) for m in measures if sides[m.alias] is side]
+        names = [name for a, name in series_names(report, measures).items() if sides[a] is side]
         if names and kind in PERCENT and side is AxisSide.PRIMARY:
             names = [tr("Share of {what}", what=within(names[0]))]
         if names:
@@ -917,9 +944,10 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     sides = split_sides(kind, measures, fmt)
     titles = split_titles(kind, report, measures, sides)
     _, values = legend(df, kind, report, x, color, x_grain, color_grain)
-    names = {m.alias: measure_label(report, m) for m in others}
+    called = series_names(report, measures)
+    names = {m.alias: called[m.alias] for m in others}
     by_key = over_palette(report, others, palette(report, color, values, colors).values(), measure_colors)
-    hues = {names[m.alias]: by_key[measure_key(report, m)] for m in others}  # two may have one label: one colour then
+    hues = {names[a]: hue for a, hue in series_hues(report, others, by_key).items()}
 
     split = _build(df[[x, color, first.alias]], kind, report, x, first, color, x_grain, color_grain, colors, fmt,
                    legend_width, order, sides[first.alias])
@@ -1013,9 +1041,9 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     banded = kind in BANDED
     across = kind in BARS
     percent = kind in PERCENT
-    names = {m.alias: measure_label(report, m) for m in measures}
+    names = series_names(report, measures)
     by_key = palette(report, MEASURE, [measure_key(report, m) for m in measures], colors)
-    hues = {names[m.alias]: by_key[measure_key(report, m)] for m in measures}  # two may have one label: one colour then
+    hues = {names[a]: hue for a, hue in series_hues(report, measures, by_key).items()}
     drawn = marks(kind, measures, fmt)
     sides = {a: fmt.axis_of(a) for a in names}
     if len(set(sides.values())) < 2:  # a secondary axis needs a primary one

@@ -251,7 +251,9 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     sides = charts.split_sides(kind, measures, fmt)
     titles = charts.split_titles(kind, report, measures, sides)
     _, values = charts.legend(df, kind, report, x, color, x_grain, color_grain)
-    hues = charts.over_palette(report, others, charts.palette(report, color, values, colors).values(), measure_colors)
+    names = charts.series_names(report, measures)
+    hues = charts.series_hues(report, others, charts.over_palette(
+        report, others, charts.palette(report, color, values, colors).values(), measure_colors))
     figure = _series(df, kind, report, x, first, color, x_grain, color_grain, colors, fmt, sides[first.alias])
     value = "xaxis" if across else "yaxis"
     second = {value: value[0] + "2"}
@@ -265,12 +267,12 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     axes = {side: _value_axis(fmt.axis(side), title, kind in charts.PERCENT and side is AxisSide.PRIMARY)
             for side, title in titles.items()}
     for m in others:
-        side, mark, name = sides[m.alias], drawn[m.alias], charts.measure_label(report, m)
+        side, mark, name = sides[m.alias], drawn[m.alias], names[m.alias]
         y = pd.to_numeric(rows[m.alias])
         drawn_y = charts._positive(y) if fmt.axis(side).log else y
         options: dict[str, Any] = second if side is AxisSide.SECONDARY else {}
         figure.add_trace(_trace(
-            mark, across, positions, _numbers(drawn_y / axes[side][1]), _escape(name), hues[charts.measure_key(report, m)], fmt.empty,
+            mark, across, positions, _numbers(drawn_y / axes[side][1]), _escape(name), hues[m.alias], fmt.empty,
             len(rows) < MARKERS_BELOW, legendrank=len(values) + len(figure.data) + 1, showlegend=True,
             customdata=_custom(x_labels, [None] * len(rows), [[_escape(v) for v in x_labels], _shown(y)]),
             hovertemplate=_hover([report.field_map[x].title, name]), **options))
@@ -314,9 +316,9 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     fields = report.field_map
     across = kind in charts.BARS
     percent = kind in charts.PERCENT
-    names = {m.alias: charts.measure_label(report, m) for m in measures}
+    names = charts.series_names(report, measures)
     by_key = charts.palette(report, charts.MEASURE, [charts.measure_key(report, m) for m in measures], colors)
-    hues = {m.alias: by_key[charts.measure_key(report, m)] for m in measures}
+    hues = charts.series_hues(report, measures, by_key)
     drawn = charts.marks(kind, measures, fmt)
     sides = {a: fmt.axis_of(a) for a in names}
     if len(set(sides.values())) < 2:  # a secondary axis needs a primary one
