@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
 
-from yamlboard import dashboards, settings
+from yamlboard import charts, dashboards, settings
 from yamlboard.dashboards import Dashboard
-from yamlboard.store import Entry, Stored
+from yamlboard.schema import Report
+from yamlboard.store import Entry, Person, Profile, Stored
 
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]()<>#+\-.!|~:$&])")
 
@@ -26,11 +27,22 @@ def as_text(text: str) -> str:
     return _MARKDOWN.sub(r"\\\1", " ".join(text.split()))
 
 
-def options(entries: Iterable[Entry], hidden: Collection[str], taken: Collection[str] = ()) -> dict[str, Entry]:
+def hidden_in(reports: Iterable[str | None], entry: Entry | None, who: Person | None, hidden: Collection[str],
+              known: Collection[str]) -> set[str]:
+    """Those of a stored dashboard's ``reports`` that ``who`` is not told of: the ``hidden`` ones, and those not ``known``
+    to the board, as nothing says who may see a report that is gone or does not load. Its owner and an admin are told of
+    the latter: they can mend the dashboard."""
+    told = entry is None or entry.mine or (who is not None and who.profile is Profile.ADMIN)
+    return {r for r in reports if r is not None and (r in hidden or not (told or r in known))}
+
+
+def options(entries: Iterable[Entry], who: Person | None, hidden: Collection[str], known: Collection[str],
+            taken: Collection[str] = ()) -> dict[str, Entry]:
     """The entries a reader is offered, by the name the list shows, which is also the one of the page's address:
-    the same for everyone who opens a shared one. A shared one drawing only ``hidden`` reports is not offered; their own
-    always is, to be deleted at least. A name taken twice, or by a file (``taken``), is told by its id."""
-    shown = [e for e in entries if e.mine or not e.reports or any(r not in hidden for r in e.reports)]
+    the same for everyone who opens a shared one. A shared one drawing only reports ``hidden_in`` it is not offered; their
+    own always is, to be deleted at least. A name taken twice, or by a file (``taken``), is told by its id."""
+    shown = [e for e in entries if e.mine or not e.reports
+             or len(hidden_in(e.reports, e, who, hidden, known)) < len(set(e.reports))]
     names = [_name(e) for e in shown]
     return {n if names.count(n) == 1 and n not in taken else f"{n} {e.id}": e for n, e in zip(names, shown, strict=True)}
 
@@ -53,11 +65,29 @@ def load(stored: Stored) -> Dashboard:
     return replace(dashboards.load(stored.doc, name=stored.entry.name), sig=f"{stored.entry.id}:{stored.entry.version}")
 
 
-def with_hidden(text: str, before: str, hidden: Collection[str]) -> str:
-    """The document ``text`` to save over ``before``, with the charts of ``before`` whose report is ``hidden`` from its
-    author, each where it was as far as the grid still goes: nobody removes a chart they do not know is there."""
-    doc = json.loads(text)
-    for i, cell in enumerate(json.loads(before)["cells"]):
+def without(d: Dashboard, hidden: Collection[str], reports: Mapping[str, Report]) -> tuple[Dashboard, frozenset[str]]:
+    """``d`` without the charts of ``hidden`` reports, nor the filters and colours on a field that none of the charts left
+    has: they name a hidden report's field, and its values. And these fields."""
+    cells = [c for c in d.cells if c.report not in hidden]
+    if len(cells) == len(d.cells):
+        return d, frozenset()
+    left = {f for c in cells if (r := reports.get(c.report or "")) is not None for f in r.field_map} | {charts.MEASURE}
+    fields = frozenset({v.field for v in d.variables} | set(d.colors)) - left
+    return replace(d, cells=cells, variables=[v for v in d.variables if v.field not in fields],
+                   colors={f: c for f, c in d.colors.items() if f not in fields}), fields
+
+
+def with_hidden(text: str, before: str, hidden: Collection[str], fields: Collection[str] = ()) -> str:
+    """The document ``text`` to save over ``before``, with what ``without`` left out of it for its author: each chart where
+    it was as far as the grid still goes, the filters and colours on ``fields``. Nobody removes what they do not know is
+    there."""
+    doc, old = json.loads(text), json.loads(before)
+    for i, cell in enumerate(old["cells"]):
         if isinstance(cell, dict) and cell.get("report") in hidden:
             doc["cells"].insert(i, cell)
+    now = {v["field"] for v in doc.get("variables") or []}
+    if back := [v for v in old.get("variables") or [] if v["field"] in fields and v["field"] not in now]:
+        doc["variables"] = [*(doc.get("variables") or []), *back]
+    if back := {f: c for f, c in (old.get("colors") or {}).items() if f in fields}:
+        doc["colors"] = {**back, **(doc.get("colors") or {})}
     return settings.dumps(doc)

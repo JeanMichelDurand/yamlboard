@@ -9,7 +9,7 @@ someone else wrote meanwhile is refused. What the reader changed is the page's s
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -35,6 +35,8 @@ class Draft:
     version: str | None = None  # of its file, as ``editing.read`` gave it; None: a new file, or a board that writes none
     kept: Stored | None = None  # the storage's dashboard it changes, as it was when taken
     personal: bool = False  # goes to the storage, on a board that edits its files too
+    hidden: frozenset[str] = frozenset()  # the reports its author was not told of when taken, whatever they may see since
+    left_out: int = 0  # the charts of such reports that a copy does not hold
 
 
 def current() -> Draft | None:
@@ -63,10 +65,15 @@ def take(d: Dashboard) -> None:
     st.session_state[DRAFT] = Draft(d, version)
 
 
-def take_kept(stored: Stored) -> None:
-    """Edit a dashboard of the storage, or a personal copy of it when its reader may not change it."""
+def take_kept(stored: Stored, hidden: Collection[str]) -> None:
+    """Edit a dashboard of the storage, or a personal copy of it when its reader may not change it. ``hidden``: the reports
+    they are not told of (``kept_dashboards.hidden_in``)."""
     d = kept_dashboards.load(stored)
-    st.session_state[DRAFT] = Draft(d, kept=stored if may(person(), Action.CHANGE, stored.entry) else None, personal=True)
+    if may(person(), Action.CHANGE, stored.entry):
+        st.session_state[DRAFT] = Draft(d, kept=stored, personal=True, hidden=frozenset(hidden))
+        return
+    seen, _ = kept_dashboards.without(d, hidden, board.workspace().reports)
+    st.session_state[DRAFT] = Draft(seen, personal=True, left_out=len(d.cells) - len(seen.cells))
 
 
 def keeper(draft: Draft | None = None) -> Store | None:
@@ -77,13 +84,13 @@ def keeper(draft: Draft | None = None) -> Store | None:
     return kept if kept is not None and kept.keeps_dashboards and may(person(), Action.BUILD) else None
 
 
-def keep(kept: Store, draft: Draft, text: str, hidden: set[str], copy: bool = False) -> Entry:
-    """Save the draft in the storage: over the dashboard it was taken from, with the charts of ``hidden`` reports its author
-    was not shown, or as a new personal one (``copy``). Raises ``StoreError`` (``Conflict``); the draft is still there."""
+def keep(kept: Store, draft: Draft, text: str, hidden: Collection[str], fields: Collection[str], copy: bool = False) -> Entry:
+    """Save the draft in the storage: over the dashboard it was taken from, with what its author was not shown
+    (``kept_dashboards.with_hidden``), or as a new personal one (``copy``). Raises ``StoreError`` (``Conflict``); the draft is still there."""
     if draft.kept is None or copy:
         return kept.save_dashboard(person(), text).entry
     entry = draft.kept.entry
-    text = kept_dashboards.with_hidden(text, draft.kept.doc, hidden)
+    text = kept_dashboards.with_hidden(text, draft.kept.doc, hidden, fields)
     return kept.save_dashboard(person(), text, entry.id, entry.version).entry
 
 
@@ -127,7 +134,7 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
         kept: dict[str, Entry] = {}
         if draft is not None:
             name = state.get(f"dash:{draft.dashboard.label}:{draft.dashboard.sig}:name", draft.dashboard.name)
-            st.markdown(f"To **{name}**, the dashboard you are editing.")
+            st.markdown(f"To **{kept_dashboards.as_text(name)}**, the dashboard you are editing.")
             target = None
         else:
             hidden = set() if editing.enabled() else hidden_reports()
@@ -135,7 +142,8 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
                      if any(c.report not in hidden for c in d.cells)}
             if (store := board.storage()) is not None and store.keeps_dashboards:
                 try:
-                    kept = {n: e for n, e in kept_dashboards.options(store.dashboards(person()), hidden, found).items()
+                    kept = {n: e for n, e in kept_dashboards.options(
+                                store.dashboards(person()), person(), hidden, board.workspace().reports, found).items()
                             if may(person(), Action.CHANGE, e)}
                 except StoreError as e:
                     st.caption(f":material/cloud_off: {e} Your own dashboards are not listed.")
@@ -148,7 +156,7 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
                 if target == _NEW:
                     new()
                 elif target in kept:
-                    take_kept(store.dashboard(person(), kept[target].id))
+                    take_kept(store.dashboard(person(), kept[target].id), hidden)
                 elif target is not None:
                     take(found[target])
             except (StoreError, editing.EditError, OSError, dashboards.DashboardError) as e:

@@ -10,9 +10,11 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from tests.store_contract import ADA, ANA, BEN, CLEO, MemoryStore
-from yamlboard import board, dashboard_editor, kept_dashboards
+from yamlboard import board, dashboard_editor, drafts, kept_dashboards
 from yamlboard.access import Access, AccessError, load
 from yamlboard.dashboard_editor import Card
+from yamlboard.dashboards import DashboardError
+from yamlboard.dashboards import load as load_dashboard
 from yamlboard.store import Profile
 
 PAGE = Path(board.__file__).with_name("board_pages") / "dashboard.py"
@@ -196,6 +198,75 @@ def test_saving_keeps_the_charts_its_author_was_not_shown(page, told):
     assert [c["title"] for c in cells] == ["Payroll plan", "Mine", "Last"] and cells[1]["height"] == 500
 
 
+def test_a_report_that_stops_loading_is_not_named(page, folder):
+    store = MemoryStore()
+    shared(store, SALES, SECRET)
+    shared(store, SECRET, name="Payroll")
+    (folder / "planning.yml").write_text("rights: [boss]\ntitel: x\n")   # nothing says any more who may see it
+    board._workspace.clear()
+    at = page(store, BEN, show="Team (shared)")
+    assert "Payroll (shared)" not in names(at) and "Payroll" not in text(at) and "planning" not in text(at)
+    click(at, "dashboard:edit")
+    assert "1 chart(s) of the shared dashboard are not in your copy" in text(at) and "planning" not in text(at)
+    for who in (ANA, ADA):   # its owner and an admin can mend it
+        at = page(store, who, show="Team (shared)")
+        assert "Payroll (shared)" in names(at) and "No report 'planning'" in text(at)
+
+
+FILTERED = {"variables": [{"field": "dismissed", "values": ["Bob Martin"]}, {"field": "region", "values": ["North"]}],
+            "colors": {"dismissed": {"Bob Martin": "#ff0000"}, "region": {"North": "#00ff00"}}}
+
+
+def test_filters_and_colours_of_a_hidden_chart_are_not_shown_and_are_kept(page, told):
+    store = MemoryStore()
+    entry = shared(store, SALES, SECRET, **FILTERED)
+    at = page(store, BEN, show="Team (shared)")
+    assert [m.value for m in at.multiselect] == [["North"]]
+    click(at, "dashboard:edit")
+    assert "Bob" not in text(at) and "dismissed" not in str([s.options for s in [*at.selectbox, *at.multiselect]])
+    click(at, "dashboard:write")   # their copy
+    copy = next(b.doc for i, b in store.boards.items() if i != entry.id)
+    assert "Bob" not in copy and "planning" not in copy and "North" in copy
+
+    at = click(page(store, ADA, show="Team (shared)"), "dashboard:edit")
+    assert "Bob" not in text(at)
+    d = at.session_state["dash:draft"].dashboard
+    at.text_input(key=f"dash:{d.label}:{d.sig}:name").set_value("Team 2").run()
+    click(at, "dashboard:write")
+    saved = json.loads(store.boards[entry.id].doc)
+    assert saved["name"] == "Team 2" and [c["report"] for c in saved["cells"]] == ["sales", "planning"]
+    assert {v["field"]: v["values"] for v in saved["variables"]} == {"dismissed": ["Bob Martin"], "region": ["North"]}
+    assert saved["colors"] == FILTERED["colors"]
+
+
+def test_a_right_gained_while_editing_loses_no_chart(page, told):
+    store = MemoryStore()
+    entry = shared(store, SALES, SECRET, **FILTERED)
+    at = click(page(store, ADA, show="Team (shared)"), "dashboard:edit")
+    at.session_state[board.RIGHTS] = frozenset({"boss"})
+    at.run()
+    d = at.session_state["dash:draft"].dashboard
+    at.text_input(key=f"dash:{d.label}:{d.sig}:name").set_value("Team 2").run()
+    click(at, "dashboard:write")
+    saved = json.loads(store.boards[entry.id].doc)
+    assert saved["name"] == "Team 2" and [c["report"] for c in saved["cells"]] == ["sales", "planning"]
+    assert len(saved["variables"]) == 2 and saved["colors"] == FILTERED["colors"]
+
+
+@pytest.mark.parametrize("values", [[1, 2], ["2026-02-01", "2026-01-01"], [True, "x"]])
+def test_a_date_filter_that_holds_no_days_does_not_stop_the_page(page, values):
+    store = MemoryStore()
+    shared(store, SALES, variables=[{"field": "order_date", "values": values}])
+    at = page(store, BEN, show="Team (shared)")
+    assert [d.value for d in at.date_input] == [()]
+
+
+def test_a_filter_s_values_are_scalars():
+    for bad in ({"a": 1}, [1]):
+        with pytest.raises(DashboardError, match="each value is a text"):
+            load_dashboard(doc(variables=[{"field": "region", "values": [bad]}]))
+
+
 def test_two_people_save_the_same_dashboard(page, told):
     store = MemoryStore()
     entry = shared(store)
@@ -217,6 +288,15 @@ def test_text_from_the_storage_is_no_markdown(page):
     shown = [m.value for m in [*at.title, *at.caption, *at.markdown] if "evil" in m.value]
     assert len(shown) == 3 and not any("](" in s or "https:" in s for s in shown)
     assert kept_dashboards.as_text("a\n# b") == "a \\# b"
+
+    shared(store, SALES, name="Colours", colors={evil: {"a": "#ff0000"}})
+    at = click(page(store, BEN, show="Colours (shared)"), "dashboard:edit")
+    next(x for x in at.selectbox if x.label == "Field").set_value(evil).run()
+    assert not [x.label for x in at.selectbox if "](" in x.label]
+    entry = shared(store, SALES, name="Broken")   # written by another way than the page, which checks it
+    store.boards[entry.id] = replace(store.boards[entry.id], doc=doc(name="Broken", settings={"period": evil}))
+    at = page(store, BEN, show="Broken (shared)")
+    assert "does not open" in text(at) and not [e.value for e in at.error if "](" in e.value]
 
 
 # --- the storage is down ------------------------------------------------------------------------------------------
@@ -256,10 +336,18 @@ def test_send_to_a_kept_dashboard(folder, monkeypatch):
     at.button(key="yb:send:sales:add").click().run()  # its page switch has no page to go to in this test
     assert at.session_state["dash:draft"].kept.entry.id == mine.id
 
+    at = AppTest.from_file(str(PAGE.with_name("report.py")), default_timeout=60)   # the draft's name is no Markdown
+    at.session_state[board.PERSON], at.session_state[board.RIGHTS] = BEN, frozenset()
+    at.session_state["dash:draft"] = drafts.Draft(load_dashboard(doc(name="![x](https://evil.example/a.png)")), personal=True)
+    at.query_params["report"] = "Sales"
+    at.run()
+    said = [m.value for m in at.markdown if "you are editing" in m.value]
+    assert said and "](" not in said[0]
+
 
 def test_same_names_are_told_apart():
     store = MemoryStore()
     a, b = (store.save_dashboard(ANA, doc()).entry for _ in range(2))
-    found = kept_dashboards.options(store.dashboards(ANA), set())
+    found = kept_dashboards.options(store.dashboards(ANA), ANA, set(), {"sales"})
     assert set(found) == {f"Team (personal) {a.id}", f"Team (personal) {b.id}"}
-    assert list(kept_dashboards.options([a], set(), {"Team (personal)"})) == [f"Team (personal) {a.id}"]
+    assert list(kept_dashboards.options([a], ANA, set(), {"sales"}, {"Team (personal)"})) == [f"Team (personal) {a.id}"]

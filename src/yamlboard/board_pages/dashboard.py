@@ -114,7 +114,7 @@ kept_by_name: dict[str, Entry] = {}  # the dashboards of the storage: this perso
 kept_down = ""
 if (kept := storage()) is not None and kept.keeps_dashboards:
     try:
-        kept_by_name = kept_dashboards.options(kept.dashboards(person()), hidden, by_label)
+        kept_by_name = kept_dashboards.options(kept.dashboards(person()), person(), hidden, ws.reports, by_label)
     except StoreError as e:
         kept_down = str(e)
 
@@ -149,13 +149,13 @@ def start(d: Dashboard | None, kept: Stored | None = None) -> None:
     state["dashboard_from"] = choice if d else None
     try:
         if kept is not None:
-            drafts.take_kept(kept)
+            drafts.take_kept(kept, hidden)  # by then, those of the dashboard on screen
         elif d is None:
             drafts.new()
         else:
             drafts.take(d)
     except (editing.EditError, OSError, DashboardError) as e:
-        state["dashboard_msg"] = f"This dashboard cannot be edited: {e}"
+        state["dashboard_msg"] = f"This dashboard cannot be edited: {plain(str(e))}"
 
 
 opened: Dashboard | None = state.get("dashboard_opened")
@@ -181,7 +181,7 @@ if choice in kept_by_name:
         stored = kept.dashboard(person(), kept_by_name[choice].id)
         dashboard = kept_dashboards.load(stored)
     except (StoreError, DashboardError) as e:
-        dashboard, unread = None, f"This dashboard does not open: {e}"
+        dashboard, unread = None, f"This dashboard does not open: {kept_dashboards.as_text(str(e))}"
 else:
     dashboard = (draft.dashboard if draft else opened if choice == UPLOADED else by_label.get(choice) if choice
                  else None)
@@ -193,8 +193,16 @@ def plain(text: str) -> str:
     return kept_dashboards.as_text(text) if stored or (draft and draft.personal) else text
 
 
-if dashboard and hidden:  # a cell of a report this reader may not see is not drawn
-    dashboard = replace(dashboard, cells=[c for c in dashboard.cells if c.report not in hidden])
+# What this reader is not told of: the charts of reports they may not see, and the filters and colours only these have.
+left_out, only_theirs = 0, frozenset()
+if dashboard:
+    if stored:
+        hidden = hidden | kept_dashboards.hidden_in((c.report for c in dashboard.cells), stored.entry, person(), hidden, ws.reports)
+    if draft:  # a right gained meanwhile does not add a chart to the layout being edited
+        hidden = hidden | draft.hidden
+    whole = len(dashboard.cells)
+    dashboard, only_theirs = kept_dashboards.without(dashboard, hidden, ws.reports)
+    left_out = whole - len(dashboard.cells)
 
 # --- the page's state of this dashboard: its settings, variables and layout, as the reader changes them ----------
 P = f"dash:{dashboard.label}:{dashboard.sig}:" if dashboard else ""  # a copy of a file has its own state
@@ -255,20 +263,21 @@ def days_of(values: Sequence[Any]) -> tuple[date, ...]:
     """A date variable's days as a file writes them (ISO text) or the picker holds them; none unless two."""
     days = []
     for v in values:
-        if v is None:  # an open end is no picker's
+        if not isinstance(v, str | date):  # an open end, a number: no picker's
             return ()
         try:
-            days.append(times.parse_date(v) if isinstance(v, str) and times.is_day(v) else
-                        times.parse_timestamp(v).date() if isinstance(v, str) else v)
+            days.append(v if isinstance(v, date) else times.parse_date(v) if times.is_day(v) else
+                        times.parse_timestamp(v).date())
         except ValueError:  # not a day: the variable is not filtered, as one with a single day is
             return ()
-    return tuple(days) if len(days) == 2 else ()
+    return tuple(days) if len(days) == 2 and days[0] <= days[1] else ()
 
 
 def init() -> None:
     """The dashboard's state as its file says it, for what the page does not hold yet."""
     d = dashboard
     today = times.today()
+    state.setdefault(P + "only_theirs", only_theirs)
     state.setdefault(P + "columns", d.columns)
     state.setdefault(P + "height", d.height)
     state.setdefault(P + "layout", [[c.key, c.width, c.height or d.height] for c in d.cells])
@@ -364,7 +373,7 @@ def forget() -> None:
 def show(entry: Entry) -> None:
     """Open a dashboard of the storage, by the name the list gives it now."""
     try:
-        named = kept_dashboards.options(kept.dashboards(person()), hidden, by_label)
+        named = kept_dashboards.options(kept.dashboards(person()), person(), hidden, ws.reports, by_label)
     except StoreError:
         return
     if name := next((n for n, e in named.items() if e.id == entry.id), None):
@@ -376,7 +385,8 @@ def show(entry: Entry) -> None:
 def keep(name: str, copy: bool) -> None:
     """Save in the storage."""
     try:
-        entry = drafts.keep(drafts.keeper(draft), draft, as_shown(name), hidden, copy)
+        entry = drafts.keep(drafts.keeper(draft), draft, as_shown(name), hidden,
+                            only_theirs | state.get(P + "only_theirs", frozenset()), copy)
     except Conflict as e:
         state["dashboard_conflict"] = str(e).rstrip(".")
         return
@@ -514,8 +524,11 @@ if dashboard.description and not draft:
     st.caption(plain(dashboard.description))
 if stored:
     st.caption(kept_dashboards.as_text(kept_dashboards.about(stored.entry)))
-    if draft and (out := sum(c.report in hidden for c in draft.dashboard.cells)):
-        st.caption(f"{out} chart(s) of reports you may not open are not shown here. Saving keeps them.")
+    if draft and left_out:
+        st.caption(f"{left_out} chart(s) of reports you may not open are not shown here. Saving keeps them.")
+if draft and draft.left_out:
+    st.caption(f"{draft.left_out} chart(s) of the shared dashboard are not in your copy: you may not open their report, or "
+               "it is gone.")
 
 
 def filter_fields() -> dict[str, str]:
@@ -1074,7 +1087,7 @@ def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> N
     value_key = P + f"color_value:{field}"
     if state.get(value_key) not in values:
         state.pop(value_key, None)
-    target = st.selectbox(titles.get(field, field), values, key=value_key)
+    target = st.selectbox(plain(titles.get(field, field)), values, key=value_key)
     hue = hues.get(field, {}).get(target) or charts.PALETTE[values.index(target) % len(charts.PALETTE)]
 
     def store(widget: str) -> None:
