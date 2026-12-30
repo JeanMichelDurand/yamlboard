@@ -170,7 +170,7 @@ Full examples are in [examples/reports/](examples/reports/); each fakes its data
 
 ```bash
 uv sync
-uv run pytest                                              # DuckDB and SQLite, no server
+uv run pytest -n 4                                         # DuckDB and SQLite, no server
 uvx ruff@0.16.10 check src tests packaging examples        # the lint CI runs
 ```
 
