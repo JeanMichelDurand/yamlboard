@@ -49,6 +49,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `gantt.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, Altair, a CCv2 table) |
 | `src/yamlboard/dashboard_editor.py`, `drafts.py` | The drag-and-drop editor of a dashboard's grid (a CCv2 component; browser tests: `YAMLBOARD_TEST_BROWSER=chromium`, the `browser` group); the dashboard being edited: opened, saved, sent from a report |
 | `src/yamlboard/kpi.py` | KPI cards (`chart: kpi`): the period before, its statement, the change; drawn by neither chart engine |
+| `src/yamlboard/html_file.py`, `html_report.py`, `html_dashboard.py`, `vega/` | The HTML export: the file (its escaping, its policy, its look: knows no report), a chart's figures as a card, a dashboard's page, and the library it carries. Every text goes through `_esc` or `_json`; server-only |
 | `src/yamlboard/links.py` | A field's `link`: the address of another report filtered on the row's values, or none when it would not filter on exactly them; what `validate` refuses |
 | `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build` and `gantt.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/chart_table.py` | The *Table* icon of a chart: its numbers as an HTML table, for a reader who does not see it. A button that shows an icon alone takes its label from `ui.icon(icon, name)` |
@@ -132,7 +133,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
   always reruns the page: the `rerun_fragment` fixture reruns a fragment alone.
 - A `download_button` data callable runs with no script context: `st.session_state` is empty there.
 - Streamlit keeps the function given to a `download_button` after its reader left, and all it closes over: give it
-  `report_view._File`'s. `tests/test_sessions.py` opens each page and counts the sessions left; a new page goes in its `PAGES`.
+  `ui.on_click`'s. `tests/test_sessions.py` opens each page and counts the sessions left; a new page goes in its `PAGES`.
 - A URL-bound selectbox puts its label in the address, not its value. AppTest clears a selectbox only with
   `select_index(0)` on a None option.
 - DuckDB reads `'\0'` as two characters; a NUL delimiter is `chr(0)`. `read_csv_auto` sniffs the file on every

@@ -129,7 +129,8 @@ def broken_options(then: dict, now: dict) -> list[str]:
             if new is None:
                 out.append(f"{command} {name} is gone")
                 continue
-            out += [f"{command} {name}: {k} is now {new[k]!r}" for k in ("nargs", "default") if new[k] != old[k]]
+            out += [f"{command} {name}: {k} is now {new[k]!r}" for k in ("nargs", "default")
+                    if new[k] != old[k] and not (k == "nargs" and old[k] is None and new[k] == "?")]  # may now be left out
             if new["required"] and not old["required"]:
                 out.append(f"{command} {name} is now required")
             if new["choices"] is not None and not set(old["choices"] or [None]) <= set(new["choices"]):

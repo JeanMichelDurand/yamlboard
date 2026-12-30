@@ -123,7 +123,7 @@ def measure_label(report: Report, m: q.Measure) -> str:
     """What the page calls a measure, in the reader's language."""
     if m.field == "*":
         return tr("Row count")
-    title = report.field_map[m.field].title
+    title = " ".join(report.field_map[m.field].title.splitlines())  # a value of the chart: Vega's parser refuses U+2028 in one
     if m.aggregation in _OF:
         return known(_OF[m.aggregation]).replace("{field}", title)
     return tr("{name} of {field}", name=report.aggregations[m.aggregation].label or m.aggregation.value, field=title)
@@ -286,11 +286,17 @@ def _instants(values: pd.Series) -> pd.Series:
 DATE = "__date"  # a date as its tooltip writes it
 
 
-def _dated(chart: alt.Chart, x: str) -> alt.Chart:
+def _dated(chart: alt.Chart, x: str, values: pd.Series, grain: Grain | None) -> alt.Chart:
     """``chart`` with the date ``x`` as text, in UTC as its axis has it: Vega-Lite writes a tooltip's in the browser's zone,
-    so west of UTC a day was the one before."""
+    so west of UTC a day was the one before. With the time of an hour or a minute, and without a ``grain`` when one of
+    ``values`` has any."""
+    at, timed = _instants(values).dropna(), ""
+    if grain in (Grain.HOUR, Grain.MINUTE):
+        timed = " %H:%M"
+    elif grain is None and pd.api.types.is_datetime64_any_dtype(at) and (at != at.dt.normalize()).any():
+        timed = " %H:%M:%S" if (at != at.dt.floor("min")).any() else " %H:%M"
     x = f"datum[{_quote(x)}]"
-    return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '%b %d, %Y')"})
+    return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '%b %d, %Y{timed}')"})
 
 
 def _text(values: pd.Series, temporal: bool, grain: Grain | None) -> pd.Series:
@@ -706,8 +712,10 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
     Every period of the data has its band, an empty one too (Vega-Lite drops a band whose bars have no value).
     ``order``: the bands in this order (``by_value``)."""
     field = report.field_map[x]
+    # A date without a grain has its time: Streamlit's theme cuts a label at 100 px, before the seconds (1.64.0).
+    whole = {"axis": alt.Axis(labelLimit=0)} if field.type.temporal and not x_grain else {}
     if order is not None:
-        return channel(f"{x}:N", title=field.title, scale=alt.Scale(domain=list(order)))
+        return channel(f"{x}:N", title=field.title, scale=alt.Scale(domain=list(order)), **whole)
     if field.type.temporal and not banded:
         axis = alt.Axis(format=AXIS_FORMATS[x_grain], labelAngle=0) if x_grain else alt.Axis()
         if x_grain and data[x].nunique() <= MAX_TICKS:
@@ -715,7 +723,7 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
         return channel(f"{x}:T", title=field.title, scale=alt.Scale(type="utc"), axis=axis)
     if field.type.temporal:  # the dates' and the periods' labels sort in time order, the empty one last
         periods = sorted(set(data[x]) - {EMPTY}) + ([EMPTY] if EMPTY in set(data[x]) else [])
-        return channel(f"{x}:O", title=field.title, scale=alt.Scale(domain=periods))
+        return channel(f"{x}:O", title=field.title, scale=alt.Scale(domain=periods), **whole)
     return channel(f"{x}:N", title=field.title)
 
 
@@ -795,6 +803,33 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
               else alt.selection_point(name=name, fields=fields, on="click", clear=False)
               for name, fields in selections(kind, x, color).items()]
     return chart.add_params(*params) if params else chart
+
+
+def drawable(chart: Any) -> Any:
+    """``chart``, a new one, with titles that Vega-Lite can draw. It writes them into expressions, a tooltip's and a mark's
+    description, and escapes their quotes alone (6.5.0): with a backslash before one, or a line's end, nothing is drawn.
+    Such a mark goes without a description: a title escaped for it would show its backslashes twice on the axis."""
+    if isinstance(chart, alt.LayerChart):
+        for layer in chart.layer:
+            drawable(layer)
+        return chart
+    if not isinstance(chart, alt.Chart) or chart.encoding is alt.Undefined:
+        return chart
+    odd = False
+    for name in chart.encoding._kwds:
+        channel = chart.encoding[name]
+        for c in channel if isinstance(channel, list) else [channel]:
+            text = c._kwds.get("title") if isinstance(c, alt.SchemaBase) else None
+            if not isinstance(text, str) or ("\\" not in text and len(text.splitlines()) < 2):
+                continue
+            odd, text = True, " ".join(text.splitlines())
+            c.title = text.replace("\\", r"\\") if name == "tooltip" else text
+    if odd:
+        mark = {"type": chart.mark} if isinstance(chart.mark, str) else chart.mark.to_dict()
+        if point := mark.get("point"):  # a line's points are a mark of their own
+            mark["point"] = (point if isinstance(point, dict) else {}) | {"description": ""}
+        chart.mark = alt.MarkDef(**mark | {"description": ""})
+    return chart
 
 
 def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
@@ -878,7 +913,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     if (kind.stacked or kind is ChartType.AREA) and color:  # a value's share of its column, bar or period
         base, tooltip = _with_share(base, y, y_title, tooltip, [x])
     if pd.api.types.is_datetime64_any_dtype(data[x]):
-        base = _dated(base, x)
+        base = _dated(base, x, data[x], x_grain)
         tooltip = [alt.Tooltip(f"{DATE}:N", title=fields[x].title) if t.shorthand == x else t for t in tooltip]
 
     x_enc = _x(data, report, x, x_grain, banded, alt.Y if kind in BARS else alt.X, order)
@@ -985,7 +1020,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         base = alt.Chart(rows).encode(**({"x": value, "y": category} if across else {"x": category, "y": value}))
         shown = category.shorthand
         if shown.endswith(":T"):
-            base, shown = _dated(base, x), f"{DATE}:N"
+            base, shown = _dated(base, x, data[x], x_grain), f"{DATE}:N"
         tooltip = [alt.Tooltip(shown, title=fields[x].title),
                    alt.Tooltip(f"{m.alias}:Q", title=name, format=",.12~g")]
         opts = _mark(drawn[m.alias], fmt.empty, axis)
@@ -1091,7 +1126,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
                 offset = alt.YOffset if across else alt.XOffset
                 enc["yOffset" if across else "xOffset"] = offset(f"{MEASURE}:N", scale=alt.Scale(domain=columns))
             base = alt.Chart().transform_filter(alt.FieldOneOfPredicate(field=MEASURE, oneOf=group))
-            base = _dated(base, x) if on_time else base
+            base = _dated(base, x, data[x], x_grain) if on_time else base
             opts = _mark(mk, fmt.empty, axis)
             if bars:
                 name = f"yb_pick_{len(layers)}"  # the group's number: Altair 6 ends the name with it

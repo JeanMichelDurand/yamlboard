@@ -1,7 +1,7 @@
 """No page keeps the session of a reader who left: each holds its results, and a server runs for months.
 
 What Streamlit is given to keep for a page (the function that builds a download, above all) must not hold the
-session: ``report_view._File``. A real server and its websocket, as AppTest has neither. A page added to the board or
+session: ``ui.on_click``. A real server and its websocket, as AppTest has neither. A page added to the board or
 the dev app is added to ``PAGES``.
 """
 

@@ -3,12 +3,23 @@
 ## Unreleased
 
 ### Added
+- **HTML files.** `yamlboard export REPORT --format html`, and *HTML page* in a chart's *Download*, write one page with the
+  chart, its tooltips and its numbers, that opens without the board or a network and prints to PDF. `--dashboard NAME`, and a
+  button on a dashboard, write all its charts in one page. A report that lists its `formats` offers it once `HTML` is in the
+  list. See `docs/how-to/export.md`.
 - **Neo4j as a datasource.** A source's `request` takes a `cypher` query and its `params`: the values travel apart from the
   query, with their type, and Neo4j is always asked for read access. Nodes, relationships, paths, dates and points have
   columns, and the Graph view draws the result. No driver to install. Tested on Neo4j Community 5.26 and 2026.11; not on Aura,
   Enterprise or a cluster. See `docs/how-to/neo4j.md`.
 - **ArangoDB as a datasource.** The same with an `aql` query, which runs in a transaction that can only read: ArangoDB refuses
   what writes. Tested on ArangoDB 3.11 and 3.12; not on a cluster. See `docs/how-to/arangodb.md`.
+
+### Fixed
+- Two KPI cards whose measures have the same label had the same title, on the board and in an emailed dashboard: each now has
+  its field's name after the label.
+- With Vega-Lite, the tooltip of a line by hour or by minute has the time, and so has a timestamp without a grain, whose
+  labels under columns are no longer cut before the seconds.
+- With Vega-Lite, a chart whose field label has a backslash before a quote or at its end, or a line break, was not drawn.
 
 ## 1.13.0 (2026-12-30)
 

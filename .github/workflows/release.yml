@@ -72,6 +72,7 @@ jobs:
           mkdir sbom
           "$RUNNER_TEMP/cyclonedx/bin/python" -m cyclonedx_py environment "$RUNNER_TEMP/installed/bin/python" \
             --output-reproducible -o "sbom/yamlboard-${TAG#v}-wheel.cdx.json"
+          python packaging/bundled.py "sbom/yamlboard-${TAG#v}-wheel.cdx.json"
       - uses: actions/upload-artifact@v7
         with:
           name: dist
@@ -155,6 +156,7 @@ jobs:
           "$bin/python" -m pip install "$CYCLONEDX"
           mkdir sbom
           "$bin/python" -m cyclonedx_py environment "$built" --output-reproducible -o "sbom/${{ matrix.asset }}.cdx.json"
+          python packaging/bundled.py "sbom/${{ matrix.asset }}.cdx.json"
       - if: steps.sbom.outcome == 'success'
         continue-on-error: true
         uses: actions/upload-artifact@v7

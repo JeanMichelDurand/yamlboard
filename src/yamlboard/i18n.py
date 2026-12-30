@@ -15,7 +15,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime
@@ -85,6 +85,17 @@ def spoken(lang: str) -> Iterator[None]:
         yield
     finally:
         _SPOKEN.reset(token)
+
+
+def later(build: Callable[[], Any]) -> Callable[[], Any]:
+    """``build`` in the language of now, wherever it runs: a download is made in a thread that knows no reader."""
+    lang = language()
+
+    def told() -> Any:
+        with spoken(lang):
+            return build()
+
+    return told
 
 
 def mailed() -> str:
