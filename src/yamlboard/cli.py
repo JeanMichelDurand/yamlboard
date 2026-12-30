@@ -1091,6 +1091,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--datasource", default="default", help="the datasources.yml name the reports read (default: default)")
     p.add_argument("--select", action="append", default=[], metavar="MODEL", help="only this model; repeat it")
 
+    from yamlboard import import_cmd
+
+    import_cmd.add_arguments(sub.add_parser("import", help="draft report files from Metabase's or Redash's saved "
+                                                           "SQL questions"))
+
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
     p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
@@ -1238,6 +1243,8 @@ def main(argv: list[str] | None = None) -> int:
         return _schema(args)
     if args.command == "dbt":
         return _dbt(args)
+    if args.command == "import":
+        return import_cmd.command(args)
     if args.command == "export":
         return _export(args)
     if args.command == "fetch":

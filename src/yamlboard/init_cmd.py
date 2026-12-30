@@ -305,8 +305,12 @@ def init(folder: str, tools: Sequence[str] = ()) -> int:
             have = (root / ".gitignore").read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             have = []
-        if missing := [line for line in GITIGNORE.splitlines() if line not in have]:
-            _say("\nAdd to your .gitignore, so that no secret is committed:\n" + "\n".join(f"  {m}" for m in missing))
+        lines = GITIGNORE.splitlines()
+        if not any(line.startswith("!") for line in have):  # a `!` line can bring back a file a line above ignores
+            lines = [line for line in lines if line not in have]
+        if lines:
+            _say("\nAdd at the end of your .gitignore, so that no secret is committed:\n"
+                 + "\n".join(f"  {line}" for line in lines))
     if tools and assistant.write(root, tools):
         _say("\nyamlboard init: the project is written, the assistant's instructions are not all. Then run:\n"
              f"  yamlboard assistant {_quoted(folder)} {' '.join(f'--for {t}' for t in dict.fromkeys(tools))}", sys.stderr)

@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **`yamlboard import metabase|redash`** drafts a report per saved SQL question, from the tool's JSON files. Variables
+  become bound parameters; what cannot be converted (query-builder questions, `[[ ]]` clauses, field filters, SQL or
+  names in a variable) is listed with its reason. See `docs/how-to/import.md`.
 - **Instructions for AI assistants.** `yamlboard assistant --for claude` (or `codex`, `copilot`, `kiro`, `coco`, `coco-workspace`,
   `genie`) writes into your project how to install yamlboard, connect a database, write reports and dashboards, check them, and move from
   another BI tool. One text, in the open Agent Skills format; a file you changed is kept. `yamlboard init --for` does it with a new project.
