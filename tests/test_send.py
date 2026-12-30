@@ -460,6 +460,22 @@ def test_an_address_leaves_with_its_person(world):
 
 
 @pg
+def test_an_old_account_does_not_take_the_address_of_the_current_one(world):
+    ana, ben = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
+    other = world.sign_in(person("ben") | {"sub": "ben-2", "email": "Ben@example.com"})
+    m = world.kept.ask(ana, FILE, "Week", ["ana@example.com", "ben@example.com"], When(Every.DAY, 10))
+    world.kept.ask(ana, FILE, "Alone", ["ben@example.com"], When(Every.DAY, 10))
+    world.kept.dealt_with(m, "ben@example.com")
+    world.store.forget(ben)
+    kept = {m.name: m for m in world.kept.everything()}
+    assert kept["Week"].to == ("ana@example.com", "ben@example.com") and kept["Week"].done == ("ben@example.com",)
+    assert kept["Alone"].to == ("ben@example.com",)
+    world.store.forget(other)
+    [left] = world.kept.everything()
+    assert left.to == ("ana@example.com",) and left.done == ()
+
+
+@pg
 def test_a_dashboard_no_longer_shared_goes_to_its_owner_only(world, smtp):
     ana, _ = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
     e = world.store.save_dashboard(ana, dashboard({"report": "sales"}, name="Kept")).entry

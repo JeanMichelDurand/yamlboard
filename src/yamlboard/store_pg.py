@@ -481,9 +481,11 @@ class PostgresStore:
     @staticmethod
     def _delete(conn: Connection, ids: Sequence[int], shared_too: bool = False) -> None:
         """The people ``ids``, whose rows this transaction locked, and what goes with them. Their address leaves the
-        mailings of others, and one left with nobody goes."""
+        mailings of others, unless someone who stays has it too (their account of another provider), and one left with nobody
+        goes."""
         conn.execute(text(
-            "WITH gone AS (SELECT array_agg(lower(email)) AS emails FROM yamlboard_people WHERE id = ANY(:ids) AND email <> '') "
+            "WITH gone AS (SELECT array_agg(lower(p.email)) AS emails FROM yamlboard_people p WHERE p.id = ANY(:ids) AND p.email "
+            "<> '' AND NOT EXISTS (SELECT 1 FROM yamlboard_people o WHERE lower(o.email) = lower(p.email) AND o.id <> ALL(:ids))) "
             "UPDATE yamlboard_mailings SET recipients = ARRAY(SELECT r FROM unnest(recipients) r WHERE r <> ALL(gone.emails)), "
             "done = ARRAY(SELECT r FROM unnest(done) r WHERE r <> ALL(gone.emails)) "
             "FROM gone WHERE recipients && gone.emails OR done && gone.emails"), {"ids": list(ids)})
