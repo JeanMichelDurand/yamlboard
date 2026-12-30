@@ -132,5 +132,9 @@ def test_random_edits_of_the_examples(path):
                 node.pop(rnd.randrange(len(node)))
             else:
                 node.append(copy.deepcopy(rnd.choice(values)))
-        out = yaml_edit.rewrite(text, new)
+        try:
+            out = yaml_edit.rewrite(text, new)
+        except yaml_edit.CannotEdit:
+            assert any(isinstance(t, yaml.AnchorToken) for t in yaml.scan(text))   # one block for two places: by hand only
+            continue
         assert yaml_edit.same(yaml.safe_load(out) or {}, new)
