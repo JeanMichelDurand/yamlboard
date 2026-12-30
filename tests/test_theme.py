@@ -1,5 +1,6 @@
 """The board's logo and colours (``theme.yml``)."""
 
+import math
 import os
 import socket
 import subprocess
@@ -131,6 +132,116 @@ def test_an_image_that_would_fail_every_page_is_refused(write, tmp_path, name, d
     with pytest.raises(theme.ThemeError, match=why) as e:
         theme.load(path)
     assert name in str(e.value)
+
+
+def inner(text):
+    return f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 8 8">{text}</svg>'.encode()
+
+
+@pytest.mark.parametrize(("text", "why"), [
+    ('<rect onload="x()"/>', "it runs a script (onload)"), ('<g><path ONCLICK="x()"/></g>', "runs a script"),
+    ('<foreignObject><body xmlns="http://www.w3.org/1999/xhtml"/></foreignObject>', "<foreignObject>"),
+    ("<foreignObject><rect/></foreignObject>", "<foreignObject>"),
+    ('<use id="a"><set attributeName="href" to="javascript:x"/></use>', "<set>"),
+    ('<rect><animate attributeName="x" to="1"/></rect>', "<animate>"), ('<a href="#b"><rect/></a>', "<a>"),
+    ('<use href="javascript:x"/>', "outside"), ('<use xlink:href=" JavaScript:x"/>', "outside"),
+    ('<image href="data:text/html;base64,eA=="/>', "outside"), ('<image href="data:image/svg+xml;base64,eA=="/>', "outside"),
+    ('<use href="data:image/png;base64,eA=="/>', "outside"),
+    ("<style>a { fill: image-set('https://example.com/a.png' 1x) }</style>", "image-set"),
+    ("<rect style=\"fill: -webkit-image-set('a.png' 1x)\"/>", "image-set"),
+    (r"<style>a { fill: u\72l(https://example.com/a) }</style>", "escaped"), (r'<rect fill="u\72 l(https://example.com/a)"/>', "escaped"),
+    (r"<style>@\69mport 'a.css';</style>", "escaped"), ("<style>@IMPORT 'a.css';</style>", "outside"),
+    ("<style>/* x */ a { fill: url( 'https://example.com/a' ) }</style>", "outside"),
+    ("<style>a { fill: url('https://example.com/a }</style>", "broken"), ("<style>a { fill: url(data:text/html,x) }</style>", "outside"),
+    ("<style>a { width: expression(x) }</style>", "expression"),
+    # A comment within a string is none: what follows it is read, by a browser too.
+    ("""<style>a{font-family:"/*"} rect{fill:url(https://example.com/1)} b{font-family:"*/"}</style>""", "outside"),
+    ("""<rect style="font-family:'/*'; fill:url(https://example.com/1); font:'*/'"/>""", "outside"),
+    ("""<rect style="fill:/*'*/url(https://example.com/1)/*'*/"/>""", "outside"),
+    ("<style>a{}<g/>@import 'https://example.com/3';</style>", "holds an element"),
+    ("<style>a { fill: url(#a) } /* never closed</style>", "does not end"), ("<style>a { fill: url(#a); font-family: 'x }</style>", "does not end"),
+    ("<style>a { fill: local(x) }</style>", "local"), ("<style>a { fill: url(data:font/woff2;base64,eA==) }</style>", "outside"),
+    ("<style>@font-face { src: url(https://example.com/a.woff2) format('woff2') }</style>", "outside"),
+    ("<style>@font-face { font-family: a } a { fill: url(data:application/octet-stream;base64,eA==) }</style>", "outside"),
+    ("<style>a { fill: linear-gradient(red, blue) }</style>", "linear-gradient"),
+    ('<g id="a"><use href="#a"/></g>', "drawn with itself"), ("<style>@keyframes a { to { x: 1 } }</style>", "a rule"),
+])
+def test_an_svg_that_does_more_than_draw_is_refused(write, tmp_path, text, why):
+    path = write("logo: logo.svg")
+    (tmp_path / "logo.svg").write_bytes(inner(text))
+    with pytest.raises(theme.ThemeError) as e:
+        theme.load(path)
+    assert why in str(e.value) and "logo.svg" in str(e.value)
+
+
+@pytest.mark.parametrize(("text", "kept"), [
+    ('<text>Acme <x:a xmlns:x="urn:x">not shown</x:a>Corp</text>', ">Acme Corp</text>"),
+    ('<text><x:a xmlns:x="urn:x"/>Acme<tspan>Corp</tspan><x:a xmlns:x="urn:x"/> SA</text>', ">Acme<tspan>Corp</tspan> SA</text>"),
+    ('<rect transform-origin="4 4" transform="rotate(45)"/>', 'transform-origin="4 4"'),
+    ('<switch><g requiredExtensions="urn:none"/><g/></switch>', 'requiredExtensions="urn:none"'),
+    ("<style>@font-face { font-family: a; src: local('A'), url(data:application/octet-stream;base64,eA==) format('woff2') }</style>", "octet-stream"),
+    ("<style>g:nth-child(2) > :is(rect, path):not(.a) { fill: red }</style>", ":nth-child(2)"),
+    ("<style>/* it's a comment */ a { fill: url( '#g' ) }</style>", "url( '#g' )"),
+    ('<use href=""/><image xlink:href=" "/>', "<use /><image />")])
+def test_an_ordinary_svg_keeps_what_it_draws(write, tmp_path, text, kept):
+    path = write("logo: logo.svg")
+    (tmp_path / "logo.svg").write_bytes(inner(text))
+    assert kept in theme.load(path).logo_of("light")
+
+
+def test_a_logo_never_keeps_the_board_or_a_browser_busy(write, tmp_path):
+    path = write("logo: logo.svg")
+
+    def refused(data):
+        (tmp_path / "logo.svg").write_bytes(data)
+        started = time.monotonic()
+        with pytest.raises(theme.ThemeError) as e:
+            theme.load(path)
+        assert time.monotonic() - started < 5  # 12 s for the first, before
+        return str(e.value)
+
+    assert "broken url" in refused(inner("<style>" + "url(" + " " * 500_000 + "</style>"))
+    assert "broken url" in refused(inner("<style>" + ("url(" + " " * 2_000) * 100 + "</style>"))
+    assert "does not end" in refused(inner("<style>(" + "a" * 500_000 + "/*" * 100_000 + "</style>"))
+    assert "over 2,000,000" in refused(inner(" " * 2_000_000))
+    copies = '<g id="a0"><rect/></g>' + "".join(f'<g id="a{n}">' + f'<use href="#a{n - 1}"/>' * 10 + "</g>" for n in range(1, 10))
+    assert "more than 100,000 shapes" in refused(inner(copies))
+    patterns = '<pattern id="a0"><rect/></pattern>' + "".join(
+        f'<pattern id="a{n}">' + f'<rect style="fill:url(#a{n - 1})"/>' * 10 + "</pattern>" for n in range(1, 10))
+    assert "more than 100,000 shapes" in refused(inner(patterns))
+    (tmp_path / "logo.svg").write_bytes(inner('<g id="a"><rect/><rect/></g>' + '<use href="#a"/>' * 1_000))
+    assert theme.load(path)
+
+
+# Written as each tool writes them, their editors' data included.
+INKSCAPE = """<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+  xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" viewBox="0 0 8 8"
+  inkscape:version="1.3" sodipodi:docname="logo.svg"><sodipodi:namedview id="base" inkscape:zoom="1"/><metadata><rdf:RDF/></metadata>
+  <defs><linearGradient id="g" inkscape:collect="always"><stop offset="0" style="stop-color:#0f766e;stop-opacity:1"/></linearGradient>
+  <linearGradient id="h" xlink:href="#g" gradientTransform="translate(1,1)"/></defs>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1"><path d="M0 0h8v8z" style="fill:url(#h);-inkscape-font-specification:'sans-serif, Bold'"/></g></svg>"""
+ILLUSTRATOR = """<!-- Generator: Adobe Illustrator 27.0 --><svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" x="0px" y="0px"
+  xmlns:i="http://ns.adobe.com/AdobeIllustrator/10.0/" viewBox="0 0 8 8" style="enable-background:new 0 0 8 8;" xml:space="preserve">
+  <style type="text/css">.st0{clip-path:url(#SVGID_1_);} .st1{fill:#174D98;font-family:'MyriadPro-Regular';}</style>
+  <switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/" x="0" y="0" width="1" height="1"><i:aipgfRef/></foreignObject>
+  <g i:extraneous="self"><rect class="st1" data-name="Blue" width="8" height="8"/></g></switch></svg>"""
+FIGMA = """<svg width="8" height="8" viewBox="0 0 8 8" fill="none" xmlns="http://www.w3.org/2000/svg"><g filter="url(#f)">
+  <mask id="m" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="8" height="8"><rect width="8" height="8" fill="#D9D9D9"/></mask>
+  <g mask="url(#m)" style="mix-blend-mode:multiply"><path fill-rule="evenodd" clip-rule="evenodd" d="M0 0h8v8z" fill="url(#p)"/></g></g>
+  <defs><filter id="f" color-interpolation-filters="sRGB"><feFlood flood-opacity="0" result="b"/><feBlend mode="normal" in="SourceGraphic" in2="b"/></filter>
+  <pattern id="p" patternContentUnits="objectBoundingBox" width="1" height="1"><use href="#i" transform="scale(0.5)"/></pattern>
+  <image id="i" width="2" height="2" href="data:image/png;base64,iVBORw0KGgo="/></defs></svg>"""
+
+
+@pytest.mark.parametrize(("svg", "kept"), [
+    (INKSCAPE, ["fill:url(#h)", 'gradientTransform="translate(1,1)"', "stop-color:#0f766e"]),
+    (ILLUSTRATOR, [".st0{clip-path:url(#SVGID_1_);}", 'class="st1"']), (FIGMA, ["mask-type:alpha", "data:image/png", 'in2="b"', 'href="#i"'])])
+def test_the_logos_of_drawing_tools_load(write, tmp_path, svg, kept):
+    path = write("logo: logo.svg")
+    (tmp_path / "logo.svg").write_text(svg)
+    out = theme.load(path).logo_of("light")
+    assert all(k in out for k in kept)
+    assert not [w for w in ("inkscape:", "sodipodi", "rdf", "aipgf", "foreignObject", "data-name", "extraneous") if w in out]
 
 
 @pytest.mark.parametrize("kind", ["PNG", "JPEG", "WEBP", "GIF"])
@@ -419,3 +530,23 @@ def test_the_menu_of_the_page_changes_the_charts_too(write, tmp_path, engine):
     finally:
         app.terminate()
         app.wait(timeout=20)
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_a_theme_has_eight_colours_that_can_be_told_apart(mode):
+    import itertools
+    import random
+
+    draw = random.Random(7)
+    brands = [("#0f766e", "#c2410c"), ("#2dd4bf", "#fb923c"), ("#2a78d6", "#eb6834", "#1baf7a"), ("#174d98",), ()]
+    brands += [tuple(f"#{draw.randrange(1 << 24):06x}" for _ in range(draw.randint(1, 7))) for _ in range(150)]
+    for own, background in itertools.product(brands, ("#ffffff", "#f5f0e6") if mode == "light" else ("#0e1117", "#2b2f3a")):
+        t = theme.Theme(**{mode: {"charts": own, "background": background}})
+        series = t.series(mode)
+        assert tuple(series[:len(own)]) == own and len(series) == 8
+        for i, c in enumerate(series):
+            if c in own or c in theme.SERIES[mode]:
+                continue
+            nearest = min(math.dist(theme._rgb(c), theme._rgb(o)) for o in series[:i])
+            assert nearest >= theme.CLOSE and theme.contrast(c, background) >= 3, (own, series, c, nearest)
+    assert theme.Theme(**{mode: {}}).series(mode) == theme.SERIES[mode]  # without colours of its own, as before

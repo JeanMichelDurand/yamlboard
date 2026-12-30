@@ -42,7 +42,7 @@ when the board starts: restart it to see a change.
 ## The charts
 
 `charts` lists the series' colours in order, for both [chart engines](plotly.md), the graphs and the Gantt charts. With
-fewer than eight, yamlboard's own colours follow, but for those too close to yours. A colour set
+fewer than eight, yamlboard's own colours follow, but for those too close to yours, then others that differ from them all. A colour set
 [in a report](../concepts/views.md) or picked by a reader wins, on both sides: choose one that reads on both.
 
 A line over columns (a share line, or the other measures of `split_first`) takes a colour that is none of the columns', nor
@@ -67,8 +67,9 @@ chart colours can be told apart.
 
 - No address for an image: each reader's browser would call that host. The files stay in the folder of `theme.yml` or
   under it: the logo shows before sign-in.
-- An SVG that holds a script, declares entities or points outside its file is refused, and so is an image that does not
-  read: `yamlboard validate` says so.
+- An SVG that does more than draw is refused (a script, an animation, a link, a web page inside, an address outside its
+  file, entities), and so is an image that does not read: `yamlboard validate` says why. Export it as a plain SVG. What
+  Inkscape or Illustrator keep in it for themselves is left out.
 - `yamlboard dev`, `yamlboard lite` and the messages of alerts keep yamlboard's look.
 - Streamlit's own options still win: a `STREAMLIT_THEME_*` variable or a `--theme.*` option
   ([Streamlit's list](https://docs.streamlit.io/develop/concepts/configuration/theming)), which also set fonts and corners.
