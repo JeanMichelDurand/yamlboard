@@ -129,7 +129,7 @@ A click on the line does nothing; a click on a column still filters.
 ## Empty cells
 
 `view.empty` (Excel's *Hidden and empty cells*) decides what a period with no rows shows: `gaps` (default: nothing
-drawn, a line breaks), `zero` (a count or a sum reads 0; an average, min, max or median of no rows stays a gap),
+drawn, a line breaks), `zero` (a count or a sum reads 0; an average, min, max, median or percentile of no rows stays a gap),
 `connect` (a line runs from one point to the next). `trim_empty: true` runs the time axis from the first period with
 data to the last. The pivot and the downloads hold the result's rows only.
 

@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import sys
+import threading
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -36,6 +37,9 @@ FORMAT = "%(asctime)s %(levelname)s %(name)s%(context)s %(message)s"
 FIELDS = ("sub", "tid", "email", "report", "view", "dashboard")  # a record's context, in this order
 DEFAULT_DIR = "logs"
 STDOUT = "-"  # the log directory that means standard output, no file
+# Held for a whole record there, and for a whole line of the audit trail (audit.write). Re-entrant, as the lock of
+# logging's own handlers: formatting a record can log another.
+STDOUT_LOCK = threading.RLock()
 MAX_BYTES = 10 * 1024 * 1024
 BACKUPS = 5
 
@@ -55,6 +59,11 @@ def context(**fields: Any) -> Iterator[None]:
         yield
     finally:
         _CONTEXT.reset(token)
+
+
+def current() -> dict[str, str]:
+    """The fields of the current context, as ``context`` was given them."""
+    return dict(_CONTEXT.get() or {})
 
 
 def reader_fields(claims: Mapping[str, Any] | None, email: str | None = None) -> dict[str, str]:
@@ -165,6 +174,14 @@ class _Formatter(logging.Formatter):
         return "\n".join([first, *("  " + line if _DATED.match(line) else line for line in rest)])
 
 
+class _Stdout(logging.StreamHandler):
+    """Records on standard output, each written whole and flushed before the audit trail writes there too."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        with STDOUT_LOCK:
+            super().emit(record)
+
+
 def prepare(handler: logging.Handler) -> logging.Handler:
     """``handler`` writing yamlboard's format, each record's context included."""
     handler.setFormatter(_Formatter(FORMAT))
@@ -186,7 +203,7 @@ def setup(filename: str = "yamlboard.log", stderr: bool = True) -> logging.Logge
         where = "standard output"
         if hasattr(sys.stdout, "reconfigure"):  # as stderr: a character the terminal lacks does not lose the record
             sys.stdout.reconfigure(errors="backslashreplace")
-        handlers = [logging.StreamHandler(sys.stdout)]
+        handlers = [_Stdout(sys.stdout)]
     else:
         where = check_dir(filename=filename) / filename
         handlers = [

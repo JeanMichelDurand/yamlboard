@@ -25,7 +25,7 @@ Give that principal `USE CATALOG`, `USE SCHEMA` and `SELECT` only, and pick a sm
 stops itself when idle: each report view runs a query on it.
 
 Names match ignoring case, and are quoted with backticks when they must be. Sessions run in UTC
-(`SET TIME ZONE 'UTC'` on each connection). A NULL sorts last, as on the other databases. `median` is exact.
+(`SET TIME ZONE 'UTC'` on each connection). A NULL sorts last, as on the other databases. `median`, `p90` and `p95` are exact.
 
 The dev app's table list reads the catalog's `information_schema`: Unity Catalog only, not `hive_metastore`.
 

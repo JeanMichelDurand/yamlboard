@@ -33,8 +33,13 @@ from yamlboard.rest import ApiSource, Request
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
+    LISTED_ONLY,
+    QUANTILES,
     READER_PREFIX,
     Aggregation,
+    ChartFormat,
+    ChartType,
+    CustomAggregation,
     FieldDef,
     FieldType,
     Grain,
@@ -84,7 +89,7 @@ class Group:
 @dataclass(frozen=True)
 class Measure:
     field: str = "*"
-    aggregation: Aggregation = Aggregation.COUNT
+    aggregation: Aggregation | CustomAggregation = Aggregation.COUNT
 
     @property
     def alias(self) -> str:
@@ -520,7 +525,8 @@ def _check_measure(report: Report, m: Measure) -> None:
             raise NotAllowed(f"'*' only supports count, not {m.aggregation.value}")
         return
     field = _field(report, m.field)
-    if m.aggregation not in field.measures:
+    if m.aggregation not in field.measures or (  # a declared name, whatever built the measure
+            not isinstance(m.aggregation, Aggregation) and m.aggregation not in report.aggregations):
         raise NotAllowed(f"{m.aggregation.value} of {field.name!r} is not allowed")
 
 
@@ -669,10 +675,14 @@ class _Builder:
         return self.d.bucket(g.grain, col, _field(self.report, g.field).type) if g.grain else col
 
     def measure_expr(self, m: Measure) -> str:
-        if m.aggregation is Aggregation.MEDIAN and not self.d.has_median:
-            raise NotAllowed(f"median is not available on {self.d.name}")
+        if m.aggregation in QUANTILES and not self.d.has_median:
+            raise NotAllowed(f"{m.aggregation.value} is not available on {self.d.name}")
         if m.field == "*":
             return self.d.aggregate(m.aggregation, "*")
+        if not isinstance(m.aggregation, Aggregation):
+            if not self.d.has_functions:
+                raise NotAllowed(f"{m.aggregation!s}: a report's own aggregations are not available on {self.d.name}")
+            return self.d.custom_aggregate(self.report.aggregations[m.aggregation].function, self.col(m.field))
         integer = _field(self.report, m.field).type is FieldType.INTEGER
         return self.d.aggregate(m.aggregation, self.col(m.field), integer=integer)
 
@@ -709,8 +719,49 @@ def aggregate(
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
     if keys:
         sql += [f"GROUP BY {', '.join(keys)}", f"ORDER BY {', '.join(dialect.asc_group(k) for k in keys)}"]
+    elif any(not isinstance(m.aggregation, Aggregation) for m in measures):
+        # One row, whatever the function is: without it, one that does not aggregate would return a row per row.
+        sql.append("HAVING count(*) >= 0")
     sql.append(dialect.limit(limit, ordered=bool(keys)))
     return Statement("\n".join(s for s in sql if s), b.binds)
+
+
+def try_aggregation(
+    report: Report,
+    dialect: Dialect,
+    params: Mapping[str, Any],
+    name: str,
+    columns_map: Mapping[str, str] | None = None,
+    rows: bool = True,
+) -> Statement:
+    """What ``yamlboard check`` runs for one of the report's ``aggregations``: over each field that offers it, beside a
+    row count, which a function that does not aggregate cannot stand next to. ``rows=False``: on none, which the
+    database still refuses for a function that is missing or not the login's to run."""
+    b = _Builder(report, dialect, params, columns_map)
+    measures = [Measure(f.name, CustomAggregation(name)) for f in report.field_map.values() if name in f.measures]
+    select = [f"count(*) AS {dialect.quote('yb_n')}"]
+    select += [f"{b.measure_expr(m)} AS {dialect.quote(f'yb_{i}')}" for i, m in enumerate(measures)]
+    return Statement("\n".join([f"SELECT {', '.join(select)}", b.source(), *([] if rows else ["WHERE 1 = 0"])]), b.binds)
+
+
+def aggregation_problem(report: Report, name: str, result: pd.DataFrame) -> str | None:
+    """What is wrong with ``try_aggregation``'s result: not what the report says the function returns."""
+    if len(result) != 1:
+        return f"returned {len(result)} rows, not one: it is not an aggregate"
+    returns = report.aggregations[name].returns
+    for value in result.iloc[0, 1:]:
+        scalar = pd.api.types.is_scalar(value)  # a list is not: ``isna`` would answer for each of its values
+        if scalar and pd.isna(value):  # no row, or nothing to say of them
+            continue
+        try:
+            number = float(value) if scalar and not isinstance(value, str | bool) else None
+        except (TypeError, ValueError):
+            number = None
+        if number is None:
+            return f"returned {type(value).__name__}, not the {returns.value} it declares"
+        if returns is FieldType.INTEGER and not number.is_integer():
+            return f"returned {number:g}, not the integer it declares"
+    return None
 
 
 def extents(
@@ -801,7 +852,7 @@ GRID = (0.000001, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 
 MAX_CELLS = 50_000  # the cells sent to the browser at most, which clusters them by zoom
 NEAR_UNIQUE = 0.9  # distinct places per row from which `mode: auto` draws the rows themselves
 # A cluster of cells combines their measures: so can a count, a sum, a min, a max, and an average carried as a sum
-# and a count. A distinct count or a median of cells is not the one of their rows.
+# and a count. A distinct count, a median or a percentile of cells is not the one of their rows.
 MAP_AGGREGATIONS = (Aggregation.COUNT, Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX)
 
 
@@ -861,10 +912,15 @@ def map_grid(levels: Mapping[str, Any]) -> float:
     return GRID[-1]
 
 
+def map_takes(report: Report, measure: Measure) -> bool:
+    """Whether a map can show it: its clusters combine the cells' values."""
+    return measure.aggregation in MAP_AGGREGATIONS or additive(report, measure.aggregation)
+
+
 def _map_measure(report: Report, measure: Measure | None) -> Measure:
     measure = measure or Measure()
     _check_measure(report, measure)
-    if measure.aggregation not in MAP_AGGREGATIONS:
+    if not map_takes(report, measure):
         raise NotAllowed(f"a map cannot show a {measure.aggregation.value}: its clusters could not combine it")
     return measure
 
@@ -883,6 +939,8 @@ def map_points(
     measure = _map_measure(report, measure)
     b = _Builder(report, dialect, params, columns_map)
     q = b.d.quote
+    if additive(report, measure.aggregation):
+        return _function_points(b, report, filters, measure)
     select = [f"{b.col(lat)} AS {q('yb_lat')}", f"{b.col(lon)} AS {q('yb_lon')}", f"1 AS {q('yb_n')}"]
     if measure.field != "*":
         col, agg = b.col(measure.field), measure.aggregation
@@ -895,6 +953,23 @@ def map_points(
     if report.map.label:
         select.append(f"{b.col(report.map.label)} AS {q('yb_label')}")
     sql = [f"SELECT {', '.join(select)}", b.source(), _placed(b, report, filters), dialect.limit(MAX_CELLS + 1)]
+    return Statement("\n".join(s for s in sql if s), b.binds)
+
+
+def _function_points(b: _Builder, report: Report, filters: Sequence[Filter], measure: Measure) -> Statement:
+    """``map_points`` of a report's own aggregation: a row's part is what the function gives of that row alone, not its
+    value, so each row is a group."""
+    lat, lon = _map_fields(report)
+    q = b.d.quote
+    label = report.map.label
+    columns = {"yb_lat": lat, "yb_lon": lon, "yb_v": measure.field, **({"yb_label": label} if label else {})}
+    rows = ", ".join(f"{b.col(f)} AS {q(name)}" for name, f in columns.items())
+    of_row = b.d.custom_aggregate(report.aggregations[measure.aggregation].function, q("yb_v"))
+    select = [f"min({q('yb_lat')}) AS {q('yb_lat')}", f"min({q('yb_lon')}) AS {q('yb_lon')}", f"1 AS {q('yb_n')}",
+              f"{of_row} AS {q('yb_s')}", *([f"min({q('yb_label')}) AS {q('yb_label')}"] if label else [])]
+    sql = [f"SELECT {', '.join(select)}",
+           f"FROM (SELECT {rows}, row_number() OVER (ORDER BY NULL) AS {q('yb_row')}", b.source(),
+           _placed(b, report, filters), ") yb_rows", f"GROUP BY {q('yb_row')}", b.d.limit(MAX_CELLS + 1)]
     return Statement("\n".join(s for s in sql if s), b.binds)
 
 
@@ -922,6 +997,8 @@ def map_cells(
         col, agg = b.col(measure.field), measure.aggregation
         if agg in (Aggregation.SUM, Aggregation.AVG):
             select.append(f"sum({col}) AS {b.d.quote('yb_s')}")
+        if additive(report, agg):
+            select.append(f"{b.measure_expr(measure)} AS {b.d.quote('yb_s')}")
         if agg in (Aggregation.COUNT, Aggregation.AVG):
             select.append(f"count({col}) AS {b.d.quote('yb_c')}")
         if agg in (Aggregation.MIN, Aggregation.MAX):
@@ -1037,6 +1114,59 @@ def default_view(
 def view_measures(report: Report) -> list[Measure]:
     """The measures of ``report``'s view, each once, in order."""
     return list(dict.fromkeys(Measure(m.field, m.aggregation) for m in report.view.measures))
+
+
+PERCENT_CHARTS = (ChartType.COLUMN_PERCENT, ChartType.BAR_PERCENT)
+
+
+def additive(report: Report, aggregation: Aggregation | CustomAggregation) -> bool:
+    """Whether it is one of the report's own ``aggregations`` whose results the author says add up."""
+    return aggregation in report.aggregations and report.aggregations[aggregation].additive
+
+
+def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split: bool,
+            fmt: ChartFormat | None = None) -> Measure | None:
+    """The first measure that a ``kind`` chart would add up with others, as the slices of a whole or the parts of a
+    stack, when its results do not add up: a percentile, or one of the report's own ``aggregations`` that its author does
+    not say is ``additive``. None: none."""
+    if kind.one_dimension:
+        parts = measures[:1]
+    elif len(measures) > 1:  # each a series: the bars of a stacked chart are its parts, not its lines and areas
+        upright = kind in (ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
+        own = {m: fmt.chart_of(m.alias) if fmt and upright else None for m in measures}
+        bars = [m for m in measures if own[m] in (None, ChartType.COLUMN)] if kind.stacked else []
+        parts = bars if kind in PERCENT_CHARTS or len(bars) > 1 else []
+    else:
+        parts = measures if kind in PERCENT_CHARTS or (split and (kind.stacked or kind is ChartType.AREA)) else []
+    return next((m for m in parts if _unsummable(report, m)), None)
+
+
+def _unsummable(report: Report, m: Measure) -> bool:
+    """Not ``avg``, ``median`` and the like: they were drawn before, and still are."""
+    if isinstance(m.aggregation, Aggregation):
+        return m.aggregation in LISTED_ONLY
+    return not additive(report, m.aggregation)
+
+
+def _not_additive(m: Measure) -> str:
+    return "cannot be added up" if isinstance(m.aggregation, Aggregation) else "is not said to be additive"
+
+
+def view_problem(report: Report) -> str | None:
+    """Why the report's view cannot open on its chart: it adds up a measure that cannot be."""
+    view = report.view
+    if not view.rows:  # no row group: numbers, not a chart
+        return None
+    measures = view_measures(report)
+    split = bool(view.columns) and view.columns[0] != view.rows[0] and len(measures) == 1
+    if m := adds_up(report, view.chart, measures, split, view.chart_format()):
+        own = "" if isinstance(m.aggregation, Aggregation) else (
+            f", or set aggregations.{m.aggregation.value}.additive if its results add up")
+        return (f"view.chart: a {view.chart.value} chart{' with a split' if split else ''} adds up its parts, and "
+                f"{m.aggregation.value} of {m.field!r} {_not_additive(m)}: use column, bar or line{own}")
+    if view.share and split and _unsummable(report, measures[0]):
+        return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} {_not_additive(measures[0])}"
+    return None
 
 
 def _instant(value: Any, end: bool) -> datetime | None:
