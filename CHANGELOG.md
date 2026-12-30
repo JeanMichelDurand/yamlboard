@@ -31,6 +31,10 @@
 - **Reports on what a data warehouse costs**, `examples/warehouse-costs`, for Snowflake, BigQuery and Databricks: cost per day and
   per warehouse, idle time, what grew in a week, the costliest queries and people, with a dashboard. **Never run on a real
   account**: the queries ran on small tables with the documented columns. See `docs/how-to/warehouse-costs.md`.
+- **Which reports are read, and which can go.** `examples/usage`, reports and a dashboard on your board's run log: readings and
+  readers per report and per week, reports nobody opened in 90 days, the slowest ones, failures. They show numbers of readers,
+  never who, nor a chosen value or the SQL. The log cannot count visits: a reading is one person on one day. See
+  `docs/how-to/usage.md`.
 - **Guides to run the board in Databricks and Snowflake**, as a Databricks App and in Snowpark Container Services. Written from the
   vendors' documentation, **never run there**. See `docs/how-to/databricks-apps.md` and `docs/how-to/snowflake-services.md`.
 - **`yamlboard import metabase|redash`** drafts a report per saved SQL question, from the tool's JSON files. Variables

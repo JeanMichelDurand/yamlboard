@@ -1,0 +1,25 @@
+# The queries that failed on the board: which report, when, and the error's class. Not its text, which can quote a value or
+# the SQL: look the run id up in the log for it.
+id: usage_failures
+title: Failures
+description: "Queries that failed on the board. The run id finds the error's text in the log"
+rights: [usage]
+cache: 10m
+sql: |
+  select r.logged_at, r.day, r.report, coalesce(r.view, 'Before a view') as view, r.dashboard, e.error_class, r.seconds, r.run_id
+  from ({{ snippet('readings') }}) r
+  join ({{ snippet('error_classes') }}) e on e.run_id = r.run_id
+  where r.outcome = 'failed'
+result_columns:
+  - {name: logged_at, label: When (UTC), type: timestamp, filterable: true}
+  - {name: day, label: Day, type: date, filterable: true, groupable: true, grains: [week, month, day]}
+  - {name: report, label: Report, filterable: true, groupable: true}
+  - {name: view, label: View, filterable: true, groupable: true}
+  - {name: dashboard, label: Dashboard, filterable: true}
+  - {name: error_class, label: Error, filterable: true, groupable: true}
+  - {name: seconds, label: Seconds, type: number}
+  - {name: run_id, label: Run id}
+view:
+  chart: bar-stacked
+  rows: [report]
+  columns: [error_class]

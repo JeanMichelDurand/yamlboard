@@ -58,6 +58,7 @@ jobs:
           yamlboard check examples/warehouse-costs -p start=2026-01-01 -p end=2026-06-30
           yamlboard validate examples/dba/postgresql     # the DBA pack: its reports run in the databases and oracle jobs
           yamlboard validate examples/dba/oracle
+          yamlboard validate examples/usage              # the usage pack: tests/test_usage_pack.py runs it on logs written there
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
           yamlboard test examples/reports -p start=2026-01-01 -p end=2026-06-30   # the data tests of sales.yml, on DuckDB
 

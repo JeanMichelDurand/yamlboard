@@ -76,6 +76,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `examples/dbt-runs/` | The report pack on dbt runs, on made-up data in `snippets/`; `from_dbt/` reads dbt's own files. `tests/test_dbt_runs.py` runs it on `tests/fixtures/dbt`, the files of a real dbt 1.12, cut down |
 | `examples/warehouse-costs/` | The report pack on warehouse costs, on made-up data; `snippets/sources-*.yml.example` read Snowflake, BigQuery and Databricks. `tests/test_warehouse_costs.py` runs these on stand-in tables, translated by sqlglot |
 | `examples/dba/` | The DBA report pack, a folder per database with its `setup.sql` (the account and its grants); `tests/test_dba_pack.py` runs each report with that account on made-up situations. A report must not wait for a table's lock, nor read a user table |
+| `examples/usage/` | The usage pack: which reports are read, from the run log, read as text by DuckDB. `tests/test_usage_pack.py` runs it on logs the board, an export and a sending write, against `logs.read`: a change to the log's lines (`logs.py`, `engine.py`) may need one there |
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |

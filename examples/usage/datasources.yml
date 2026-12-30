@@ -1,0 +1,2 @@
+# DuckDB, in memory: it only reads the files that snippets/log_files.sql and snippets/report_files.sql name.
+default: "duckdb:///:memory:"

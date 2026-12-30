@@ -111,7 +111,8 @@ expander under a result shows its run id too; a result read from the cache shows
 grep 1293ca53 logs/yamlboard.log
 ```
 
-To see every run of a report or a reader instead, use `yamlboard log` above.
+To see every run of a report or a reader instead, use `yamlboard log` above. To see which reports are read, and which can go, see
+[Which reports are read](usage.md).
 
 ### A query with reader values
 
