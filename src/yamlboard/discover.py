@@ -443,12 +443,17 @@ def _follows_default(item: Mapping[str, Any], edit: Mapping[str, Any],
                for f in (had, now))
 
 
+def declared_aggregations(doc: Mapping[str, Any]) -> dict[str, AggregationDef]:
+    """The ``aggregations`` section of a report's YAML."""
+    return {k: AggregationDef.model_validate(d) for k, d in (doc.get("aggregations") or {}).items()}
+
+
 def with_fields(text: str, edits: Mapping[str, Mapping[str, Any]]) -> str:
     """``text`` with each field named in ``edits`` given those permissions (``_FIELD_KEYS``): the ``result_columns``
     section (``fields`` in an older file) is written again, the rest as written."""
     doc = yaml.safe_load(text)
     key = "result_columns" if "result_columns" in doc else "fields"
-    declared = {k: AggregationDef.model_validate(d) for k, d in (doc.get("aggregations") or {}).items()}
+    declared = declared_aggregations(doc)
     items = [_field_entry(i, edits[name], declared) if isinstance(i, dict) and (name := i.get("name", i.get("mapping"))) in edits
              else i for i in doc.get(key) or []]
     return with_section(text, key, items)
