@@ -755,6 +755,15 @@ ORDER BY cid"""
 _PYFORMAT = re.compile(r"%%|%\((\w+)\)s")
 
 
+# The names of the errors a report meets (``errorCodeToName``, 26.8 and 25.8): the log has the number alone of another.
+_CLICKHOUSE_ERRORS = {
+    6: "CANNOT_PARSE_TEXT", 38: "CANNOT_PARSE_DATE", 41: "CANNOT_PARSE_DATETIME", 43: "ILLEGAL_TYPE_OF_ARGUMENT",
+    46: "UNKNOWN_FUNCTION", 47: "UNKNOWN_IDENTIFIER", 53: "TYPE_MISMATCH", 60: "UNKNOWN_TABLE", 62: "SYNTAX_ERROR",
+    81: "UNKNOWN_DATABASE", 153: "ILLEGAL_DIVISION", 159: "TIMEOUT_EXCEEDED", 164: "READONLY", 241: "MEMORY_LIMIT_EXCEEDED",
+    386: "NO_COMMON_TYPE", 395: "FUNCTION_THROW_IF_VALUE_IS_NON_ZERO", 457: "BAD_QUERY_PARAMETER", 497: "ACCESS_DENIED",
+    516: "AUTHENTICATION_FAILED"}
+
+
 class ClickHouse(Dialect):
     """ClickHouse through its own driver, ``clickhouse-connect`` (``clickhousedb://``, HTTP). Names are case-sensitive.
     There are no transactions: a read-only account is what keeps the board from writing."""
@@ -803,10 +812,10 @@ class ClickHouse(Dialect):
 
     def error_codes(self, error: BaseException) -> list[str]:
         # The driver keeps the server's answer as text only: "Code: 38. DB::Exception: … (CANNOT_PARSE_DATE) (version …".
-        text = str(error)
-        if not (code := re.search(r"Code: (\d+)\. DB::Exception", text)):
+        # Its name comes from the number: the one in the text is after the message, where a value could pass for it.
+        if not (code := re.search(r"Code: (\d+)\. DB::Exception", str(error))):
             return []
-        return [code[1], *re.findall(r"\(([A-Z0-9_]+)\) \((?:for url|version) ", text)[-1:]]
+        return [code[1], *([name] if (name := _CLICKHOUSE_ERRORS.get(int(code[1]))) else [])]
 
     def utc_session(self) -> None:
         return None  # by the settings of ``open_connection``: a SET lasts as long as the HTTP session, a minute

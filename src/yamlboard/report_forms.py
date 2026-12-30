@@ -15,11 +15,10 @@ import yaml
 from yamlboard import discover
 from yamlboard import query as q
 from yamlboard.charts import chart_name, measure_label
+from yamlboard.names import ACCESS_FILES, THEME_FILE
 from yamlboard.schema import (
-    ACCESS_FILES,
     CHANNELS_FILE,
     DATASOURCES_FILE,
-    THEME_FILE,
     AggregationDef,
     FieldType,
     Report,

@@ -67,6 +67,9 @@ yamlboard run costs
   grow a little.
 - **The queries add up to less than the total.** Idle time is in none of them, Snowflake leaves out those of a tenth of a second or
   less and those of adaptive warehouses, and only the 200 costliest of each day are read.
+- **Databricks: usage without a price counts for nothing.** Usage that has no list price in US dollars in `list_prices` has no
+  cost, and the totals leave it out without a word, though its units are counted. To find it, run the query of
+  `snippets/sources.yml` on Databricks and look for a `cost` that is NULL.
 - **Another warehouse**: write a `snippets/sources.yml` that gives the same columns. They are listed at the top of the sample's.
 
 A dashboard opened often asks the warehouse often. The three reports share one load of the two queries; give the datasource a

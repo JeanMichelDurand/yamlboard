@@ -20,7 +20,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from tests.conftest import db_url
 from yamlboard import cli, data_tests, discover, sources
 from yamlboard import query as q
-from yamlboard.dialects import DIALECTS
+from yamlboard.dialects import _CLICKHOUSE_ERRORS, DIALECTS
 from yamlboard.engine import (
     DB_ERRORS,
     LimitedUrl,
@@ -430,12 +430,23 @@ def for_log(text_, binds):
 def test_an_error_cut_short_holds_no_reader_value_either(monkeypatch):
     monkeypatch.setattr("yamlboard.engine._HOLDS_READER", ())
     ana = {"yb_r_m_0": "ana@example.com"}
-    assert for_log("server response: Code: 38. DB::Exception: Cannot parse date here: ana@exampl", ana) == "clickhousedb error ProgrammingError 38" + LEFT
+    assert for_log("server response: Code: 38. DB::Exception: Cannot parse date here: ana@exampl", ana) == (
+        "clickhousedb error ProgrammingError 38 CANNOT_PARSE_DATE" + LEFT)
     older = "Code: 38. DB::Exception: Cannot parse: ana@e. (CANNOT_PARSE_DATE) (version 25.8.33.6 (official build)) (for url http://h)"
     assert for_log(older, ana) == "clickhousedb error ProgrammingError 38 CANNOT_PARSE_DATE" + LEFT
+    cut = "Code: 38. DB::Exception: Cannot parse: (ANABOB) (for url h"  # before the server's own name
+    assert for_log(cut, {"yb_r_m_0": "(ANABOB) (for url h"}) == "clickhousedb error ProgrammingError 38 CANNOT_PARSE_DATE" + LEFT
+    assert D.error_codes(ProgrammingError(cut.replace("38", "99999"))) == ["99999"]
     assert for_log("cannot convert ana@", ana) == "clickhousedb error ProgrammingError" + LEFT
     whole = "Code: 47. DB::Exception: Unknown identifier `nope`. (UNKNOWN_IDENTIFIER) (for url http://h)"
     assert whole in for_log(whole, {"p": "nope"})  # a query without reader values keeps it all
+
+
+@server
+def test_the_names_of_errors_are_the_servers():
+    asked = ", ".join(f"errorCodeToName({n}) as e{n}" for n in _CLICKHOUSE_ERRORS)
+    found = run(engine_for(db_url("clickhouse")), q.Statement(f"select {asked}", {})).iloc[0]
+    assert found.tolist() == list(_CLICKHOUSE_ERRORS.values())
 
 
 def test_what_the_database_says_of_a_time_limit_holds_no_reader_value():

@@ -3,6 +3,7 @@ import shlex
 import pytest
 
 from tests.conftest import EXAMPLES
+from yamlboard import cli
 from yamlboard.cli import main
 
 
@@ -50,6 +51,41 @@ def test_sql(capsys):
                  "--dialect", "postgresql"]) == 0
     out = capsys.readouterr().out
     assert "date_trunc('week', order_date)" in out and "sum(amount)" in out  # six months: weeks
+
+
+@pytest.fixture
+def unreadable(tmp_path):
+    """Report files that no command can read, beside one that is right."""
+    folder = tmp_path / "reports"
+    (folder / "folder.yml").mkdir(parents=True)
+    (folder / "latin.yml").write_bytes(b"id: \xe9t\xe9\n")
+    for name in ("sales.yml", "datasources.yml"):
+        (folder / name).write_bytes((EXAMPLES / name).read_bytes())
+    return folder
+
+
+@pytest.mark.parametrize("name", ["missing.yml", "folder.yml", "latin.yml", "sales.yml/x.yml"])
+def test_a_report_file_that_cannot_be_read_is_said_in_a_line(unreadable, name, capsys, monkeypatch):
+    path = str(unreadable / name)
+    assert main(["sql", path]) == 1
+    assert (said := capsys.readouterr().err).startswith(f"{path}: cannot be read") and said.count("\n") == 1
+    monkeypatch.setattr(cli, "_call", lambda *_: pytest.fail("it started"))
+    assert main(["dev", "--yaml", path]) == 2
+    assert f"yamlboard dev --yaml: {path}: cannot be read" in capsys.readouterr().err
+    assert main(["export", path, "--reports", str(unreadable), "--format", "csv", "-o", str(unreadable / "o.csv")]) == 2
+
+
+def test_a_file_that_cannot_be_read_does_not_stop_the_others(unreadable, capsys):
+    assert main(["validate", str(unreadable)]) == 1
+    said = capsys.readouterr()
+    assert "ok     sales" in said.out
+    assert all(f"{name}: cannot be read" in said.out + said.err for name in ("folder.yml", "latin.yml"))
+
+
+@pytest.mark.parametrize("option", ["-p", "-r"])
+def test_sql_says_that_a_value_has_no_name(option, capsys):
+    assert main(["sql", str(EXAMPLES / "sales.yml"), option, "x"]) == 1
+    assert capsys.readouterr().err == f"{option} 'x': expected NAME=VALUE\n"
 
 
 def test_sql_bad_params(capsys):

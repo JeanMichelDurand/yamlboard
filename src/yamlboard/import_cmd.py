@@ -26,7 +26,6 @@ from yamlboard.init_cmd import _say
 from yamlboard.query import coerce
 from yamlboard.schema import FieldType, Report, load_reports, sql_binds
 
-SOURCES = ("metabase", "redash")
 _RESERVED = {"datasources", "access", "channels"}  # top-level files of a reports folder that are not reports
 _TOKEN = re.compile(r"""(?P<comment>--[^\n]*|/\*.*?\*/)|(?P<str>'(?:[^']|'')*')|(?P<quoted>"[^"]*"|`[^`]*`)
     |(?P<var>\{\{.*?\}\})|(?P<space>\s+)|(?P<word>\w+)|(?P<op><>|!=|<=|>=|\|\||::|.)""", re.DOTALL | re.VERBOSE)
@@ -586,18 +585,6 @@ def database_runner(folder: Path) -> Callable[[str, str, dict], list]:
         return [(str(c), None if frame[c].isna().all() else discover.infer_type(frame[c])) for c in frame.columns]
 
     return run
-
-
-def add_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("source", choices=SOURCES)
-    parser.add_argument("files", nargs="+", help="JSON files of the tool's API, or Metabase's serialization folder")
-    parser.add_argument("--out", default=".", help="the reports folder to write into (default: here); none is "
-                                                   "overwritten")
-    parser.add_argument("--datasource", default="default", help="the datasources.yml name the reports read")
-    parser.add_argument("--database", action="append", default=[], metavar="ID=NAME",
-                        help="the datasource of the queries of one of the tool's databases; repeat it")
-    parser.add_argument("--run", action="store_true",
-                        help="run each query on its database, to type its columns (datasources.yml of --out)")
 
 
 def command(args: argparse.Namespace) -> int:

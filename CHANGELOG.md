@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Security
+- **An `access.yml` that is not a file opened the board to everyone.** When `access.yml` was a folder (Docker makes one when the
+  file to mount is missing) or a link to nothing, the board took it for no file at all: every report showed, without sign-in and
+  without a warning. The board now shows nothing and says why, and every command that reads the rules reports it as an error.
+  Check that yours asks readers to sign in.
+- **A board whose reports folder went away while it ran could show every report to everyone, for up to a minute**: a volume no
+  longer mounted, a folder it may no longer read, or a deployment that removes `access.yml` before writing it again. It now
+  shows nothing until the rules are back. To open to everyone a board that had an `access.yml`, remove the file and restart it.
+- A password in the address of a proxy, given as an option of a datasource's URL (`https_proxy=http://user:PASSWORD@proxy`), was
+  written in the run log with that URL, and shown by `yamlboard dev`. The option is now `***`. A password that comes from a
+  `${VAR}` was not concerned. If yours was typed there, change it, and clear the old logs.
+
 ### Added
 - **ClickHouse datasource.** `pip install "yamlboard[clickhouse]"` and a `clickhousedb://` URL: filters, periods in UTC,
   exact medians, row-level security, `timeout` and joined sources, as on the other databases. ClickHouse has no
@@ -33,7 +45,17 @@
   it in its CI. Without `--strict` nothing changes. See `docs/how-to/ci.md`.
 
 ### Changed
+- `yamlboard run` and `dev` start the app 0.9 s sooner, and the command that waits for it takes about 15 MB in place of 215:
+  30 with a `theme.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
 - `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
+
+### Fixed
+- `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
+- A report file that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
+  the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and
+  `yamlboard dev --yaml` on such a file, or one that is not there, say so in one line, as `sql` does of a `-p` or `-r` without `=`.
+  An `access.yml` or a `datasources.yml` that is not in UTF-8 is an error that names the file, not a traceback, and so is
+  invalid YAML in `datasources.yml` for `validate`, `check` and `test`.
 
 ## 1.12.0 (2026-12-30)
 

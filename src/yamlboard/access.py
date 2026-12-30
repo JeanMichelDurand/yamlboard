@@ -46,6 +46,7 @@ Identity rules, so that a claim the reader controls never grants anything:
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -54,7 +55,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from yamlboard.schema import ACCESS_FILE, ACCESS_FILES
+from yamlboard.names import ACCESS_FILE, ACCESS_FILES
 from yamlboard.store import Profile
 
 BUILTIN_VALUES = ("email",)  # reader values every signed-in reader has, from the identity alone
@@ -291,19 +292,22 @@ def can_see(report_rights: Iterable[str], held: frozenset[str] | None) -> bool:
 
 def load(folder: str | Path | None) -> Access | None:
     """``access.yml`` (or ``access.yaml``) of the reports' ``folder``; None when there is none (the board then signs
-    nobody in). Both at once is refused: the board would not know which rules hold."""
+    nobody in). Both at once is refused: the board would not know which rules hold. So is one that is there and is not a
+    file: a folder (Docker makes one for a file to mount that is missing) or a link to nothing would open the board to all."""
     if folder is None:
         return None
-    found = [Path(folder) / name for name in ACCESS_FILES if (Path(folder) / name).is_file()]
+    found = [Path(folder) / name for name in ACCESS_FILES if os.path.lexists(Path(folder) / name)]
     if len(found) > 1:
         raise AccessError(f"{folder}: both {ACCESS_FILE} and {ACCESS_FILES[1]}: keep one")
     if not found:
         return None
     path = found[0]
+    if not os.path.isfile(path):
+        raise AccessError(f"{path}: not a file. Without its rules every report would show: put the file there, or remove it")
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise AccessError(f"{path}: expected a mapping")
         return Access.model_validate(data)
-    except (yaml.YAMLError, ValidationError) as e:
+    except (yaml.YAMLError, ValidationError, OSError, UnicodeDecodeError) as e:
         raise AccessError(f"{path}: {e}") from e

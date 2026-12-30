@@ -221,7 +221,7 @@ def test_the_commands_read_them(folder, capsys):
 
 
 def test_what_a_shared_source_warns_about_is_said_once(folder, capsys, monkeypatch):
-    monkeypatch.setattr(cli, "notes_of", lambda e: ["source 'tickets': look at its paging"])
+    monkeypatch.setattr(sources, "notes_of", lambda e: ["source 'tickets': look at its paging"])
     for command in ("check", "test"):
         report(folder, "count", "select region, 1 as n from tickets", tests=[{"not_null": ["region"]}])
         assert cli.main([command, str(folder)]) == 0
