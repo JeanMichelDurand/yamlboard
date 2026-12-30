@@ -452,8 +452,8 @@ def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapp
 
 
 class ZonedColumn(str):
-    """The name of a column whose time zone the driver drops (``Dialect.zoned``): the database converts its values to
-    UTC before they are read or grouped."""
+    """The name of a column with a time zone that the driver drops, or in which the database would count its periods
+    (``Dialect.zoned``): the database converts its values to UTC before they are read or grouped."""
 
     __slots__ = ()
 
@@ -603,10 +603,10 @@ class _Builder:
 
     def raw(self, name: str) -> str:
         """The column of field ``name``: its resolved name, quoted, or else the name as the SQL folds it."""
-        return self.d.quote(self.columns[name]) if self.columns else self.d.ref(name)
+        return self.d.column(self.d.quote(self.columns[name]) if self.columns else self.d.ref(name))
 
     def col(self, name: str) -> str:
-        """The value of field ``name``: its column, in UTC when it has a zone the driver would drop. A comparison or a
+        """The value of field ``name``: its column, in UTC when it is a ``ZonedColumn``. A comparison or a
         sort takes ``raw``: the database does those on the instant, and an index on the column can serve."""
         raw = self.raw(name)
         return self.d.in_utc(raw) if self.columns and isinstance(self.columns[name], ZonedColumn) else raw

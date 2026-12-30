@@ -41,8 +41,8 @@ The draft's permissions follow the column types: text and booleans filter and gr
 grain; numbers sum, average and so on; a number named as an identifier only counts distinct values; columns named
 as a latitude and a longitude make a `map`. Review the draft before publishing it.
 
-**The dev app runs whatever SQL is typed in.** Every statement is rolled back, but connect with a read-only account
-and keep it on your own machine: it listens on `localhost` only, and `--server.address` overrides that with a
+**The dev app runs whatever SQL is typed in.** Every statement is rolled back, except on ClickHouse and Trino, which commit each one:
+always connect with a read-only account, and keep it on your own machine: it listens on `localhost` only, and `--server.address` overrides that with a
 warning, since whoever reaches it runs SQL, reads this machine's files and, through `${VAR}` in a typed URL, its
 environment variables.
 

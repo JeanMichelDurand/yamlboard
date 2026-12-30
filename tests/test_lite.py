@@ -170,6 +170,7 @@ def test_the_crawl_files_list_the_docs_built_beside_the_app(tmp_path):
     assert sitemap.index(f"<loc>{url}</loc>") < sitemap.index(f"<loc>{url}docs/quickstart/</loc>")
     llms = (tmp_path / "llms.txt").read_text()
     assert f"- [Documentation]({url}docs/)" in llms and f"- [Quickstart]({url}docs/quickstart/)" in llms
+    assert "skills/yamlboard/SKILL.md" in llms and "docs/how-to/ai-assistants/" not in llms   # not built here: the skill alone
     assert "#install" not in llms and (docs / "sitemap.xml").exists()   # the docs' own files are left alone
 
 

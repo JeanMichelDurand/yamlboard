@@ -1,0 +1,2 @@
+# The reports read files with DuckDB, whatever the warehouse dbt runs on: no driver, no account.
+default: "duckdb:///:memory:"

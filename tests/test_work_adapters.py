@@ -298,7 +298,8 @@ def test_the_first_answer_on_github_is_a_member_s(github):
 def test_an_issue_older_than_the_comments_read_is_not_called_unanswered(github, server):  # noqa: F811
     """GitHub gives the comments of the last 180 days: #1, open for 400, may have been answered before them."""
     found = rows("support_unanswered", github)
-    assert [(r["key"], r["waiting_hours"]) for r in found] == [("#3", 240), ("#4", 240), ("#6", 240)]   # a row is a ticket, and only that
+    assert [r["key"] for r in found] == ["#3", "#4", "#6"]   # a row is a ticket, and only that
+    assert {r["waiting_hours"] for r in found} <= {240, 241}   # 241 when the clock passed an hour since NOW
     assert by(found, "priority") == {"None": 2, "Low": 1}
     assert [r["key"] for r in rows("support_answer_unknown", github)] == ["#1"]
     (github / "snippets" / "targets.sql").write_text("select 'High' as priority, 4 as first_answer_hours, 24 as resolution_hours", "utf-8")

@@ -21,6 +21,32 @@ not allow, grains on a non-date field, a sum or a max on a non-numeric field, an
 `mariadb`, `sqlite`), so a change to a report shows up as a diff; `-r NAME=V1,V2` gives the reader values of a
 [row-level security](../concepts/row-level-security.md) report.
 
+## Strict: misspelt keys and dashboards
+
+Two mistakes load without an error: yamlboard ignores a key it does not know, and `validate` does not read dashboards. With
+`--strict` it does, and exits 1 for them too:
+
+```bash
+yamlboard validate reports/ --strict
+```
+
+```text
+warn   dashboards/overview.json: chart 3 (tickets): left out: filter on region: the report has no such filter
+error  reports/sales.yml: unknown key result_columns.2.filtrable: did you mean filterable?
+error  dashboards/overview.json: chart 1 (sales): sales: row 'product' is not allowed
+```
+
+- **Reports**: each key yamlboard does not know, at any level, and a key written twice. Names that are yours, such as those of `colors` and
+  `snippets`, are free. So is a key of the top level that starts with `x-`, the usual place for YAML anchors.
+- **Dashboards**: a file that does not load, a report that does not exist, a misspelt key, and what a chart would leave out because its report
+  does not allow it: a field, a measure, a grain. The board says the same on the chart, once someone opens it.
+- A filter or a period of the whole dashboard that one chart cannot take is a warning: the other charts may use it. A filter that no
+  chart can take is an error.
+
+The messages on dashboards name fields, never the values of a filter: they can be customers, and a CI log is read widely.
+
+It needs no database. Without `--strict`, `validate` does what it always did.
+
 ## check: on a staging database
 
 `validate` reads the YAML only: a column renamed in the database, or SQL another database does not accept, shows only
@@ -41,7 +67,8 @@ parameter given neither keeps its `default`; a required one without a default fa
 add in the message, and so does a `REPORT_ID:NAME` the report does not declare. A report that binds a reader's values
 runs as a reader with none (`IN (NULL)`, no rows), but its SQL and columns are checked. The exit code is 1 when any report fails.
 
-Every statement is rolled back, as on the board, but give CI a **read-only login** all the same. The password comes
+Every statement is rolled back, as on the board, except on ClickHouse and Trino, which commit each one: give CI a **read-only login**
+in any case. The password comes
 from a CI secret through `${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the
 GitHub template asks for required reviewers on its `staging` environment, the GitLab one for a protected variable. The
 runner must reach the staging database: in practice a runner inside its network.

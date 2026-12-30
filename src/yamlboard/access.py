@@ -55,7 +55,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from yamlboard.i18n import mark
-from yamlboard.schema import ACCESS_FILE, ACCESS_FILES
+from yamlboard.names import ACCESS_FILE, ACCESS_FILES
 from yamlboard.store import Profile
 
 BUILTIN_VALUES = ("email",)  # reader values every signed-in reader has, from the identity alone

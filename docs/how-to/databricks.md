@@ -17,6 +17,8 @@ The [Docker image](docker.md) leaves this driver out: build one with it,
 dbx: "databricks://token:${DATABRICKS_TOKEN}@adb-1234567890123456.7.azuredatabricks.net?http_path=/sql/1.0/warehouses/abcdef1234567890&catalog=sales&schema=reporting"
 ```
 
+To run the board itself in Databricks, see [Run as a Databricks App](databricks-apps.md).
+
 The host and `http_path` are on the SQL warehouse's **Connection details** tab. `catalog` and `schema` are where
 the report SQL's unqualified table names are looked up. Sign in with a personal access token, or better, a service
 principal's token, from `${VAR}`.

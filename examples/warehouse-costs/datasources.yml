@@ -1,0 +1,6 @@
+# Sample data only, made up in DuckDB, so the folder runs with no setup. For your warehouse, its address here and the
+# file of snippets/ for it over snippets/sources.yml (docs/how-to/warehouse-costs.md), for instance:
+#   warehouse: "snowflake://reporting:${SF_PASSWORD}@myorg-myaccount/SNOWFLAKE/ACCOUNT_USAGE?warehouse=REPORTING_WH&role=COST_READER"
+#   warehouse: "bigquery://my-project"
+#   warehouse: "databricks://token:${DATABRICKS_TOKEN}@adb-123.7.azuredatabricks.net?http_path=/sql/1.0/warehouses/abc&catalog=system&schema=billing"
+warehouse: "duckdb:///:memory:"

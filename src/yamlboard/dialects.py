@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from functools import cached_property
 from typing import Any
 
@@ -108,10 +110,17 @@ class Dialect:
         name = ".".join(self.quote(p if exact else self.fold(p)) for p, exact in function_parts(function))
         return f"{name}({expr})"
 
+    def column(self, ref: str) -> str:
+        """A column of the report's rows in a statement over them: ``ref``, as ``ref()`` or ``quote()`` wrote it."""
+        return ref
+
     def zoned(self, driver_type: Any) -> bool:
-        """Whether the driver hands over a column of this type (its code in ``cursor.description``) without its time
-        zone, hours off and with no error: its values are then read through ``in_utc``."""
+        """Whether a column of this type (its code in ``cursor.description``) is read through ``in_utc``: its driver drops
+        the time zone (``drops_zones``), or the database counts its periods in the zone of each value."""
         return False
+
+    # Whether the driver hands over a ``zoned`` column without its zone, hours off and with no error.
+    drops_zones = False
 
     def in_utc(self, expr: str) -> str:
         """A timestamp that has a zone, as one without, in UTC."""
@@ -148,6 +157,30 @@ class Dialect:
     def bind_value(self, value: Any) -> Any:
         """A bind value as this database's driver should receive it (``engine.run``)."""
         return value
+
+    def error_codes(self, error: BaseException) -> list[str]:
+        """The server's codes for ``error``, one of the driver's or of SQLAlchemy's, where ``engine._for_log`` does not find
+        them by itself. The log keeps them, never the error's text: nothing in them may come from a value."""
+        return []
+
+    def connect_args(self, options: Mapping[str, Any]) -> dict[str, Any]:
+        """What to give the driver from the URL's ``options`` that its SQLAlchemy dialect does not read."""
+        return {}
+
+    def other_errors(self) -> tuple[type[Exception], ...]:
+        """What the driver raises besides its DB-API ``Error``, the only one SQLAlchemy takes for a database's."""
+        return ()
+
+    # Whether ``placeholders`` rewrites each statement (``engine._engine``): a driver that would otherwise write the
+    # values into the SQL itself.
+    writes_placeholders = False
+
+    def placeholders(self, sql: str, binds: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """The statement as SQLAlchemy compiled it (``%(name)s``, ``%%``), with the server's own placeholders."""
+        return sql, binds
+
+    def open_connection(self, connection: Any) -> None:
+        """What a new driver connection needs besides ``utc_session``."""
 
     def utc_session(self) -> str | None:
         """Run on every new connection: the session computes in UTC (``times``). None: nothing to set."""
@@ -253,6 +286,70 @@ class Postgres(Dialect):
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\'"
+
+
+# What Redshift's driver sends as it is: a literal, a quoted name, a comment.
+_REDSHIFT_VERBATIM = re.compile(r"""'(?:[^']|'')*'|"[^"]*"|--[^\n]*|/\*.*?\*/""", re.DOTALL)
+
+
+class Redshift(Dialect):
+    """Amazon Redshift, through Amazon's own driver (``redshift+redshift_connector://``). It comes from an old PostgreSQL:
+    the words are PostgreSQL's, some results are not. Not run on Redshift: from its documentation, checked as text."""
+
+    name = "redshift"
+    system_schemas = ("information_schema", "pg_catalog", "pg_internal", "pg_automv", "pg_auto_copy", "pg_s3")
+    writes_placeholders = True
+
+    def placeholders(self, sql: str, binds: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        # SQLAlchemy doubles every %, and the driver halves them again, but not in a literal nor in a quoted name:
+        # '100%' was read as '100%%'.
+        return _REDSHIFT_VERBATIM.sub(lambda m: m[0].replace("%%", "%"), sql), binds
+
+    def ref(self, ident: str) -> str:
+        # Quoted, a lower-case name is the same one: no need to know Redshift's many reserved words.
+        return self.quote(ident) if ident == ident.lower() else super().ref(ident)
+
+    def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
+        if agg is Aggregation.AVG:  # of integers it is a BIGINT, of decimals it keeps their scale
+            return f"avg(CAST({expr} AS DOUBLE PRECISION))"
+        return super().aggregate(agg, expr, integer)
+
+    def percentile(self, share: float, expr: str) -> str:
+        return super().percentile(share, f"CAST({expr} AS DOUBLE PRECISION)")
+
+    def error_codes(self, error: BaseException) -> list[str]:
+        # The driver's error is a dict of PostgreSQL's fields, by letter: C is the SQLSTATE, M the message.
+        fields = error.args[0] if error.args and isinstance(error.args[0], dict) else {}
+        return [c] if isinstance(c := fields.get("C"), str) and re.fullmatch(r"[0-9A-Z]{5}", c) else []
+
+    def utc_session(self) -> str:
+        return "SET timezone TO 'UTC'"
+
+    def open_connection(self, connection: Any) -> None:
+        # Else a quoted alias comes back in lower case, and a field `orderDate` is not found in its own result.
+        _run(connection, "SET enable_case_sensitive_identifier TO true")
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        # On the session: set_config on pg_settings, as on PostgreSQL, is not documented for Redshift.
+        number, unit = re.match(r"(\d*)\s*(\w*)", str(_run(connection, "SHOW statement_timeout")[0])).groups()
+        current = int(number or 0) * {"s": 1000, "min": 60_000, "h": 3_600_000, "d": 86_400_000}.get(unit, 1)
+        if not 0 < current < seconds * 1000:  # a lower one, of the account, stays; 0: none
+            _run(connection, f"SET statement_timeout TO {seconds * 1000}")
+
+    def contains(self, col: str, pattern: str) -> str:
+        # A VARCHAR without a length is one of 256 characters. No ESCAPE: a backslash is LIKE's own, and '\\' in a literal
+        # would be one backslash.
+        return f"CAST({col} AS VARCHAR(65535)) ILIKE {pattern}"
+
+    def tables_sql(self) -> str:
+        return super().tables_sql().replace("information_schema.tables", "svv_tables")  # which has the external ones too
+
+    def columns_sql(self) -> str:
+        return """SELECT column_name AS "column", data_type AS "type",
+       CASE WHEN lower(is_nullable) = 'yes' THEN 1 ELSE 0 END AS "nullable"
+FROM svv_columns
+WHERE table_schema = :schema AND table_name = :table
+ORDER BY ordinal_position"""
 
 
 # ``time_bucket``'s width for each grain. It returns what ``date_trunc`` does, in less time. Wall clock, median of 7
@@ -475,6 +572,7 @@ class Oracle(Dialect):
     # 18c): the driver then drops the connection, as DPY-4011, which alone can be any network cut.
     timeout_codes = ("DPY-4024", "DPI-1067", "recovering from previous socket timeout")
     timed_dates = True
+    drops_zones = True
 
     def fold(self, ident: str) -> str:
         return ident.upper()
@@ -653,8 +751,217 @@ FROM pragma_table_info(:table, :schema)
 ORDER BY cid"""
 
 
+# ``%%`` and ``%(name)s`` in a statement SQLAlchemy compiled for a ``pyformat`` driver.
+_PYFORMAT = re.compile(r"%%|%\((\w+)\)s")
+
+
+class ClickHouse(Dialect):
+    """ClickHouse through its own driver, ``clickhouse-connect`` (``clickhousedb://``, HTTP). Names are case-sensitive.
+    There are no transactions: a read-only account is what keeps the board from writing."""
+
+    name = "clickhousedb"
+    timeout_codes = ("TIMEOUT_EXCEEDED",)
+    system_schemas = ("information_schema", "system")
+    writes_placeholders = True
+
+    def quote(self, ident: str) -> str:
+        return "`" + ident.replace("\\", "\\\\").replace("`", "\\`") + "`"
+
+    def column(self, ref: str) -> str:
+        # An alias of the SELECT hides the column of the same name in the whole statement, WHERE included: `month(d) AS d
+        # ... WHERE d >= x` would filter the months. A qualified name is always the column.
+        return f"yb_base.{ref}"
+
+    def placeholders(self, sql: str, binds: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        # The driver writes the value of a %(name)s into the SQL text; a {name:Type}, the server binds.
+        def one(m: re.Match[str]) -> str:
+            return "%" if m[1] is None else f"{{{m[1]}:{_clickhouse_type(binds[m[1]])}}}"
+
+        return (_PYFORMAT.sub(one, sql), binds) if binds else (sql, binds)
+
+    def bind_value(self, value: Any) -> Any:
+        # With its zone: the driver has two readings of a naive datetime, by one of its settings.
+        if isinstance(value, datetime) and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+    def trunc(self, grain: Grain, expr: str) -> str:
+        # Through a UTC DateTime64: date_trunc alone counts in the column's own zone, refuses the hour of a Date, and on
+        # 25.8 gives 2104 for a month of 1925 in a Date32. 40 million rows by month: 139 -> 193 ms on a Date, 144 -> 161 on
+        # a DateTime (26.8, 4 cores, 2026-12-30).
+        return f"date_trunc('{grain.value}', toDateTime64({expr}, 6, 'UTC'))"
+
+    def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
+        # Over no row, a sum, a minimum or an average is 0, 1970-01-01 or nan here, unless asked for a NULL.
+        if agg in (Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX):
+            return f"{agg.value}OrNull({expr})"
+        return super().aggregate(agg, expr, integer)
+
+    def percentile(self, share: float, expr: str) -> str:
+        # median() and quantile() are estimates past 8,192 rows. This one is percentile_cont; it takes no Decimal.
+        return f"quantileExactInclusiveOrNull({share})(toFloat64({expr}))"
+
+    def error_codes(self, error: BaseException) -> list[str]:
+        # The driver keeps the server's answer as text only: "Code: 38. DB::Exception: … (CANNOT_PARSE_DATE) (version …".
+        text = str(error)
+        if not (code := re.search(r"Code: (\d+)\. DB::Exception", text)):
+            return []
+        return [code[1], *re.findall(r"\(([A-Z0-9_]+)\) \((?:for url|version) ", text)[-1:]]
+
+    def utc_session(self) -> None:
+        return None  # by the settings of ``open_connection``: a SET lasts as long as the HTTP session, a minute
+
+    def open_connection(self, connection: Any) -> None:
+        client = connection.client
+        # The values in the request's body, not its address: that one ends up in a proxy's log, and in the driver's error
+        # when the server is out of reach.
+        client.form_encode_query_params = True
+        # With transform_null_in, `tenant IN (NULL)` is true for the rows without a tenant: a reader without values
+        # (row-level security) must see none.
+        in_utc = ("UTC", "Etc/UTC", *([""] if str(client.server_tz) in ("UTC", "Etc/UTC") else []))
+        for name, value, fine in (("session_timezone", "UTC", in_utc), ("transform_null_in", "0", ("0", ""))):
+            if _clickhouse_setting(client, name) not in fine:
+                _set_clickhouse(client, name, value)
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        client = connection.client
+        if not 0 < float(_clickhouse_setting(client, "max_execution_time") or 0) < seconds:
+            _set_clickhouse(client, "max_execution_time", str(seconds))  # a lower one, of the account or the URL, stays
+        if _clickhouse_setting(client, "timeout_overflow_mode") == "break":  # which gives the rows read so far as the result
+            _set_clickhouse(client, "timeout_overflow_mode", "throw")
+
+    def contains(self, col: str, pattern: str) -> str:
+        return f"toString({col}) ILIKE {pattern}"  # LIKE takes no ESCAPE clause: a backslash escapes already
+
+    def integer(self, expr: str) -> str:
+        return f"toInt64({expr})"  # CAST(NULL AS BIGINT) is an error
+
+    def tables_sql(self) -> str:
+        excluded = ", ".join(f"'{s}'" for s in self.system_schemas)
+        return f"""SELECT database AS `schema`, name AS `table`, if(engine LIKE '%View', 'view', 'table') AS `type`
+FROM system.tables
+WHERE lower(database) NOT IN ({excluded}) AND NOT is_temporary AND name NOT LIKE '.inner%'
+ORDER BY 1, 2"""
+
+    def columns_sql(self) -> str:
+        return """SELECT name AS `column`, type AS `type`, type LIKE '%Nullable(%' AS `nullable`
+FROM system.columns
+WHERE database = :schema AND table = :table
+ORDER BY position"""
+
+
+def _clickhouse_type(value: Any) -> str:
+    """The type a value is bound as."""
+    if value is None:
+        return "Nullable(Nothing)"
+    if isinstance(value, bool):
+        return "Bool"
+    if isinstance(value, int):
+        return "Int64" if -2**63 <= value < 2**63 else "Int256"
+    if isinstance(value, float):
+        return "Float64"
+    if isinstance(value, Decimal):
+        _, digits, exponent = value.as_tuple()
+        scale = max(-exponent, 0) if isinstance(exponent, int) else 0
+        return f"Decimal({min(max(len(digits) + max(exponent, 0), scale, 1), 76)}, {min(scale, 76)})"
+    if isinstance(value, datetime):
+        return "DateTime64(6, 'UTC')"
+    return "Date32" if isinstance(value, date) else "String"
+
+
+def _clickhouse_setting(client: Any, name: str) -> str:
+    """A setting as the connection has it: the URL's, else the account's."""
+    if (given := client.get_client_setting(name)) is not None:
+        return str(given)
+    known = client.server_settings.get(name)
+    return str(known.value) if known else ""
+
+
+def _set_clickhouse(client: Any, name: str, value: str) -> None:
+    """Send a setting with each query of the connection. ``readonly = 1`` forbids it: said, not left out."""
+    known = client.server_settings.get(name)
+    if known and known.readonly:
+        from sqlalchemy.exc import SQLAlchemyError
+
+        raise SQLAlchemyError(f"this ClickHouse account may not change {name}, which yamlboard needs at {value}: set it on "
+                              "the account, or give the account readonly = 2 in place of 1")
+    client.set_client_setting(name, value)
+
+
+class Trino(Dialect):
+    """Trino, on one catalog. Names match ignoring case, quoted or not. The driver sends the values quoted, after the
+    statement (``EXECUTE IMMEDIATE '...' USING``): Trino's query list shows them. Each
+    statement is a transaction of its own, committed: a read-only account is what keeps the board from writing."""
+
+    name = "trino"
+    timeout_codes = ("EXCEEDED_TIME_LIMIT",)
+    system_schemas = ("information_schema",)
+
+    def connect_args(self, options: Mapping[str, Any]) -> dict[str, Any]:
+        # Without it, the driver speaks HTTPS on port 443 only, and no URL can say otherwise.
+        return {"http_scheme": options["http_scheme"]} if "http_scheme" in options else {}
+
+    def other_errors(self) -> tuple[type[Exception], ...]:
+        from trino.exceptions import HttpError  # a refused login, a proxy's answer
+
+        return (HttpError,)
+
+    def ref(self, ident: str) -> str:
+        return self.quote(ident)
+
+    def zoned(self, driver_type: Any) -> bool:
+        return str(driver_type).endswith("with time zone")  # date_trunc counts in each value's own zone
+
+    def in_utc(self, expr: str) -> str:
+        return f"CAST({expr} AT TIME ZONE 'UTC' AS timestamp(6))"
+
+    def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
+        if agg is Aggregation.AVG:  # of a decimal(12, 2), it is rounded to two places too
+            return f"avg(CAST({expr} AS DOUBLE))"
+        return super().aggregate(agg, expr, integer)
+
+    def median(self, expr: str) -> str:
+        # approx_percentile is an estimate. The middle value, or the mean of the two, of the sorted values: 6 million rows in
+        # 7 groups, 2.6 s, and 1.2 s for the estimate (484, one node, 4 cores, 2026-12-30).
+        return self._of_sorted(expr, "(element_at(a, (cardinality(a) + 1) / 2) + element_at(a, cardinality(a) / 2 + 1)) / 2")
+
+    def percentile(self, share: float, expr: str) -> str:
+        # percentile_cont's: the value at (n - 1) * share, counted from 0, in proportion between the two around it.
+        at = f"((cardinality(a) - 1) * DOUBLE '{share}')"
+        low = f"element_at(a, CAST(floor{at} AS integer) + 1)"
+        high = f"element_at(a, CAST(ceiling{at} AS integer) + 1)"
+        return self._of_sorted(expr, f"{low} + ({high} - {low}) * ({at} - floor{at})")
+
+    @staticmethod
+    def _of_sorted(expr: str, value: str) -> str:
+        """``value``, an expression on ``a``, the array of the column's values in order, as DOUBLE, NULL left out."""
+        values = f"array_agg(CAST({expr} AS DOUBLE)) FILTER (WHERE {expr} IS NOT NULL)"
+        return f"element_at(transform(ARRAY[array_sort({values})], a -> {value}), 1)"
+
+    def error_codes(self, error: BaseException) -> list[str]:
+        name = getattr(error, "error_name", None)  # INVALID_CAST_ARGUMENT
+        return [name] if isinstance(name, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", name) else []
+
+    def utc_session(self) -> str:
+        return "SET TIME ZONE 'UTC'"  # the driver keeps it, and sends it with each statement; else the machine's
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        current = _run(connection, "SHOW SESSION LIKE 'query_max_run_time'")
+        if not (current and _trino_seconds(current[1]) < seconds):  # a lower one, of the server or the URL, stays
+            _run(connection, f"SET SESSION query_max_run_time = '{seconds}s'")
+
+    def limit(self, limit: int, offset: int = 0, ordered: bool = False) -> str:
+        return (f"OFFSET {int(offset)} ROWS " if offset else "") + f"LIMIT {int(limit)}"
+
+
+def _trino_seconds(duration: str) -> float:
+    """A duration as Trino writes it: ``100.00d``."""
+    number, unit = re.fullmatch(r"([\d.]+)\s*([a-z]+)", duration).groups()
+    return float(number) * {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+
+
 DIALECTS: dict[str, Dialect] = {n: d for d in (DuckDB(), Postgres(), Snowflake(), Databricks(), BigQuery(),
-                                          SQLServer(), Oracle(), MariaDB(), SQLite())
+                                          SQLServer(), Oracle(), MariaDB(), SQLite(), ClickHouse(), Trino(), Redshift())
                                 for n in (d.names or (d.name,))}
 
 

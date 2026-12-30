@@ -15,9 +15,10 @@ import re
 import time
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
+if TYPE_CHECKING:
+    import pandas as pd
 
 from yamlboard.i18n import known, mark, tr
 
@@ -94,6 +95,8 @@ def _utc(value: datetime) -> datetime:
 
 def to_utc(df: pd.DataFrame) -> pd.DataFrame:
     """Timestamp columns as UTC: aware ones converted, naive ones (UTC by contract) labelled."""
+    import pandas as pd
+
     out = {}
     for name, col in df.items():
         if isinstance(col.dtype, pd.DatetimeTZDtype):
@@ -105,6 +108,8 @@ def to_utc(df: pd.DataFrame) -> pd.DataFrame:
 
 def iso(value: Any) -> Any:
     """``YYYY-MM-DD`` for a day, ``YYYY-MM-DDTHH:MM:SS[.ffffff]Z`` for a timestamp, anything else unchanged."""
+    import pandas as pd
+
     if value is None or value is pd.NaT or (isinstance(value, float) and pd.isna(value)):
         return value
     if isinstance(value, datetime):
@@ -116,6 +121,8 @@ def iso(value: Any) -> Any:
 
 def for_export(df: pd.DataFrame) -> pd.DataFrame:
     """Dates and timestamps as ISO-8601 strings, timestamps in UTC with ``Z``, for CSV and JSON files."""
+    import pandas as pd
+
     out = {}
     for name, col in to_utc(df).items():
         if isinstance(col.dtype, pd.DatetimeTZDtype) or col.dtype == object:
@@ -133,6 +140,8 @@ def period_label(values: pd.Series, grain: Any) -> pd.Series:
     The labels sort in time order as text, so a chart can put the periods on a band axis, one per bar.
     An empty value is ``(empty)``.
     """
+    import pandas as pd
+
     g = getattr(grain, "value", grain)
     ts = pd.to_datetime(values, utc=True)
     if g == "week":
@@ -197,6 +206,8 @@ _FREQ = {"minute": "min", "hour": "h", "day": "D", "week": "7D", "month": "MS", 
 
 def period_starts(first: datetime, last: datetime, grain: Any) -> list[datetime]:
     """The start of every ``grain`` period the instants from ``first`` to ``last`` (naive UTC) touch, in order."""
+    import pandas as pd
+
     g = getattr(grain, "value", grain)
     if last < first:
         return []
@@ -219,13 +230,13 @@ def auto_grain(first: datetime, last: datetime, grains: Iterable[Any]) -> Any:
 
 # Periods ending now: the UI keeps the name and resolves it on every run (``period_bounds``), so a period
 # picked an hour ago still ends now. Two dates would go stale.
-PERIODS: dict[str, tuple[str, pd.DateOffset]] = {
-    "last_hour": (mark("Last hour"), pd.DateOffset(hours=1)),
-    "last_day": (mark("Last day"), pd.DateOffset(days=1)),
-    "last_7_days": (mark("Last 7 days"), pd.DateOffset(days=7)),
-    "last_month": (mark("Last month"), pd.DateOffset(months=1)),
-    "last_3_months": (mark("Last 3 months"), pd.DateOffset(months=3)),
-    "last_year": (mark("Last year"), pd.DateOffset(years=1)),
+PERIODS: dict[str, tuple[str, dict[str, int]]] = {  # its label, and how long it is (a pandas DateOffset)
+    "last_hour": (mark("Last hour"), {"hours": 1}),
+    "last_day": (mark("Last day"), {"days": 1}),
+    "last_7_days": (mark("Last 7 days"), {"days": 7}),
+    "last_month": (mark("Last month"), {"months": 1}),
+    "last_3_months": (mark("Last 3 months"), {"months": 3}),
+    "last_year": (mark("Last year"), {"years": 1}),
 }
 DAY_PERIODS = tuple(p for p in PERIODS if p != "last_hour")  # a date parameter has no hour
 
@@ -257,6 +268,8 @@ def period_bounds(name: str, days: bool, at: datetime | None = None) -> tuple[An
 
     ``days``: for date parameters, the start's day to today; else two naive UTC instants.
     """
+    import pandas as pd
+
     end = at or now()
-    start = (pd.Timestamp(end) - PERIODS[name][1]).to_pydatetime()
+    start = (pd.Timestamp(end) - pd.DateOffset(**PERIODS[name][1])).to_pydatetime()
     return (start.date(), end.date()) if days else (start, end)

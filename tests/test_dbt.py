@@ -125,6 +125,11 @@ def test_adapter_without_median():
     assert "measures" not in dbt.draft(data).reports["m"]["result_columns"][0]  # ``dialects.as_offered`` trims them
 
 
+def test_clickhouse_quotes_with_backticks():
+    data = manifest(model("m", {"Unit Price": {"data_type": "Float64", "quote": True}}, relation_name="`marts`.`m`"), adapter="clickhouse")
+    assert dbt.draft(data).reports["m"]["sql"] == "SELECT\n  `Unit Price`\nFROM `marts`.`m`\n"
+
+
 def test_existing_files_and_reports_are_kept(tmp_path, capsys):
     reports = tmp_path / "reports"
     reports.mkdir()

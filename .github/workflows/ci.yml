@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:                            # oldest supported Python (requires-python) and newest, on DuckDB 1.x;
           - {python: "3.10", duckdb: "<2"}  # DuckDB 2 needs Python 3.11+ (its PyPI requires_python, 2.0.1)
-          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
+          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,trino,redshift,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
           - {python: "3.13", duckdb: ">=2,<3"}
           - {python: "3.14", duckdb: "<2"}
     name: test (Python ${{ matrix.python }}, duckdb${{ matrix.duckdb }})
@@ -51,6 +51,11 @@ jobs:
           yamlboard alert examples/project-activity --dry-run
           yamlboard validate examples/work               # projects and support on any tool: shared sources, then its data tests
           yamlboard test examples/work
+          yamlboard validate examples/dbt-runs            # the dbt pack on its made-up data
+          yamlboard check examples/dbt-runs
+          yamlboard test examples/dbt-runs
+          yamlboard validate examples/warehouse-costs     # the cost pack, on its made-up data
+          yamlboard check examples/warehouse-costs -p start=2026-01-01 -p end=2026-06-30
           yamlboard validate examples/dba/postgresql     # the DBA pack: its reports run in the databases and oracle jobs
           yamlboard validate examples/dba/oracle
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
@@ -124,17 +129,29 @@ jobs:
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1 -uyb -pyb" --health-interval 5s --health-timeout 5s
           --health-retries 30
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.8
+        env:
+          CLICKHOUSE_DB: yb
+          CLICKHOUSE_USER: yb
+          CLICKHOUSE_PASSWORD: yb
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1    # the tests create the accounts they sign in with
+        ports: ["8123:8123"]
+        options: >-
+          --health-cmd "clickhouse-client -u yb --password yb -q 'select 1'" --health-interval 5s --health-timeout 5s
+          --health-retries 20
     env:
+      YAMLBOARD_TEST_CLICKHOUSE_URL: clickhousedb://yb:yb@127.0.0.1:8123/yb
       YAMLBOARD_TEST_PG_URL: postgresql+psycopg://yb:yb@127.0.0.1:5432/yb
       YAMLBOARD_TEST_MARIADB_URL: mariadb+pymysql://yb:yb@127.0.0.1:3306/yb
       YAMLBOARD_TEST_TIMESCALE_URL: postgresql+psycopg://yb:yb@127.0.0.1:5433/yb
-      YAMLBOARD_TEST_REQUIRE: postgres,mariadb,timescale
+      YAMLBOARD_TEST_REQUIRE: postgres,mariadb,timescale,clickhouse
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install ".[postgres,mariadb]" pytest
+      - run: python -m pip install ".[postgres,mariadb,clickhouse]" pytest
       - name: PostgreSQL loads pg_stat_statements   # a service takes no command: set it, then restart
         run: |
           docker exec ${{ job.services.postgres.id }} psql -U yb -c "alter system set shared_preload_libraries = 'pg_stat_statements'"
@@ -176,6 +193,24 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install ".[oracle]" pytest
+      - run: python -m pytest -m db -rs
+
+  # Trino in its own job, for the memory its Java takes; its image has the `memory` catalog the tests write to.
+  trino:
+    runs-on: ubuntu-latest
+    services:
+      trino:
+        image: trinodb/trino:484       # with its own health check, which the job waits for
+        ports: ["8080:8080"]
+    env:
+      YAMLBOARD_TEST_TRINO_URL: trino://yb@127.0.0.1:8080/memory/default
+      YAMLBOARD_TEST_REQUIRE: trino
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ".[trino]" pytest
       - run: python -m pytest -m db -rs
 
   # The dashboard editor's drag and drop, which AppTest cannot run: it runs no JavaScript.
@@ -220,7 +255,7 @@ jobs:
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test, floor, databases, oracle, browser, replicas, docs]
+    needs: [lint, test, floor, databases, oracle, trino, browser, replicas, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

@@ -121,7 +121,7 @@ def build(report: Report, dialect: Dialect, params: Mapping[str, Any],
 
 
 def _stmt(select: str, source: str, binds: dict[str, Any], where: str = "") -> q.Statement:
-    return q.Statement("\n".join(p for p in (f"SELECT {select} AS n", source, where) if p), dict(binds))
+    return q.Statement("\n".join(p for p in (f"SELECT {select} AS yb_n", source, where) if p), dict(binds))
 
 
 def _label(test: DataTest, default: str) -> str:
@@ -135,14 +135,14 @@ def _in(d: Dialect, col: str, values: Iterable[Any], binds: dict[str, Any]) -> s
     for i, v in enumerate(values):
         binds[f"yb_t{i}"] = v
         names.append(f":yb_t{i}")
-    return f"{d.ref(col)} IN ({', '.join(names)})"
+    return f"{d.column(d.ref(col))} IN ({', '.join(names)})"
 
 
 def _sees(test: DataTest, d: Dialect, source: str, binds: dict[str, Any]) -> list[Check]:
     """Two checks per column: no row holds another value, and each value listed has a row."""
     out = []
     for col, listed in test.sees.items():
-        ref, b = d.ref(col), dict(binds)
+        ref, b = d.column(d.ref(col)), dict(binds)
         values = list(dict.fromkeys(v for v in listed if v is not None))
         null = None in listed
         among = _in(d, col, values, b) if values else "1 = 0"
@@ -159,21 +159,21 @@ def _sees(test: DataTest, d: Dialect, source: str, binds: dict[str, Any]) -> lis
 def _checks(test: DataTest, d: Dialect, source: str, binds: dict[str, Any]) -> list[Check]:
     kind = test.kind
     if kind == "not_null":
-        return [Check(_label(test, f"not_null({c})"), _stmt("count(*)", source, binds, f"WHERE {d.ref(c)} IS NULL"))
+        return [Check(_label(test, f"not_null({c})"), _stmt("count(*)", source, binds, f"WHERE {d.column(d.ref(c))} IS NULL"))
                 for c in test.not_null]
     if kind == "unique":
-        cols = ", ".join(d.ref(c) for c in test.unique)
-        nulls = " AND ".join(f"{d.ref(c)} IS NOT NULL" for c in test.unique)
+        cols = ", ".join(d.column(d.ref(c)) for c in test.unique)
+        nulls = " AND ".join(f"{d.column(d.ref(c))} IS NOT NULL" for c in test.unique)
         inner = f"SELECT 1 AS yb_one\n{source}\nWHERE {nulls}\nGROUP BY {cols}\nHAVING count(*) > 1"
         return [Check(_label(test, f"unique({', '.join(test.unique)})"),
-                      q.Statement(f"SELECT count(*) AS n\nFROM (\n{inner}\n) yb_dupes", dict(binds)))]
+                      q.Statement(f"SELECT count(*) AS yb_n\nFROM (\n{inner}\n) yb_dupes", dict(binds)))]
     if kind == "accepted_values":
         out = []
         for col, values in test.accepted_values.items():
             b = dict(binds)
-            where = f"WHERE {d.ref(col)} IS NOT NULL AND NOT ({_in(d, col, values, b)})"
+            where = f"WHERE {d.column(d.ref(col))} IS NOT NULL AND NOT ({_in(d, col, values, b)})"
             out.append(Check(_label(test, f"accepted_values({col})"), q.Statement(
-                f"SELECT count(*) AS n\n{source}\n{where}", b)))
+                f"SELECT count(*) AS yb_n\n{source}\n{where}", b)))
         return out
     if kind == "sees":
         return _sees(test, d, source, binds)

@@ -1,0 +1,10 @@
+# Copy to access.yml, with your own provider and addresses: only the holders of `cost_details` then see *Who and what costs*,
+# which names people and shows their SQL. The other reports show to everyone `allow` lets in, and the dashboard drops its charts.
+# Without an access.yml, whoever reaches the board sees every report. See docs/concepts/sign-in.md for the providers.
+providers:
+  google: Google
+allow:
+  domains: [example.com]
+rights:
+  cost_details:
+    emails: [ana@example.com]
