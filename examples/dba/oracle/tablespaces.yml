@@ -56,8 +56,8 @@ view:
   measures: [{field: used_percent, aggregation: max}]
   chart: bar
 readme: |
-  <p><i>Files at most</i> counts the growth the files are allowed; the disk may have less, and files with no limit always look nearly empty here. Undo and temporary space fill up and are
-  used again: a high figure there is normal.</p>
+  <p><i>Files at most</i> counts the growth the files are allowed. The disk may have less, and files with no limit always look
+  nearly empty here. Undo and temporary space fill up and are used again: a high figure there is normal.</p>
   <p>Many small <b>free pieces</b> matter only when an object asks for an extent larger than the <b>largest</b> one. With locally managed
   tablespaces this is rare, and no reason alone to reorganise. Objects in the recycle bin count as free.</p>
   <p>These views keep no history. To see growth, export this report every day (<code>yamlboard export</code>), or, with the Diagnostics

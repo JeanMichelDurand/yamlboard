@@ -6,8 +6,8 @@ description: "Ready-made yamlboard reports and dashboards for a DBA on PostgreSQ
 # Reports for a DBA
 
 [`examples/dba`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/dba) holds a folder per database: about
-a dozen reports and a dashboard that shows the state of the server, for [PostgreSQL](#postgresql) and [Oracle](#oracle). They read the database's own views and never your
-tables, with an account that can do nothing else.
+a dozen reports and a dashboard that shows the state of the server, for [PostgreSQL](#postgresql) and [Oracle](#oracle). They
+read the database's own views and never your tables, with an account that can do nothing else.
 
 !!! warning "SQL text and user names"
     The reports show the SQL people run, and who runs it. SQL text can hold personal data. Every report carries
@@ -42,8 +42,8 @@ It creates the role `yamlboard_dba` and gives it:
 | The view `yamlboard_dba.row_widths` | *Estimated bloat* needs the average width of the rows. PostgreSQL shows it only to an account that may read the table, so this view, owned by the superuser, gives the widths and no value |
 | `default_transaction_read_only`, `statement_timeout` 30 s, `lock_timeout` 2 s | A guard: no write, no long query, no wait behind someone's lock |
 
-A managed service that gives no superuser may refuse the view, which reads `pg_statistic`: leave it out, and *Estimated bloat*
-alone fails.
+The view needs an owner who may read `pg_statistic`: a superuser. On a managed service that gives none, `setup.sql` says that it
+did not create the view and goes on. *Estimated bloat* alone then fails.
 
 Then write the address in `datasources.yml`, check, and open the board:
 
@@ -115,9 +115,9 @@ a server under real load, a replica, and a table near wraparound.
 
 ## Oracle
 
-!!! warning "Not tested on 19c"
-    The reports are written for Oracle Database 19c and later, with no syntax newer than 19c. They were run on **Oracle Free
-    23.26 only**, never on 19c. Run `yamlboard check` first, and tell us what fails.
+!!! warning "Not run on a 19c server yet"
+    **Tested on 18c, 21c and 23; written for 19c; not run on a 19c server yet.** The same SQL runs on 18c and on 23, so 19c,
+    between the two, should take it. Run `yamlboard check` first, and tell us what fails.
 
 Run `setup.sql` as SYS, in the database or the pluggable database you follow. It asks for the account's password:
 
@@ -152,8 +152,26 @@ yamlboard run examples/dba/oracle
 | Redo log switches | Hour by hour: the one history the base pack has |
 | Invalid objects, RMAN backups | What no longer compiles; the backup jobs the control file remembers |
 
-In a pluggable database the views show that one. On a cluster (RAC) sessions, SQL and CPU cover every instance; this was
-written for it and not tested on one.
+Every report works in a pluggable database, in the root of a container database, and in a database that is not a container. None
+reads a `CDB_` view. The views each one reads are listed in
+[the folder's README](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/dba/oracle/README.md).
+
+**What a pluggable database shows.** Some views show that database, others the whole instance (compared on 18c, 21c and 23):
+
+| Report | In a pluggable database |
+|---|---|
+| Sessions | Its users' sessions, and the background processes of the whole instance |
+| Heaviest SQL, instance ratios | Its own |
+| CPU since startup | The processor time is the whole server's. *Database sessions* is this database's; *Database background* reads 0; the other databases and the background processes are in *Other processes* |
+| Redo log switches | The whole instance: the redo log is shared |
+| Indexes, foreign keys, space, tablespaces, statistics | Its own. The undo tablespace too, when undo is local |
+| CPU in the last hour (apart) | Nothing: it needs the root, or a database that is not a container |
+
+On a cluster (RAC) sessions, SQL and CPU cover every instance: written for it, not tested on one.
+
+**The driver.** yamlboard connects with python-oracledb in its thin mode, without an Oracle client. No report needs the thick
+mode. A server can: when it requires Oracle's native network encryption, or when an account has only the old 10G password
+verifier, the thin mode cannot connect.
 
 ### Licences
 
@@ -166,30 +184,40 @@ them (each file gives the statement):
 - `licence_to_confirm/`: *CPU in the last hour*, from `V$SYSMETRIC_HISTORY`. We could not read what Oracle's licensing guide says of
   this view, so check before you use it. It is empty in a pluggable database: connect to the root.
 
+*Indexes* reads `DBA_INDEX_USAGE` (12.2 and later). We found nothing that lists it under a pack, but its licence status was not
+confirmed.
+
 ### Before you act on a finding
 
 - **CPU since startup** is an average since the instance started: this morning's peak does not show in it.
 - **No use recorded** on an index is a hint. Oracle records the use of indexes by samples, does not say since when, and does not
   count the checks of foreign keys. Make the index invisible for a full business cycle before you drop it.
-- **A foreign key without an index**: when a parent row is deleted, Oracle 19c locks the whole child table. On 23.26 we saw it wait
-  only for child rows not yet committed. An index serves the key when the key's columns come first in it, in any order. A bitmap,
-  invisible or unusable index does not count.
+- **A foreign key without an index**: on 18c and 21c, we saw the delete of a parent row wait for everybody who was writing to the
+  child table, and new writers wait for the delete. Expect the same on 19c. On 23.26, it waited only for the child rows not yet
+  committed. An index serves the key when the key's columns come first in it, in any order. A bitmap, invisible or unusable
+  index does not count.
 - **Empty space** is an estimate from the last statistics, shown beside it. It costs only when the table is read in full or when
   something else needs the space. Chained rows are counted by `ANALYZE TABLE` only, never by `DBMS_STATS`, so that column is mostly
   empty. Do not reorganise tables or rebuild indexes by habit.
 
 ### Load on the server
 
-Measured on Oracle Free 23.26 with 1,500 small tables, 4,500 indexes and 1,500 foreign keys, idle, on 2026-12-30: *Foreign keys* 2.6 s,
-the others under 1 s. Sessions, locks and long transactions read memory only.
+Measured with 1,500 small tables, 4,500 indexes and 1,500 foreign keys, idle, on 2026-12-30: every report under 1 s on 18c, 21c and
+23 in a pluggable database. On an 18c database that is not a container and had no statistics on its dictionary, *Indexes* took
+2.5 s and *Foreign keys* 1.5 s. Sessions, locks and long transactions read memory only. `datasources.yml` stops a query after 30 s.
 
 *Indexes*, *Space allocated*, *Largest tables* (`DBA_SEGMENTS`) and *Tablespaces* (`DBA_FREE_SPACE`, slow when the recycle bin is
 full) are the **heavy** ones on a database with hundreds of thousands of segments. *RMAN backups* is slow when the control file
 holds a long history. Give them a longer [`cache`](cache.md), or take them off the dashboard.
 
+None of the servers tested had statistics on Oracle's fixed objects, and the reports kept these times. If *Locks* or *Sessions* is
+slow on yours, gather them once, under normal load: `dbms_stats.gather_fixed_objects_stats`.
+
 ### What was tested
 
-On Oracle Free 23.26, in a pluggable database, with the account of `setup.sql`: a chain of blocked sessions, a table lock, nine
-foreign keys, eight indexes, a table with 90 % of its rows deleted, stale and missing statistics, an invalid view, each next to
-healthy ones that must not be reported. Not tested: 19c, a cluster, a database that is not a container, a backup (the RMAN report
-was only seen empty), a transaction left in doubt, a real load.
+On 18c (XE), 21c (XE) and 23 (Free 23.26), with the account of `setup.sql`, in a pluggable database: a chain of blocked sessions, a
+table lock, nine foreign keys, eight indexes, a table with 90 % of its rows deleted, stale and missing statistics, an invalid
+view, each next to healthy ones that must not be reported. The same tests pass on an 18c database that is not a container.
+There, with `control_management_pack_access` at `NONE`, every base report worked too. From the root of the container, on 18c,
+21c and 23, every report opened. Not tested: 19c itself, a cluster, a backup (the RMAN report was
+only seen empty), a transaction left in doubt, a real load. The automatic tests of yamlboard run on 23 only.

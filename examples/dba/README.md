@@ -4,7 +4,7 @@ A folder of reports and a dashboard per database, to point at a real server.
 
 | Folder | For | Tested on |
 |---|---|---|
-| [`oracle`](oracle) | Oracle Database 19c or later | Oracle Free 23.26 only. **Not tested on 19c** |
+| [`oracle`](oracle) | Oracle Database 19c or later | 18c, 21c and 23. **Not run on a 19c server yet** |
 | [`postgresql`](postgresql) | PostgreSQL 14 or later | PostgreSQL 14, 17 and 18 |
 
     psql -d mydb -v ON_ERROR_STOP=1 -f examples/dba/postgresql/setup.sql    # the account, as a superuser

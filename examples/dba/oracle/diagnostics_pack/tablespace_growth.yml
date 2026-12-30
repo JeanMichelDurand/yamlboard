@@ -1,4 +1,4 @@
-# NEEDS THE ORACLE DIAGNOSTICS PACK: the DBA_HIST_ views belong to it, but for a few that this report does not limit itself to.
+# NEEDS THE ORACLE DIAGNOSTICS PACK: the DBA_HIST_ views belong to it.
 # As SYS: grant read on sys.dba_hist_tbspc_space_usage, sys.dba_hist_snapshot, sys.dba_hist_tablespace to yamlboard_dba;
 # (one grant statement for each).
 id: ora_tablespace_growth

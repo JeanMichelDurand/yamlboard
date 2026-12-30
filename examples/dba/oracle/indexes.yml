@@ -32,7 +32,7 @@ sql: |
     group by k.owner, k.table_name, k.constraint_name
   ),
   fk_index as (
-    select /*+ materialize */ distinct ic.index_owner, ic.index_name
+    select /*+ materialize use_hash(c) use_hash(ic) */ distinct ic.index_owner, ic.index_name
     from fk
     join dba_cons_columns c on c.owner = fk.owner and c.constraint_name = fk.constraint_name
     join dba_ind_columns ic on ic.table_owner = fk.owner and ic.table_name = fk.table_name
@@ -41,16 +41,16 @@ sql: |
     having count(*) = fk.n
   ),
   bad_parts as (
-    select /*+ materialize */ index_owner, index_name, count(*) as n
+    select /*+ materialize */ q.index_owner, q.index_name, count(*) as n
     from (
       select p.index_owner, p.index_name from dba_ind_partitions p where p.status = 'UNUSABLE'
       union all
       select p.index_owner, p.index_name from dba_ind_subpartitions p where p.status = 'UNUSABLE'
-    )
-    group by index_owner, index_name
+    ) q
+    group by q.index_owner, q.index_name
   ),
   covered as (
-    select i.owner, i.index_name,
+    select /*+ use_hash(j) */ i.owner, i.index_name,
       min(case when j.columns = i.columns then j.index_name end) as same_as,
       min(case when j.columns like replace(replace(i.columns, '\', '\\'), '_', '\_') || ',%' escape '\' then j.index_name end)
         as covered_by
@@ -67,7 +67,9 @@ sql: |
   )
   select t.*, row_number() over (order by t.size_mb desc nulls last, t.index_name) as size_rank
   from (
-    select i.table_owner || '.' || i.table_name as table_name,
+    -- hash joins, whatever the optimizer guesses of these lists: a plan without them took 55 s in fk_without_index.yml
+    select /*+ use_hash(c) use_hash(k) use_hash(f) use_hash(b) use_hash(s) use_hash(u) */
+      i.table_owner || '.' || i.table_name as table_name,
       i.owner || '.' || i.index_name as index_name,
       case when i.status = 'UNUSABLE' or b.n > 0 then 'Unusable'
            when c.same_as is not null and i.visibility = 'INVISIBLE' then 'Duplicate'

@@ -170,6 +170,25 @@ def pg():
     execute(admin, *gone)
 
 
+@pytest.mark.db("postgres")
+def test_setup_goes_on_when_the_owner_may_not_read_the_statistics(pg):
+    """A managed service's administrator is no superuser: the account and its grants are made, the view is not."""
+    assert pg  # the account exists on the server
+    admin = make_url(db_url("postgres"))
+    theirs = admin.set(database="yb_dba_managed")
+    gone = ["drop database if exists yb_dba_managed with (force)", "drop role if exists yb_dba_admin"]
+    execute(admin, *gone, f"create role yb_dba_admin login createrole password '{PASSWORD}'",
+            "grant pg_monitor, yamlboard_dba to yb_dba_admin with admin option", "create database yb_dba_managed owner yb_dba_admin")
+    execute(theirs, "create extension if not exists pg_stat_statements")
+    try:
+        execute(theirs.set(username="yb_dba_admin", password=PASSWORD), (PG / "setup.sql").read_text("utf-8"))
+        with create_engine(theirs).connect() as con:
+            assert con.execute(text("select to_regclass('yamlboard_dba.row_widths')")).scalar() is None
+            assert con.execute(text("select has_database_privilege('yamlboard_dba', current_database(), 'connect')")).scalar()
+    finally:
+        execute(admin, "drop database yb_dba_managed with (force)", "drop owned by yb_dba_admin cascade", "drop role yb_dba_admin")
+
+
 def loaded(pg) -> bool:
     with create_engine(pg[2]).connect() as con:
         return "pg_stat_statements" in con.execute(text("show shared_preload_libraries")).scalar()
@@ -382,6 +401,45 @@ def test_setup_grants_what_the_oracle_reports_read_and_no_more():
     assert granted == set(re.findall(r"\b(?:g?v\$\w+|dba_\w+)", sql))
 
 
+# Newer than 19c, as far as we know: CI runs the reports on 23 only, which takes them all.
+AFTER_19C = {
+    "a boolean": r"\b(true|false|boolean)\b", "if [not] exists": r"\bif\s+(not\s+)?exists\b",
+    "a table value constructor": r"\bvalues\s*\(", "a GROUP BY position": r"\bgroup\s+by\s+\d",
+    "except, or all with minus or intersect": r"\bexcept\b|\b(minus|intersect)\s+all\b", "filter": r"\bfilter\s*\(",
+    "window or qualify": r"\bwindow\s+\w+\s+as\b|\bqualify\b", "bit aggregates": r"\bbit_(and|or|xor)_agg\b",
+    "a CDB_ view": r"\bcdb_\w+"}
+
+
+def newer_than_19c(sql: str) -> list[str]:
+    bare = re.sub(r"'[^']*'", "''", without_comments(sql).lower())
+    found = [name for name, pattern in AFTER_19C.items() if re.search(pattern, bare)]
+    if len(re.findall(r"\bselect\b", bare)) != len(re.findall(r"\bfrom\b", bare)):
+        found.append("a select without from")
+    # GROUP BY an alias: every column there is written with its table's
+    for columns in re.findall(r"\bgroup\s+by\s+([^()]*?)(?:\)|\border\b|\bhaving\b|\bunion\b|$)", bare, re.DOTALL):
+        if any(re.fullmatch(r"\s*\w+\s*", c) for c in columns.split(",")):
+            found.append("a GROUP BY alias")
+    return found
+
+
+def test_oracle_sql_is_not_newer_than_19c():
+    assert {r.id: n for r in reports(ORA).values() if (n := newer_than_19c(r.sql))} == {}
+    assert newer_than_19c((ORA / "setup.sql").read_text("utf-8")) == []
+
+
+@pytest.mark.parametrize("sql", ["select 1", "select a from t where b = true", "select a.x as y, count(*) from a group by y",
+                                 "select * from (values (1, 2)) t", "drop table if exists t", "select a.x from a group by 1"])
+def test_the_19c_check_sees_newer_sql(sql):
+    assert newer_than_19c(sql)
+
+
+def test_the_oracle_readme_lists_the_views_each_report_reads():
+    listed = dict(re.findall(r"^\| `(\S+\.yml)` \| (.*) \|$", (ORA / "README.md").read_text("utf-8"), re.MULTILINE))
+    read = {Path(r.path).relative_to(ORA).as_posix(): set(re.findall(r"\b(?:g?v\$\w+|dba_\w+)", without_comments(r.sql).lower()))
+            for r in reports(ORA).values()}
+    assert {f: set(re.findall(r"`([^`]+)`", v.lower())) for f, v in listed.items()} == read
+
+
 ORA_SITUATION = """
 create table parent (id number primary key, a number not null, b number not null, unique (a, b));
 insert into parent select level, level, level from dual connect by level <= 2000;
@@ -507,12 +565,15 @@ def test_oracle_space_and_statistics(ora):
 @pytest.mark.db("oracle")
 def test_oracle_cpu(ora):
     engine, found, _, app = ora
-    execute(app, "declare n number := 0; begin for i in 1 .. 20000000 loop n := n + sqrt(i); end loop; end;")
     parts = {r["used_by"]: r["percent_of_cpu"] for r in rows(engine, found["ora_cpu"])}
     assert set(parts) == {"Database sessions", "Database background", "Other processes", "Idle"}
     assert 95 < sum(parts.values()) < 105 and all(v >= 0 for v in parts.values())
-    top = [r for r in rows(engine, found["ora_statements"]) if r["sql_text"].startswith("declare n number")]
-    assert top and top[0]["cpu_seconds"] > 0.3 and top[0]["cpu_rank"] <= 20
+
+    def heavy():  # the report shows what is still in memory: gone once on 18c (2026-12-30), so run it again then
+        execute(app, "declare n number := 0; begin for i in 1 .. 20000000 loop n := n + sqrt(i); end loop; end;")
+        return [r for r in rows(engine, found["ora_statements"]) if r["sql_text"].startswith("declare n number")]
+    top = wait_until(heavy)
+    assert top[0]["cpu_seconds"] > 0.3 and top[0]["cpu_rank"] <= 20
     ratios = {r["ratio"]: r["percent_value"] for r in rows(engine, found["ora_ratios"])}
     assert len(ratios) == 4 and 0 < ratios["Buffer cache hits"] <= 100
     connected = [r["connected_at"] for r in rows(engine, found["ora_sessions"]) if r["user_name"] == "YAMLBOARD_DBA"]
@@ -523,8 +584,8 @@ def test_oracle_cpu(ora):
 @pytest.mark.db("oracle")
 def test_oracle_who_blocks_whom(ora):
     """Ana holds row 1; Bo holds row 2 and waits for Ana; Cy waits for Bo. Di adds a row, not committed, and Ed
-    wants to lock that table. (Up to 19c, deleting a parent row does the same when the foreign key has no index; Oracle
-    23.26 waits for the child row instead, seen here on 2026-12-30.)"""
+    wants to lock that table. (On 18c and 21c, deleting a parent row does the same when the foreign key has no index;
+    23.26 waits for the child row instead, seen on 2026-12-30.)"""
     engine, found, _, app = ora
     pool = create_engine(app)
     cons = {n: pool.connect() for n in ("ana", "bo", "cy", "di", "ed")}

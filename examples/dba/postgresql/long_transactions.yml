@@ -52,4 +52,5 @@ view:
     - {field: age_rank, op: between, values: [1, 20]}
 readme: |
   <p>Vacuum cannot remove a dead row that one of these may still need. <i>Transactions started since</i> says how far back it
-  holds them. Empty: it holds none. The board's own sessions are left out. A replication slot or a replica has no start time, so it shows by that number only.</p>
+  holds them. Empty: it holds none. A replication slot or a replica has no start time, so it shows by that number only. The
+  board's own sessions are left out.</p>

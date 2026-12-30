@@ -6,7 +6,8 @@ description: Deleting a parent row, or changing its key, reads the whole child t
 rights: [dba]
 sql: |
   with app as (select /*+ materialize */ u.username from dba_users u where u.oracle_maintained = 'N'),
-  -- each list of the dictionary is read once: joined as they are, 1,500 keys took 19 s
+  -- each list of the dictionary is read once, then joined by hash: joined as they are, 1,500 keys took 19 s on 23, and
+  -- without the hints 55 s on 18c
   cons as (
     select /*+ materialize */ k.owner, k.constraint_name, k.constraint_type, k.table_name, k.r_owner, k.r_constraint_name,
       k.delete_rule, k.status
@@ -25,8 +26,17 @@ sql: |
     from cons k join key_cols c on c.owner = k.owner and c.constraint_name = k.constraint_name
     group by k.owner, k.constraint_name, k.table_name, k.r_owner, k.r_constraint_name, k.delete_rule
   ),
+  bad_parts as (
+    select /*+ materialize */ p.index_owner, p.index_name from dba_ind_partitions p where p.status = 'UNUSABLE'
+    union
+    select p.index_owner, p.index_name from dba_ind_subpartitions p where p.status = 'UNUSABLE'
+  ),
   idx as (
-    select /*+ materialize */ i.owner, i.index_name, i.status, i.visibility from dba_indexes i
+    select /*+ materialize use_hash(b) */ i.owner, i.index_name,
+      case when i.visibility = 'INVISIBLE' then 1 else 0 end as invisible,
+      case when i.status = 'UNUSABLE' or b.index_name is not null then 1 else 0 end as unusable
+    from dba_indexes i
+    left join bad_parts b on b.index_owner = i.owner and b.index_name = i.index_name
     where i.table_owner in (select username from app) and i.index_type not like '%BITMAP%'
       and i.index_type not in ('LOB', 'DOMAIN')
   ),
@@ -42,21 +52,14 @@ sql: |
     select /*+ materialize */ m.table_owner, m.table_name, m.deletes, m.updates from dba_tab_modifications m
     where m.partition_name is null and m.table_owner in (select username from app)
   ),
-  bad_parts as (
-    select /*+ materialize */ p.index_owner, p.index_name from dba_ind_partitions p where p.status = 'UNUSABLE'
-    union
-    select p.index_owner, p.index_name from dba_ind_subpartitions p where p.status = 'UNUSABLE'
-  ),
   matches as (
-    select k.owner, k.constraint_name, k.n, i.index_name,
+    select /*+ leading(k ic i) use_hash(ic) use_hash(i) */ k.owner, k.constraint_name, k.n, i.index_name,
       sum(case when ic.column_position <= k.n then 1 else 0 end) as leading_columns,
       max(case when ic.column_position = 1 then 1 else 0 end) as has_first,
-      max(case when i.status = 'UNUSABLE' or b.index_name is not null then 1 else 0 end) as unusable,
-      max(case when i.visibility = 'INVISIBLE' then 1 else 0 end) as invisible
+      max(i.unusable) as unusable, max(i.invisible) as invisible
     from key_cols k
     join idx_cols ic on ic.table_owner = k.owner and ic.table_name = k.table_name and ic.column_name = k.column_name
     join idx i on i.owner = ic.index_owner and i.index_name = ic.index_name
-    left join bad_parts b on b.index_owner = i.owner and b.index_name = i.index_name
     group by k.owner, k.constraint_name, k.n, i.owner, i.index_name
   ),
   served as (
@@ -68,7 +71,7 @@ sql: |
     from matches m
     group by m.owner, m.constraint_name
   )
-  select k.owner || '.' || k.table_name as table_name,
+  select /*+ use_hash(s) use_hash(p) use_hash(t) use_hash(m) */ k.owner || '.' || k.table_name as table_name,
     k.constraint_name as foreign_key,
     k.key_columns,
     p.owner || '.' || p.table_name as parent_table,
@@ -114,9 +117,9 @@ view:
   filters:
     - {field: size_rank, op: between, values: [1, 25]}   # the 25 largest; remove it to see all
 readme: |
-  <p>Without the index, a delete of a parent row (or a change of its key) reads the whole child table and, on
-  Oracle 19c, locks it for that time. It waits for everybody who is writing to the child, and new writers wait for it: a common
-  cause of blocked sessions. (Oracle 23.26, where this pack was tested, waited only for the child rows not yet committed.) If parent rows are never deleted and their
-  key never changes, you may not need the index.</p>
+  <p>Without the index, deleting a parent row (or changing its key) reads the whole child table and can lock it. Seen on Oracle 18c
+  and 21c: the delete waits for everybody who is writing to the child table, and new writers then wait for the delete. Expect
+  the same on 19c, between the two. On 23.26 it waited only for the child rows not yet committed. If parent rows are never
+  deleted and their key never changes, you may not need the index.</p>
   <p>Sizes and rows are those of the table's last statistics; empty when it has none. The last column is a statement to review and
   to name, not to run as it is.</p>

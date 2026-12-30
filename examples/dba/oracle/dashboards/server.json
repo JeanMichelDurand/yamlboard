@@ -12,12 +12,12 @@
     {"report": "ora_long_transactions", "title": "Longest transactions now", "view": {"chart": "bar", "row": "holder", "column": null, "measures": ["max_open_seconds"], "filters": [{"field": "age_rank", "op": "between", "values": [1, 5]}]}},
     {"report": "ora_cpu", "title": "CPU since startup", "view": {"chart": "bar", "row": "used_by", "column": null, "measures": ["sum_percent_of_cpu"]}},
     {"report": "ora_statements", "title": "Heaviest SQL by CPU", "view": {"chart": "bar", "row": "statement", "column": null, "measures": ["sum_cpu_seconds"], "filters": [{"field": "cpu_rank", "op": "between", "values": [1, 5]}]}},
-    {"report": "ora_log_switches", "title": "Redo log switches per hour", "view": {"chart": "column", "row": "switched_at", "column": null, "measures": ["count"], "grains": {"switched_at": "hour"}, "filters": [{"field": "switched_at", "op": "period", "values": ["last_day"]}]}},
-    {"report": "ora_ratios", "title": "Ratios since startup", "view": {"chart": "bar", "row": "ratio", "column": null, "measures": ["max_percent_value"]}},
+    {"report": "ora_fk_without_index", "title": "Foreign keys, no index", "view": {"chart": "bar", "row": "foreign_key", "column": null, "measures": ["max_table_mb"], "filters": [{"field": "size_rank", "op": "between", "values": [1, 5]}]}},
+    {"report": "ora_indexes", "title": "Indexes to look at", "view": {"chart": "bar", "row": "finding", "column": null, "measures": ["count"], "filters": [{"field": "finding", "op": "not_in", "values": ["Nothing found"]}]}},
     {"report": "ora_tablespaces", "title": "Fullest tablespaces", "view": {"chart": "bar", "row": "tablespace_name", "column": null, "measures": ["max_used_percent"], "filters": [{"field": "fill_rank", "op": "between", "values": [1, 5]}]}},
     {"report": "ora_space_waste", "title": "Empty space (estimate)", "view": {"chart": "bar", "row": "table_name", "column": null, "measures": ["sum_wasted_mb"], "filters": [{"field": "waste_rank", "op": "between", "values": [1, 5]}]}},
     {"report": "ora_stale_statistics", "title": "Statistics to look at", "view": {"chart": "bar", "row": "finding", "column": null, "measures": ["count"], "filters": [{"field": "finding", "op": "not_in", "values": ["Nothing found"]}]}},
-    {"report": "ora_fk_without_index", "title": "Foreign keys, no index", "view": {"chart": "bar", "row": "foreign_key", "column": null, "measures": ["max_table_mb"], "filters": [{"field": "size_rank", "op": "between", "values": [1, 5]}]}},
-    {"report": "ora_indexes", "title": "Indexes to look at", "view": {"chart": "bar", "row": "finding", "column": null, "measures": ["count"], "filters": [{"field": "finding", "op": "not_in", "values": ["Nothing found"]}]}}
+    {"report": "ora_log_switches", "title": "Redo log switches per hour", "view": {"chart": "column", "row": "switched_at", "column": null, "measures": ["count"], "grains": {"switched_at": "hour"}, "filters": [{"field": "switched_at", "op": "period", "values": ["last_day"]}]}},
+    {"report": "ora_ratios", "title": "Ratios since startup", "view": {"chart": "bar", "row": "ratio", "column": null, "measures": ["max_percent_value"]}}
   ]
 }
