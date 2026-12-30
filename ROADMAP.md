@@ -185,7 +185,7 @@ report pack is built first, because it is part of the proof:
 | Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
 | Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
-| UI translations, French first | Readers are not all English speakers | P2 | M |
+| The board in other languages (i18n), French first: the company chooses one, or the browser's; one text file per language, so that anyone can add theirs | Readers are not all English speakers | P1 | M |
 | ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
 | Amazon Redshift datasource | A common warehouse still missing | P2 | M |
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
@@ -203,11 +203,14 @@ report pack is built first, because it is part of the proof:
 - They tell the assistant never to write a password in a file, never to widen who sees which rows, and to leave the change
   to a person's review.
 
-## 1.14: your brand, files to send, and beyond SQL
+## 1.14: your brand, your country, files to send, and beyond SQL
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
-| Design system: fonts, corners, a palette for scales and one for states, number and date formats, on top of the logo and colours of 1.12 | A board that does not look like the company's own tools is not used | P1 | M |
+| Design system: fonts, corners, a palette for scales and one for states, on top of the logo and colours of 1.12 | A board that does not look like the company's own tools is not used | P1 | M |
+| Regional settings for a board: decimal and thousands separators, currency, order of day and month, first day of the week | *1,234* is not the same number in Paris and in New York, nor *03/04* the same day | P1 | M |
+| Time zone of a board: "today", days, weeks and hours are counted in it, in filters, charts, alerts and emails sent on a schedule. UTC stays the default | Today everything is in UTC: in New York, an evening's sales count for the next day | P1 | L |
+| A report's own texts in several languages: title, description, field names | One report for every country, instead of a copy per language | P2 | M |
 | The same brand in emails, exported files and embedded pages | One look wherever a figure is read | P1 | M |
 | HTML export of a report or a dashboard: one file that opens offline, with its charts and tables | A snapshot for people without access to the app | P1 | L |
 | A page to check a theme: every component and chart, light and dark, with its contrasts | A designer approves it without reading YAML | P2 | S |
@@ -216,6 +219,11 @@ report pack is built first, because it is part of the proof:
 | Prometheus and Datadog as datasources | Chart their metrics next to SQL data | P3 | M |
 
 - One board per client: a board has one brand, and each client has their own, with their own reports and rights.
+- Language, regional settings and time zone are three separate choices: a board can be in English, with French numbers, on New York
+  time. They are set per board, like the brand, so that everyone reads the same figures.
+- A time zone changes totals, not only labels, so it is tested on the days the clocks change, on every database the
+  automatic tests run. A date without a time never moves. A total a database cannot count in that zone is refused, not guessed.
+- Files for programs (CSV, JSON) keep plain numbers and ISO dates, whatever the board's settings.
 - An exported file holds only what the person who makes it may see, and its rows are capped: once sent, nothing can take it back.
 - The graph databases reuse the route the REST API opens in 1.9. One graph database first, to prove it on graphs.
 - A source is added only if a reader can still do no more than the report allows, with every value bound.
