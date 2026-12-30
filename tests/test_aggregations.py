@@ -430,6 +430,17 @@ def test_the_explorer_offers_it_and_explains_the_chart_it_refuses(app):
     assert any("Geometric mean of Amount cannot be added up" in i.value for i in app.info)
 
 
+def test_the_editor_of_a_reports_fields_offers_it(app, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_EDIT", "1")
+    app.run()
+    app.button(key="yb:edit_open").click().run()
+    assert not app.exception and not app.error
+    table = next(e.proto for e in app.dataframe if "yb:edit:fields:" in e.proto.id)
+    offered = json.loads(table.columns)["measures"]["type_config"]["options"]
+    names = [o["label"] if isinstance(o, dict) else o for o in offered]
+    assert "Geometric mean" in names and "Average" in names, names
+
+
 def test_a_dashboard_draws_it(app, folder):
     (folder / "dashboards").mkdir()
     cells = [{"report": "sales", "view": {"chart": "line", "row": "region", "measures": ["geo_mean_amount"]}}]

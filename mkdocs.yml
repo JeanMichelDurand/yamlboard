@@ -63,6 +63,7 @@ nav:
       - The dev app: concepts/dev-app.md
       - yamlboard lite: concepts/lite.md
   - How-to guides:
+      - Start a project: how-to/new-project.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md
@@ -91,6 +92,7 @@ nav:
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md
+      - Edit reports on the board: how-to/edit-reports.md
       - Edit with completion: how-to/editor.md
       - Your database's own aggregates: how-to/aggregations.md
       - Data tests: how-to/data-tests.md

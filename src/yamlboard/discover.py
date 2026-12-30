@@ -412,6 +412,9 @@ def _field_entry(item: Mapping[str, Any], edit: Mapping[str, Any],
     """
     replaced = set(_FIELD_KEYS) | {k for alias in _FIELD_KEYS.values() for k in alias}
     out = {k: v for k, v in item.items() if k in ("name", "mapping", "label")}
+    if "label" in edit:
+        out.pop("label", None)
+        out |= {"label": edit["label"]} if edit["label"] else {}
     if edit["type"] != FieldType.STRING.value:
         out["type"] = edit["type"]
     if not edit["visible"]:
@@ -426,7 +429,7 @@ def _field_entry(item: Mapping[str, Any], edit: Mapping[str, Any],
         out["grains"] = list(edit["grains"])
     if "measures" in item or not _follows_default(item, edit, declared):
         out["measures"] = list(edit["measures"])
-    return out | {k: v for k, v in item.items() if k not in out and k not in replaced}
+    return out | {k: v for k, v in item.items() if k not in out and k not in replaced and k != "label"}
 
 
 def _follows_default(item: Mapping[str, Any], edit: Mapping[str, Any],

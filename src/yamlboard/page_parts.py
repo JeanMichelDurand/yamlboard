@@ -3,6 +3,7 @@ their pages differ only in how they run SQL."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -13,12 +14,21 @@ from yamlboard import chart_engine, charts, settings, times
 from yamlboard import query as q
 from yamlboard.schema import Aggregation, FieldType, Grain, Parameter, Report
 
+TYPE_WORDS = {"string": "Text", "integer": "Whole number", "number": "Number", "date": "Date",
+              "timestamp": "Date and time", "boolean": "Yes or no"}
 
-def param_widget(p: Parameter, report: Report) -> Any:
+
+def type_words(name: str) -> str:
+    return TYPE_WORDS[name]
+
+
+def param_widget(p: Parameter, report: Report, values: Mapping[str, Any] | None = None) -> Any:
+    """``values``: what the widgets open on, by parameter, over the defaults."""
+    values = st.session_state.get("tested_params", {}) if values is None else values
     key = f"report_param:{report.id}:{p.name}"
     label = p.title + (" *" if p.required else "")
     try:  # the value last run on the Query page, where the bind may have had another type
-        tested = q.coerce(p.type, st.session_state.tested_params.get(p.name))
+        tested = q.coerce(p.type, values.get(p.name))
     except (TypeError, ValueError):
         tested = None
     default = tested if tested is not None else q.coerce(p.type, p.default)
@@ -37,7 +47,7 @@ def param_widget(p: Parameter, report: Report) -> Any:
 def field_frame(report: Report) -> pd.DataFrame:
     """What each result column allows, one row per field."""
     return pd.DataFrame([{
-        "field": f.name, "type": f.type.value, "visible": f.visible, "filter": f.filterable, "rows": f.groupable_rows,
+        "field": f.name, "label": f.label or "", "type": f.type.value, "visible": f.visible, "filter": f.filterable, "rows": f.groupable_rows,
         "columns": f.groupable_columns, "grains": [g.value for g in f.grains],
         "measures": [a.value for a in f.measures],
         "colors": ", ".join(f"{v} {c}" for v, c in f.colors.items()),
@@ -47,16 +57,29 @@ def field_frame(report: Report) -> pd.DataFrame:
 def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
     """``field_frame`` shown; with ``key``, an editor of it (the dev app), and the table as edited."""
     df = field_frame(report)
+    # Plain words for who never wrote the YAML; the help names its key.
     config = {
-        "type": st.column_config.SelectboxColumn("Type", options=[t.value for t in FieldType], required=True),
-        "visible": st.column_config.CheckboxColumn("Shown", help="In the detail, before any column is picked"),
-        "filter": st.column_config.CheckboxColumn("Filter"),
-        "rows": st.column_config.CheckboxColumn("Rows"),
-        "columns": st.column_config.CheckboxColumn("Columns"),
-        "grains": st.column_config.MultiselectColumn("Grains", options=[g.value for g in Grain],
-                                                     help="Dates: day to year; timestamps: minute to year"),
-        "measures": st.column_config.MultiselectColumn("Measures", options=[*(a.value for a in Aggregation), *report.aggregations],
-                                                       help="Sum, avg, min, max, median: numbers only"),
+        "field": st.column_config.TextColumn("Field", help="The SQL's column (`name`)"),
+        "label": st.column_config.TextColumn("Label", help="What the board shows; empty: the field's name (`label`)"),
+        "type": st.column_config.SelectboxColumn("Type", width=130, options=list(TYPE_WORDS), required=True,
+                                                 format_func=type_words, help="What its values are (`type`)"),
+        "visible": st.column_config.CheckboxColumn("Shown", help="A column of the detail table, before the reader "
+                                                                 "picks any (`visible`)"),
+        "filter": st.column_config.CheckboxColumn("Filter by", help="Readers may filter on it (`filterable`)"),
+        "rows": st.column_config.CheckboxColumn("Group by", help="One bar, one point or one row for each value "
+                                                                 "(`groupable_rows`)"),
+        "columns": st.column_config.CheckboxColumn("Split by", help="One colour, or one column of the pivot, for each "
+                                                                    "value (`groupable_columns`)"),
+        "grains": st.column_config.MultiselectColumn(
+            "Date steps", width="medium", options=[g.value for g in Grain], format_func=lambda g: f"By {g}",
+            help="How dates are grouped. A date: day to year; a date and time: minute to year (`grains`)"),
+        "measures": st.column_config.MultiselectColumn(
+            "Calculations", options=[*(a.value for a in Aggregation), *report.aggregations],
+            format_func=lambda a: (report.aggregations[a].label or a if a in report.aggregations
+                                   else charts.AGG_LABELS[Aggregation(a)]),
+            help="What readers may compute from it. Sum, average, min, max and median: numbers only (`measures`)"),
+        "colors": st.column_config.TextColumn("Colours", width="small",
+                                              help="Its values' colours in a chart, set in the YAML (`colors`)"),
     }
     if key is None:  # lists as text, no type picker: the lite app runs on stlite, whose Arrow is a stub
         st.dataframe(df.assign(grains=df["grains"].str.join(", "), measures=df["measures"].str.join(", ")),
@@ -68,7 +91,7 @@ def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
 
 def field_edits(df: pd.DataFrame) -> dict[str, dict[str, Any]]:
     """``fields_table``'s rows as ``discover.with_fields`` takes them, by field name."""
-    return {r["field"]: {"type": r["type"], "visible": bool(r["visible"]), "filterable": bool(r["filter"]),
+    return {r["field"]: {"label": (r["label"] or "").strip(), "type": r["type"], "visible": bool(r["visible"]), "filterable": bool(r["filter"]),
                          "groupable_rows": bool(r["rows"]), "groupable_columns": bool(r["columns"]),
                          "grains": list(r["grains"] or []), "measures": list(r["measures"] or [])}
             for r in df.to_dict("records")}
