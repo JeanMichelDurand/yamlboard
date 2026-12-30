@@ -206,7 +206,7 @@ def dot(edges: pd.DataFrame, graph: GraphDef, kinds: Mapping[str, str], show_wei
         nodes = dict(sorted(nodes.items(), key=lambda kv: line[kv[0]]))
     weights = pd.to_numeric(edges["yb_m"], errors="coerce").abs() if len(edges) else pd.Series(dtype=float)
     top = float(weights.max()) if len(weights) and weights.notna().any() else 0.0
-    ink, soft = theme.INK[theme.mode()], theme.SOFT[theme.mode()]
+    ink, soft = theme.ink(), theme.soft()
     lines = [
         "digraph {",
         f'  graph [rankdir={graph.direction}, bgcolor="transparent", nodesep=0.25, ranksep=0.6, fontname="Helvetica"];',

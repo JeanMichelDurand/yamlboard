@@ -196,6 +196,6 @@ def build(b: Bars, report: Report, colors: Mapping[str, str] | None = None,
         layers.append(alt.Chart(marks).mark_point(shape="diamond", size=110, filled=True, opacity=1).encode(
             x=x("start"), y=y, color=color, tooltip=tooltip))
     if b.shows_now:
-        layers.append(alt.Chart(pd.DataFrame({"now": [b.now]})).mark_rule(strokeDash=[4, 3], color=theme.SOFT[theme.mode()]).encode(
+        layers.append(alt.Chart(pd.DataFrame({"now": [b.now]})).mark_rule(strokeDash=[4, 3], color=theme.soft()).encode(
             x=x("now")))
     return alt.layer(*layers).properties(height=height(b, report, legend_width))

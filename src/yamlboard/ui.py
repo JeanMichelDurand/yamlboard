@@ -68,8 +68,7 @@ export default function (component) {
 
 def follow_theme(look: theme.Theme) -> None:
     """Keep the page readable in the theme's colours, and drawn in those of the side the reader picks."""
-    mode = theme.mode()
-    ink = theme.on_primary(look.page(mode)["primary"])
+    ink = theme.on_primary(theme.primary())
     if ink != "#ffffff":
         st.html(INK_CSS.format(ink=ink))
     if len(look.sides) > 1:

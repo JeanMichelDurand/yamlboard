@@ -411,7 +411,7 @@ def gantt(b: gantt_view.Bars, report: Report, colors: Mapping[str, str] | None =
             figure.add_trace(go.Scatter(x=at(marks["start"]), mode="markers", showlegend=bool(value) and not len(lasting),
                                         marker={"symbol": "diamond", "size": 11, "color": hue}, **common(marks), **named))
     if b.shows_now:
-        figure.add_vline(x=b.now.strftime("%Y-%m-%dT%H:%M:%S"), line={"dash": "dash", "width": 1, "color": theme.SOFT[theme.mode()]})
+        figure.add_vline(x=b.now.strftime("%Y-%m-%dT%H:%M:%S"), line={"dash": "dash", "width": 1, "color": theme.soft()})
     figure.update_layout(
         barmode="overlay", height=gantt_view.height(b, report, legend_width),
         margin={"l": 0, "r": 0, "b": 0, "t": gantt_view.AXIS + gantt_view.legend_height(b, report, legend_width)},
@@ -447,7 +447,7 @@ def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
     import streamlit as st
 
     figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt, measure_colors)
-    ink = theme.SOFT[theme.mode()]  # Streamlit's light grey has a contrast of 3.7 on white (1.64.0)
+    ink = theme.soft()  # Streamlit's light grey has a contrast of 3.7 on white (1.64.0)
     figure.update_xaxes(tickfont_color=ink, title_font_color=ink)
     figure.update_yaxes(tickfont_color=ink, title_font_color=ink)
     if every_label:  # Plotly leaves some out from about 10 px a bar

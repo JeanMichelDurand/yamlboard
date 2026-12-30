@@ -110,7 +110,7 @@ def _named(chart: Any, name: str) -> Any:
     axes and a legend that read: Streamlit's light grey has a contrast of 3.7 on white (1.64.0)."""
     from yamlboard import theme
 
-    ink = theme.SOFT[theme.mode()]
+    ink = theme.soft()
     return chart.properties(description=name).configure_axis(
         labelColor=ink, titleColor=ink).configure_legend(labelColor=ink, titleColor=ink)
 

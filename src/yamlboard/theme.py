@@ -14,7 +14,7 @@ import math
 import os
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 from xml.parsers import expat
@@ -289,19 +289,23 @@ def warnings(theme: Theme) -> list[str]:
 # --- what the board reads ---------------------------------------------------------------------------------------
 
 
-def variables(theme: Theme) -> dict[str, str]:
+def variables(theme: Theme, given: Collection[str] = ()) -> dict[str, str]:
     """Streamlit's theme options, as environment variables. One side is the only theme; with two, Streamlit follows the
-    reader's system and offers both in its menu."""
+    reader's system and offers both in its menu. ``given``: the variables the operator sets, whatever the way. They win,
+    and a side whose base or background is theirs keeps Streamlit's colours for the links and the messages: ours were
+    chosen for our backgrounds."""
     names = {"primary": "PRIMARY_COLOR", "background": "BACKGROUND_COLOR", "panels": "SECONDARY_BACKGROUND_COLOR", "text": "TEXT_COLOR"}
 
-    def options(mode: str) -> dict[str, str]:
-        return ({names[k]: v for k, v in theme.page(mode).items()} | {"LINK_COLOR": LINKS[mode]}
-                | {f"{hue}_TEXT_COLOR": v for hue, v in MESSAGES[mode].items()})
+    def options(mode: str, prefix: str = "STREAMLIT_THEME_") -> dict[str, str]:
+        out = {names[k]: v for k, v in theme.page(mode).items()}
+        if not {"STREAMLIT_THEME_BASE", f"{prefix}BACKGROUND_COLOR"} & set(given):
+            out |= {"LINK_COLOR": LINKS[mode]} | {f"{hue}_TEXT_COLOR": v for hue, v in MESSAGES[mode].items()}
+        return {f"{prefix}{k}": v for k, v in out.items() if f"{prefix}{k}" not in given}
 
     modes = list(theme.sides)
     if len(modes) == 1:
-        return {"STREAMLIT_THEME_BASE": modes[0]} | {f"STREAMLIT_THEME_{k}": v for k, v in options(modes[0]).items()}
-    return {f"STREAMLIT_THEME_{m.upper()}_{k}": v for m in modes for k, v in options(m).items()}
+        return ({} if "STREAMLIT_THEME_BASE" in given else {"STREAMLIT_THEME_BASE": modes[0]}) | options(modes[0])
+    return {k: v for m in modes for k, v in options(m, f"STREAMLIT_THEME_{m.upper()}_").items()}
 
 
 @functools.lru_cache(maxsize=8)
@@ -331,10 +335,56 @@ def mode() -> str:
     return DARK if _reader_mode() == DARK else LIGHT
 
 
+def _option(name: str) -> str | None:
+    """A theme option of Streamlit as the server runs with it: the operator's variables and options are over ours."""
+    from streamlit import config
+
+    try:
+        return config.get_option(f"theme.{f'{mode()}.' if len(current().sides) > 1 else ''}{name}")
+    except RuntimeError:  # an older Streamlit has no such option
+        return None
+
+
+def primary() -> str:
+    """The main colour in force: a ``#rrggbb``."""
+    return _hex(_option("primaryColor")) or current().page(mode())["primary"]
+
+
+def _hex(color: str | None) -> str | None:
+    """A colour as Streamlit's options take them (``navy``, ``rgb(0, 0, 128)``) as ``#rrggbb``; None: not one we read."""
+    if not color:
+        return None
+    from PIL import ImageColor
+
+    try:
+        return "#{:02x}{:02x}{:02x}".format(*ImageColor.getrgb(color)[:3])
+    except ValueError:
+        return None
+
+
+def _on_page(colors: Mapping[str, str]) -> str:
+    """Of a light and a dark side's colours, the one that reads on the background in force: an operator may make a light
+    board dark with Streamlit's own options."""
+    if behind := _hex(_option("backgroundColor")):
+        return max(colors.values(), key=lambda c: contrast(c, behind))
+    base = _option("base") if len(current().sides) == 1 else None
+    return colors[base if base in colors else mode()]
+
+
+def ink() -> str:
+    """What a graph's boxes are written in."""
+    return _on_page(INK)
+
+
+def soft() -> str:
+    """The charts' axes and legends, a graph's links, a Gantt chart's line of now."""
+    return _on_page(SOFT)
+
+
 def series() -> list[str]:
     """The charts' colours, for this reader."""
     return current().series(mode())
 
 
 __all__ = ["DARK", "INK", "LIGHT", "SERIES", "SOFT", "THEME_FILE", "VAR", "Side", "Theme", "ThemeError", "contrast", "current",
-           "find", "load", "mode", "on_primary", "series", "variables", "warnings"]
+           "find", "ink", "load", "mode", "on_primary", "primary", "series", "soft", "variables", "warnings"]

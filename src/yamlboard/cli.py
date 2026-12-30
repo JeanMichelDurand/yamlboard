@@ -461,9 +461,7 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
     env["YAMLBOARD_LOG_DIR"] = str(d)
-    # A default: a STREAMLIT_THEME_* variable or a --theme.* option wins.
-    for name, value in theme.variables(theme.current(env)).items():
-        env.setdefault(name, value)
+    env.update(theme.variables(theme.current(env), _theme_given(env, extra)))
     # No usage statistics sent to Streamlit unless asked for, as in the Docker image: a variable or an option wins.
     env.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
     if FROZEN:
@@ -471,6 +469,22 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
         # from a dev server on port 3000 instead of its bundled files.
         env.setdefault("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", "false")
     return _call([*_streamlit_cmd(), "run", str(script), *extra], env=env)
+
+
+def _theme_given(env: dict[str, str], extra: list[str]) -> set[str]:
+    """The theme options the operator sets, as the names of their variables: a STREAMLIT_THEME_* variable, a --theme.*
+    option, and those of Streamlit's config.toml but for the five that yamlboard has always set over that file."""
+    from streamlit import config
+
+    def variable(option: str) -> str:
+        return "STREAMLIT_" + re.sub(r"([a-z])([A-Z])", r"\1_\2", option).replace(".", "_").upper()
+
+    given = {k for k in env if k.startswith("STREAMLIT_THEME_")}
+    given |= {variable(a[2:].partition("=")[0]) for a in extra if a.startswith("--theme.")}
+    always = {f"STREAMLIT_THEME_{k}" for k in ("BASE", "PRIMARY_COLOR", "BACKGROUND_COLOR", "SECONDARY_BACKGROUND_COLOR", "TEXT_COLOR")}
+    filed = {variable(k) for k, o in config.get_config_options(force_reparse=True).items()
+             if k.startswith("theme.") and o.value is not None and variable(k) not in env}
+    return given | (filed - always)
 
 
 def _clock_and_cache(env: dict[str, str], args: argparse.Namespace) -> None:

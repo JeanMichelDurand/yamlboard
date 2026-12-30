@@ -232,6 +232,66 @@ def test_run_finds_the_theme_of_the_folder(write, started, tmp_path, monkeypatch
     assert started("run", str(tmp_path))["STREAMLIT_THEME_PRIMARY_COLOR"] == "#000000"  # as without a theme
 
 
+TINTED = {"STREAMLIT_THEME_LINK_COLOR", "STREAMLIT_THEME_GREEN_TEXT_COLOR", "STREAMLIT_THEME_RED_TEXT_COLOR",
+          "STREAMLIT_THEME_YELLOW_TEXT_COLOR", "STREAMLIT_THEME_ORANGE_TEXT_COLOR"}
+DARK = {"STREAMLIT_THEME_BASE": "dark", "STREAMLIT_THEME_BACKGROUND_COLOR": "#0E1117", "STREAMLIT_THEME_TEXT_COLOR": "#FAFAFA"}
+
+
+def test_our_links_and_messages_are_for_our_backgrounds(started, tmp_path, monkeypatch):
+    """A board that 1.11 showed dark, with Streamlit's own options and no theme.yml."""
+    monkeypatch.delenv(theme.VAR, raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert started("run", str(tmp_path)).keys() >= TINTED
+    for argv in (["--theme.base=dark"], ["--theme.base", "dark"], ["--theme.backgroundColor=#0E1117"]):
+        assert not started("run", str(tmp_path), *argv).keys() & TINTED, argv
+    assert "STREAMLIT_THEME_BASE" not in started("run", str(tmp_path), "--theme.base=dark")
+    assert started("run", str(tmp_path), "--theme.primaryColor=#008000").keys() >= TINTED
+    for k, v in DARK.items():
+        monkeypatch.setenv(k, v)
+    env = started("run", str(tmp_path))
+    assert not env.keys() & TINTED and {k: env[k] for k in DARK} == DARK
+
+
+def test_the_colours_of_config_toml_that_the_board_left_alone_still_win(started, tmp_path, monkeypatch):
+    from streamlit import config
+
+    monkeypatch.delenv(theme.VAR, raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".streamlit").mkdir()
+    (tmp_path / ".streamlit" / "config.toml").write_text('[theme]\nlinkColor = "#112233"\ntextColor = "#445566"\n')
+    try:
+        env = started("run", str(tmp_path))
+    finally:
+        (tmp_path / ".streamlit" / "config.toml").unlink()
+        config.get_config_options(force_reparse=True)
+    assert "STREAMLIT_THEME_LINK_COLOR" not in env  # the file's
+    assert env["STREAMLIT_THEME_TEXT_COLOR"] == "#0B0B0B" and "STREAMLIT_THEME_RED_TEXT_COLOR" in env
+
+
+def test_the_dark_side_alone_can_be_the_operators(write, started, monkeypatch, tmp_path):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    write(BOTH)
+    env = started("run", str(tmp_path), "--theme.dark.backgroundColor=#222222")
+    assert "STREAMLIT_THEME_DARK_LINK_COLOR" not in env and "STREAMLIT_THEME_LIGHT_LINK_COLOR" in env
+
+
+@pytest.mark.parametrize(("options", "side"), [
+    ({}, "light"), ({"base": "light", "backgroundColor": "#FFFFFF"}, "light"),
+    ({"base": "dark", "backgroundColor": "#0E1117"}, "dark"), ({"base": "light", "backgroundColor": "#0E1117"}, "dark"),
+    ({"base": "dark", "backgroundColor": "#FFFFFF"}, "light"), ({"base": "dark"}, "dark"), ({"backgroundColor": "navy"}, "dark"),
+    ({"backgroundColor": "rgb(250, 250, 250)"}, "light"), ({"base": "dark", "backgroundColor": "var(--x)"}, "dark"),
+    ({"base": "https://example.com/theme.toml"}, "light"),
+])
+def test_axes_and_graphs_are_written_for_the_background_in_force(monkeypatch, options, side):
+    monkeypatch.setattr(theme, "_option", options.get)
+    assert (theme.soft(), theme.ink()) == (theme.SOFT[side], theme.INK[side])
+
+
+def test_the_text_of_a_main_button_follows_the_colour_in_force(monkeypatch):
+    monkeypatch.setattr(theme, "_option", {"primaryColor": "gold"}.get)
+    assert theme.primary() == "#ffd700" and theme.on_primary(theme.primary()) == "#0b0b0b"
+
+
 def test_the_dev_app_keeps_its_colours(write, started, monkeypatch):
     monkeypatch.setenv(theme.VAR, str(write(BOTH)))
     env = started("dev")

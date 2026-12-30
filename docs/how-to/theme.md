@@ -69,4 +69,5 @@ chart colours can be told apart.
 - `yamlboard dev`, `yamlboard lite` and the messages of alerts keep yamlboard's look.
 - Streamlit's own options still win: a `STREAMLIT_THEME_*` variable or a `--theme.*` option
   ([Streamlit's list](https://docs.streamlit.io/develop/concepts/configuration/theming)), which also set fonts and corners.
-  With both sides, name the side: `STREAMLIT_THEME_DARK_PRIMARY_COLOR`, `--theme.dark.primaryColor`. The charts' colours and the contrast warnings do not see them.
+  With both sides, name the side: `STREAMLIT_THEME_DARK_PRIMARY_COLOR`, `--theme.dark.primaryColor`. The charts' axes and
+  the links follow them; the series' colours and the contrast warnings do not.
