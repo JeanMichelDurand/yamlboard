@@ -122,11 +122,17 @@ Say it early, with what replaces it:
 
 For each report, on the same closed period (last month, not today), with the same filters:
 
-1. Export from the old tool, or have the person do it, and from yamlboard:
-   `yamlboard export revenue --reports reports --format csv -o revenue.csv -p start=2026-03-01 -p end=2026-03-31`.
-2. Compare the number of rows, the total, then each group. When the weeks or the time zones differ, compare day by day, with a query of
-   your own on the report's SQL: `export` gives the report's steps only, and `--view detail` stops at 10,000 rows.
-3. Write the result in `migration.md`: the period, both totals, *same* or the reason.
+1. Export the old question's table as CSV or Excel, or have the person do it. Not a pivot table, and without lines of totals.
+2. `yamlboard compare revenue old.csv --reports reports -p start=2026-03-01 -p end=2026-03-31`. It pairs the columns and the rows, and exits
+   with 0 (the same), 1 (different), 2 (not compared: it says which option is missing) or 3 (not proved: a side is cut, or a column has no match).
+    - `--column "Net revenue=sum_amount"` pairs a renamed column, `--ignore COLUMN` leaves one out: say in `migration.md` which, and why.
+    - `--by order_date:month --measure amount:sum --filter region=North` asks the report for the old question's grouping.
+    - `--tolerance 0.005` is for an old tool that rounds to two decimals. Never raise it to hide a difference.
+    - `--old-complete` says that the file is not cut. Only when you know it.
+    - It prints values of the data. `--show 0` prints counts only.
+   When the old question's SQL runs on the same database, put it in a `.sql` file in place of the export, its variables written `:start`.
+3. When the weeks or the time zones differ, compare day by day.
+4. Write the result in `migration.md`: the period, both totals, *same* or the reason, and what the command says it did not compare.
 
 When they differ, look for: another time zone (yamlboard counts days in UTC, or in the `time_zone` of `board.yml`), weeks that start on Sunday (yamlboard's
 start on Monday, or as `board.yml` says), an end date that is included or not, rows the old tool cuts at a limit, empty values left out, a cached old result, a join

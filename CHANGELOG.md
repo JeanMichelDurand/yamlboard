@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Compare a migrated report with the one it replaces.** `yamlboard compare REPORT OLD` puts a report beside the old tool's CSV or
+  Excel export, a SQL query or another report: the same rows and totals, or the list of differences. It says what it did not compare, and never
+  *same* for a result cut by a row limit. Exit code 0, 1, 2 or 3 for CI, and `--audit` as in
+  `export`. The days and weeks are those of `board.yml`. See `docs/how-to/compare-reports.md`.
+
 ## 1.14.0 (2026-12-31)
 
 ### Added

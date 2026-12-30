@@ -80,7 +80,13 @@ makes `check` and `test` ask for `-p NAME=VALUE`.
 ## Review before publishing
 
 The drafts carry no `rights`: everyone who can open the board sees them. Charts, dashboards, alerts, schedules and
-permissions of the other tool are not imported. Compare a few results with the original's.
+permissions of the other tool are not imported.
+
+[Compare each report](compare-reports.md) with an export of its question before you turn the old tool off:
+
+```bash
+yamlboard compare sales old.csv --reports reports
+```
 
 The formats were taken from Metabase's and Redash's documentation and source code, then tried on 2026-12-30 on the files of a new Metabase 0.66.4
 (four questions of ours) and a new Redash 25.8.0 (two queries). Not tried: a large instance, a serialization export.

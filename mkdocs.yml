@@ -77,6 +77,7 @@ nav:
   - How-to guides:
       - Start a project: how-to/new-project.md
       - Import from Metabase or Redash: how-to/import.md
+      - Compare with the old report: how-to/compare-reports.md
       - Write reports with an AI assistant: how-to/ai-assistants.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
