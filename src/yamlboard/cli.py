@@ -29,6 +29,7 @@ from yamlboard import (
     data_tests,
     discover,
     editing,
+    embed_token,
     links,
     logs,
     metrics,
@@ -139,7 +140,14 @@ def _validate(args: argparse.Namespace) -> int:
         except theme.ThemeError as e:
             errors.append((str(look), str(e)))
     if rules:
-        print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
+        for host in rules.embed:
+            try:
+                embed_token.public_keys(Path(args.reports) / host.keys)
+            except embed_token.KeysError as e:
+                errors.append((access_file, f"embed {host.issuer!r}, keys: {e}"))
+        ways = [f"sign-in with {', '.join(rules.providers)}"] if rules.providers else []
+        ways += [f"embedded in {', '.join(h.issuer for h in rules.embed)}"] if rules.embed else []
+        print(f"ok     {access.ACCESS_FILE}: {'; '.join(ways)}")
     return _problems(errors, warnings, args.format)
 
 

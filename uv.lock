@@ -4281,6 +4281,8 @@ auth = [
     { name = "authlib", version = "1.9.12", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "authlib", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "httpx" },
+    { name = "joserfc", version = "1.7.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "joserfc", version = "1.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 bigquery = [
     { name = "sqlalchemy-bigquery", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -4337,6 +4339,7 @@ requires-dist = [
     { name = "duckdb", specifier = ">=1.5" },
     { name = "duckdb-engine", specifier = ">=0.13" },
     { name = "httpx", marker = "extra == 'auth'", specifier = ">=0.24.1" },
+    { name = "joserfc", marker = "extra == 'auth'", specifier = ">=1.0" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "oracledb", marker = "extra == 'oracle'", specifier = ">=2" },
     { name = "pandas", specifier = ">=2.2.2" },

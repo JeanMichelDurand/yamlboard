@@ -55,12 +55,12 @@ from yamlboard import (
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
-    RIGHTS,
     asked_mailings,
     changed,
     dashboards_dir,
     db_error,
     fetch,
+    held_rights,
     hidden_reports,
     person,
     posts_to,
@@ -489,7 +489,7 @@ if saved := state.pop("dashboard_saved", None):
     st.toast(saved, icon=":material/check:")
 if msg := state.pop("dashboard_msg", None):
     st.error(msg, icon=":material/error:")
-LEFT_OUT = " Charts of reports you may not open are not in the file." if RIGHTS in state else ""
+LEFT_OUT = " Charts of reports you may not open are not in the file." if held_rights() is not None else ""
 if dashboard and not draft:
     changes = stored is None or may(person(), Action.CHANGE, stored.entry)
     tools.button("Edit" if changes else "Edit a copy", icon=":material/edit:", key="dashboard:edit", on_click=start,

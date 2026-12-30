@@ -55,6 +55,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/reader_alerts.py`, `reader_alerts_pg.py`, `reader_alerts_form.py`, `reader_alerts_run.py` | Alerts a reader sets for themselves: the document and its message (pure), its table, the board's form, their part of `yamlboard alert` (`docs/design/reader-alerts.md`) |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
+| `src/yamlboard/embed_token.py`, `embedding.py` | A board framed by another application (`docs/design/embedding.md`): its signed token, checked (pure); a frame's session, who and until when. `board.held_rights` is the one place that says what a reader holds |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/editing.py` | `yamlboard run --edit`: reads and writes a file of the reports folder, atomic, over the version read only. Every write of the board goes through `save` |
 | `src/yamlboard/report_editor.py`, `report_forms.py`, `yaml_edit.py` | *Edit* and *New report* of `run --edit`: the dialog; what its forms write and the tab a mistake belongs to; a YAML text changed in place, its comments kept. The last two know no Streamlit |
