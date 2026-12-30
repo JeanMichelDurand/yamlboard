@@ -9,6 +9,7 @@ page. An answer counts only if the page shows the period asked for. One line of 
 
 import argparse
 import asyncio
+import contextlib
 import os
 import random
 import socket
@@ -95,7 +96,8 @@ class Server:
             pid = todo.pop()
             found.append(pid)
             for task in Path(f"/proc/{pid}/task").glob("*/children"):
-                todo += map(int, task.read_text().split())
+                with contextlib.suppress(OSError):  # a thread that has just ended
+                    todo += map(int, task.read_text().split())
         return found
 
     def cpu(self) -> float:
