@@ -1,0 +1,109 @@
+{
+"dbt-runs/dbt_lineage": {
+"parameters": {},
+"fields": {
+"parent": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"child": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"child_kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"parent_state": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"child_state": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["child", "count"]
+},
+"dbt-runs/dbt_models": {
+"parameters": {},
+"fields": {
+"name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"run_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["day", "week", "month"], "measures": ["count", "count_distinct"]},
+"seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["median", "avg", "max", "sum"]},
+"usual_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"extra_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"pace": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"rows_affected": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max", "sum"]},
+"last_run": {"type": "boolean", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"target": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["name", "median_seconds"]
+},
+"dbt-runs/dbt_problems": {
+"parameters": {},
+"fields": {
+"name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"state": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"runs_in_a_row": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"since": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"last_ok_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"failures": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"message": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"target": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"run_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["name", "state", "max_runs_in_a_row"]
+},
+"dbt-runs/dbt_runs": {
+"parameters": {},
+"fields": {
+"run_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["day", "week", "month"], "measures": ["count", "count_distinct"]},
+"outcome": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"command": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"target": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"minutes": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max", "avg", "median", "sum"]},
+"failed": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"warnings": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"skipped": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"nodes": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"run_id": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["run_at", "outcome", "sum_minutes"]
+},
+"warehouse-costs/cost_growth": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"resource": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"service": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"change": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"change_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"this_week": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"week_before": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["resource", "sum_change"]
+},
+"warehouse-costs/cost_spend": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"day": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["day", "week", "month"], "measures": ["count", "count_distinct"]},
+"service": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"resource": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"cost": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"idle_cost": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"units": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["day", "resource", "sum_cost"]
+},
+"warehouse-costs/cost_work": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"query_text": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"person": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"resource": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"day": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["day", "week", "month"], "measures": ["count", "count_distinct"]},
+"cost": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"runs": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"units": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"query_key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["query_text", "sum_cost"]
+}
+}

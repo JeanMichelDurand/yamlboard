@@ -1,0 +1,30 @@
+# SAMPLE DATA. For your warehouse, copy sources-<warehouse>.yml.example over this file. Two sources, both on the days from
+# :start to :end:
+#   spend: a row per day, service and resource: day, service, resource, units, cost, idle_cost (NULL: not known)
+#   work: a row per day, person, resource and kind of query: day, person, resource, query_key, query_text, runs, units, cost
+# Made up: three warehouses, one of them mostly idle; one doubled ten days ago, for one new query.
+spend:
+  datasource: warehouse
+  sql: |
+    select cast(d as date) as day, w.service, w.resource, w.units * f.factor as units,
+      w.units * f.factor * {{ snippet('price') }} as cost, w.units * f.factor * w.idle * {{ snippet('price') }} as idle_cost
+    from range(cast(:start as date), least(cast(:end as date), current_date - 1) + 1, interval 1 day) t(d)
+    cross join (values ('Warehouses', 'LOADING_WH', 18.0, 0.10), ('Warehouses', 'BI_WH', 9.0, 0.25),
+                       ('Warehouses', 'SANDBOX_WH', 6.0, 0.80), ('Serverless tasks', '(all)', 2.0, null)) w(service, resource, units, idle)
+    cross join lateral (select case when isodow(d) > 5 and w.resource <> 'LOADING_WH' then 0.4 else 1.0 end
+                               * case when w.resource = 'BI_WH' and d >= current_date - 10 then 2.0 else 1.0 end
+                               * (0.95 + (dayofyear(d) % 5) * 0.025) as factor) f
+work:
+  datasource: warehouse
+  sql: |
+    select cast(d as date) as day, q.person, q.resource, md5(q.query_text) as query_key, q.query_text, q.runs, q.units,
+      q.units * {{ snippet('price') }} as cost
+    from range(cast(:start as date), least(cast(:end as date), current_date - 1) + 1, interval 1 day) t(d)
+    cross join (values
+      ('etl_service', 'LOADING_WH', 'merge into sales.orders using staging.orders ...', 24, 9.0, 9999),
+      ('etl_service', 'LOADING_WH', 'create or replace table marts.customers as select ...', 1, 7.0, 9999),
+      ('bi_service', 'BI_WH', 'select region, sum(amount) from marts.sales group by region', 310, 5.0, 9999),
+      ('bi_service', 'BI_WH', 'select * from marts.events e join marts.sessions s on ...', 96, 9.0, 10),
+      ('ana', 'SANDBOX_WH', 'select count(distinct user_id) from raw.events', 6, 0.8, 9999),
+      ('bo', 'SANDBOX_WH', 'select * from raw.events limit 1000', 3, 0.4, 9999)) q(person, resource, query_text, runs, units, last_days)
+    where d >= current_date - q.last_days

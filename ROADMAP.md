@@ -180,7 +180,7 @@ report pack is built first, because it is part of the proof:
 
 | Feature | Why | Priority | Size | Status |
 |---|---|---|---|---|
-| Instructions for AI assistants: install yamlboard, write a report, build a dashboard, move from another tool. For Claude, Kiro, GitHub Copilot, Codex, Genie Code (Databricks) and CoCo (Snowflake) | Many people now ask their assistant first. Without instructions it invents keys and commands | P1 | M | Merged; tried with Claude only |
+| Instructions for AI assistants: install yamlboard, write a report, build a dashboard, move from another tool. For Claude, Kiro, GitHub Copilot, Codex, Genie Code (Databricks) and CoCo (Snowflake) | Many people now ask their assistant first. Without instructions it invents keys and commands | P1 | M | Merged; tried with Claude only, and where Kiro, CoCo and Genie Code look for them is not confirmed |
 | `yamlboard init` puts these instructions in the new project, and a command adds them to an existing one | Most assistants find them in the project. For the others, such as Genie Code, the guide says where to put them | P1 | S | Merged |
 | Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L | Merged; not tried on real exports |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M | The recipes are ready; the two listings are to be requested |
@@ -191,7 +191,7 @@ report pack is built first, because it is part of the proof:
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS | The listing is to be requested |
 | Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L | Merged; tested in Chromium only, the example component on Angular 22 |
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M | Merged |
-| Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L | Guides only, written from the vendors' documentation; never run there |
+| Run in Databricks Apps and in Snowpark Container Services | The board runs next to the data, under the platform's own security | P2 | L | Guides only, written from the vendors' documentation; never run there. In Snowflake, the board does not know who the reader is |
 | Usage report, read from the run log | See which reports are read, and which can go | P2 | S | Merged |
 
 - The instructions for assistants are one text, in the open `SKILL.md` format, which yamlboard copies to where each tool looks
@@ -274,6 +274,7 @@ report pack is built first, because it is part of the proof:
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
+| Streamlit in Snowflake | Not possible today, for the reasons its [guide](docs/how-to/snowflake-services.md) gives | P3 | L |
 | Snowflake Native App | One install from Snowflake, after Streamlit in Snowflake. Custom components are not supported there, so with fewer features | P3 | L |
 | macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
