@@ -30,6 +30,8 @@
   side or lines, with a line under it saying so. A stack where no bar has two parts stays. Every report still loads;
   `yamlboard validate` warns. To keep the old chart where the parts do add up: `view.parts_add_up: true` (not for
   `median`). See `docs/reference/compatibility.md`.
+- The DBA packs' reports on foreign keys without an index, long transactions and replication slots open on bars from the
+  highest to the lowest, not on a stack of maximums. Their SQL and fields are unchanged.
 
 ### Fixed
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.

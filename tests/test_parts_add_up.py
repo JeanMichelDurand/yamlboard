@@ -2,6 +2,7 @@
 a report says that they do. Its figures are worked by hand."""
 
 import json
+import re
 from pathlib import Path
 
 import duckdb
@@ -14,6 +15,7 @@ from streamlit.testing.v1 import AppTest
 from yamlboard import charts, settings
 from yamlboard import query as q
 from yamlboard.cli import main
+from yamlboard.engine import Workspace
 from yamlboard.schema import (
     Aggregation,
     AxisSide,
@@ -327,6 +329,19 @@ def test_an_empty_cell_reads_zero_as_before():
     assert df[PEOPLE.alias].tolist() == [1, 2, 3, 0]
 
 
+EXAMPLES = Path(__file__).parents[1] / "examples"
+
+
+def test_no_example_warns_of_its_chart():
+    """Every report shipped under ``examples/``, whichever folder it is opened from."""
+    written = {p.resolve() for p in EXAMPLES.rglob("*.yml") if re.search(r"^id: .*^view:", p.read_text("utf-8"), re.MULTILINE | re.DOTALL)}
+    seen = {}
+    for folder in sorted({p.parent for p in EXAMPLES.rglob("*.yml")}):
+        seen |= {Path(r.path).resolve(): q.view_note(r) for r in Workspace.open(str(folder)).reports.values()}
+    assert len(written) > 60 and not written - set(seen)
+    assert {str(p.relative_to(EXAMPLES)): note for p, note in seen.items() if note} == {}
+
+
 def test_the_shipped_catalog_keeps_its_chart(capsys):
-    assert main(["validate", str(Path(__file__).parent.parent / "examples" / "reports")]) == 0
+    assert main(["validate", str(EXAMPLES / "reports")]) == 0
     assert "duckdb-catalog': view.chart" not in capsys.readouterr().err
