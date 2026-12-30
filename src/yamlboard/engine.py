@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -27,7 +28,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 from yamlboard import logs, metrics, refs, snippets, times, xlsx, yaml_text
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
-from yamlboard.names import DRIVERS
+from yamlboard.names import DRIVER_ALIASES, DRIVERS
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.schema import (
@@ -316,15 +317,20 @@ def _remember_secrets(url: str | ApiSource, values: Mapping[str, str] | None = N
 def _no_driver(url: str) -> str | None:
     """What to do when ``url``'s driver is not found, by the scheme alone; None: no extra of yamlboard has it."""
     scheme = url.partition("://")[0]
-    if (known := DRIVERS.get(scheme.partition("+")[0])) is None:
+    base = scheme.partition("+")[0].lower()
+    if (known := DRIVERS.get(DRIVER_ALIASES.get(base, base))) is None:
         return None
     name, extra, written, module = known
     try:
         there = find_spec(module) is not None
     except ModuleNotFoundError:  # its parent package
         there = False
-    todo = [] if there else [f"install it with `pip install \"yamlboard[{extra}]\"`"]
-    todo += [f"start the address with {written}://"] if scheme != written else []
+    todo = [] if there else [
+        f"this executable does not have it, use yamlboard's Python package with its extra `{extra}`" if getattr(sys, "frozen", False) else
+        f"install it with `pip install \"yamlboard[{extra}]\"`"]
+    # ``clickhousedb+connect`` is ``clickhousedb`` with its driver named: right too.
+    if scheme != written and ("+" in written or scheme.partition("+")[0] != written):
+        todo.append(f"start the address with {written}://")
     return f"the driver of {name} is not there: {', and '.join(todo)}" if todo else None
 
 
@@ -342,7 +348,9 @@ def engine_for(url: str) -> Engine:
     try:
         engine = _engine(full, limit) if (limit := getattr(url, "timeout", None)) else _engine(full)
     except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
-        if isinstance(e, ModuleNotFoundError | NoSuchModuleError) and (why := _no_driver(full)):
+        # Not every ``ImportError``: a driver that is there may miss a library of the system, and says which.
+        missing = isinstance(e, ModuleNotFoundError | NoSuchModuleError) or (isinstance(e, ImportError) and str(e).startswith("No module named"))
+        if missing and (why := _no_driver(full)):
             e.args = (why,)
         elif _misread_password(full) and not isinstance(e, ImportError | NoSuchModuleError):  # a missing driver says so
             e.args = (_NOT_ENCODED,)

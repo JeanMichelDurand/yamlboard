@@ -54,3 +54,5 @@ DRIVERS = {
     "trino": ("Trino", "trino", "trino", "trino"),
     "redshift": ("Amazon Redshift", "redshift", "redshift+redshift_connector", "redshift_connector"),
 }
+# What people write in place of one of these, which SQLAlchemy does not know.
+DRIVER_ALIASES = {"postgres": "postgresql", "timescaledb": "postgresql", "clickhouse": "clickhousedb", "sqlserver": "mssql"}

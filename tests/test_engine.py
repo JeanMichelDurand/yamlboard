@@ -1,6 +1,7 @@
 """Connections: a DuckDB file is not held open between statements and its statements take turns, and a failed
 run names its log entry."""
 
+import re
 import subprocess
 import sys
 import threading
@@ -10,6 +11,7 @@ from urllib.parse import quote_plus
 
 import duckdb
 import pytest
+from sqlalchemy.exc import NoSuchModuleError
 from sqlalchemy.pool import NullPool
 
 from yamlboard import engine as engine_module
@@ -311,8 +313,50 @@ def test_a_driver_that_is_not_there_names_its_extra(scheme, monkeypatch):
         assert str(e.value) == f"the driver of {name} is not there: start the address with {written}://"
 
 
+@pytest.mark.parametrize(("scheme", "written"), [
+    ("postgres", "postgresql+psycopg"), ("timescaledb", "postgresql+psycopg"), ("PostgreSQL+psycopg", "postgresql+psycopg"),
+    ("clickhouse", "clickhousedb"), ("sqlserver", "mssql+pyodbc")])
+def test_another_name_of_a_database_says_how_to_write_it(scheme, written):
+    with pytest.raises(NoSuchModuleError, match=rf"start the address with {re.escape(written)}://$"):
+        engine_for(f"{scheme}://u:s3cretpw@h/db")
+
+
+def test_redshift_with_the_driver_of_its_library_says_how_to_write_it(monkeypatch):
+    """The library's default is psycopg2, and it says so with an ``ImportError`` that is no ``ModuleNotFoundError``."""
+    def gone(*args):
+        raise ImportError("No module named psycopg2")
+
+    monkeypatch.setattr(engine_module, "_engine", gone)
+    monkeypatch.setattr(engine_module, "find_spec", lambda module: object())
+    with pytest.raises(ImportError, match=r"start the address with redshift\+redshift_connector://$"):
+        engine_for("redshift://u:p@h/db")
+
+
+def test_a_driver_that_misses_a_library_of_the_system_says_which(monkeypatch):
+    def broken(*args):
+        raise ImportError("libodbc.so.2: cannot open shared object file")
+
+    monkeypatch.setattr(engine_module, "_engine", broken)
+    with pytest.raises(ImportError, match=r"^libodbc.so.2: cannot open"):
+        engine_for("mssql+pyodbc://u:p@h/db")
+
+
+def test_a_driver_named_in_a_right_address_is_not_corrected(monkeypatch):
+    def gone(*args):
+        raise ModuleNotFoundError("No module named 'clickhouse_connect'")
+
+    monkeypatch.setattr(engine_module, "_engine", gone)
+    monkeypatch.setattr(engine_module, "find_spec", lambda module: None)
+    with pytest.raises(ModuleNotFoundError) as e:
+        engine_for("clickhousedb+connect://u:p@h/db")
+    assert str(e.value) == 'the driver of ClickHouse is not there: install it with `pip install "yamlboard[clickhouse]"`'
+    monkeypatch.setattr(sys, "frozen", True, raising=False)   # the standalone executable has no pip
+    with pytest.raises(ModuleNotFoundError) as e:
+        engine_for("clickhousedb://u:p@h/db")
+    assert "pip install" not in str(e.value) and "yamlboard's Python package with its extra `clickhouse`" in str(e.value)
+
+
 def test_each_driver_has_its_extra_and_its_line_in_the_quickstart():
-    import re
     from pathlib import Path
 
     root = Path(__file__).parents[1]

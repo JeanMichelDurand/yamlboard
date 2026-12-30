@@ -13,7 +13,6 @@
 - **The way to the rows.** When *Detail* is under a chart, a link beside the views, *See the rows*, goes to it.
 - **The missing driver, named.** A connection to a database whose driver is not installed says which extra to install, such as
   `pip install "yamlboard[postgres]"`. The quickstart lists the extra of each database.
-
 - **Yesterday, This month, This year.** Three more periods, in reports, filters and dashboards, by the board's time zone:
   `yesterday`, `this_month` and `this_year`. They are whole: *This month* runs to its last day, and a KPI card compares it with the same
   part of the month before. What a report opens on does not change. See `docs/concepts/board.md`.
@@ -21,7 +20,8 @@
   removed and added again.
 
 ### Changed
-- The period `last_year` is called *Last 12 months*, which is what it has always been. Its key and its results are the same.
+- Three periods have a name that says what they have always been, beside the new ones: `last_year` is *Last 12 months*, `last_month` is
+  *One month to today* and `last_day` is *Since yesterday*. Their keys and their results are the same.
 - A period says which dates it covers: beside its name in the filters and under a dashboard's charts, and in the box where a filter's
   period is picked.
 - `yamlboard run FOLDER` says at start who can open the board, when it has no `access.yml` and is not limited to this machine. The

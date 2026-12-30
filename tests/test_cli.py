@@ -285,13 +285,20 @@ def test_run_says_who_can_open_a_board_without_sign_in(monkeypatch, tmp_path, ca
 
     def said(*options: str) -> list[str]:
         assert main(["run", str(folder), "--log-dir", str(tmp_path / "logs"), *options]) == 0
-        return [line for line in capsys.readouterr().err.splitlines() if "anyone who can reach this machine" in line]
+        return [line for line in capsys.readouterr().err.splitlines() if "anyone who can reach this" in line]
 
+    monkeypatch.setattr(cli, "_in_container", lambda: False)
     [line] = said()
     assert "--server.address localhost" in line and "access.yml" in line
-    assert "STREAMLIT_SERVER_ADDRESS" not in seen["env"] and not any("address" in x for x in seen["cmd"])
+    with monkeypatch.context() as m:  # there, localhost would be out of everyone's reach
+        m.setattr(cli, "_in_container", lambda: True)
+        [line] = said("--server.address=0.0.0.0")
+        assert "--server.address localhost" not in line and "-p 127.0.0.1:8501:8501" in line and "access.yml" in line
+    assert said() and "STREAMLIT_SERVER_ADDRESS" not in seen["env"] and not any("address" in x for x in seen["cmd"])
     assert said("--server.address=0.0.0.0") and said("--server.address", "192.0.2.1")
     assert not said("--server.address", "localhost") and not said("--server.address=127.0.0.1")
+    for here in ("[::1]", "::1", "localhost.", "LOCALHOST", "ip6-localhost"):
+        assert not said("--server.address", here), here
     monkeypatch.setenv("STREAMLIT_SERVER_ADDRESS", "localhost")
     assert not said()
     monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS")

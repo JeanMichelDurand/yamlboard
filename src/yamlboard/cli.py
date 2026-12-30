@@ -965,18 +965,38 @@ def _loopback_only(env: dict[str, str], extra: list[str]) -> str | None:
             "STREAMLIT_SERVER_ADDRESS or Streamlit's config.toml), or set it to localhost")
 
 
+def _named_address(extra: list[str]) -> str | None:
+    """``_address`` for a line to print, read without Streamlit: the board's container always names one, and this process
+    would keep Streamlit's 45 MB for as long as it waits. What must not be wrong asks ``_address``."""
+    given = None
+    for i, arg in enumerate(extra):
+        name, has_value, value = arg.partition("=")
+        if name == "--server.address":
+            given = value if has_value else next(iter(extra[i + 1:]), None)
+    return given if given is not None else os.environ.get("STREAMLIT_SERVER_ADDRESS") or None
+
+
+def _in_container() -> bool:
+    return any(map(os.path.exists, ("/.dockerenv", "/run/.containerenv"))) or "KUBERNETES_SERVICE_HOST" in os.environ
+
+
 def _open_to_all(reports: str, extra: list[str]) -> None:
     """Say it when nobody has to sign in and the board does not listen on this machine only."""
     if any(os.path.lexists(Path(reports) / name) for name in ACCESS_FILES):
         return
-    address = _address(extra)
+    address = _named_address(extra)
     if address is None and _in_config_file("server.address"):
         from streamlit import config
 
         address = config.get_option("server.address")
-    if not (address and _is_loopback(str(address))):
-        print("yamlboard: anyone who can reach this machine can open this board. For this machine only, add --server.address localhost. "
-              "To ask for a sign-in, write access.yml: https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/", file=sys.stderr)
+    host = str(address or "").strip("[]").rstrip(".").lower()
+    if _is_loopback(host) or host in ("ip6-localhost", "ip6-loopback"):  # Debian's names of ::1
+        return
+    # In a container, its own localhost is out of everyone's reach: the published port is what to limit.
+    who, only = (("this container's port", "publish the port on it alone, as in docker run -p 127.0.0.1:8501:8501") if _in_container() else
+                 ("this machine", "add --server.address localhost"))
+    print(f"yamlboard: anyone who can reach {who} can open this board. For this machine only, {only}. "
+          "To ask for a sign-in, write access.yml: https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/", file=sys.stderr)
 
 
 def _loopback_or_warn(env: dict[str, str], extra: list[str], what: str) -> None:
