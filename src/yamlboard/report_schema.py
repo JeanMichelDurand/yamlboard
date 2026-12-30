@@ -225,6 +225,7 @@ def build() -> dict[str, Any]:
                                    {"type": "null"}])
     _or_null(props["sources"])
     props["sources"]["anyOf"][0]["propertyNames"] = {"pattern": f"^{schema._SOURCE_NAME.pattern}$"}
+    props["sources"]["anyOf"].insert(1, {"const": schema.SHARED})
     _api_requests(defs)
     test, count = defs["DataTest"], defs["RowCount"]  # one kind per item, and it says something
     test["oneOf"] = [{"required": [k]} for k in schema.DATA_TEST_KINDS]

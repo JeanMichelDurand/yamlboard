@@ -34,6 +34,9 @@ sql: |
 A report in a sub-directory calls the same files. A snippet's `:name` binds a parameter of the report that calls it,
 which must declare it. So does a `:reader_name` ([row-level security](../concepts/row-level-security.md)).
 
+A snippet holds SQL. To share a source of a [joined report](join-datasources.md#share-them-between-reports), such as a
+request to an API, use `snippets/sources.yml`.
+
 ## In one report
 
 ```yaml

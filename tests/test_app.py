@@ -274,7 +274,7 @@ def test_hide_partial_periods(app):
     before = int(groups().split()[0].replace(",", ""))
     box.check().run()
     assert not app.exception and not app.error
-    hidden = int(groups().split(" · ")[-1].split()[0])             # this week is not over: at least one
+    hidden = int(groups().split(" · ")[-2].split()[0])  # before when it was read. This week is not over: at least one
     assert hidden >= 1 and int(groups().split()[0].replace(",", "")) == before - hidden
     app.selectbox(key="sales:row").set_value("region").run()
     assert not app.exception and not [c for c in app.checkbox if c.key == "sales:hide_partial"]  # no date grain: no box

@@ -20,6 +20,7 @@ from pydantic import (
     AliasChoices,
     BaseModel,
     ConfigDict,
+    PrivateAttr,
     StrictFloat,
     ValidationError,
     ValidationInfo,
@@ -35,6 +36,10 @@ from yamlboard import snippets as sn
 
 class ReportError(ValueError):
     """A report file that cannot be loaded."""
+
+
+class SharedSourcesError(ReportError):
+    """The folder's ``snippets/sources.yml`` is wrong: one mistake, of that file, for every report that reads it."""
 
 
 class FieldType(str, Enum):
@@ -1027,7 +1032,8 @@ class Report(_Model):
     datasource: str = F("default", description="A connection's name in `datasources.yml`; not with `sources`")
     sources: dict[str, SourceDef] = F({}, description="Queries on several datasources, or requests to APIs, by table "
                                                       "name: `sql` then runs in an in-memory DuckDB that holds each "
-                                                      "one's rows as a table")
+                                                      "one's rows as a table. Or the word `shared`: all those of "
+                                                      "`snippets/sources.yml` in the reports folder")
     sql: str = F(description="The query: its columns are the result columns; `:name` binds a parameter "
                              "(write `cast(:name as date)`, not `:name::date`), "
                              "`{{ snippet('name') }}` inserts a snippet")
@@ -1056,6 +1062,22 @@ class Report(_Model):
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
+    _shares: bool = PrivateAttr(False)
+
+    @property
+    def shares_sources(self) -> bool:
+        """Its ``sources`` are the folder's (``sources: shared``)."""
+        return self._shares
+
+    @field_validator("sources", mode="before")
+    @classmethod
+    def _sources(cls, value: Any) -> Any:
+        if value == SHARED:  # ``parse_report`` had no folder to read them from
+            raise ValueError(f"`{SHARED}` reads {sn.SOURCES} of the reports folder, and this report is open on its own, "
+                             "without its folder")
+        if isinstance(value, str):
+            raise ValueError(f"{value!r} is neither tables by name nor the word {SHARED}")  # noqa: TRY004 — pydantic's
+        return value
 
     @field_validator("tags")
     @classmethod
@@ -1312,6 +1334,7 @@ def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
 
 
 DATASOURCES_FILE = "datasources.yml"
+SHARED = "shared"  # `sources: shared`
 ACCESS_FILE = "access.yml"  # who may read what (access.py): not a report either
 ACCESS_FILES = (ACCESS_FILE, "access.yaml")  # access.py reads either, as the reports' loader skips either
 CHANNELS_FILE = "channels.yml"  # where alerts go (channels.py): not a report either
@@ -1342,6 +1365,62 @@ def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mappi
     return data
 
 
+def shared_sources(shared: sn.Shared) -> dict[str, SourceDef]:
+    """The sources of the folder's ``snippets/sources.yml``, their snippets expanded: what ``sources: shared`` stands for.
+    ``SharedSourcesError``: the file is wrong; ``ReportError``: there is none."""
+    if shared.read is not None:  # once for all the reports of a folder
+        return shared.read
+    path = shared.sources
+    try:
+        data = _shared_text(path)
+        if data is None:
+            raise SharedSourcesError(f"{path}: cannot be read as sources: it is empty")
+        if _is_report(data):
+            raise ReportError(f"sources: shared reads {sn.SOURCES}, but that file is a report (it has its own `sql`): "
+                              "move the report, and write the sources there")
+        if not isinstance(data, dict):
+            raise SharedSourcesError(f"{path}: expected the sources by table name, as under `sources:` in a report")
+        if set(data) == {"sources"} and isinstance(data["sources"], dict) and "datasource" not in data["sources"]:
+            raise SharedSourcesError(f"{path}: write the table names at the top level, without `sources:` above them")
+        text = path.read_text(encoding="utf-8")
+        found, problems = {}, []
+        for name, node in data.items():
+            if isinstance(node, dict) and isinstance(node.get("sql"), str):
+                try:
+                    node = {**node, "sql": sn.expand(node["sql"], shared)}
+                except sn.SnippetError as e:
+                    line = _sql_line(text, e.line, str(name))
+                    problems.append(f"{name}.sql line {e.line}: {e}" if line is None else f"line {line}: {e}")
+                    continue
+            try:
+                found[str(name)] = SourceDef.model_validate(node)
+            except ValidationError as e:
+                problems += [f"{'.'.join((str(name), *map(str, err['loc'])))}: {err['msg']}" for err in e.errors()]
+        problems += _source_problems({str(n): found.get(str(n)) for n in data})
+        if problems:
+            raise SharedSourcesError(f"{path}: {'; '.join(problems)}")
+        shared.read = found
+        return found
+    except FileNotFoundError as e:
+        raise ReportError(f"sources: shared reads {sn.SOURCES}, and there is none in {path.parents[1]}") from e
+
+
+def _shared_text(path: Path) -> Any:
+    """What the YAML of ``snippets/sources.yml`` holds."""
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as e:
+        raise SharedSourcesError(f"{path}: invalid YAML: {e}") from e
+    except UnicodeDecodeError as e:
+        raise SharedSourcesError(f"{path}: cannot be read: {e}") from e
+
+
+def _is_report(data: Any) -> bool:
+    """A file named as the shared sources' that is a report, as one there was before they existed. A source may be named
+    ``sql``: it is then a mapping, not a text."""
+    return isinstance(data, dict) and isinstance(data.get("sql"), str)
+
+
 def _sql_line(text: str, line: int, *keys: str) -> int | None:
     """The line of the file, from 1, of ``line`` of the ``sql`` under ``keys``; where ``sql`` starts when YAML folded
     its lines (any style but ``|``); None when it is not a key of its own."""
@@ -1360,9 +1439,19 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
         raise ReportError(f"{source}: invalid YAML: {e}") from e
     if not isinstance(data, dict):
         raise ReportError(f"{source}: expected a mapping at the top level")
+    shares = data.get("sources") == SHARED and isinstance(shared, sn.Shared)
+    if shares:
+        try:
+            data = {**data, "sources": shared_sources(shared)}
+        except SharedSourcesError:
+            raise
+        except ReportError as e:
+            raise ReportError(f"{source}: {e}") from e
     data = _expand_snippets(data, text, source, shared or {})
     try:
-        return Report.model_validate(data)
+        report = Report.model_validate(data)
+        report._shares = shares
+        return report
     except ValidationError as e:
         details = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg']}" for err in e.errors())
         raise ReportError(f"{source}: {details}") from e
@@ -1376,7 +1465,11 @@ def load_report(path: str | Path, root: str | Path | None = None) -> Report:
     path = Path(path)
     if root is None:
         root = next((d for d in path.resolve().parents if (d / DATASOURCES_FILE).is_file()), path.parent)
-    return parse_report(path.read_text(encoding="utf-8"), str(path), sn.shared(Path(root)))
+    return _load(path, sn.shared(Path(root)))
+
+
+def _load(path: Path, shared: sn.Shared) -> Report:
+    return parse_report(path.read_text(encoding="utf-8"), str(path), shared)
 
 
 def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, str]]:
@@ -1385,15 +1478,22 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
     root = Path(directory)
     reports: dict[str, Report] = {}
     errors: dict[str, str] = {}
+    shared = sn.shared(root)
+    wrong, without = _wrong_sources(shared), []  # the mistake of the shared sources, the files that need them
     for path in sorted(root.rglob("*.y*ml")):
         rel = path.relative_to(root)
         top = rel.parent == Path()
         if (path.suffix not in (".yml", ".yaml") or (top and path.stem in {Path(f).stem for f in (DATASOURCES_FILE, ACCESS_FILE, CHANNELS_FILE)})
                 or any(part.startswith(".") for part in rel.parts)):
             continue
+        if path == shared.sources and (wrong or shared.read is not None):
+            continue  # not a report
         try:
-            report = load_report(path, root).model_copy(update={"folder": "" if top else rel.parent.as_posix(),
-                                                              "path": str(path)})
+            report = _load(path, shared).model_copy(update={"folder": "" if top else rel.parent.as_posix(),
+                                                            "path": str(path)})
+        except SharedSourcesError:
+            without.append(rel.as_posix())
+            continue
         except ReportError as e:
             errors[str(path)] = str(e)
             continue
@@ -1401,4 +1501,17 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
             errors[str(path)] = f"{path}: duplicate report id {report.id!r}"
             continue
         reports[report.id] = report
+    if wrong:
+        errors[str(shared.sources)] = wrong + (f" (not loaded without it: {', '.join(without)})" if without else "")
     return reports, errors
+
+
+def _wrong_sources(shared: sn.Shared) -> str | None:
+    """What is wrong in the folder's shared sources, whether a report reads them or not."""
+    try:
+        shared_sources(shared)
+    except SharedSourcesError as e:
+        return str(e)
+    except ReportError:  # none, or a report of that name: said to the report that asks for them
+        pass
+    return None
