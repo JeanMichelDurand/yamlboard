@@ -188,6 +188,8 @@ def _api_requests(defs: dict[str, Any]) -> None:
                         "patternErrorMessage": "Write a path that starts with /; what follows a ? goes in `query`"}
     request["query"]["additionalProperties"] = {"type": [*one, "array"], "items": {"type": one}}
     request["variables"]["additionalProperties"] = True  # left out by pydantic 2.6, as the type of a `const`
+    request["params"] |= {"additionalProperties": {"type": [*one, "null"]},
+                          "propertyNames": {"pattern": "^(?!.*__)[A-Za-z_][A-Za-z0-9_]*$"}}
     path = {"type": "string", "minLength": 1}
     _retype(request["fields"], anyOf=[
         {"type": "array", "items": path, "minItems": 1, "uniqueItems": True},

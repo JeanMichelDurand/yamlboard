@@ -36,8 +36,11 @@ from yamlboard.schema import (
     QUANTILES,
     READER_PREFIX,
     Report,
+    ReportError,
+    SourceDef,
     cache_seconds,
     load_reports,
+    shared_sources,
     timeout_seconds,
 )
 
@@ -332,7 +335,7 @@ def _engine(full: str, limit: int | None = None) -> Engine:
     # file saved again shows at once, its views made in about 10 ms (``_workbook`` keeps what took a pass over the cells).
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
             if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
-    engine = create_engine("duckdb:///:memory:" if excel else full, **pool)
+    engine = create_engine("duckdb:///:memory:" if excel else full, hide_parameters=True, **pool)  # as ``execute`` logs them
     if excel:
         _excel_sheets(engine, parsed.database)
     if on_file:
@@ -619,6 +622,14 @@ def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]
     return result, run_id
 
 
+def without_reader_values(said: str, binds: Mapping[str, Any]) -> str:
+    """A database's message without the reader values it quotes, for the run log."""
+    values = sorted({str(v) for k, v in binds.items() if k.startswith(READER_BIND) and str(v).strip()}, key=len, reverse=True)
+    if not values:
+        return said
+    return re.sub(rf"(?<!\w)(?:{'|'.join(map(re.escape, values))})(?!\w)", "<reader value>", said)
+
+
 def execute(engine: Engine, statement: Statement,
             read: Callable[[Connection, TextClause, dict[str, Any]], T]) -> tuple[T, str]:
     """What ``read(connection, SQL, binds)`` makes of a statement's rows, and the run's id. The statement is rolled
@@ -647,7 +658,8 @@ def execute(engine: Engine, statement: Statement,
                 finally:
                     con.rollback()
         except Exception as e:
-            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, redact(str(e)))
+            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start,
+                        without_reader_values(redact(str(e)), statement.binds))
             e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
             raise
     log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]
@@ -729,6 +741,14 @@ def _cache_of(report: Report, caches: dict[str, int]) -> int | None:
     return min(given, default=None)
 
 
+def _shared_sources(reports_dir: str | Path) -> dict[str, SourceDef]:
+    """What ``sources: shared`` stands for in this folder; nothing when its file does not load, which is said already."""
+    try:
+        return shared_sources(snippets.shared(Path(reports_dir)))
+    except ReportError:
+        return {}
+
+
 @dataclass
 class Workspace:
     """A directory of report files and the datasources they read."""
@@ -745,12 +765,13 @@ class Workspace:
         # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
         reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
                    for k, r in reports.items()}
-        refused, unshared = set(), []
+        refused, unshared, shared = set(), [], None
         for report in reports.values():
             if not (problem := refusal(report, datasources)):
                 continue
             refused.add(report.id)
-            if report.shares_sources:  # the same for each of them: said once, of their file
+            shared = _shared_sources(reports_dir) if shared is None else shared
+            if report.sources and report.sources == shared:  # the same for each of them: said once, of their file
                 file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
                 errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"
             else:

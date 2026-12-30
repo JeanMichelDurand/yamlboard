@@ -128,6 +128,7 @@ PLACES = {
     "LinkHeaderPaging": (lambda n: _asking({"paging": n}), {"type": "link_header"}),
     "CursorPaging": (lambda n: _asking({"paging": n}), {"type": "cursor", "cursor": "a"}),
     "FieldDef": (lambda n: {**BASE, "result_columns": [n]}, {"name": "a"}),
+    "LinkDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "link": n}]}, {"report": "b", "filters": {"x": "a"}}),
     "Parameter": (lambda n: {**BASE, "parameters": [n]}, {"name": "a"}),
     "ParamRange": (lambda n: {**BASE, "ranges": [n]}, {"start": "a", "end": "a"}),
     "ParamRule": (lambda n: {**BASE, "rules": [n]}, {"param": "a", "rule": "max", "value": 1}),
@@ -156,7 +157,8 @@ OBJECTS = {"Report": SCHEMA, **{k: v for k, v in SCHEMA["$defs"].items() if "pro
 COMPARES = re.compile(r"grains need a|need a numeric field|the axis's min|a log scale's bounds|is above max"
                       r"|takes only one condition|outside: "
                       r"|`size` is needed with|`hidden_rows` needs|`into: body` needs|paging: two values of the same"
-                      r"|go with `graphql`|optional: |paging sets|needs `method: POST`")
+                      r"|go with `graphql`|optional: |paging sets|needs `method: POST`|`influx_sql`|influx_sql: |is not in the query"
+                      r"|`flux`|flux: |Flux has no empty value")
 
 
 def _loader_refuses(doc) -> list[str]:

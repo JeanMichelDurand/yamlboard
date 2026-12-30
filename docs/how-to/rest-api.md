@@ -6,7 +6,8 @@ description: "Declare a REST API in datasources.yml and call it from a yamlboard
 # REST APIs
 
 A report can read an API as it reads a database. The author writes the address and the request; a reader fills the
-report's parameters, filters and groups. [ServiceNow](servicenow.md) and [GraphQL](graphql.md) use the same route.
+report's parameters, filters and groups. [ServiceNow](servicenow.md), [GraphQL](graphql.md) and [InfluxDB](influxdb.md)
+use the same route.
 
 !!! note
     This was tested against a stand-in server on the same machine, on no real API yet. Compare the number of rows

@@ -176,12 +176,12 @@ def test_a_break_is_seen():
     report["sql"]["types"] = []
     report["title"]["limits"] = ["maxLength=10"]
     report["datasource"]["default"] = "main"
-    report["owner"] = {"types": ["string"], "required": True}
+    report["never_a_key"] = {"types": ["string"], "required": True}
     now["Report"]["ChartType"].remove("pie")
     del now["Slack"]
     said = broken_keys(then, now)
     for part in ("readme is gone", "sql no longer takes", "title has a new limit", "datasource has another default",
-                 "owner is new and required", "no longer takes pie", "Slack: Slack is gone"):
+                 "never_a_key is new and required", "no longer takes pie", "Slack: Slack is gone"):
         assert [s for s in said if part in s], part
     then = CONTRACT["options"]
     now = json.loads(json.dumps(then))

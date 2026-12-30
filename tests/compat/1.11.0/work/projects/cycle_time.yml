@@ -1,0 +1,38 @@
+id: work_cycle_time
+title: Cycle time
+description: Calendar days from the first start of work to the resolution, for tickets resolved in the period
+sources: shared
+parameters:
+  - {name: start, label: From, type: date}
+  - {name: end, label: To, type: date}
+ranges: [{start: start, end: end}]
+sql: |
+  with began as (
+    select ticket_id, min(changed_at) as began_at from ({{ snippet('status_changes') }}) c where to_group = 'In progress' group by ticket_id
+  ),
+  done as (
+    select w.project, w.team, date_diff('second', b.began_at, w.resolved) / 86400.0 as days
+    from ({{ snippet('work') }}) w
+    left join began b on b.ticket_id = w.id and b.began_at <= w.resolved
+    where cast(w.resolved as date) between coalesce(cast(:start as date), cast(now_utc as date) - 90)
+          and coalesce(cast(:end as date), cast(now_utc as date))   -- no period given, on the command line: 90 days
+  )
+  select project, team, count(days) as tickets, count(*) - count(days) as not_known,
+         round(median(days), 1) as median_days, round(quantile_cont(days, 0.9), 1) as p90_days
+  from done group by project, team
+result_columns:
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: median_days, label: Median (cal. days), type: number, measures: [max]}
+  - {name: p90_days, label: P90 (cal. days), type: number, measures: [max]}
+  - {name: tickets, label: Tickets measured, type: integer, measures: [sum]}
+  - {name: not_known, label: Tickets with no known start, type: integer, measures: [sum]}
+view:
+  chart: bar
+  rows: [team]
+  measures: [{field: median_days, aggregation: max}, {field: p90_days, aggregation: max}]
+readme: |
+  <p>Needs <code>status_changes</code>: without them no time is known, and the tickets are counted under <i>no known start</i>.
+  P90 is the 90th percentile: nine tickets in ten took less. Days are calendar days: weekends count.</p>
+  <p>The figures are worked out for each project and team. Medians cannot be added or averaged: a team that works on several
+  projects shows the highest of theirs until you filter on one project.</p>

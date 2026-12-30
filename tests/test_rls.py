@@ -1,5 +1,6 @@
 """Row-level security: access.yml `reader` values, bound as `:reader_<name>` (docs/design/row-level-security.md)."""
 
+import logging
 import shutil
 from pathlib import Path
 
@@ -7,7 +8,8 @@ import pytest
 import streamlit as st
 import yaml
 
-from yamlboard import access, settings
+from tests.conftest import db_url
+from yamlboard import access, engine, settings
 from yamlboard import query as q
 from yamlboard.access import Access
 from yamlboard.dialects import DIALECTS
@@ -316,7 +318,6 @@ def test_too_many_values_is_refused_before_any_query():
 
 
 def test_the_run_log_masks_reader_values(sales, caplog):
-    import logging
 
     caplog.set_level(logging.INFO, logger="yamlboard")
     r = report("select region from sales where region in (:reader_regions) and 'x' not in (:reader_email)")
@@ -515,3 +516,33 @@ def test_a_click_in_the_detail_reads_no_file(open_detail, monkeypatch):
     monkeypatch.setattr(access, "load", lambda folder: loads.append(folder) or real(folder))
     at, seen = open_detail(lambda folder: None)
     assert not at.exception and len(seen) == 2 and len(loads) <= 1
+
+
+@pytest.mark.parametrize("url", ["duckdb:///:memory:", "sqlite://", pytest.param("postgres", marks=pytest.mark.db("postgres"))])
+@pytest.mark.parametrize("sql", ["select * from nowhere where t in (:yb_r_mail_0)", "select cast(:yb_r_mail_0 as integer) + 1 / 0"])
+def test_the_run_log_of_a_query_that_fails_masks_reader_values(url, sql, caplog):
+    """SQLAlchemy's error holds every bind, and the database's own message may quote one."""
+    caplog.set_level(logging.INFO, logger="yamlboard")
+    asked = engine_for(db_url("postgres") if url == "postgres" else url)
+    try:
+        run(asked, q.Statement(sql, {"yb_r_mail_0": "ana@example.com"}))
+    except Exception as e:  # noqa: BLE001 — SQLite computes the second one
+        assert "ana@example.com" not in str(e).split("[SQL")[-1]
+        assert "failed after" in caplog.text
+    assert "<reader value>" in caplog.text and "ana@example.com" not in caplog.text
+
+
+def test_a_short_reader_value_is_masked_alone_in_an_error():
+    said = engine.without_reader_values("no 'a' in table a_b, at 12:1", {"yb_r_x_0": "a", "yb_r_x_1": 1, "p": "table"})
+    assert said == "no '<reader value>' in table a_b, at 12:<reader value>"
+
+
+def test_a_data_test_that_fails_does_not_print_a_reader_value(tmp_path, capsys):
+    (tmp_path / "datasources.yml").write_text("default: 'duckdb:///:memory:'\n")
+    (tmp_path / "r.yml").write_text(yaml.safe_dump({
+        "id": "r", "title": "R", "sql": "select 1 as n where 1 in (:reader_regions)", "fields": [{"name": "n", "type": "integer"}],
+        "tests": [{"row_count": {"min": 0}, "reader": {"values": {"regions": ["north-7"]}}}]}))
+    from yamlboard.cli import main
+    assert main(["test", str(tmp_path)]) == 1
+    said = "".join(capsys.readouterr())
+    assert "<reader value>" in said and "north-7" not in said

@@ -37,6 +37,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.RowCount, "tests[].row_count", "rowcount"),
     (schema.AsReader, "tests[].reader", "asreader"),
     (schema.FieldDef, "result_columns[]", "result_columns"),
+    (schema.LinkDef, "result_columns[].link", "link"),
     (schema.AggregationDef, "aggregations.NAME", "aggregation-functions"),
     (schema.Alert, "alerts[]", "alerts"),
     (schema.Condition, "alerts[].when", "alertswhen"),

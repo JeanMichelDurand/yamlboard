@@ -1,0 +1,3 @@
+# Sample data only: snippets/sources.yml makes it up in DuckDB, so the folder runs with no setup. Your tool's entry goes
+# here once you copy its adapter over snippets/: see docs/how-to/work-pack.md.
+default: "duckdb:///:memory:"

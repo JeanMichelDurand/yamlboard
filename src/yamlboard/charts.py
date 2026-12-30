@@ -745,7 +745,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
             base = alt.Chart().transform_filter(alt.FieldOneOfPredicate(field=MEASURE, oneOf=group))
             opts = _mark(mk, fmt.empty, axis)
             if bars:
-                name = f"yb_pick_{len(pickable)}"
+                name = f"yb_pick_{len(layers)}"  # the group's number: Altair 6 ends the name with it
                 pickable.append(name)
                 layer = base.mark_bar(**opts).properties(name=name)
             elif mk is ChartType.AREA:  # measures of different things: overlaid, not stacked
@@ -760,5 +760,5 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     if selectable and pickable:
         chart.params = [alt.TopLevelSelectionParameter(
             name=CLICK, select=alt.PointSelectionConfig(type="point", fields=[x], on="click", clear=False),
-            views=pickable)]
+            views=pickable[:1])]  # one is enough, as a click anywhere on the chart counts; two make Vega refuse the chart
     return chart

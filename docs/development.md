@@ -35,6 +35,11 @@ YAMLBOARD_TEST_REQUIRE=postgres,timescale,mariadb,oracle \
   uv run pytest -m db
 ```
 
+`tests/test_influxdb.py` has a test on each InfluxDB, which writes a few points and reads them back:
+`YAMLBOARD_TEST_INFLUXDB3_URL` and `YAMLBOARD_TEST_INFLUXDB3_TOKEN` (an admin token; it creates the database
+`yamlboard_test`), `YAMLBOARD_TEST_INFLUXDB2_URL` and `YAMLBOARD_TEST_INFLUXDB2_TOKEN` (organization `acme`, with a bucket
+`yamlboard_test`). CI does not run them.
+
 CI (`tests`) runs on every push and pull request: the lint; the tests on Python 3.10, 3.13 and 3.14 with DuckDB 1.x, and on
 Python 3.13 with DuckDB 2.x; the tests on Python 3.10 with every dependency at the lowest version `pyproject.toml`
 allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreSQL 17, TimescaleDB 2.32 and MariaDB 11.4 as service

@@ -20,7 +20,6 @@ from pydantic import (
     AliasChoices,
     BaseModel,
     ConfigDict,
-    PrivateAttr,
     StrictFloat,
     ValidationError,
     ValidationInfo,
@@ -317,6 +316,27 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True, frozen=True)
 
 
+class LinkDef(BaseModel):
+    """A link from a field's values to another report, filtered on them. The target applies its own rights: a reader who
+    may not open it sees no link."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, json_schema_extra={"anyOf": [
+        {"required": [k], "properties": {k: {"minProperties": 1}}} for k in ("filters", "parameters")]})  # ``_some``
+
+    report: str = F(min_length=1, description="The `id` of the report it opens")
+    filters: dict[str, str] = F({}, description="The target's filterable fields, each with the field of this report whose "
+                                                "value on the row it is filtered on: `{customer_id: customer_id}`")
+    parameters: dict[str, str] = F({}, description="The target's parameters, each with the field of this report that gives "
+                                                   "its value")
+    label: str = F("", max_length=60, description="What the link says when pointed at; default: `Open` and the target's title")
+
+    @model_validator(mode="after")
+    def _some(self) -> LinkDef:
+        if not self.filters and not self.parameters:
+            raise ValueError("give `filters` or `parameters`: what the target is filtered on")
+        return self
+
+
 class FieldDef(_Model):
     """A column of the report's SQL result, and what users may do with it."""
 
@@ -344,6 +364,7 @@ class FieldDef(_Model):
     exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
     colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
                                                '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
+    link: LinkDef | None = F(None, description="Makes its values links to another report, filtered on them")
 
     @model_validator(mode="before")
     @classmethod
@@ -1126,7 +1147,8 @@ class SourceDef(_Strict):
     sql: str | None = F(None, description="The query, in that database's SQL; `:name` binds a parameter of the report, "
                                           "`:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` "
                                           "inserts a snippet")
-    request: rest.Request | None = F(None, description="What to ask of a REST or GraphQL API, in place of `sql`")
+    request: rest.Request | None = F(None, description="What to ask of a REST or GraphQL API, or of InfluxDB, in place "
+                                                     "of `sql`")
     types: dict[str, FieldType] = F({}, description="The type of a column its datasource does not say, by column name: "
                                                     "a date SQLite keeps as text, a column that can be all empty")
     max_rows: int = F(SOURCE_ROWS, gt=0, strict=True,
@@ -1214,12 +1236,6 @@ class Report(_Model):
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
-    _shares: bool = PrivateAttr(False)
-
-    @property
-    def shares_sources(self) -> bool:
-        """Its ``sources`` are the folder's (``sources: shared``)."""
-        return self._shares
 
     @field_validator("sources", mode="before")
     @classmethod
@@ -1357,6 +1373,10 @@ class Report(_Model):
             if (self.gantt.planned_start is None) != (self.gantt.planned_end is None):
                 problems.append("gantt: planned_start and planned_end go together")
 
+        for f in self.field_map.values():
+            for source in (*f.link.filters.values(), *f.link.parameters.values()) if f.link else ():
+                if source not in self.field_map:
+                    problems.append(f"link of field {f.name!r}: {source!r} is not a field of this report")
         if not problems:  # the filter checks read the fields: only once they are sound
             from yamlboard.query import (  # query imports this module
                 Filter,
@@ -1589,7 +1609,7 @@ def shared_sources(shared: sn.Shared) -> dict[str, SourceDef]:
             raise SharedSourcesError(f"{path}: {'; '.join(problems)}")
         shared.read = found
         return found
-    except FileNotFoundError as e:
+    except (FileNotFoundError, NotADirectoryError) as e:
         raise ReportError(f"sources: shared reads {sn.SOURCES}, and there is none in {path.parents[1]}") from e
 
 
@@ -1627,8 +1647,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
         raise ReportError(f"{source}: invalid YAML: {e}") from e
     if not isinstance(data, dict):
         raise ReportError(f"{source}: expected a mapping at the top level")
-    shares = data.get("sources") == SHARED and isinstance(shared, sn.Shared)
-    if shares:
+    if data.get("sources") == SHARED and isinstance(shared, sn.Shared):
         try:
             data = {**data, "sources": shared_sources(shared)}
         except SharedSourcesError:
@@ -1637,9 +1656,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
             raise ReportError(f"{source}: {e}") from e
     data = _expand_snippets(data, text, source, shared or {})
     try:
-        report = Report.model_validate(data)
-        report._shares = shares
-        return report
+        return Report.model_validate(data)
     except ValidationError as e:
         details = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg']}" for err in e.errors())
         raise ReportError(f"{source}: {details}") from e
