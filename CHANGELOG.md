@@ -13,6 +13,10 @@
 ### Fixed
 - `yamlboard validate`, `check` and `test` on a folder that is not there passed and said nothing. They now say so and return 1.
   `yamlboard run` warns, and starts as before.
+- In the project and support pack with the GitHub adapter, an issue opened more than 180 days ago was *without an answer* even if
+  somebody had answered it, as older comments are not read, and a later comment could pass for its first answer. These issues are
+  left out of the first answers, and *Oldest without an answer* says how many open ones may be waiting. Copy `examples/work` and the
+  adapter again to have it. An adapter of your own needs no change.
 
 ## 1.11.0 (2026-12-30)
 

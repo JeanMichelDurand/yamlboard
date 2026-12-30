@@ -3,10 +3,17 @@ title: Oldest without an answer
 description: Open tickets that nobody has answered yet, the oldest first
 sources: shared
 sql: |
+  with t as (
+    select *, count(*) filter (first_answered is not null or first_answer = 'Answered') over (partition by project) > 0 as has_answers
+    from ({{ snippet('work') }}) w
+  )
   select key, title, project, team, type, priority, assignee, created, date_diff('hour', created, now_utc) as waiting_hours
-  from (select *, count(first_answered) over (partition by project) > 0 as has_answers from ({{ snippet('work') }}) w) t
-  where is_open and first_answered is null and has_answers
-  order by created
+  from t where is_open and first_answered is null and first_answer is null and has_answers
+  union all   -- one line a project, which has no waiting time: how many open tickets may be waiting too
+  select count(*) || ' not known (' || project || ')', 'Open tickets left out: the tool does not say whether they had an answer',
+         project, 'None', 'None', 'None', null, null, null
+  from t where is_open and first_answer = 'Not known' group by project
+  order by created nulls last
 result_columns:
   - {name: key, label: Ticket, filterable: true, groupable: true}
   - {name: title, label: Title, filterable: true}
@@ -19,6 +26,8 @@ result_columns:
   - {name: priority, label: Priority, filterable: true, groupable: true}
 view: {chart: bar, rows: [key], measures: [{field: waiting_hours, aggregation: max}], sort_by_value: true}
 readme: |
-  <p>Needs <code>first_answered</code>: a project where no ticket has one is left out, as its tool does not say. The assignee is
+  <p>Needs <code>first_answered</code>: a project where no ticket has one is left out, as its tool does not say. A line such as
+  <i>12 not known (Website)</i> counts the open tickets left out because nobody can tell whether they had an answer, for instance opened
+  before the first answers that the tool gave; a filter on the team, the type or the priority hides that line. The assignee is
   shown so that somebody answers. To leave names out, delete the line of <code>assignee</code> in <code>result_columns</code>, and the
   column in <code>sql</code>.</p>

@@ -51,7 +51,7 @@ events:                       # closed, reopened, labelled: the whole history of
       label: label.name
       created_at: {path: created_at, type: timestamp}
     paging: {type: link_header}
-comments:
+comments:                     # another number of days: write it in tickets.sql too
   datasource: github
   request:
     path: /repos/OWNER/REPOSITORY/issues/comments

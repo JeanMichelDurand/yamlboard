@@ -49,7 +49,8 @@ def read(folder: Path, sql: str) -> list[dict]:
 
 def model(folder: Path) -> dict[str, list[tuple]]:
     """The columns of each table of the model, and their types. Oracle gives names in capitals, which DuckDB reads alike."""
-    return {name: [(c["column_name"].lower(), c["column_type"]) for c in read(folder, f"describe {{{{ snippet('{name}') }}}}")]
+    return {name: [(c["column_name"].lower(), c["column_type"]) for c in read(folder, f"describe {{{{ snippet('{name}') }}}}")
+                   if c["column_name"] != "first_answer"]   # the one that may be left out
             for name in MODEL}
 
 
@@ -232,8 +233,8 @@ def event(number, kind, days, label=None) -> dict:
             **({"label": {"name": label}} if label else {})}
 
 
-def comment(number, login, hours, association="NONE", kind="User") -> dict:
-    return {"id": 1, "issue_url": f"https://api.github.com/repos/acme/shop/issues/{number}", "created_at": iso(days=10, hours=-hours),
+def comment(number, login, hours, association="NONE", kind="User", days=10) -> dict:
+    return {"id": 1, "issue_url": f"https://api.github.com/repos/acme/shop/issues/{number}", "created_at": iso(days=days, hours=-hours),
             "user": {"login": login, "type": kind}, "author_association": association}
 
 
@@ -262,7 +263,7 @@ def github(server, tmp_path, monkeypatch):  # noqa: F811
                         'rel="next"'} if page * 2 < len(all_rows) else {}
         return 200, more, all_rows[2 * page - 2:2 * page]
 
-    server.answer = answer
+    server.answer, server.lists, server.issues = answer, lists, issues
     monkeypatch.setenv("GITHUB_TOKEN", "a-token-of-the-tests")
     out = pack(tmp_path, "github")
     ds = (out / "datasources.yml").read_text("utf-8")
@@ -291,6 +292,24 @@ def test_the_first_answer_on_github_is_a_member_s(github):
     assert [r["answer_median"] for r in rows("support_times", github) if r["answered"]] == [5.0]
 
 
+def test_an_issue_older_than_the_comments_read_is_not_called_unanswered(github, server):  # noqa: F811
+    """GitHub gives the comments of the last 180 days: #1, open for 400, may have been answered before them."""
+    found = rows("support_unanswered", github)
+    assert [(r["key"], r["waiting_hours"]) for r in found] == [
+        ("#3", 240), ("#4", 240), ("#6", 240), ("1 not known (acme/shop)", None)]
+    (github / "snippets" / "targets.sql").write_text("select 'High' as priority, 4 as first_answer_hours, 24 as resolution_hours", "utf-8")
+    assert [r["key"] for r in rows("support_targets", github) if r["target"] == "First answer"] == ["#2"]   # #1 is not late
+
+    # A member's comment in the 180 days says that it had an answer, not that this was the first
+    comments = server.lists["/repos/acme/shop/issues/comments"](None)
+    server.lists["/repos/acme/shop/issues/comments"] = lambda c: [*comments, comment(1, "ana", 0, "MEMBER", days=20)]
+    sources.forget()
+    one = tickets(github)["#1"]
+    assert (one["first_answered"], one["first_answer"]) == (None, "Answered")
+    assert [r["key"] for r in rows("support_unanswered", github)] == ["#3", "#4", "#6"]
+    assert cli.main(["test", str(github)]) == 0
+
+
 def test_the_reports_on_github(github):
     assert [(r["tickets"], r["median_days"]) for r in rows("work_cycle_time", github)] == [(1, 5.0)]
     assert by(rows("support_reopened", github), "key", value="times_reopened") == {"#2": 1}
@@ -306,6 +325,39 @@ def test_a_dashboard_s_reports_ask_github_once(github, server):  # noqa: F811
 
 # --- ServiceNow ----------------------------------------------------------------------------------------------------
 
+WHERE = "of the filter"   # the key of what a query looks at and the answer does not hold
+
+
+def history(n, *states) -> list[dict]:
+    """``states``: (name, days ago it started). Each record is written again when its state ends, the last one is not."""
+    ends = [days for _, days in states[1:]] + [states[-1][1]]
+    return [{WHERE: {"definition.name": "Incident State Duration", "sys_updated_on": kept(days=end)}, "sys_id": f"m{n}{i}", "id": f"s{n}",
+             "value": name, "start": kept(days=days)} for i, ((name, days), end) in enumerate(zip(states, ends, strict=True))]
+
+
+def sla(n, task, days, hours=0) -> dict:
+    return {WHERE: {"sla.target": "response", "stage": "completed", "sys_updated_on": kept(days=days, hours=hours)}, "sys_id": f"a{n}",
+            "task": f"s{task}", "end_time": kept(days=days, hours=hours)}
+
+
+def kept_by(query: str, row: dict) -> bool:
+    """An encoded query as ServiceNow reads it: `^OR` joins the condition to the one before it, `^` a new one to all."""
+    every = []
+    for part in query.split("^"):
+        if part.startswith("ORDERBY"):
+            continue
+        name, op, value = re.fullmatch(r"(?:OR)?([a-z_.]+)(>=|=)(.*)", part).groups()
+        if value == "javascript:gs.daysAgoStart(180)":
+            value = kept(days=180)[:10] + " 00:00:00"
+        got = row[WHERE][name]      # a KeyError: a field that this stand-in does not know
+        true = got >= value if op == ">=" else got == value
+        if part.startswith("OR"):
+            every[-1] = every[-1] or true
+        else:
+            every.append(true)
+    return all(every)
+
+
 def shown(value, name=None) -> dict:
     """A value as ``sysparm_display_value=all`` gives it. The one shown is in the account's language and zone: never read a time there."""
     return {"value": value or "", "display_value": name if name is not None else f"shown {value}" if value else ""}
@@ -316,7 +368,8 @@ def kept(**kw) -> str:
 
 
 def incident(n, state, priority="3 - Moderate", opened=10, resolved=None, closed=None, **over) -> dict:
-    return {"sys_id": shown(f"s{n}"), "number": shown(f"INC{n}"), "short_description": shown(f"Incident {n}"), "state": shown("9", state),
+    return {WHERE: {"active": "false" if closed is not None else "true", "sys_updated_on": kept(days=closed if closed is not None else 0)},
+            "sys_id": shown(f"s{n}"), "number": shown(f"INC{n}"), "short_description": shown(f"Incident {n}"), "state": shown("9", state),
             "priority": shown(priority[0], priority), "category": shown("network", "Network"), "assignment_group": shown("g1", "Desk"),
             "assigned_to": shown("u1", "Fay"), "caller_id": shown("u2", "Gil"), "opened_at": shown(kept(days=opened)),
             "resolved_at": shown(resolved is not None and kept(days=resolved)), "closed_at": shown(closed is not None and kept(days=closed)),
@@ -326,27 +379,28 @@ def incident(n, state, priority="3 - Moderate", opened=10, resolved=None, closed
 @pytest.fixture
 def servicenow(server, tmp_path, monkeypatch):  # noqa: F811
     """The pack on a stand-in for ServiceNow's Table API, which gives its lists two rows a page."""
-    def state(n, i, name, days):
-        return {"sys_id": f"m{n}{i}", "id": f"s{n}", "value": name, "start": kept(days=days)}
-
     tables = {
         "incident": [incident(1, "Closed", "1 - Critical", resolved=6, closed=1), incident(2, "On Hold"),
                      incident(3, "New", assigned_to=shown(""), assignment_group=shown("")), incident(4, "Canceled", closed=7),
                      incident(5, "Resolved", resolved=2, due_date=shown(kept(days=3)))],
-        "metric_instance": [state(1, 0, "New", 10), state(1, 1, "In Progress", 9), state(1, 2, "On Hold", 8), state(1, 3, "Resolved", 7.5),
-                            state(1, 4, "In Progress", 7), state(1, 5, "Resolved", 6), state(1, 6, "Closed", 1), state(2, 0, "New", 10),
-                            state(2, 1, "On Hold", 4)],
-        "task_sla": [{"sys_id": "a1", "task": "s1", "end_time": kept(days=10, hours=-3)}, {"sys_id": "a2", "task": "s1", "end_time": kept(days=9)}]}
+        "metric_instance": [*history(1, ("New", 10), ("In Progress", 9), ("On Hold", 8), ("Resolved", 7.5), ("In Progress", 7), ("Resolved", 6),
+                                     ("Closed", 1)), *history(2, ("New", 10), ("On Hold", 4))],
+        "task_sla": [sla(1, 1, 10, -3), sla(2, 1, 9)]}
 
     def answer(call):
         if call.path == "/oauth_token.do":
             return 200, {}, {"access_token": "a-token", "expires_in": 1799}
-        found = tables[call.path.removeprefix("/api/now/table/")]
+        tasks = {i["sys_id"]["value"]: i[WHERE] for i in tables["incident"]}
+        found = []
+        for row in tables[call.path.removeprefix("/api/now/table/")]:
+            if "task" in row:
+                row = row | {WHERE: row[WHERE] | {f"task.{k}": v for k, v in tasks[row["task"]].items()}}
+            if kept_by(call.query["sysparm_query"], row):
+                found.append({k: v for k, v in row.items() if k != WHERE})
         first, size = int(call.query["sysparm_offset"]), 2
-        assert "javascript:gs.daysAgoStart(180)" in call.query["sysparm_query"]
         return 200, {"X-Total-Count": str(len(found))}, {"result": found[first:first + size]}
 
-    server.answer = answer
+    server.answer, server.tables = answer, tables
     monkeypatch.setenv("SERVICENOW_CLIENT_ID", "an-id-of-the-tests")
     monkeypatch.setenv("SERVICENOW_CLIENT_SECRET", "a-secret-of-the-tests")
     out = pack(tmp_path, "servicenow")
@@ -375,6 +429,39 @@ def test_the_reports_on_servicenow(servicenow):
     assert {r["key"] for r in rows("support_unanswered", servicenow)} == {"INC2", "INC3"}
     looks = {r["what"] for r in rows("work_check", servicenow) if r["verdict"] == "Look"}
     assert looks == {'Priority "1 - Critical" without a target', 'Priority "3 - Moderate" without a target'}
+
+
+def test_an_old_answer_of_an_open_incident_is_read(servicenow, server):  # noqa: F811
+    """INC2 was answered 249 days ago, long before the days that the history is read from."""
+    server.tables["incident"][1] = incident(2, "On Hold", opened=250)
+    server.tables["incident"].append(incident(6, "Closed", opened=300, resolved=8, closed=1))
+    server.tables["task_sla"] += [sla(3, 2, 249), sla(4, 6, 299)]
+    assert {r["key"] for r in rows("support_unanswered", servicenow)} == {"INC3"}
+    found = tickets(servicenow)
+    assert str(found["INC2"]["first_answered"])[:19] == kept(days=249) and str(found["INC6"]["first_answered"])[:19] == kept(days=299)
+
+
+def test_an_incident_whose_first_states_are_not_read_has_no_cycle_time(servicenow, server, capsys):  # noqa: F811
+    """Its cycle time would start at the first state read, and its reopenings before it would be missing."""
+    server.tables["incident"] += [
+        incident(6, "Closed", opened=300, resolved=10, closed=1), incident(7, "Closed", opened=300, resolved=20, closed=2),
+        incident(8, "In Progress", opened=300), incident(9, "Resolved", opened=300, resolved=5)]
+    server.tables["metric_instance"] += [
+        *history(6, ("New", 300), ("In Progress", 250), ("On Hold", 200), ("In Progress", 150), ("Resolved", 10), ("Closed", 1)),
+        *history(7, ("New", 300), ("In Progress", 290), ("Resolved", 280), ("In Progress", 270), ("Resolved", 20), ("Closed", 2)),
+        *history(8, ("New", 300), ("In Progress", 299)),                                                      # none is read
+        *history(9, ("New", 300), ("In Progress", 100), ("Resolved", 5))]                                      # all are
+    assert {r["key"]: str(r["first_state"])[:10] for r in rows("servicenow_history", servicenow)} == {
+        "INC6": kept(days=200)[:10], "INC7": kept(days=270)[:10], "INC8": "None"}
+    assert [(r["tickets"], r["not_known"], r["median_days"]) for r in rows("work_cycle_time", servicenow)] == [(2, 4, 49.0)]   # 3 and 95
+    assert by(rows("support_reopened", servicenow), "key", value="times_reopened") == {"INC1": 1, "INC9": 0}
+    assert cli.main(["test", str(servicenow)]) == 0, capsys.readouterr()   # an incident open for long is no error
+
+
+def test_without_the_metric_no_history_is_called_cut(servicenow, server):  # noqa: F811
+    server.tables["incident"][1] = incident(2, "On Hold", opened=250)
+    server.tables["metric_instance"].clear()
+    assert rows("servicenow_history", servicenow) == [] and rows("support_reopened", servicenow) == []
 
 
 # --- Jira ----------------------------------------------------------------------------------------------------------

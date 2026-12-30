@@ -30,7 +30,8 @@ incidents:
       due_date: {path: due_date.value, type: timestamp}
       parent: parent_incident.value
     paging: {type: offset, offset: sysparm_offset, limit: sysparm_limit, size: 1000, total_header: X-Total-Count, hidden_rows: true}
-states:                       # the time spent in each state, which ServiceNow's metric "Incident State Duration" records
+states:                       # the time spent in each state, which ServiceNow's metric "Incident State Duration" records. Those
+                              # that ended earlier are not read: cut_short.sql finds the incidents that miss some
   datasource: servicenow
   request:
     path: /api/now/table/metric_instance
@@ -47,12 +48,13 @@ states:                       # the time spent in each state, which ServiceNow's
       state_name: value
       started_at: {path: start, type: timestamp}
     paging: {type: offset, offset: sysparm_offset, limit: sysparm_limit, size: 1000, total_header: X-Total-Count, hidden_rows: true}
-answers:                      # the SLAs of the first answer: those whose target is "Response"
+answers:                      # the SLAs of the first answer, those whose target is "Response", of the incidents read above, whatever
+                              # the age of the answer. `^OR` joins the two conditions beside it only: a and b and (c or d)
   datasource: servicenow
   request:
     path: /api/now/table/task_sla
     query:
-      sysparm_query: 'sla.target=response^stage=completed^sys_updated_on>=javascript\:gs.daysAgoStart(180)^ORDERBYsys_id'
+      sysparm_query: 'sla.target=response^stage=completed^task.active=true^ORtask.sys_updated_on>=javascript\:gs.daysAgoStart(180)^ORDERBYsys_id'
       sysparm_fields: sys_id,task,end_time
       sysparm_display_value: "false"
       sysparm_exclude_reference_link: "true"

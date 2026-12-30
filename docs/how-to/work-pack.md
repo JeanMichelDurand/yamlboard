@@ -43,6 +43,7 @@ the folder `snippets/`. A report is never edited.
 | `assignee`, `requester` | optional | names |
 | `start`, `due` | optional | dates |
 | `first_answered` | optional | a timestamp in UTC |
+| `first_answer` | may be left out | for a ticket with no `first_answered` because the tool does not say when: `Answered`, or `Not known`. *Oldest without an answer* leaves both out, and counts the open ones not known |
 | `estimate_hours`, `spent_hours` | optional | `spent_hours` is the ticket's total, used when `time_logged` has no row for it |
 | `parent`, `url` | optional | no report reads them yet |
 
@@ -50,7 +51,7 @@ the folder `snippets/`. A report is never edited.
 `person`. **`people`**: `person`, `team`; it gives a team to the tickets that have none, through their assignee. These three may
 have no row at all.
 
-An optional column stays in the `SELECT`, as NULL: `cast(null as date) as due`.
+An optional column stays in the `SELECT`, as NULL: `cast(null as date) as due`. Only `first_answer` may be left out.
 
 ### Without the optional parts
 
@@ -101,7 +102,9 @@ The adapter `github` reads the issues of one repository through GitHub's REST AP
 
 - In `sources.yml`, write your repository in the four paths.
 - In `labels.sql`, write your labels. GitHub has no priority and no "in progress": labels say them.
-- The first answer is the first comment by a member of the project who is neither the author nor a bot.
+- The first answer is the first comment by a member of the project who is neither the author nor a bot. Comments are read
+  from 180 days ago, so for an issue opened before, the date of the first answer is not given. *Oldest without an answer* leaves these
+  issues out, and says how many open ones had no answer in the 180 days.
 - GitHub has no estimate, no time log and no start: these columns are empty. The due date is the milestone's.
 - **Requests**: a page is 100 rows. 1,000 issues, 2,000 comments and 6,000 events are about 90 requests for all the reports,
   kept an hour (`cache: 1h`). The events cannot be asked from a date: past 20,000 (200 pages), the reports stop with an error.
@@ -121,8 +124,9 @@ The adapter `servicenow` reads the incidents through the Table API. Sign in as [
 - In `targets.sql`, write your priorities as ServiceNow shows them, such as `1 - Critical`.
 - The team is the assignment group. Every incident is in the project *Support*, on which the dashboard *Support* opens.
 - **History**: the metric *Incident State Duration*, which gives the cycle time and the reopened incidents. If your instance does not
-  record it, both are empty.
-- **First answer**: the end of the SLA whose target is *Response*. Without such an SLA, it is empty.
+  record it, both are empty. The states that ended in the last 180 days are read. An incident opened before, whose first states are
+  missing, has **no cycle time rather than a wrong one**, and is not in *Reopened tickets*: *ServiceNow: history cut short* lists them.
+- **First answer**: the end of the SLA whose target is *Response*, whatever its age. Without such an SLA, it is empty.
 - The account needs to read `incident`, `metric_instance` and `task_sla`. If the last two are refused, the reports stop: delete the
   source, and return no row or NULL in `status_changes.sql` and `tickets.sql`, as their first lines say of the model.
 - **Requests**: a page is 1,000 rows, so 5,000 incidents with 20,000 states and 5,000 answers are about 30 requests an hour for all
@@ -131,8 +135,9 @@ The adapter `servicenow` reads the incidents through the Table API. Sign in as [
 !!! warning
     **This has never run on a real ServiceNow.** It was tested on made-up answers. The paging and the dates follow
     [the ServiceNow page](servicenow.md); [the metric][metric] and [`gs.daysAgoStart`][days] were read in search extracts of
-    ServiceNow's documentation. The names of the states and the fields of the SLA (`sla.target`, `stage`, `end_time`) are written from
-    memory. A condition that ServiceNow does not understand is ignored, so compare the counts of *Check of the model* with the lists
+    ServiceNow's documentation. That `^OR` joins only the two conditions beside it comes from [the same guide][days]; the query of
+    `answers` needs it. The names of the states and the fields of the SLA (`sla.target`, `stage`, `end_time`, `task.active`,
+    `task.sys_updated_on`) are written from memory. A condition that ServiceNow does not understand is ignored, so compare the counts of *Check of the model* with the lists
     in ServiceNow before you rely on a report.
 
 [metric]: https://docs.servicenow.com/bundle/washingtondc-platform-administration/page/use/reporting/concept/c_MetricInstance.html
@@ -158,6 +163,8 @@ an issue is spread over many tables. As it stands, it is for Cloud.
 5. **Your priorities**, in `targets.sql`.
 
 - **Statuses**: Jira puts each one in a category, to do, in progress or done, which the adapter reads. Correct one in `status_group.sql`.
+  **A status deleted from Jira since** has no category: a change to it or from it is left out, without a word. An issue that started
+  or was reopened through such a status has a wrong cycle time or number of reopenings.
 - **First answer**: *Time to first response*, of Jira Service Management. Without it, it is empty.
 - **History**: it comes inside each issue. Users report that Cloud gives only a part of a long one. An issue whose history is cut short
   has **no cycle time rather than a wrong one**: *Jira: history cut short* lists these issues, and `yamlboard test` fails while there is

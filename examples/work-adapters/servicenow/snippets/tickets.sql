@@ -1,6 +1,6 @@
 -- THE MODEL, tickets (docs/how-to/work-pack.md). `Support` is the project that the dashboard of that name opens on.
 -- Without SLAs on the first answer, first_answered stays empty, and the reports say so.
-select sys_id as id, number as key, coalesce(title, '(no title)') as title, opened_at as created, state_name as status, status_group,
+select sys_id as id, number as key, coalesce(nullif(title, ''), '(no title)') as title, opened_at as created, state_name as status, status_group,
        case when status_group = 'Done' then coalesce(resolved_at, closed_at) end as resolved,
        'Support' as project, nullif(team, '') as team, nullif(category, '') as type, nullif(priority, '') as priority,
        nullif(assignee, '') as assignee, nullif(requester, '') as requester, cast(null as date) as start,
