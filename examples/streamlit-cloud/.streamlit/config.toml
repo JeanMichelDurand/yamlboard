@@ -1,0 +1,21 @@
+# What `yamlboard run` gives Streamlit when there is no theme.yml (names.OWN_THEME; tests/test_streamlit_cloud.py compares them).
+[browser]
+gatherUsageStats = false        # Community Cloud turns it on again, whatever is written here
+
+[client]
+toolbarMode = "viewer"
+
+[runner]
+postScriptGC = false
+
+[theme]
+base = "light"
+primaryColor = "#174D98"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EEF3F8"
+textColor = "#0B0B0B"
+linkColor = "#0054A3"
+greenTextColor = "#0E6B2B"
+redTextColor = "#A8323A"
+yellowTextColor = "#7A5A04"
+orangeTextColor = "#A84A00"

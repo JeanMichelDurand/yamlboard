@@ -4,6 +4,8 @@ For the maintainer. PyPI, the GitHub release and the container image are made by
 through other projects' repositories, by a pull request that a person opens. **None has been submitted yet.** Nothing in this
 folder sends anything.
 
+The curated lists on GitHub that could name yamlboard, their rules and our entries: [awesome-lists.md](awesome-lists.md).
+
 ## Fill in a release
 
 Once a release is out on GitHub and on PyPI, with its tag checked out:

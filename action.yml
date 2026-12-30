@@ -26,7 +26,7 @@ inputs:
   version:
     description: >-
       The yamlboard version to install from PyPI (1.5.0 or later). Empty means the code of the action's own ref,
-      so @v1.13.0 installs yamlboard 1.13.0.
+      so a tag installs its own version.
     default: ""
   check:
     description: >-
