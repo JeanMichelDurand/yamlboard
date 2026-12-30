@@ -9,7 +9,8 @@
 - **Dashboards by email.** With the storage and `people` in `channels.yml`, *Send this dashboard* sends it once, or
   every day, week or month. `yamlboard send`, which your cron starts, computes each message with the rights and the
   row-level security of who receives it, or does not send it. The storage's tables move to version 3; an older version of
-  the board can still use them. See `docs/how-to/send-dashboards.md`.
+  the board can still use them. **If another database user than the board's runs `yamlboard store upgrade`, run the `grant` lines
+  of `docs/how-to/storage.md` again after it**, or *Delete my data* fails and the storage pauses. See `docs/how-to/send-dashboards.md`.
 - **Alerts that readers set.** *Alert me* on a report asks for an email when one of its numbers crosses a limit, on the rows
   filtered on the page. `yamlboard alert`, given the storage, checks it with the rights and the row-level security of whoever set
   it. An alert that can no longer be checked says so on the board, and to its person by email once. Off without `people` in

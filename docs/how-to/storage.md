@@ -93,7 +93,9 @@ yamlboard store downgrade --to N          # says what it would delete; --yes doe
     grant select, insert, update, delete on all tables in schema public to board;
     ```
 
-    The storage says so when a right is missing.
+    Run the two `grant` lines again after each `store upgrade` that makes tables: they give rights on the tables that exist then.
+    Without it, the new features fail and so does *Delete my data*, and the storage pauses, for the old tables too. It says which
+    right is missing.
 
 - **Going back to an older yamlboard**: stop the board, run `yamlboard store downgrade --to N` with the newer version,
   then install the older one. `--to 0` deletes every table.
@@ -135,7 +137,7 @@ The tables hold personal data. Say so in your records, and to the people who use
 Never stored: a report's SQL or its results, a password or a token, a person's rights or
 [row-level security](../concepts/row-level-security.md) values; nor their groups, unless the board writes to people.
 
-- **On a board that writes to people**, the groups and roles are those of the last sign-in: each one replaces them, and they stay as long as the
+- **On a board that writes to people, or posts dashboards to Slack or Teams for them**, the groups and roles are those of the last sign-in: each one replaces them, and they stay as long as the
   person does, though nothing is computed with them after 30 days (or `sign_in_days`). *Delete my data* and `yamlboard store
   forget` remove them with the rest.
 - **How long**: someone who has not opened the board, or changed anything on it, for 365 days is deleted, with

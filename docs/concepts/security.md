@@ -119,8 +119,9 @@ email when the provider vouches for it and, with Microsoft, their tenant. The bi
 on. Reader values of row-level security are masked.
 
 **What does it keep of a sign-in?** Nothing in its [storage](../how-to/storage.md#personal-data) but who the person is, unless the board
-[writes to people](../how-to/send-dashboards.md): it then keeps the domain, tenant, groups and roles of their last sign-in, to
-compute what they are sent. They are deleted with the person, after 365 days without a visit by default, or at once with *Delete my data*.
+[writes to people](../how-to/send-dashboards.md), or posts dashboards to Slack or Teams for them (`people` or `dashboards` in
+`channels.yml`): it then keeps the domain, tenant, groups and roles of their last sign-in, to
+compute what they are sent and check who may send. They are deleted with the person, after 365 days without a visit by default, or at once with *Delete my data*.
 
 **How long are logs kept?** Files rotate at 10 MB and five old ones are kept: a size, not a duration. With
 `--log-dir -` the log goes to standard output and your platform decides.

@@ -308,8 +308,8 @@ def _own_data(slot: DeltaGenerator) -> None:
     """*Your data*, in ``slot``: what the storage keeps of this person, and the button that deletes it."""
     with slot.popover(":material/manage_accounts:", type="tertiary", help="Your data on this board"):
         st.markdown("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
-                    "last visit." + (" To write to people, also your alerts, the dashboards you send and to whom, and the "
-                                     "groups and roles of your last sign-in." if sends_dashboards() is not None or posts_to() else ""))
+                    "last visit." + (" To send dashboards and alerts, also those you ask for, to whom, and the domain, "
+                                     "organisation, groups and roles of your last sign-in." if sends_dashboards() is not None or posts_to() else ""))
         st.checkbox("Also delete the dashboards I shared", key="yb:forget_shared",
                     help="Otherwise they stay for the others, without your name.")
         st.button("Delete my data and sign out", key="yb:forget", on_click=_forget)
