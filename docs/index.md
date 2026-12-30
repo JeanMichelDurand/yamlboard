@@ -37,6 +37,7 @@ fields the report allows, and nothing else. Open source (MIT), Python.
 | Look up a key | [Report YAML reference](reference/report-yaml.md) |
 | Compare it with Superset, Metabase, Lightdash, Grafana, Rill, dbt Charts, Evidence, Redash or Streamlit | [Compared with](compare/index.md) |
 | Try a ready-made report pack | The [examples gallery](how-to/gallery.md), opened in one click from lite |
+| Do one useful thing in ten minutes | The [blog](blog/index.md) |
 | See what comes next | The [roadmap](https://github.com/JeanMichelDurand/yamlboard/blob/main/ROADMAP.md) |
 | Try it with nothing installed | [yamlboard lite](https://jeanmicheldurand.github.io/yamlboard/), in your browser: your file stays on your machine |
 

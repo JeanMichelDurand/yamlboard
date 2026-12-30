@@ -28,6 +28,16 @@ theme:
     - content.code.copy
     - toc.follow
 
+plugins:
+  - search
+  - blog:                    # the articles of docs/blog/posts/; packaging/blog_feed.py writes their RSS feed
+      post_url_format: "{slug}"
+      archive: false
+      categories: false
+
+hooks:
+  - packaging/blog_feed.py
+
 extra_css:
   - stylesheets/extra.css
 
@@ -143,4 +153,5 @@ nav:
       - Evidence: compare/evidence.md
       - Redash: compare/redash.md
       - Streamlit: compare/streamlit.md
+  - Blog: blog/index.md
   - Development: development.md

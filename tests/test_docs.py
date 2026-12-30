@@ -12,6 +12,7 @@ from yamlboard.names import DIALECT_NAMES
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = sorted(p for p in (ROOT / "docs").rglob("*.md") if "design" not in p.relative_to(ROOT / "docs").parts)   # mkdocs.yml leaves design/ out
+POSTS = [p for p in PAGES if p.parent == ROOT / "docs" / "blog" / "posts"]
 
 
 def front_matter(page: Path) -> dict:
@@ -33,7 +34,7 @@ def test_every_page_has_a_title_and_a_description():
 
 def test_every_page_is_in_the_navigation():
     nav = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
-    for page in PAGES:
+    for page in (p for p in PAGES if p not in POSTS):     # the blog lists its posts
         assert page.relative_to(ROOT / "docs").as_posix() in nav, f"{page.relative_to(ROOT)} is not in mkdocs.yml's nav"
 
 
@@ -74,7 +75,8 @@ def test_the_pinned_versions_are_the_last_release():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     released = re.findall(r"^## (\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)$", changelog, re.MULTILINE)
     latest = max(released, key=lambda v: tuple(map(int, v.split("."))))
-    files = [ROOT / "README.md", *PAGES, *(p for p in sorted((ROOT / "examples").rglob("*"))
+    pages = [p for p in PAGES if p not in POSTS]     # an article says what it was run on, and stays so
+    files = [ROOT / "README.md", *pages, *(p for p in sorted((ROOT / "examples").rglob("*"))
                                             if p.is_file() and (p.suffix in {".md", ".yml", ".yaml", ".txt", ".toml"} or p.name == "Dockerfile"))]
     pins = [(f"{path.relative_to(ROOT)}:{n}", "".join(m.groups(default="")).rstrip("."))
             for path in files for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) for m in PIN.finditer(line)]
