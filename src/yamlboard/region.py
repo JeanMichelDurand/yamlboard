@@ -1,17 +1,21 @@
-"""``board.yml``, beside the reports: the board's regional settings. Today, the first day of its week.
+"""``board.yml``, beside the reports: the board's regional settings, how it writes numbers and dates (``formats``) and the first
+day of its week.
 
-It changes totals, not only their looks, so every command reads it where the reports are read (``snippets.Shared``), and a
+The last one changes totals, not only their looks, so every command reads it where the reports are read (``snippets.Shared``), and a
 wrong file stops the command: never a silent return to Monday. Design: docs/design/region.md.
 """
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from yamlboard.formats import DATE_STYLES, NUMBER_STYLES, DateStyle, NumberStyle
 from yamlboard.names import BOARD_FILE, BOARD_FILES, RegionError
 
 MONDAY = 0
@@ -23,7 +27,33 @@ _MONDAY = ("ar-AE", "ar-MA", "cs-CZ", "da-DK", "de-AT", "de-CH", "de-DE", "el-GR
            "es-CL", "es-ES", "fi-FI", "fr-BE", "fr-CH", "fr-FR", "fr-LU", "hu-HU", "it-CH", "it-IT", "nb-NO", "nl-BE", "nl-NL",
            "pl-PL", "ro-RO", "sv-SE", "tr-TR", "uk-UA", "vi-VN", "zh-CN")
 # The first day of each region's week, from Unicode's CLDR 48 (``Intl.Locale.weekInfo`` of Node 22 with ICU 78.3, 2026-12-30).
-REGIONS = {**dict.fromkeys(_MONDAY, "monday"), **dict.fromkeys(_SATURDAY, "saturday"), **dict.fromkeys(_SUNDAY, "sunday")}
+FIRST_DAYS = {**dict.fromkeys(_MONDAY, "monday"), **dict.fromkeys(_SATURDAY, "saturday"), **dict.fromkeys(_SUNDAY, "sunday")}
+# How they write a number and a day, from the same place (``Intl.NumberFormat``, ``Intl.DateTimeFormat``), but for: a space of any
+# width is a narrow one; India groups its thousands by two, which the charts cannot all do; French Switzerland's decimal comma is a
+# point, as in the rest of the country; Hungary's and Korea's *2026. 12. 31.* is ISO's.
+_NUMBERS = {
+    "1 234,56": ("cs-CZ", "de-AT", "en-ZA", "fi-FI", "fr-BE", "fr-CA", "fr-FR", "hu-HU", "nb-NO", "pl-PL", "pt-PT", "sv-SE", "uk-UA"),
+    "1.234,56": ("ar-MA", "da-DK", "de-DE", "el-GR", "es-AR", "es-CL", "es-CO", "es-ES", "fr-LU", "id-ID", "it-IT", "nl-BE", "nl-NL",
+                 "pt-BR", "ro-RO", "tr-TR", "vi-VN"),
+    "1'234.56": ("de-CH", "fr-CH", "it-CH")}  # the others: 1,234.56
+_DATES = {
+    "31.12.2026": ("cs-CZ", "da-DK", "de-AT", "de-CH", "de-DE", "fi-FI", "fr-CH", "he-IL", "it-CH", "nb-NO", "pl-PL", "ro-RO", "tr-TR",
+                   "uk-UA"),
+    "31-12-2026": ("es-CL", "nl-NL"), "12/31/2026": ("en-US",), "2026/12/31": ("en-ZA", "ja-JP", "zh-CN", "zh-TW"),
+    "2026-12-31": ("en-CA", "fr-CA", "hu-HU", "ko-KR", "sv-SE")}  # the others: 31/12/2026
+REGIONS = {r: {"first_day": day, "numbers": next((k for k, rs in _NUMBERS.items() if r in rs), "1,234.56"),
+               "dates": next((k for k, rs in _DATES.items() if r in rs), "31/12/2026")} for r, day in FIRST_DAYS.items()}
+
+
+def example(value: Any, key: str) -> str | None:
+    """A ``numbers`` or ``dates`` key as its table has it. YAML reads some of the examples as what they show: a day, a number."""
+    if value is None:
+        return None
+    styles = NUMBER_STYLES if key == "numbers" else DATE_STYLES
+    text = value.isoformat() if isinstance(value, date) else re.sub(r"[\u202f\u00a0]", " ", str(value)).strip()
+    if isinstance(value, bool) or text not in styles:
+        raise ValueError(f"{text!r}: write one of these, as it is: {', '.join(repr(k) for k in styles)}")
+    return text
 
 
 class Board(BaseModel):
@@ -36,6 +66,14 @@ class Board(BaseModel):
     first_day: Literal["monday", "saturday", "sunday"] | None = Field(
         None, description="The first day of the week: `monday`, `saturday` or `sunday`. Default: the region's, else `monday`")
 
+    numbers: NumberStyle | None = Field(None, description="How numbers are written, by example. Default: the region's, else the language's")
+    dates: DateStyle | None = Field(None, description="How a day is written, by example. Default: the region's, else the language's")
+
+    @field_validator("numbers", "dates", mode="before")
+    @classmethod
+    def _by_example(cls, v: Any, info: Any) -> str | None:
+        return example(v, info.field_name)
+
     @field_validator("region")
     @classmethod
     def _known(cls, v: str | None) -> str | None:
@@ -43,7 +81,7 @@ class Board(BaseModel):
             return v
         found = {r.lower(): r for r in REGIONS}.get(v.replace("_", "-").lower())
         if not found:
-            raise ValueError(f"{v!r} is not a region yamlboard knows ({', '.join(sorted(REGIONS))}). Write `first_day` alone")
+            raise ValueError(f"{v!r} is not a region yamlboard knows ({', '.join(sorted(REGIONS))}). Write `numbers`, `dates` and `first_day` in its place")
         return found
 
     @field_validator("first_day", mode="before")
@@ -51,10 +89,18 @@ class Board(BaseModel):
     def _any_case(cls, v: Any) -> Any:
         return v.strip().lower() if isinstance(v, str) else v
 
+    def _default(self, key: str) -> str | None:
+        return REGIONS[self.region][key] if self.region else None
+
+    @property
+    def formats(self) -> dict[str, str]:
+        """The ``numbers`` and ``dates`` it sets."""
+        return {k: v for k in ("numbers", "dates") if (v := getattr(self, k) or self._default(k))}
+
     @property
     def week(self) -> int:
         """The first day of the week, 0 (Monday) to 6."""
-        return DAYS.index(self.first_day or REGIONS.get(self.region or "", DAYS[MONDAY]))
+        return DAYS.index(self.first_day or self._default("first_day") or DAYS[MONDAY])
 
     def said(self) -> str:
         """``weeks start on Sunday (region: en-US)``."""

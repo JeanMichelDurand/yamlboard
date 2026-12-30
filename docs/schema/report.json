@@ -4082,6 +4082,48 @@
       "title": "Formats",
       "type": "array"
     },
+    "numbers": {
+      "anyOf": [
+        {
+          "enum": [
+            "1 234.56",
+            "1,234.56",
+            "1 234,56",
+            "1234.56",
+            "1.234,56",
+            "1'234.56"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How its numbers are written, by example. Default: `board.yml`'s, else the language's",
+      "title": "Numbers"
+    },
+    "dates": {
+      "anyOf": [
+        {
+          "enum": [
+            "2026-12-31",
+            "31/12/2026",
+            "31.12.2026",
+            "31-12-2026",
+            "12/31/2026",
+            "2026/12/31"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How its days are written, by example. Default: `board.yml`'s, else the language's",
+      "title": "Dates"
+    },
     "readme": {
       "default": "",
       "description": "HTML shown under *About this report*",

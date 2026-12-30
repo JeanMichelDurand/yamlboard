@@ -32,6 +32,7 @@ from pydantic_core import CoreSchema, core_schema
 
 from yamlboard import region, rest, times
 from yamlboard import snippets as sn
+from yamlboard.formats import DateStyle, NumberStyle
 from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 
@@ -1240,11 +1241,18 @@ class Report(_Model):
     rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"),
                                 description="The rights of `access.yml` a reader needs to see it, any one of them")
     formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel); none: all three")
+    numbers: NumberStyle | None = F(None, description="How its numbers are written, by example. Default: `board.yml`'s, else the language's")
+    dates: DateStyle | None = F(None, description="How its days are written, by example. Default: `board.yml`'s, else the language's")
     readme: str = F("", description="HTML shown under *About this report*")
     cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
+
+    @field_validator("numbers", "dates", mode="before")
+    @classmethod
+    def _by_example(cls, value: Any, info: ValidationInfo) -> str | None:
+        return region.example(value, info.field_name)
 
     @field_validator("sources", mode="before")
     @classmethod
@@ -1673,7 +1681,10 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
         except ReportError as e:
             raise ReportError(f"{source}: {e}") from e
     data = _expand_snippets(data, text, source, shared or {})
-    data = {**data, "first_day": shared.first_day if isinstance(shared, sn.Shared) else region.MONDAY}
+    if isinstance(shared, sn.Shared):  # its board's; a report's own `numbers` and `dates` win
+        data = {**shared.formats, **{k: v for k, v in data.items() if v is not None or k not in shared.formats}, "first_day": shared.first_day}
+    else:
+        data = {**data, "first_day": region.MONDAY}
     try:
         return Report.model_validate(data)
     except ValidationError as e:

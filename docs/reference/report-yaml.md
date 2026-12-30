@@ -37,6 +37,8 @@ Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed 
 | `gantt` | [gantt](#gantt) | none | The fields that start, end and name a bar: offers the Gantt view |
 | `rights` | list of text | none | The rights of `access.yml` a reader needs to see it, any one of them (also read as `right`) |
 | `formats` | list of text | none | The downloads offered: CSV, JSON, XLSX (or Excel); none: all three |
+| `numbers` | `1 234.56` or `1,234.56` or `1 234,56` or `1234.56` or `1.234,56` or `1'234.56` | none | How its numbers are written, by example. Default: `board.yml`'s, else the language's |
+| `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How its days are written, by example. Default: `board.yml`'s, else the language's |
 | `readme` | text | none | HTML shown under *About this report* |
 | `cache` | integer | none | How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes) |
 
@@ -485,6 +487,8 @@ What `board.yml` holds.
 |---|---|---|---|
 | `region` | text | none | A language and a country, such as `fr-FR` or `en-US`: sets the keys below that are not written. **It can move the first day of the week, so weekly totals** |
 | `first_day` | `monday` or `saturday` or `sunday` | none | The first day of the week: `monday`, `saturday` or `sunday`. Default: the region's, else `monday` |
+| `numbers` | `1 234.56` or `1,234.56` or `1 234,56` or `1234.56` or `1.234,56` or `1'234.56` | none | How numbers are written, by example. Default: the region's, else the language's |
+| `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How a day is written, by example. Default: the region's, else the language's |
 
 ## access.yml {#accessyml}
 

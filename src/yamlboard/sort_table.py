@@ -15,14 +15,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 
+from yamlboard.formats import NUMBER_STYLES, PLAIN, Formats
 from yamlboard.i18n import SPEAK_JS, words
-from yamlboard.settings import NUMBER_STYLES
 
 HTML = """
 <div class="wrap" tabindex="0" role="region"><table><thead></thead><tbody></tbody></table></div>
@@ -212,12 +213,15 @@ class NumberFormat:
         return text.replace(",", "\0").replace(".", point).replace("\0", thousands)
 
 
-def _cell(v: Any, number: NumberFormat | None, integer: bool) -> str | None:
-    """A value as the table shows it: text, ``None`` for an empty one. ``number``: the format of a number column."""
+def _cell(v: Any, number: NumberFormat | None, integer: bool, fm: Formats = PLAIN) -> str | None:
+    """A value as the table shows it: text, ``None`` for an empty one. ``number``: the format of a number column; ``fm``: how a
+    day is written."""
     if v is None or (pd.api.types.is_scalar(v) and pd.isna(v)):
         return None
     if isinstance(v, pd.Timestamp):
-        return v.isoformat(sep=" ")
+        return fm.say(v.isoformat(sep=" "))
+    if isinstance(v, date):
+        return fm.say(str(v))
     v = v.item() if hasattr(v, "item") else v
     if number and isinstance(v, int | float | Decimal) and not isinstance(v, bool):
         return number(v, integer)
@@ -238,12 +242,12 @@ def is_number(values: pd.Series) -> bool:
 
 
 def cells(df: pd.DataFrame, number: NumberFormat | None = None,
-          integers: Collection[str] = ()) -> list[list[str | None]]:
+          integers: Collection[str] = (), fm: Formats = PLAIN) -> list[list[str | None]]:
     """The rows as text. ``number`` formats the number columns, with no decimals on an integer column: one of an
     integer type, or one of ``integers`` (an integer field with an empty value is read as floats)."""
     numeric = [is_number(df[c]) for c in df.columns]
     whole = [c in integers or pd.api.types.is_integer_dtype(df[c]) for c in df.columns]
-    return [[_cell(v, number if numeric[i] else None, whole[i]) for i, v in enumerate(r)]
+    return [[_cell(v, number if numeric[i] else None, whole[i], fm) for i, v in enumerate(r)]
             for r in df.itertuples(index=False, name=None)]
 
 
@@ -254,7 +258,7 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
                on_sort: Callable[[Order], None], number: NumberFormat = DEFAULT_NUMBER,
                integers: Collection[str] = (), searches: Mapping[str, str] | None = None,
                on_search: Callable[[str, str], None] | None = None, height: str = "560px",
-               links: Mapping[str, tuple[str, Sequence[str | None]]] | None = None) -> None:
+               links: Mapping[str, tuple[str, Sequence[str | None]]] | None = None, fm: Formats = PLAIN) -> None:
     """``df`` with its columns titled by ``titles`` (else their name), the arrows of ``order`` lit, its numbers
     as ``number`` writes them (see ``cells``); at most ``height`` high (a CSS length), then it scrolls.
 
@@ -281,6 +285,6 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
     # runtime (each AppTest has its own). The same definition again is a no-op, with no warning.
     table = st.components.v2.component("yamlboard_sort_table", html=HTML, css=CSS, js=JS)
     linked = [{"title": links[c][0], "hrefs": list(links[c][1])} if links and c in links else None for c in df.columns]
-    table(data={"columns": columns, "links": linked, "rows": cells(df, number, integers), "order": [list(o) for o in order],
+    table(data={"columns": columns, "links": linked, "rows": cells(df, number, integers, fm), "order": [list(o) for o in order],
                 "height": height, "words": words(JS)}, key=key,
            on_clicked_change=clicked, on_search_change=searched)

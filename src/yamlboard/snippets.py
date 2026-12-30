@@ -56,12 +56,13 @@ class Snippet:
 
 class Shared(dict[str, Snippet]):
     """What the reports of a folder share: its snippets, by name, ``sources``, the file of their sources, which may
-    not be there, and ``first_day``, that of the week (``region``)."""
+    not be there, and the board's ``first_day`` and ``formats`` (``region``)."""
 
     def __init__(self, reports: Path):
         super().__init__({p.stem: Snippet(f"{FOLDER}/{p.name}", path=p) for p in sorted((reports / FOLDER).glob("*.sql"))})
         self.sources = reports / SOURCES
-        self.first_day = region.load(reports).week
+        board = region.load(reports)
+        self.first_day, self.formats = board.week, board.formats
         self.read: dict[str, object] | None = None  # what it holds, once a report asked (``schema.shared_sources``)
 
 

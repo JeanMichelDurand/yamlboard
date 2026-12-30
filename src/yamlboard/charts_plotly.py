@@ -14,7 +14,7 @@ from typing import Any
 import pandas as pd
 import plotly.graph_objects as go
 
-from yamlboard import charts, theme, times
+from yamlboard import charts, formats, theme, times
 from yamlboard import gantt as gantt_view
 from yamlboard import query as q
 from yamlboard.i18n import tr, within
@@ -33,9 +33,10 @@ def _numbers(values: pd.Series) -> list[float | None]:
     return [None if pd.isna(v) else float(v) for v in values]
 
 
-def _shown(values: pd.Series) -> list[str]:
+def _shown(values: pd.Series, report: Report) -> list[str]:
     """Values as a tooltip shows them."""
-    return [_escape(v) for v in charts._text(values, False, None)]
+    fm = formats.of(report)
+    return [_escape(fm.number(v, text)) for v, text in zip(values.tolist(), charts._text(values, False, None), strict=True)]
 
 
 def _shares(values: pd.Series, groups: pd.Series | None) -> pd.Series:
@@ -44,8 +45,9 @@ def _shares(values: pd.Series, groups: pd.Series | None) -> pd.Series:
     return values / total
 
 
-def _with_share(values: pd.Series, shares: pd.Series) -> list[str]:
-    return [t if pd.isna(s) else f"{t} ({s:.1%})" for t, s in zip(_shown(values), shares, strict=True)]
+def _with_share(values: pd.Series, shares: pd.Series, report: Report) -> list[str]:
+    fm = formats.of(report)
+    return [t if pd.isna(s) else f"{t} ({fm.restyle(f'{s:.1%}')})" for t, s in zip(_shown(values, report), shares, strict=True)]
 
 
 def _hover(titles: Sequence[str], pie: bool = False) -> str:
@@ -111,7 +113,7 @@ def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
             ticks = rows[x].drop_duplicates()
             if len(ticks) <= charts.MAX_TICKS:
                 axis |= {"tickvals": ticks.dt.strftime("%Y-%m-%d %H:%M:%S").tolist(),
-                         "ticktext": times.period_label(ticks, x_grain, report.first_day).tolist()}
+                         "ticktext": [formats.of(report).say(t) for t in times.period_label(ticks, x_grain, report.first_day)]}
             else:
                 axis["tickformat"] = charts.axis_format(report, x_grain)
         return rows, positions, axis
@@ -159,7 +161,38 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
         # The legend goes over the axis at the top, 45 pixels high: its place is a share of the bars' height.
         bars = df[x].nunique(dropna=False) * charts.BAR_PX
         figure.update_layout(legend={"y": 1 + 45 / min(max(bars, 140), HEIGHT)})
+    _written(figure, report, x, color)
     return figure
+
+
+def _written(figure: go.Figure, report: Report, x: str, color: str | None) -> None:
+    """``charts._written``: the days and periods as the board writes them, on the axis, in the legend and in the tooltips. What a
+    click picks, the first two of ``customdata``, stays ISO's."""
+    fm, fields = formats.of(report), report.field_map
+    if fm.numbers:
+        figure.update_layout(separators=fm.separators)
+    on_x, on_color = fields[x].type.temporal, bool(color) and fields[color].type.temporal
+    if not fm.dates or not (on_x or on_color):
+        return
+
+    def said(values: Sequence[Any]) -> list[Any]:
+        return [fm.say(v) if isinstance(v, str) else v for v in values]
+
+    if on_x:
+        for name in ("xaxis", "yaxis"):
+            axis = figure.layout[name]
+            if axis.type == "category":
+                axis.categoryarray = said(axis.categoryarray)
+                figure.for_each_trace(lambda t, at=name[0]: t.update({at: said(t[at])}), selector=lambda t: "x" in t)
+    for trace in figure.data:
+        split = on_color and trace.customdata is not None and any(row[1] is not None for row in trace.customdata)
+        if trace.customdata is not None:
+            trace.customdata = [[*row[:2], *(said([v])[0] if (i == 2 and on_x) or (i == 3 and split) else v
+                                             for i, v in enumerate(row[2:], 2))] for row in trace.customdata]
+        if split:
+            trace.name = fm.say(trace.name)
+        if trace.type == "pie" and on_x:
+            trace.labels = said(trace.labels)
 
 
 def _pie(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure, x_grain: Grain | None,
@@ -169,7 +202,7 @@ def _pie(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
     rows = q.ordered(report, df, x)
     labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain, report.first_day).tolist()
     y = rows[measure.alias]
-    custom = _custom([None] * len(labels), [None] * len(labels), [[_escape(v) for v in labels], _with_share(y, _shares(y, None))])
+    custom = _custom([None] * len(labels), [None] * len(labels), [[_escape(v) for v in labels], _with_share(y, _shares(y, None), report)])
     return go.Figure(go.Pie(
         labels=[_escape(v) for v in labels], values=_numbers(y), sort=False, direction="clockwise",
         hole=0.5 if kind is ChartType.DONUT else 0, marker={"colors": [hues[v] for v in labels]},
@@ -217,7 +250,7 @@ def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: 
     if axis.log and not percent:
         drawn = charts._positive(drawn)
     shared = color and (kind.stacked or kind is ChartType.AREA)
-    y_shown = _with_share(y, _shares(y, x_labels)) if shared else _shown(y)
+    y_shown = _with_share(y, _shares(y, x_labels), report) if shared else _shown(y, report)
     lines = [[_escape(v) for v in x_labels], *([[_escape(v) for v in split]] if color else []), y_shown]
     custom = _custom(x_labels.tolist(), split.tolist() if color else [None] * len(rows), lines)
     hover = _hover([fields[x].title, *([fields[color].title] if color else []), y_title])
@@ -276,7 +309,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         figure.add_trace(_trace(
             mark, across, positions, _numbers(drawn_y / axes[side][1]), _escape(name), hues[m.alias], fmt.empty,
             len(rows) < MARKERS_BELOW, legendrank=len(values) + len(figure.data) + 1, showlegend=True,
-            customdata=_custom(x_labels, [None] * len(rows), [[_escape(v) for v in x_labels], _shown(y)]),
+            customdata=_custom(x_labels, [None] * len(rows), [[_escape(v) for v in x_labels], _shown(y, report)]),
             hovertemplate=_hover([report.field_map[x].title, name]), **options))
     layout = {value: axes[AxisSide.PRIMARY][0]}
     if AxisSide.SECONDARY in axes:
@@ -302,8 +335,8 @@ def _over(figure: go.Figure, line: pd.DataFrame, kind: ChartType, report: Report
     figure.add_trace(_trace(
         ChartType.LINE, False, positions, _numbers(rows[charts.LINE] / (100 if percent else 1)), _escape(label),
         hue, Empty.GAPS, len(line) < MARKERS_BELOW, legendrank=len(figure.data) + 1, showlegend=True,
-        customdata=_custom(nothing, nothing, [shown, charts.share_text(rows).tolist(), _shown(rows[charts.PART]),
-                                              _shown(rows[charts.WHOLE])]),
+        customdata=_custom(nothing, nothing, [shown, charts.share_text(rows).tolist(), _shown(rows[charts.PART], report),
+                                              _shown(rows[charts.WHOLE], report)]),
         hovertemplate=_hover([report.field_map[x].title, label, part, whole]), **options))
     if percent:
         return
@@ -363,7 +396,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
             values = charts._positive(values)
         pick = x_labels if mark in bars else nothing
         options: dict[str, Any] = {
-            "customdata": _custom(pick, nothing, [x_shown, [_escape(name)] * len(rows), _shown(y)]),
+            "customdata": _custom(pick, nothing, [x_shown, [_escape(name)] * len(rows), _shown(y, report)]),
             "hovertemplate": _hover([fields[x].title, tr("Measure"), tr("Value")]), "legendrank": ranks[alias]}
         if side is AxisSide.SECONDARY:
             options["xaxis" if across else "yaxis"] = "x2" if across else "y2"

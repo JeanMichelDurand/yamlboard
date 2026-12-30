@@ -11,6 +11,7 @@ import functools
 import re
 import weakref
 from collections.abc import Callable, Mapping
+from datetime import date
 from typing import Any
 
 import pandas as pd
@@ -22,6 +23,7 @@ from yamlboard import (
     chart_table,
     charts,
     export,
+    formats,
     gantt,
     graphs,
     kpi,
@@ -38,6 +40,7 @@ from yamlboard import (
 from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.dialects import as_offered
+from yamlboard.formats import NUMBER_STYLES
 from yamlboard.i18n import LANGUAGES, known, mark, spoken, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format here
 from yamlboard.schema import (
@@ -53,7 +56,6 @@ from yamlboard.schema import (
     Report,
     Units,
 )
-from yamlboard.settings import NUMBER_STYLES
 from yamlboard.sort_table import NumberFormat, sort_table
 from yamlboard.source import Source
 
@@ -197,10 +199,32 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
         _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
 
 
+def written(df: pd.DataFrame, fm: formats.Formats, periods: Mapping[str, Callable[[pd.Series], pd.Series]] | None = None) -> Any:
+    """``df`` for ``st.dataframe``, its numbers and days as the board writes them; sorted by what they are. ``periods``: the
+    columns that hold the start of a period, and what names it. Streamlit takes the texts of a column, not of an index."""
+    if fm == formats.PLAIN:
+        return df
+
+    def said(v: Any) -> str:
+        if v is None or pd.isna(v):
+            return ""
+        v = v.item() if hasattr(v, "item") and not isinstance(v, pd.Timestamp) else v
+        if isinstance(v, date):
+            return fm.say(str(v.date()) if isinstance(v, pd.Timestamp) and v == v.normalize() else str(v))
+        return fm.number(v, str(v))
+
+    # Not the texts: a value of the data that looks like a day is not one.
+    shown = [c for c in df.columns if not pd.api.types.is_string_dtype(df[c]) or df[c].map(lambda v: isinstance(v, date)).any()]
+    out = df.style.format(said, subset=shown) if shown else df.style
+    for c, name in (periods or {}).items():
+        out = out.format(lambda v, name=name: fm.say(name(pd.Series([v])).iloc[0]), subset=[c])
+    return out
+
+
 def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
           defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None,
           actions: Callable[[Any], None] | None, linked: bool) -> None:
-    rid, given = report.id, report
+    rid, given, fm = report.id, report, formats.of(report)
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
     def data(name: str, build: Callable[[], Any]) -> Any:
@@ -261,7 +285,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         label = p.title + (" *" if p.required else "")
         default = default_of(p)
         if p.type.temporal:
-            return st.date_input(f"{label} (UTC)", value=default or times.today(), key=key)
+            return st.date_input(f"{label} (UTC)", value=default or times.today(), key=key, **fm.date_box)
         if p.type is FieldType.INTEGER:
             return st.number_input(label, value=default, step=1, key=key)
         if p.type is FieldType.NUMBER:
@@ -301,12 +325,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             if bounds:
                 lo, hi = bounds
                 if day := times.frozen():
-                    shown = tr("{start} to {end}", start=lo if days else f"{lo:%Y-%m-%d %H:%M}",
-                               end=hi if days else f"{hi:%Y-%m-%d %H:%M}")
-                    aside.caption(tr("{period}, UTC: the board's clock is set to {day}", period=shown, day=day))
+                    shown = tr("{start} to {end}", start=fm.day(lo), end=fm.day(hi))
+                    aside.caption(tr("{period}, UTC: the board's clock is set to {day}", period=shown, day=fm.day(day)))
                 else:
-                    aside.caption(tr("{start} to today, UTC", start=lo) if days else
-                                       tr("{start} to now ({time}), UTC", start=f"{lo:%Y-%m-%d %H:%M}", time=f"{hi:%H:%M}"))
+                    aside.caption(tr("{start} to today, UTC", start=fm.day(lo)) if days else
+                                       tr("{start} to now ({time}), UTC", start=fm.day(lo), time=f"{hi:%H:%M}"))
             chosen.append((rg, bounds))
         with aside.form(f"{rid}:params", border=False):
             in_range = set()
@@ -316,7 +339,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     linked = (link_params.get(rg.start), link_params.get(rg.end))
                     picked = st.date_input(f"{start.title} – {end.title} (UTC)",
                                            value=linked if None not in linked else settings.default_range(report, start),
-                                           key=f"{rid}:range:{rg.start}")
+                                           key=f"{rid}:range:{rg.start}", **fm.date_box)
                     bounds = (picked[0] if len(picked) > 0 else None, picked[1] if len(picked) > 1 else None)
                 raw_params[rg.start], raw_params[rg.end] = bounds
                 in_range |= {rg.start, rg.end}
@@ -407,10 +430,13 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def describe(f: q.Filter) -> str:
         if f.op == "period":
             return f"{fields[f.field].title}: {times.period_name(f.values[0])}"
-        values = ", ".join(tr("(empty)") if v is None else str(v) for v in f.values)
+        def said(v: Any) -> str:
+            return fm.day(v) if isinstance(v, date) else fm.number(v, str(v))
+
+        values = ", ".join(tr("(empty)") if v is None else said(v) for v in f.values)
         if f.op in ("between", "not_between"):
             lo, hi = f.values
-            values = tr("{names} and {last}", names="…" if lo is None else lo, last="…" if hi is None else hi)
+            values = tr("{names} and {last}", names="…" if lo is None else said(lo), last="…" if hi is None else said(hi))
         return known(OP_LABELS[f.op], field=fields[f.field].title, values=values)
 
 
@@ -453,8 +479,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if ranged:
             row = st.container(horizontal=True)
             if field.type.temporal:  # UTC days; a timestamp keeps the whole "To" day
-                lo = row.date_input(tr("From (UTC)"), value=None, key=f"{key}:lo")
-                hi = row.date_input(tr("To (UTC)"), value=None, key=f"{key}:hi")
+                lo = row.date_input(tr("From (UTC)"), value=None, key=f"{key}:lo", **fm.date_box)
+                hi = row.date_input(tr("To (UTC)"), value=None, key=f"{key}:hi", **fm.date_box)
             else:
                 lo = row.number_input(tr("Min"), value=None, key=f"{key}:lo")
                 hi = row.number_input(tr("Max"), value=None, key=f"{key}:hi")
@@ -631,7 +657,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 st.session_state[key] = auto
             span = q.timeframe(report, f.name, params, filters)
             tip = (tr("Default: the finest grain with at most {n} periods from {start} to {end}.", n=times.AUTO_PERIODS,
-                      start=f"{span[0]:%Y-%m-%d}", end=f"{span[1]:%Y-%m-%d}") if span else None)
+                      start=fm.day(span[0].date()), end=fm.day(span[1].date())) if span else None)
             if len(f.grains) <= MAX_SEGMENTS:
                 grains[f.name] = top.segmented_control(tr("{field} by", field=f.title), f.grains, format_func=charts.grain_name,
                                                        key=key, help=tip, **KEEP)
@@ -715,7 +741,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if tools:
             df = tools(icons)
         if table is not None:
-            chart_table.button(icons, table, heading, f"{rid}:{name}:table")
+            chart_table.button(icons, table, heading, f"{rid}:{name}:table", fm)
         base = report.filename or report.id
         with icons.popover(tr("Download"), icon=":material/download:", type="tertiary"):
             for fmt in export.formats(report.formats):
@@ -972,7 +998,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     tiles = st.container(horizontal=True)
                     for m in chosen:
                         value = df[m.alias].iloc[0] if len(df) else None
-                        tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else f"{value:,}")
+                        tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else fm.restyle(f"{value:,}"))
                 elif not rows:
                     st.info(tr("Pick a row group to draw a chart."), icon=":material/bar_chart:")
                 else:
@@ -1019,22 +1045,29 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 elif columns and index:
                     # One row per group already; pivot_table would drop the NULL groups the chart shows.
                     pivot = df.set_index([*index, columns[0].field])[chosen[0].alias].unstack(columns[0].field)
-                    pivot.columns = [tr("(empty)") if pd.isna(c) else str(c) for c in pivot.columns]
+                    split_dates = fields[columns[0].field].type.temporal
+                    pivot.columns = [tr("(empty)") if pd.isna(c) else fm.say(str(c)) if split_dates else str(c) for c in pivot.columns]
                 else:
                     pivot, index = df, index[:1]
                     names = {f: fields[f].title for f in df.columns if f in fields} | charts.series_names(report, chosen)
                 # A group's value as a link, where it is a value of the field and not a period.
                 to = links.targets(report, reports, index) if linked and rows and not rows[0].grain else {}
                 flat = pivot.reset_index() if columns and index else pivot
+                named = {g.field: functools.partial(times.period_label, grain=g.grain, first_day=report.first_day)
+                         for g in rows + columns if g.grain and g.field in flat}
                 shown_links = links.as_links(report, index[0], to[index[0]], flat) if to and index[0] in flat else None
                 if shown_links is not None:
-                    st.dataframe(shown_links, hide_index=True, column_config=names | {
+                    st.dataframe(written(shown_links, fm, named), hide_index=True, column_config=names | {
                         index[0]: st.column_config.LinkColumn(fields[index[0]].title, display_text=links.SHOWN,
                                                               help=links.words(report, index[0], to[index[0]]))})
                 elif columns and index:
-                    st.dataframe(pivot)
+                    if fm == formats.PLAIN:
+                        st.dataframe(pivot)
+                    else:
+                        st.dataframe(written(flat, fm, named), hide_index=True, column_config={
+                            index[0]: st.column_config.Column(fields[index[0]].title, pinned=True)})
                 else:
-                    st.dataframe(df, hide_index=True, column_config=names)
+                    st.dataframe(written(df, fm, named), hide_index=True, column_config=names)
             show_sql(stmt, df)
             if over_stmt:
                 show_sql(over_stmt, totals, tr("SQL of the other measures"))
@@ -1087,7 +1120,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             maps.map_chart(cells, report.map, measure, key=f"{rid}:map", color=circles,
                            signature=f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}",
                            height=FOCUS_HEIGHT if focus else maps.HEIGHT,
-                           points=points, value_label=value_label)
+                           points=points, value_label=value_label, fm=fm)
             if points:
                 v = {"field": value_label}
                 st.caption(tr("Each row is a point.") if measure.kind == "count" else
@@ -1139,7 +1172,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                              format_func=lambda w: tr("Auto") if w == "auto" else tr("One line") if w == graphs.ONE_LINE else str(w),
                              help=tr("Auto: the line length that draws the graph largest in the card"), **KEEP)
             with slot.popover(ui.icon("decimal_increase", tr("Number format")), help=tr("Number format"), type="tertiary"):
-                st.selectbox(tr("Separators"), list(NUMBER_STYLES), key=f"{rid}:graph_number_style", width=160, **KEEP)
+                st.selectbox(tr("Separators"), list(NUMBER_STYLES), key=f"{rid}:graph_number_style", width=160,
+                                 index=list(NUMBER_STYLES).index(fm.numbers or NumberFormat.style), **KEEP)
                 st.number_input(tr("Decimals"), 0, MAX_DECIMALS, NumberFormat.decimals, key=f"{rid}:graph_decimals",
                                 width=160, help=tr("None on a whole number"), **KEEP)
             return shown
@@ -1150,7 +1184,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                           "target kind": tr("Target kind"), "label": tr("Label")})
             card_header(tr("{measure} by link", measure=label), subtitle, shown, "graph", st, graph_tools, view="Graph", table=table)
             number = NumberFormat(st.session_state.get(f"{rid}:graph_decimals", NumberFormat.decimals),
-                                  st.session_state.get(f"{rid}:graph_number_style", NumberFormat.style))
+                                  st.session_state.get(f"{rid}:graph_number_style", fm.numbers or NumberFormat.style))
             g = g.model_copy(update={"wrap": st.session_state.get(f"{rid}:graph_wrap", yaml_wrap) or None})
             if truncated:
                 st.warning(tr("More than {n} links: showing the {n} heaviest. Add a filter.", n=amount(q.MAX_EDGES)),
@@ -1291,7 +1325,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         line.button(ui.icon("arrow_downward", tr("Move right")), key=f"{rid}:col_down:{c}", help=tr("Move right"),
                                     disabled=i == len(picked) - 1, on_click=move_column, args=(c, 1), type="tertiary")
                 with slot.popover(ui.icon("decimal_increase", tr("Number format")), help=tr("Number format"), type="tertiary"):
-                    st.selectbox(tr("Separators"), list(NUMBER_STYLES), key=f"{rid}:number_style", width=160, **KEEP)
+                    st.selectbox(tr("Separators"), list(NUMBER_STYLES), key=f"{rid}:number_style", width=160,
+                                 index=list(NUMBER_STYLES).index(fm.numbers or NumberFormat.style), **KEEP)
                     st.number_input(tr("Decimals"), 0, MAX_DECIMALS, NumberFormat.decimals, key=f"{rid}:decimals",
                                     width=160, help=tr("None on an integer column"), **KEEP)
                 return df[picked or shown]
@@ -1300,11 +1335,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             df = card_header(tr("Detail"), filtered(), df, "detail", header, detail_tools,
                              view="Detail")
             number = NumberFormat(st.session_state.get(f"{rid}:decimals", NumberFormat.decimals),
-                                  st.session_state.get(f"{rid}:number_style", NumberFormat.style))
+                                  st.session_state.get(f"{rid}:number_style", fm.numbers or NumberFormat.style))
 
             def search(name: str, text: str) -> None:  # a search under a header: a filter on every row
                 try:
-                    add_filter(q.search_filter(fields[name], text))
+                    add_filter(q.search_filter(fields[name], text, fm))
                 except q.NotAllowed as e:
                     st.toast(f"{fields[name].title}: {e}", icon=":material/error:")
                     return
@@ -1313,7 +1348,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
             sort_table(df, {f.name: f.title for f in fields.values()}, order, key=f"{rid}:table",
                        on_sort=lambda new: st.session_state.update({order_key: new, page_key: 1, sorted_key: True}),
-                       height=FOCUS_TABLE_HEIGHT if focus else "560px",
+                       height=FOCUS_TABLE_HEIGHT if focus else "560px", fm=fm,
                        number=number, integers={f.name for f in fields.values() if f.type is FieldType.INTEGER},
                        searches={c: known(SEARCH_HINTS[fields[c].type]) for c in df.columns
                                  if c in fields and fields[c].filterable}, on_search=search,

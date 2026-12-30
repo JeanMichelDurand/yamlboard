@@ -22,6 +22,7 @@ import pandas as pd
 import streamlit as st
 
 from yamlboard import theme
+from yamlboard.formats import NUMBER_STYLES, PLAIN, Formats
 from yamlboard.i18n import SPEAK_JS, mark, tr, words
 from yamlboard.schema import Aggregation, MapDef
 
@@ -95,13 +96,14 @@ function clusterProperties(kind) {
   return props
 }
 
+let marks = [" ", "."]  // the board's thousands separator and decimal point
 function fmt(v) {
   if (v === null || v === undefined || Number.isNaN(v)) return "–"
-  const a = Math.abs(v)
-  if (a >= 1e9) return (v / 1e9).toFixed(1) + " bn"
-  if (a >= 1e6) return (v / 1e6).toFixed(1) + " M"
-  if (a >= 1e4) return (v / 1e3).toFixed(1) + " k"
-  return Number.isInteger(v) ? v.toLocaleString("en").replace(/,/g, " ") : v.toFixed(2)
+  const a = Math.abs(v), short = (x) => x.toFixed(1).replace(".", marks[1])
+  if (a >= 1e9) return short(v / 1e9) + " bn"
+  if (a >= 1e6) return short(v / 1e6) + " M"
+  if (a >= 1e4) return short(v / 1e3) + " k"
+  return Number.isInteger(v) ? v.toLocaleString("en").replace(/,/g, marks[0]) : v.toFixed(2).replace(".", marks[1])
 }
 
 function featureValue(kind, p) {
@@ -234,6 +236,7 @@ function popupHtml(d, p, others) {
 
 export default function (component) {
   const { data, parentElement } = component
+  marks = data.marks || marks
   const box = parentElement.querySelector(".map")
   if (!box || !data) return
   words = data.words
@@ -400,7 +403,7 @@ def value_range(cells: pd.DataFrame, measure: MapMeasure) -> list[float]:
 
 def map_chart(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, *, key: str, rows_label: str | None = None,
               color: str = "#2A78D6", signature: str = "", height: int | str = HEIGHT,
-              points: bool = False, value_label: str = "") -> None:
+              points: bool = False, value_label: str = "", fm: Formats = PLAIN) -> None:
     """``cells`` (``query.map_cells``' result) on a map, clustered by zoom; with ``points``, ``query.map_points``'
     rows, each drawn. ``signature`` names the query: the map keeps its zoom and place over reruns with the same
     one. ``height``: pixels, or a CSS length
@@ -408,5 +411,6 @@ def map_chart(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, *, key: st
     # Registered on each call, as sort_table: the registry is the runtime's (each AppTest has its own).
     component = st.components.v2.component("yamlboard_map", html=HTML, css=CSS, js=JS)
     data = payload(cells, spec, measure, rows_label or tr("Rows"), color, signature, points, value_label) | {
-        "height": f"{height}px" if isinstance(height, int) else height, "words": words(JS)}
+        "height": f"{height}px" if isinstance(height, int) else height, "words": words(JS),
+        "marks": list(NUMBER_STYLES[fm.numbers]) if fm.numbers else [" ", "."]}
     component(data=data, key=key, height=height if isinstance(height, int) else "content")

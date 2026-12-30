@@ -48,8 +48,9 @@ from datetime import date, datetime, time
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from yamlboard import charts, settings, times
+from yamlboard import charts, formats, settings, times
 from yamlboard import query as q
+from yamlboard.formats import Formats
 from yamlboard.i18n import known, mark, tr
 from yamlboard.schema import ChartFormat, ChartType, FieldDef, Grain, Report, color_hex, value_key
 
@@ -589,7 +590,8 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
         if dates is not None:
             bounds = dates
             keys[f"{rid}:range:{rg.start}"] = dates  # the Reports page opens on them
-            period = period or tr("{start} to {end}", start=dates[0], end=dates[1])
+            fm = formats.of(report)
+            period = period or tr("{start} to {end}", start=fm.day(dates[0]), end=fm.day(dates[1]))
         elif name == settings.CUSTOM:
             bounds = settings.default_range(report, params[rg.start])
         else:
@@ -665,16 +667,17 @@ _OP_WORDS = {"not_in": mark("{field} not {values}"), "contains": mark("{field} c
 MAX_FILTER_VALUES = 4  # a filter on a long list reads "A, B, C, D +7"
 
 
-def _bound(v: Any) -> str:
-    """A filter's value as a caption says it: a day or a time in ISO, a midnight without its time."""
+def _bound(v: Any, fm: Formats) -> str:
+    """A filter's value as a caption says it: a day or a time, a midnight without its time."""
     if isinstance(v, datetime):
-        return v.date().isoformat() if v.time() == time(0) else v.isoformat(sep=" ", timespec="minutes")
-    return v.isoformat() if isinstance(v, date) else str(v)
+        return fm.day(v.date() if v.time() == time(0) else v)
+    return fm.day(v) if isinstance(v, date) else fm.number(v, str(v))
 
 
 def filter_text(f: q.Filter, report: Report) -> str:
     """One filter as a cell's caption says it: ``Region: North, South``, ``Amount: 10 to 50``, ``City is empty``."""
     title = report.field_map[f.field].title if f.field in report.field_map else f.field
+    fm = formats.of(report)
     if f.op == "is_null":
         return tr("{field} is empty", field=title)
     if f.op == "not_null":
@@ -685,11 +688,11 @@ def filter_text(f: q.Filter, report: Report) -> str:
         return f"{title}: " + (tr("{start} to {end}", start=name, end=day) if day else name)
     if f.op in ("between", "not_between") and len(f.values) == 2:
         lo, hi = f.values
-        span = ((tr("{start} to {end}", start=_bound(lo), end=_bound(hi)) if isinstance(lo, date) else
-                 tr("{low} to {high}", low=_bound(lo), high=_bound(hi))) if lo is not None and hi is not None else
-                tr("from {start}", start=_bound(lo)) if lo is not None else tr("up to {end}", end=_bound(hi)))
+        span = ((tr("{start} to {end}", start=_bound(lo, fm), end=_bound(hi, fm)) if isinstance(lo, date) else
+                 tr("{low} to {high}", low=_bound(lo, fm), high=_bound(hi, fm))) if lo is not None and hi is not None else
+                tr("from {start}", start=_bound(lo, fm)) if lo is not None else tr("up to {end}", end=_bound(hi, fm)))
         return tr("{field} not: {span}", field=title, span=span) if f.op == "not_between" else f"{title}: {span}"
-    values = [_bound(v) for v in f.values]
+    values = [_bound(v, fm) for v in f.values]
     shown = ", ".join(values[:MAX_FILTER_VALUES]) + (f" +{len(values) - MAX_FILTER_VALUES}" if len(values) > MAX_FILTER_VALUES else "")
     word = _OP_WORDS.get(f.op)
     return f"{title}: {shown}" if word is None else known(word, field=title, values=shown)

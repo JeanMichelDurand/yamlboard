@@ -1,7 +1,7 @@
 # Regional settings: numbers, dates, currency, first day of the week
 
 Status: accepted, 2026-12-30, for yamlboard 1.14, with the recommended answers, which the owner may still change. Built so far:
-`board.yml` and the first day of the week ([guide](../how-to/region.md)). "Tried" means a throwaway page or query run that day in one
+`board.yml`, the first day of the week, numbers and dates ([guide](../how-to/region.md)). "Tried" means a throwaway page or query run that day in one
 Linux container (Streamlit 1.64, headless Chromium, DuckDB, SQLite).
 
 Two different things carry this name. **How a figure is written** (*1,234.5* or *1 234,5*) changes nothing in it. **The first day
@@ -14,7 +14,7 @@ of the week** changes the totals of every chart by week. The second one decides 
     ```yaml
     region: fr-FR            # sets the lines below; each can also be written alone
     numbers: "1 234,56"
-    dates: day-month-year
+    dates: "31/12/2026"
     first_day: monday
     ```
 

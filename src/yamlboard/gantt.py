@@ -17,7 +17,8 @@ from typing import Any
 import altair as alt
 import pandas as pd
 
-from yamlboard import charts, theme
+from yamlboard import charts, formats, theme
+from yamlboard.formats import Formats
 from yamlboard.i18n import known, mark, number, tr, trn
 from yamlboard.schema import EMPTY, FieldType, Report
 
@@ -58,22 +59,22 @@ def _instants(values: pd.Series) -> pd.Series:
     return pd.to_datetime(values, utc=True, errors="coerce").astype("datetime64[us, UTC]")
 
 
-def _said(value: Any, day: bool) -> str:
-    return value.strftime("%Y-%m-%d" if day else "%Y-%m-%d %H:%M")
+def _said(value: Any, day: bool, fm: Formats) -> str:
+    return fm.say(value.strftime("%Y-%m-%d" if day else "%Y-%m-%d %H:%M"))
 
 
-def _lasts(span: pd.Timedelta, days: bool) -> str:
+def _lasts(span: pd.Timedelta, days: bool, fm: Formats) -> str:
     """``5 days`` between two dates, ``1 d 4 h``, ``2 h 30 min`` between two times."""
     if days:
         return trn("{n} day", "{n} days", span.days)
     minutes = int(span.total_seconds() // 60)
     parts = [(minutes // 1440, tr("d")), (minutes // 60 % 24, "h"), (minutes % 60, "min")]
-    return " ".join([f"{n:,} {unit}" for n, unit in parts if n][:2]) or "0 min"
+    return " ".join([f"{fm.restyle(f'{n:,}')} {unit}" for n, unit in parts if n][:2]) or "0 min"
 
 
 def bars(df: pd.DataFrame, report: Report, now: datetime) -> Bars:
     """``df``: the columns of ``query.gantt_rows``. ``now``: naive UTC (``times.now``)."""
-    g, fields = report.gantt, report.field_map
+    g, fields, fm = report.gantt, report.field_map, formats.of(report)
     today = pd.Timestamp(now, tz="UTC")
     out = pd.DataFrame(index=df.index)
     out["line"] = charts._text(df["yb_label"], False, None)
@@ -105,14 +106,14 @@ def bars(df: pd.DataFrame, report: Report, now: datetime) -> Bars:
     for start, end, p_start, p_end, open_ in zip(out["start"], out["end"], out["planned_start"], out["planned_end"],
                                                  ongoing, strict=True):
         begun = not pd.isna(start)
-        said["from"].append(_said(start, whole["start"]) if begun else "–")
+        said["from"].append(_said(start, whole["start"], fm) if begun else "–")
         said["to"].append("–" if not begun else tr("no end yet") if open_ else
-                          _said(end - DAY if whole["end"] else end, whole["end"]))
+                          _said(end - DAY if whole["end"] else end, whole["end"], fm))
         said["lasts"].append("–" if not begun or (open_ and start > today) else
-                             _lasts(end.ceil("D") - start if days else end - start, days))
+                             _lasts(end.ceil("D") - start if days else end - start, days, fm))
         said["planned"].append("–" if pd.isna(p_start) else tr(
-            "{start} to {end}", start=_said(p_start, whole["planned_start"]),
-            end=_said(p_end - DAY if whole["planned_end"] else p_end, whole["planned_end"])))
+            "{start} to {end}", start=_said(p_start, whole["planned_start"], fm),
+            end=_said(p_end - DAY if whole["planned_end"] else p_end, whole["planned_end"], fm)))
     return Bars(out.assign(**said), today, refused, int(ongoing.sum()))
 
 
@@ -165,7 +166,7 @@ def caption(b: Bars, report: Report) -> str:
     if b.refused:
         said.append(tr("{n} not drawn: no start, or an end before the start.", n=number(b.refused)))
     if b.shows_now:
-        said.append(tr("The dashed line is now ({time} UTC).", time=f"{b.now:%Y-%m-%d %H:%M}"))
+        said.append(tr("The dashed line is now ({time} UTC).", time=formats.of(report).day(b.now)))
     return " ".join(said)
 
 

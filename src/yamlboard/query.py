@@ -29,6 +29,7 @@ import pandas as pd
 
 from yamlboard import region, times
 from yamlboard.dialects import Dialect
+from yamlboard.formats import PLAIN, Formats
 from yamlboard.i18n import known, mark, tr
 from yamlboard.rest import ApiSource, Request
 from yamlboard.schema import (
@@ -179,10 +180,11 @@ def same_as(ftype: FieldType, value: Any) -> Any:
     return value_key(int(v) if isinstance(v, float) and v.is_integer() else v)
 
 
-def search_filter(field: FieldDef, text: str) -> Filter:
+def search_filter(field: FieldDef, text: str, fm: Formats = PLAIN) -> Filter:
     """The filter a search typed on ``field`` means: a text field's values containing it; on a number or a date,
     the value (a date: that whole day), or a range: ``a..b``, ``>=a``, ``<=b``, bounds included. A number may
-    hold spaces between its thousands and a decimal comma (``1 234,5``). Refused if it does not fit the field."""
+    hold spaces between its thousands and a decimal comma (``1 234,5``), and is read as ``fm`` writes it. Refused if it does
+    not fit the field."""
     text = text.strip()
     if field.type is FieldType.STRING:
         return Filter(field.name, "contains", (text,))
@@ -190,8 +192,7 @@ def search_filter(field: FieldDef, text: str) -> Filter:
     def value(t: str) -> Any:
         t = t.strip()
         if field.type.numeric:
-            t = re.sub(r"[\s\u202f\u00a0]", "", t)
-            t = t.replace(",", ".") if "." not in t else t
+            t = fm.typed(t)
         if field.type is FieldType.TIMESTAMP:  # a day, the whole of it: see _between
             return coerce_value(FieldType.DATE, t, field.name)
         return coerce_value(field.type, t, field.name)

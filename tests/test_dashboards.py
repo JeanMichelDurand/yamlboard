@@ -792,7 +792,7 @@ def test_a_range_in_french(reports, monkeypatch):
     with i18n.spoken("fr"):
         between = [dashboards.filter_text(q.Filter(f, "between", v), reports["sales"]) for f, v in
                    (("amount", (10, 20)), ("order_date", (date(2026, 1, 1), date(2026, 1, 31))))]
-    assert [t.split(": ")[1] for t in between] == ["10 à 20", "2026-01-01 au 2026-01-31"]
+    assert [t.split(": ")[1] for t in between] == ["10 à 20", "01/01/2026 au 31/01/2026"]
 
 
 def test_a_cell_says_its_own_filters(tmp_path, monkeypatch):
@@ -941,7 +941,7 @@ def test_the_table_of_a_cell_has_what_the_cell_was_given_to_draw(board, chains, 
     monkeypatch.setattr(q, "MAX_BARS", 3)
     monkeypatch.setattr(q, "MAX_EDGES", 2)
     given = {}
-    monkeypatch.setattr(chart_table, "button", lambda slot, df, name, key: given.update({name: len(df)}))
+    monkeypatch.setattr(chart_table, "button", lambda slot, df, name, key, fm: given.update({name: len(df)}))
     (chains / "dashboards" / "most.json").write_text(doc(name="Most", cells=[
         {"report": "chain", "view": ON_GRAPH}, {"report": "planning", "view": {"views": {"basic": ["Gantt"]}}}]))
     board.run()

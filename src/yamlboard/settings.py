@@ -20,6 +20,7 @@ from enum import Enum
 from typing import Any
 
 from yamlboard import times
+from yamlboard.formats import NUMBER_STYLES
 from yamlboard.graphs import ONE_LINE
 from yamlboard.i18n import tr
 from yamlboard.query import OPS as QUERY_OPS
@@ -60,10 +61,6 @@ VERSION = 1
 MODES = ("basic", "advanced")
 VIEWS = ("Chart", "Map", "Graph", "Gantt", "Pivot", "Detail")  # Map, Graph, Gantt: a report with that section
 PAGE_SIZES = (1, 5, 10, 50, 200)
-# How a number reads, by its look: the thousands separator, the decimal point. The space is a narrow no-break one,
-# so a number never wraps.
-NUMBER_STYLES = {"1 234.56": ("\u202f", "."), "1,234.56": (",", "."), "1 234,56": ("\u202f", ","),
-                 "1234.56": ("", ".")}
 OPS = set(QUERY_OPS)
 CUSTOM = "custom"  # a range entered as two dates
 SERIES = "*"  # charts.SERIES: the colour key of a chart with one series

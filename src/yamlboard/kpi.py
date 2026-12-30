@@ -15,9 +15,10 @@ from typing import Any
 
 import pandas as pd
 
-from yamlboard import charts, times
+from yamlboard import charts, formats, times
 from yamlboard import query as q
 from yamlboard.dialects import Dialect
+from yamlboard.formats import PLAIN, Formats
 from yamlboard.i18n import tr
 from yamlboard.rest import ApiSource
 from yamlboard.schema import AxisDef, ChartFormat, Compare, FieldType, Good, Grain, Report, Units
@@ -121,12 +122,12 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
     return Before(after, kept, (lo, hi), (start, stop))
 
 
-def span_text(span: tuple[datetime, datetime]) -> str:
+def span_text(span: tuple[datetime, datetime], fm: Formats = PLAIN) -> str:
     """``2026-03-01 to 2026-03-31``, one day alone, or with the times when it is not whole days."""
     lo, hi = span
     if _whole_days(lo, hi):
-        return lo.date().isoformat() if lo.date() == hi.date() else tr("{start} to {end}", start=lo.date(), end=hi.date())
-    return tr("{start} to {end}", start=f"{lo:%Y-%m-%d %H:%M}", end=f"{hi:%Y-%m-%d %H:%M}")
+        return fm.day(lo.date()) if lo.date() == hi.date() else tr("{start} to {end}", start=fm.day(lo.date()), end=fm.day(hi.date()))
+    return tr("{start} to {end}", start=fm.day(lo), end=fm.day(hi))
 
 
 # --- its numbers --------------------------------------------------------------
@@ -158,26 +159,27 @@ def compare(report: Report, dialect: Dialect, url: str | Mapping[str, str | ApiS
         return Compared()
     if (b := before(report, params, filters)) is None:
         return Compared()
-    dates = tr("{now}, compared with {before}", now=span_text(b.now), before=span_text(b.was))
+    fm = formats.of(report)
+    dates = tr("{now}, compared with {before}", now=span_text(b.now, fm), before=span_text(b.was, fm))
     try:
         place = q.place(report, url, b.params)
         stmt = q.aggregate(report, dialect, b.params, b.filters, measures=measures, columns_map=columns_map)
     except (q.InvalidParameters, q.NotAllowed):
         return Compared(note=tr(
-            "{now}. No comparison: this report does not go back to {before}.", now=span_text(b.now), before=span_text(b.was)))
+            "{now}. No comparison: this report does not go back to {before}.", now=span_text(b.now, fm), before=span_text(b.was, fm)))
     try:
         return Compared(values(q.numbers(report, run(place, stmt), measures), measures), dates)
     except q.ColumnMismatch as e:
         log.warning("no comparison with the period before: %s", e)  # for the report's author: the note is the reader's
         return Compared(note=tr(
-            "{now}. No comparison: {before} holds a value that is not a number.", now=span_text(b.now), before=span_text(b.was)))
+            "{now}. No comparison: {before} holds a value that is not a number.", now=span_text(b.now, fm), before=span_text(b.was, fm)))
     except errors as e:
-        run_id, spans = getattr(e, "run_id", None), {"now": span_text(b.now), "before": span_text(b.was)}
+        run_id, spans = getattr(e, "run_id", None), {"now": span_text(b.now, fm), "before": span_text(b.was, fm)}
         return Compared(note=tr("{now}. No comparison: {before} could not be read (run `{run}` in the log).", run=run_id, **spans)
                         if run_id else tr("{now}. No comparison: {before} could not be read.", **spans))
 
 
-def number(v: float, axis: AxisDef) -> str:
+def number(v: float, axis: AxisDef, fm: Formats = PLAIN) -> str:
     """A number as its value axis writes it: units, decimals, the text before and after. Decimals not set: none on a
     whole number, else two, or three digits below 1."""
     percent = axis.units is Units.PERCENT
@@ -189,20 +191,20 @@ def number(v: float, axis: AxisDef) -> str:
         text = f"{size:,.0f}"
     else:
         text = f"{size:,.2f}" if size >= 1 else f"{size:.3g}"
-    return f"{'-' if v < 0 else ''}{axis.prefix}{text}{unit}{axis.suffix}"
+    return f"{'-' if v < 0 else ''}{axis.prefix}{fm.restyle(text)}{unit}{axis.suffix}"
 
 
-def change(now: float, was: float, axis: AxisDef) -> str:
+def change(now: float, was: float, axis: AxisDef, fm: Formats = PLAIN) -> str:
     """``+12 (+8.3%)``: the difference, and its share of the number before when that is not zero."""
     diff = now - was
     if not diff:
         return "0 (0%)" if was else "0"
     sign = "+" if diff > 0 else "-"
     if axis.units is Units.PERCENT:  # a difference of percentages is in points
-        text = f"{abs(diff) * 100:,.{2 if axis.decimals is None else axis.decimals}f} {tr('pts')}"
+        text = f"{fm.restyle(f'{abs(diff) * 100:,.{2 if axis.decimals is None else axis.decimals}f}')} {tr('pts')}"
     else:
-        text = number(abs(diff), axis)
-    return f"{sign}{text}" + (f" ({sign}{abs(diff) / abs(was) * 100:,.1f}%)" if was else "")
+        text = number(abs(diff), axis, fm)
+    return f"{sign}{text}" + (f" ({sign}{fm.restyle(f'{abs(diff) / abs(was) * 100:,.1f}')}%)" if was else "")
 
 
 # --- the cards ----------------------------------------------------------------
@@ -214,18 +216,18 @@ def show(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], 
     import streamlit as st
 
     good = {q.Measure(m.field, m.aggregation).alias: m.good for m in report.view.measures}
-    cards = st.container(horizontal=True)
+    cards, fm = st.container(horizontal=True), formats.of(report)
     for m in measures:
         axis, value = fmt.axis(fmt.axis_of(m.alias)), now.get(m.alias)
         card = cards.container(width=180, gap=None)  # two in a half-width dashboard cell
         delta = said = None
         if was.values is not None and value is not None:
             old = was.values.get(m.alias)
-            delta = None if old is None else change(value, old, axis)
-            said = tr("No data in the period before") if old is None else tr("Before: {value}", value=number(old, axis))
+            delta = None if old is None else change(value, old, axis, fm)
+            said = tr("No data in the period before") if old is None else tr("Before: {value}", value=number(old, axis, fm))
         flat = delta is not None and delta[0] == "0"
         color = {Good.UP: "normal", Good.DOWN: "inverse"}.get(good.get(m.alias), "off")
-        card.metric(charts.measure_label(report, m), "–" if value is None else _plain(number(value, axis)),
+        card.metric(charts.measure_label(report, m), "–" if value is None else _plain(number(value, axis, fm)),
                     delta and _plain(delta), delta_color="off" if flat else color, delta_arrow="off" if flat else "auto")
         if said:
             card.caption(_plain(said))

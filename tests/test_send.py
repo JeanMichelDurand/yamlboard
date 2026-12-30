@@ -237,6 +237,14 @@ def test_people_names_a_channel_with_domains(folder, capsys, own_log):
         assert "people:" in capsys.readouterr().err
 
 
+def test_a_wrong_board_yml_sends_nothing(folder, capsys, own_log):
+    """Its week could start on another day: no email with other totals than the page's."""
+    (folder / "board.yml").write_text("first_day: friday")
+    assert main(["send", str(folder), "--store", "postgresql://nowhere/x", "--log-dir", "-"]) == 1
+    said = capsys.readouterr().err
+    assert "board.yml" in said and "first_day" in said and "nowhere" not in said  # before the storage is asked anything
+
+
 def test_an_empty_option_sends_nothing(folder, capsys, own_log):
     assert main(["send", str(folder), "--send-people-to", ""]) == 1
     assert "is empty" in capsys.readouterr().err

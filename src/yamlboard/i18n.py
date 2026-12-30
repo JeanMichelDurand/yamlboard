@@ -170,6 +170,12 @@ def number(value: float, decimals: int = 0) -> str:
     return f"{value:,.{decimals}f}".replace(",", "\0").replace(".", point).replace("\0", thousands)
 
 
+def formats() -> dict[str, str | None]:
+    """The look of a figure and of a day in the reader's language (``formats.py``); None, in English: as yamlboard always wrote
+    them, which is not one look."""
+    return {"numbers": "1 234,56", "dates": "31/12/2026"} if language() == FRENCH else {"numbers": None, "dates": None}
+
+
 def day(value: date) -> str:
     """A day as the reader's language writes it: 2026-12-31, 31/12/2026."""
     return value.strftime(_DAYS.get(language(), _DAYS[ENGLISH])[0])

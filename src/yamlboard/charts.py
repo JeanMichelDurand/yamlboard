@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -23,8 +23,9 @@ from typing import Any
 import altair as alt
 import pandas as pd
 
+from yamlboard import formats, theme, times
 from yamlboard import query as q
-from yamlboard import theme, times
+from yamlboard.formats import Formats
 from yamlboard.i18n import ENGLISH, known, mark, number, spoken, tr, trn, within
 from yamlboard.schema import (
     AGG_LABELS,  # noqa: F401  page_parts reads it here
@@ -269,7 +270,7 @@ def title(report: Report, measure: q.Measure | Sequence[q.Measure], x: str | Non
 
 def axis_format(report: Report, grain: Grain) -> str:
     """How a time axis writes a period, as ``times.period_label`` does."""
-    return DAY_FORMAT if grain is Grain.WEEK and report.first_day else AXIS_FORMATS[grain]
+    return formats.of(report).d3(DAY_FORMAT if grain is Grain.WEEK and report.first_day else AXIS_FORMATS[grain])
 
 
 def _ticks(values: pd.Series) -> list[str]:
@@ -292,11 +293,68 @@ def _instants(values: pd.Series) -> pd.Series:
 DATE = "__date"  # a date as its tooltip writes it
 
 
-def _dated(chart: alt.Chart, x: str) -> alt.Chart:
+def _dated(chart: alt.Chart, x: str, fm: Formats) -> alt.Chart:
     """``chart`` with the date ``x`` as text, in UTC as its axis has it: Vega-Lite writes a tooltip's in the browser's zone,
     so west of UTC a day was the one before."""
     x = f"datum[{_quote(x)}]"
-    return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '%b %d, %Y')"})
+    written = fm.d3("%Y-%m-%d") if fm.dates else "%b %d, %Y"
+    return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '{written}')"})
+
+
+def _units(chart: Any) -> Iterator[alt.Chart]:
+    """The charts of a layered one, at any depth; itself, when it is not."""
+    if isinstance(chart, alt.LayerChart):
+        for layer in chart.layer:
+            yield from _units(layer)
+    else:
+        yield chart
+
+
+def _channel(value: Any, key: str, expr: str) -> None:
+    """The labels of an axis or a legend through ``expr``."""
+    now = value[key]
+    if now is not None:
+        value[key] = (alt.Axis if key == "axis" else alt.Legend)(**({} if now is alt.Undefined else now.to_dict()), labelExpr=expr)
+
+
+def _written(chart: Any, report: Report, dates: Collection[str]) -> Any:
+    """``chart`` in the report's formats (``formats``): what it shows, its data as they were, so that a colour, a click and the
+    order of the bands do not change. ``dates``: the fields that hold a day or a period, whose texts are ISO's."""
+    fm = formats.of(report)
+    if fm == formats.PLAIN:
+        return chart
+    for unit in _units(chart):
+        encoding = unit.encoding
+        for name, key in (("x", "axis"), ("y", "axis"), ("color", "legend")):
+            channel = encoding[name]
+            if fm.dates and channel is not alt.Undefined and channel.shorthand in {f"{d}:{t}" for d in dates for t in "NO"}:
+                _channel(channel, key, fm.vega("datum.label"))
+        tips = encoding["tooltip"]
+        if not isinstance(tips, list):
+            continue
+        said: dict[str, str] = {}
+        for i, tip in enumerate(tips):
+            field, _, kind = str(tip.shorthand).rpartition(":")
+            field, kind = (field, kind) if kind in ("N", "O", "Q", "T") and field else (str(tip.shorthand), "")
+            if field in dates and fm.dates and kind != "T":
+                name = f"__said_{i}"
+                value = f"datum[{_quote(field)}]"
+                said[name] = f"{value} == null ? null : " + fm.vega(f"toString({value})")
+                tips[i] = alt.Tooltip(f"{name}:N", title=tip._get("title"))
+            elif fm.numbers and tip._get("format") is alt.Undefined and field not in dates and kind in ("Q", "") and _numeric(unit, chart, field):
+                tips[i] = alt.Tooltip(f"{field}:Q", title=tip._get("title"), format=",.12~g")
+        if said:
+            own = [] if unit.transform is alt.Undefined else list(unit.transform)
+            unit.transform = own + [alt.CalculateTransform(**{"as": k, "calculate": v}) for k, v in said.items()]
+    return chart.configure(locale=fm.locale) if fm.numbers else chart
+
+
+def _numeric(unit: alt.Chart, chart: Any, field: str) -> bool:
+    """Whether ``field`` is a column of numbers of the data a layer draws, its own or the chart's."""
+    data = next((d for d in (unit.data, getattr(chart, "data", None)) if isinstance(d, pd.DataFrame)), None)
+    if data is None or field not in data:
+        return field == VALUE
+    return pd.api.types.is_numeric_dtype(data[field]) and not pd.api.types.is_bool_dtype(data[field])
 
 
 def _text(values: pd.Series, temporal: bool, grain: Grain | None, first_day: int | None = None) -> pd.Series:
@@ -317,14 +375,15 @@ def _text(values: pd.Series, temporal: bool, grain: Grain | None, first_day: int
 
 
 def _with_share(chart: alt.Chart, y: str, y_title: str, tooltip: list[alt.Tooltip],
-                groupby: list[str]) -> tuple[alt.Chart, list[alt.Tooltip]]:
+                groupby: list[str], fm: Formats) -> tuple[alt.Chart, list[alt.Tooltip]]:
     """``chart`` computing each mark's measure with its share of its group's sum, ``13502 (95.9%)``, and
     ``tooltip`` showing that instead of the bare measure. ``groupby``: none for a pie (the whole)."""
     total = {TOTAL: f"sum({y})"}
     value, share = f"datum[{y!r}]", f"datum[{y!r}] / datum[{TOTAL!r}]"
+    shown = f"format({value}, ',.12~g')" if fm.numbers else value
     chart = (chart.transform_joinaggregate(**total, groupby=groupby) if groupby else
              chart.transform_joinaggregate(**total)).transform_calculate(
-        **{SHARE: f"isValid({value}) ? {value} + ' (' + format({share}, '.1%') + ')' : {value}"})
+        **{SHARE: f"isValid({value}) ? {shown} + ' (' + format({share}, '.1%') + ')' : {shown}"})
     return chart, [alt.Tooltip(f"{SHARE}:N", title=y_title) if t.shorthand == y else t for t in tooltip]
 
 
@@ -762,10 +821,17 @@ def bars_height(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measu
 
 
 def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
-          color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
-          colors: Mapping[str, str] | None = None, selectable: bool = False,
-          fmt: ChartFormat | None = None, legend_width: int = LEGEND_WIDTH,
-          measure_colors: Mapping[str, str] | None = None) -> alt.Chart | alt.LayerChart:
+          color: str | None = None, *args: Any, **kwargs: Any) -> alt.Chart | alt.LayerChart:
+    """The chart of ``_chart``, which has the same arguments, its numbers and dates as the board writes them."""
+    dates = [f for f in (x, color) if f and report.field_map[f].type.temporal]
+    return _written(_chart(df, kind, report, x, measure, color, *args, **kwargs), report, dates)
+
+
+def _chart(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
+           color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
+           colors: Mapping[str, str] | None = None, selectable: bool = False,
+           fmt: ChartFormat | None = None, legend_width: int = LEGEND_WIDTH,
+           measure_colors: Mapping[str, str] | None = None) -> alt.Chart | alt.LayerChart:
     """``kind`` of ``measure`` by field ``x``, split by field ``color`` (ignored by a one-dimension chart).
 
     ``x_grain`` and ``color_grain``: the grain each date field is grouped by, for its labels. ``colors``: the
@@ -857,6 +923,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     fields = report.field_map
     y = measure.alias
     y_title = measure_label(report, measure)
+    fm = formats.of(report)
     if kind.one_dimension:
         color = None
     banded = kind in BANDED or kind.one_dimension
@@ -879,14 +946,14 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     scale = alt.Scale(domain=values, range=[hues[v] for v in values])
     if kind.one_dimension:  # a slice's measure with its share of the whole
         arc = base.mark_arc(innerRadius=70) if kind is ChartType.DONUT else base.mark_arc()
-        arc, tooltip = _with_share(arc, y, y_title, tooltip, [])
+        arc, tooltip = _with_share(arc, y, y_title, tooltip, [], fm)
         return arc.encode(theta=alt.Theta(f"{y}:Q", title=y_title),
                           color=alt.Color(f"{x}:N", title=fields[x].title, scale=scale, legend=top_legend),
                           tooltip=tooltip)
     if (kind.stacked or kind is ChartType.AREA) and color:  # a value's share of its column, bar or period
-        base, tooltip = _with_share(base, y, y_title, tooltip, [x])
+        base, tooltip = _with_share(base, y, y_title, tooltip, [x], fm)
     if pd.api.types.is_datetime64_any_dtype(data[x]):
-        base = _dated(base, x)
+        base = _dated(base, x, fm)
         tooltip = [alt.Tooltip(f"{DATE}:N", title=fields[x].title) if t.shorthand == x else t for t in tooltip]
 
     x_enc = _x(data, report, x, x_grain, banded, alt.Y if kind in BARS else alt.X, order)
@@ -993,7 +1060,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         base = alt.Chart(rows).encode(**({"x": value, "y": category} if across else {"x": category, "y": value}))
         shown = category.shorthand
         if shown.endswith(":T"):
-            base, shown = _dated(base, x), f"{DATE}:N"
+            base, shown = _dated(base, x, formats.of(report)), f"{DATE}:N"
         tooltip = [alt.Tooltip(shown, title=fields[x].title),
                    alt.Tooltip(f"{m.alias}:Q", title=name, format=",.12~g")]
         opts = _mark(drawn[m.alias], fmt.empty, axis)
@@ -1099,7 +1166,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
                 offset = alt.YOffset if across else alt.XOffset
                 enc["yOffset" if across else "xOffset"] = offset(f"{MEASURE}:N", scale=alt.Scale(domain=columns))
             base = alt.Chart().transform_filter(alt.FieldOneOfPredicate(field=MEASURE, oneOf=group))
-            base = _dated(base, x) if on_time else base
+            base = _dated(base, x, formats.of(report)) if on_time else base
             opts = _mark(mk, fmt.empty, axis)
             if bars:
                 name = f"yb_pick_{len(layers)}"  # the group's number: Altair 6 ends the name with it

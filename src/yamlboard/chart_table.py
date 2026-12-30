@@ -11,8 +11,9 @@ from typing import Any
 
 import pandas as pd
 
-from yamlboard import charts
+from yamlboard import charts, formats
 from yamlboard import query as q
+from yamlboard.formats import PLAIN, Formats
 from yamlboard.i18n import number, tr
 from yamlboard.schema import EMPTY, AxisSide, ChartFormat, ChartType, Report
 
@@ -58,7 +59,14 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
     if len(groups) > 1 and charts.keeps_split(kind, measures, groups[1].field):
         return _split(df, report, groups, measures, kind, fmt or ChartFormat())
     fields = report.field_map
-    columns = [(fields[g.field].title, charts._text(df[g.field], fields[g.field].type.temporal, g.grain, report.first_day)) for g in groups]
+    fm = formats.of(report)
+
+    def texts(g: q.Group) -> pd.Series:
+        temporal = fields[g.field].type.temporal
+        shown = charts._text(df[g.field], temporal, g.grain, report.first_day)
+        return shown.map(fm.say) if temporal else shown
+
+    columns = [(fields[g.field].title, texts(g)) for g in groups]
     shares = {} if _refused(report, groups, measures, kind, fmt) else _shares(df, kind, groups, measures, fmt or ChartFormat())
     names = charts.series_names(report, measures)
     for m in measures:
@@ -92,19 +100,20 @@ def _split(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measures
     return pd.concat([*columns, whole.iloc[:, 1:]], axis=1)
 
 
-def _text(value: Any) -> str:
+def _text(value: Any, fm: Formats = PLAIN) -> str:
     """A value of the table. A float has 15 significant digits: all that it surely holds, and at least those of the
     chart's tooltip (Vega writes 12 of them, Plotly every one, 0.30000000000000004 included: Chromium, 2026-12-30)."""
     from yamlboard.sort_table import _cell
 
     value = value.item() if hasattr(value, "item") else value
     if isinstance(value, float) and not math.isnan(value):
-        return str(int(value)) if value.is_integer() and abs(value) < 1e15 else f"{value:.15g}"
-    text = _cell(value, None, False)
-    return EMPTY if text is None else text
+        plain = str(int(value)) if value.is_integer() and abs(value) < 1e15 else f"{value:.15g}"
+        return fm.restyle(f"{int(value):,}" if plain.isdigit() else f"{value:,.15g}") if fm.numbers else plain
+    text = _cell(value, None, False, fm)
+    return EMPTY if text is None else fm.number(value, text)
 
 
-def html(df: pd.DataFrame, name: str) -> str:
+def html(df: pd.DataFrame, name: str, fm: Formats = PLAIN) -> str:
     """``df`` as an HTML table named ``name``: every text escaped, one row a line, numbers on the right."""
     from yamlboard.sort_table import is_number
 
@@ -112,13 +121,13 @@ def html(df: pd.DataFrame, name: str) -> str:
     right = [is_number(shown.iloc[:, i]) for i in range(shown.shape[1])]
     align = [' style="text-align: right"' if r else ' style="text-align: left"' for r in right]
     head = "".join(f'<th scope="col"{a}>{escape(str(c))}</th>' for c, a in zip(shown.columns, align, strict=True))
-    body = "".join("<tr>" + "".join(f"<td{a}>{escape(_text(v))}</td>" for v, a in zip(row, align, strict=True)) + "</tr>"
+    body = "".join("<tr>" + "".join(f"<td{a}>{escape(_text(v, fm))}</td>" for v, a in zip(row, align, strict=True)) + "</tr>"
                    for row in shown.itertuples(index=False, name=None))
     return (f'<div class="yb-table" tabindex="0" role="region" aria-label="{escape(name)}"><table><caption>{escape(name)}'
             f"</caption><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
 
 
-def button(slot: Any, df: pd.DataFrame, name: str, key: str) -> None:
+def button(slot: Any, df: pd.DataFrame, name: str, key: str, fm: Formats = PLAIN) -> None:
     """The *Table* icon, in ``slot``: ``df`` under the name of its chart, written into the page only once opened."""
     import streamlit as st
 
@@ -129,7 +138,7 @@ def button(slot: Any, df: pd.DataFrame, name: str, key: str) -> None:
     if not box.open:
         return
     with box:
-        st.html(html(df, name))
+        st.html(html(df, name, fm))
         if len(df) > ROWS:
             st.caption(tr("The first {shown} of {n} rows.", shown=number(ROWS), n=number(len(df))))
 

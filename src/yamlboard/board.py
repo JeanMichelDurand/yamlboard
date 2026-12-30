@@ -28,6 +28,8 @@ from yamlboard import (
     channels,
     embed_token,
     embedding,
+    formats,
+    i18n,
     kept_dashboards,
     logs,
     mailings,
@@ -769,6 +771,12 @@ def _as_drawn() -> bool:
         return rules is None and held is None
     who = rules.reader(signed)
     return not _refusal(rules, who) and held == rules.rights_of(who) and given == rules.reader_values(who)
+
+
+def formats_of_board() -> formats.Formats:
+    """How the board writes a number and a day where no report says: ``board.yml``, else the language."""
+    folder, mine = reports_dir(), i18n.formats()
+    return formats.Formats(**mine | (region.load(folder).formats if folder else {}))
 
 
 def foot() -> None:
