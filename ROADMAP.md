@@ -175,6 +175,7 @@ report pack is built first, because it is part of the proof:
 | Owner, tags and "deprecated" on a report | Readers know whom to ask, and what to stop using | P2 | S |
 | Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
 | Report packs for project management and support that do not depend on the tool: the same reports on Jira, ServiceNow, GitHub issues or your own tables, through one small file per tool | Each company's tracker stores its data differently, and Jira's database cannot be relied on | P1 | L |
+| A split and a second measure on one chart: the first measure split by a field, as stacked columns, the others as lines of the total, on a second scale if wanted | Today a second measure drops the split | P1 | M |
 | User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## 1.13: easy to adopt
