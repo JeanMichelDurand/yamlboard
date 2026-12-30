@@ -103,7 +103,7 @@ month or more); sizes are estimates.
 | Feature | Why | Priority | Size | Status |
 |---|---|---|---|---|
 | Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL | Merged |
-| Edit a report from its own page, in a popup of `yamlboard dev`, with forms for its fields and chart | Change a report where it is read, without going to its YAML | P1 | L | Merged |
+| Edit a report from its own page, in a popup of `yamlboard run --edit`, with forms for its fields and chart | Change a report where it is read, without going to its YAML | P1 | L | Merged |
 | "Send to dashboard" on a report | Collect charts while exploring, arrange them later | P1 | M | Merged |
 | `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M | Merged |
 | Run log to standard output only | Replicas cannot share one rotating log file | P1 | S | Merged |

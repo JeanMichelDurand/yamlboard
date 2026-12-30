@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.10.0 (2026-12-30)
 
 ### Added
 - **`yamlboard run REPORTS --edit`: the board, with editing.** Whoever opens it writes the folder's files and runs SQL,
@@ -36,7 +36,8 @@
   `-`, `@`, a tab or a line break gets an apostrophe in front, column names and `yamlboard log --format csv` included;
   numbers and phone numbers do not. The same goes for a formula after a `;`, a tab or a line break inside a text,
   where some spreadsheets start another cell. JSON is unchanged. The table of the *Pivot* view no longer has a CSV
-  button of its own, which wrote the file without this: use *Download*. If a program reads your CSV files, check that it accepts it.
+  button of its own, which wrote the file without this: use *Download*. If a program reads your CSV files, check that it
+  accepts the apostrophe.
 
 ### Fixed
 - With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
