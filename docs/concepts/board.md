@@ -8,12 +8,14 @@ description: "What readers see on the yamlboard board: parameters and periods, c
 `yamlboard run DIR` shows the reports of a folder. The chart and the rows get the room.
 
 ```bash
-yamlboard run reports [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [streamlit options]
+yamlboard run reports [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [--edit] [streamlit options]
 ```
 
 Started without a folder, the board opens empty and asks for one in the sidebar (*Import a folder*). An imported
 folder runs its SQL on the machine running yamlboard, so that board listens on `localhost` only; a board started on
 a folder, the one you serve to others, never offers the import.
+
+With `--edit`, reports are [changed from their own page](../how-to/edit-reports.md).
 
 ## What a reader gets
 
@@ -33,7 +35,8 @@ a folder, the one you serve to others, never offers the import.
 - **Full screen** shows one view alone across the window.
 - **Advanced mode** adds the *Pivot* view, the *SQL* of each result with its run id, and *Auto-refresh*.
 - **Downloads.** CSV and JSON (dates as ISO-8601 UTC strings), Excel (real dates and numbers, in UTC); the report's
-  `formats` limits them.
+  `formats` limits them. A text that a spreadsheet would run as a formula stays a text in Excel, and gets an
+  apostrophe in front in CSV.
 - **Saved views.** *Save this view* writes the report's choices to a JSON file; *Open a saved view* applies one. A
   period is saved by name, so *Last 7 days* ends when the view is opened.
 - **The page address** holds the report, the chart type, the row and column groups, the measures, the filters, the

@@ -36,19 +36,19 @@ crm:
 Each database but DuckDB and SQLite needs its driver, an extra of the package. Connect with a **read-only
 account**: yamlboard rolls back every transaction, but the report SQL runs as written.
 
-| Database | Extra | How-to | What differs |
-|---|---|---|---|
-| DuckDB | none | [DuckDB and files](../how-to/duckdb.md) | Everything; also reads Parquet, CSV, JSON and logs |
-| PostgreSQL | `postgres` | [PostgreSQL](../how-to/postgresql.md) | Everything; also [TimescaleDB](../how-to/postgresql.md#timescaledb) |
-| Snowflake | `snowflake` | [Snowflake](../how-to/snowflake.md) | Unquoted names fold to upper case. Its SQL is only checked as text so far |
-| Databricks SQL | `databricks` | [Databricks SQL](../how-to/databricks.md) | Unity Catalog. Its SQL is only checked as text and on a mocked connection so far |
-| BigQuery | `bigquery` | [BigQuery](../how-to/bigquery.md) | No `median`; grains are UTC timestamps. Checked as text and on a mocked connection so far |
-| SQL Server, Azure SQL | `mssql` | [SQL Server and Azure SQL](../how-to/sql-server.md) | 2022 or later; no `median`; no `WITH` in the report SQL. Checked as text and on a mocked connection so far |
-| Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case |
-| MariaDB, MySQL | `mariadb` | [MariaDB and MySQL](../how-to/mariadb.md) | No `median` |
-| SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 |
-| Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does |
-| REST APIs | none | [REST APIs](../how-to/rest-api.md), [ServiceNow](../how-to/servicenow.md), [GraphQL](../how-to/graphql.md) | An entry with `api`, read through `sources`. Tested on a stand-in server only so far |
+| Database | Extra | How-to | What differs | Tested on |
+|---|---|---|---|---|
+| DuckDB | none | [DuckDB and files](../how-to/duckdb.md) | Everything; also reads Parquet, CSV, JSON and logs | Real, in CI |
+| PostgreSQL | `postgres` | [PostgreSQL](../how-to/postgresql.md) | Everything; also [TimescaleDB](../how-to/postgresql.md#timescaledb) | Real, in CI: 17, TimescaleDB 2.32 |
+| Snowflake | `snowflake` | [Snowflake](../how-to/snowflake.md) | Unquoted names fold to upper case | **Not on a real account**: SQL checked as text |
+| Databricks SQL | `databricks` | [Databricks SQL](../how-to/databricks.md) | Unity Catalog | **Not on a real account**: text and a mocked connection |
+| BigQuery | `bigquery` | [BigQuery](../how-to/bigquery.md) | No `median`; grains are UTC timestamps | **Not on a real account**: text and a mocked connection |
+| SQL Server, Azure SQL | `mssql` | [SQL Server and Azure SQL](../how-to/sql-server.md) | 2022 or later; no `median`; no `WITH` in the report SQL | **Not on a real server**: text and a mocked connection |
+| Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case | Real, in CI: 23ai Free. Not on 19c |
+| MariaDB, MySQL | `mariadb` | [MariaDB and MySQL](../how-to/mariadb.md) | No `median` | Real, in CI: MariaDB 11.4, MySQL 8.4 |
+| SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 | Real, in CI |
+| Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does | Real, in CI |
+| REST APIs | none | [REST APIs](../how-to/rest-api.md), [ServiceNow](../how-to/servicenow.md), [GraphQL](../how-to/graphql.md) | An entry with `api`, read through `sources` | **Not on a real service**: a stand-in server |
 
 A report can also [join several datasources](../how-to/join-datasources.md): a query on each, joined in DuckDB.
 

@@ -93,6 +93,7 @@ nav:
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md
+      - Edit reports on the board: how-to/edit-reports.md
       - Edit with completion: how-to/editor.md
       - Data tests: how-to/data-tests.md
       - Alerts: how-to/alerts.md
