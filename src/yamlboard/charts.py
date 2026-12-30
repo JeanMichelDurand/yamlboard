@@ -205,6 +205,27 @@ def _ticks(values: pd.Series) -> list[str]:
     return ts.dt.strftime("%Y-%m-%dT%H:%M:%SZ").tolist()
 
 
+def _instants(values: pd.Series) -> pd.Series:
+    """Dates as instants in UTC. A day without a zone reaches the browser as midnight in its own: a click on it filtered
+    another day than the one shown."""
+    if isinstance(values.dtype, pd.DatetimeTZDtype):
+        return values
+    try:
+        return pd.to_datetime(values, utc=True)
+    except (ValueError, OverflowError):  # the year 9999: as it is
+        return values
+
+
+DATE = "__date"  # a date as its tooltip writes it
+
+
+def _dated(chart: alt.Chart, x: str) -> alt.Chart:
+    """``chart`` with the date ``x`` as text, in UTC as its axis has it: Vega-Lite writes a tooltip's in the browser's zone,
+    so west of UTC a day was the one before."""
+    x = f"datum[{_quote(x)}]"
+    return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '%b %d, %Y')"})
+
+
 def _text(values: pd.Series, temporal: bool, grain: Grain | None) -> pd.Series:
     """Values as a legend shows them, the keys of their colours: a period of a grouped date, else the value."""
     if temporal and grain:
@@ -623,10 +644,10 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
         if x_grain and data[x].nunique() <= MAX_TICKS:
             axis = alt.Axis(format=AXIS_FORMATS[x_grain], values=_ticks(data[x].dropna()), labelAngle=0)
         return channel(f"{x}:T", title=field.title, scale=alt.Scale(type="utc"), axis=axis)
-    if field.type.temporal and x_grain:  # the periods' labels sort in time order, the empty one last
+    if field.type.temporal:  # the dates' and the periods' labels sort in time order, the empty one last
         periods = sorted(set(data[x]) - {EMPTY}) + ([EMPTY] if EMPTY in set(data[x]) else [])
         return channel(f"{x}:O", title=field.title, scale=alt.Scale(domain=periods))
-    return channel(f"{x}:{'O' if field.type.temporal else 'N'}", title=field.title)
+    return channel(f"{x}:N", title=field.title)
 
 
 LEGEND_WIDTH = 640  # pixels a legend may take on the Reports page: the chart's width on a laptop, less its margins
@@ -682,6 +703,9 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     order = by_value(df, kind, report, x, measures[0], fmt, color, color_grain)
     if order is not None:  # by its text, as the order names it: ``picked`` reads it back
         df = df.assign(**{x: _text(df[x], False, None)})
+    if report.field_map[x].type.temporal and not kind.one_dimension and not (kind in BANDED and x_grain):
+        # A band per date is named by its text, as in the legend, which ``picked`` reads back.
+        df = df.assign(**{x: _text(df[x], True, None) if kind in BANDED else _instants(df[x])})
     if keeps_split(kind, measures, color):
         return _split_combo(df, kind, report, x, measures, color, x_grain, color_grain, colors, measure_colors, selectable,
                             fmt, legend_width, order)
@@ -784,6 +808,9 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
                           tooltip=tooltip)
     if (kind.stacked or kind is ChartType.AREA) and color:  # a value's share of its column, bar or period
         base, tooltip = _with_share(base, y, y_title, tooltip, [x])
+    if pd.api.types.is_datetime64_any_dtype(data[x]):
+        base = _dated(base, x)
+        tooltip = [alt.Tooltip(f"{DATE}:N", title=fields[x].title) if t.shorthand == x else t for t in tooltip]
 
     x_enc = _x(data, report, x, x_grain, banded, alt.Y if kind in BARS else alt.X, order)
     stack = "normalize" if percent else (True if kind.stacked else None)
@@ -870,6 +897,9 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     beside = max(widths) * len(widths) <= legend_width
     stroke_legend = alt.Legend(orient="top" if beside else "bottom", title=None, symbolType="stroke", symbolStrokeWidth=3,
                                columns=max(1, int(legend_width // max(widths))), labelLimit=int(legend_width / 3) + 12)
+    if not beside:  # rows of their own: as many as leave each name whole
+        widest = max(len(v) * LABEL_PX for v in names.values()) + SWATCH_PX
+        stroke_legend.columns, stroke_legend.labelLimit = max(1, int(legend_width // widest)), int(legend_width) - SWATCH_PX
     scale = alt.Scale(domain=list(hues), range=list(hues.values()))
     category = _x(data, report, x, x_grain, banded, alt.Y if across else alt.X, order)
     # The split measure's axis first: what is drawn later lies over it, and its columns would hide the lines.
@@ -882,7 +912,10 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         rows = data[[x, m.alias]].assign(**{WHOLE_ROW: name}, **({m.alias: _positive(data[m.alias])} if axis.log else {}))
         value = (alt.X if across else alt.Y)(f"{m.alias}:Q", title=titles[side], stack=None, **_value(axis, False))
         base = alt.Chart(rows).encode(**({"x": value, "y": category} if across else {"x": category, "y": value}))
-        tooltip = [alt.Tooltip(category.shorthand, title=fields[x].title),
+        shown = category.shorthand
+        if shown.endswith(":T"):
+            base, shown = _dated(base, x), f"{DATE}:N"
+        tooltip = [alt.Tooltip(shown, title=fields[x].title),
                    alt.Tooltip(f"{m.alias}:Q", title=name, format=",.12~g")]
         opts = _mark(drawn[m.alias], fmt.empty, axis)
         orient = {"orient": "horizontal"} if across else {}
@@ -961,7 +994,8 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     side_by_side = len(columns) > 1 and not kind.stacked
     color = alt.Color(f"{MEASURE}:N", title=None, legend=fit_legend(list(names.values()), legend_width),
                       scale=alt.Scale(domain=list(names.values()), range=list(hues.values())))
-    tooltip = [alt.Tooltip(f"{x}:{x_type}", title=fields[x].title),
+    on_time = x_type == "T"
+    tooltip = [alt.Tooltip(f"{DATE}:N" if on_time else f"{x}:{x_type}", title=fields[x].title),
                alt.Tooltip(f"{MEASURE}:N", title="Measure"), alt.Tooltip(f"{VALUE}:Q", title="Value")]
     pickable: list[str] = []
     layers: list[alt.Chart | alt.LayerChart] = []
@@ -985,6 +1019,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
                 offset = alt.YOffset if across else alt.XOffset
                 enc["yOffset" if across else "xOffset"] = offset(f"{MEASURE}:N", scale=alt.Scale(domain=columns))
             base = alt.Chart().transform_filter(alt.FieldOneOfPredicate(field=MEASURE, oneOf=group))
+            base = _dated(base, x) if on_time else base
             opts = _mark(mk, fmt.empty, axis)
             if bars:
                 name = f"yb_pick_{len(layers)}"  # the group's number: Altair 6 ends the name with it

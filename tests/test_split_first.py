@@ -283,6 +283,13 @@ def test_vega_lets_the_pointer_through_an_area_to_the_parts_under_it(kind, selec
     assert ("params" in build(ChartFormat(series=SECOND))) is selectable  # no area: a dashboard's chart has none
 
 
+def test_the_names_of_the_others_are_whole_in_a_narrow_cell():
+    """Two in a row, "Distinct count of People" was cut by the chart's edge."""
+    spec = charts.build(filled()[0], STACKED, REPORT, "day", MEASURES, "cat", Grain.MONTH, legend_width=250).to_dict()
+    legend = next(leaf["encoding"]["stroke"]["legend"] for leaf in leaves(spec) if "stroke" in leaf["encoding"])
+    assert (legend["orient"], legend["columns"]) == ("bottom", 1) and legend["labelLimit"] > 200
+
+
 def test_what_a_plotly_click_picks():
     charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     part, point = {"customdata": ["2026-01", "a"]}, {"customdata": ["2026-01", None]}
