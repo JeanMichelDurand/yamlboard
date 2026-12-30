@@ -47,6 +47,10 @@ class Source:
     framed: bool = False
     # Around what builds a download's file, which runs outside the page: refuses it once the reader's time is over.
     download: Callable[[Callable[[], Any]], Callable[[], Any]] | None = None
+    # For a file of more rows than the page shows. Called as the page draws, with the report as the page was given it, where it
+    # reads, the statement, its cache and the file's format, it gives what reads the rows on the click, for who reads now, and
+    # writes them with the function given last. None: lite, which prepares the file in the page.
+    whole: Callable[..., Callable[[], Any]] | None = None
     # Writes the HTML download (``html_report.write``). None: not offered, as in lite, which does not carry its library.
     html: Callable[..., str] | None = None
 

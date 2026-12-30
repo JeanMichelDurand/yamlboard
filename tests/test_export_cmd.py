@@ -155,9 +155,11 @@ def test_file_is_replaced_whole(folder, tmp_path):
     assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".part")] == []
 
 
-def test_a_cell_the_writer_refuses_is_a_write_failure(folder, tmp_path, capsys):
-    (folder / "orders.yml").write_text(REPORT.format(id="orders", extra="").replace(
-        "select region,", "select region || chr(7) as region,"))
+def test_a_file_the_writer_cannot_make_is_a_write_failure(folder, tmp_path, monkeypatch, capsys):
+    def refuse(*_, **__):
+        raise ValueError("no such cell")
+
+    monkeypatch.setattr(ec.export, "render", refuse)
     code, out = export(folder, tmp_path, "--view", "detail", fmt="xlsx")
     assert code == ec.WRITE_FAILED and not out.exists() and "cannot write" in capsys.readouterr().err
 

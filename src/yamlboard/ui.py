@@ -51,6 +51,7 @@ class _File:
     ``on_click``, it keeps neither the session nor the result's rows."""
 
     build: Callable[[], Any]
+    failed: str = ""  # why its last click gave no file
 
     def on_click(self) -> Callable[[], Any]:
         held = weakref.ref(self)
@@ -58,9 +59,25 @@ class _File:
         def content() -> Any:
             if (file := held()) is None:
                 raise RuntimeError("this download's session has ended")
-            return file.build()
+            file.failed = ""
+            try:
+                return file.build()
+            except NoFile as e:
+                file.failed = str(e)
+                raise
 
         return content
+
+
+class NoFile(Exception):
+    """A download that cannot be built, and why, for its reader. Streamlit (1.61 to 1.69) shows ``Failed to generate file for
+    download`` under the button for 5 s, whatever is raised: the page says the reason when it is drawn again (``failure``)."""
+
+
+def failure(shown: str, name: str) -> str:
+    """Why the last click on the download ``name`` of ``shown`` gave no file; empty: it did, or there was none."""
+    of, files = st.session_state.get(FILES, ("", {}))
+    return next((f.failed for f in files.get(name, ()) if f.failed), "") if of == shown else ""
 
 
 def on_click(shown: str, name: str, build: Callable[[], Any]) -> Callable[[], Any]:

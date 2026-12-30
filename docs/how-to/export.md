@@ -8,7 +8,7 @@ description: "yamlboard export runs a report headless and writes a CSV, Excel or
 ```bash
 yamlboard export REPORT --reports DIR --format csv|xlsx|html -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
-                 [--datasources FILE] [--log-dir DIR] [--audit FILE]
+                 [--max-rows N] [--datasources FILE] [--log-dir DIR] [--audit FILE]
 yamlboard export --dashboard NAME --reports DIR --format html -o PATH
                  [--rights NAME[,NAME]] [--datasources FILE] [--log-dir DIR] [--audit FILE]
 ```
@@ -18,8 +18,8 @@ with every value bound, the parameters coerced and checked by the report's `rule
 `--reports`. `REPORT` is a report id of that folder, or a report file in it.
 
 - `--view aggregate` (default) is the view the report opens on (its `view:` block, with its filters and
-  `hide_partial`), one row per group. `--view detail` is the visible fields' rows, 10,000 at most, sorted by every
-  field so a cut file holds the same rows each run. Map, Graph and Gantt are not exported.
+  `hide_partial`), one row per group. `--view detail` is the visible fields' rows, 100,000 at most, sorted by every
+  field so a cut file holds the same rows each run. [`--max-rows`](#how-many-rows) changes that number. Map, Graph and Gantt are not exported.
 - A range parameter you leave out takes the period the board opens on (for example the last 7 days, ending now).
 - Excel files have one sheet named after the view, and timestamps as UTC without a zone. CSV timestamps are ISO 8601
   in UTC. The extension must match `--format` (`.csv`, `.xlsx`, `.html`).
@@ -38,6 +38,22 @@ with every value bound, the parameters coerced and checked by the report's `rule
   `yamlboard-export.log` of the [log directory](run-log.md); its lines name the report, the view and `reader=export`
   in their text. `yamlboard log` reads the board's log, so search the export log with `grep`.
   With `--log-dir -` the log goes to [standard output](run-log.md#in-a-container-standard-output-only), success included.
+
+## How many rows
+
+*Download* in the board's *Detail*, and `--view detail`, write every row that the parameters and the filters keep, up to 100,000. Of more,
+the file has the first ones: the board says so above the buttons (*The first 100,000 of 2,300,000 rows*), and the command exits with 3.
+
+`--max-rows N`, on `run`, `dev` and `export`, or `YAMLBOARD_MAX_ROWS`, sets another number, 1,000,000 at most. The board builds a file in
+the memory all its readers share, and a browser gives up after 3 minutes. Measured on 15 columns, on 4 cores, without the time of the query:
+
+| Rows | CSV | Excel |
+|---|---|---|
+| 10,000 | 0.7 s | 1.5 s |
+| 100,000 | 1.9 s, 72 MB of memory | 13 s, 13 MB |
+| 500,000 | 11 s, 233 MB | 57 s, 45 MB |
+
+The rows themselves come on top: 20 MB for 100,000 of them there, more with long texts.
 
 ## An HTML file
 
@@ -115,7 +131,7 @@ that cannot be read, with 1: the file of the last good run stays.
 | 0 | written |
 | 1 | the database failed (connection, SQL), or an unexpected error (the log has the trace) |
 | 2 | usage or configuration: unknown report or view, invalid parameter, broken report, datasources or `access.yml` |
-| 3 | written, but cut: more than 10,000 groups or rows, or 2,000 rows in an HTML file's table |
+| 3 | written, but cut: more than 10,000 groups, more rows than `--max-rows`, or 2,000 rows in an HTML file's table |
 | 4 | refused by the access rules |
 | 5 | the file could not be written, or not recorded in the [audit trail](audit-trail.md) |
 

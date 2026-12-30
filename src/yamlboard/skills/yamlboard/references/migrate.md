@@ -125,7 +125,7 @@ For each report, on the same closed period (last month, not today), with the sam
 1. Export from the old tool, or have the person do it, and from yamlboard:
    `yamlboard export revenue --reports reports --format csv -o revenue.csv -p start=2026-03-01 -p end=2026-03-31`.
 2. Compare the number of rows, the total, then each group. When the weeks or the time zones differ, compare day by day, with a query of
-   your own on the report's SQL: `export` gives the report's steps only, and `--view detail` stops at 10,000 rows.
+   your own on the report's SQL: `export` gives the report's steps only, and `--view detail` stops at 100,000 rows (`--max-rows`).
 3. Write the result in `migration.md`: the period, both totals, *same* or the reason.
 
 When they differ, look for: another time zone (yamlboard counts days in UTC, or in the `time_zone` of `board.yml`), weeks that start on Sunday (yamlboard's

@@ -1,0 +1,312 @@
+"""The files of the Detail: every row that the parameters and the filters keep, read on the click."""
+
+import csv
+import io
+import json
+import logging
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+import duckdb
+import openpyxl
+import pandas as pd
+import pytest
+import yaml
+
+from tests.test_access import ACCESS_YML
+from yamlboard import audit, board, export, export_cmd, i18n, names, ui
+from yamlboard import query as q
+from yamlboard.cli import main
+from yamlboard.dialects import for_name
+from yamlboard.schema import parse_report
+
+APP = Path(board.__file__).parent / "app.py"
+REPORT = {
+    "id": "orders", "title": "Orders", "datasource": "shop", "sql": "select * from sale where n >= :least",
+    "parameters": [{"name": "least", "type": "integer", "default": 1}],
+    "result_columns": [{"name": "n", "type": "integer", "label": "Number", "filterable": True}, {"name": "team", "filterable": True, "groupable": True},
+                       {"name": "at", "type": "timestamp"}, {"name": "note", "visible": False}],
+    "view": {"rows": ["team"], "measures": [{"field": "*"}]}}
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    path = tmp_path / "shop.duckdb"
+    with duckdb.connect(str(path)) as con:  # 120 rows, not in the order of any column
+        con.execute("create table sale as select (i * 37) % 121 as n, case when i % 3 = 0 then 'red' else 'blue' end as team, "
+                    "timestamp '2026-01-01 08:00:00' + to_hours(i::int) as at, 'note ' || i as note from range(1, 121) t(i)")
+    (tmp_path / "datasources.yml").write_text(yaml.safe_dump({"shop": f"duckdb:///{path}"}))
+    write(tmp_path)
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    monkeypatch.delenv(names.MAX_ROWS_VAR, raising=False)
+    return tmp_path
+
+
+def write(folder, **changes):
+    (folder / "orders.yml").write_text(yaml.safe_dump({**REPORT, **changes}), encoding="utf-8")
+
+
+@pytest.fixture
+def page(folder, monkeypatch):
+    """``page(**state)``: the Detail alone, and what each of its downloads was given, by format."""
+    from streamlit.elements.widgets.button import ButtonMixin
+    from streamlit.testing.v1 import AppTest
+
+    given, button = {}, ButtonMixin._download_button
+
+    def spy(self, label, data, *args, **known):
+        if label in export.LABELS.values():
+            given[label] = data
+        return button(self, label, data, *args, **known)
+
+    monkeypatch.setattr(ButtonMixin, "_download_button", spy)
+
+    def page(**state):
+        at = AppTest.from_file(str(APP), default_timeout=60)
+        at.session_state["orders:mode:basic"] = ["Detail"]
+        for k, v in state.items():
+            at.session_state[f"orders:{k}"] = v
+        at.run()
+        assert not at.exception, at.exception
+        return at, given
+
+    return page
+
+
+def rows(text):
+    return list(csv.DictReader(io.StringIO(text)))
+
+
+def captions(at):
+    return [c.value for c in at.caption]
+
+
+def ran(caplog):
+    return [r.getMessage() for r in caplog.records if " on " in r.getMessage() and "SELECT" in r.getMessage()]
+
+
+def test_the_files_have_every_row(page):
+    at, given = page()
+    assert "All 120 rows" in captions(at)
+    found = rows(given["CSV"]())
+    assert sorted(int(r["n"]) for r in found) == list(range(1, 121)) and list(found[0]) == ["n", "team", "at"]
+    sheet = openpyxl.load_workbook(io.BytesIO(given["Excel"]()))["detail"]
+    assert sheet.max_row == 121 and [c.value for c in sheet[1]] == ["n", "team", "at"]
+    assert len(json.loads(given["JSON"]())) == 120
+
+
+def test_they_have_the_filters_the_parameters_the_sort_and_the_columns_of_the_page(page):
+    at, given = page(**{"filters": [q.Filter("team", "in", ("red",))], "param:least": 11, "order": [("n", True)],
+                        "detail_cols": ["note", "n"]})
+    found = rows(given["CSV"]())
+    kept = [n for n in (int(r["n"]) for r in found)]
+    assert kept == sorted(kept, reverse=True) and min(kept) >= 11 and list(found[0]) == ["note", "n"]
+    assert len(kept) == sum((i * 37) % 121 >= 11 for i in range(3, 121, 3))
+    assert f"All {len(kept)} rows" in captions(at)
+
+
+def test_nothing_is_read_before_the_click(page, caplog):
+    caplog.set_level(logging.INFO, "yamlboard")
+    _, given = page()
+    before = ran(caplog)
+    assert before and all("LIMIT 50" in s or "COUNT(*)" in s.upper() or "1 = 0" in s for s in before)
+    given["CSV"]()
+    assert len(ran(caplog)) == len(before) + 1 and "LIMIT 100000" in ran(caplog)[-1]
+    assert "120 rows" in caplog.records[-1].getMessage()
+
+
+def test_past_the_ceiling_it_says_so_and_holds_the_same_rows_each_time(page, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, "yamlboard")
+    monkeypatch.setenv(names.MAX_ROWS_VAR, "100")
+    at, given = page(order=[("team", False)])
+    assert "The first 100 of 120 rows" in captions(at)
+    found = rows(given["CSV"]())
+    keys = [(r["team"], int(r["n"])) for r in found]
+    assert len(found) == 100 and keys == sorted(keys), "the reader's order, then every other field"
+    assert ran(caplog)[-1].count(" ASC") == 4
+
+
+def test_the_order_of_a_whole_file_is_the_page_s(folder):
+    """Without a sort, the rows come as the SQL gives them, on the page and in the file; sorted by all, they would not."""
+    report, dialect = parse_report(yaml.safe_dump(REPORT)), for_name("duckdb")
+    assert "ORDER BY" not in q.every_row(report, dialect, {"least": 1}, limit=5).sql
+    assert q.every_row(report, dialect, {"least": 1}, limit=5, settled=True).sql.count(" ASC") == 4
+    with pytest.raises(q.NotAllowed):
+        q.every_row(report, dialect, {"least": 1}, limit=5, columns=["secret"])
+
+
+def test_an_empty_result(page):
+    at, given = page(**{"param:least": 1000})
+    assert "No rows." in captions(at) and rows(given["CSV"]()) == []
+
+
+# --- who may ------------------------------------------------------------------------------------------------------------
+
+def reader(monkeypatch, email):
+    monkeypatch.setattr(board, "missing_providers", lambda names: [])
+    monkeypatch.setattr(board, "claims", lambda: {"sub": email, "email": email, "email_verified": True, "name": email})
+
+
+@pytest.fixture
+def signed(folder, monkeypatch, tmp_path):
+    """The rules of tests/test_access.py, each reader with their team's rows, and the audit trail's lines."""
+    for name in board.AUTH_PACKAGES:
+        pytest.importorskip(name)
+    rules = ACCESS_YML + """
+reader:
+  team:
+    - {values: [red], emails: [ana@example.com]}
+    - {values: [blue], emails: [bob@example.com]}
+"""
+    (folder / "access.yml").write_text(rules)
+    write(folder, sql="select * from sale where team in (:reader_team) and n >= :least")
+    trail = tmp_path / "audit.jsonl"
+    monkeypatch.setenv(audit.VAR, str(trail))
+    monkeypatch.setattr(audit, "_target", None)
+    yield lambda: [json.loads(x) for x in trail.read_text().splitlines()], rules
+    audit.start("")
+
+
+@pytest.mark.parametrize("email, team, n", [("ana@example.com", "red", 40), ("bob@example.com", "blue", 80)])
+def test_a_reader_has_their_own_rows_and_the_trail_says_how_many(signed, page, monkeypatch, email, team, n):
+    reader(monkeypatch, email)
+    lines, _ = signed
+    _, given = page()
+    assert not [x for x in lines() if x["event"] == "export"]
+    found = rows(given["CSV"]())
+    assert len(found) == n and {r["team"] for r in found} == {team}
+    [line] = [x for x in lines() if x["event"] == "export"]
+    assert (line["outcome"], line["report"], line["view"], line["email"], line["rows"], line["format"]) == (
+        "ok", "orders", "Detail", email, n, "csv")
+    assert line["run_id"] and line["session"]
+
+
+@pytest.mark.parametrize("change", ["value", "rules", "report"])
+def test_a_right_taken_away_between_the_page_and_the_click(signed, page, folder, monkeypatch, change, caplog):
+    reader(monkeypatch, "ana@example.com")
+    lines, rules = signed
+    _, given = page()
+    if change == "value":
+        (folder / "access.yml").write_text(rules.replace("values: [red]", "values: [blue]"))
+    elif change == "rules":
+        (folder / "access.yml").unlink()
+    else:
+        write(folder, rights=["dba"], sql="select * from sale where team in (:reader_team) and n >= :least")
+    board._read.clear()  # a minute later
+    caplog.set_level(logging.INFO, "yamlboard")
+    before = len(ran(caplog))
+    with pytest.raises(ui.NoFile, match="has changed: reload the page"):
+        given["CSV"]()
+    assert len(ran(caplog)) == before, "nothing was read"
+    assert [(x["outcome"], x["reason"], x["rows"]) for x in lines() if x["event"] == "export"] == [("refused", "rights", None)]
+
+
+def test_a_reader_who_left_has_no_file(signed, page, monkeypatch):
+    from yamlboard import access
+
+    reader(monkeypatch, "ana@example.com")
+    at, given = page()
+    at.session_state[board.RIGHTS] = access.REFUSED
+    with pytest.raises(ui.NoFile):
+        given["Excel"]()
+
+
+# --- when it fails ------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("lang, said", [("en", "The database could not run this report"), ("fr", "La base")])
+def test_a_failure_gives_no_file_and_the_page_says_why(page, folder, monkeypatch, lang, said):
+    monkeypatch.setenv(i18n.VAR, lang)
+    at, given = page()
+    real = board._query
+
+    def broken(place, sql, binds):
+        return real(place, sql.replace("sale", "gone"), binds)
+
+    monkeypatch.setattr(board, "_query", broken)
+    with pytest.raises(ui.NoFile, match=said):
+        given["CSV"]()
+    monkeypatch.setattr(board, "_query", real)
+    at.run()
+    assert [e.value for e in at.error if said in e.value]
+    given["CSV"]()
+    at.run()
+    at.run()
+    assert not at.error, "the next click gave one"
+
+
+# --- a page without downloads on a click (lite) ---------------------------------------------------------------------------
+
+def test_without_a_file_on_a_click_a_button_prepares_it(page, monkeypatch, caplog):
+    monkeypatch.setattr(board, "SOURCE", replace(board.SOURCE, deferred_downloads=False, whole=None))
+    caplog.set_level(logging.INFO, "yamlboard")
+    at, given = page()
+    before = len(ran(caplog))
+    assert not given and "All 120 rows" in captions(at)
+    at.button(key="orders:detail.CSV:prepare").click().run()
+    assert not at.exception and len(rows(given["CSV"])) == 120 and len(ran(caplog)) == before + 1
+    given.clear()
+    at.run()
+    assert "CSV" in given and "Excel" not in given and len(ran(caplog)) == before + 1, "built once"
+    given.clear()
+    at.session_state["orders:filters"] = [q.Filter("team", "in", ("red",))]
+    at.run()
+    assert not given, "another result: to prepare again"
+
+
+def test_an_excel_file_too_large_for_lite_is_said(page, monkeypatch):
+    from yamlboard import report_view
+
+    monkeypatch.setattr(board, "SOURCE", replace(board.SOURCE, deferred_downloads=False, whole=None))
+    monkeypatch.setattr(report_view, "EAGER_XLSX_CELLS", 359)  # 120 rows of 3 columns are 360
+    at, _ = page()
+    assert any("Excel: up to 359 cells here" in c for c in captions(at))
+    assert not [b for b in at.button if b.key == "orders:detail.XLSX:prepare"]
+
+
+# --- the command, the ceiling and Excel's file ------------------------------------------------------------------------------
+
+def test_the_command_has_the_same_ceiling(folder, tmp_path, capsys):
+    def run(*extra):
+        out = tmp_path / "out.csv"
+        code = main(["export", "orders", "--reports", str(folder), "--view", "detail", "--format", "csv", "-o", str(out), *extra])
+        return code, rows(out.read_text())
+
+    code, whole = run()
+    assert code == 0 and len(whole) == 120
+    code, cut = run("--max-rows", "100")
+    assert code == export_cmd.TRUNCATED and cut == whole[:100] and "cut at 100 rows" in capsys.readouterr().err
+
+
+@pytest.fixture(autouse=True)
+def _its_own_ceiling(monkeypatch):
+    monkeypatch.setenv(names.MAX_ROWS_VAR, "")  # `export --max-rows` sets it for its process
+
+
+@pytest.mark.parametrize("given, most", [("", 100_000), ("5", 5), ("0", 1), ("9999999", 1_000_000), ("many", 100_000)])
+def test_the_ceiling(monkeypatch, given, most):
+    monkeypatch.setenv(names.MAX_ROWS_VAR, given)
+    assert export.max_rows() == most
+
+
+@pytest.mark.parametrize("given", ["0", "1000001", "x"])
+def test_an_option_out_of_range_is_refused(given, capsys):
+    with pytest.raises(SystemExit):
+        main(["run", "--max-rows", given])
+    assert "--max-rows" in capsys.readouterr().err
+
+
+def test_an_excel_file_written_as_it_is_made():
+    """What pandas wrote before: the same values, formats and types."""
+    n = export._XLSX_ROWS + 1
+    at = pd.Timestamp("2026-01-02 03:04:05", tz="UTC")
+    df = pd.DataFrame({"i": range(n), "f": [0.5, float("nan"), float("inf")] + [1.0] * (n - 3), "t": [at] * (n - 1) + [pd.NaT],
+                       "s": ["=1+1", "a\x07b", None] + ["x"] * (n - 3), "b": [True] * n})
+    sheet = openpyxl.load_workbook(io.BytesIO(export.to_xlsx(df, "s" * 40)))["s" * 31]
+    found = list(sheet.iter_rows())
+    assert len(found) == n + 1 and [c.value for c in found[0]] == list(df)
+    first, second, third, last = found[1], found[2], found[3], found[-1]
+    assert [c.value for c in first] == [0, 0.5, datetime(2026, 1, 2, 3, 4, 5), "=1+1", True]
+    assert first[3].data_type == "s" and first[3].quotePrefix and first[2].number_format == "YYYY-MM-DD HH:MM:SS"
+    assert second[1].value is None and second[3].value == "ab", "an Excel file cannot hold a control character"
+    assert third[1].value == "inf" and third[3].value is None and last[2].value is None and last[0].value == n - 1

@@ -925,11 +925,39 @@ def detail(
     one first. ``order_by`` and ``descending``: a single sort key, as before ``order``."""
     if not 0 < limit <= MAX_PAGE or offset < 0:
         raise NotAllowed(f"limit must be between 1 and {MAX_PAGE}, offset not negative")
-    b = _Builder(report, dialect, params, columns_map)
-    cols = ", ".join(f"{b.col(name)} AS {dialect.quote(name)}" for name in report.field_map)
-    sql = [f"SELECT {cols}", b.source(), b.where(filters)]
     keys = [(order_by, descending)] if order_by else []
     keys += [(f, d) for f, d in order if f != order_by]
+    return _rows(report, dialect, params, filters, list(report.field_map), keys, limit, offset, columns_map)
+
+
+def every_row(
+    report: Report,
+    dialect: Dialect,
+    params: Mapping[str, Any],
+    filters: Sequence[Filter] = (),
+    *,
+    limit: int,
+    columns: Sequence[str] = (),
+    order: Sequence[tuple[str, bool]] = (),
+    settled: bool = False,
+    columns_map: Mapping[str, str] | None = None,
+) -> Statement:
+    """The report's rows for a file, in one statement: ``limit`` of them at most, sorted by ``order``, with ``columns`` alone
+    (none: every field). ``settled``: every other field sorts them too, so that a file that is cut holds the same rows each
+    time, not whichever the database returns."""
+    if limit < 1:
+        raise NotAllowed("limit must be 1 at least")
+    names = [_field(report, c).name for c in columns] or list(report.field_map)
+    keys = list(dict(order).items())
+    keys += [(f, False) for f in report.field_map if f not in dict(order)] if settled else []
+    return _rows(report, dialect, params, filters, names, keys, limit, 0, columns_map)
+
+
+def _rows(report: Report, dialect: Dialect, params: Mapping[str, Any], filters: Sequence[Filter], names: Sequence[str],
+          keys: Sequence[tuple[str, bool]], limit: int, offset: int, columns_map: Mapping[str, str] | None) -> Statement:
+    b = _Builder(report, dialect, params, columns_map)
+    cols = ", ".join(f"{b.col(name)} AS {dialect.quote(name)}" for name in names)
+    sql = [f"SELECT {cols}", b.source(), b.where(filters)]
     if keys:
         sql.append("ORDER BY " + ", ".join(f"{b.raw(_field(report, f).name)} {'DESC' if d else 'ASC'}"
                                            for f, d in keys))

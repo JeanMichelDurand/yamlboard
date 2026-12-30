@@ -29,6 +29,8 @@ from yamlboard.names import (
     DATASOURCES_FILE,
     DIALECT_NAMES,
     EMBED_VAR,
+    MAX_ROWS_VAR,
+    MOST_ROWS,
     OWN_THEME,
     RULED_VAR,
     THEME_FILES,
@@ -51,6 +53,7 @@ LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated;
 AUDIT_HELP = ("record who signed in, was refused, read and exported which report, as JSON lines added to FILE (- for "
               "standard output); default: $YAMLBOARD_AUDIT, else no record. Nothing is shown or exported that it "
               "cannot record")
+ROWS_HELP = f"the most rows in a file of a report's rows (1 to {MOST_ROWS:,}; default: ${MAX_ROWS_VAR}, else 100,000)"
 
 
 Problem = tuple[str | None, str]  # (the file it is about, if any; the message)
@@ -715,6 +718,8 @@ def _theme_given(env: dict[str, str], extra: list[str]) -> set[str]:
 def _clock_and_cache(env: dict[str, str], args: argparse.Namespace) -> None:
     if args.cache_ttl is not None:
         env["YAMLBOARD_CACHE_TTL"] = str(args.cache_ttl)
+    if args.max_rows is not None:
+        env[MAX_ROWS_VAR] = str(args.max_rows)
     if args.today is not None:
         env[times.TODAY_VAR] = args.today
 
@@ -878,6 +883,13 @@ def _seconds(text: str) -> int:
     return value
 
 
+def _rows(text: str) -> int:
+    value = int(text)
+    if not 1 <= value <= MOST_ROWS:
+        raise argparse.ArgumentTypeError(f"from 1 to {MOST_ROWS}")
+    return value
+
+
 IMPORT_VAR = "YAMLBOARD_IMPORT"  # set: the board offers to import a folder (board.import_folder)
 
 
@@ -1011,6 +1023,8 @@ def _export(args: argparse.Namespace) -> int:
 
     if args.log_dir:
         os.environ["YAMLBOARD_LOG_DIR"] = args.log_dir
+    if args.max_rows is not None:
+        os.environ[MAX_ROWS_VAR] = str(args.max_rows)
     try:
         return export_cmd.main(args)
     except logs.LogDirError as e:
@@ -1319,7 +1333,8 @@ def _main(argv: list[str]) -> int:
                    "datasources.yml and access.yml")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
     p.add_argument("--view", default="aggregate", metavar="NAME", help="aggregate (default: the report's opening "
-                   "view) or detail (its rows, 10,000 at most)")
+                   "view) or detail (its rows, --max-rows at most)")
+    p.add_argument("--max-rows", type=_rows, metavar="N", help=ROWS_HELP)
     p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
     p.add_argument("--format", required=True, choices=["csv", "xlsx", "html"],
                    help="html: one file with the chart and its numbers, that opens offline and prints")
@@ -1337,6 +1352,7 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--audit", metavar="FILE", help=AUDIT_HELP)
     p.add_argument("--cache-ttl", type=_seconds, metavar="SECONDS",
                    help="how long a query result is reused (default 600; 0: never)")
+    p.add_argument("--max-rows", type=_rows, metavar="N", help=ROWS_HELP)
     p.add_argument("--today", type=_day, metavar="DAY",
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
@@ -1362,6 +1378,7 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--log-dir", help=LOG_HELP)
     p.add_argument("--cache-ttl", type=_seconds, metavar="SECONDS",
                    help="how long a query result is reused (default: 600 for reports, 60 for a file; 0: never)")
+    p.add_argument("--max-rows", type=_rows, metavar="N", help=ROWS_HELP)
     p.add_argument("--today", type=_day, metavar="DAY",
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
