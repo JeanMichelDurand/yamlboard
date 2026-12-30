@@ -30,7 +30,9 @@ from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
 from yamlboard import (
+    board,
     chart_engine,
+    chart_table,
     charts,
     dashboard_editor,
     dashboards,
@@ -46,7 +48,9 @@ from yamlboard import (
     maps,
     report_state,
     settings,
+    theme,
     times,
+    ui,
 )
 from yamlboard import query as q
 from yamlboard.board import (
@@ -177,7 +181,7 @@ def start(d: Dashboard | None, kept: Stored | None = None) -> None:
 opened: Dashboard | None = state.get("dashboard_opened")
 draft = drafts.current()
 with st.sidebar:
-    st.header("yamlboard", anchor=False)
+    st.header(board.title(), anchor=False)
     if errors:
         with st.expander(f"{len(errors)} dashboard(s) not loaded", icon=":material/error:"):
             for err in errors.values():
@@ -476,6 +480,8 @@ if dashboard:
 
 # The title line: the dashboard's name, then its tools as icons, as on the Reports page.
 head = st.container(horizontal=True, vertical_alignment="center")
+if dashboard:
+    st.set_page_config(page_title=f"{dashboard.name} · {theme.current().title}")
 head.title(plain(dashboard.name) if dashboard and not draft else "Edit the dashboard" if draft and dashboard.cells else
            "New dashboard" if draft else "Dashboards", anchor=False, width="content")
 tools = head.container(horizontal=True, width="content", gap="small", vertical_alignment="center")
@@ -492,14 +498,14 @@ if dashboard and not draft:
     if stored:
         entry = stored.entry
         if may(person(), Action.UNSHARE if entry.shared else Action.SHARE, entry):
-            with tools.popover(":material/group:", type="tertiary", help="Who sees this dashboard"):
+            with tools.popover(ui.icon("group", "Sharing"), type="tertiary", help="Who sees this dashboard"):
                 st.markdown("Once shared, it is in the list of everyone who may open this board. Each sees only the reports and the "
                             "rows they may see; the values picked in its filters and colours show to all." if not entry.shared
                             else "Only its owner will see it.")
                 st.button("Stop sharing" if entry.shared else "Share with everyone", key="dashboard:share", type="primary",
                           on_click=change, args=(Action.UNSHARE if entry.shared else Action.SHARE,))
         if may(person(), Action.DELETE, entry):
-            with tools.popover(":material/delete:", type="tertiary", help="Delete this dashboard"):
+            with tools.popover(ui.icon("delete", "Delete"), type="tertiary", help="Delete this dashboard"):
                 st.markdown("It is deleted for everyone, and cannot be brought back: download it first to keep it."
                             if entry.shared else "It cannot be brought back: download it first to keep it.")
                 st.button("Yes, delete it", key="dashboard:delete", type="primary", on_click=change, args=(Action.DELETE,))
@@ -507,7 +513,7 @@ if dashboard and not draft:
     if (stored or dashboard.file) and (people is not None or posts):
         mailing_form.show(tools, asked_mailings(kept), person(), stored.entry.id if stored else mailings.FILE + dashboard.file,
                           dashboard.name, stored is None or stored.entry.shared, people, posts)
-    tools.download_button(":material/download:", as_shown(), f"{dashboard.name}.json", "application/json",
+    tools.download_button(ui.icon("download", "Download this dashboard"), as_shown(), f"{dashboard.name}.json", "application/json",
                           on_click="ignore", type="tertiary", key="dashboard:save",
                           help="Download this dashboard as it is shown: its settings, variables and layout. Put the file "
                           f"in `{dashboards_dir().name}/`, in the reports' directory, to list it here for everyone "
@@ -515,7 +521,7 @@ if dashboard and not draft:
 if not draft:
     tools.button("New dashboard", icon=":material/add:", key="dashboard:new", on_click=start, args=(None,),
                  type="secondary" if dashboard else "primary")
-    with tools.popover(":material/folder_open:", help="Open a dashboard file, or make one from saved views",
+    with tools.popover(ui.icon("folder_open", "Open a dashboard"), help="Open a dashboard file, or make one from saved views",
                        type="tertiary"):
         st.file_uploader("Open a dashboard file", type=["json"], on_change=open_file,
                          key=f"dashboard_file:{state.get('dashboard_upload', 0)}",
@@ -831,7 +837,7 @@ for name in state[P + "vars"]:
             bar.multiselect(plain(fields.get(name, name)), values_of(name), key=P + f"var:{name}", width=220, **KEEP,
                             placeholder="All", format_func=str,
                             help="Filters every chart whose report has this field, in place of its own filter on it.")
-bar.button(":material/restart_alt:", key=P + "reset", type="tertiary", on_click=reset,
+bar.button(ui.icon("restart_alt", "Back to the dashboard's file"), key=P + "reset", type="tertiary", on_click=reset,
            help="Back to the dashboard's file: its settings, variables and layout.")
 
 
@@ -846,7 +852,7 @@ if draft:
                      width=360, **KEEP, help="A filter above the grid for each field picked, on every chart whose "
                      "report has it.")
     grid.markdown("[See the preview](#preview)", width="content")
-    colours = grid.popover(":material/palette:", help="A value's colour on every chart", type="tertiary")
+    colours = grid.popover(ui.icon("palette", "Colours"), help="A value's colour on every chart", type="tertiary")
     removed = [k for k in by_key if k not in {k for k, _, _ in state[P + "layout"]}]
     if removed:
         grid.selectbox("Put back", [UNSET, *removed], key=P + "put_back", width=220, on_change=put_back,
@@ -879,6 +885,7 @@ class Pending:
     dashboard: str  # its label, for the run log
     width: int = charts.LEGEND_WIDTH  # pixels its legend may take (see ``charts.fit_legend``)
     key: int = 0  # the cell's, which names its map across reruns
+    table: DeltaGenerator | None = None  # where the table of its numbers goes
     line: DeltaGenerator | None = None  # the caption under its title, which reads ``said``
     said: str = ""
     dashboard_id: str | None = None  # of one the storage keeps
@@ -904,7 +911,7 @@ def frame(cell: Cell) -> Pending | None:
         problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
         st.error("\n".join(f"- {plain(p)}" for p in problems), icon=":material/error:")
         if not draft:  # else beside the editor
-            with st.popover(":material/tune:", help="This chart's settings"):
+            with st.popover(ui.icon("tune", "This chart's settings"), help="This chart's settings"):
                 tune(cell, report, plan)
         return None
     plan = dashboards.with_grains(plan, report, params)
@@ -929,17 +936,18 @@ def frame(cell: Cell) -> Pending | None:
                     help="The dashboard's, not taken by this chart:\n" + "\n".join(f"- {plain(s)}" for s in plan.unapplied))
     mine = own(cell).to_dict(typed=True)
     if not draft:
-        with icons.popover(":material/tune:", type="tertiary",
+        with icons.popover(ui.icon("tune", "This chart's settings"), type="tertiary",
                            help="This chart's settings" + (f" ({len(mine)} of its own)" if mine else "")):
             tune(cell, report, plan)
-    if icons.button(":material/open_in_new:", key=f"dashboard:{cell.key}:open", type="tertiary",
+    table = icons.container(width="content")
+    if icons.button(ui.icon("open_in_new", "Open on the Reports page"), key=f"dashboard:{cell.key}:open", type="tertiary",
                     help="Open this view on the Reports page"):
         open_in_board(report, plan.keys)
     slot = st.empty()
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
     return Pending(slot, report, plan, params, q.place(report, ws.url(report), params), cell.height, dashboard.label,
-                   cell_px, cell.key, line, said, stored.entry.id if stored else None)
+                   cell_px, cell.key, table, line, said, stored.entry.id if stored else None)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -1011,8 +1019,9 @@ def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
         st.warning(f"More than {q.MAX_CELLS:,} cells: showing {q.MAX_CELLS:,}. Add a filter.", icon=":material/warning:")
     cells = cells.head(q.MAX_CELLS)
     measure = maps.map_measure(m.field, m.aggregation, label)
+    offer_table(p, chart_table.titled(cells, maps.TABLE), f"{label} by place")
     maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:c{p.key}:map",
-                   color=report.view.color or charts.PALETTE[0], signature=info["signature"], height=p.height,
+                   color=report.view.color or theme.series()[0], signature=info["signature"], height=p.height,
                    points=info["points"], value_label="" if m.field == "*" else report.field_map[m.field].title)
 
 
@@ -1020,7 +1029,10 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
     if len(df) > q.MAX_BARS:
         st.warning(f"More than {q.MAX_BARS:,} rows: showing the first {q.MAX_BARS:,} to start. Add a filter.",
                    icon=":material/warning:")
-    bars = gantt.bars(df.head(q.MAX_BARS), p.report, times.now())
+    df = df.head(q.MAX_BARS)
+    bars = gantt.bars(df, p.report, times.now())
+    roles = {f"yb_{r}": getattr(p.report.gantt, r) for r in type(p.report.gantt).model_fields}
+    offer_table(p, chart_table.titled(df, {c: p.report.field_map[n].title for c, n in roles.items() if n}), dashboards.chart_title(p.plan, p.report))
     if len(bars.rows):
         chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height,
                                 key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:gantt"))
@@ -1044,6 +1056,9 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
     shown, graph = graphs.readable(edges.head(q.MAX_EDGES), graph, (p.width / 96, (p.height - graphs.CAPTION) / 96),
                                    graphs.link_texts(edges.head(q.MAX_EDGES), weighted, number))
     kinds = graphs.report_kinds(shown, p.report, p.plan.colors)
+    g, label = p.report.graph, measure_label(p.report, m)
+    offer_table(p, chart_table.titled(edges.head(q.MAX_EDGES), {"yb_source": p.report.field_map[g.source].title, "yb_target": p.report.field_map[g.target].title,
+                                              "yb_m": label}), f"{label} by link")
     st.graphviz_chart(graphs.dot(shown, graph, kinds, weighted, number), width="stretch", height=p.height - graphs.CAPTION)
     found = f"more than {q.MAX_EDGES:,}" if len(edges) > q.MAX_EDGES else f"{len(edges):,}"
     left = f"The {len(shown):,} heaviest of {found} links: open the report for the rest." if len(shown) < len(edges) else ""
@@ -1051,9 +1066,15 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
         st.caption(said, unsafe_allow_html=True)
 
 
-def draw(p: Pending, future: Future) -> list[tuple[str, list[str]]] | None:
-    """The cell's chart in its slot, or the error its query met; the fields it colours by, each with its values, when
-    the dashboard can colour them (not a single series)."""
+def offer_table(p: Pending, df: pd.DataFrame, name: str) -> None:
+    """The chart's numbers behind the *Table* icon of its cell."""
+    if p.table is not None and len(df):
+        chart_table.button(p.table, df, name, f"dashboard:{p.dashboard}:c{p.key}:table")
+
+
+def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
+    """The cell's chart in its slot, or the error its query met; the fields it colours by, each value with the
+    colour drawn, when the dashboard can colour them (not a single series)."""
     report, plan = p.report, p.plan
     try:
         df, spans = future.result()
@@ -1115,18 +1136,20 @@ def draw(p: Pending, future: Future) -> list[tuple[str, list[str]]] | None:
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
     mine = plan.colors.get(dim or charts.SERIES)
-    over = charts.over_palette(report, plan.shown[1:], charts.palette(report, dim, values, mine).values(),
+    hues = charts.palette(report, dim, values, mine)
+    over = charts.over_palette(report, plan.shown[1:], hues.values(),
                                plan.colors.get(charts.MEASURE)) if plan.kept else {}
+    offer_table(p, chart_table.numbers(df, report, rows + columns, plan.shown, plan.kind, plan.fmt), dashboards.chart_title(plan, report))
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                       color and color.grain, mine, fmt=plan.fmt, measure_colors=over,
                       legend_width=p.width, height=p.height,
                       key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:chart"))
     for note in said:
         st.caption(note)
-    return [(d, v) for d, v in ((dim, values), (charts.MEASURE, list(over))) if d and v]
+    return {d: v for d, v in ((dim, hues), (charts.MEASURE, over)) if d and v}
 
 
-def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> None:
+def colour_picker(seen: dict[str, dict[str, str]], titles: dict[str, str]) -> None:
     """Change a value's colour on every chart: a field the charts colour by, one of its values, its colour."""
     mine: dict[str, dict[str, str]] = state[P + "colors"]
     hues = palette()
@@ -1141,7 +1164,7 @@ def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> N
     if state.get(value_key) not in values:
         state.pop(value_key, None)
     target = st.selectbox(plain(titles.get(field, field)), values, key=value_key)
-    hue = hues.get(field, {}).get(target) or charts.PALETTE[values.index(target) % len(charts.PALETTE)]
+    hue = hues.get(field, {}).get(target) or seen[field][target]  # with no colour of its own, a chart shows it
 
     def store(widget: str) -> None:
         if state[widget]:  # a pill clicked off is None
@@ -1149,7 +1172,7 @@ def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> N
 
     # Keyed on the colour shown too: a reset shows its colour, not the last one picked.
     picker = P + f"color:{field}:{target}:{hue}"
-    st.pills("Quick colours", charts.QUICK_COLORS, format_func=charts.swatch, key=picker + ":quick", on_change=store,
+    st.pills("Quick colours", charts.quick_colors(), format_func=charts.swatch, key=picker + ":quick", on_change=store,
              args=(picker + ":quick",))
     st.color_picker("Any colour", hue, key=picker, on_change=store, args=(picker,),
                     help="Pick, then click the swatch again to apply it.")
@@ -1179,16 +1202,19 @@ gone = threading.Event()
 try:
     ctx = get_script_run_ctx()
     futures = {pool.submit(result, p, ctx, gone): p for p in pending}
-    seen: dict[str, dict[str, None]] = {}  # the values each field colours on the charts drawn
+    legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
     for future in as_completed(futures):
         p = futures[future]
         with p.slot.container(), shown_errors():
-            for field, values in draw(p, future) or ():
-                seen.setdefault(field, {}).update(dict.fromkeys(values))
+            legends[p.key] = draw(p, future) or {}
 finally:
     gone.set()
     pool.shutdown(wait=False, cancel_futures=True)
 if draft:  # filled last: it offers the values the charts show
     titles = {f.name: f.title for c in shown if (r := cell_report(c)) is not None for f in r.fields}
+    seen: dict[str, dict[str, str]] = {}  # a value two charts colour otherwise: the first one's, in the grid's order
+    for p in reversed(pending):
+        for field, drawn in legends.get(p.key, {}).items():
+            seen.setdefault(field, {}).update(drawn)
     with colours, shown_errors():
         colour_picker(seen, titles)

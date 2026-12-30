@@ -914,6 +914,25 @@ def test_a_dashboard_draws_a_graph_and_says_when_nobody_waits(board, chains, mon
     assert sum("No links to show" in m.value for m in board.markdown) == 1 and len(board.metric) == 1
 
 
+def test_the_table_of_a_cell_has_what_the_cell_was_given_to_draw(board, chains, monkeypatch):
+    """Not the row more that a query asks for, to know that some are left out."""
+    from yamlboard import chart_table
+    from yamlboard import query as q
+
+    (chains / "planning.yml").write_text((EXAMPLES / "planning.yml").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(chains))
+    monkeypatch.setattr(q, "MAX_BARS", 3)
+    monkeypatch.setattr(q, "MAX_EDGES", 2)
+    given = {}
+    monkeypatch.setattr(chart_table, "button", lambda slot, df, name, key: given.update({name: len(df)}))
+    (chains / "dashboards" / "most.json").write_text(doc(name="Most", cells=[
+        {"report": "chain", "view": ON_GRAPH}, {"report": "planning", "view": {"views": {"basic": ["Gantt"]}}}]))
+    board.run()
+    board.selectbox(key="dashboard").set_value("Most").run()
+    assert not board.exception and not board.error
+    assert given == {"Max of n by link": 2, "Schedule by Task": 3}
+
+
 def test_a_graph_added_in_the_editor_is_saved_as_one(chains, editing_board, arranged):
     at = editing_board
     at.button(key="dashboard:new").click().run()

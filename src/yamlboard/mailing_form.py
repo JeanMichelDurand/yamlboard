@@ -8,7 +8,7 @@ import re
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import board, kept_dashboards, mailings
+from yamlboard import board, kept_dashboards, mailings, ui
 from yamlboard.channels import People
 from yamlboard.mailings import DAYS, Every, Mailing, Mailings, When
 from yamlboard.store import Person, StoreError
@@ -79,7 +79,7 @@ def show(tools: DeltaGenerator, kept: Mailings, who: Person, dashboard: str, nam
     by_email = allowed is not None and bool(who.email)
     if not by_email and not (others and posts):
         return
-    with tools.popover(":material/mail:", type="tertiary", help="Send this dashboard"):
+    with tools.popover(ui.icon("mail", "Send this dashboard"), type="tertiary", help="Send this dashboard"):
         st.markdown("**Send this dashboard**")
         if others:
             if by_email:

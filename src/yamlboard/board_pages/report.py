@@ -7,7 +7,7 @@ from typing import Any
 
 import streamlit as st
 
-from yamlboard import board, drafts, editing, reader_alerts_form, report_editor, report_state, report_view
+from yamlboard import board, drafts, editing, reader_alerts_form, report_editor, report_state, report_view, theme
 from yamlboard.board import reports_dir, workspace
 from yamlboard.schema import Report
 
@@ -40,7 +40,7 @@ report_state.start(ws.reports, str(reports_dir()))
 report_editor.after_save(ws.reports)
 
 with st.sidebar:
-    st.header("yamlboard", anchor=False)
+    st.header(board.title(), anchor=False)
     if ws.errors:
         with st.expander(f"{len(ws.errors)} report(s) not loaded", icon=":material/error:"):
             for err in ws.errors.values():
@@ -77,6 +77,7 @@ def _buttons(slot: Any) -> None:
         reader_alerts_form.show(slot, board.asked_alerts(board.storage()), board.person(), report, board.reader_values(), people)
 
 
+st.set_page_config(page_title=f"{report.title} · {theme.current().title}")
 report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown
 with report_state.kept(report):
     report_view.show(report, ws.url(report), ws.reports, advanced,

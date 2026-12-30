@@ -29,7 +29,7 @@ HERE = Path(__file__).parent
 ROOTS = ("reports", "rls", "sources", "api", "project-activity", "timesheets", "work")  # each a reports folder of examples/
 # The files' models. A version without one of them did not read that file.
 MODELS = (("schema", "Report"), ("access", "Access"), ("rest", "ApiSource"), ("senders.mail", "Email"),
-          ("senders.slack", "Slack"), ("senders.teams", "Teams"))
+          ("senders.slack", "Slack"), ("senders.teams", "Teams"), ("theme", "Theme"))
 LIMITS = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems",
           "pattern", "multipleOf")
 

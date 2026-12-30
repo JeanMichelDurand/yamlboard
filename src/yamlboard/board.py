@@ -20,7 +20,20 @@ import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import access, audit, channels, logs, mailings, metrics, reader_alerts, store, uploads
+from yamlboard import (
+    access,
+    audit,
+    channels,
+    kept_dashboards,
+    logs,
+    mailings,
+    metrics,
+    reader_alerts,
+    store,
+    theme,
+    ui,
+    uploads,
+)
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
@@ -484,7 +497,7 @@ def _gate() -> None:
 
 def _own_data(slot: DeltaGenerator) -> None:
     """*Your data*, in ``slot``: what the storage keeps of this person, and the button that deletes it."""
-    with slot.popover(":material/manage_accounts:", type="tertiary", help="Your data on this board"):
+    with slot.popover(ui.icon("manage_accounts", "Your data"), type="tertiary", help="Your data on this board"):
         st.markdown("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
                     "last visit." + (" To send dashboards and alerts, also those you ask for, to whom, and the domain, "
                                      "organisation, groups and roles of your last sign-in." if sends_dashboards() is not None or posts_to() else ""))
@@ -532,10 +545,15 @@ def recheck(report: Report) -> None:
         st.rerun(scope="app")
 
 
+def title() -> str:
+    """The board's title where Streamlit reads Markdown: as plain text, whatever it holds."""
+    return kept_dashboards.as_text(theme.current().title)
+
+
 def _sign_in(rules: access.Access) -> None:
     _, middle, _ = st.columns([1, 2, 1])
     with middle.container(border=True):
-        st.subheader("Sign in to yamlboard", anchor=False)
+        st.subheader(f"Sign in to {title()}", anchor=False)
         st.caption("This board shows each reader the reports their account allows.")
         for name, label in rules.providers.items():
             st.button(f"Sign in with {label}", key=f"yb:login:{name}", on_click=st.login, args=(name,),

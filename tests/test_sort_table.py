@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from yamlboard.sort_table import cells, next_order
+from yamlboard.sort_table import CSS, cells, next_order
 
 
 def test_a_click_on_a_title_sorts_ascending_then_descending_then_unsorted():
@@ -57,3 +57,9 @@ def test_is_number_is_a_python_bool():  # the component's data is JSON: a numpy 
     from yamlboard.sort_table import is_number
 
     assert is_number(pd.Series(["a", None])) is False and is_number(pd.Series([1, 2])) is True
+
+
+def test_a_link_is_told_by_more_than_its_colour():
+    """The link's colour is under 3:1 against the text's, light and dark (WCAG 1.4.1)."""
+    rule = CSS.split("td a {")[1].split("}")[0]
+    assert "text-decoration: underline" in rule and "td a:hover" not in CSS

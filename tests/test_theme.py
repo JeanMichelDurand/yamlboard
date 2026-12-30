@@ -1,0 +1,418 @@
+"""The board's logo and colours (``theme.yml``)."""
+
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+import pytest
+
+from tests.conftest import EXAMPLES
+from tests.test_app import APP
+from yamlboard import charts, cli, gantt, graphs, theme
+from yamlboard.schema import load_reports
+
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="{}"/></svg>'
+BOTH = """title: Northwind reports
+logo: logo.svg
+light: {primary: "#0F766E", charts: ["#0f766e", "#C2410C"]}
+dark: {logo: night.svg, primary: "#5EEAD4", charts: ["#2DD4BF"]}
+"""
+
+
+@pytest.fixture
+def write(tmp_path):
+    (tmp_path / "logo.svg").write_text(SVG.format("#0f766e"))
+    (tmp_path / "night.svg").write_text(SVG.format("#ccfbf1"))
+
+    def write(text, name="theme.yml"):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        return tmp_path / name
+
+    return write
+
+
+def test_no_theme_is_the_board_of_before():
+    assert theme.variables(theme.Theme()).items() >= {
+        "STREAMLIT_THEME_BASE": "light", "STREAMLIT_THEME_PRIMARY_COLOR": "#174D98",
+        "STREAMLIT_THEME_BACKGROUND_COLOR": "#FFFFFF", "STREAMLIT_THEME_SECONDARY_BACKGROUND_COLOR": "#EEF3F8",
+        "STREAMLIT_THEME_TEXT_COLOR": "#0B0B0B"}.items()
+    assert theme.mode() == "light" and theme.series() == charts.PALETTE
+
+
+def test_the_colours_of_yamlboard_are_readable_on_both_sides():
+    assert theme.warnings(theme.Theme(light={}, dark={})) == []
+
+
+def test_a_theme_reaches_streamlit_and_the_charts(write):
+    t = theme.load(write(BOTH))
+    env = theme.variables(t)
+    assert env["STREAMLIT_THEME_LIGHT_PRIMARY_COLOR"] == "#0f766e" and env["STREAMLIT_THEME_DARK_PRIMARY_COLOR"] == "#5eead4"
+    assert env["STREAMLIT_THEME_DARK_BACKGROUND_COLOR"] == "#0E1117" and "STREAMLIT_THEME_BASE" not in env
+    assert "#0f766e" in t.logo_of("light") and "#ccfbf1" in t.logo_of("dark")
+    light = t.series("light")
+    assert light[:2] == ["#0f766e", "#c2410c"] and "#2A78D6" in light and len(light) <= 8
+    assert "#EB6834" not in light  # too near the theme's own orange
+
+
+def test_one_side_is_the_only_one(write, monkeypatch):
+    t = theme.load(write("dark:\n"))
+    assert theme.variables(t)["STREAMLIT_THEME_BASE"] == "dark"
+    monkeypatch.setenv(theme.VAR, str(write("dark:\n", "night.yml")))
+    monkeypatch.setattr(theme, "_reader_mode", lambda: "light")  # the reader's system, not what the board shows
+    assert theme.mode() == "dark"
+
+
+@pytest.mark.parametrize(("text", "why"), [
+    ("light: {primary: #174D98\n}", "no colour: write it in quotes"),
+    ("light: {primary: navy}", "is not a #rrggbb colour"),
+    ("light: {accent: '#174D98'}", "light.accent"),
+    ("light: {charts: '#174D98'}", "light.charts"),
+    ("logo: missing.svg", "no file 'missing.svg'"),
+    ("logo: https://example.com/logo.svg", "beside the theme"),
+    ("dark: {logo: theme.yml}", "dark.logo: 'theme.yml' is not an image"),
+    ("- a", "expected keys"),
+    ("light: {", "theme.yml"),
+])
+def test_a_wrong_theme_says_what_is_wrong(write, text, why):
+    with pytest.raises(theme.ThemeError, match="theme.yml") as e:
+        theme.load(write(text))
+    assert why in str(e.value)
+
+
+SHAPE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>'
+
+
+def _streamlit_reads(image):
+    """What st.logo does with an image: it raises on one it cannot read."""
+    from streamlit.elements.lib.image_utils import image_to_url
+    from streamlit.elements.lib.layout_utils import LayoutConfig
+
+    return image_to_url(image, layout_config=LayoutConfig(width="content"), clamp=False, channels="RGB", output_format="auto",
+                        image_id="logo")
+
+
+@pytest.mark.parametrize("data", [
+    SHAPE.encode(), b'<?xml version="1.0"?>' + SHAPE.encode(), f"<!-- Generator: a tool -->\n{SHAPE}".encode(),
+    b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + SHAPE.encode(),
+    SHAPE.encode("utf-8-sig"), f"\n\n{SHAPE}".encode(), SHAPE.encode("utf-16"),
+    '<?xml version="1.0" encoding="iso-8859-1"?><svg xmlns="http://www.w3.org/2000/svg"><title>é</title></svg>'.encode("latin-1"),
+    b'<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:rect width="8" height="8"/></s:svg>',
+    SHAPE.replace("<rect", '<linearGradient id="g"/><rect fill="url(#g)"').encode(),
+])
+@pytest.mark.parametrize("name", ["logo.svg", "LOGO.SVG"])
+def test_an_svg_as_tools_write_them_reaches_streamlit(write, tmp_path, data, name):
+    path = write(f"logo: {name}")
+    (tmp_path / name).write_bytes(data)
+    url = _streamlit_reads(theme.load(path).logo_of("light"))
+    assert url.startswith("data:image/svg+xml;base64,")
+    import base64
+    import xml.etree.ElementTree as ET
+
+    assert ET.fromstring(base64.b64decode(url.partition(",")[2])).tag == "{http://www.w3.org/2000/svg}svg"
+
+
+@pytest.mark.parametrize(("name", "data", "why"), [
+    ("logo.png", b"not an image", "no image"), ("logo.jpg", b"", "no image"), ("logo.png", SHAPE.encode(), "no image"),
+    ("logo.svg", b"", "no SVG"), ("logo.svg", b"\xe9\xe9", "no SVG"), ("logo.svg", SHAPE.replace("rect", "ré ct").encode("latin-1"), "no SVG"),
+    ("logo.svg", b"<html/>", "no SVG"), ("logo.svg", b"<svg/>", "no SVG"), ("logo.svg", SHAPE[:-6].encode(), "no SVG"),
+    ("logo.svg", b'<!DOCTYPE svg [<!ENTITY a "b">]>' + SHAPE.encode(), "entities"),
+    ("logo.svg", b'<!DOCTYPE svg [<!ENTITY a SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg">&a;</svg>', "entities"),
+    ("logo.svg", SHAPE.replace("<rect", '<image href="https://example.com/a.png"/><rect').encode(), "outside"),
+    ("logo.svg", SHAPE.replace("<rect", '<rect fill="url(https://example.com/a)"').encode(), "outside"),
+    ("logo.svg", SHAPE.replace("<rect", "<style>@import 'a.css';</style><rect").encode(), "outside"),
+    ("logo.svg", SHAPE.replace("<rect", "<script>x</script><rect").encode(), "script"),
+])
+def test_an_image_that_would_fail_every_page_is_refused(write, tmp_path, name, data, why):
+    path = write(f"logo: {name}")
+    (tmp_path / name).write_bytes(data)
+    with pytest.raises(theme.ThemeError, match=why) as e:
+        theme.load(path)
+    assert name in str(e.value)
+
+
+@pytest.mark.parametrize("kind", ["PNG", "JPEG", "WEBP", "GIF"])
+def test_a_bitmap_is_read_whole(write, tmp_path, kind):
+    from PIL import Image
+
+    name = f"logo.{kind.lower()}"
+    path = write(f"logo: {name}")
+    Image.effect_noise((64, 64), 90).convert("RGB").save(tmp_path / name, kind)
+    assert theme.load(path).logo_of("light") == str((tmp_path / name).resolve())
+    (tmp_path / name).write_bytes((tmp_path / name).read_bytes()[:200])  # cut short
+    with pytest.raises(theme.ThemeError, match="logo"):
+        theme.load(path)
+
+
+def test_an_image_stays_in_the_folder_of_the_theme(write, tmp_path):
+    (tmp_path / "in").mkdir()
+    (tmp_path / "secret.svg").write_text(SHAPE)
+    (tmp_path / "in" / "real.svg").write_text(SHAPE)
+    (tmp_path / "in" / "out.svg").symlink_to(tmp_path / "secret.svg")
+    (tmp_path / "in" / "near.svg").symlink_to("real.svg")  # as Kubernetes mounts a ConfigMap
+    for name in ("../secret.svg", str(tmp_path / "secret.svg"), "out.svg"):
+        with pytest.raises(theme.ThemeError, match="outside"):
+            theme.load(write(f"logo: {name}", "in/theme.yml"))
+    assert theme.load(write("logo: near.svg", "in/theme.yml")).logo_of("light").startswith("<svg")
+
+
+@pytest.mark.parametrize("text", ['title: "  "', 'title: ""', 'logo: ""', 'icon: " "', 'dark: {logo: ""}'])
+def test_an_empty_text_is_refused(write, text):
+    with pytest.raises(theme.ThemeError, match="empty"):
+        theme.load(write(text))
+
+
+def test_contrasts_that_are_too_low_are_named(write):
+    assert theme.contrast("#000000", "#ffffff") == pytest.approx(21)
+    said = theme.warnings(theme.load(write('light: {primary: "#FFD400", text: "#6B7280", charts: ["#FFE680", "#0F766E"]}')))
+    assert any("primary #ffd400" in w and "under 4.5" in w for w in said)
+    assert any("drawn at 60%" in w for w in said)
+    assert [w for w in said if "chart colour" in w] == [
+        "light: chart colour #ffe680 on background #FFFFFF has a contrast of 1.24, under 3"]
+
+
+def test_yamlboards_chart_colours_are_checked_on_a_background_of_the_theme(write):
+    said = theme.warnings(theme.load(write('dark: {background: "#5B6470"}')))
+    assert any("chart colour #338CED" in w for w in said)
+
+
+def test_messages_read_on_their_tint_on_the_page_and_the_panels():
+    tints = {"light": {"GREEN": ("#21c354", 0.1), "RED": ("#ff2b2b", 0.1), "YELLOW": ("#ffff12", 0.1), "ORANGE": ("#ffa421", 0.1)},
+             "dark": {"RED": ("#ff6c6c", 0.2), "BLUE": ("#3d9df3", 0.2)}}  # Streamlit 1.64.0
+    for side, texts in theme.MESSAGES.items():
+        assert texts.keys() == tints[side].keys()
+        for hue, text in texts.items():
+            for where in ("background", "panels"):
+                behind = theme._over(*tints[side][hue], theme.PAGE[side][where])
+                assert theme.contrast(text, behind) >= 4.5, (side, hue, where)
+                assert theme.contrast(theme.LINKS[side], behind) >= 4.5, (side, hue, where)
+
+
+def test_a_main_button_is_written_in_what_reads_on_it():
+    assert theme.on_primary("#174D98") == "#ffffff" and theme.on_primary("#8AB8F0") == "#0b0b0b"
+
+
+def test_a_theme_is_no_report_and_a_report_named_theme_stays_one(write, tmp_path):
+    assert theme.find(tmp_path) is None
+    write(BOTH)
+    assert load_reports(tmp_path) == ({}, {}) and theme.find(tmp_path) == tmp_path / "theme.yml"
+    write("id: theme\ntitle: Theme\nsql: select 1 as a\nresult_columns: [{name: a}]\n")
+    assert list(load_reports(tmp_path)[0]) == ["theme"] and theme.find(tmp_path) is None
+
+
+# --- the commands -----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def started(monkeypatch, tmp_path):
+    """The environment of the app a command starts."""
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.clear() or seen.update(env) or 0)
+
+    def start(*argv):
+        cli.main([*argv, "--log-dir", str(tmp_path / "logs")])
+        return seen
+
+    return start
+
+
+def test_run_finds_the_theme_of_the_folder(write, started, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    path = write('light: {primary: "#FFD400"}')
+    env = started("run", str(tmp_path))
+    assert env[theme.VAR] == str(path) and env["STREAMLIT_THEME_PRIMARY_COLOR"] == "#ffd400"
+    assert "warning" in capsys.readouterr().err
+    other = write('light: {primary: "#0F766E"}', "other.yml")
+    assert started("run", str(tmp_path), "--theme", str(other))["STREAMLIT_THEME_PRIMARY_COLOR"] == "#0f766e"
+    monkeypatch.setenv(theme.VAR, str(other))
+    assert started("run", str(tmp_path))["STREAMLIT_THEME_PRIMARY_COLOR"] == "#0f766e"
+    monkeypatch.setenv("STREAMLIT_THEME_PRIMARY_COLOR", "#000000")
+    assert started("run", str(tmp_path))["STREAMLIT_THEME_PRIMARY_COLOR"] == "#000000"  # as without a theme
+
+
+TINTED = {"STREAMLIT_THEME_LINK_COLOR", "STREAMLIT_THEME_GREEN_TEXT_COLOR", "STREAMLIT_THEME_RED_TEXT_COLOR",
+          "STREAMLIT_THEME_YELLOW_TEXT_COLOR", "STREAMLIT_THEME_ORANGE_TEXT_COLOR"}
+DARK = {"STREAMLIT_THEME_BASE": "dark", "STREAMLIT_THEME_BACKGROUND_COLOR": "#0E1117", "STREAMLIT_THEME_TEXT_COLOR": "#FAFAFA"}
+
+
+def test_our_links_and_messages_are_for_our_backgrounds(started, tmp_path, monkeypatch):
+    """A board that 1.11 showed dark, with Streamlit's own options and no theme.yml."""
+    monkeypatch.delenv(theme.VAR, raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert started("run", str(tmp_path)).keys() >= TINTED
+    for argv in (["--theme.base=dark"], ["--theme.base", "dark"], ["--theme.backgroundColor=#0E1117"]):
+        assert not started("run", str(tmp_path), *argv).keys() & TINTED, argv
+    assert "STREAMLIT_THEME_BASE" not in started("run", str(tmp_path), "--theme.base=dark")
+    assert started("run", str(tmp_path), "--theme.primaryColor=#008000").keys() >= TINTED
+    for k, v in DARK.items():
+        monkeypatch.setenv(k, v)
+    env = started("run", str(tmp_path))
+    assert not env.keys() & TINTED and {k: env[k] for k in DARK} == DARK
+
+
+def test_the_colours_of_config_toml_that_the_board_left_alone_still_win(started, tmp_path, monkeypatch):
+    from streamlit import config
+
+    monkeypatch.delenv(theme.VAR, raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".streamlit").mkdir()
+    (tmp_path / ".streamlit" / "config.toml").write_text('[theme]\nlinkColor = "#112233"\ntextColor = "#445566"\n')
+    try:
+        env = started("run", str(tmp_path))
+    finally:
+        (tmp_path / ".streamlit" / "config.toml").unlink()
+        config.get_config_options(force_reparse=True)
+    assert "STREAMLIT_THEME_LINK_COLOR" not in env  # the file's
+    assert env["STREAMLIT_THEME_TEXT_COLOR"] == "#0B0B0B" and "STREAMLIT_THEME_RED_TEXT_COLOR" in env
+
+
+def test_the_dark_side_alone_can_be_the_operators(write, started, monkeypatch, tmp_path):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    write(BOTH)
+    env = started("run", str(tmp_path), "--theme.dark.backgroundColor=#222222")
+    assert "STREAMLIT_THEME_DARK_LINK_COLOR" not in env and "STREAMLIT_THEME_LIGHT_LINK_COLOR" in env
+
+
+@pytest.mark.parametrize(("options", "side"), [
+    ({}, "light"), ({"base": "light", "backgroundColor": "#FFFFFF"}, "light"),
+    ({"base": "dark", "backgroundColor": "#0E1117"}, "dark"), ({"base": "light", "backgroundColor": "#0E1117"}, "dark"),
+    ({"base": "dark", "backgroundColor": "#FFFFFF"}, "light"), ({"base": "dark"}, "dark"), ({"backgroundColor": "navy"}, "dark"),
+    ({"backgroundColor": "rgb(250, 250, 250)"}, "light"), ({"base": "dark", "backgroundColor": "var(--x)"}, "dark"),
+    ({"base": "https://example.com/theme.toml"}, "light"),
+])
+def test_axes_and_graphs_are_written_for_the_background_in_force(monkeypatch, options, side):
+    monkeypatch.setattr(theme, "_option", options.get)
+    assert (theme.soft(), theme.ink()) == (theme.SOFT[side], theme.INK[side])
+
+
+def test_the_text_of_a_main_button_follows_the_colour_in_force(monkeypatch):
+    monkeypatch.setattr(theme, "_option", {"primaryColor": "gold"}.get)
+    assert theme.primary() == "#ffd700" and theme.on_primary(theme.primary()) == "#0b0b0b"
+
+
+def test_the_dev_app_keeps_its_colours(write, started, monkeypatch):
+    monkeypatch.setenv(theme.VAR, str(write(BOTH)))
+    env = started("dev")
+    assert theme.VAR not in env and env["STREAMLIT_THEME_PRIMARY_COLOR"] == "#174D98"
+
+
+def test_run_does_not_start_on_a_theme_that_does_not_load(write, started, tmp_path, monkeypatch):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    write("light: {primary: navy}")
+    with pytest.raises(SystemExit, match="navy"):
+        started("run", str(tmp_path))
+
+
+def test_validate_checks_the_theme(write, tmp_path, capsys):
+    write('light: {primary: "#FFD400"}')
+    assert cli.main(["validate", str(tmp_path)]) == 0
+    said = capsys.readouterr()
+    assert "ok     theme.yml" in said.out and "warn   theme.yml: light: primary #ffd400" in said.err
+    write("light: {primary: navy}")
+    assert cli.main(["validate", str(tmp_path)]) == 1
+
+
+# --- the pages --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("side", ["light", "dark"])
+def test_the_page_draws_the_side_the_reader_sees(write, monkeypatch, side):
+    import json
+
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv(theme.VAR, str(write(BOTH)))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(EXAMPLES))
+    monkeypatch.setattr(theme, "_reader_mode", lambda: side)
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.session_state["report"] = "sales"
+    at.run()
+    assert not at.exception and not at.error
+    assert at.sidebar.header[0].value == "Northwind reports"
+    spec = json.loads((at.get("arrow_vega_lite_chart") or at.get("vega_lite_chart"))[0].proto.spec)
+    assert spec["encoding"]["color"]["scale"]["range"][0] == {"light": "#0f766e", "dark": "#2dd4bf"}[side]
+
+
+TITLE = "R&D ![x](https://example.com/p.png) *plan* $5 to $6"
+
+
+@pytest.mark.parametrize("page", ["report", "dashboard", "sign-in"])
+def test_the_title_is_plain_text(write, monkeypatch, page):
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board, kept_dashboards
+
+    monkeypatch.setenv(theme.VAR, str(write(f"title: {TITLE!r}")))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(EXAMPLES))
+    if page == "sign-in":
+        def show():
+            from types import SimpleNamespace
+
+            from yamlboard import board
+            board._sign_in(SimpleNamespace(providers={"google": "Google"}))
+
+        at = AppTest.from_function(show).run()
+        shown = at.subheader[0].value.removeprefix("Sign in to ")
+    else:
+        at = AppTest.from_file(str(APP), default_timeout=60).run()
+        at = at.switch_page("board_pages/dashboard.py").run() if page == "dashboard" else at
+        shown = at.sidebar.header[0].value
+    assert not at.exception
+    assert shown == board.title() == kept_dashboards.as_text(TITLE)
+    assert "![" not in shown.replace("\\!", "").replace("\\[", "") and " $" not in shown and " *" not in shown
+
+
+def test_what_a_dark_board_draws_itself_is_light(write, monkeypatch):
+    from tests.test_gantt import NOW, REPORT, rows
+
+    monkeypatch.setenv(theme.VAR, str(write("dark:\n")))
+    rule = gantt.build(gantt.bars(rows(), REPORT, NOW), REPORT).to_dict()["layer"][-1]
+    assert rule["mark"]["color"] == theme.SOFT["dark"]
+    import pandas as pd
+
+    from tests.test_graphs import GRAPH, GRAPH_YAML
+    from yamlboard.schema import parse_report
+
+    empty = pd.DataFrame(columns=["yb_source", "yb_target", "yb_n", "yb_m"])
+    assert theme.INK["dark"] in graphs.dot(empty, parse_report(GRAPH_YAML + GRAPH).graph, {}, False)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("engine", ["vega", "plotly"])
+def test_the_menu_of_the_page_changes_the_charts_too(write, tmp_path, engine):
+    if engine == "plotly":
+        pytest.importorskip("plotly")
+    from playwright.sync_api import sync_playwright
+
+    path = write(BOTH)
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    app = subprocess.Popen(
+        [sys.executable, "-m", "yamlboard", "run", str(EXAMPLES), "--theme", str(path), "--charts", engine, "--log-dir",
+         str(tmp_path / "logs"), f"--server.port={port}", "--server.address=127.0.0.1", "--server.headless=true"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    drawn = """(rgb) => [...document.querySelectorAll('[data-testid=stMain] svg path')].some(
+        p => [p.getAttribute('stroke'), getComputedStyle(p).stroke].includes(rgb))"""
+    try:
+        for _ in range(300):
+            try:
+                direct.open(f"{url}/_stcore/health", timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        with sync_playwright() as p:
+            browser = getattr(p, os.environ["YAMLBOARD_TEST_BROWSER"]).launch()
+            page = browser.new_page(color_scheme="light")
+            page.goto(f"{url}/?report=Sales")
+            page.wait_for_function(drawn, arg="rgb(15, 118, 110)", timeout=30_000)
+            page.locator("[data-testid=stMainMenu]").click()
+            page.get_by_role("menuitemradio", name="Dark").click(timeout=8_000)
+            page.wait_for_function(drawn, arg="rgb(45, 212, 191)", timeout=15_000)
+            browser.close()
+    finally:
+        app.terminate()
+        app.wait(timeout=20)

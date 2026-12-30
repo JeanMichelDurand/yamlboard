@@ -2,6 +2,7 @@
 and the pages. Off, the default: nothing is split."""
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -12,10 +13,10 @@ import pytest
 import yaml
 from streamlit.testing.v1 import AppTest
 
-from yamlboard import charts, dashboards, settings
+from yamlboard import chart_table, charts, dashboards, settings, theme
 from yamlboard import query as q
 from yamlboard.cli import main
-from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series
+from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series, Share
 
 APP = Path(__file__).parent.parent / "src" / "yamlboard" / "app.py"
 STACKED = ChartType.COLUMN_STACKED
@@ -378,6 +379,24 @@ def test_a_dashboard(folder):
     assert list(over[3]["Average of Hours"].values()) == [8.5, 50, 8]  # of the category's rows
 
 
+def test_a_dashboards_colour_picker_opens_on_the_colours_drawn(folder):
+    write(folder)
+    (folder / "dashboards").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "grid": {"columns": 2, "height": 300},
+                                                              "cells": [{"report": "r"}]}))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    at.switch_page("board_pages/dashboard.py").run()
+    next(b for b in at.button if b.label.startswith(":material/edit:") or b.icon == ":material/edit:").click().run()
+    assert not at.exception and not at.error
+    split = charts.palette(REPORT, "cat", ["a", "b", "(empty)"])
+    want = {"cat": split, charts.MEASURE: charts.over_palette(REPORT, [AVG, PEOPLE], split.values())}
+    for field, hues in want.items():
+        next(s for s in at.selectbox if (s.key or "").endswith("color_field")).set_value(field).run()
+        for value, hue in hues.items():
+            next(s for s in at.selectbox if (s.key or "").endswith(f"color_value:{field}")).set_value(value).run()
+            assert at.color_picker[0].value.lower() == hue.lower(), value
+
+
 def test_the_export_keeps_its_columns(folder):
     write(folder)
     out = folder / "o.csv"
@@ -387,3 +406,72 @@ def test_the_export_keeps_its_columns(folder):
 
 def test_a_share_line_still_needs_one_measure():
     assert charts.no_share(REPORT, STACKED, MEASURES, "cat") == "it needs one measure"
+
+
+# --- the theme, and the table of the chart ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def brand(tmp_path, monkeypatch):
+    """A theme whose colours are close to yamlboard's own line, light and dark."""
+    def side(mode):
+        path = tmp_path / "theme.yml"
+        path.write_text(yaml.safe_dump({mode: {"charts": ["#C2185B", "#0F766E", "#B8174F"] if mode == "light" else
+                                               ["#FF8AB0", "#2DD4BF", "#F77FA8"]}}))
+        monkeypatch.setenv(theme.VAR, str(path))
+        theme._read.cache_clear()
+    yield side
+    theme._read.cache_clear()
+
+
+def far(a, b):
+    return math.dist(theme._rgb(a), theme._rgb(b)) >= theme.APART
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_lines_follow_the_theme_and_stay_apart_from_the_columns(brand, mode):
+    brand(mode)
+    for n in range(1, 9):
+        used = theme.series()[:n]
+        hues = list(charts.over_palette(REPORT, [AVG, PEOPLE], used).values())
+        assert hues[0] != hues[1]
+        if n < 7:  # past that, few colours are left: the furthest
+            assert all(far(h, u) for h in hues for u in used) and far(*hues), (n, hues)
+    assert charts.over_palette(REPORT, [AVG], theme.series()[2:])["Average of Hours"] in theme.series()[:2]
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_both_engines_draw_the_lines_in_the_themes_colours(brand, mode):
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
+    brand(mode)
+    df, _ = charts.fill_split(SPLIT, TOTALS, STACKED, REPORT, "day", MEASURES, "cat", Grain.MONTH)
+    split = charts.palette(REPORT, "cat", ["a", "b", "(empty)"])
+    want = charts.over_palette(REPORT, [AVG, PEOPLE], split.values())
+    args = (df, STACKED, REPORT, "day", MEASURES, "cat", Grain.MONTH)
+    figure = charts_plotly.build(*args)
+    assert {t.name: t.line.color for t in figure.data if t.type == "scatter"} == want
+    spec = json.dumps(charts.build(*args).to_dict())
+    assert all(hue in spec for hue in want.values())
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_a_share_line_stays_apart_from_the_columns(brand, mode):
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
+    assert charts.line_color(REPORT, "cat", ["a", "b"], None) == theme.LINE["light"]  # without a theme, as before
+    brand(mode)
+    df, _ = charts.add_share(SPLIT, STACKED, REPORT, "day", [ROWS], "cat", ChartFormat(share=Share("cat", ("a",))))
+    line = charts_plotly.build(df, STACKED, REPORT, "day", ROWS, "cat").data[-1].line.color
+    assert all(far(line, u) for u in theme.series()[:3])
+    assert line in json.dumps(charts.build(df, STACKED, REPORT, "day", ROWS, "cat").to_dict())
+
+
+def test_the_table_has_a_row_group_once():
+    df, _ = charts.fill_split(SPLIT, TOTALS, STACKED, REPORT, "day", MEASURES, "cat", Grain.MONTH)
+    groups = [q.Group("day", Grain.MONTH), q.Group("cat")]
+    table = chart_table.numbers(df, REPORT, groups, MEASURES, STACKED)
+    assert table.columns.tolist() == ["day", "a: Row count", "a: Row count (%)", "b: Row count", "b: Row count (%)", "(empty): Row count",
+                                      "(empty): Row count (%)", "Average of Hours", "Distinct count of People"]
+    rows = {r[0]: [None if pd.isna(v) else v for v in r[1:]] for r in table.itertuples(index=False)}
+    assert rows["2026-01"] == [3, 75, 1, 25, None, None, 20, 3]
+    assert rows["2026-03"] == [1, 50, None, None, 1, 50, 6, 2]
+    assert rows["2026-02"] == [None] * 8

@@ -65,13 +65,13 @@ def test_a_changed_file_is_read_at_the_next_use(secret):
 
 def test_a_file_s_secret_is_in_no_log_and_no_error(secret, caplog):
     caplog.set_level("INFO", logger="yamlboard")
-    ref = secret("ab@cS3cret\n")
+    ref = secret("fi@leS3cret\n")
     with pytest.raises(DB_ERRORS) as failed:
         run(engine_for(f"duckdb:///:memory:?threads={ref}"), Statement("select 1", {}))
-    assert "ab@cS3cret" in str(failed.value)   # the driver quotes it
+    assert "fi@leS3cret" in str(failed.value)   # the driver quotes it
     assert "S3cret" not in error_text(failed.value) and ref in error_text(failed.value)
     assert "S3cret" not in caplog.text and f"?threads={ref}\n" in caplog.text
-    assert eng.redact("ab%40cS3cret") == ref
+    assert eng.redact("fi%40leS3cret") == ref
 
 
 def test_only_the_password_and_the_options_of_a_url_are_secret(secret):

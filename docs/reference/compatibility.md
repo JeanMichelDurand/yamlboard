@@ -18,6 +18,7 @@ compare every key and option with those of the last release.
 | **What a report offers** | The fields a reader can filter, group and measure, their date steps, and the columns of the default view |
 | **`datasources.yml`** | A name and its URL, `${VAR}`, and the keys of a REST API |
 | **`access.yml`** | Every key, and what it grants |
+| **`theme.yml`** | Every key |
 | **`channels.yml`** | Every key of the email, Slack and Teams channels |
 | **Dashboards and saved views** | The JSON files the board saved: a later version opens them with all their charts and settings |
 | **Command line** | Every command and option, its default and its accepted values |

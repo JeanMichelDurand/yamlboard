@@ -1551,6 +1551,18 @@ SHARED = "shared"  # `sources: shared`
 ACCESS_FILE = "access.yml"  # who may read what (access.py): not a report either
 ACCESS_FILES = (ACCESS_FILE, "access.yaml")  # access.py reads either, as the reports' loader skips either
 CHANNELS_FILE = "channels.yml"  # where alerts go (channels.py): not a report either
+THEME_FILE = "theme.yml"  # the logo and the colours (theme.py): not a report, unless it is one (is_theme)
+THEME_FILES = (THEME_FILE, "theme.yaml")
+
+
+def is_theme(path: Path) -> bool:
+    """Whether a ``theme.yml`` is the board's theme, and not a report of that name, which yamlboard 1.10 and before read:
+    a report has its query."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return True  # theme.load says what is wrong
+    return not (isinstance(data, dict) and "sql" in data)
 
 
 def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mapping[str, sn.Snippet]) -> dict[str, Any]:
@@ -1694,7 +1706,7 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
         rel = path.relative_to(root)
         top = rel.parent == Path()
         if (path.suffix not in (".yml", ".yaml") or (top and path.stem in {Path(f).stem for f in (DATASOURCES_FILE, ACCESS_FILE, CHANNELS_FILE)})
-                or any(part.startswith(".") for part in rel.parts)):
+                or any(part.startswith(".") for part in rel.parts) or (top and path.name in THEME_FILES and is_theme(path))):
             continue
         if path == shared.sources and (wrong or shared.read is not None):
             continue  # not a report

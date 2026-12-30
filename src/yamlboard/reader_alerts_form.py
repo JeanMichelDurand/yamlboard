@@ -9,7 +9,7 @@ from typing import Any
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import board, charts, kept_dashboards, reader_alerts, settings
+from yamlboard import board, charts, kept_dashboards, reader_alerts, settings, ui
 from yamlboard import query as q
 from yamlboard.channels import People
 from yamlboard.reader_alerts import PERIODS, REMINDERS, Kept, ReaderAlerts
@@ -69,7 +69,7 @@ def _remove(kept: ReaderAlerts, who: Person, a: Kept) -> None:
 
 def show(slot: DeltaGenerator, kept: ReaderAlerts, who: Person, report: Report, values: Mapping[str, tuple[Any, ...]] | None,
          people: People) -> None:
-    with slot.popover(":material/notifications:", type="tertiary", help="Alert me"):
+    with slot.popover(ui.icon("notifications", "Alert me"), type="tertiary", help="Alert me"):
         st.markdown("**Alert me by email**")
         try:
             to = people.allowed(who.email or "")

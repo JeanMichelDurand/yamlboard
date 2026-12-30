@@ -58,7 +58,7 @@ def browse() -> None:
     current = Path(state.file["path"]).parent if state.file else Path.cwd()
     here = Path(state.setdefault("browse_dir", str(current)))
     top = st.container(horizontal=True, vertical_alignment="center")
-    if top.button(":material/arrow_upward:", help="Parent directory", disabled=here.parent == here, type="tertiary"):
+    if top.button(ui.icon("arrow_upward", "Parent directory"), help="Parent directory", disabled=here.parent == here, type="tertiary"):
         state.browse_dir = str(here.parent)
         st.rerun(scope="fragment")
     top.markdown(f"`{here}`")
@@ -109,7 +109,7 @@ with st.sidebar:
                                                              st.session_state.file_format),
                        help="A path on this machine, or a glob (`logs/*.log`) to read several files as one. "
                             "`.gz` files are read too. Enter opens it.")
-        if row.button(":material/folder_open:", help="Browse this machine's files", type="tertiary"):
+        if row.button(ui.icon("folder_open", "Browse files"), help="Browse this machine's files", type="tertiary"):
             st.session_state.pop("browse_dir", None)  # closed without a pick last time: start again
             browse()
         st.selectbox("Format", ["auto", *(f.value for f in files.Format)], key="file_format", persist_state="session",

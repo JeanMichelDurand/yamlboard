@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Added
+- **Accessibility.** Each chart, map, graph and Gantt chart has a *Table* icon: its numbers as a table, on a report and in a
+  dashboard. The detail's table sorts and filters from the keyboard. The icon buttons have names for a screen reader, a
+  browser tab names its report or dashboard, and the texts of messages and axes have more contrast: every board looks a
+  little different, one without a `theme.yml` too. Links in the detail are underlined. An audit says what was checked, and
+  what is left: see `docs/concepts/accessibility.md`.
+- **Your logo and colours.** A `theme.yml` in the reports folder (or `yamlboard run --theme FILE`) sets the title, the logo, the
+  page's colours and the charts', with either chart engine, for a light side, a dark side or both. `run` and `validate`
+  warn when a contrast is too low to read. Without the file the board keeps yamlboard's colours. See `docs/how-to/theme.md`.
 - **Reports for projects and support on more tools.** `examples/work-adapters` gains the SQL of Oracle and MySQL,
   ServiceNow, and Jira Cloud and Data Center, these last two **never run on a real instance**.
   `docs/how-to/work-pack-adapter.md` says, for any other schema, which questions to ask and how to check each step.
@@ -45,6 +53,7 @@
 ### Fixed
 - An alert sent to people: a message that the mail server refuses, as too large, no longer counts as a server that is down, which
   stopped the messages to the others.
+- Dashboard editor: *Colours* opened on another colour than the one a value was drawn in.
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
 - Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
   crossed back over itself.

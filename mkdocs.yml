@@ -61,6 +61,7 @@ nav:
       - Sign-in and rights: concepts/sign-in.md
       - Row-level security: concepts/row-level-security.md
       - Security guide: concepts/security.md
+      - Accessibility: concepts/accessibility.md
       - The dev app: concepts/dev-app.md
       - yamlboard lite: concepts/lite.md
   - How-to guides:
@@ -89,6 +90,7 @@ nav:
       - Schedule exports: how-to/export.md
       - Share a filtered view: how-to/share-a-link.md
       - Draw charts with Plotly: how-to/plotly.md
+      - Your logo and colours: how-to/theme.md
       - Join several datasources: how-to/join-datasources.md
       - Project activity report pack: how-to/project-activity.md
       - Project and support report pack: how-to/work-pack.md
