@@ -37,17 +37,18 @@ jobs:
       - run: python -c "import duckdb; print('duckdb', duckdb.__version__)"
       - run: python -m pytest -rs          # no server: the tests marked db skip without their URL
       - name: package installs and runs
-        run: |
+        run: |                                 # a period up to today: the examples make up their data around it
+          period="-p start=$(date -u -d '180 days ago' +%F) -p end=$(date -u +%F)"
           yamlboard validate examples/reports
           yamlboard validate examples/gallery   # the lite start page's example packs
           yamlboard validate examples/rls       # row-level security: access.yml and reader values, then what each reader sees
           yamlboard test examples/rls
           yamlboard validate examples/sources   # several datasources joined, then its data tests on DuckDB
-          yamlboard test examples/sources -p start=2026-01-01 -p end=2026-12-31
+          yamlboard test examples/sources $period
           yamlboard validate examples/api       # REST and GraphQL sources: placeholders, no request is sent
           yamlboard sql examples/api/ticket_time.yml
           yamlboard validate examples/project-activity   # the report pack, then its data tests and its alerts
-          yamlboard test examples/project-activity -p start=2026-01-01 -p end=2026-01-31
+          yamlboard test examples/project-activity $period
           yamlboard alert examples/project-activity --dry-run
           yamlboard validate examples/work               # projects and support on any tool: shared sources, then its data tests
           yamlboard test examples/work
@@ -55,11 +56,11 @@ jobs:
           yamlboard check examples/dbt-runs
           yamlboard test examples/dbt-runs
           yamlboard validate examples/warehouse-costs     # the cost pack, on its made-up data
-          yamlboard check examples/warehouse-costs -p start=2026-01-01 -p end=2026-06-30
+          yamlboard check examples/warehouse-costs $period
           yamlboard validate examples/dba/postgresql     # the DBA pack: its reports run in the databases and oracle jobs
           yamlboard validate examples/dba/oracle
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
-          yamlboard test examples/reports -p start=2026-01-01 -p end=2026-06-30   # the data tests of sales.yml, on DuckDB
+          yamlboard test examples/reports $period   # the data tests of sales.yml, on DuckDB
 
   docs:
     runs-on: ubuntu-latest

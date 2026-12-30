@@ -1,9 +1,12 @@
+from datetime import timedelta
+
 import openpyxl
 import pandas as pd
 import pytest
 
 from tests.conftest import EXAMPLES
 from yamlboard import export_cmd as ec
+from yamlboard import times
 from yamlboard.cli import main
 
 REPORT = """\
@@ -57,7 +60,8 @@ def test_detail_xlsx(folder, tmp_path):
 
 
 def test_the_examples_run(tmp_path):
-    code, out = export(EXAMPLES, tmp_path, "-p", "start=2026-01-01", "-p", "end=2026-02-01", name="sales")
+    end = times.today()  # sales.yml makes up the last 365 days: a fixed period would run out of rows
+    code, out = export(EXAMPLES, tmp_path, "-p", f"start={end - timedelta(days=31)}", "-p", f"end={end}", name="sales")
     assert code == 0 and len(pd.read_csv(out)) > 0
 
 
