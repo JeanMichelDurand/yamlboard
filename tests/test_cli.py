@@ -146,6 +146,48 @@ def test_usage_statistics_are_off_unless_asked_for(monkeypatch, tmp_path, argv):
     assert seen["env"]["STREAMLIT_BROWSER_GATHER_USAGE_STATS"] == "true"
 
 
+@pytest.mark.parametrize("command", [["run", str(EXAMPLES)], ["run"], ["dev"]], ids=" ".join)
+def test_no_garbage_collection_after_each_run_unless_asked_for(monkeypatch, tmp_path, command):
+    """Streamlit's default holds every reader for a full collection after each click. The deployer's variable,
+    config.toml or option wins."""
+    import click
+    from streamlit import config
+    from streamlit.web import cli as stcli
+
+    from yamlboard import cli
+
+    var, seen = "STREAMLIT_RUNNER_POST_SCRIPT_GC", {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+
+    def collects(*options: str) -> bool:
+        """What Streamlit decides from the command and the environment it is started with, and from config.toml."""
+        assert main([*command, "--log-dir", str(tmp_path), *options]) == 0
+        with monkeypatch.context() as m:
+            m.setattr("os.environ", seen["env"])
+            top = click.Context(stcli.main, info_name="streamlit", **stcli.main.context_settings)
+            given = stcli.main_run.make_context("run", seen["cmd"][seen["cmd"].index("run") + 1:], parent=top).params
+        file = config.get_config_options(force_reparse=True)["runner.postScriptGC"].value
+        return file if given["runner_postScriptGC"] is None else given["runner_postScriptGC"]
+
+    file = tmp_path / ".streamlit" / "config.toml"
+    try:
+        assert collects() is False
+        assert collects("--runner.postScriptGC=true") is True
+        monkeypatch.setenv(var, "true")
+        assert collects() is True
+        monkeypatch.delenv(var)
+        file.parent.mkdir()
+        file.write_text("[runner]\npostScriptGC = true\n", encoding="utf-8")
+        assert collects() is True
+        assert collects("--runner.postScriptGC=false") is False
+    finally:
+        file.unlink(missing_ok=True)
+        config.get_config_options(force_reparse=True)
+
+
 def test_only_a_run_without_a_folder_imports_one(monkeypatch, tmp_path, capsys):
     from yamlboard import cli
 

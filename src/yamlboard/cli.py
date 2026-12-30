@@ -535,6 +535,10 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
     env.update(theme.variables(theme.current(env), _theme_given(env, extra)))
     # No usage statistics sent to Streamlit unless asked for, as in the Docker image: a variable or an option wins.
     env.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
+    # Streamlit collects garbage after every run of the page, and every other reader waits, about 80 ms a click
+    # (4 CPUs, Streamlit 1.64, 2026-12-30). Python still collects by itself.
+    if not _in_config_file("runner.postScriptGC"):  # which the variable would win over; a --runner.postScriptGC wins over it
+        env.setdefault("STREAMLIT_RUNNER_POST_SCRIPT_GC", "false")
     if FROZEN:
         # Streamlit takes a package outside site-packages for a source checkout and serves its frontend
         # from a dev server on port 3000 instead of its bundled files.
@@ -721,6 +725,14 @@ def _address(extra: list[str]) -> str | None:
     # resilient: a mistake in the other options is Streamlit's to tell, when it starts
     run = stcli.main_run.make_context("run", ["app.py", *extra], parent=top, resilient_parsing=True)
     return run.params.get("server_address")
+
+
+def _in_config_file(option: str) -> bool:
+    """Whether a config.toml that Streamlit reads sets ``option``."""
+    from streamlit import config
+
+    config.get_config_options(force_reparse=True)
+    return config.is_manually_set(option)
 
 
 def _is_loopback(address: str) -> bool:

@@ -70,6 +70,10 @@
   `docs/how-to/send-dashboards.md`.
 
 ### Changed
+- **The board answers more readers at once.** After each click, Streamlit collected the garbage of the whole process, and every other
+  reader waited. `yamlboard run` and `yamlboard dev` turn that off: with 60 readers who each click every 4 seconds, on one CPU, half the clicks showed
+  within 0.08 s in place of 2.5 s. The board takes more memory: 16 to 24 MiB in an hour of visits.
+  `--runner.postScriptGC=true`, its variable or Streamlit's `config.toml` turns it on again.
 - **No false totals: some existing charts look different.** A pie, donut, percent chart, stack or split area of `avg`, `min`,
   `max`, `median` or `count_distinct` showed a total and shares that mean nothing. It is now drawn as columns, bars side by
   side or lines, with a line under it saying so, on the board and in the emails. A stack where no bar has two parts stays. Every report still loads;
@@ -79,6 +83,10 @@
   highest to the lowest, not on a stack of maximums. Their SQL and fields are unchanged.
 
 ### Fixed
+- **Memory grew with each visit, until the board was restarted.** The page of a report kept the session of a reader who had left, with
+  its results: about 0.5 MiB a visit on a small report, 2 MiB with a result of 9,855 rows. In the code since 1.0.0, and measured on
+  this one with Streamlit 1.64. The Docker image is not concerned, as it turns Streamlit's file watcher off; until you
+  upgrade, `--server.fileWatcherType=none` does the same elsewhere.
 - An alert sent to people: a message that the mail server refuses, as too large, no longer counts as a server that is down, which
   stopped the messages to the others.
 - Dashboard editor: *Colours* opened on another colour than the one a value was drawn in.
