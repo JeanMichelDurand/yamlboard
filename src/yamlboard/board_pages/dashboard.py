@@ -798,7 +798,7 @@ def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.D
     if not p.plan.measures:
         return pd.DataFrame(), {"map": None, "measure": None}
     m = p.plan.measures[0]
-    if m.aggregation not in q.MAP_AGGREGATIONS:
+    if not q.map_takes(p.report, m):
         return pd.DataFrame(), {"map": None, "measure": m}
     probe = q.map_levels(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
     levels = fetch(p.place, probe.sql, probe.binds, p.report.cache).iloc[0].to_dict()
