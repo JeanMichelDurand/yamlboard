@@ -52,6 +52,8 @@
 - `yamlboard run` and `dev` start the app 0.9 s sooner, and the command that waits for it takes about 15 MB in place of 215:
   30 with a `theme.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
 - `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
+- `docs/reference/load.md` is measured again on 1.12.0: one replica on one CPU holds 100 readers who each change the chart
+  every 10 seconds, with results in the cache, and 60 when each change runs its query.
 
 ### Fixed
 - `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
@@ -60,6 +62,7 @@
   `yamlboard dev --yaml` on such a file, or one that is not there, say so in one line, as `sql` does of a `-p` or `-r` without `=`.
   An `access.yml` or a `datasources.yml` that is not in UTF-8 is an error that names the file, not a traceback, and so is
   invalid YAML in `datasources.yml` for `validate`, `check` and `test`.
+- With `--charts plotly`, the tooltip of a pie or a donut said `-` in place of the group and its value.
 
 ## 1.12.0 (2026-12-30)
 
