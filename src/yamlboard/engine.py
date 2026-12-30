@@ -23,7 +23,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, refs, times, xlsx
+from yamlboard import logs, refs, snippets, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import ApiSource, held, hide
@@ -721,11 +721,18 @@ class Workspace:
         # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
         reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
                    for k, r in reports.items()}
+        refused, unshared = set(), []
         for report in reports.values():
-            if problem := refusal(report, datasources):
+            if not (problem := refusal(report, datasources)):
+                continue
+            refused.add(report.id)
+            if report.shares_sources:  # the same for each of them: said once, of their file
+                file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
+                errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"
+            else:
                 errors[report.id] = f"report {report.id!r}: {problem}"
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
-                    if k not in errors}, errors, datasources, {k: r.path for k, r in reports.items()})
+                    if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()})
 
     def file_of(self, key: str | None) -> str | None:
         """The file behind an error key: a report id, a file that did not load, or None."""

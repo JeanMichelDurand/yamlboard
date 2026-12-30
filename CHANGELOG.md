@@ -8,6 +8,9 @@
   `docs/concepts/views.md`.
 - **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
   editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
+- **Sources shared by the reports of a folder.** `sources: shared` in a report reads the sources written once in
+  `snippets/sources.yml`, databases and APIs alike: the reports of a dashboard then share one load. See
+  `docs/how-to/join-datasources.md`.
 - **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
   tables that will keep each person's report settings and dashboards, and `yamlboard store
   upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried

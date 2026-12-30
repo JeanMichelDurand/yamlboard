@@ -21,7 +21,7 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `deprecated` | boolean or text | `false` | `true`, or a text saying what to use instead: the report shows a warning and goes last in the list. It still opens |
 | `active` | boolean | `true` | `false` hides the report (also read as `actif`) |
 | `datasource` | text | `default` | A connection's name in `datasources.yml`; not with `sources` |
-| `sources` | mapping of text to [sources.NAME](#sources) | none | Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table |
+| `sources` | mapping of text to [sources.NAME](#sources) | none | Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table. Or the word `shared`: all those of `snippets/sources.yml` in the reports folder |
 | `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet |
 | `snippets` | mapping of text to text | none | SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder |
 | `parameters` | list of [parameters[]](#parameters) | none | The values bound into the SQL (also read as `customParameters`) |
