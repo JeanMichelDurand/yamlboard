@@ -88,11 +88,12 @@ T = TypeVar("T")
 _ENV, _placeholders, _restore = refs.REF, refs.mask, refs.restore
 # A URL's password (``scheme://user:PW@``) and query string (``?Q``): where its secrets go.
 _SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
-# A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
+# A query parameter that holds a secret, by its name, or by its value: an ODBC string's password, or the login of a URL
+# (a proxy's, ``http://user:PW@host``), also one cut by a ``&`` of its password (after the ``:``, what is no port).
 SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
                         r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$|"
                         r"extra_credential$|http_headers$", re.IGNORECASE)
-SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]", re.IGNORECASE)
+SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]|(^|//)[^/@:]*:(?!//)[^@]*@|//(?!\[)[^/@:]*:(?!\d*([/?#,]|$))", re.IGNORECASE)
 _OPTION = re.compile(r"([?&])([^=&]*)=([^&]*)")
 # A URL with a login that has a password, and one more ``@`` after what SQLAlchemy reads as its end, the first one; or
 # a login with a ``/``, which SQLAlchemy reads as the end of the host; or a login after a third ``/``, read as a database.

@@ -54,8 +54,8 @@ So `readonly = 1` works on a server in UTC, with no `timeout` in `datasources.ym
   [joined report](join-datasources.md) loads up to its `max_rows`.
 - Values are bound by the server (`{name:String}`), never written into the SQL, and travel in the body of the request. The
   server's own `system.query_log` shows them.
-- When a query with [row-level security](../concepts/row-level-security.md) values fails, the run log keeps the code and name of
-  ClickHouse's error, not its message, which can quote the values.
+- When a query with [row-level security](../concepts/row-level-security.md) values fails, the run log keeps the code of
+  ClickHouse's error, with its name for the usual ones, not its message, which can quote the values.
 
 ## Tested on
 

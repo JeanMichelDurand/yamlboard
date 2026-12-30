@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote_plus
 
 import duckdb
 import pytest
@@ -232,6 +233,14 @@ def test_no_part_of_a_password_that_is_not_encoded_shows(monkeypatch, caplog, dr
     ("duckdb:///x.duckdb?motherduck_token=S3cr", "duckdb:///x.duckdb?motherduck_token=***"),
     ("postgresql+psycopg://u@h/db?password=S3cr&sslmode=require", "postgresql+psycopg://u@h/db?password=***&sslmode=require"),
     ("mssql+pyodbc:///?odbc_connect=SERVER%3Dh%3BPWD%3DS3cr", "mssql+pyodbc:///?odbc_connect=***"),
+    ("clickhousedb://u@h/d?https_proxy=http://a:S3cr@p", "clickhousedb://u@h/d?https_proxy=***"),
+    ("clickhousedb://u@h/d?https_proxy=http%3A%2F%2Fa%3AS3%2540cr%40p%3A80&x=1", "clickhousedb://u@h/d?https_proxy=***&x=1"),
+    ("trino://u@h/c?proxy_url=a:S3cr@p:80", "trino://u@h/c?proxy_url=***"),
+    ("postgresql://u:S3cr@h/d?proxy_url=http://:S3cr@p", "postgresql://***"),
+    ("clickhousedb://u@h/d?http_proxy=http://a:S3cr&9@p", "clickhousedb://u@h/d?http_proxy=***"),
+    *((f"clickhousedb://u@h/d?http_proxy={p}", f"clickhousedb://u@h/d?http_proxy={quote_plus(p)}") for p in (
+        "http://p:80", "http://p", "http://a@p:80/", "p:80", "http://[::1]:80")),  # no password in it
+    ("clickhousedb://u@h/d?http_proxy=${PROXY}", "clickhousedb://u@h/d?http_proxy=${PROXY}"),
     ("duckdb:///x.duckdb?motherduck_token=${TOK}", "duckdb:///x.duckdb?motherduck_token=${TOK}"),
     ("postgresql://DOM/u:S3cr@h/db", "postgresql://***@h/db"),
     ("postgresql://r:S3cr@h/db?password=S3cr@S3cr", "postgresql://***"),

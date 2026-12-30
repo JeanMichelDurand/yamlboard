@@ -234,6 +234,7 @@ def test_an_api_beside_it_is_left_alone(tmp_path):
     ("snowflake://u@acc/db?private_key_passphrase=abc123", "abc123"),
     ("mssql+pyodbc:///?odbc_connect=DRIVER%3Dx%3BPWD%3Dabc123", "abc123"),
     ("postgresql+psycopg://u@h/db?password=abc123", "abc123"),
+    ("clickhousedb://u@h/db?https_proxy=http://a:abc123@p:80", "abc123"),
     ("postgresql+psycopg://u:abc123${X}@h/db", "abc123"),
     ("postgresql+psycopg://u@h/db?password=abc123&password=abc123", "abc123"),
     ("duckdb:///x.db?encryption_key=abc123", "abc123"),
