@@ -62,5 +62,5 @@ had not saved.
 *New report*, in the sidebar, asks for a title and a table, or a query. *Continue* reads the first rows and drafts the
 report; the same dialog opens on it. *Save* writes it at the top of the folder and opens it.
 
-The database must be in the folder's `datasources.yml`. A report on a REST API, or one that joins several datasources,
+The database must be in the folder's `datasources.yml`: *Datasources*, in the sidebar, [adds it](add-a-datasource.md). A report on a REST API, or one that joins several datasources,
 starts from its YAML: see [Join several datasources](join-datasources.md).

@@ -24,6 +24,10 @@
 - **A reload no longer loses your edits.** The report editor and the dashboard editor open again on what was not saved. The
   board keeps it in its memory for 12 hours; signing out deletes it. A change to a report or a dashboard that you propose
   (`run --propose`) is not kept.
+- **Add a datasource on screen, and test it.** *Datasources*, in the sidebar of `run --edit`, asks for the fields of each
+  database instead of one long URL, names the driver that is missing, tests the connection and adds the line to
+  `datasources.yml`. The password stays in an environment variable or a file: the screen never asks for it, and never shows
+  it. `yamlboard dev` has the same form, under *Fill in the fields*. See `docs/how-to/add-a-datasource.md`.
 
 ### Changed
 - **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A

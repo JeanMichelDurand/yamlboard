@@ -379,6 +379,19 @@ def test_the_opening_chart_is_not_written_from_the_page(page, monkeypatch, email
 
 
 @pytest.mark.parametrize("email", [None, "ana@example.com"])
+def test_the_datasources_are_not_shown(page, monkeypatch, email):
+    """Whatever the session holds: the screen writes a file, and its test reaches the network."""
+    from yamlboard import datasource_form
+
+    drawn = []
+    monkeypatch.setattr(datasource_form, "_content", lambda *_: drawn.append(1))
+    at = page(email)
+    at.session_state[datasource_form.OPEN] = True
+    at.run()
+    assert not drawn and datasource_form.OPEN not in at.session_state and not at.exception
+
+
+@pytest.mark.parametrize("email", [None, "ana@example.com"])
 def test_a_reload_does_not_bring_a_proposal_back(page, browser_tab, email):  # noqa: F811
     """It holds a file of the main branch: the board keeps no copy, and the tab no key."""
     at = open_it(page(email))

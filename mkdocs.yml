@@ -85,6 +85,7 @@ nav:
       - Compare with the old report: how-to/compare-reports.md
       - Write reports with an AI assistant: how-to/ai-assistants.md
       - MCP server for assistants: how-to/mcp.md
+      - Add a datasource on screen: how-to/add-a-datasource.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md

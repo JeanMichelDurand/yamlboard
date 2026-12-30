@@ -22,6 +22,8 @@ from streamlit.errors import StreamlitAPIException
 from yamlboard import (
     board,
     charts,
+    datasource_form,
+    dev_datasources,
     discover,
     drafts,
     editing,
@@ -741,8 +743,12 @@ def _start(ws: Workspace) -> None:
     """What the report reads: a table or a query. Its first rows then give a draft, opened in the editor."""
     from yamlboard.engine import engine_for
     sources = {k: v for k, v in ws.datasources.items() if isinstance(v, str)}
+    if all(url == dev_datasources.MEMORY for url in sources.values()):  # none, or the empty one of a folder without a file
+        st.info(tr("The folder has no database yet: add one, or write a query that reads a file."), icon=":material/link_off:")
+        if st.button(tr("Add a datasource"), icon=":material/database:", type="primary" if not sources else "secondary", key="yb:edit_add_datasource"):
+            datasource_form.start()
+            _close()
     if not sources:
-        st.info(tr("The folder has no database yet: name one in its `datasources.yml`."), icon=":material/link_off:")
         if st.button(tr("Cancel"), key="yb:edit_cancel"):
             _close()
         return
