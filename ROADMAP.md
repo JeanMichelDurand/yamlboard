@@ -182,7 +182,7 @@ report pack is built first, because it is part of the proof:
 | Feature | Why | Priority | Size |
 |---|---|---|---|
 | Instructions for AI assistants: install yamlboard, write a report, build a dashboard, move from another tool. For Claude, Kiro, GitHub Copilot, Codex, Genie Code (Databricks) and CoCo (Snowflake) | Many people now ask their assistant first. Without instructions it invents keys and commands | P1 | M |
-| `yamlboard init` puts these instructions in the new project, and a command adds them to an existing one | The assistant finds them with no setting to change | P1 | S |
+| `yamlboard init` puts these instructions in the new project, and a command adds them to an existing one | Most assistants find them in the project. For the others, such as Genie Code, the guide says where to put them | P1 | S |
 | Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
 | Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
@@ -194,11 +194,11 @@ report pack is built first, because it is part of the proof:
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
 
-- The instructions for assistants are one text, in the open `SKILL.md` format, placed where each tool looks for it: six copies
-  would soon disagree. The guides for people stay the reference, and the instructions link to them.
+- The instructions for assistants are one text, in the open `SKILL.md` format, which yamlboard copies to where each tool looks
+  for it: nobody maintains six versions. The guides for people stay the reference, and the instructions link to them.
 - They are for people who use yamlboard. `AGENTS.md`, at the root of this repository, is for those who change its code.
 - CI runs every command and loads every report the instructions show. An assistant that cannot run commands
-  writes the files, and the project's CI checks them.
+  writes the files, and the project's CI checks them if it runs `yamlboard validate`, as a project made by `init` does.
 - They tell the assistant never to write a password in a file, never to widen who sees which rows, and to leave the change
   to a person's review.
 
@@ -242,13 +242,14 @@ report pack is built first, because it is part of the proof:
 |---|---|---|---|
 | Propose a change from the board: the editor opens a pull request on GitHub or GitLab | People who do not use Git can contribute, and the review stays | P1 | L |
 | The board follows a Git branch: a merged change appears with no new deployment | From approved to visible in a minute | P1 | M |
-| Add a datasource on screen and test its connection; the password stays in a variable | The first step of a new user, and still a file to write by hand | P1 | M |
-| First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What stops a newcomer today | P1 | M |
+| Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection it was started with; any other is still written by hand | P1 | M |
+| First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What can stop a newcomer | P1 | M |
 | On a pull request, a comment with what changes: SQL, fields, and figures before and after | The reviewer sees the effect, not only the text | P2 | M |
 | History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S |
 | Run as a service on Linux and Windows, documented | A small team has a server, not a cluster | P2 | S |
 
-- Reports stay files in Git. The board never writes to the main branch: it proposes, someone else approves.
+- Reports stay files in Git. A change proposed this way never goes to the main branch directly: the repository's own review rules
+  apply. `yamlboard run --edit` keeps writing to its folder, as today.
 - Figures in a pull request's comment can be read by everyone who can read the repository, so they are off by default.
 
 ## Later, on demand
