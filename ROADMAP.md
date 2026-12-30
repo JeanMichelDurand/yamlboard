@@ -40,7 +40,7 @@ are merged.
 | 5. Approved by security | 1.12 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
 | 6. Easy to adopt | 1.13 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
 
-Then the target. 1.14 opens yamlboard to sources beyond SQL; what follows is planned from what those companies ask for.
+Then the target. 1.14 puts your brand on every page and file, and opens yamlboard to sources beyond SQL; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
@@ -191,15 +191,21 @@ report pack is built first, because it is part of the proof:
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
 
-## 1.14: beyond SQL
+## 1.14: your brand, files to send, and beyond SQL
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
+| Design system: fonts, corners, a palette for scales and one for states, number and date formats, on top of the logo and colours of 1.12 | A board that does not look like the company's own tools is not used | P1 | M |
+| The same brand in emails, exported files and embedded pages | One look wherever a figure is read | P1 | M |
+| HTML export of a report or a dashboard: one file that opens offline, with its charts and tables | A snapshot for people without access to the app | P1 | L |
+| A page to check a theme: every component and chart, light and dark, with its contrasts | A designer approves it without reading YAML | P2 | S |
 | Neo4j datasource (Cypher) | Explore a graph with the graph view that reports already have | P1 | L |
 | ArangoDB datasource (AQL) | The same, for ArangoDB users | P2 | M |
 | Prometheus and Datadog as datasources | Chart their metrics next to SQL data | P3 | M |
 
-- They reuse the route the REST API opens in 1.9. One graph database first, to prove it on graphs.
+- One board per client: a board has one brand, and each client has their own, with their own reports and rights.
+- An exported file holds only what the person who makes it may see, and its rows are capped: once sent, nothing can take it back.
+- The graph databases reuse the route the REST API opens in 1.9. One graph database first, to prove it on graphs.
 - A source is added only if a reader can still do no more than the report allows, with every value bound.
 
 ## Later, on demand
@@ -210,7 +216,7 @@ report pack is built first, because it is part of the proof:
 | Draft a report from a question with an AI model and your own key, in the dev app | Optional helper | P3 | L |
 | macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
-| Static HTML and PDF export of a report | A snapshot for people without access to the app | P3 | L |
+| PDF export made by yamlboard | The HTML export prints to PDF from the browser; a browser on the server is heavy | P3 | L |
 | Result cache shared between replicas | Each replica has its own cache today; the load test says whether it is worth it | P3 | L |
 | Datadog events for alerts | An alert shows on the timeline of who watches everything else there. Its email, Slack or Teams message already reaches them | P3 | S |
 | Plugins for datasources and alert channels | Once outside contributors need it: a plugin interface has to be kept stable for years | P3 | L |
