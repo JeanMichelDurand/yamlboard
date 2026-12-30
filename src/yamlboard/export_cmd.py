@@ -11,7 +11,7 @@ Exit codes, for a scheduler:
   2  usage or configuration: unknown report or view, invalid parameters, a broken report, datasources or access.yml
   3  written, but cut: more than ``query.MAX_GROUPS`` groups or ``query.MAX_PAGE`` rows
   4  refused by the access rules
-  5  the output file could not be written
+  5  the output file, or the audit trail (``--audit``) once the export has run, could not be written
 """
 
 from __future__ import annotations
@@ -22,11 +22,12 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 
-from yamlboard import access, export, logs, settings, times
+from yamlboard import access, audit, export, logs, settings, times
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, run
 from yamlboard.schema import Report, ReportError, load_report
@@ -164,12 +165,20 @@ def write(df: pd.DataFrame, fmt: str, path: Path, sheet: str) -> None:
         raise Failed(WRITE_FAILED, f"cannot write {path}: {e.strerror or e}") from e
 
 
+def _audit(outcome: str = "ok", reason: str | None = None, **known: Any) -> None:
+    audit.write("export", outcome, reason=reason, channel="command", **known)
+
+
+_WHY = {REFUSED: ("refused", "rights"), WRITE_FAILED: ("failed", "write"), USAGE: ("failed", "configuration")}
+
+
 def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, params: Sequence[str] = (),
                   rights: Sequence[str] = (), datasources: str | None = None) -> tuple[int, str]:
     """Run the export; the exit code and the line to print (empty: nothing)."""
     view = _VIEW_ALIASES.get(view.lower(), view.lower())
     log = logging.getLogger(logs.LOGGER)
     where = f"report={name} view={view} reader=export"
+    what = {"report": name, "view": view if view in VIEWS else None, "format": fmt.lower()}
     try:
         if view not in VIEWS:
             raise Failed(USAGE, f"unknown view {view!r}: {', '.join(VIEWS)}")
@@ -178,6 +187,7 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
         ws = Workspace.open(folder, datasources)
         report = find_report(ws, Path(folder), name)
         where = f"report={report.id} view={view} reader=export" + (f" rights={','.join(rights)}" if rights else "")
+        what["report"] = report.id
         check_access(report, Path(folder), rights)
         values = parameters(report, params)
         try:
@@ -188,20 +198,29 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
             raise Failed(USAGE, f"datasource {report.datasource!r}: {e}") from e
         cmap = columns_for(engine, report, values)
         df, truncated = (_aggregate if view == "aggregate" else _detail)(report, engine, values, cmap)
+        _audit(rows=len(df), run_id=df.attrs.get("run_id"), **what)  # first: no file without its record
         write(df, FORMATS[fmt.lower()], Path(out), sheet=view)
+    except audit.AuditError:
+        raise
     except Failed as e:
+        outcome, reason = _WHY[e.code]
+        _audit(outcome, "reader_values" if e.code == REFUSED and report.reader_values else reason, **what)
         log.warning("export refused or failed [%s] code %d: %s", where, e.code, e)
         return e.code, f"yamlboard export: {e}"
     except q.ColumnMismatch as e:
+        _audit("failed", "configuration", **what)
         log.warning("export failed [%s]: %s", where, e)
         return USAGE, f"yamlboard export: {e}"
     except ValueError as e:  # a missing ${VAR} of a datasource URL, a bad date
+        _audit("failed", "configuration", **what)
         log.warning("export failed [%s]: %s", where, e)
         return USAGE, f"yamlboard export: {e}"
     except DB_ERRORS as e:
+        _audit("failed", "database", run_id=getattr(e, "run_id", None), **what)
         log.warning("export failed [%s]: %s", where, error_text(e))
         return DB_FAILED, f"yamlboard export: the database failed: {error_text(e)}"
     except Exception as e:
+        _audit("failed", "error", **what)
         log.exception("export failed [%s]", where)
         return DB_FAILED, f"yamlboard export: unexpected {type(e).__name__}: {e} (see the log)"
     log.info("export [%s]: %d rows to %s%s", where, len(df), out, " (cut)" if truncated else "")
@@ -213,9 +232,20 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
 
 def main(args) -> int:
     logs.setup("yamlboard-export.log", stderr=False)
-    code, message = export_report(args.reports, args.report, view=args.view, fmt=args.format, out=args.output,
-                                  params=args.param, rights=[r for part in args.rights for r in part.split(",") if r],
-                                  datasources=args.datasources)
+    code = USAGE
+    try:
+        audit.start(args.audit)  # not writable: nothing runs
+        code = WRITE_FAILED
+        code, message = _main(args)
+    except audit.AuditError as e:
+        logging.getLogger(logs.LOGGER).error("%s", e)
+        message = f"yamlboard export: {e}: nothing was written"
     if message:
         print(message, file=sys.stderr)
     return code
+
+
+def _main(args) -> tuple[int, str]:
+    return export_report(args.reports, args.report, view=args.view, fmt=args.format, out=args.output,
+                         params=args.param, rights=[r for part in args.rights for r in part.split(",") if r],
+                         datasources=args.datasources)

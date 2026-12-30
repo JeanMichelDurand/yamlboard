@@ -10,6 +10,7 @@ import pytest
 from tests.compat import freeze
 from yamlboard import alerts, cli, dashboards, export_cmd
 from yamlboard.engine import Workspace
+from yamlboard.schema import Aggregation, Report
 
 VERSIONS = freeze.versions()
 CONTRACT = json.loads((freeze.HERE / "contract.json").read_text(encoding="utf-8"))
@@ -75,6 +76,11 @@ def test_the_board_opens_the_folder_of_a_released_version(version, tmp_path, var
 
 # --- the keys of the files, the options, the exit codes -------------------------------------------------------------------
 
+# Limits of an alternative added beside what a key took, which `freeze` reads as limits of the whole key: the name of one
+# of the report's own `aggregations`, beside the standard ones.
+WIDER = {f"Report: {key} has a new limit, pattern=^[a-z][a-z0-9_]{{0,29}}$" for key in ("FieldDef.measures", "MeasureDef.aggregation")}
+
+
 def broken_keys(then: dict, now: dict) -> list[str]:
     """What a file written for ``then`` may hold that ``now`` refuses or reads otherwise."""
     out = []
@@ -134,7 +140,17 @@ def broken_options(then: dict, now: dict) -> list[str]:
 
 
 def test_the_files_keep_their_keys():
-    assert broken_keys(CONTRACT["keys"], json.loads(json.dumps(freeze.keys()))) == []
+    broken = broken_keys(CONTRACT["keys"], json.loads(json.dumps(freeze.keys())))
+    assert [b for b in broken if b not in WIDER] == []
+
+
+def test_every_standard_aggregation_is_still_taken_where_a_report_may_name_its_own():
+    field = {"name": "n", "type": "number", "measures": CONTRACT["keys"]["Report"]["Aggregation"]}
+    for name in field["measures"]:
+        report = Report.model_validate({"id": "r", "title": "R", "sql": "select 1 as n", "fields": [field],
+                                        "view": {"measures": [{"field": "n", "aggregation": name}]}})
+        assert report.fields[0].measures == tuple(map(Aggregation, field["measures"]))
+        assert report.view.measures[0].aggregation is Aggregation(name)
 
 
 def test_a_report_keeps_the_older_names_of_its_keys_and_values():

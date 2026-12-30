@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from functools import cached_property
 from typing import Any
 
-from yamlboard.schema import Aggregation, FieldType, Grain, Report
+from yamlboard.schema import QUANTILES, Aggregation, FieldType, Grain, Report, function_parts
 
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # Reserved words: a plain name that is one of them is quoted. DuckDB's from ``duckdb_keywords()``, PostgreSQL's
@@ -71,6 +71,8 @@ class Dialect:
     names: tuple[str, ...] = ()
     reserved = frozenset(_DUCKDB_WORDS.split()) | frozenset(_POSTGRES_WORDS.split())
     has_median = True
+    has_functions = False  # whether a report's own ``aggregations`` run here
+    name_bytes: int | None = None  # the longest name of a result's column, where the database has a limit
     timed_dates = False  # whether a DATE column can hold a time of day
 
     @property
@@ -94,6 +96,17 @@ class Dialect:
         had to quote it too.
         """
         return ident if _PLAIN.match(ident) and ident.lower() not in self.reserved else self.quote(ident)
+
+    def fold(self, ident: str) -> str:
+        """An unquoted name as the database stores it: quoted, it still names the same thing."""
+        return ident
+
+    def custom_aggregate(self, function: str, expr: str) -> str:
+        """A report's own aggregation: ``function``, a name or schema.name, every part of it quoted."""
+        if not self.has_functions:
+            raise ValueError(f"a report's own aggregations are not available on {self.name}")
+        name = ".".join(self.quote(p if exact else self.fold(p)) for p, exact in function_parts(function))
+        return f"{name}({expr})"
 
     def zoned(self, driver_type: Any) -> bool:
         """Whether the driver hands over a column of this type (its code in ``cursor.description``) without its time
@@ -119,10 +132,18 @@ class Dialect:
             return f"count(DISTINCT {expr})"
         if agg is Aggregation.MEDIAN:
             return self.median(expr)
+        if agg in QUANTILES:
+            if not self.has_median:
+                raise ValueError(f"{self.name} has no exact percentile aggregate")
+            return self.percentile(QUANTILES[agg], expr)
         return f"{agg.value}({expr})"
 
     def median(self, expr: str) -> str:
-        return f"percentile_cont(0.5) WITHIN GROUP (ORDER BY {expr})"
+        return self.percentile(0.5, expr)
+
+    def percentile(self, share: float, expr: str) -> str:
+        """The value ``share`` of the rows are at or below, in proportion between two of them; NULL left out."""
+        return f"percentile_cont({share}) WITHIN GROUP (ORDER BY {expr})"
 
     def bind_value(self, value: Any) -> Any:
         """A bind value as this database's driver should receive it (``engine.run``)."""
@@ -195,11 +216,15 @@ ORDER BY ordinal_position"""
 
 class DuckDB(Dialect):
     name = "duckdb"
+    has_functions = True  # an aggregate macro; names ignore case, quoted or not
     interrupts = True
     reserved = frozenset(_DUCKDB_WORDS.split())
 
     def median(self, expr: str) -> str:
         return f"median({expr})"
+
+    def percentile(self, share: float, expr: str) -> str:
+        return f"quantile_cont(CAST({expr} AS DOUBLE), {share})"  # of a DECIMAL, the result is cut to its decimals
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\'"
@@ -207,12 +232,17 @@ class DuckDB(Dialect):
 
 class Postgres(Dialect):
     name = "postgresql"
+    has_functions = True
+    name_bytes = 63  # a longer one is cut, with a notice nobody sees
     timeout_codes = ("57014",)
     reserved = frozenset(_POSTGRES_WORDS.split())
     # TimescaleDB's own schemas, its chunks among them, are left out too: 50 relations beside a one-hypertable,
     # one-aggregate database (TimescaleDB 2.32.3, 2026-12-24).
     system_schemas = (*Dialect.system_schemas, "_timescaledb_cache", "_timescaledb_catalog", "_timescaledb_config",
                       "_timescaledb_internal", "timescaledb_experimental", "timescaledb_information")
+
+    def fold(self, ident: str) -> str:
+        return ident.lower()
 
     def limit_transaction(self, seconds: int) -> str:
         # Not on the session: behind PgBouncer in transaction mode, it would limit other clients' statements.
@@ -292,6 +322,9 @@ class Databricks(Dialect):
 
     def median(self, expr: str) -> str:
         return f"median({expr})"
+
+    def percentile(self, share: float, expr: str) -> str:
+        return f"percentile({expr}, {share})"  # exact, in proportion; percentile_cont needs a later runtime
 
     def utc_session(self) -> str:
         return "SET TIME ZONE 'UTC'"
@@ -436,10 +469,15 @@ class Oracle(Dialect):
     """Oracle 12c and later (``FETCH NEXT``, ``oracle_maintained``). Unquoted names fold to upper case."""
 
     name = "oracle"
+    has_functions = True
+    name_bytes = 128  # 12.2 and later; a longer one is an error
     # python-oracledb's thin and thick modes; the last when the server did not answer the request to stop in time (seen on
     # 18c): the driver then drops the connection, as DPY-4011, which alone can be any network cut.
     timeout_codes = ("DPY-4024", "DPI-1067", "recovering from previous socket timeout")
     timed_dates = True
+
+    def fold(self, ident: str) -> str:
+        return ident.upper()
 
     def zoned(self, driver_type: Any) -> bool:
         # WITH LOCAL TIME ZONE is not one: it comes in the session's zone, UTC.
@@ -578,6 +616,9 @@ class SQLite(Dialect):
 
     def median(self, expr: str) -> str:
         return f"median({expr})"
+
+    def percentile(self, share: float, expr: str) -> str:
+        return f"percentile_cont({expr}, {share})"  # SQLite's own order of arguments, in the build that has median
 
     @cached_property
     def default_median(self) -> bool:

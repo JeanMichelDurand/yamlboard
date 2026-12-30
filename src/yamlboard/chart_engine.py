@@ -71,6 +71,14 @@ def show_gantt(bars: Any, report: Any, colors: Any = None, legend_width: int | N
             st.altair_chart(gantt.build(bars, report, colors, width))
 
 
+def _refused(_df: Any, kind: Any, report: Any, _x: str, measure: Any, color: str | None = None, *_: Any,
+             fmt: Any = None, **__: Any) -> str | None:
+    """Why ``charts.build``'s chart is not drawn (``charts.adds_up``); None: it is."""
+    from yamlboard import charts
+
+    return charts.adds_up(report, kind, measure, color, fmt)
+
+
 def show(*args: Any, key: str | None = None, on_pick: Callable[[Any], None] | None = None,
          height: int | str = "content", legend_width: int | None = None, **kwargs: Any) -> None:
     """Draw the chart of ``charts.build(*args, **kwargs)`` on the page. ``on_pick``: called on a click with what it
@@ -79,6 +87,9 @@ def show(*args: Any, key: str | None = None, on_pick: Callable[[Any], None] | No
 
     from yamlboard import charts  # here: the CLI reads this module and needs no pandas or Altair
 
+    if why := _refused(*args, **kwargs):
+        st.info(why, icon=":material/functions:")
+        return
     df, kind, report, x, measure, color = (*args, None)[:6]
     least = charts.bars_height(df, kind, report, x, charts._measures(measure), color, legend_width or charts.LEGEND_WIDTH)
     limit = PAGE_LIMIT if height == "content" else height

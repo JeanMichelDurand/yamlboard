@@ -97,12 +97,14 @@ nav:
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md
+      - Audit trail: how-to/audit-trail.md
       - "Storage (being built)": how-to/storage.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md
       - Edit reports on the board: how-to/edit-reports.md
       - Edit with completion: how-to/editor.md
+      - Your database's own aggregates: how-to/aggregations.md
       - Data tests: how-to/data-tests.md
       - Alerts: how-to/alerts.md
       - Alert channels: how-to/alert-channels.md

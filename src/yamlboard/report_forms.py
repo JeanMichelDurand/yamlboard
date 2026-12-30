@@ -19,6 +19,7 @@ from yamlboard.schema import (
     ACCESS_FILES,
     CHANNELS_FILE,
     DATASOURCES_FILE,
+    AggregationDef,
     FieldType,
     Report,
     ReportError,
@@ -67,10 +68,11 @@ def without_view(doc: Doc | None, shared: Mapping[str, Snippet]) -> Report | Non
 
 # --- what the forms write ---------------------------------------------------------------------------------------------
 
-def with_fields(items: Sequence[Mapping[str, Any]], before: Mapping[str, Any], after: Mapping[str, Any]) -> list[Doc]:
+def with_fields(items: Sequence[Mapping[str, Any]], before: Mapping[str, Any], after: Mapping[str, Any],
+                declared: Mapping[str, AggregationDef] | None = None) -> list[Doc]:
     """The fields with the cells changed from ``before`` to ``after`` (``page_parts.field_edits``), as
     ``discover.with_fields`` writes them; a cell not touched leaves what the file says (``grains: all``), and a new
-    type offers its own measures."""
+    type offers its own measures, those the report declares (``declared``) included."""
     out = []
     for item in items:
         name = item.get(key_of(item, "name", "mapping"))
@@ -79,7 +81,7 @@ def with_fields(items: Sequence[Mapping[str, Any]], before: Mapping[str, Any], a
             changed |= {"groupable_rows", "groupable_columns", "groupable"}
         if changed:
             gone = changed | {alias for k in changed for alias in discover._FIELD_KEYS.get(k, ())}
-            entry = discover._field_entry(item, after[name])
+            entry = discover._field_entry(item, after[name], declared or {})
             item = ({k: entry.get(k, v) if k in changed else v for k, v in item.items() if k not in gone or k in entry}
                     | {k: v for k, v in entry.items() if k in changed})
         out.append(dict(item))

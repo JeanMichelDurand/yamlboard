@@ -88,10 +88,11 @@ def keep(kept: Store, draft: Draft, text: str, hidden: Collection[str], fields: 
     """Save the draft in the storage: over the dashboard it was taken from, with what its author was not shown
     (``kept_dashboards.with_hidden``), or as a new personal one (``copy``). Raises ``StoreError`` (``Conflict``); the draft is still there."""
     if draft.kept is None or copy:
-        return kept.save_dashboard(person(), text).entry
+        return board.changed(Action.BUILD, lambda: kept.save_dashboard(person(), text)).entry
     entry = draft.kept.entry
     text = kept_dashboards.with_hidden(text, draft.kept.doc, hidden, fields)
-    return kept.save_dashboard(person(), text, entry.id, entry.version).entry
+    save = lambda: kept.save_dashboard(person(), text, entry.id, entry.version)
+    return board.changed(Action.CHANGE, save, entry).entry
 
 
 def save(draft: Draft, name: str, text: str, copy: bool = False) -> str:
