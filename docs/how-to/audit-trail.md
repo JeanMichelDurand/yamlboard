@@ -105,13 +105,16 @@ someone needs it, and one with silent gaps proves nothing. Signing out always wo
 
 - Lines are only ever added. A new file belongs to the board's account, and is readable by its owner and group (mode
   640, less your `umask`). A file that already exists keeps its mode.
+- A line that a full disk cut is ended before the next one, after a restart too, so only that one does not parse. The board's
+  account must be able to read the file for that, as it can one it created.
 - yamlboard does not rotate it. It opens the file for each line, so `logrotate` can rename it, with no signal and no
   `copytruncate`.
 - Each line is plain ASCII: a line break in a name is written `\n` inside its string, and cannot start a line.
 - With several replicas, give each its own file, or use standard output and let the platform collect it. `instance` tells
   them apart. A reader's tab stays on one replica, so `session` does not cross them.
 - Standard output also has Streamlit's few lines at start, and the [run log](run-log.md#in-a-container-standard-output-only) if you send it there too
-  (`--log-dir -`). Keep the lines that start with `{"v":`:
+  (`--log-dir -`). Each line and each record is written whole, never one inside the other. Keep the lines that start with
+  `{"v":`:
 
     ```bash
     docker logs yamlboard 2>/dev/null | grep '^{"v":' > audit.jsonl

@@ -4,6 +4,9 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -95,6 +98,23 @@ def test_a_half_written_line_is_refused_then_ended(trail, monkeypatch):
     assert len(half) == 20 and json.loads(whole)["event"] == "sign_out"
 
 
+def test_a_half_line_left_before_a_restart_is_ended_first(trail):
+    trail.write_bytes(b'{"v":1,"ti')
+    audit.start(str(trail))
+    audit.write("sign_in")
+    audit.write("sign_out")
+    half, *whole = trail.read_text().split("\n")
+    assert half == '{"v":1,"ti' and [json.loads(text)["event"] for text in whole[:-1]] == ["sign_in", "sign_out"]
+
+
+def test_another_session_is_recorded_while_a_new_target_is_checked(trail, tmp_path, monkeypatch):
+    audit.start(str(trail))
+    real, on = audit.check, []
+    monkeypatch.setattr(audit, "check", lambda value=None: (on.append(audit.active()), real(value))[1])
+    audit.start(str(tmp_path / "other.jsonl"))
+    assert on == [True] and audit.active()
+
+
 @pytest.mark.skipif(os.name != "posix", reason="a mode is POSIX's")
 def test_a_file_already_there_keeps_its_mode(trail):
     trail.touch()
@@ -116,6 +136,55 @@ def test_standard_output(capfd):
     audit.start("-")
     audit.write("sign_in", sub="a")
     assert json.loads(capfd.readouterr().out)["sub"] == "a"
+
+
+def test_a_standard_output_that_would_block_inside_a_line(capfd, monkeypatch):
+    audit.start("-")
+    real, sent = os.write, []
+
+    def once(fd, data):
+        if sent:
+            raise BlockingIOError(11, "would block")
+        sent.append(real(fd, data[:20]))
+        return sent[0]
+
+    monkeypatch.setattr(os, "write", once)
+    with pytest.raises(audit.AuditError, match="would block"):
+        audit.write("read")
+    monkeypatch.setattr(os, "write", real)
+    audit.write("sign_out")
+    half, whole = capfd.readouterr().out.splitlines()
+    assert len(half) == 20 and json.loads(whole)["event"] == "sign_out"
+
+
+BOTH = """
+import logging, threading
+from yamlboard import audit, logs
+logs.setup()
+audit.start("-")
+def records():
+    for _ in range(150):
+        logging.getLogger(logs.LOGGER).info("x" * 18_000)
+def lines():
+    for _ in range(150):
+        audit.write("read")
+threads = [threading.Thread(target=f) for f in (records, lines, records, lines)]
+for t in threads: t.start()
+for t in threads: t.join()
+"""
+
+
+def test_no_line_is_lost_among_the_run_log_s_on_standard_output():
+    env = {**os.environ, "YAMLBOARD_LOG_DIR": "-"}
+    with subprocess.Popen([sys.executable, "-c", BOTH], env=env, stdout=subprocess.PIPE, bufsize=0) as run:
+        got = b""
+        while more := os.read(run.stdout.fileno(), 9_000):  # a slow reader: the pipe is full most of the time
+            got += more
+            time.sleep(0.0002)
+    assert run.returncode == 0
+    found = [text for text in got.split(b"\n") if text.startswith(b'{"v":')]
+    assert len(found) == 300 and all(json.loads(text)["event"] == "read" for text in found)
+    assert got.count(b"x" * 18_000 + b"\n") == 300
 
 
 # --- the commands --------------------------------------------------------------------------------------------------

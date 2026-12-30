@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import os
 import socket
+import stat
+import sys
 import threading
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -45,7 +47,7 @@ class AuditError(RuntimeError):
 
 _LOCK = threading.Lock()
 _target: str | None = None
-_torn = False  # the last write stopped inside a line
+_torn = False  # this process's last write stopped inside a line
 
 
 def target(value: str | None = None) -> str | None:
@@ -75,8 +77,7 @@ def start(value: str | None = None) -> None:
     global _target
     path = target(value) or None
     if path != _target:
-        _target = None
-        _target = check(value)
+        _target = check(value)  # in one step: another session reading meanwhile is recorded
 
 
 def active() -> bool:
@@ -101,30 +102,63 @@ def line(event: str, outcome: str = "ok", **known: Any) -> bytes:
     return json.dumps(record, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
 
 
+def _half(fd: int, path: str) -> bool:
+    """The trail ends inside a line: a disk that filled up, before a restart too. A file this account may not read says
+    nothing: what this process wrote last does."""
+    try:
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode):
+            return _torn
+        if not found.st_size:
+            return False
+        with open(path, "rb") as f:
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) != b"\n"
+    except OSError:
+        return _torn
+
+
+def _to_stdout(data: bytes) -> None:
+    """One line on standard output, whole: after what the run log left there, and before its next record."""
+    global _torn
+    with logs.STDOUT_LOCK:
+        if sys.stdout is not None:
+            sys.stdout.flush()  # a non-blocking one can hold the end of a record: it goes first, or this line does not go
+        data, done = b"\n" + data if _torn else data, 0
+        try:
+            while done < len(data):  # a pipe takes what it has room for
+                done += os.write(1, data[done:])
+        finally:
+            if done:
+                _torn = done < len(data)
+
+
+def _to_file(path: str, data: bytes) -> None:
+    global _torn
+    fd = _open(path)
+    try:
+        data = b"\n" + data if _half(fd, path) else data  # end the half line first
+        _torn = os.write(fd, data) < len(data)
+    finally:
+        os.close(fd)
+    if _torn:
+        raise AuditError(f"cannot write the audit trail {path}: the disk is full")
+
+
 def write(event: str, outcome: str = "ok", **known: Any) -> None:
     """Add an event to the trail; nothing when it is off. The file is opened for each line, so a rotation that renames
     it needs no signal, and appended to in one write, so the lines of several processes do not mix."""
-    global _torn
     if _target is None:
         return
     data = line(event, outcome, **known)
     with _LOCK:
         try:
-            fd = 1 if _target == STDOUT else _open(_target)
-            try:
-                if _torn:  # end the half line first
-                    data = b"\n" + data
-                done = os.write(fd, data)
-                while fd == 1 and done < len(data):  # a pipe takes what it has room for
-                    done += os.write(fd, data[done:])
-                _torn = done < len(data)
-            finally:
-                if fd != 1:
-                    os.close(fd)
-        except OSError as e:
-            raise AuditError(f"cannot write the audit trail {_target}: {e.strerror or e}") from e
-        if _torn:
-            raise AuditError(f"cannot write the audit trail {_target}: the disk is full")
+            if _target == STDOUT:
+                _to_stdout(data)
+            else:
+                _to_file(_target, data)
+        except (OSError, ValueError) as e:  # ValueError: a closed standard output
+            raise AuditError(f"cannot write the audit trail {_target}: {getattr(e, 'strerror', None) or e}") from e
 
 
 def reader(claims: Mapping[str, Any] | None, email: str | None) -> dict[str, str]:
