@@ -121,8 +121,10 @@ yamlboard send reports --send-people-to me@example.com    # every message, due o
   its first attempt. A message goes without a chart
   that could not be read, and says so. The log says why: a variable that cron does not have, a driver that is missing. One
   message that fails does not stop the others.
-- **More people than `max_people`**: those of the dashboards due longest are written to, the others wait for the next run. The exit
+- **More people than `max_people`**: those of the dashboards tried the longest ago are written to, the others wait for the next run. The exit
   code is 3 until nobody waits, and `operations` is told how many do. With a cron that runs once a day, the last ones wait a day.
+- **After 3 failures in a row**, the mail server is taken as down and the rest waits for the next run, which starts with those tried
+  the longest ago. A message or an address that the server refuses is not counted.
 - **Several runs at once** do not send twice. A run killed at the wrong moment may send one message again, and what it was
   sending waits for an hour.
 - After a stop of the cron, a schedule sends once, not once for each time missed.

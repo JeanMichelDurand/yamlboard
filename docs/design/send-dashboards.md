@@ -21,7 +21,7 @@ Status: built, 2026-12-30, for 1.12: [how to use it](../how-to/send-dashboards.m
   notes each one written to at once. A claim in the table, not a lock of the connection, which a pooler would lose. A
   run killed between a delivery and its note sends that one again.
 - **More people than `max_people` take turns.** In an alert of a file, too many addresses mean a mistake in a query, so nobody is
-  written to. Here each address was asked for: those that wait longest go first, the others in the next run.
+  written to. Here each address was asked for: those tried the longest ago go first, the others in the next run.
 - **A Slack or Teams channel gets a link, no figure.** It has many readers and no rights of its own: figures computed for one of
   them would show to the others. The name is posted only when everyone on the board may see the dashboard in their list.
 - **Tables, not pictures.** Drawing a chart without a browser needs a library that yamlboard does not have. Nothing in the

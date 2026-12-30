@@ -83,6 +83,7 @@ class Run:
     waiting: int = 0  # people left for the next run
     in_a_row: int = 0
     unposted: set[str] = field(default_factory=set)  # the mailings to try again, whoever was written to: a channel, or an error
+    tried: dict[str, set[str]] = field(default_factory=dict)  # by mailing, who this run tried to reach: only they are given up
 
     @property
     def notes(self) -> bool:
@@ -177,6 +178,7 @@ class Run:
             return True
         if not self.mailings.wanted(m, to):
             return True
+        self.trying(m, to)
         try:
             self.channels.deliver(name, message)
         except DeliveryError as e:
@@ -186,6 +188,11 @@ class Run:
         print(f"sent   {name}: {message.subject()}")
         self.deal(m, to)
         return True
+
+    def trying(self, m: Mailing, *to: str) -> None:
+        if m.id not in self.tried and self.notes:
+            self.mailings.trying(m, self.now)
+        self.tried.setdefault(m.id, set()).update(to)
 
     def link(self, shown: Shown) -> str | None:
         url = self.channels.url
@@ -220,6 +227,7 @@ class Run:
         for email, who in people:
             if self.in_a_row >= FAILURES_IN_A_ROW:
                 return False
+            self.trying(m, email)
             try:
                 whole &= self.write(m, email, who, read)
             except store.StoreError:
@@ -284,10 +292,11 @@ class Run:
     def take(self) -> dict[str, Mailing]:
         if self.test_to is not None:
             return {m.id: m for m in self.mailings.everything()}
-        due = sorted(self.mailings.due(self.now), key=lambda m: m.due)  # who waits longest first
+        # Those tried the longest ago first: one that always fails, and stops the run, does not keep the others waiting.
+        due = sorted(self.mailings.due(self.now), key=lambda m: (m.last_tried is not None, m.last_tried or m.due, m.due))
         if self.dry_run:
             return {m.id: m for m in due}
-        return {m.id: mine for m in due if (mine := self.mailings.claim(m, self.now)) is not None}
+        return {m.id: mine for m in due if (mine := self.mailings.claim(m)) is not None}
 
     def send(self, taken: Mapping[str, Mailing]) -> None:
         todo: dict[str, list[tuple[str, Rights]] | None] = {}
@@ -298,6 +307,7 @@ class Run:
                 raise
             except Exception as e:  # noqa: BLE001 — as in ``one``: the other mailings still leave
                 self.broke(m.name, e)
+                self.trying(m, *m.to)
                 todo[id] = []
                 self.unposted.add(id)
         turn = self.turn(todo)
@@ -305,7 +315,7 @@ class Run:
             self.finish(taken[id], those, turn)
 
     def turn(self, todo: Mapping[str, list[tuple[str, Rights]] | None]) -> frozenset[str]:
-        """Who is written to in this run: `max_people` of them, those of the mailings that wait longest first."""
+        """Who is written to in this run: `max_people` of them, those of the mailings tried the longest ago first."""
         people = self.channels.sends_dashboards()
         everyone = list(dict.fromkeys(email for those in todo.values() for email, _ in those or ()))
         most = people.max_people if people else 0
@@ -322,9 +332,12 @@ class Run:
         whole = self.one(m, [(e, who) for e, who in those or () if e in turn]) and m.id not in self.unposted
         if not self.notes:
             return
-        if not whole and m.tried and self.now - m.tried > mailings.GIVE_UP:
+        tried = self.tried.get(m.id, set())
+        if not whole and tried and m.tried and self.now - m.tried > mailings.GIVE_UP:
             now = self.found(m.id)
-            missing = [e for e in now.to if e not in now.done and e not in later] if now else []
+            left = [e for e in now.to if e not in now.done] if now else []
+            missing = [e for e in left if e in tried]
+            later = set(left) - tried
             print(f"FAIL   {m.name}: given up for this time, {len(missing)} people were not written to", file=sys.stderr)
             self.left_out += len(missing)
             for email in missing:

@@ -41,7 +41,7 @@ class DeliveryError(RuntimeError):
 
 
 class AddressRefused(DeliveryError):
-    """The server refused this one address: the others may still be written to."""
+    """The server refused this one address, or this one message: the others may still be written to."""
 
 
 # One plain address: no display name, no list, no quoted part, ASCII as SMTP servers without SMTPUTF8 need. Nor what

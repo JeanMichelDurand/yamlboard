@@ -19,6 +19,10 @@
   once or on a schedule. A channel gets the dashboard's name and link, without figures: whoever opens it sees their own. See
   `docs/how-to/send-dashboards.md`.
 
+### Fixed
+- An alert sent to people: a message that the mail server refuses, as too large, no longer counts as a server that is down, which
+  stopped the messages to the others.
+
 ## 1.11.0 (2026-12-30)
 
 ### Added

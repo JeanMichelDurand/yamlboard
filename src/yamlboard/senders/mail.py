@@ -14,6 +14,11 @@ from pydantic import Field, field_validator, model_validator
 from yamlboard.channels import AddressRefused, Channel, Domain, Message, People, address, register
 from yamlboard.senders import _common
 
+
+def _words(said: bytes | str) -> str:
+    return " ".join((said.decode("utf-8", "replace") if isinstance(said, bytes) else said).split())[:200]
+
+
 _PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 
 
@@ -102,6 +107,12 @@ class Email(Channel):
                 server.login(self.user, self.password)
             try:
                 refused = server.send_message(mail, to_addrs=envelope)
+            except (smtplib.SMTPDataError, smtplib.SMTPSenderRefused) as e:
+                # The message itself, such as one too large: refused with its data, or before when the server says its limit (552).
+                its_own = e.smtp_code != 421 and (e.smtp_code == 552 or isinstance(e, smtplib.SMTPDataError))
+                if not message.to or not its_own:  # 421: the server is closing
+                    raise
+                raise AddressRefused(f"the server refused this message: {e.smtp_code} {_words(e.smtp_error)}") from None
             except smtplib.SMTPRecipientsRefused as e:  # everyone it was for
                 if not message.to:
                     raise

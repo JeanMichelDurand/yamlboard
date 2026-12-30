@@ -84,6 +84,7 @@ class Mailing:
     due: datetime
     done: tuple[str, ...] = ()
     tried: datetime | None = None  # the first attempt for this time: GIVE_UP counts from it, not from ``due``
+    last_tried: datetime | None = None  # the last one, whatever the time it was for: who was tried the longest ago goes first
 
     @property
     def file(self) -> str | None:

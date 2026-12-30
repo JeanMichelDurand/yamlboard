@@ -248,6 +248,7 @@ class SMTP:
     sent: list
     down = False
     refuse: set
+    reject: dict  # by subject, the error
 
     def __init__(self, *args, **kw):
         if type(self).down:
@@ -261,13 +262,15 @@ class SMTP:
     def send_message(self, mail, to_addrs):
         if refused := set(to_addrs) & type(self).refuse:
             raise smtplib.SMTPRecipientsRefused(dict.fromkeys(refused, (550, b"no")))
+        if error := type(self).reject.get(mail["Subject"]):
+            raise error
         type(self).sent.append(mail)
         return {}
 
 
 @pytest.fixture
 def smtp(monkeypatch):
-    fake = type("Fake", (SMTP,), {"sent": [], "refuse": set(), "down": False})
+    fake = type("Fake", (SMTP,), {"sent": [], "refuse": set(), "reject": {}, "down": False})
     monkeypatch.setattr(smtplib, "SMTP", fake)
     return fake
 
@@ -600,6 +603,63 @@ def test_giving_up_counts_from_the_first_attempt(world, smtp, capsys, own_log):
     assert world.kept.everything()[0].tried is None
 
 
+TOO_LARGE = (552, b"5.3.4 Message size exceeds fixed limit")
+
+
+@pg
+@pytest.mark.parametrize("error, alone", [
+    (smtplib.SMTPDataError(*TOO_LARGE), True), (smtplib.SMTPSenderRefused(*TOO_LARGE, "board@example.com"), True),
+    (smtplib.SMTPDataError(421, b"closing"), False), (TimeoutError("timed out"), False)])
+def test_a_message_never_accepted_does_not_keep_the_others_waiting(world, smtp, capsys, error, alone):
+    for name in ("Big", "Late"):
+        (world.folder / "dashboards" / f"{name}.json").write_text(dashboard({"report": "sales"}, name=name))
+    ana, *_ = [world.sign_in(person(n, "g-all")) for n in ("ana", "ben", "cat", "dan", "eve")]
+    world.kept.ask(ana, "file:Big.json", "Big", [f"{n}@example.com" for n in ("ben", "cat", "dan", "ana")], When(Every.DAY, 10))
+    world.kept.ask(ana, "file:Late.json", "Late", ["eve@example.com"], When(Every.DAY, 10))
+    smtp.reject = {"Big": error}
+    world.now = NOW.replace(hour=10, minute=0)
+    for run in range(3 * 8):  # three days
+        world.send()
+        if run == 0:
+            assert to(smtp).count("eve@example.com") == alone  # it does not stop the first run
+        for n in ("ana", "ben", "cat", "dan", "eve"):
+            world.sign_in(person(n, "g-all"))
+        world.now += timedelta(hours=3)
+    assert to(smtp).count("eve@example.com") == 3
+    said = capsys.readouterr().err
+    assert "Late: given up" not in said and "Big: given up" in said
+    assert "the server refused this message: 552 5.3.4 Message size" in said or not alone
+
+
+@pg
+def test_who_was_not_tried_is_not_given_up(world, smtp):
+    ana, *_ = [world.sign_in(person(n, "g-all")) for n in ("ana", "ben", "cat", "dan")]
+    world.kept.ask(ana, FILE, "Week", [f"{n}@example.com" for n in ("ana", "ben", "cat", "dan")], When())
+    smtp.reject = {"Week & month": TimeoutError("timed out")}
+    assert world.send() == 3
+    world.now += timedelta(hours=25)
+    assert world.send() == 3  # the first three are given up; the run stopped before Dan
+    [m] = world.kept.everything()
+    assert m.done == ("ana@example.com", "ben@example.com", "cat@example.com") and m.tried is None
+    smtp.reject = {}
+    assert world.send() == 0 and "dan@example.com" in to(smtp)
+
+
+@pg
+def test_a_run_that_is_killed_does_not_start_with_the_same_one(world, smtp, monkeypatch):
+    ana = world.sign_in(person("ana", "g-all"))
+    world.kept.ask(ana, FILE, "A", ["ana@example.com"], When())
+    world.kept.ask(ana, FILE, "B", ["ana@example.com"], When())
+    monkeypatch.setattr(send_cmd, "panels", lambda *args: (_ for _ in ()).throw(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        world.send()
+    seen = []
+    monkeypatch.setattr(send_cmd.Run, "one", lambda self, m, people: seen.append(m.name) or False)
+    world.now += timedelta(minutes=10)
+    world.send()
+    assert seen == ["B", "A"]
+
+
 @pg
 def test_more_people_than_allowed_wait_for_their_turn(world, smtp, capsys):
     path = world.folder / "channels.yml"
@@ -617,7 +677,7 @@ def test_more_people_than_allowed_wait_for_their_turn(world, smtp, capsys):
     assert world.send() == 3 and to(smtp) == ["eve@example.com", "ops@example.com"]
     smtp.refuse = set()
     smtp.sent.clear()
-    assert world.send() == 0 and to(smtp) == ["dan@example.com", "ana@example.com"]
+    assert world.send() == 0 and to(smtp) == ["ana@example.com", "dan@example.com"]  # Ana was not tried yet
     assert "given up for" not in capsys.readouterr().err
 
 
@@ -637,7 +697,7 @@ def test_two_runs_at_once_do_not_send_twice(world, smtp):
     ana = world.sign_in(person("ana", "g-all"))
     world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
     [m] = world.kept.due(world.now)
-    assert world.kept.claim(m, NOW) and world.kept.claim(m, NOW) is None
+    assert world.kept.claim(m) and world.kept.claim(m) is None
     assert world.send() == 0 and not smtp.sent
     world.kept.release(m)
     assert world.send() == 0 and len(smtp.sent) == 1
@@ -651,13 +711,13 @@ def test_a_run_whose_request_was_taken_over_sends_no_more_of_it(world, smtp):
     world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
     slow, other = PostgresMailings(world.store), PostgresMailings(world.store)
     [m] = slow.due(world.now)
-    assert slow.claim(m, NOW) and slow.wanted(m, "ana@example.com")
+    assert slow.claim(m) and slow.wanted(m, "ana@example.com")
     with world.store._work() as conn:
         conn.execute(text("UPDATE yamlboard_mailings SET claimed_at = now() - interval '61 minutes'"))
-    assert other.claim(m, NOW) and not slow.wanted(m, "ana@example.com")
+    assert other.claim(m) and not slow.wanted(m, "ana@example.com")
     slow.release(m)
     slow.finish(m, world.now)
-    assert other.wanted(m, "ana@example.com") and slow.claim(m, NOW) is None
+    assert other.wanted(m, "ana@example.com") and slow.claim(m) is None
 
 
 @pg
