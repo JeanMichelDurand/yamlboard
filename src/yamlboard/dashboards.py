@@ -622,7 +622,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
 def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
     """What a cell draws: ``"Gantt"`` or ``"Map"`` when the report has one and the view was saved on it (without the
     Chart), or was never given rows, as the Reports page opens it; else ``"Chart"``. A view saved on several draws
-    one, the chart first: a cell is one picture. ``"Graph"`` only when the view says so: before 1.12 a cell drew none, and
+    one, the chart first: a cell is one picture. ``"Graph"`` only when the view says so: before 1.11 a cell drew none, and
     a dashboard keeps what it shows."""
     offered = [m for m, section in (("Gantt", report.gantt), ("Map", report.map)) if section]
     saved = keys.get(f"{report.id}:mode:advanced") or keys.get(f"{report.id}:mode:basic")

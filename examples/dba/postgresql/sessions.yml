@@ -1,0 +1,54 @@
+# The sessions now. PostgreSQL keeps no history of them: for one, see ../../reports/postgresql/pg_activity.yml.
+id: pg_sessions
+title: Sessions
+description: Who is connected now and what each session is doing. A picture of this moment, not a history
+rights: [dba]
+cache: off
+sql: |
+  select s.pid,
+    s.datname as database_name,
+    coalesce(s.usename, '(server)') as user_name,
+    coalesce(nullif(s.application_name, ''), '(not given)') as application,
+    coalesce(host(s.client_addr), '(local)') as client,
+    s.backend_type,
+    case when s.backend_type <> 'client backend' then 'Server process'
+         when s.state = 'active' and s.wait_event_type = 'Lock' then 'Waiting for a lock'
+         when s.state = 'active' and s.wait_event_type is not null then 'Waiting (other)'
+         when s.state = 'active' then 'Active'
+         when s.state = 'idle' then 'Idle'
+         when s.state like 'idle in transaction%' then 'Idle in transaction'
+         else 'Other' end as activity,
+    coalesce(s.wait_event_type, '(none)') as wait_type,
+    coalesce(s.wait_event, '(none)') as wait_event,
+    s.backend_start at time zone 'UTC' as connected_at,
+    round(cast(greatest(extract(epoch from now() - s.state_change), 0) as numeric)) as state_seconds,
+    round(cast(greatest(extract(epoch from now() - s.xact_start), 0) as numeric)) as transaction_seconds,
+    left(s.query, 1000) as last_sql
+  from pg_stat_activity s
+  where s.pid <> pg_backend_pid()
+result_columns:
+  - {name: pid, label: Process, type: integer, filterable: true, measures: [count]}
+  - {name: activity, label: Activity, filterable: true, groupable: true,
+     colors: {Active: "#008300", Waiting for a lock: "#c02800", Waiting (other): "#eda100", Idle in transaction: "#4a3aa7",
+              Idle: "#b8c0c8", Server process: "#7a8794", Other: "#e87ba4"}}
+  - {name: user_name, label: User, filterable: true, groupable: true}
+  - {name: application, label: Application, filterable: true, groupable: true}
+  - {name: client, label: Client address, filterable: true, groupable: true}
+  - {name: database_name, label: Database, filterable: true, groupable: true}
+  - {name: wait_type, label: Wait type, filterable: true, groupable: true}
+  - {name: wait_event, label: Wait event, filterable: true, groupable: true}
+  - {name: backend_type, label: Kind of process, filterable: true, groupable: true}
+  - {name: connected_at, label: Connected since, type: timestamp, filterable: true}
+  - {name: state_seconds, label: Seconds in this state, type: number, filterable: true, measures: [max]}
+  - {name: transaction_seconds, label: Transaction open (s), type: number, filterable: true, measures: [max]}
+  - {name: last_sql, label: SQL running or last run}
+view:
+  rows: [user_name]
+  columns: [activity]
+  chart: bar-stacked
+  filters:
+    - {field: backend_type, values: [client backend]}   # remove it to see the server's own processes
+readme: |
+  <p>One row per session at the moment the page ran. <b>Waiting</b> is a session that runs a statement and waits, for a
+  lock or for something else (disk, another process, the client). <b>Idle in transaction</b> holds its locks and stops
+  vacuum from removing dead rows. For an idle session, the SQL is the last one it ran.</p>

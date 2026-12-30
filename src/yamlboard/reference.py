@@ -35,6 +35,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.ParamRule, "rules[]", "rules"),
     (schema.DataTest, "tests[]", "tests"),
     (schema.RowCount, "tests[].row_count", "rowcount"),
+    (schema.AsReader, "tests[].reader", "asreader"),
     (schema.FieldDef, "result_columns[]", "result_columns"),
     (schema.Alert, "alerts[]", "alerts"),
     (schema.Condition, "alerts[].when", "alertswhen"),

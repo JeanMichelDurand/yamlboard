@@ -55,6 +55,16 @@ varying view waitfor when where while with within writetext
 """
 
 
+def _run(connection: Any, sql: str) -> Any:
+    """Run ``sql`` on a driver's connection; its first row, if it has any."""
+    cursor = connection.cursor()
+    try:
+        cursor.execute(sql)
+        return cursor.fetchone() if cursor.description else None
+    finally:
+        cursor.close()
+
+
 class Dialect:
     name = "ansi"
     # Every SQLAlchemy dialect name it serves (``engine.dialect.name``): MariaDB's class serves MySQL's too.
@@ -122,6 +132,20 @@ class Dialect:
         """Run on every new connection: the session computes in UTC (``times``). None: nothing to set."""
         return "SET TimeZone = 'UTC'"
 
+    # How a datasource's ``timeout`` stops a statement (``engine.execute``): the connection is told once
+    # (``limit_connection``), or each transaction (``limit_transaction``), or, with ``interrupts``, a timer calls the
+    # connection's ``interrupt()``.
+    interrupts = False
+    # What the error of a statement so stopped holds: one of these codes. Empty: not known, the time it took tells.
+    timeout_codes: tuple[str, ...] = ()
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        """Limit every statement of a new driver connection to ``seconds``."""
+
+    def limit_transaction(self, seconds: int) -> str | None:
+        """The SQL that limits the statements of the transaction it starts."""
+        return None
+
     def ping_sql(self) -> str:
         """The dev app's connection check: one row, no table read."""
         return "SELECT 1"
@@ -171,6 +195,7 @@ ORDER BY ordinal_position"""
 
 class DuckDB(Dialect):
     name = "duckdb"
+    interrupts = True
     reserved = frozenset(_DUCKDB_WORDS.split())
 
     def median(self, expr: str) -> str:
@@ -182,11 +207,19 @@ class DuckDB(Dialect):
 
 class Postgres(Dialect):
     name = "postgresql"
+    timeout_codes = ("57014",)
     reserved = frozenset(_POSTGRES_WORDS.split())
     # TimescaleDB's own schemas, its chunks among them, are left out too: 50 relations beside a one-hypertable,
     # one-aggregate database (TimescaleDB 2.32.3, 2026-12-24).
     system_schemas = (*Dialect.system_schemas, "_timescaledb_cache", "_timescaledb_catalog", "_timescaledb_config",
                       "_timescaledb_internal", "timescaledb_experimental", "timescaledb_information")
+
+    def limit_transaction(self, seconds: int) -> str:
+        # Not on the session: behind PgBouncer in transaction mode, it would limit other clients' statements.
+        # A lower limit of the account, the database or the URL stays (0: none, which `least` leaves out as NULL).
+        # 0.9 ms a statement, 0.07 ms for a plain SET LOCAL (PostgreSQL 17 on the same machine, 2026-12-30).
+        return (f"SELECT set_config('statement_timeout', least({seconds * 1000}, nullif(setting::int, 0))::text, true) "
+                "FROM pg_catalog.pg_settings WHERE name = 'statement_timeout'")
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\'"
@@ -230,6 +263,7 @@ class Snowflake(Dialect):
     backslash, as in MariaDB. Not run on a Snowflake account: its SQL is checked as text only."""
 
     name = "snowflake"
+    timeout_codes = ("000630", "57014")
     system_schemas = ("information_schema",)
 
     def median(self, expr: str) -> str:
@@ -237,6 +271,9 @@ class Snowflake(Dialect):
 
     def utc_session(self) -> str:
         return "ALTER SESSION SET TIMEZONE = 'UTC'"
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        _run(connection, f"ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = {seconds}")
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\\\'"
@@ -258,6 +295,9 @@ class Databricks(Dialect):
 
     def utc_session(self) -> str:
         return "SET TIME ZONE 'UTC'"
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        _run(connection, f"SET STATEMENT_TIMEOUT = {seconds}")
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS STRING) ILIKE {pattern} ESCAPE '\\\\'"
@@ -301,6 +341,10 @@ class BigQuery(Dialect):
     def utc_session(self) -> None:
         return None  # BigQuery computes in UTC unless a statement names a time zone
 
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        # The driver merges the client's default job configuration into each query's.
+        connection._client.default_query_job_config.job_timeout_ms = seconds * 1000
+
     def contains(self, col: str, pattern: str) -> str:
         # LIKE takes no ESCAPE clause: a backslash escapes its wildcards already.
         return f"lower(CAST({col} AS STRING)) LIKE lower({pattern})"
@@ -335,6 +379,7 @@ class SQLServer(Dialect):
     connection only."""
 
     name = "mssql"
+    timeout_codes = ("HYT00", "HYT01")
     reserved = frozenset(_TSQL_WORDS.split())
     has_median = False
     system_schemas = ("information_schema", "sys")
@@ -364,6 +409,9 @@ class SQLServer(Dialect):
     def utc_session(self) -> None:
         return None
 
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        connection.timeout = seconds  # pyodbc: of every statement, not of the connection's opening
+
     def contains(self, col: str, pattern: str) -> str:
         return f"lower(CAST({col} AS NVARCHAR(MAX))) LIKE lower({pattern}) ESCAPE '\\'"
 
@@ -388,6 +436,9 @@ class Oracle(Dialect):
     """Oracle 12c and later (``FETCH NEXT``, ``oracle_maintained``). Unquoted names fold to upper case."""
 
     name = "oracle"
+    # python-oracledb's thin and thick modes; the last when the server did not answer the request to stop in time (seen on
+    # 18c): the driver then drops the connection, as DPY-4011, which alone can be any network cut.
+    timeout_codes = ("DPY-4024", "DPI-1067", "recovering from previous socket timeout")
     timed_dates = True
 
     def zoned(self, driver_type: Any) -> bool:
@@ -407,6 +458,9 @@ class Oracle(Dialect):
 
     def utc_session(self) -> str:
         return "ALTER SESSION SET TIME_ZONE = 'UTC'"
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        connection.call_timeout = seconds * 1000  # of each round trip
 
     def ping_sql(self) -> str:
         return "SELECT 1 FROM dual"  # before 23ai, a SELECT needs its FROM (ORA-00923)
@@ -453,6 +507,7 @@ class MariaDB(Dialect):
 
     name = "mariadb"
     names = ("mariadb", "mysql")
+    timeout_codes = ("1969", "3024")  # MariaDB's, MySQL's
     has_median = False
     system_schemas = ("information_schema", "mysql", "performance_schema", "sys")
 
@@ -470,6 +525,14 @@ class MariaDB(Dialect):
 
     def utc_session(self) -> str:
         return "SET time_zone = '+00:00'"
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        version = str(_run(connection, "SELECT version()"))
+        name, limit = (("max_statement_time", seconds) if "mariadb" in version.lower()
+                       else ("max_execution_time", seconds * 1000))
+        current = _run(connection, f"SELECT @@{name}")[0]
+        if not 0 < current < limit:  # a lower one, of the account, the server or the URL, stays; 0: none
+            _run(connection, f"SET SESSION {name} = {limit}")
 
     def contains(self, col: str, pattern: str) -> str:
         # Backslash is LIKE's own escape here, and '\\' in a string literal would be one backslash.
@@ -507,6 +570,7 @@ class SQLite(Dialect):
     (``engine.engine_for``). ``median`` needs SQLite 3.47 built with its percentile functions (Python 3.14's is)."""
 
     name = "sqlite"
+    interrupts = True
     system_schemas = ()
 
     def trunc(self, grain: Grain, expr: str) -> str:

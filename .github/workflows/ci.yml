@@ -40,7 +40,8 @@ jobs:
         run: |
           yamlboard validate examples/reports
           yamlboard validate examples/gallery   # the lite start page's example packs
-          yamlboard validate examples/rls       # row-level security: access.yml and reader values
+          yamlboard validate examples/rls       # row-level security: access.yml and reader values, then what each reader sees
+          yamlboard test examples/rls
           yamlboard validate examples/sources   # several datasources joined, then its data tests on DuckDB
           yamlboard test examples/sources -p start=2026-01-01 -p end=2026-12-31
           yamlboard validate examples/api       # REST and GraphQL sources: placeholders, no request is sent
@@ -48,6 +49,8 @@ jobs:
           yamlboard validate examples/project-activity   # the report pack, then its data tests and its alerts
           yamlboard test examples/project-activity -p start=2026-01-01 -p end=2026-01-31
           yamlboard alert examples/project-activity --dry-run
+          yamlboard validate examples/dba/postgresql     # the DBA pack: its reports run in the databases and oracle jobs
+          yamlboard validate examples/dba/oracle
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
           yamlboard test examples/reports -p start=2026-01-01 -p end=2026-06-30   # the data tests of sales.yml, on DuckDB
 
@@ -130,6 +133,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install ".[postgres,mariadb]" pytest
+      - name: PostgreSQL loads pg_stat_statements   # a service takes no command: set it, then restart
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U yb -c "alter system set shared_preload_libraries = 'pg_stat_statements'"
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 30); do docker exec ${{ job.services.postgres.id }} pg_isready -U yb -h 127.0.0.1 && break; sleep 1; done
       - run: python -m pytest -m db -rs    # Oracle's and Snowflake's skip here: no URL
       - name: MariaDB's tests again, on MySQL
         env:
@@ -140,9 +148,16 @@ jobs:
   # slowest to start, so it runs beside the others rather than holding them up.
   oracle:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: "gvenzl/oracle-free:23-slim-faststart", service: FREEPDB1}
+          # Oracle publishes no free 19c: 18c is the nearest before it, so what runs here uses nothing newer than 19c
+          - {image: "gvenzl/oracle-xe:18-slim-faststart", service: XEPDB1}
     services:
       oracle:
-        image: gvenzl/oracle-free:23-slim-faststart
+        image: ${{ matrix.image }}
         env:
           ORACLE_PASSWORD: yb
           APP_USER: yb
@@ -151,7 +166,7 @@ jobs:
         options: >-
           --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 30
     env:
-      YAMLBOARD_TEST_ORACLE_URL: oracle+oracledb://yb:yb@127.0.0.1:1521/?service_name=FREEPDB1
+      YAMLBOARD_TEST_ORACLE_URL: oracle+oracledb://yb:yb@127.0.0.1:1521/?service_name=${{ matrix.service }}
       YAMLBOARD_TEST_REQUIRE: oracle
     steps:
       - uses: actions/checkout@v7
@@ -177,11 +192,33 @@ jobs:
       - run: python -m playwright install --with-deps --only-shell chromium
       - run: python -m pytest -m browser -rs
 
+  # Two replicas of the image behind a proxy (tests/replicas): a reader who reconnects keeps their session. And the
+  # Kubernetes example against Kubernetes' schemas.
+  replicas:
+    runs-on: ubuntu-latest
+    env:
+      YAMLBOARD_TEST_REPLICAS_URL: http://127.0.0.1:8600
+      YAMLBOARD_TEST_REQUIRE: replicas
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: >-
+          docker run --rm -v "$PWD/examples/kubernetes:/k8s:ro" ghcr.io/yannh/kubeconform:v0.8.0
+          -strict -summary -kubernetes-version 1.34.0 /k8s/board.yaml
+      - run: docker build -t yamlboard:test .
+      - run: docker compose -f tests/replicas/compose.yml up -d --wait
+      - run: python -m pip install . pytest httpx websockets    # the last two: the tests' reader
+      - run: python -m pytest tests/test_replicas.py -rs
+      - if: failure()
+        run: docker compose -f tests/replicas/compose.yml logs
+
   # The one check branch protection requires (.github/rulesets/main.json): green only when every
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test, floor, databases, oracle, browser, docs]
+    needs: [lint, test, floor, databases, oracle, browser, replicas, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

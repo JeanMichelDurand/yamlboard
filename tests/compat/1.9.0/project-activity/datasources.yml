@@ -1,0 +1,4 @@
+# Sample data only: the reports make it up in DuckDB, so the folder runs with no setup. Point `default` at your
+# database once the files of snippets/ select from your tables:
+#   default: "postgresql+psycopg://reporting:${REPORTING_PASSWORD}@db.internal/projects"
+default: "duckdb:///:memory:"

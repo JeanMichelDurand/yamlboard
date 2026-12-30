@@ -283,6 +283,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     focus_key = f"{rid}:focus"  # the view shown full screen, if any
     if report.description and not st.session_state.get(focus_key):
         st.caption(report.description)
+    about = [f"Owner: {report.owner}" if report.owner else "", f"Tags: {', '.join(report.tags)}" if report.tags else ""]
+    if any(about) and not st.session_state.get(focus_key):
+        st.caption(" · ".join(a for a in about if a))
+    if report.deprecated:
+        st.warning(report.deprecation, icon=":material/warning:")
     if msg := st.session_state.pop("settings_msg", None):
         getattr(st, msg[0])(msg[1], icon=":material/bookmark:")
 

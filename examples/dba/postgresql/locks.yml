@@ -1,0 +1,89 @@
+# Who blocks whom, now. pg_blocking_pids takes the lock manager's locks for a moment, so it is called only for sessions
+# that wait for a lock: none on a healthy server.
+id: pg_locks
+title: Locks and blocked sessions
+description: Each session that waits for a lock, who blocks it, on what and for how long. A picture of this moment
+rights: [dba]
+cache: off
+sql: |
+  with waiting as (
+    select a.pid, a.usename, a.application_name, a.query, a.query_start, b.pid as blocker_pid
+    from pg_stat_activity a
+    cross join lateral (select distinct u.pid from unnest(pg_blocking_pids(a.pid)) as u(pid)) b
+    where a.wait_event_type = 'Lock'
+  ),
+  held as materialized (select * from pg_locks)
+  select w.pid as blocked_pid,
+    coalesce(w.usename, '(server)') as blocked_user,
+    concat_ws(' ', w.pid, w.usename) as blocked_session,
+    case when w.blocker_pid = 0 then 'prepared transaction' else concat_ws(' ', w.blocker_pid, k.usename) end
+      as blocker_session,
+    nullif(w.blocker_pid, 0) as blocker_pid,
+    coalesce(k.usename, '(unknown)') as blocker_user,
+    coalesce(k.application_name, '') as blocker_application,
+    coalesce(k.state, '(unknown)') as blocker_state,
+    case when exists (select 1 from waiting x where x.pid = w.blocker_pid) then 'Blocks and waits' else 'First blocker' end
+      as blocker_role,
+    case when exists (select 1 from waiting x where x.blocker_pid = w.pid) then 'Blocks and waits' else 'Waits' end
+      as blocked_role,
+    case when l.locktype in ('transactionid', 'tuple') then 'Row' when l.locktype = 'relation' then 'Table or index'
+         else l.locktype end as lock_on,
+    coalesce((select quote_ident(n.nspname) || '.' || quote_ident(c.relname)
+              from pg_class c join pg_namespace n on n.oid = c.relnamespace
+              where c.oid = coalesce(l.relation, t.relation)
+                and coalesce(l.database, t.database) = (select oid from pg_database where datname = current_database())),
+             case when coalesce(l.relation, t.relation) is null then '(not known)'
+                  else 'object ' || coalesce(l.relation, t.relation) || ' of another database' end) as object_name,
+    l.mode as mode_wanted,
+    (select string_agg(distinct h.mode, ', ') from held h
+     where h.granted and h.pid = w.blocker_pid and h.locktype = l.locktype
+       and h.database is not distinct from l.database and h.relation is not distinct from l.relation
+       and h.page is not distinct from l.page and h.tuple is not distinct from l.tuple
+       and h.transactionid is not distinct from l.transactionid and h.virtualxid is not distinct from l.virtualxid
+       and h.classid is not distinct from l.classid and h.objid is not distinct from l.objid
+       and h.objsubid is not distinct from l.objsubid) as mode_held,
+    round(cast(greatest(extract(epoch from clock_timestamp() - coalesce(l.waitstart, w.query_start)), 0) as numeric), 1)
+      as waited_seconds,
+    round(cast(greatest(extract(epoch from clock_timestamp() - k.xact_start), 0) as numeric), 1) as blocker_transaction_seconds,
+    left(w.query, 1000) as blocked_sql,
+    left(k.query, 1000) as blocker_sql
+  from waiting w
+  left join pg_stat_activity k on k.pid = w.blocker_pid
+  left join held l on l.pid = w.pid and not l.granted
+  left join lateral (select x.relation, x.database from held x
+                     where x.pid = w.pid and x.granted and x.locktype = 'tuple' limit 1) t on true
+result_columns:
+  - {name: blocker_session, label: Blocker, filterable: true, groupable: true}
+  - {name: blocked_session, label: Blocked, filterable: true, groupable: true}
+  - {name: object_name, label: Object, filterable: true, groupable: true}
+  - {name: lock_on, label: Lock on, filterable: true, groupable: true}
+  - {name: mode_wanted, label: Mode wanted, filterable: true, groupable: true}
+  - {name: mode_held, label: Mode held}
+  - {name: waited_seconds, label: Waited (s), type: number, filterable: true, measures: [max, sum]}
+  - {name: blocker_state, label: Blocker is, filterable: true, groupable: true}
+  - {name: blocker_transaction_seconds, label: Blocker's transaction open (s), type: number, measures: [max]}
+  - {name: blocked_sql, label: SQL that waits}
+  - {name: blocker_sql, label: SQL running or last run by the blocker}
+  - {name: blocker_application, label: Blocker's application, filterable: true, groupable: true}
+  - {name: blocked_user, label: Blocked user, filterable: true, groupable: true}
+  - {name: blocker_user, label: Blocker's user, filterable: true, groupable: true}
+  - {name: blocked_pid, label: Blocked process, type: integer, measures: [count_distinct]}
+  - {name: blocker_pid, label: Blocker's process, type: integer, measures: [count_distinct]}
+  - {name: blocker_role, label: Blocker's place in the chain, filterable: true, groupable: true,
+     colors: {First blocker: "#c02800", Blocks and waits: "#eda100", Waits: "#2a78d6"}}
+  - {name: blocked_role, label: Blocked session's place in the chain, filterable: true, groupable: true,
+     colors: {First blocker: "#c02800", Blocks and waits: "#eda100", Waits: "#2a78d6"}}
+graph:
+  source: blocker_session
+  target: blocked_session
+  source_kind: blocker_role
+  target_kind: blocked_role
+  label: object_name
+view:
+  measures: [{field: waited_seconds, aggregation: max}]
+readme: |
+  <p>An arrow goes from the session that blocks to the one that waits. Start with the <b>First blocker</b>: it waits for
+  nobody. The blocker's SQL is the last one it ran, which is not always the one that took the lock.</p>
+  <p>A session that waits for a row waits for the other transaction to end. The table shown is known for the first
+  session in the queue; others may say (not known). A session can wait for several blockers: it has a row for each.
+  No row: nobody waits.</p>

@@ -1,0 +1,32 @@
+# CHECK YOUR LICENCE FIRST. This reads V$SYSMETRIC_HISTORY. We could not read Oracle's licensing guide on this view, and what
+# others write about it disagrees. It is apart from the base pack until someone confirms that it needs no Diagnostics Pack.
+# As SYS: grant read on sys.gv_$sysmetric_history to yamlboard_dba;
+# Empty in a pluggable database: connect to the root, or to a database that is not a container.
+id: ora_cpu_history
+title: CPU in the last hour
+description: "Check your licence before use. The server's CPU and this database's, minute by minute, for about an hour"
+rights: [dba]
+cache: 1m
+sql: |
+  select cast(sys_extract_utc(systimestamp) as date) - (sysdate - m.end_time) as measured_at, m.inst_id as instance,
+    case m.metric_name when 'Host CPU Utilization (%)' then 'Whole server'
+      when 'CPU Usage Per Sec' then 'This database, sessions' else 'This database, background' end as used_by,
+    round(case when m.metric_name = 'Host CPU Utilization (%)' then m.value else m.value / c.cpus end, 2) as cpu_percent
+  from gv$sysmetric_history m
+  join (select o.inst_id, max(o.value) as cpus from gv$osstat o where o.stat_name = 'NUM_CPUS' group by o.inst_id) c
+    on c.inst_id = m.inst_id
+  where m.metric_name in ('Host CPU Utilization (%)', 'CPU Usage Per Sec', 'Background CPU Usage Per Sec')
+    and m.intsize_csec > 4500
+result_columns:
+  - {name: measured_at, label: Time, type: timestamp, filterable: true, groupable: true, grains: [minute]}
+  - {name: used_by, label: Used by, filterable: true, groupable: true,
+     colors: {Whole server: "#eda100", "This database, sessions": "#008300", "This database, background": "#1baf7a"}}
+  - {name: cpu_percent, label: CPU (%), type: number, filterable: true, measures: [avg, max]}
+  - {name: instance, label: Instance, type: integer, filterable: true, groupable: true, measures: []}
+view:
+  rows: [measured_at]
+  columns: [used_by]
+  measures: [{field: cpu_percent, aggregation: avg}]
+  chart: line
+readme: |
+  <p>One point per minute, kept in memory for about an hour. <i>Whole server</i> includes this database: do not add them up.</p>

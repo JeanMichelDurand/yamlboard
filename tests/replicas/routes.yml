@@ -1,0 +1,14 @@
+# Traefik's routes to the two replicas. Port 8600 keeps a reader on one, by the cookie examples/kubernetes sets; port 8601
+# sends each request to the next one, to show what breaks without it.
+http:
+  routers:
+    sticky: {entryPoints: [sticky], rule: "PathPrefix(`/`)", service: sticky}
+    any: {entryPoints: [any], rule: "PathPrefix(`/`)", service: any}
+  services:
+    sticky:
+      loadBalancer:
+        sticky: {cookie: {name: yamlboard_replica, httpOnly: true, sameSite: lax}}
+        healthCheck: {path: /_stcore/health, interval: 1s, timeout: 1s}
+        servers: &replicas [{url: "http://a:8501"}, {url: "http://b:8501"}]
+    any:
+      loadBalancer: {servers: *replicas}

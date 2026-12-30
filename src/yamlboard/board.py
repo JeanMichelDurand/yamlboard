@@ -18,7 +18,7 @@ import streamlit as st
 
 from yamlboard import access, logs, uploads
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, error_text, run
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
 from yamlboard.schema import CACHE_TTL, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
@@ -422,7 +422,7 @@ def auto_refresh(key: str, every: float | None) -> None:
 def db_error(e: Exception) -> None:
     """The driver's message and the run in the log, not a traceback quoting the SQL to the report's readers."""
     run_id = getattr(e, "run_id", None)
-    st.error(f"The database could not run this report: {error_text(e)}"
+    st.error(f"The database could not run this report: {reader_text(e)}"
              + (f"\n\nRun `{run_id}` in the log." if run_id else ""), icon=":material/error:")
 
 

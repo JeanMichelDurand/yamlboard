@@ -1,0 +1,62 @@
+---
+title: "Compatibility: what a yamlboard 1.x upgrade never breaks"
+description: "What stays the same from one yamlboard 1.x version to the next: report files, datasources.yml, channels.yml, access.yml, dashboards, command-line options and exit codes. And what may change."
+---
+
+# Compatibility
+
+You can upgrade from any 1.x version to a later 1.x without editing your files or your scripts, but for the
+[exceptions below](#what-past-versions-broke). The tests of yamlboard hold each version to this page: they load the
+example reports of the released versions, compare what a reader is offered with what those versions offered, and
+compare every key and option with those of the last release.
+
+## What an upgrade never breaks
+
+| | What stays |
+|---|---|
+| **Report files** | Every key, its type, its accepted values and its default. The older names of a key are still read. No new key is required, and no limit is added to an existing one. |
+| **What a report offers** | The fields a reader can filter, group and measure, their date steps, and the columns of the default view |
+| **`datasources.yml`** | A name and its URL, `${VAR}`, and the keys of a REST API |
+| **`access.yml`** | Every key, and what it grants |
+| **`channels.yml`** | Every key of the email, Slack and Teams channels |
+| **Dashboards and saved views** | The JSON files the board saved: a later version opens them with all their charts and settings |
+| **Command line** | Every command and option, its default and its accepted values |
+| **Exit codes** | Those of the [command line](cli.md): 0 for success, and the same number for the same failure |
+| **State of the alerts** | A later version reads the file `yamlboard alert` keeps: an upgrade sends nothing twice |
+
+## What may change in any version
+
+- **New keys, values and options.** A report file ignores a key it does not know, so a key you invented can get a
+  meaning later. Keep your own notes in YAML comments, or in `readme`.
+- **Going back.** A file that uses a new key may not work on an older version, nor a dashboard saved by a newer one.
+- **The SQL yamlboard writes**, and the text of its messages. The rows of a view stay the same, unless they were wrong:
+  the changelog says so.
+- **How the board looks**: its layout, colours and labels, and the internal names of its widgets.
+- **The run log's line format.** `yamlboard log` reads the lines of older versions.
+- **Python code.** What the [Python library](library.md) page shows is meant to last, but no test holds it to that yet.
+  Any other module, function or class is internal.
+- **Minimum versions** of Python, of the drivers and of the libraries.
+- **A refusal that protects data.** If a version let a reader see what they should not, the fix may refuse a file or a
+  request that was accepted. The changelog says so under *Security* or *Fixed*.
+
+## What past versions broke
+
+Known differences between 1.x versions, found by running the older versions' examples and tests on the current code:
+
+| Version | What changed | To keep what you had |
+|---|---|---|
+| 1.3.0 | `rights` in a report was read but not enforced. With an `access.yml` it is; without one every reader still sees the report, and the board and `validate` say so. | Write an `access.yml`, or remove `rights` |
+| 1.3.0 | The date format of the run log's lines | `yamlboard log` reads both |
+| 1.4.0 | The minimum versions became DuckDB 1.5 and pandas 2.2.2 | |
+| 1.7.0 | No executable for macOS any more | Install with `uv` or `pip` |
+| 1.7.0 | `{{ snippet('…') }}` in a report's SQL is replaced by the snippet's text | |
+| 1.8.0 | A field that lists no `measures` offers every aggregation of its type. It offered none. | Write `measures: []` on the field |
+| 1.1.0 to 1.9.0 | `map`, `cache`, `tests`, `snippets`, `alerts`, `sources` and `gantt` became keys of a report. A file that already had one, ignored until then, may fail to load. | Rename your key, or make it a comment |
+| 1.10.0 | `--log-dir -` is standard output, not a folder named `-` | Write `./-` |
+| 1.10.0 | In a CSV file, a text that a spreadsheet could run as a formula gets an apostrophe in front | A program that needs the exact text can read JSON |
+| Next | `owner`, `tags` and `deprecated` became keys of a report, as above | Rename your key, or make it a comment |
+
+## Before an upgrade
+
+`yamlboard validate reports` checks every file with the new version, without a database. `yamlboard check reports` runs
+each report too. Both can run [in CI](../how-to/ci.md) on the change that raises the version.

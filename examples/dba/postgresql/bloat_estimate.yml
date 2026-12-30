@@ -1,0 +1,64 @@
+# Wasted space per table, ESTIMATED from the statistics: the pages the rows should take against the pages the table has.
+# Reads the catalog and yamlboard_dba.row_widths (setup.sql), never the table. To measure one table: optional/.
+id: pg_bloat_estimate
+title: Estimated bloat
+description: An estimate, not a measure, of the free and dead space in each table. As fresh as each table's last analyze
+rights: [dba]
+sql: |
+  select e.table_name, e.table_mb,
+    round(cast(greatest(e.pages - e.needed_pages, 0) * e.block_size / 1048576 as numeric), 1) as wasted_mb,
+    round(cast(100 * greatest(e.pages - e.needed_pages, 0) / nullif(e.pages, 0) as numeric), 1) as wasted_percent,
+    e.table_rows, e.fill_factor, e.last_analyze_at,
+    round(cast(extract(epoch from now() - e.last_analyze_tz) / 3600 as numeric), 1) as hours_since_analyze,
+    round(cast(100.0 * e.changed_rows / nullif(e.table_rows, 0) as numeric), 1) as changed_percent,
+    row_number() over (order by e.pages - e.needed_pages desc, e.table_name) as waste_rank
+  from (
+    select z.*,
+      ceil(z.table_rows / greatest(floor((z.block_size - 24) * z.fill_factor / 100.0 / z.tuple_bytes), 1)) as needed_pages
+    from (
+      select quote_ident(n.nspname) || '.' || quote_ident(c.relname) as table_name,
+        cast(c.relpages as float8) as pages,
+        cast(c.reltuples as bigint) as table_rows,
+        b.block_size,
+        round(cast(c.relpages as numeric) * b.block_size / 1048576, 1) as table_mb,
+        coalesce((select cast(x.option_value as int) from pg_options_to_table(c.reloptions) x
+                  where x.option_name = 'fillfactor'), 100) as fill_factor,
+        -- a row: its header (with a bitmap of NULLs if it has any) and its data, each padded to 8 bytes, and its pointer
+        4 + 8 * ceil((23 + case when w.max_null_fraction > 0 then (c.relnatts + 7) / 8 else 0 end) / 8.0)
+          + 8 * ceil(w.row_width / 8.0) as tuple_bytes,
+        greatest(s.last_analyze, s.last_autoanalyze) as last_analyze_tz,
+        greatest(s.last_analyze, s.last_autoanalyze) at time zone 'UTC' as last_analyze_at,
+        s.n_mod_since_analyze as changed_rows
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      join yamlboard_dba.row_widths w on w.table_oid = c.oid
+      left join pg_stat_user_tables s on s.relid = c.oid
+      cross join (select cast(current_setting('block_size') as int) as block_size) b
+      where c.relkind in ('r', 'm') and c.reltuples > 0
+        and n.nspname not in ('pg_catalog', 'information_schema')
+    ) z
+  ) e
+result_columns:
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: wasted_mb, label: "Wasted space (estimate, MB)", type: number, filterable: true, measures: [sum]}
+  - {name: wasted_percent, label: "Wasted space (estimate, %)", type: number, filterable: true, measures: [max]}
+  - {name: table_mb, label: Table size (MB), type: number, filterable: true, measures: [sum]}
+  - {name: table_rows, label: Rows (estimate), type: integer, filterable: true, measures: [sum]}
+  - {name: last_analyze_at, label: Last analyze, type: timestamp, filterable: true}
+  - {name: hours_since_analyze, label: Hours since the last analyze, type: number, filterable: true, measures: [max]}
+  - {name: changed_percent, label: Rows changed since then (%), type: number, filterable: true, measures: [max]}
+  - {name: fill_factor, label: Fill factor, type: integer, measures: []}
+  - {name: waste_rank, label: Rank by wasted space, type: integer, filterable: true, measures: []}
+view:
+  rows: [table_name]
+  measures: [{field: wasted_mb, aggregation: sum}]
+  chart: bar
+  filters:
+    - {field: waste_rank, op: between, values: [1, 25]}   # the 25 with the most wasted space
+readme: |
+  <p><b>An estimate.</b> It compares the size of the table with the size its rows should take, from the average width of the
+  columns at the last analyze. Expect to be off by 10 to 20 %, more on tables with few rows or very wide ones. Values stored
+  apart (TOAST) and indexes are not in it. A table that was never analyzed is not listed.</p>
+  <p>Look at the last analyze and the rows changed since: an old analyze makes a wrong estimate. Some free space is healthy, as
+  new rows use it. Before a <code>vacuum full</code> (it locks the table) or <code>pg_repack</code>, measure the table with
+  <code>optional/bloat_measured.yml</code>. Rebuild a table or an index for a reason you measured, not by habit.</p>
