@@ -78,6 +78,7 @@ nav:
       - REST APIs: how-to/rest-api.md
       - GraphQL APIs: how-to/graphql.md
       - ServiceNow: how-to/servicenow.md
+      - InfluxDB: how-to/influxdb.md
       - Reports from a dbt project: how-to/dbt.md
       - Run in Docker: how-to/docker.md
       - Verify a release: how-to/verify-release.md
