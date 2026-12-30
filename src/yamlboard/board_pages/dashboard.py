@@ -1171,7 +1171,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
         df = df[whole(df)]
         if hidden := int((~whole(result)).sum()):
             said = [*said, trn("{n} partial hidden", "{n} partial hidden", hidden)]
-    if not whole_cells:
+    if not whole_cells and not nothing:
         said = [tr("With its empty cells, the chart would pass {n} groups: they are not drawn. Use a coarser grain.",
                    n=amount(q.MAX_GROUPS)), *said]
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,

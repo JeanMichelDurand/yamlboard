@@ -915,6 +915,17 @@ def test_the_page_says_what_a_chart_leaves_out(folder, board, monkeypatch):
     assert not board.exception and len([c for c in board.caption if "would pass 10,000 groups" in c.value]) == 2
 
 
+def test_a_chart_with_no_row_says_nothing_of_its_cells(folder, board, monkeypatch):
+    (folder / "gaps.yml").write_text(PARTIAL.replace("'b') t", "'b') t where v = 'none'"), encoding="utf-8")
+    for f in (folder / "dashboards").glob("*.json"):
+        f.unlink()
+    (folder / "dashboards" / "gaps.json").write_text(doc(cells=[{"report": "gaps"}]), encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    monkeypatch.setattr(charts, "fill", lambda *_, **__: None)
+    board.run()
+    assert not board.exception and not any("would pass" in c.value for c in board.caption)
+
+
 # --- graphs --------------------------------------------------------------------------------------------------------
 
 CHAIN = """id: {id}
