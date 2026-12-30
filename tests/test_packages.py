@@ -71,7 +71,7 @@ def test_a_missing_file_and_a_wrong_version_say_so(release, capsys):
         make(release)
     with pytest.raises(SystemExit):
         packages.main(["--version", "v9.8.7", "--files", str(release)])
-    assert "write it as 1.13.0" in capsys.readouterr().err
+    assert "write it as 1.14.0" in capsys.readouterr().err
 
 
 def test_another_version_s_checkout_writes_nothing(release, monkeypatch):

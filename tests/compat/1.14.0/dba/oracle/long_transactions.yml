@@ -1,0 +1,51 @@
+# Open transactions, from GV$TRANSACTION, and the distributed ones left in doubt.
+id: ora_long_transactions
+title: Long transactions
+description: Open transactions with the undo they hold, the oldest first, and those left in doubt. A picture of this moment
+rights: [dba]
+cache: off
+sql: |
+  select h.*, row_number() over (order by h.open_seconds desc nulls last, h.holder) as age_rank
+  from (
+    select 'Transaction' as kind, s.sid || '@' || s.inst_id || ' ' || nvl(s.username, '(server)') as holder,
+      nvl(s.username, '(server)') as user_name, nvl(s.program, '(not given)') as program,
+      case when s.status = 'INACTIVE' then 'Idle in transaction' else initcap(s.status) end as state,
+      round((sysdate - t.start_date) * 86400) as open_seconds,
+      cast(sys_extract_utc(systimestamp) as date) - (sysdate - t.start_date) as started_at,
+      round(t.used_ublk * b.block_size / 1048576, 2) as undo_mb,
+      t.used_urec as undo_records,
+      (select max(q.sql_text) from gv$sqlstats q where q.inst_id = s.inst_id and q.sql_id = nvl(s.sql_id, s.prev_sql_id))
+        as last_sql
+    from gv$transaction t
+    join gv$session s on s.inst_id = t.inst_id and s.taddr = t.addr
+    cross join (select max(d.block_size) as block_size from dba_tablespaces d where d.contents = 'UNDO') b
+    union all
+    select 'In doubt (distributed)', p.local_tran_id, nvl(p.db_user, '(not given)'), nvl(p.host, '(not given)'), p.state,
+      round((sysdate - p.fail_time) * 86400), cast(sys_extract_utc(systimestamp) as date) - (sysdate - p.fail_time),
+      null, null, null
+    from dba_2pc_pending p
+  ) h
+result_columns:
+  - {name: kind, label: Kind, filterable: true, groupable: true,
+     colors: {Transaction: "#2a78d6", In doubt (distributed): "#c02800"}}
+  - {name: holder, label: Held by, filterable: true, groupable: true}
+  - {name: open_seconds, label: Open for (s), type: number, filterable: true, measures: [max]}
+  - {name: undo_mb, label: Undo held (MB), type: number, filterable: true, measures: [sum]}
+  - {name: undo_records, label: Undo records, type: integer, filterable: true, measures: [sum]}
+  - {name: state, label: State, filterable: true, groupable: true}
+  - {name: started_at, label: Started, type: timestamp, filterable: true}
+  - {name: user_name, label: User, filterable: true, groupable: true}
+  - {name: program, label: Program or host, filterable: true, groupable: true}
+  - {name: last_sql, label: SQL running or last run}
+  - {name: age_rank, label: Rank by age, type: integer, filterable: true, measures: []}
+view:
+  rows: [holder]
+  columns: [kind]
+  measures: [{field: open_seconds, aggregation: max}]
+  chart: bar
+  sort_by_value: true
+  filters:
+    - {field: age_rank, op: between, values: [1, 20]}
+readme: |
+  <p>A transaction left open keeps its locks, and its undo cannot be used again. One <b>in doubt</b> was cut between two databases and
+  waits for a DBA. A long query that changes nothing is not a transaction: see <i>Sessions</i>.</p>

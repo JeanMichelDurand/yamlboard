@@ -1,0 +1,75 @@
+# The sessions now. Oracle keeps a history of them only in ASH, which needs the Diagnostics Pack: see diagnostics_pack/.
+id: ora_sessions
+title: Sessions
+description: Who is connected now and what each session is doing. A picture of this moment, not a history
+rights: [dba]
+cache: off
+sql: |
+  select s.inst_id as instance,
+    s.sid,
+    s.serial# as serial_no,
+    nvl(s.username, '(server)') as user_name,
+    case when s.type = 'BACKGROUND' then 'Server process'
+         when s.status in ('KILLED', 'SNIPED') then 'Killed'
+         when s.status = 'ACTIVE' and s.state = 'WAITING' and s.blocking_session_status = 'VALID' then 'Blocked by a session'
+         when s.status = 'ACTIVE' and s.state = 'WAITING' and s.wait_class <> 'Idle' then 'Waiting (other)'
+         when s.status = 'ACTIVE' then 'Active'
+         when s.taddr is not null then 'Idle in transaction'
+         else 'Idle' end as activity,
+    case when s.state = 'WAITING' then s.wait_class else '(not waiting)' end as wait_class,
+    case when s.state = 'WAITING' then s.event else '(not waiting)' end as wait_event,
+    nvl(s.program, '(not given)') as program,
+    nvl(s.machine, '(not given)') as machine,
+    nvl(s.osuser, '(not given)') as os_user,
+    nvl(s.module, '(not given)') as module,
+    s.service_name,
+    case when s.type = 'BACKGROUND' then 'Server' else 'User' end as session_type,
+    round(c.value / 100, 1) as cpu_seconds,
+    s.last_call_et as state_seconds,
+    cast(sys_extract_utc(systimestamp) as date) - (sysdate - s.logon_time) as connected_at,
+    nvl(s.sql_id, s.prev_sql_id) as sql_id,
+    q.sql_text as last_sql
+  from gv$session s
+  left join (
+    select t.inst_id, t.sid, t.value
+    from gv$sesstat t join v$statname n on n.statistic# = t.statistic# and n.name = 'CPU used by this session'
+  ) c on c.inst_id = s.inst_id and c.sid = s.sid
+  left join (select p.inst_id, p.sql_id, max(p.sql_text) as sql_text from gv$sqlstats p group by p.inst_id, p.sql_id) q
+    on q.inst_id = s.inst_id and q.sql_id = nvl(s.sql_id, s.prev_sql_id)
+  where s.sid <> sys_context('userenv', 'sid') or s.inst_id <> sys_context('userenv', 'instance')
+result_columns:
+  - {name: sid, label: Session, type: integer, filterable: true, measures: [count]}
+  - {name: serial_no, label: Serial number, type: integer, measures: []}
+  - {name: instance, label: Instance, type: integer, filterable: true, groupable: true, measures: []}
+  - {name: activity, label: Activity, filterable: true, groupable: true,
+     colors: {Active: "#008300", Blocked by a session: "#c02800", Waiting (other): "#eda100", Idle in transaction: "#4a3aa7",
+              Idle: "#b8c0c8", Server process: "#7a8794", Killed: "#e87ba4"}}
+  - {name: user_name, label: User, filterable: true, groupable: true}
+  - {name: program, label: Program, filterable: true, groupable: true}
+  - {name: machine, label: Machine, filterable: true, groupable: true}
+  - {name: wait_class, label: Wait class, filterable: true, groupable: true,
+     # Enterprise Manager's colours
+     colors: {User I/O: "#0054d6", System I/O: "#0099ff", Concurrency: "#8b1a00", Application: "#c02800", Commit: "#e46800",
+              Configuration: "#5c440b", Administrative: "#717354", Network: "#9f9371", Cluster: "#c9c2af", Queueing: "#c2b79b",
+              Other: "#f06eaa", Idle: "#b8c0c8", (not waiting): "#00cc00"}}
+  - {name: wait_event, label: Wait event, filterable: true, groupable: true}
+  - {name: os_user, label: System user, filterable: true, groupable: true}
+  - {name: module, label: Module, filterable: true, groupable: true}
+  - {name: service_name, label: Service, filterable: true, groupable: true}
+  - {name: session_type, label: Kind of session, filterable: true, groupable: true}
+  - {name: cpu_seconds, label: CPU since it connected (s), type: number, filterable: true, measures: [sum, max]}
+  - {name: state_seconds, label: Seconds active or idle, type: integer, filterable: true, measures: [max]}
+  - {name: connected_at, label: Connected since, type: timestamp, filterable: true}
+  - {name: sql_id, label: SQL id, filterable: true, groupable: true}
+  - {name: last_sql, label: SQL running or last run}
+view:
+  rows: [user_name]
+  columns: [activity]
+  chart: bar-stacked
+  filters:
+    - {field: session_type, values: [User]}   # remove it to see the server's own processes
+readme: |
+  <p>One row per session at the moment the page ran. <b>Active</b> runs on the processor or waits for its turn.
+  <b>Blocked by a session</b>: see <i>Locks and blocked sessions</i>. <b>Idle in transaction</b> has changed rows, not committed, and
+  does nothing: it keeps its locks. For an idle session, the SQL is the last one it ran.</p>
+  <p>CPU is a total since the session connected, and a call still running may not be in it yet.</p>

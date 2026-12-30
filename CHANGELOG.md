@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.0 (2026-12-31)
 
 ### Added
 - **HTML files.** `yamlboard export REPORT --format html`, and *HTML page* in a chart's *Download*, write one page with the
