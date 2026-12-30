@@ -10,6 +10,10 @@
   `docs/how-to/rest-api.md`.
 - `yamlboard check` and `test` say what a shared source warns about once, under `snippets/sources.yml`, not for each report.
 
+### Fixed
+- `yamlboard validate`, `check` and `test` on a folder that is not there passed and said nothing. They now say so and return 1.
+  `yamlboard run` warns, and starts as before.
+
 ## 1.11.0 (2026-12-30)
 
 ### Added

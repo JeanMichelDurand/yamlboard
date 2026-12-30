@@ -80,7 +80,18 @@ def _schema(args: argparse.Namespace) -> int:
     return 0
 
 
+def _missing(reports: str, fmt: str) -> bool:
+    """Say that ``reports`` is not there, if so: no report was found, so none was wrong. (A file in its place is said by
+    ``main`` and returns 0, as 1.11.0 does.)"""
+    if Path(reports).exists():
+        return False
+    _problems([(None, f"{reports} is not there: nothing was checked")], [], fmt)
+    return True
+
+
 def _validate(args: argparse.Namespace) -> int:
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     access_file = str(Path(args.reports) / access.ACCESS_FILE)
@@ -249,6 +260,8 @@ def _notes(engine: Engine, report: Report, shared: tuple[str, Mapping[str, Sourc
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     warnings: list[Problem] = []
@@ -291,6 +304,8 @@ def _refused(engine: Engine, report: Report, check: data_tests.Check, who: data_
 
 def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report's data tests: each as one query on its datasource that counts the rows breaking it."""
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
@@ -512,6 +527,8 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.reports:
+        if not Path(args.reports).is_dir():  # said, not refused: a volume may come after the board
+            print(f"warn   {args.reports} is not a folder: the board shows no report until it is", file=sys.stderr)
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
         if args.edit:
             env[editing.EDIT_VAR] = "1"
