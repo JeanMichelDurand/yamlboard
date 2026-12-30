@@ -413,11 +413,12 @@ def _audit_gate(folder: Path | None) -> None:
         asked = meant or st.query_params.get("report")
         if folder is None or not asked or embedding.framed():  # a frame's page opens no other one: it says so (`not_here`)
             return
-        named = [rid for rid, r in _every(folder).reports.items() if asked == rid or (not meant and asked in r.names())]
+        every = _every(folder).reports
+        named = [rid for rid, r in every.items() if asked == rid or (not meant and url_state.named(r, asked))]
         if not named:
             audited("read", "refused", reason="unknown_report")
         hidden = hidden_reports().intersection(named)
-        if len(hidden) < len(named):  # a report they may see has that name too: it opens
+        if not hidden or any(every[rid].active for rid in named if rid not in hidden):  # one they may see has that name: it opens
             return
         for rid in hidden:
             audited("read", "refused", report=rid,

@@ -73,8 +73,8 @@ shows as the report's own. The report's own texts can be in any language: one wr
 - The alerts of a report's YAML are written in English, so with the `en` texts when there are some. An alert's own `name` and
   `message` have no translation, nor have `tags`, `owner`, folders and a dashboard's own texts.
 - `yamlboard validate` refuses the name of a field that the report does not have, and a language that the board does not.
-  `--strict` also warns of the texts left out in a language the report has, and of two reports with one title in a language: a
-  link to one would open the other.
+  `--strict` also warns of the texts left out in a language the report has, and of two reports with one title in a language:
+  the list then shows their ids after it.
 - *Edit*, in `run --edit`, shows and changes the report's own texts, whatever the language of who edits; the translations are in its
   YAML tab. A parameter renamed there keeps its translations. So does a column of the SQL replaced by another at the same place and
   of the same type, with *Match the fields to the SQL*. In the YAML, rename a field in both places.

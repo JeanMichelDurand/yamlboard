@@ -283,6 +283,20 @@ def test_an_alerts_link_opens_its_report_whatever_the_others_titles(folder, open
         assert opened(lang, report="target").session_state["report"] == "target"
 
 
+@pytest.mark.parametrize("address", [{"open": "target"}, {"report": "Target"}, {"report": "target"}])
+def test_a_shared_title_keeps_the_report_open_at_the_next_run(folder, opened, address):
+    """Both are "Alpha" in French, and the list finds its choice again by its label."""
+    (folder / "target.yml").write_text(yaml.safe_dump({**TARGET, "translations": {"fr": {"title": "Alpha"}}}))
+    (folder / "alpha.yml").write_text(yaml.safe_dump(OTHER), encoding="utf-8")
+    at = opened("fr", **address)
+    for _ in range(2):
+        assert not at.exception and at.session_state["report"] == "target"
+        at.run()
+    assert "Alpha (target)" in at.sidebar.selectbox(key="report").options
+    assert opened("fr", report="Alpha (target)").session_state["report"] == "target"
+    assert opened("en", report="Alpha (target)").session_state["report"] == "target"  # sent to who reads in English
+
+
 def test_an_address_in_another_language_opens_the_report_it_named(folder, opened):
     """Sales is "Alpha" in French, the title of another report: the list would open that one."""
     doc = {**SALES, "title": "Stock", "translations": {"fr": {"title": "Alpha"}}}

@@ -121,8 +121,8 @@ def missing_texts(reports: Iterable[Report]) -> list[tuple[str, str]]:
 
 
 def same_titles(reports: Iterable[Report]) -> list[tuple[str, str]]:
-    """The reports that the list calls as another one in some language, with their path: a warning, as an address names a
-    report by its title and opens the first."""
+    """The reports that have the title of another one in some language, with their path: a warning, as the list then needs
+    their ids to tell them apart."""
     active = [r for r in reports if r.active]
     out: dict[tuple[str, str, str], tuple[str, str]] = {}
     for lang in LANGUAGES:
@@ -131,8 +131,8 @@ def same_titles(reports: Iterable[Report]) -> list[tuple[str, str]]:
             name = r.told(lang).name
             if (one := first.setdefault(name, r)) is not r:
                 out.setdefault((one.id, r.id, name), (r.path, (
-                    f"report {r.id!r}: has the title of report {one.id!r}, {name!r}, for who reads the board in {lang!r}: a link to "
-                    "it opens the other")))
+                    f"report {r.id!r}: has the title of report {one.id!r}, {name!r}, for who reads the board in {lang!r}: the "
+                    "list shows their ids after it")))
     return [*out.values()]
 
 
