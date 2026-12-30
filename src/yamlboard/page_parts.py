@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from yamlboard import chart_engine, charts, kpi, settings, times
+from yamlboard import charts, times
 from yamlboard import query as q
 from yamlboard.schema import Aggregation, FieldType, Grain, Parameter, Report
 
@@ -95,26 +95,3 @@ def field_edits(df: pd.DataFrame) -> dict[str, dict[str, Any]]:
                          "groupable_rows": bool(r["rows"]), "groupable_columns": bool(r["columns"]),
                          "grains": list(r["grains"] or []), "measures": list(r["measures"] or [])}
             for r in df.to_dict("records")}
-
-
-def view_chart(report: Report, df: pd.DataFrame, params: dict[str, Any]) -> None:
-    """The chart the board opens on, from the result of ``q.default_view``."""
-    view = report.view
-    measures = q.view_measures(report)
-    shown = measures[:1] if view.chart.one_dimension else measures
-    if view.chart.cards:
-        kpi.show(report, measures, kpi.values(df, measures), kpi.Compared(), view.chart_format())
-    elif view.rows and len(df):  # the chart the board opens on
-        x = view.rows[0]
-        split = [c for c in view.columns[:1] if not view.chart.one_dimension and c != x and len(measures) == 1]
-        color = split[0] if split else None
-        filters = settings.view_filters(report)
-        x_grain = q.default_grain(report, x, params, filters)
-        df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in shown})
-        fmt = view.chart_format()
-        span = q.timeframe(report, x, params, filters) if x_grain else None
-        filled = charts.fill(df, view.chart, report, x, shown, color, x_grain, fmt.empty, span, trim=fmt.trim_empty)
-        chart_engine.show(df if filled is None else filled, view.chart, report, x, shown, color, x_grain,
-                                     color and q.default_grain(report, color, params, filters), fmt=fmt)
-    elif not view.rows:
-        st.caption("No `view.rows`: the board opens on the pivot, not a chart.")
