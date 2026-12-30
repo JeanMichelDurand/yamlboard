@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import streamlit as st
 
-from yamlboard import board, local_settings, report_view
+from yamlboard import board, report_state, report_view
 from yamlboard.board import reports_dir, workspace
 from yamlboard.schema import Report
 
 ws = workspace()
 reports = sorted((r for r in ws.reports.values() if r.active), key=lambda r: (r.folder.lower(), r.title.lower()))
 
-# Each report as it was left in this browser: read once a session, before anything is drawn; written on every run.
-local_settings.read(ws.reports, str(reports_dir()))
+# Each report as its reader left it, in the board's storage or in this browser: read before anything is drawn.
+report_state.start(ws.reports, str(reports_dir()))
 
 with st.sidebar:
     st.header("yamlboard", anchor=False)
@@ -37,10 +39,8 @@ with st.sidebar:
     if board.can_import():
         with st.expander("Import another folder", icon=":material/folder_open:"):
             board.import_folder()
-    local_settings.write(ws.reports, rid, str(folder))
+    report_state.follow(ws.reports, rid, advanced, str(folder))
 
-if st.session_state.pop(local_settings.NOTICE, False) and rid in st.session_state.get(local_settings.RESTORED, []):
-    st.toast("Opened as you left it in this browser. :material/restart_alt: goes back to the report's defaults.",
-             icon=":material/history:")
-
-report_view.show(report, ws.url(report), ws.reports, advanced, board.SOURCE)
+with report_state.kept(report):
+    report_view.show(report, ws.url(report), ws.reports, advanced,
+                     replace(board.SOURCE, drawn=report_state.drawn, forget=report_state.forget))

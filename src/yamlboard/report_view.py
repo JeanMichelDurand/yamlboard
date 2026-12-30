@@ -272,7 +272,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         type="tertiary", help="Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
         "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened.",
     )
-    tools.button(":material/restart_alt:", key=f"yb:defaults:{rid}", on_click=local_settings.forget, args=(rid,),
+    kept = rid in st.session_state.get(local_settings.RESTORED, [])  # in words when the report is not as its YAML has it
+    tools.button(":material/restart_alt:" + (" Report's own view" if kept else ""), key=f"yb:defaults:{rid}",
+                 on_click=source.forget or local_settings.forget, args=(rid,),
                  type="tertiary", help="Back to the report's defaults: its view as its YAML sets it")
     with tools.popover(":material/folder_open:", help="Open a saved view", type="tertiary"):
         st.file_uploader("Open a saved view", type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
@@ -1027,6 +1029,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def detail_view() -> None:
         with logs.context(report=rid, view="Detail"):  # a fragment rerun calls this alone, outside show's context
             detail_rows()
+        if source.drawn:
+            source.drawn(rid)
 
     def detail_rows() -> None:
         page_key = f"{rid}:page"
