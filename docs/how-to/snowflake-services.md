@@ -5,14 +5,19 @@ description: "Host the yamlboard board in Snowpark Container Services with the D
 
 # Run in Snowflake
 
+!!! warning "Everyone who can open the service sees every report"
+    yamlboard does not read who they are there: `rights` hide nothing. Restrict who may open the service, in Snowflake
+    ([Sign-in and rights](#sign-in-and-rights)).
+
 !!! warning "Never run on Snowflake"
     This page is written from Snowflake's documentation, read in December 2026. The start command, the port, the headers and
     what the driver makes of the datasource's URL were tried on a Linux machine with made-up values, never in an account. Report what
     you find on [GitHub](https://github.com/JeanMichelDurand/yamlboard/issues).
 
+    **To check** marks what has not been compared with Snowflake's pages yet.
+
 [Snowpark Container Services](https://docs.snowflake.com/en/developer-guide/snowpark-container-services/overview) runs a container
-in your account, behind Snowflake's own sign-in: use yamlboard's [Docker image](docker.md). **Everyone who can open the service
-sees every report**: yamlboard does not read who they are there ([below](#sign-in-and-rights)). For *Streamlit in Snowflake*, see
+in your account, behind Snowflake's own sign-in: use yamlboard's [Docker image](docker.md). For *Streamlit in Snowflake*, see
 [the end of the page](#streamlit-in-snowflake).
 
 ## The connection
@@ -41,7 +46,7 @@ COPY reports /reports
 
 Name a version rather than `latest`. Snowflake only runs images from
 [its own repositories](https://docs.snowflake.com/en/developer-guide/snowpark-container-services/specification-reference), built for
-`linux/amd64` ([tutorial 1](https://docs.snowflake.com/en/developer-guide/snowpark-container-services/tutorials/tutorial-1)):
+`linux/amd64` ([tutorial 1](https://docs.snowflake.com/en/developer-guide/snowpark-container-services/tutorials/tutorial-1)). **To check**: `linux/amd64`, and the commands of the two blocks below.
 
 ```sql
 create image repository board_db.public.images;
@@ -55,6 +60,8 @@ docker push REPOSITORY_URL/board:1
 ```
 
 ## The service
+
+**To check**: the SQL commands of this section, and `args` in the specification.
 
 ```sql
 create compute pool board_pool min_nodes = 1 max_nodes = 1 instance_family = CPU_X64_XS;
@@ -93,12 +100,12 @@ grant service role board_db.public.board!all_endpoints_usage to role report_read
 
 - `ADDRESS` is the service's `ingress_url`, without `https://`. Streamlit refuses a browser whose address is not the one it is called
   by, and the page stays empty. You need the option if Snowflake's proxy changes the `Host` header; it does no harm otherwise. You
-  know the address once the service exists: create it without the option, then `alter service … from specification` with it.
+  know the address once the service exists: create it without the option, then `alter service … from specification` with it (**to check**).
 - A public endpoint needs the privilege `BIND SERVICE ENDPOINT`
   ([networking](https://docs.snowflake.com/en/developer-guide/snowpark-container-services/service-network-communications)).
 - `YAMLBOARD_LOG_DIR: "-"` sends the [run log](run-log.md#in-a-container-standard-output-only) to the service's own logs.
 - The image runs as uid 10001. If the board says that it cannot read `/snowflake/session/token`, that is where to look.
-- The compute pool is billed while it runs, whether anyone looks at the board or not.
+- The compute pool is billed while it runs, whether anyone looks at the board or not (**to check**).
 
 ## Sign-in and rights
 
@@ -109,7 +116,7 @@ the people who may see **all** the reports. For two audiences, make two services
 
 Snowflake sends the user's name in the header `Sf-Context-Current-User`. **yamlboard ignores it.** Snowflake replaces what a browser
 writes there, but says that the header is not signed and not to trust it on calls from inside the account, which do not
-go through its proxy. So, without `access.yml`:
+go through its proxy. What could replace it is [designed, not built](https://github.com/JeanMichelDurand/yamlboard/blob/main/docs/design/platform-identity.md). So, without `access.yml`:
 
 - `rights` in a report hide nothing, and the sidebar says so;
 - a report with [row-level security](../concepts/row-level-security.md) is not offered;

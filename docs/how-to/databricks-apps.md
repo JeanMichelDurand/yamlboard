@@ -5,14 +5,17 @@ description: "Host the yamlboard board in Databricks Apps: app.yaml, requirement
 
 # Run as a Databricks App
 
+!!! warning "Everyone who can open the app sees every report"
+    yamlboard does not read who they are there: `rights` hide nothing. Restrict who may open the app, on Databricks
+    ([Sign-in and rights](#sign-in-and-rights)).
+
 !!! warning "Never run on Databricks"
     This page is written from Databricks' documentation, read in December 2026. The start command, the port and the
     headers were tried on a Linux machine with made-up values, never in a workspace. Report what you find on
     [GitHub](https://github.com/JeanMichelDurand/yamlboard/issues).
 
 [Databricks Apps](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/key-concepts) runs a Python web app in your
-workspace, behind Databricks' own sign-in. **Everyone who can open the app sees every report**: yamlboard does not read who
-they are there ([below](#sign-in-and-rights)).
+workspace, behind Databricks' own sign-in.
 
 ## The files
 
@@ -86,7 +89,8 @@ Databricks signs people in before they reach the app. Who may open it is the app
 
 Databricks sends the reader's email and name in
 [headers](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/http-headers) (`X-Forwarded-Email` and others). **yamlboard
-ignores them**: a header is only text, which anyone who reaches the port without going through the proxy can write.
+ignores them**: a header is only text, which anyone who reaches the port without going through the proxy can write. What could replace it is
+[designed, not built](https://github.com/JeanMichelDurand/yamlboard/blob/main/docs/design/platform-identity.md).
 So, without `access.yml`:
 
 - `rights` in a report hide nothing, and the sidebar says so;
@@ -100,8 +104,8 @@ tried it behind Databricks' proxy.
 ## What does not work there
 
 - **Queries as the reader.** Databricks can pass the reader's own token to an app; yamlboard does not use it.
-- **Dashboards saved on the board.** They are files in the app's folder: count on losing them at the next deployment. Keep
-  them in your repository with the reports.
+- **Dashboards saved on the board.** They are files in the app's folder: count on losing them at the next deployment
+  (**to check** against Databricks' pages). Keep them in your repository with the reports.
 - **System packages.** An app [cannot install any](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/best-practices), so no
   SQL Server datasource, which needs Microsoft's ODBC driver.
 - **Much memory.** An app has [2 CPUs and 6 GB](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/system-env) by default.
