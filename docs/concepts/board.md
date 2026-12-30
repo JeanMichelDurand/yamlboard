@@ -59,6 +59,10 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   default.
 - **Usage statistics.** `yamlboard run` and `yamlboard dev` turn Streamlit's usage statistics off.
   `STREAMLIT_BROWSER_GATHER_USAGE_STATS=true` or `--browser.gatherUsageStats=true` turns them on.
+- **Garbage collection.** Streamlit collects the memory of the whole process after each click, and every other reader waits.
+  `yamlboard run` and `yamlboard dev` turn that off, and Python collects when it needs to. `--runner.postScriptGC=true`,
+  `STREAMLIT_RUNNER_POST_SCRIPT_GC=true` or Streamlit's `config.toml` turns it on again. Try it if the memory of a board with
+  very large results grows.
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back to the server.
 - **Connect with a read-only account.** yamlboard rolls back every transaction, but the report SQL comes from the
   YAML file and runs as written.

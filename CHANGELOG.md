@@ -54,6 +54,10 @@
   `docs/how-to/send-dashboards.md`.
 
 ### Changed
+- **The board answers more readers at once.** After each click, Streamlit collected the garbage of the whole process, and every other
+  reader waited. `yamlboard run` and `yamlboard dev` turn that off: with 60 readers who each click every 4 seconds, on one CPU, half the clicks showed
+  within 0.08 s in place of 2.5 s. A reader alone sees no difference, and the board took 10 to 30 MiB more memory in an hour of visits.
+  `--runner.postScriptGC=true`, its variable or Streamlit's `config.toml` turns it on again.
 - **No false totals: some existing charts look different.** A pie, donut, percent chart, stack or split area of `avg`, `min`,
   `max`, `median` or `count_distinct` showed a total and shares that mean nothing. It is now drawn as columns, bars side by
   side or lines, with a line under it saying so, on the board and in the emails. A stack where no bar has two parts stays. Every report still loads;
