@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Answers in JSON.** `validate`, `check` and `test` take `--format json`: one document with, for each problem, the file, the line, the
+  key and what that key takes, so that a program or an AI assistant can correct the file. It holds no value of the data and no secret. The usual
+  output and the exit codes do not change. See `docs/reference/answer-json.md`.
+
 ## 1.14.0 (2026-12-31)
 
 ### Added

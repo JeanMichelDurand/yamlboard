@@ -143,6 +143,7 @@ nav:
   - Reference:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md
+      - Answers in JSON: reference/answer-json.md
       - Python library: reference/library.md
       - Compatibility: reference/compatibility.md
       - Load of one replica: reference/load.md

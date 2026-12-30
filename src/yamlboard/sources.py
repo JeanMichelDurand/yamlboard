@@ -56,6 +56,7 @@ from yamlboard.engine import (
     redact,
 )
 from yamlboard.query import READER_BIND, ApiQuery, Joined, Place, SourceQuery, Statement
+from yamlboard.said import Said, found_in, hushed, under
 from yamlboard.schema import READER_PREFIX, FieldType
 from yamlboard.times import parse_date, parse_timestamp
 
@@ -279,6 +280,12 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         if run_id := getattr(e, "run_id", None):
             error.run_id = run_id  # type: ignore[attr-defined]
             error.for_log = where + getattr(e, "for_log", message)  # type: ignore[attr-defined]
+        if isinstance(e, BadRows):
+            bare = said.bare if (said := found_in(e)) else message
+        else:
+            bare = getattr(e, "without_data", None) or hushed(message)
+        error.without_data = where + bare  # type: ignore[attr-defined]
+        error.source = s.name  # type: ignore[attr-defined]
         return error
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pa.Table:
@@ -351,7 +358,7 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
     long = {v: label for v, label in secrets.items() if len(v) >= rest.SHORT}
     with metrics.source(s.datasource):
         out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
-    notes += [f"source {s.name!r}: {redact(n)}" for n in said]
+    notes += [under(f"source {s.name!r}: ", Said(redact(n), bare=redact(getattr(n, "bare", n)))) for n in said]
     return out
 
 
@@ -470,9 +477,9 @@ class Rows:
         if near == value or isinstance(value, Decimal) and (
                 Decimal(repr(near)) == value or not self.exact and abs(value) < 2**53):
             return near
-        raise BadRows(f"column {self.labels[column]!r}: {self.shown(str(value))[:50]} would be rounded (more digits than its column "
-                      "holds, or beside floating-point values): cast it in the source, or give the column the type string "
-                      "in `types:`")
+        said = "{} would be rounded (more digits than its column holds, or beside floating-point values): cast it in the source, or " \
+               "give the column the type string in `types:`"
+        raise self._refused(column, said, self.shown(str(value))[:50])
 
     def _as(self, declared: FieldType, value: Any, column: int) -> Any:
         """``value`` as its declared type; an empty text is NULL but in a text column."""
@@ -481,8 +488,12 @@ class Rows:
         try:
             return _CONVERT[declared](value)
         except (ValueError, TypeError, ArithmeticError, LookupError):
-            raise BadRows(f"column {self.labels[column]!r}: {self.shown(str(value))[:50]!r} is not a {declared.value}"
-                          + (" with a time and a zone, or a day" if declared is FieldType.TIMESTAMP else "")) from None
+            said = f"{{}} is not a {declared.value}" + (" with a time and a zone, or a day" if declared is FieldType.TIMESTAMP else "")
+            raise self._refused(column, said, repr(self.shown(str(value))[:50])) from None
+
+    def _refused(self, column: int, said: str, value: str) -> BadRows:
+        where = f"column {self.labels[column]!r}: "
+        return BadRows(Said(where + said.format(value), bare=where + said.format("a value")))
 
     def _array(self, values: Sequence[Any], column: int) -> pa.Array:
         kinds = {type(v) for v in values} - {type(None)}

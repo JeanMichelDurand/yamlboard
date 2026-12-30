@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jeanmicheldurand.github.io/yamlboard/docs/schema/answer.json",
+  "title": "yamlboard answer",
+  "description": "What `yamlboard validate`, `check` and `test` print with `--format json`.",
+  "type": "object",
+  "required": [
+    "version",
+    "command",
+    "ok",
+    "problems",
+    "passed"
+  ],
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "Changes when a key changes or goes away; a new key may come without it"
+    },
+    "command": {
+      "enum": [
+        "validate",
+        "check",
+        "test"
+      ]
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "No problem of level `error`: the command exits 0"
+    },
+    "problems": {
+      "type": "array",
+      "description": "The errors, then the warnings",
+      "items": {
+        "type": "object",
+        "required": [
+          "level",
+          "file",
+          "line",
+          "key",
+          "report",
+          "message",
+          "allowed"
+        ],
+        "properties": {
+          "level": {
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file to correct, its path as the command was given the folder"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "The line of `key`, or of the closest key that is in the file"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The path of the key from the top of the file, list positions from 0: `result_columns.2.type`"
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `id` of the report the file holds"
+          },
+          "message": {
+            "type": "string",
+            "description": "What is wrong, in English; its words may change"
+          },
+          "allowed": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What may stand there: the names, the keys or the words. null: not a choice among a few"
+          }
+        }
+      }
+    },
+    "passed": {
+      "type": "array",
+      "description": "What was found right: a report, a file or a data test",
+      "items": {
+        "type": "object",
+        "required": [
+          "file",
+          "report",
+          "key",
+          "test"
+        ],
+        "properties": {
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file"
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `id` of the report"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The place of the data test in the file"
+          },
+          "test": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The data test, as `yamlboard test` names it"
+          }
+        }
+      }
+    }
+  }
+}

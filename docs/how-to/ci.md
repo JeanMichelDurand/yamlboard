@@ -73,6 +73,11 @@ from a CI secret through `${VAR}` in `datasources.yml`, and the job runs the pul
 GitHub template asks for required reviewers on its `staging` environment, the GitLab one for a protected variable. The
 runner must reach the staging database: in practice a runner inside its network.
 
+## In JSON, for a program
+
+`--format json`, on `validate`, `check` and `test`, prints one JSON document in place of the lines: each problem with its file, its line, the
+key it is about and what that key takes. It holds no value of the data and no secret: [what it holds](../reference/answer-json.md).
+
 ## Templates
 
 On GitHub, the [yamlboard GitHub Action](github-action.md) runs both commands and annotates each error on

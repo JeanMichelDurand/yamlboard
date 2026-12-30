@@ -47,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_va
 from pydantic import Field as F
 
 from yamlboard import arangodb, flux, neo4j, refs, times, yaml_text
+from yamlboard.said import Said
 
 log = logging.getLogger("yamlboard")
 
@@ -1546,8 +1547,9 @@ class _Client:
         message = self.clean(f"{self.where}: {message}")
         error = RestError(message.replace("\x02", "").replace("\x03", ""))
         error.told = True  # type: ignore[attr-defined]
+        kept, left = _THEIRS.subn("…", message)
+        error.without_data = kept  # type: ignore[attr-defined] — for an answer in JSON (``answers``)
         if self.readers:
-            kept, left = _THEIRS.subn("…", message)
             error.for_log = kept + (". " + LEFT_OUT.format("The API's words are", "they") if left else "")  # type: ignore[attr-defined]
         return error
 
@@ -1569,13 +1571,14 @@ class _Client:
         """Something the author should look at, in a result that is given all the same. For the log and for ``yamlboard check``:
         the API's own words are left out, as in ``error``, when a reader's values were sent."""
         text = self.clean(f"{self.where}: {message}")
+        bare = _THEIRS.sub("…", text)
         if self.readers:
             text, left = _THEIRS.subn("…", text)
             text += ". Its words are left out: they can quote the reader's values" if left else ""
         text = text.replace("\x02", "").replace("\x03", "")
         log.warning("%s", text)
         if self.notes is not None:
-            self.notes.append(text)
+            self.notes.append(Said(text, bare=bare))
 
     def warned(self, server: str, warnings: Iterator[str]) -> None:
         for text in islice(warnings, _WARNINGS):

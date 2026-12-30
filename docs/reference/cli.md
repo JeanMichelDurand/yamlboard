@@ -13,9 +13,9 @@ yamlboard assistant [FOLDER] --for TOOL...
 # drafts from Metabase's or Redash's saved SQL
 yamlboard import metabase|redash FILE [FILE …] [--out DIR] [--datasource NAME] [--database ID=NAME] [--run]
 # exit 1 if a file does not load
-yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE] [--strict]
-yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
-yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]...
+yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE] [--strict] [--format text|github|json]
+yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only] [--format text|github|json]
+yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]... [--format text|github|json]
 yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--select REPORT_ID]...
                 [--store URL] [--audit FILE] [--dry-run] [--send-people-to ADDRESS]
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
@@ -72,6 +72,8 @@ to Streamlit.
 | `store` | Makes, upgrades and empties the tables of the [storage](../how-to/storage.md); exit codes there |
 | `send` | [Sends the dashboards](../how-to/send-dashboards.md) that people asked for on the board, by email or to Slack and Teams; exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
+
+`validate`, `check` and `test` take `--format json`: [one JSON document](answer-json.md), with the file, the line and the key of each problem.
 
 ## Options and environment
 

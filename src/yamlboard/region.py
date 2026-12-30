@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from yamlboard import times, yaml_text
 from yamlboard.formats import DATE_STYLES, MONEY_STYLES, NUMBER_STYLES, DateStyle, MoneyStyle, NumberStyle
 from yamlboard.names import BOARD_FILE, BOARD_FILES, RegionError
+from yamlboard.said import of, reasons, under
 
 MONDAY = 0
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")  # as ``date.weekday()`` counts them
@@ -189,12 +190,12 @@ def load(folder: str | Path) -> Board:
     except (OSError, UnicodeDecodeError) as e:
         why = yaml_text.unread(e)
     except yaml.YAMLError as e:
-        why = str(e)
+        why = of(e)
     except TypeError as e:  # a key that is not a text
         why = f"every key is a name ({e})"
     except ValidationError as e:
-        why = yaml_text.refused(e)
-    raise RegionError(f"{path}: {why}")  # out of the except, whose error could quote the file
+        why = reasons(e)
+    raise RegionError(under(f"{path}: ", why))  # out of the except, whose error could quote the file
 
 
 def above(path: str | Path) -> Path | None:

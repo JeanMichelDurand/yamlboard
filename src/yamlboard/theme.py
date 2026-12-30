@@ -29,6 +29,7 @@ from yamlboard import yaml_text
 from yamlboard.i18n import mark
 from yamlboard.names import THEME_FILE, THEME_FILES
 from yamlboard.names import THEME_VAR as VAR
+from yamlboard.said import Said, refused
 from yamlboard.schema import color_hex, is_theme
 
 LIGHT, DARK = "light", "dark"
@@ -242,7 +243,7 @@ def load(path: str | Path) -> Theme:
         raise ThemeError(f"{path}: every key is a name ({e})") from e
     except ValidationError as e:
         problems = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg'].removeprefix('Value error, ')}" for x in e.errors())
-        raise ThemeError(f"{path}: {problems}") from e
+        raise ThemeError(Said(f"{path}: {problems}", parts=refused(e))) from e
     images = {k: _image(path, k, v) for k in ("logo", "icon") if (v := getattr(theme, k))}
     sides = {m: side.model_copy(update={"logo": _image(path, f"{m}.logo", side.logo)})
              for m in (LIGHT, DARK) if (side := getattr(theme, m)) and side.logo}
