@@ -175,12 +175,35 @@ def prepare(handler: logging.Handler) -> logging.Handler:
 
 # Who runs the pages and may log an error of theirs: Streamlit, its server, and asyncio under both.
 _PAGES_RUNNERS = ("streamlit", "uvicorn", "asyncio")
-# Settings and sign-in: the text of their errors is what an administrator needs, and holds no cell.
-_NO_CELL = ("streamlit.config", "streamlit.web.bootstrap", "streamlit.auth_util", "streamlit.web.server.starlette.starlette_auth_routes")
+# Settings and sign-in: the text of their errors is what an administrator needs, and holds no cell. Of a secrets file that
+# does not parse, Streamlit logs tomllib's error (1.68 on; nothing before): it can quote the name of a key or of a table,
+# never a value.
+_NO_CELL = ("streamlit.config", "streamlit.web.bootstrap", "streamlit.auth_util", "streamlit.runtime.secrets",
+            "streamlit.web.server.starlette.starlette_auth_routes")
 
 
 def _named(e: BaseException) -> str:
     return f"{type(e).__name__} (its text is left out: it can quote the data)"
+
+
+def _trace(e: BaseException) -> str:
+    """``e`` and what led to it, in the order ``traceback`` prints them: of each, its class and the lines of code it went
+    through, never its text nor its notes."""
+    parts: list[str] = []
+    seen: set[int] = set()
+    at: BaseException | None = e
+    while at is not None and id(at) not in seen:  # a chain can come back on itself
+        seen.add(id(at))
+        parts += [_named(at) + "\n", *reversed(traceback.format_tb(at.__traceback__)), "Traceback (most recent call last):\n"]
+        if at.__cause__ is not None:
+            at, link = at.__cause__, "The above exception was the direct cause of the following exception:"
+        elif not at.__suppress_context__:
+            at, link = at.__context__, "During handling of the above exception, another exception occurred:"
+        else:
+            at = None
+        if at is not None and id(at) not in seen:
+            parts.append(f"\n{link}\n\n")
+    return "".join(reversed(parts)).rstrip("\n")
 
 
 def without_data() -> None:
@@ -188,14 +211,19 @@ def without_data() -> None:
     it went through: pandas and Arrow quote a cell in theirs, and Streamlit logs them on standard error, at INFO too.
 
     Done where records are made, not by a filter: a logger's filter serves that logger alone, Streamlit has one per
-    module, made as the module loads, and it changes their handlers when its settings do."""
+    module, made as the module loads, and it changes their handlers when its settings do.
+
+    Not covered: what Python prints itself, with its text, past the loggers: an error nobody caught in a thread, and
+    ``warnings.warn``. Of our threads whose errors nobody reads, only the storage's purge runs SQL (``store_pg``), and none
+    of a report; the others are timers, which stop a statement or a connection and free loaded sources."""
     make = logging.getLogRecordFactory()
     if getattr(make, "without_data", False):
         return
 
     def record(name: str, *args: Any, **kwargs: Any) -> logging.LogRecord:
         out = make(name, *args, **kwargs)
-        if name.partition(".")[0] not in _PAGES_RUNNERS or name in _NO_CELL:
+        # No name: ``logging.makeLogRecord``, whatever program calls it.
+        if str(name or "").partition(".")[0] not in _PAGES_RUNNERS or name in _NO_CELL:
             return out
         if isinstance(out.msg, BaseException):
             out.msg, out.args = "%s", (out.msg,)
@@ -204,7 +232,7 @@ def without_data() -> None:
         if out.exc_info and (e := out.exc_info[1]) is not None:
             if name == "asyncio":  # its message shows the task, and the task its error
                 out.msg, out.args = "An asyncio task or callback failed", ()
-            out.exc_text = "".join(["Traceback (most recent call last):\n", *traceback.format_tb(e.__traceback__), _named(e)])
+            out.exc_text = _trace(e)
             out.exc_info = None
         return out
 
