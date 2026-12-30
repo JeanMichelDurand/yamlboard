@@ -9,7 +9,8 @@
   and returns a number. A chart that would add its results up (pie, percent, stacked with a split) says so in place of a
   wrong figure, unless the report declares the function `additive`. `yamlboard check` runs each one. See `docs/how-to/aggregations.md`.
 - **90th and 95th percentiles.** `p90` and `p95` in a field's `measures`, exact, on the databases that have a median. A field
-  offers them only when it lists them. See `docs/concepts/fields.md`.
+  offers them only when it lists them, and a chart that would add them up (pie, percent, stacked with a split) says so
+  instead. See `docs/concepts/fields.md`.
 - **KPI cards.** `chart: kpi` shows each measure as one number over the whole period, and its change since the period
   before, on a report and in a dashboard cell. A measure's `good: up` or `good: down` colours its change. See
   `docs/concepts/views.md`.

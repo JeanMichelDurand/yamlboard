@@ -198,6 +198,25 @@ def test_a_chart_that_adds_parts_up_is_refused(kind, measures, split, drawn):
     assert drawn or "Geometric mean of Amount cannot be added up" in why
 
 
+@pytest.mark.parametrize("name", ["p90", "p95"])
+def test_a_percentile_is_not_added_up_either(name):
+    r = report({}, field("amount", measures=["sum", "avg", "median", name]))
+    m = q.Measure("amount", Aggregation(name))
+    for kind, split in ((ChartType.PIE, None), (ChartType.COLUMN_PERCENT, None), (ChartType.BAR_STACKED, "channel")):
+        assert "of Amount cannot be added up" in charts.adds_up(r, kind, [m], split)
+        for released in (Aggregation.AVG, Aggregation.MEDIAN):  # drawn before 1.12, and still
+            assert charts.adds_up(r, kind, [q.Measure("amount", released)], split) is None
+    assert charts.adds_up(r, ChartType.COLUMN, [m], "channel") is None
+    view = {"rows": ["region"], "measures": [{"field": "amount", "aggregation": name}]}
+    listed = field("amount", measures=["avg", name])
+    with pytest.raises(ValidationError, match=f"{name} of 'amount' cannot be added up: use column, bar or line") as e:
+        report({}, listed, view={**view, "chart": "pie"})
+    assert "additive" not in str(e.value)  # nothing to declare: it is not the report's own
+    refused(f"view.share: {name} of 'amount' cannot be added up", {}, listed,
+            view={**view, "columns": ["channel"], "chart": "column", "share": {"values": ["web"]}})
+    assert report({}, listed, view={**view, "chart": "line"})
+
+
 @pytest.mark.parametrize("engine", ["vega", "plotly"])
 def test_no_engine_draws_a_refused_chart(engine, monkeypatch):
     import streamlit as st
