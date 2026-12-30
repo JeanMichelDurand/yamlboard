@@ -111,9 +111,10 @@ def measure_label(report: Report, m: q.Measure) -> str:
 
 
 def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Measure], color: str | None,
-            fmt: ChartFormat | None = None, x: str | None = None) -> str | None:
+            fmt: ChartFormat | None = None, x: str | None = None, x_grain: Grain | None = None,
+            color_grain: Grain | None = None) -> str | None:
     """Why a page draws no chart: it would add up a measure whose results do not add up (``query.adds_up``)."""
-    known = q.vouched(report, kind, _measures(measures), x, color)
+    known = q.vouched(report, kind, _measures(measures), x, color, x_grain, color_grain)
     if not (m := q.adds_up(report, kind, _measures(measures), color is not None, fmt, known)):
         return None
     shape = {ChartType.PIE: "A pie", ChartType.DONUT: "A donut", ChartType.AREA: "A split area chart"}.get(
@@ -128,11 +129,12 @@ UNSTACKED = {ChartType.COLUMN_STACKED: ChartType.COLUMN, ChartType.COLUMN_PERCEN
 
 
 def instead(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure], color: str | None,
-            fmt: ChartFormat) -> tuple[ChartType, ChartFormat, str | None]:
+            fmt: ChartFormat, x_grain: Grain | None = None,
+            color_grain: Grain | None = None) -> tuple[ChartType, ChartFormat, str | None]:
     """The chart and the format that draw ``df``, the rows before ``fill``, without a false total, and what the page says
     of it; as they are, and None, when what is added up does add up. A stack of one part a bar has no total: it stays. A
     chart that ``adds_up`` refuses is left to its message."""
-    known = q.vouched(report, kind, measures, x, color)
+    known = q.vouched(report, kind, measures, x, color, x_grain, color_grain)
     parts = q.added(kind, measures, color is not None, fmt)
     wrong = [m for m in parts if not q.summed(report, m) and m not in known]
     if not wrong or q.adds_up(report, kind, measures, color is not None, fmt, known):
@@ -533,7 +535,7 @@ def can_sort(report: Report, kind: ChartType, x: str | None) -> bool:
 
 
 def by_value(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
-             fmt: ChartFormat, color: str | None = None) -> list[str] | None:
+             fmt: ChartFormat, color: str | None = None, color_grain: Grain | None = None) -> list[str] | None:
     """The row groups, as text, from the highest ``measure`` to the lowest; None: the chart keeps the field's order.
     With a split, a row group's value is its parts' sum, or the highest of them for a measure that does not add up (an
     average, a distinct count). Equal ones stay in the field's order, those with no value go last."""
@@ -541,7 +543,7 @@ def by_value(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure:
         return None
     y = pd.to_numeric(df[measure.alias]).astype(float)
     groups = y.groupby(df[x], dropna=False, sort=True)  # the field's order, the empty group last
-    summed = q.summed(report, measure) or measure in q.vouched(report, kind, [measure], x, color)
+    summed = q.summed(report, measure) or measure in q.vouched(report, kind, [measure], x, color, None, color_grain)
     whole = groups.sum(min_count=1) if summed else groups.max()
     whole = whole.sort_values(ascending=False, kind="stable", na_position="last")
     return _text(whole.index.to_series(), False, None).drop_duplicates().tolist()
@@ -670,7 +672,7 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     """
     measures = _measures(measure)
     fmt = fmt or ChartFormat()
-    order = by_value(df, kind, report, x, measures[0], fmt, color)
+    order = by_value(df, kind, report, x, measures[0], fmt, color, color_grain)
     if order is not None:  # by its text, as the order names it: ``picked`` reads it back
         df = df.assign(**{x: _text(df[x], False, None)})
     if keeps_split(kind, measures, color):

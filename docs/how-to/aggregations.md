@@ -117,7 +117,9 @@ view:
 
 It keeps the chart, its total and its share line, on the report's page, in a dashboard, a saved view or a link, for the
 measures of the view divided by the field the view divides them by. A reader who splits by another field gets the other
-chart: you said nothing of that one. It also lifts the refusal of a function of your own for this view alone, where
+chart: you said nothing of that one. Divided by a date, it holds at the grain written in `view.grains` and at the coarser
+ones: a customer of one month only is of one quarter only, but may come on two days. Weeks fit in no month, quarter or year,
+and without a grain in the view it does nothing. It also lifts the refusal of a function of your own for this view alone, where
 `additive` does for every chart. It does nothing for `median`, `p90` and `p95`.
 
 A report whose `view` opens on a refused chart does not load. Nor does a report with

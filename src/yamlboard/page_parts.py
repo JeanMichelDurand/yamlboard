@@ -113,10 +113,10 @@ def view_chart(report: Report, df: pd.DataFrame, params: dict[str, Any]) -> None
         df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in shown})
         fmt = view.chart_format()
         span = q.timeframe(report, x, params, filters) if x_grain else None
-        kind, fmt, note = charts.instead(df, view.chart, report, x, shown, color, fmt)
+        color_grain = q.default_grain(report, color, params, filters) if color else None
+        kind, fmt, note = charts.instead(df, view.chart, report, x, shown, color, fmt, x_grain, color_grain)
         filled = charts.fill(df, kind, report, x, shown, color, x_grain, fmt.empty, span, trim=fmt.trim_empty)
-        chart_engine.show(df if filled is None else filled, kind, report, x, shown, color, x_grain,
-                                     color and q.default_grain(report, color, params, filters), fmt=fmt)
+        chart_engine.show(df if filled is None else filled, kind, report, x, shown, color, x_grain, color_grain, fmt=fmt)
         if note:
             st.caption(note)
     elif not view.rows:

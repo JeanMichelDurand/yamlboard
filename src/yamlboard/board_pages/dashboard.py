@@ -1087,7 +1087,8 @@ def draw(p: Pending, future: Future) -> list[tuple[str, list[str]]] | None:
         return None
     x, color = rows[0], columns[0] if columns else None
     span = q.timeframe(report, x.field, p.params, plan.filters) if x.grain else None
-    kind, fmt, note = charts.instead(df, plan.kind, report, x.field, plan.shown, color and color.field, plan.fmt)
+    kind, fmt, note = charts.instead(df, plan.kind, report, x.field, plan.shown, color and color.field, plan.fmt,
+                                    x.grain, color and color.grain)
     plan = replace(plan, kind=kind, fmt=fmt, measures=plan.shown)
     df, said = charts.add_share(df, plan.kind, report, x.field, plan.shown, color and color.field, plan.fmt, truncated)
     said = [note, *said] if note else said

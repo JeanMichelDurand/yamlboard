@@ -804,7 +804,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         said: list[str] = []
         as_kind = kind  # the chart drawn: another than the one picked where that would show a false total
         if charted:
-            as_kind, fmt, note = charts.instead(df, kind, report, x.field, shown, color and color.field, fmt)
+            as_kind, fmt, note = charts.instead(df, kind, report, x.field, shown, color and color.field, fmt,
+                                                x.grain, color and color.grain)
             chart_df, said = charts.add_share(df, as_kind, report, x.field, shown, color and color.field, fmt, truncated)
             said = [note, *said] if note else said
             span = q.timeframe(report, x.field, params, filters) if x.grain and fields[x.field].type.temporal else None

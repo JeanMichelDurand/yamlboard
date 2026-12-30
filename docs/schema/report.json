@@ -3298,7 +3298,7 @@
         },
         "parts_add_up": {
           "default": false,
-          "description": "The parts of this view's chart do add up, for a measure that does not in general (`count_distinct` of things that are in one part each): keep its pie, its stack or its share line. Never for `median`, `p90` or `p95`",
+          "description": "The parts of this view's chart do add up, for a measure that does not in general (`count_distinct` of things that are in one part each): keep its pie, its stack or its share line. Divided by a date: at its grain in `grains` and coarser ones. Never for `median`, `p90` or `p95`",
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",

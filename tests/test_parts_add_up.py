@@ -22,6 +22,7 @@ from yamlboard.schema import (
     ChartFormat,
     ChartType,
     Empty,
+    Grain,
     Report,
     Series,
     Share,
@@ -216,6 +217,68 @@ def test_the_yaml_of_what_the_board_shows():
     assert "parts_add_up" not in settings.view_of({}, report())
 
 
+D, W, M, Q, Y = Grain.DAY, Grain.WEEK, Grain.MONTH, Grain.QUARTER, Grain.YEAR
+
+
+@pytest.mark.parametrize("said, held", [(D, {D, W, M, Q, Y}), (W, {W}), (M, {M, Q, Y}), (Q, {Q, Y}), (Y, {Y}), (None, set())])
+def test_the_word_holds_at_the_views_grain_and_coarser_ones(said, held):
+    """Who came in one month only came in one quarter, and may have come on two days. No grain: nobody knows what they saw."""
+    grains = {"grains": {"day": said.value}} if said else {}
+    pie = report(rows=["day"], columns=[], chart="pie", parts_add_up=True, **grains)
+    split = report(columns=["day"], parts_add_up=True, **grains)
+    days = pd.DataFrame({"cat": ["a", "a"], "day": pd.to_datetime(["2026-01-01", "2027-01-01"]), PEOPLE.alias: [2, 3]})
+    sort = ChartFormat(sort_by_value=True)
+    two = pd.DataFrame({"cat": ["a", "b", "b"], "day": days["day"][[0, 0, 1]].tolist(), PEOPLE.alias: [5, 3, 4]})
+    for grain in Grain:
+        kept = grain in held
+        assert bool(q.vouched(pie, ChartType.PIE, [PEOPLE], "day", None, grain)) is kept, grain
+        kind, _, note = charts.instead(days, ChartType.PIE, pie, "day", [PEOPLE], None, ChartFormat(), grain)
+        assert (kind is ChartType.PIE and note is None) is kept
+        kind, _, note = charts.instead(days, ChartType.COLUMN_STACKED, split, "cat", [PEOPLE], "day", ChartFormat(), None, grain)
+        assert (kind is ChartType.COLUMN_STACKED and note is None) is kept
+        order = charts.by_value(two, ChartType.COLUMN_STACKED, split, "cat", PEOPLE, sort, "day", grain)
+        assert order == (["b", "a"] if kept else ["a", "b"])
+    assert not q.vouched(pie, ChartType.PIE, [PEOPLE], "day", None)  # a caller that does not say
+
+
+def test_the_only_grain_of_a_date_needs_no_word():
+    fields = [{**f, "grains": ["month"]} if f["name"] == "day" else f for f in YAML["fields"]]
+    r = Report.model_validate({**YAML, "fields": fields, "view": {**YAML["view"], "rows": ["day"], "columns": [], "chart": "pie",
+                                                                "parts_add_up": True}})
+    assert q.view_note(r) is None and q.vouched(r, ChartType.PIE, [PEOPLE], "day", None, M)
+
+
+def test_an_own_aggregation_by_date_needs_the_grain():
+    view = {"rows": ["day"], "columns": [], "chart": "pie", "parts_add_up": True, "measures": [{"field": "n", "aggregation": "gm"}]}
+    doc = {**YAML, "aggregations": OWN, "fields": [{**f, "measures": [*AGGS, "gm"]} if f["name"] == "n" else f for f in YAML["fields"]]}
+    with pytest.raises(ValueError, match=r"needs the grain they add up at: view\.grains\.day"):
+        Report.model_validate({**doc, "view": view})
+    r = Report.model_validate({**doc, "view": {**view, "grains": {"day": "month"}}})
+    gm = q.view_measures(r)
+    assert charts.adds_up(r, ChartType.PIE, gm, None, None, "day", M) is None
+    assert "cannot be added up" in charts.adds_up(r, ChartType.PIE, gm, None, None, "day", D)
+
+
+def test_the_yaml_keeps_the_word_at_its_grain():
+    r = report(rows=["day"], columns=[], chart="pie", grains={"day": "month"}, parts_add_up=True)
+    for grain, kept in ((M, True), (Y, True), (D, False), (W, False)):
+        assert ("parts_add_up" in settings.view_of({"r:grain:day": grain}, r)) is kept, grain
+
+
+@pytest.mark.parametrize("name, proposed", [("count_distinct", True), ("avg", False), ("min", False), ("max", False), ("median", False)])
+def test_validate_proposes_the_key_where_parts_can_add_up(name, proposed):
+    note = q.view_note(report(chart="area", rows=["day"], measures=[{"field": "n", "aggregation": name}]))
+    assert note.startswith("view.chart: the parts of an area chart are added up")
+    assert note.endswith("; if these parts do add up, set view.parts_add_up: true" if proposed else "it is drawn as another chart")
+
+
+def test_validate_asks_for_the_grain():
+    pie = {"rows": ["day"], "columns": [], "chart": "pie"}
+    assert q.view_note(report(**pie)).endswith("set view.parts_add_up: true and view.grains.day")
+    assert q.view_note(report(**pie, parts_add_up=True)).endswith("if these parts do add up, set view.grains.day")
+    assert q.view_note(report(**pie, parts_add_up=True, grains={"day": "month"})) is None
+
+
 # --- the command line and the pages --------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -290,6 +353,14 @@ def test_the_page(folder):
     assert not at.exception and said(at) == [SIDE_BY_SIDE]  # a value may be there on two days
 
 
+def test_a_reader_picks_a_finer_grain(folder):
+    write(folder, rows=["day"], columns=[], chart="pie", grains={"day": "month"}, parts_add_up=True)
+    at = board()
+    for grain, lines in ((M, []), (D, ["Distinct count of N does not add up: drawn as columns, not as a pie."]), (Y, [])):
+        at.selectbox(key="r:grain:day").set_value(grain).run()
+        assert not at.exception and said(at) == lines and ('"arc"' in json.dumps(specs(at))) is (not lines)
+
+
 def test_a_link_and_a_saved_view(folder):
     link = {"report": "R", "r:chart": "Stacked bar"}
     saved = json.dumps({"yamlboard_settings": 1, "reports": {"r": {"chart": "bar-stacked"}}})
@@ -311,6 +382,16 @@ def test_a_dashboard(folder):
     at = board(page="board_pages/dashboard.py")
     assert len(specs(at)) == 3
     assert said(at) == [SIDE_BY_SIDE, "Distinct count of N does not add up: drawn as bars, not as a donut."]
+
+
+def test_a_dashboards_grain(folder):
+    write(folder, rows=["day"], columns=[], chart="pie", grains={"day": "month"}, parts_add_up=True)
+    (folder / "dashboards").mkdir()
+    for grain, lines in (("month", []), ("week", ["Distinct count of N does not add up: drawn as columns, not as a pie."])):
+        (folder / "dashboards" / "d.json").write_text(json.dumps(
+            {"yamlboard_dashboard": 1, "name": "D", "settings": {"grain": grain}, "cells": [{"report": "r"}]}))
+        st.cache_resource.clear()
+        assert said(board(page="board_pages/dashboard.py")) == lines
 
 
 @pytest.mark.parametrize("name, whole", [("sum", [6, 5]), ("avg", [1.5, 5]), ("min", [1, 5]), ("max", [3, 5]), ("median", [1, 5]),

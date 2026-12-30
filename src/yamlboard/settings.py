@@ -43,6 +43,7 @@ from yamlboard.schema import (
     Empty,
     FieldDef,
     FieldType,
+    Grain,
     Parameter,
     ParamRange,
     Report,
@@ -416,7 +417,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
     if v.parts_add_up:  # said of the view's own parts: not of others the board shows now
         kind = ChartType(out["chart"])
         alone = "columns" not in out or (len(ms) > 1 and not out.get("split_first"))
-        if same_parts(report, kind, ms, row, None if alone else col):
+        by = {f: Grain(g) for f, g in grains.items()}
+        if same_parts(report, kind, ms, row, None if alone else col, by.get(row), by.get(col)):
             out["parts_add_up"] = True
     if fmt.share and "columns" in out:
         split = fields[col]
