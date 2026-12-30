@@ -91,7 +91,7 @@ account**: yamlboard rolls back every statement, except on ClickHouse and Trino,
 | SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 | Real, in CI |
 | Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does | Real, in CI |
 | REST APIs | none | [REST APIs](../how-to/rest-api.md), [ServiceNow](../how-to/servicenow.md), [GraphQL](../how-to/graphql.md) | An entry with `api`, read through `sources` | **Not on a real service**: a stand-in server |
-| InfluxDB 3 and 2 | none | [InfluxDB](../how-to/influxdb.md) | An entry with `api`, read through `sources`: `influx_sql` for InfluxDB 3, `flux` for InfluxDB 2 | Real, by hand: InfluxDB 3 Core 3.12, InfluxDB OSS 2.10. Not on InfluxDB Cloud |
+| InfluxDB 3 and 2 | none | [InfluxDB](../how-to/influxdb.md) | An entry with `api`, read through `sources`: `influx_sql` for InfluxDB 3, `flux` for InfluxDB 2 | Real, in CI: InfluxDB 3 Core and InfluxDB OSS 2. Not on InfluxDB Cloud |
 | Neo4j | none | [Neo4j](../how-to/neo4j.md) | An entry with `api`, read in Cypher through `sources` | Real, in CI: Community 5.26 and 2026.11. **Not** on Aura, Enterprise or a cluster |
 | ArangoDB | none | [ArangoDB](../how-to/arangodb.md) | An entry with `api`, read in AQL through `sources` | Real, in CI: 3.11 and 3.12, one server. **Not** on a cluster or its cloud |
 

@@ -225,7 +225,7 @@ def freeze(examples: Path) -> None:
                 (out / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, out / name)
                 new.append(name)
-    ids = {(name.parent.as_posix(), (yaml.safe_load((examples / name).read_text(encoding="utf-8")) or {}).get("id"))
+    ids = {(next(r for r in ROOTS if name.is_relative_to(r)), (yaml.safe_load((examples / name).read_text(encoding="utf-8")) or {}).get("id"))
            for name in new if name.suffix == ".yml"}
     offers = {}
     for root in ROOTS if new else ():

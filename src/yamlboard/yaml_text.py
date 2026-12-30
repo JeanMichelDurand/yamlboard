@@ -69,10 +69,10 @@ def unread(e: OSError | UnicodeDecodeError) -> str:
 
 
 def key(name: Any) -> str:
-    """A key as an error may show it: its first word. In ``{type: slack, webhook:https://...}`` YAML takes the last one whole,
+    """A key as an error may show it: what comes before a colon or an equals sign. In ``{type: slack, webhook:https://...}`` YAML takes the last one whole,
     address included, for a key."""
     text = str(name)
-    word = re.split(r"[^\w-]", text, maxsplit=1)[0]
+    word = re.split("[:=]", text, maxsplit=1)[0]
     return text if word == text else f"{word}… (a space is missing after a colon?)"
 
 

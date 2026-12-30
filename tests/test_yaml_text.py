@@ -149,8 +149,28 @@ def test_the_commands(tmp_path, capsys, name, fmt, command):
         assert "mapping values are not allowed here, line 2" in out
 
 
+def test_a_name_of_the_files_own_is_whole(tmp_path):
+    (tmp_path / "access.yml").write_text("providers: [corp]\nrights: {Sales team: 1, finance.eu: 1}\n", "utf-8")
+    with pytest.raises(access.AccessError) as e:
+        access.load(tmp_path)
+    assert "rights.Sales team" in str(e.value) and "rights.finance.eu" in str(e.value)
+
+
+@pytest.fixture
+def logs_anew():
+    """The log set up by the test alone: its handlers hold the standard error of the test that made them."""
+    log = logging.getLogger("yamlboard")
+    held, state, propagate, level = log.handlers[:], getattr(log, "_yamlboard_setup", False), log.propagate, log.level
+    log.handlers[:], log._yamlboard_setup = [], False
+    yield
+    for h in log.handlers:
+        h.close()
+    log.handlers[:], log._yamlboard_setup, log.propagate = held, state, propagate
+    log.setLevel(level)
+
+
 @pytest.mark.parametrize("name", ["datasources.yml", "access.yml", "theme.yml", "board.yml", "r.yml", "snippets/sources.yml", "channels.yml"])
-def test_the_board(tmp_path, monkeypatch, caplog, capfd, name):
+def test_the_board(tmp_path, monkeypatch, caplog, capfd, logs_anew, name):
     import streamlit as st
     from streamlit.testing.v1 import AppTest
 
@@ -172,5 +192,7 @@ def test_the_board(tmp_path, monkeypatch, caplog, capfd, name):
         assert any("mapping values are not allowed here, line 2" in s for s in shown), shown
     quiet("\n".join(shown) + json.dumps([str(x.proto) for x in at.exception]))
     quiet(caplog.text + "".join(capfd.readouterr()))
-    for file in logs.rglob("*") if logs.is_dir() else ():
+    files = [f for f in logs.rglob("*") if f.is_file()]
+    assert files
+    for file in files:
         quiet(file.read_text("utf-8"))
