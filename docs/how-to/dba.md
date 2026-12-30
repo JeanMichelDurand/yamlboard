@@ -1,12 +1,12 @@
 ---
 title: "Reports for a DBA"
-description: "Ready-made yamlboard reports and a dashboard for a DBA: sessions, who blocks whom, unused indexes, foreign keys without an index, bloat, heaviest statements, long transactions and space."
+description: "Ready-made yamlboard reports and dashboards for a DBA on PostgreSQL and Oracle: sessions, who blocks whom, unused indexes, foreign keys without an index, CPU, bloat, heaviest SQL and space."
 ---
 
 # Reports for a DBA
 
 [`examples/dba`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/dba) holds a folder per database: about
-a dozen reports and a dashboard that shows the state of the server. They read the database's own views and never your
+a dozen reports and a dashboard that shows the state of the server, for [PostgreSQL](#postgresql) and [Oracle](#oracle). They read the database's own views and never your
 tables, with an account that can do nothing else.
 
 !!! warning "SQL text and user names"
@@ -112,3 +112,84 @@ The reports run on PostgreSQL 14, 17 and 18, with the account of `setup.sql`, on
 sessions, eight kinds of indexed and unindexed foreign keys, unused, duplicate, redundant and invalid indexes, a table with 90 %
 of its rows deleted, each next to healthy ones that must not be reported. Not tested: a managed service (RDS, Azure, Cloud SQL),
 a server under real load, a replica, and a table near wraparound.
+
+## Oracle
+
+!!! warning "Not tested on 19c"
+    The reports are written for Oracle Database 19c and later, with no syntax newer than 19c. They were run on **Oracle Free
+    23.26 only**, never on 19c. Run `yamlboard check` first, and tell us what fails.
+
+Run `setup.sql` as SYS, in the database or the pluggable database you follow. It asks for the account's password:
+
+```bash
+sqlplus sys@//db.internal:1521/ORCLPDB1 as sysdba @examples/dba/oracle/setup.sql
+```
+
+It creates the user `yamlboard_dba` with `create session` and `read` on each view the reports use, by name: 32 views, no role, no
+`select any`. `read` is `select` without the right to lock rows. Then write the address in `datasources.yml` and open the board:
+
+```bash
+export DBA_ORA_PASSWORD=...
+rm -r examples/dba/oracle/diagnostics_pack examples/dba/oracle/licence_to_confirm   # unless you use them: see below
+yamlboard check examples/dba/oracle
+yamlboard run examples/dba/oracle
+```
+
+| Report | What it finds |
+|---|---|
+| Sessions | Who is connected, active, blocked, waiting, idle, idle in a transaction, by user, program, machine and wait class, with the CPU of each |
+| Locks and blocked sessions | Who blocks whom, on what, for how long, and the SQL of each. Opens on a [graph](../concepts/views.md#graphs) |
+| Long transactions | Open transactions with the undo they hold, and distributed ones left in doubt |
+| CPU since startup | The server's processor time: this database's sessions, its background, other processes, idle |
+| Heaviest SQL | CPU, elapsed time, waits and reads of the statements still in memory |
+| Instance ratios | Cache hits, chained rows read, hard parses, sorts on disk |
+| Indexes | Unusable, duplicate and redundant ones, those with no use recorded, and the largest |
+| Foreign keys without an index | With the table's size and the parent rows deleted |
+| Space allocated against space used | An estimate of the empty space in each table |
+| Tablespaces | Used and free space, room to grow, and how cut up the free space is |
+| Largest tables and indexes | What takes the space |
+| Statistics out of date | The tables Oracle marks as stale, or without statistics |
+| Redo log switches | Hour by hour: the one history the base pack has |
+| Invalid objects, RMAN backups | What no longer compiles; the backup jobs the control file remembers |
+
+In a pluggable database the views show that one. On a cluster (RAC) sessions, SQL and CPU cover every instance; this was
+written for it and not tested on one.
+
+### Licences
+
+Reading some views needs the Oracle **Diagnostics Pack**, a paid option, whatever the tool. The base reports, the dashboard and
+`setup.sql` never touch them; a test checks it. Two folders are apart, and the account cannot read their views until you grant
+them (each file gives the statement):
+
+- `diagnostics_pack/`: *Active sessions* (`V$ACTIVE_SESSION_HISTORY`) and *Tablespace growth* (`DBA_HIST_` views). For databases with
+  the licence.
+- `licence_to_confirm/`: *CPU in the last hour*, from `V$SYSMETRIC_HISTORY`. We could not read what Oracle's licensing guide says of
+  this view, so check before you use it. It is empty in a pluggable database: connect to the root.
+
+### Before you act on a finding
+
+- **CPU since startup** is an average since the instance started: this morning's peak does not show in it.
+- **No use recorded** on an index is a hint. Oracle records the use of indexes by samples, does not say since when, and does not
+  count the checks of foreign keys. Make the index invisible for a full business cycle before you drop it.
+- **A foreign key without an index**: when a parent row is deleted, Oracle 19c locks the whole child table. On 23.26 we saw it wait
+  only for child rows not yet committed. An index serves the key when the key's columns come first in it, in any order. A bitmap,
+  invisible or unusable index does not count.
+- **Empty space** is an estimate from the last statistics, shown beside it. It costs only when the table is read in full or when
+  something else needs the space. Chained rows are counted by `ANALYZE TABLE` only, never by `DBMS_STATS`, so that column is mostly
+  empty. Do not reorganise tables or rebuild indexes by habit.
+
+### Load on the server
+
+Measured on Oracle Free 23.26 with 1,500 small tables, 4,500 indexes and 1,500 foreign keys, idle, on 2026-12-30: *Foreign keys* 2.6 s,
+the others under 1 s. Sessions, locks and long transactions read memory only.
+
+*Indexes*, *Space allocated*, *Largest tables* (`DBA_SEGMENTS`) and *Tablespaces* (`DBA_FREE_SPACE`, slow when the recycle bin is
+full) are the **heavy** ones on a database with hundreds of thousands of segments. *RMAN backups* is slow when the control file
+holds a long history. Give them a longer [`cache`](cache.md), or take them off the dashboard.
+
+### What was tested
+
+On Oracle Free 23.26, in a pluggable database, with the account of `setup.sql`: a chain of blocked sessions, a table lock, nine
+foreign keys, eight indexes, a table with 90 % of its rows deleted, stale and missing statistics, an invalid view, each next to
+healthy ones that must not be reported. Not tested: 19c, a cluster, a database that is not a container, a backup (the RMAN report
+was only seen empty), a transaction left in doubt, a real load.
