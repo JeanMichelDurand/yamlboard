@@ -52,7 +52,7 @@ class DashboardMail(Message):
         if not self.look:
             return ""
         name = escape(self.look.title)
-        return (f'<p style="margin:0 0 16px"><img src="cid:logo" alt="{name}" height="32" style="height:32px;border:0"></p>'
+        return (f'<p style="margin:0 0 16px"><img src="cid:logo@yamlboard" alt="{name}" height="32" style="height:32px;border:0"></p>'
                 if self.images() else f'<p style="margin:0 0 16px;font-size:16px;font-weight:600">{name}</p>')
 
     def _button(self) -> str:
@@ -75,6 +75,8 @@ class DashboardMail(Message):
         if self.link:
             out.append(tr("Open the dashboard: {link}", link=self.link))
         out.append(self._foot().replace("*", '"'))
+        if self.look and self.look.footer:
+            out.append(self.look.footer)
         return "\n\n".join(out)
 
     def html(self) -> str:

@@ -315,13 +315,14 @@ def test_an_email_has_the_boards_logo_and_colours(tmp_path, smtp, monkeypatch):
     c.deliver("mail", _mail(look))
     [mail] = smtp.sent
     assert mail.get_content_type() == "multipart/alternative" and mail.get_body(("plain",)).get_content().startswith("Week")
+    assert mail.get_body(("plain",)).get_content().rstrip().endswith("<Internal>")
     html = mail.get_body(("html",)).get_content()
-    for part in ('src="cid:logo" alt="North &amp; co"', "background:#0b6b63;color:#ffffff", "color:#102030", "background:#f0f5f4",
+    for part in ('src="cid:logo@yamlboard" alt="North &amp; co"', "background:#0b6b63;color:#ffffff", "color:#102030", "background:#f0f5f4",
                  "solid #334455", "&lt;Internal&gt;"):
         assert part in html, part
     assert "http" not in html.replace("https://b.example.com/", "")  # nothing is loaded from elsewhere
     [logo] = [p for p in mail.walk() if p.get_content_maintype() == "image"]
-    assert (logo["Content-ID"], logo.get_content_type(), logo.get_content_disposition()) == ("<logo>", "image/png", "inline")
+    assert (logo["Content-ID"], logo.get_content_type(), logo.get_content_disposition()) == ("<logo@yamlboard>", "image/png", "inline")
     assert logo.get_content() == (tmp_path / "logo.png").read_bytes()
 
 

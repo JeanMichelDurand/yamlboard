@@ -121,7 +121,7 @@ class Message:
         return None
 
     def images(self) -> Mapping[str, File]:
-        """The images ``html()`` shows, by the name its ``cid:`` addresses give them."""
+        """The images ``html()`` shows, by name: ``cid:<name>@yamlboard`` is its address there."""
         return {}
 
     def subject(self) -> str:
