@@ -1,6 +1,6 @@
 ---
 name: yamlboard
-description: Install yamlboard and write its files, that is SQL reports in YAML, dashboards in JSON and datasources, and move questions, charts and dashboards to it from another BI tool. Use when the user names yamlboard, asks for a report, chart, KPI or dashboard in a project that has yamlboard files (report YAML files beside a datasources.yml), or wants to migrate from Metabase, Redash or another BI tool to yamlboard.
+description: Install yamlboard and write its files, that is SQL reports in YAML, dashboards in JSON and datasources, and move questions, charts and dashboards to it from another BI tool. Use when the user names yamlboard, asks for a report, chart, KPI or dashboard in a project that has yamlboard files (report YAML files beside a datasources.yml), or wants to migrate from Metabase, Redash, Power BI, Tableau, Superset, a Dash or Streamlit app or another BI tool to yamlboard.
 license: MIT
 ---
 
@@ -19,7 +19,8 @@ reports. The files live in a folder, usually in git.
 | Write or change a report | [references/report.md](references/report.md) |
 | Put charts side by side | [references/dashboard.md](references/dashboard.md) |
 | Check files, read an error, compare figures | [references/check.md](references/check.md) |
-| Move from another BI tool | [references/migrate.md](references/migrate.md) |
+| Move from another BI tool | [references/migrate.md](references/migrate.md), then the page of the tool |
+| What is particular to one tool | [Power BI](references/migrate-power-bi.md), [Tableau](references/migrate-tableau.md), [Superset](references/migrate-superset.md), [a Dash or Streamlit app](references/migrate-python-app.md) |
 
 ## Work in this loop
 

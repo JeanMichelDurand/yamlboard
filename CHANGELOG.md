@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Compare a migrated report with the one it replaces.** `yamlboard compare REPORT OLD` puts a report beside the old tool's CSV or
+  Excel export, a SQL query or another report: the same rows and totals, or the list of differences. It says what it did not compare, and gives
+  *not proved*, never *same*, when a side looks cut by a row limit. Exit code 0 (same), 1 (different), 2 (not compared) or 3 (not proved) for CI, and `--audit` as in
+  `export`. The days and weeks are those of `board.yml`. See `docs/how-to/compare-reports.md`.
+- **Guides to move from Power BI, Tableau, Superset, and an in-house Dash or Streamlit app**: what to collect, one question to one report, the filters,
+  the charts and the rights, what does not carry over, the comparison, and turning the old tool off. The assistants' instructions
+  (`yamlboard assistant`) have the same text. No tool translates DAX or Tableau's calculations: they are rewritten in SQL. See `docs/how-to/migrate.md`.
+
+### Fixed
+- `yamlboard import redash` drafts a report that opens on the dates saved with a date range. It opened on the last 7 days, and `check` and
+  `export` read these too. To keep the choice of periods, add `ranges` to the draft: the import prints the line.
+
 ## 1.14.0 (2026-12-31)
 
 ### Added

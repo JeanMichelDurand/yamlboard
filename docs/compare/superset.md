@@ -31,4 +31,5 @@ Read on 2026-12-30, in its public repository: each statement links the file it c
 
 - Reports are code: written in files, reviewed in a pull request, checked by [`yamlboard validate`](../how-to/ci.md).
 - What a reader may filter, group or sum should stand in the same file as the SQL, and be reviewed with it.
+- You want to leave Superset: [how to move](../how-to/migrate-superset.md).
 - You want one Python package or one [Docker image](../how-to/docker.md). A board can run with no database of its own.

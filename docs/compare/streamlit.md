@@ -30,7 +30,7 @@ So this is not a choice between two products, but between two amounts of work.
 ## Use yamlboard when
 
 - The page is "this SQL, explorable": the same pattern repeated for many reports.
-- You want each report to be a small reviewable file, not a script.
+- You want each report to be a small reviewable file, not a script. To move an app you have: [how to](../how-to/migrate-python-app.md).
 
 A report's view can still be taken further in Python: the [library](../reference/library.md) builds and runs the same
 queries without the board.

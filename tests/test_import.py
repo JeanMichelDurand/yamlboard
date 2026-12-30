@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import date
 
 import duckdb
 import pytest
 import yaml
 from sqlalchemy import text
 
-from yamlboard import cli, discover, import_cmd
+from yamlboard import cli, dashboards, discover, import_cmd
 from yamlboard import engine as engines
 from yamlboard import query as q
 from yamlboard.import_cmd import Unconvertible, Variable, convert_sql, select_names
@@ -179,7 +180,8 @@ def test_redash_queries_run_and_what_they_lost_is_said(shop, capsys):
                  "period.start is named period_start"):
         assert note in said
     by = reports["by-product"]
-    assert [(r.start, r.end) for r in by.ranges] == [("period_start", "period_end")]
+    assert not by.ranges and "period: opens on its saved dates, 2026-12-01 to 2026-12-10" in said
+    assert "add `ranges: [{start: period_start, end: period_end}]`" in said
     for name, values in (("by-product", ()), ("many", ("-p", "p=Book", "-p", "d=2026-12-02"))):
         alone = shop / name  # a folder of its own: its parameters are its own
         alone.mkdir()
@@ -300,6 +302,44 @@ def test_only_a_redash_range_becomes_a_period():
     reports = only(pair, period).reports
     assert "ranges" not in reports["pair"]
     assert reports["period"]["ranges"] == [{"start": "p_start", "end": "p_end"}]
+
+
+def test_saved_dates_are_those_the_report_opens_on(shop, capsys):
+    """On the board, in a dashboard and in an export without -p: not the last 7 days."""
+    query = redash("days", "select \"day\", id from orders where \"day\" between '{{p.start}}' and '{{p.end}}'",
+                   {"name": "p", "type": "date-range", "value": {"start": "2026-12-03", "end": "2026-12-04"}})
+    (shop / "q.json").write_text(json.dumps([query]), "utf-8")
+    out = shop / "reports"
+    assert cli.main(["import", "redash", str(shop / "q.json"), "--out", str(out), "--run"]) == 0
+    assert cli.main(["export", "days", "--reports", str(out), "--view", "detail", "--format", "csv", "-o", str(shop / "o.csv"),
+                     "--log-dir", str(shop / "logs")]) == 0
+    lines = (shop / "o.csv").read_text("utf-8").splitlines()[1:]
+    assert len(lines) == 10 and {line[:10] for line in lines} == {"2026-12-03", "2026-12-04"}
+    report = load_reports(out)[0]["days"]
+    plan = dashboards.plan(dashboards.Cell("days"), report)
+    assert plan.raw_params == {"p_start": date(2026, 12, 3), "p_end": date(2026, 12, 4)}
+
+
+def test_a_range_with_hours_and_one_that_ends_before_it_starts_are_said():
+    def notes(kind, start, end):
+        drafted = only(redash("q", "select a from t where d between '{{p.start}}' and '{{p.end}}'",
+                              {"name": "p", "type": kind, "value": {"start": start, "end": end}}))
+        return "ranges" in drafted.reports["q"], " ".join(drafted.notes["q"])
+
+    ranges, said = notes("datetime-range", "2026-12-01", "2026-12-10")  # hours, saved as plain days
+    assert ranges and "p: opens on a period ending now, not on its saved times" in said
+    ranges, said = notes("date-range", "2026-12-10", "2026-12-01")
+    assert not ranges and "its saved end, 2026-12-01, is before its start, 2026-12-10" in said
+
+
+@pytest.mark.parametrize("kind, value, ranges, said", [
+    ("date-range", {"start": "2026-12-01", "end": "2026-12-10"}, False, "opens on its saved dates"),
+    ("date-range", "d_last_month", True, "no default"), ("date-range", {"start": "2026-12-01"}, True, "no default"),
+    ("datetime-range", {"start": "2026-12-01 08:00", "end": "2026-12-10 18:30"}, True, "is not kept")])
+def test_a_range_without_two_saved_days_stays_a_period(kind, value, ranges, said):
+    drafted = only(redash("q", "select a from t where d between '{{p.start}}' and '{{p.end}}'", {"name": "p", "type": kind, "value": value}))
+    assert ("ranges" in drafted.reports["q"]) is ranges
+    assert said in " ".join(drafted.notes["q"]), drafted.notes
 
 
 GOOD = {"id": 99, "name": "good", "query": "select 1 as n"}

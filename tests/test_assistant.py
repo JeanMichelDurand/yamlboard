@@ -3,6 +3,7 @@ writes them without losing what their owner changed."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -61,10 +62,35 @@ def test_every_page_is_named_by_skill_md():
     assert {n for n in FILES if n != "SKILL.md"} <= set(re.findall(r"\]\((references/[a-z-]+\.md)", FILES["SKILL.md"]))
 
 
+def _migration_pages():
+    spec = importlib.util.spec_from_file_location("migration_pages", ROOT / "packaging" / "migration_pages.py")
+    pages = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pages)
+    return pages
+
+
+def test_people_and_assistants_read_the_same_migration_pages():
+    pages = _migration_pages()
+    assert {f"references/{n}.md" for n in pages.PAGES} == {n for n in FILES if "/migrate" in n}
+    for name in pages.PAGES:
+        page = pages.render(name)
+        assert (ROOT / "docs" / "how-to" / f"{name}.md").read_text("utf-8") == page, (
+            "the instructions changed: run `uv run python packaging/migration_pages.py` and commit")
+        assert "assistant -->" not in page and "in the conversation" not in page and DOCS not in page
+    assert "never delete" in FILES["references/migrate.md"]  # said to an assistant
+
+
+@pytest.mark.parametrize("name", [n for n in FILES if "/migrate-" in n])
+def test_each_tool_s_page_says_what_is_lost_and_what_is_not_known(name):
+    heads = re.findall(r"^## (.+)$", FILES[name], re.MULTILINE)
+    assert {"What to collect", "Rights", "What does not carry over", "Compare", "Where this comes from"} <= set(heads)
+    assert "was moved to test this page" in " ".join(FILES[name].split("## Where this comes from")[1].split())
+
+
 def test_the_importers_are_said_with_their_limits():
     said = FILES["references/migrate.md"].split("## Importers")[1]
     assert "yamlboard import metabase" in said and "yamlboard import redash" in said
-    for limit in ("no `rights`", "API key", "It imports no chart, dashboard, alert or permission", "not tried on the export"):
+    for limit in ("no `rights`", "API key", "It imports no chart, dashboard, alert or permission", "not on the export of a large one"):
         assert limit in " ".join(said.split()), limit
 
 
