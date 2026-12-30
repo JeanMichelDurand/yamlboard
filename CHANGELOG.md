@@ -6,6 +6,8 @@
 - **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
   lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
   `docs/concepts/views.md`.
+- **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
+  editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
 
 ### Fixed
 - A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is

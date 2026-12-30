@@ -423,7 +423,7 @@ class Plan:
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
     period_filter: q.Filter | None = None  # the dashboard's period, on a report without a range: one of ``filters``
-    mode: str = "Chart"  # "Map", "Gantt": the cell shows the report's map or schedule, as its view was saved on it
+    mode: str = "Chart"  # "Map", "Gantt", "Graph": the cell shows the report's own, as its view was saved on it
 
     @property
     def shown(self) -> list[q.Measure]:
@@ -622,12 +622,20 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
 def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
     """What a cell draws: ``"Gantt"`` or ``"Map"`` when the report has one and the view was saved on it (without the
     Chart), or was never given rows, as the Reports page opens it; else ``"Chart"``. A view saved on several draws
-    one, the chart first: a cell is one picture."""
+    one, the chart first: a cell is one picture. ``"Graph"`` only when the view says so: before 1.12 a cell drew none, and
+    a dashboard keeps what it shows."""
     offered = [m for m, section in (("Gantt", report.gantt), ("Map", report.map)) if section]
     saved = keys.get(f"{report.id}:mode:advanced") or keys.get(f"{report.id}:mode:basic")
     if saved:
-        return "Chart" if "Chart" in saved else next((m for m in offered if m in saved), "Chart")
+        drawn = [*offered, *(["Graph"] if report.graph else [])]
+        return "Chart" if "Chart" in saved else next((m for m in drawn if m in saved), "Chart")
     return "Chart" if report.view.rows or not offered else offered[0]
+
+
+def new_cell(report: Report) -> dict[str, Any]:
+    """A report as the editor puts it on a dashboard. One whose page opens on the Graph says so in its view."""
+    opens_on_graph = report.graph and not report.view.rows and not report.gantt
+    return {"report": report.id} | ({"view": {"views": {m: ["Graph"] for m in settings.MODES}}} if opens_on_graph else {})
 
 
 def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
@@ -674,6 +682,8 @@ def chart_title(p: Plan, report: Report) -> str:
     if p.mode == "Map":
         label = charts.measure_label(report, p.measures[0]) if p.measures else "Rows"
         return f"{label} by place"
+    if p.mode == "Graph":
+        return f"{charts.measure_label(report, p.measures[0]) if p.measures else 'Row count'} by link"
     return charts.title(report, p.shown, p.row, p.grains.get(p.row), p.column, p.grains.get(p.column))
 
 

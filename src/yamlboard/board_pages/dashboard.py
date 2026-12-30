@@ -36,6 +36,7 @@ from yamlboard import (
     drafts,
     editing,
     gantt,
+    graphs,
     logs,
     maps,
     settings,
@@ -59,6 +60,7 @@ from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings
 from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when
 from yamlboard.schema import ChartType, Grain, Report
+from yamlboard.sort_table import NumberFormat
 from yamlboard.sources import dialect_at
 
 UPLOADED = "\0opened"  # the option of a dashboard opened from the reader's disk; no file is named so
@@ -483,7 +485,7 @@ def arrange() -> None:
     if changed is None:
         return
     keys = {str(k): k for k in by_key}
-    added = {c.key: {"report": c.source.removeprefix("report:")} for c in changed.cards if c.key not in keys}
+    added = {c.key: dashboards.new_cell(ws.reports[c.source.removeprefix("report:")]) for c in changed.cards if c.key not in keys}
     state[P + "added"] = {**state.get(P + "added", {}), **added}
     state[P + "layout"] = [[keys.get(c.key, c.key), c.width, c.height or state[P + "height"]] for c in changed.cards]
     state[P + "selected"] = keys.get(changed.selected, changed.selected)
@@ -506,7 +508,7 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
             st.date_input("From – to (UTC)", key=k + "dates", **KEEP)
     offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
     grains = sorted(offered_grains, key=list(Grain).index)
-    if grains and plan.mode != "Gantt":  # its bars run from day to day
+    if grains and plan.mode not in ("Gantt", "Graph"):  # its bars run from day to day; links have no date
         if (now := state.get(k + "grain")) not in (UNSET, *grains):
             if now == cell.settings.grain:
                 grains = [*grains, now]
@@ -560,7 +562,8 @@ def chart_settings(cell: Cell) -> None:
         state[k + "e:title"] = cell.title or ""
         st.text_input("Title", key=k + "e:title", on_change=change_title, args=(cell, k + "e:title"),
                       placeholder=report.title)
-        modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else [])]
+        modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else []),
+                 *(["Graph"] if report.graph else [])]
         if len(modes) > 1:
             state[k + "e:views"] = plan.mode
             st.segmented_control("Show", modes, key=k + "e:views", on_change=change_view, args=(cell, "views", k + "e:views"))
@@ -780,6 +783,9 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         dialect = dialect_at(p.place)
         if p.plan.mode == "Map":
             return map_result(p, dialect, cmap)
+        if p.plan.mode == "Graph":
+            stmt = q.graph_edges(p.report, dialect, p.params, p.plan.filters, next(iter(p.plan.measures), None), columns_map=cmap)
+            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
         if p.plan.mode == "Gantt":
             stmt = q.gantt_rows(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
             return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
@@ -845,6 +851,27 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
         st.caption(said)
 
 
+def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
+    """The links, as many as the cell shows large enough to read."""
+    if not len(edges):  # nobody waits for nobody: no fault, and nothing to frame
+        st.markdown(":material/check_circle: No links to show.")
+        return
+    m, rid = next(iter(p.plan.measures), q.Measure()), p.report.id
+    kept = {k: p.plan.keys.get(f"{rid}:graph_{k}") for k in ("wrap", "decimals", "number_style")}  # the saved view's
+    number = NumberFormat(NumberFormat.decimals if kept["decimals"] is None else kept["decimals"],
+                          kept["number_style"] or NumberFormat.style)
+    graph = p.report.graph if kept["wrap"] is None else p.report.graph.model_copy(update={"wrap": kept["wrap"] or None})
+    weighted = graphs.weighted(edges, m)
+    shown, graph = graphs.readable(edges.head(q.MAX_EDGES), graph, (p.width / 96, (p.height - graphs.CAPTION) / 96),
+                                   graphs.link_texts(edges.head(q.MAX_EDGES), weighted, number))
+    kinds = graphs.report_kinds(shown, p.report, p.plan.colors)
+    st.graphviz_chart(graphs.dot(shown, graph, kinds, weighted, number), width="stretch", height=p.height - graphs.CAPTION)
+    found = f"more than {q.MAX_EDGES:,}" if len(edges) > q.MAX_EDGES else f"{len(edges):,}"
+    left = f"The {len(shown):,} heaviest of {found} links: open the report for the rest." if len(shown) < len(edges) else ""
+    if said := " · ".join(x for x in (graphs.legend_html(kinds), left) if x):
+        st.caption(said, unsafe_allow_html=True)
+
+
 def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     """The cell's chart in its slot, or the error its query met; the field it colours by and its values, when
     the dashboard can colour them (not a single series)."""
@@ -859,6 +886,9 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         return None
     if plan.mode == "Map":
         draw_map(p, df, spans)
+        return None
+    if plan.mode == "Graph":
+        draw_graph(p, df)
         return None
     if plan.mode == "Gantt":
         draw_gantt(p, df)
