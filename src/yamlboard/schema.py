@@ -1238,7 +1238,8 @@ class Report(_Model):
     gantt: GanttDef | None = F(None, description="The fields that start, end and name a bar: offers the Gantt view")
     rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"),
                                 description="The rights of `access.yml` a reader needs to see it, any one of them")
-    formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel); none: all three")
+    formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel), HTML (one file with the chart "
+                                                 "and its numbers); none: all")
     readme: str = F("", description="HTML shown under *About this report*")
     cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "

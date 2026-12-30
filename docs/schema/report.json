@@ -4075,7 +4075,7 @@
     },
     "formats": {
       "default": [],
-      "description": "The downloads offered: CSV, JSON, XLSX (or Excel); none: all three",
+      "description": "The downloads offered: CSV, JSON, XLSX (or Excel), HTML (one file with the chart and its numbers); none: all",
       "items": {
         "type": "string"
       },
