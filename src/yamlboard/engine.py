@@ -458,6 +458,11 @@ def _unsupported(report: Report, url: str) -> str | None:
     if report.aggregations and not dialect.has_functions:
         return (f"aggregations: a report's own aggregations are not available on {dialect.name}, only on PostgreSQL, "
                 "Oracle and DuckDB")
+    for f in report.fields if dialect.name_bytes else ():
+        for agg in f.measures:
+            if agg in report.aggregations and len(f"{agg.value}_{f.name}".encode()) > dialect.name_bytes:
+                return (f"aggregations.{agg.value}: with the field {f.name!r}, its column would have a name longer than the "
+                        f"{dialect.name_bytes} bytes of {dialect.name}: shorten the aggregation's name or the field's")
     if dialect.has_median:
         return None
     listed = [f.name for f in report.fields

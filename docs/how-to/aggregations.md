@@ -44,6 +44,10 @@ on Oracle). For a function created with quotes, quote the part too:
 An Oracle function inside a package has three parts with its schema, which is not accepted: create a synonym or a
 standalone function.
 
+The result's column is named after both the aggregation and the field (`trimmed_mean_margin`). PostgreSQL cuts a name
+at 63 bytes, and Oracle refuses one past 128: a report whose names are longer together does not open, and says which to
+shorten.
+
 ## Say where it applies
 
 - `fields: [margin, cost]` names the fields.
@@ -57,7 +61,8 @@ A field that lists its `measures` offers only what it lists: add the function's 
 ## What readers can do with it
 
 Pick it as any measure: in the board, on both chart engines, in dashboards, saved views, links and exports. An
-[alert](alerts.md) measures it with `measure: {field: margin, aggregation: trimmed_mean}`. A reader only picks from the
+[alert](alerts.md) measures it with `measure: {field: margin, aggregation: trimmed_mean}`; a name that is not declared, or
+a field that does not offer it, is an error when the report loads. A reader only picks from the
 report's list: a name that comes from a link or a saved view and is not on it is dropped.
 
 ## Say whether its results add up
@@ -92,7 +97,11 @@ databases' functions. Call the function in a source's `sql` instead.
 
 [Data tests](data-tests.md) check rows, not measures: they do not use it.
 
-## Check it in CI
+## Check it before you publish
+
+Run `yamlboard check` before readers get the report, and in CI. The database does not always refuse a function that does
+not aggregate, such as `sqrt`: when a reader groups by the measure's own field, it runs, and shows the function of
+each value as if it were a total. Only `check` finds the mistake every time.
 
 `yamlboard check` runs each declared function once, on every field that offers it, even when the view does not use it. It
 fails when the function is missing, when the login may not run it, when it does not aggregate, or when it returns
@@ -102,7 +111,9 @@ something else than `returns`:
 aggregations.trimmed_mean (finance.trimmed_mean): …function finance.trimmed_mean(numeric) does not exist
 ```
 
-With `--probe-only` it runs on no row: a missing function or right still fails, a wrong type of result does not show.
+Each function reads the report's whole result once, so on a large table `check` takes as many more reads as there are
+functions. With `--probe-only` it runs on no row: a missing function or right still fails, a wrong type of result does
+not show.
 
 ## Create one
 

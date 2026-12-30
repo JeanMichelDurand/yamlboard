@@ -1157,6 +1157,13 @@ class Report(_Model):
             elif m.field not in fields or m.aggregation not in fields[m.field].measures:
                 problems.append(f"view.measures: {m.aggregation.value} of {m.field!r} is not allowed by the field")
 
+        for a in self.alerts:  # a standard one the field does not allow: ``alerts.problems``, where alerts are checked
+            if isinstance(agg := a.measure.aggregation, CustomAggregation):
+                if agg not in self.aggregations:
+                    problems.append(f"alert {a.name!r}: {unknown_aggregation(agg)}")
+                elif a.measure.field not in fields or agg not in fields[a.measure.field].measures:
+                    problems.append(f"alert {a.name!r}: {agg.value} of {a.measure.field!r} is not allowed by the field")
+
         if self.map:
             for role in ("lat", "lon"):
                 name = getattr(self.map, role)

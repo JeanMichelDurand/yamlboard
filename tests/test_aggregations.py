@@ -7,6 +7,7 @@ from pathlib import Path
 
 import duckdb
 import jsonschema
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
@@ -333,8 +334,54 @@ def test_an_alert_measures_it(folder):
              "when": {"below": 5}, "notify": ["ops"]}
     r = report(alerts=[alert])
     assert not alerts.problems(r)
-    bad = report(alerts=[{**alert, "measure": {"field": "items", "aggregation": "geo_mean"}}])
-    assert alerts.problems(bad)
+
+
+@pytest.mark.parametrize("functions", [None, {}])
+@pytest.mark.parametrize("measure, match", [
+    ({"field": "items", "aggregation": "summ"}, "alert 'Low': 'summ' is not an aggregation .one of count, "),
+    ({"field": "*", "aggregation": "summ"}, "'summ' is not an aggregation"),
+])
+def test_an_alert_on_a_name_nobody_declared_does_not_load(functions, measure, match):
+    refused(match, functions, alerts=[{"name": "Low", "measure": measure, "when": {"below": 5}, "notify": ["ops"]}])
+
+
+@pytest.mark.parametrize("name", ["items", "nope", "*"])
+def test_an_alert_on_a_field_that_does_not_offer_the_function_does_not_load(name):
+    refused("alert 'Low': geo_mean of .* is not allowed by the field", alerts=[
+        {"name": "Low", "measure": {"field": name, "aggregation": "geo_mean"}, "when": {"below": 5}, "notify": ["ops"]}])
+
+
+def test_an_alert_on_a_standard_measure_the_field_leaves_out_still_loads():
+    r = report(fields=field("items", measures=["sum"]), alerts=[
+        {"name": "Low", "measure": {"field": "items", "aggregation": "avg"}, "when": {"below": 5}, "notify": ["ops"]}])
+    assert alerts.problems(r)  # said by ``yamlboard alert``, as before
+
+
+def test_check_fails_on_a_misspelt_aggregation_in_an_alert(folder, capsys):
+    (folder / "sales.yml").write_text(yaml.safe_dump(doc({}, alerts=[
+        {"name": "Low", "measure": {"field": "items", "aggregation": "summ"}, "when": {"below": 5}, "notify": ["ops"]}])))
+    assert main(["check", str(folder)]) == 1
+    assert "'summ' is not an aggregation" in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("url, limit", [("postgresql+psycopg://u@h/d", 63), ("oracle+oracledb://u@h/d", 128),
+                                        ("duckdb:///x.duckdb", None)])
+def test_a_column_name_longer_than_the_databases_limit_is_refused(tmp_path, url, limit):
+    (tmp_path / "datasources.yml").write_text(yaml.safe_dump({"db": url}))
+    for size, fits in (((limit or 200), True), ((limit or 200) + 1, limit is None)):
+        name = "é" + "x" * (size - len("geo_mean_") - 2)  # bytes, not characters
+        (tmp_path / "sales.yml").write_text(yaml.safe_dump(doc(
+            {"geo_mean": {**FUNCTION, "fields": [name]}}, [{"name": name, "type": "number"}])))
+        ws = Workspace.open(tmp_path)
+        assert ("sales" in ws.reports) is fits, ws.errors
+        if not fits:
+            assert f"longer than the {limit} bytes" in " ".join(map(str, ws.errors.values()))
+
+
+def test_a_long_name_with_a_standard_aggregation_is_left_alone(tmp_path):
+    (tmp_path / "datasources.yml").write_text("db: postgresql+psycopg://u@h/d\n")
+    (tmp_path / "sales.yml").write_text(yaml.safe_dump(doc({}, [{"name": "x" * 62, "type": "number"}])))
+    assert "sales" in Workspace.open(tmp_path).reports
 
 
 def test_an_alert_runs_on_it(folder, capsys):
@@ -504,3 +551,5 @@ def test_the_type_it_returns_is_checked():
     assert r.aggregations["geo_mean"].returns is FieldType.NUMBER
     assert "2 rows" in q.aggregation_problem(r, "geo_mean", pd.DataFrame({"n": [1, 1], "v": [1.0, 2.0]}))
     assert q.aggregation_problem(r, "geo_mean", pd.DataFrame({"n": [0], "v": [None]})) is None  # no row
+    for several in ([1.0, 2.0], [], np.array([1.0, 2.0]), np.array([1.0])):
+        assert "not the number it declares" in q.aggregation_problem(r, "geo_mean", pd.DataFrame({"n": [1], "v": [several]}))
