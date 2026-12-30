@@ -84,7 +84,7 @@ Then run:
 - The periods of [alerts](alerts.md#periods) and of [readers' alerts](reader-alerts.md): *yesterday* is yours.
 - Every time shown: the detail, with its offset, tooltips, an axis by hour, filters, Gantt charts, *as of 09:32 New York*, and the emails and [HTML files](export.md#an-html-file) that hold them.
   The date boxes say *(New York)* in place of *(UTC)*.
-- `yamlboard sql`, `export`, `check` and the dev app, when the report's file is in the folder. `sql` shows a long `CASE`, the clock
+- `yamlboard sql`, `export`, [`compare`](compare-reports.md), `check` and the dev app, when the report's file is in the folder. `sql` shows a long `CASE`, the clock
   changes; a filter or a range on the date field leaves only those it may meet.
 
 A date without a time never moves. The day the clocks change has 23 or 25 hours, and is one day.

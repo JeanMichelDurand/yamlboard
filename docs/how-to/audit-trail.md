@@ -11,7 +11,7 @@ yamlboard run reports --audit /var/log/yamlboard/audit.jsonl
 
 yamlboard then adds one JSON object a line to the file: each sign-in, each refusal, each report read, each file
 exported, and each change to a dashboard that the board's [storage](storage.md) keeps. It is off by default. `--audit -` writes to standard output, and `YAMLBOARD_AUDIT` does the same as the option,
-which wins. [`yamlboard export`](export.md), [`send`](send-dashboards.md) and [`alert`](reader-alerts.md) take both: give them the
+which wins. [`yamlboard export`](export.md), [`compare`](compare-reports.md), [`send`](send-dashboards.md) and [`alert`](reader-alerts.md) take both: give them the
 option or the variable too, as the board's does not reach them. The dev app, a tool for the reports' authors, has no audit trail.
 
 It does not go with [`--edit`](edit-reports.md): a query's test run and a new report's preview show rows that the trail does
@@ -35,12 +35,12 @@ Every line has all of them, in this order; a key that does not apply is `null`.
 | `event` | `sign_in`, `sign_out`, `read`, `export`, `data_delete`, `send`, `mailing_` or `alert_` and `create` or `delete`, or `dashboard_` and `create`, `change`, `share`, `unshare` or `delete` |
 | `outcome` | `ok`, `refused` or `failed`; `started` before a change to what the storage keeps |
 | `reason` | Why it was refused or failed, one of the codes below |
-| `channel` | `board`, or `command` for `yamlboard export`, `send` and `alert` |
+| `channel` | `board`, or `command` for `yamlboard export`, `compare`, `send` and `alert` |
 | `instance` | The host name: in a container its id, in Kubernetes the pod's name |
 | `session` | A random id for one browser tab, the same on all its lines |
-| `sub`, `tid`, `email` | The reader, as in the [run log](run-log.md#who-ran-what). `null` without [sign-in](../concepts/sign-in.md), and for `yamlboard export`. On a `send`, who it was sent to |
+| `sub`, `tid`, `email` | The reader, as in the [run log](run-log.md#who-ran-what). `null` without [sign-in](../concepts/sign-in.md), and for `yamlboard export` and `compare`. On a `send`, who it was sent to |
 | `report` | The report's id |
-| `view` | What was shown: `Chart`, `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt`, `Detail`, `Dashboard`; for `yamlboard export`, `aggregate`, `detail` or, with `--dashboard`, `Dashboard`; for a `send`, `Dashboard` or `Alert`; `null` for a filter's list of values, and for a report that failed or was refused before any view |
+| `view` | What was shown: `Chart`, `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt`, `Detail`, `Dashboard`; for `yamlboard export`, `aggregate`, `detail` or, with `--dashboard`, `Dashboard`; for `yamlboard compare`, `aggregate`, `detail`, or `query` for a `.sql` file run on the report's datasource; for a `send`, `Dashboard` or `Alert`; `null` for a filter's list of values, and for a report that failed or was refused before any view |
 | `dashboard` | The dashboard's name |
 | `dashboard_id` | The id of a dashboard the storage keeps, the same after it is renamed; `null` for one that is a file |
 | `own` | For a change to what the storage keeps: `true` when it is the reader's own, `false` when an admin changes someone else's |
@@ -59,9 +59,9 @@ the reader saw, which can quote what they typed.
 | `sign_in` `ok` | Once for each browser tab a signed-in reader opens, and for each reader of [a frame in your application](embed.md), whose `session` is then another |
 | `sign_in` `refused` | `access.yml` keeps out a reader the provider signed in: `tenant` (another organisation), `account` (not in `allow`), `no_identity` (no address the provider vouches for). An application's token that is not valid is a `no_identity` without a name |
 | `sign_out` | The reader presses *Sign out* |
-| `read` `ok` | A result is about to be shown. Once a tab for the same result: a click that shows it again adds nothing, new rows do. A view that asks the database several things (its rows, their count, the dates they span) adds a line for each |
+| `read` `ok` | A result is about to be shown. Once a tab for the same result: a click that shows it again adds nothing, new rows do. A view that asks the database several things (its rows, their count, the dates they span) adds a line for each. `yamlboard compare` adds one for each query, before it prints anything |
 | `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in), a dashboard that draws only such reports (the same codes, with its name in `dashboard`), or no report at all (`unknown_report`, with `report` at `null`: the address is the reader's text, and is not copied); or asks for something the report does not allow (`request`) |
-| `read` `failed` | The `database` failed: a query, or the look at the report's columns before the first one |
+| `read` `failed` | The `database` failed: a query, or the look at the report's columns before the first one. `yamlboard compare` has `refused` lines (`rights`, `reader_values`) and `configuration` too |
 | `export` `ok` | A file is built, just before the browser gets it or `yamlboard export` writes it. A dashboard's HTML page is a line per chart drawn on the board, and a line per query with `yamlboard export`: a chart may take several |
 | `export` `refused`, `failed` | `yamlboard export` only: `rights`, `reader_values`; `configuration`, `database`, `write`, `error` |
 | `dashboard_create`, `dashboard_change` | A dashboard is saved: a new one (or a copy), or over the one it was |
@@ -102,7 +102,7 @@ An `export` `ok` followed by an `export` `failed` with `write` is a file that co
 
 ## When it cannot be written
 
-yamlboard does not start: `run` and `export` exit with 2. The file's directory must exist: it is not created, because a
+yamlboard does not start: `run`, `export` and `compare` exit with 2. The file's directory must exist: it is not created, because a
 mistyped path would hold a trail that nobody collects.
 
 Once the board runs, it refuses: a result that cannot be recorded is not shown, and a file is not given. The page says

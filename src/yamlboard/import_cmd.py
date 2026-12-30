@@ -501,7 +501,26 @@ def _report(query: Query, datasource: str, run: Callable[[str, str, dict], list]
     for variable, name in names.items():
         if period := query.variables[variable].period:
             ends.setdefault(period, {})[variable.rpartition(".")[2]] = name
-    if periods := [{"start": e["start"], "end": e["end"]} for e in ends.values() if len(e) == 2]:
+    periods = []
+    by_name = {p["name"]: p for p in parameters}
+    for period, e in ends.items():
+        if len(e) < 2:
+            continue
+        start, end = by_name[e["start"]], by_name[e["end"]]
+        saved = "default" in start and "default" in end
+        if saved and end["default"] < start["default"]:
+            notes.append(f"{period}: its saved end, {end['default']}, is before its start, {start['default']}: nothing is between them, "
+                         "write the dates you want")
+        if saved and start["type"] == FieldType.DATE.value:
+            # `ranges` opens on a period ending now, whatever the defaults: two dates apart open on those saved.
+            notes.append(f"{period}: opens on its saved dates, {start['default']} to {end['default']}. To offer periods instead (last "
+                         f"7 days, last month), add `ranges: [{{start: {e['start']}, end: {e['end']}}}]`")
+        else:
+            periods.append({"start": e["start"], "end": e["end"]})
+            if saved:
+                notes.append(f"{period}: opens on a period ending now, not on its saved times, {start['default']} to {end['default']}: a "
+                             "range with hours has no time zone in Redash")
+    if periods:
         report["ranges"] = periods
     report["sql"] = sql
     report["result_columns"] = [discover.draft_field(n, t) for n, t in columns]
