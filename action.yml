@@ -20,7 +20,7 @@ inputs:
     default: "3.13"
   extras:
     description: >-
-      yamlboard's extras, comma-separated: the database drivers (postgres, snowflake, oracle, mariadb) and auth
+      yamlboard's extras, comma-separated: the database drivers (postgres, snowflake, oracle, mariadb, clickhouse) and auth
       (validate reads access.yml with it).
     default: auth
   version:

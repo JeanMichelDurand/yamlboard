@@ -1,6 +1,6 @@
 ---
 title: "Datasources"
-description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite: datasources.yml, SQLAlchemy URLs, drivers and what differs between databases."
+description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, ClickHouse and SQLite: datasources.yml, SQLAlchemy URLs, drivers and what differs between databases."
 ---
 
 # Datasources
@@ -22,6 +22,7 @@ bq: "bigquery://my-project/sales"
 sqlsrv: "mssql+pyodbc://reporting:${MSSQL_PASSWORD}@db:1433/warehouse?driver=ODBC+Driver+18+for+SQL+Server"
 ora: "oracle+oracledb://reporting:${ORA_PASSWORD}@db:1521/?service_name=ORCLPDB1"
 maria: "mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/warehouse"   # mysql+pymysql:// for MySQL
+ch: "clickhousedb://reporting:${CLICKHOUSE_PASSWORD}@clickhouse:8123/sales"
 lite: "sqlite:///data/app.sqlite"
 ```
 
@@ -82,6 +83,7 @@ account**: yamlboard rolls back every transaction, but the report SQL runs as wr
 | SQL Server, Azure SQL | `mssql` | [SQL Server and Azure SQL](../how-to/sql-server.md) | 2022 or later; no `median`; no `WITH` in the report SQL | **Not on a real server**: text and a mocked connection |
 | Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case | Real, in CI: 23ai Free. Not on 19c |
 | MariaDB, MySQL | `mariadb` | [MariaDB and MySQL](../how-to/mariadb.md) | No `median` | Real, in CI: MariaDB 11.4, MySQL 8.4 |
+| ClickHouse | `clickhouse` | [ClickHouse](../how-to/clickhouse.md) | No transactions: the account must be read-only | Real, in CI: 26.8. Not on ClickHouse Cloud or a cluster |
 | SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 | Real, in CI |
 | Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does | Real, in CI |
 | REST APIs | none | [REST APIs](../how-to/rest-api.md), [ServiceNow](../how-to/servicenow.md), [GraphQL](../how-to/graphql.md) | An entry with `api`, read through `sources` | **Not on a real service**: a stand-in server |

@@ -40,7 +40,7 @@ yamlboard send DIR [--store URL] [--datasources FILE] [--channels FILE] [--log-d
                [--dry-run] [--send-people-to ADDRESS]
 ```
 
-`--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
+`--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb`, `clickhousedb` or `sqlite`. `run` and `dev` pass other options
 to Streamlit.
 
 `yamlboard COMMAND --help` lists every option; `yamlboard --version` prints the version.

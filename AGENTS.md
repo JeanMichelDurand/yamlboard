@@ -8,14 +8,14 @@ Instructions for coding agents (Codex, Copilot, Cursor, Claude Code, …) workin
 A report is a YAML file: a SQL query and, per result column, what a reader may do with it (filter, group on rows or
 columns, bucket by time, aggregate). `yamlboard run DIR` serves those reports as a Streamlit board, `yamlboard dev`
 is the app that drafts them from a database or a file, `yamlboard lite` writes the dev app's file side as a static
-site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite datasources.
+site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, ClickHouse and SQLite datasources.
 
 ## Commands
 
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10, 3.13 and 3.14)
 uv run pytest                             # ~20 s, DuckDB and SQLite; tests marked db("postgres"…) skip without their URL
-                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: docs/development.md)
+                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _CLICKHOUSE_URL, _SNOWFLAKE_URL: docs/development.md)
 uvx ruff@0.16.10 check src tests packaging examples   # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)

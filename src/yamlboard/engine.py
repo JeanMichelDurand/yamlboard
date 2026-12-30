@@ -373,6 +373,15 @@ def _engine(full: str, limit: int | None = None) -> Engine:
         def _limit(dbapi_connection, _record) -> None:
             dialect.limit_connection(dbapi_connection, limit)  # rolled back or not, a session's setting stays
 
+    @event.listens_for(engine, "connect")
+    def _open(dbapi_connection, _record) -> None:
+        dialect.open_connection(dbapi_connection)
+
+    if dialect.writes_placeholders:
+        @event.listens_for(engine, "before_cursor_execute", retval=True)
+        def _placeholders(_con, _cursor, sql, binds, _context, many):
+            return (sql, binds) if many else dialect.placeholders(sql, binds)
+
     utc = dialect.utc_session()
     if utc is None:
         return engine
@@ -672,16 +681,17 @@ def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
     if isinstance(e, TimeLimit) or not (engine in _HOLDS_READER or any(k.startswith(READER_BIND) for k in binds)):
         return redact(str(e))
     at: BaseException | None = e
-    codes, driver = [], None
+    codes, driver, names, of = [], None, [], for_name(engine.dialect.name)
     while at is not None:
         first = at.args[0] if at.args else None
         codes += [first if len(at.args) > 1 else None, getattr(first, "full_code", None),  # MySQL's and ODBC's; Oracle's
                   *(getattr(at, a, None) for a in ("sqlstate", "errno", "code", "sqlite_errorname"))]
+        names += of.error_codes(at)
         driver, said = driver or getattr(at, "orig", None), type(at).__name__
         at = getattr(at, "orig", None) or at.__cause__
     codes = [str(int(c)) if isinstance(c, int) else c for c in codes if isinstance(c, int | str)]
     known = [c for c in codes if re.fullmatch(r"\d+|SQLITE_[A-Z_]+|(?=.*\d)[0-9A-Z]{5}|[A-Z]{3}-\d+", c)]
-    name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known)])
+    name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known + names)])
     return f"{name}. {LEFT_OUT.format('Its text is', 'it')}"
 
 

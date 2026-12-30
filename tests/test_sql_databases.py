@@ -5,6 +5,7 @@ the containers of docs/development.md:
 ``YAMLBOARD_TEST_PG_URL=postgresql+psycopg://yb:yb@127.0.0.1:55432/yb``,
 ``YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb``,
 ``YAMLBOARD_TEST_ORACLE_URL=oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1``,
+``YAMLBOARD_TEST_CLICKHOUSE_URL=clickhousedb://yb:yb@127.0.0.1:58123/yb``,
 ``YAMLBOARD_TEST_SNOWFLAKE_URL=snowflake://user:pw@account/db/schema?warehouse=wh``.
 """
 
@@ -24,7 +25,8 @@ from yamlboard.schema import Aggregation as A
 from yamlboard.schema import Grain, Report
 
 # dialect name -> its ``db`` marker name in tests/conftest.py
-SERVERS = {"postgresql": "postgres", "mariadb": "mariadb", "oracle": "oracle", "snowflake": "snowflake"}
+SERVERS = {"postgresql": "postgres", "mariadb": "mariadb", "oracle": "oracle", "snowflake": "snowflake",
+           "clickhousedb": "clickhouse"}
 START = date(2026, 1, 1)
 P = {"since": START}
 
@@ -33,6 +35,15 @@ def _fill(url: str) -> None:
     """``yb_orders``: 90 days from 2026-01-02, kind a, b or NULL in turn, qty 1 to 90."""
     engine = create_engine(url)
     meta = MetaData()
+    if engine.dialect.name == "clickhousedb":  # a column holds no NULL unless its type says so, a table names its engine
+        with engine.connect() as con:
+            for sql in ["drop table if exists yb_orders",
+                        "create table yb_orders (order_date Date32, kind Nullable(String), qty Int32) engine MergeTree order by qty",
+                        "insert into yb_orders select toDate32('2026-01-01') + number, ['a', 'b', NULL][number % 3 + 1], "
+                        + "number from numbers(1, 90)"]:
+                con.exec_driver_sql(sql.replace("%", "%%"))
+        engine.dispose()
+        return
     table = Table("yb_orders", meta, Column("order_date", Date), Column("kind", String(10)), Column("qty", Integer))
     meta.drop_all(engine, checkfirst=True)
     meta.create_all(engine)
@@ -280,7 +291,7 @@ def test_gantt_rows(db):
 def test_sessions_stay_in_utc(db):
     engine, d, _, _ = db
     sql = {"postgresql": "SELECT current_setting('TimeZone') AS tz", "mariadb": "SELECT @@session.time_zone AS tz", "oracle": "SELECT SESSIONTIMEZONE AS tz FROM dual",
-           "snowflake": "SELECT CURRENT_TIMESTAMP()::varchar AS tz"}.get(d.name)
+           "snowflake": "SELECT CURRENT_TIMESTAMP()::varchar AS tz", "clickhousedb": "SELECT timezone() AS tz"}.get(d.name)
     if sql is None:
         pytest.skip(f"{d.name} has no session time zone")
     for _ in range(2):  # the SET must survive run()'s rollback on a pooled connection

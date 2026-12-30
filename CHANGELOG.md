@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **ClickHouse datasource.** `pip install "yamlboard[clickhouse]"` and a `clickhousedb://` URL: filters, periods in UTC,
+  exact medians, row-level security, `timeout` and joined sources, as on the other databases. ClickHouse has no
+  transactions, so give it a read-only account. Tested on ClickHouse 26.8 and 25.8, not on ClickHouse Cloud nor on a cluster.
+  See `docs/how-to/clickhouse.md`.
+
 ## 1.12.0 (2026-12-30)
 
 ### Security

@@ -8,7 +8,7 @@
 
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
 what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
-fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite: CSV,
+fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, ClickHouse and SQLite: CSV,
 Parquet, JSON and log files included.
 
 ![A YAML report goes in, a dashboard comes out: the dev app edits a report, the board draws it, a JSON file lays out a dashboard](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/demo.gif)
@@ -31,12 +31,12 @@ pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"
 
 Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `databricks` (databricks-sqlalchemy),
 `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, for SQL Server and Azure SQL), `oracle` (oracledb, no Oracle client needed),
-`mariadb` (PyMySQL, for MariaDB and MySQL), one per database driver; `auth` (Authlib, for sign-in);
+`mariadb` (PyMySQL, for MariaDB and MySQL), `clickhouse` (clickhouse-connect), one per database driver; `auth` (Authlib, for sign-in);
 `ssh` (paramiko, for `yamlboard fetch`). DuckDB,
 SQLite and Streamlit (1.61 or later) come with the base package.
 
 **No Python?** From 1.2.0, each release also carries one standalone executable per system, with
-the extras built in but `snowflake` (about 186 MB on Linux: Python, Streamlit, DuckDB and pandas are inside):
+the extras built in but `snowflake` and `clickhouse` (about 186 MB on Linux: Python, Streamlit, DuckDB and pandas are inside):
 
 | System | File |
 |---|---|
@@ -113,7 +113,7 @@ Inputs, secrets and a complete workflow:
   [the security guide](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/security/),
   [the dev app](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/dev-app/).
 - How-to guides: DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle,
-  MariaDB/MySQL and SQLite,
+  MariaDB/MySQL, ClickHouse and SQLite,
   [Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/),
   [reports in CI](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/ci/),
   [the GitHub Action](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/github-action/),

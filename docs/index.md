@@ -1,6 +1,6 @@
 ---
 title: "yamlboard documentation"
-description: "yamlboard serves SQL reports declared in YAML as a self-service Streamlit dashboard, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite. Guides, concepts and reference."
+description: "yamlboard serves SQL reports declared in YAML as a self-service Streamlit dashboard, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, ClickHouse and SQLite. Guides, concepts and reference."
 ---
 
 # yamlboard
@@ -8,7 +8,7 @@ description: "yamlboard serves SQL reports declared in YAML as a self-service St
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
 what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
 fields the report allows, and nothing else. Open source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Oracle,
-MariaDB/MySQL and SQLite: CSV, Parquet, JSON and log files included.
+MariaDB/MySQL, ClickHouse and SQLite: CSV, Parquet, JSON and log files included.
 
 ![A YAML report goes in, a dashboard comes out: the dev app edits a report, the board draws it, a JSON file lays out a dashboard](images/demo.gif)
 

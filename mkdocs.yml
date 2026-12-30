@@ -74,6 +74,7 @@ nav:
       - SQL Server and Azure SQL: how-to/sql-server.md
       - Oracle: how-to/oracle.md
       - MariaDB and MySQL: how-to/mariadb.md
+      - ClickHouse: how-to/clickhouse.md
       - SQLite: how-to/sqlite.md
       - Excel workbooks: how-to/excel.md
       - REST APIs: how-to/rest-api.md

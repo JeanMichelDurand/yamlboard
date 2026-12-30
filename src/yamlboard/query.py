@@ -591,7 +591,7 @@ class _Builder:
 
     def raw(self, name: str) -> str:
         """The column of field ``name``: its resolved name, quoted, or else the name as the SQL folds it."""
-        return self.d.quote(self.columns[name]) if self.columns else self.d.ref(name)
+        return self.d.column(self.d.quote(self.columns[name]) if self.columns else self.d.ref(name))
 
     def col(self, name: str) -> str:
         """The value of field ``name``: its column, in UTC when it has a zone the driver would drop. A comparison or a

@@ -622,7 +622,7 @@ _CONVERT: dict[FieldType, Callable[[Any], Any]] = {
 
 # --- the type of a column with no value --------------------------------------
 
-# By the driver's own code. Checked on PostgreSQL, MariaDB, Oracle and DuckDB; Snowflake, Databricks, BigQuery and
+# By the driver's own code. Checked on PostgreSQL, MariaDB, Oracle, ClickHouse and DuckDB; Snowflake, Databricks, BigQuery and
 # SQL Server from their drivers' documentation, not on a server. A code not listed is text.
 _POSTGRES = {16: _BOOL, 20: _INT, 21: _INT, 23: _INT, 26: _INT, 700: _FLOAT, 701: _FLOAT, 1700: _FLOAT, 1082: _DAY,
              1114: _INSTANT, 1184: _INSTANT, 1083: _CLOCK, 1186: _SPAN, 17: _BYTES}
@@ -662,6 +662,8 @@ def _described_one(dialect: str, column: Sequence[Any]) -> pa.DataType | None:
         found = codes.get(code, _TEXT)
         return _INT if dialect == "snowflake" and code == 0 and not column[5] else found
     name = str(getattr(code, "name", code)).lower().removeprefix("db_type_")
+    if dialect == "clickhousedb":  # LowCardinality(Nullable(String))
+        name = re.sub(r"^(lowcardinality\(|nullable\()+", "", name)
     if name.startswith("interval") or name.endswith("[]"):
         return _SPAN if name in ("interval", "interval_ds") else _TEXT
     if dialect == "oracle":  # its DATE has a time, and SQLAlchemy reads a CLOB as LONG

@@ -1,6 +1,6 @@
 ---
 title: "Limit the time of a query"
-description: "Stop a slow report: the timeout of a datasource in datasources.yml, what the reader sees, and how each database applies it (DuckDB, PostgreSQL, Snowflake, Databricks, BigQuery, SQL Server, Oracle, MariaDB, MySQL, SQLite)."
+description: "Stop a slow report: the timeout of a datasource in datasources.yml, what the reader sees, and how each database applies it (DuckDB, PostgreSQL, Snowflake, Databricks, BigQuery, SQL Server, Oracle, MariaDB, MySQL, ClickHouse, SQLite)."
 ---
 
 # Limit the time of a query
@@ -41,19 +41,21 @@ query, under its run id, and what the database said.
 | MariaDB | `max_statement_time` of the session | yes (11.4) |
 | MySQL | `max_execution_time` of the session: for a `SELECT` | yes (8.4) |
 | Oracle | the driver's `call_timeout`: it counts each exchange with the server, so rows that keep coming can take longer in all | yes (18c, 23ai) |
+| ClickHouse | `max_execution_time`, sent with each query | yes (26.8, 25.8) |
 | Snowflake | `STATEMENT_TIMEOUT_IN_SECONDS` of the session, waiting in the warehouse's queue included; a lower limit of the warehouse wins | no |
 | Databricks SQL | `STATEMENT_TIMEOUT` of the session, which wins over the warehouse's | no |
 | BigQuery | the job's `job_timeout_ms`: past it BigQuery "might attempt to stop the job", in its documentation's words | no |
 | SQL Server, Azure SQL | the query timeout of `pyodbc` | no |
 
 - The time to open the connection does not count, nor the wait for a DuckDB file's other queries, which run one at a time.
-- On PostgreSQL, MariaDB and MySQL, a lower limit already set on the account, on the server or in the URL stays, and the
+- On PostgreSQL, MariaDB, MySQL and ClickHouse, a lower limit already set on the account, on the server or in the URL stays, and the
   reader then sees the database's own message. On Snowflake, one set on the warehouse stays when it is lower, but one set
   on the account or the user is replaced; on Databricks, `timeout` replaces the warehouse's and the workspace's, lower
   ones too: write it no higher than theirs.
 - On Oracle, the driver asks the server to stop. Our 18c test server did not answer: the driver waited for the limit a
   second time, then dropped the connection. The reader gets the same message, after twice the limit, and the server may go on
   with the query for a while. For a limit that the server enforces, use Oracle's Resource Manager. Not tried on 19c.
+- On ClickHouse, an account with `readonly = 1` accepts no limit but its own: see [a read-only account](clickhouse.md#a-read-only-account).
 - On Oracle and SQL Server, the limit is the driver's: one the server applies itself still stops the query when it comes
   first. How BigQuery combines the job's limit with a project's default is not known here: write it no higher.
 - A report that [joins several datasources](join-datasources.md) applies each one's limit to its source. The SQL that joins
