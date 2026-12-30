@@ -26,6 +26,8 @@ from yamlboard import charts, dashboards, report_schema, settings
 from yamlboard.schema import Report
 
 DASHBOARDS = "dashboards"  # the folder, in the reports'
+# How ``dashboards.plan`` ends what it says of a filter without quoting its values.
+PLAIN = ("the report has no such filter", "a date field takes two days, from and to", "the first day is after the last")
 OWN = "x-"  # a key of the report's top level that starts so is its author's: the usual place of YAML anchors
 
 
@@ -110,8 +112,12 @@ def report_problems(paths: Iterable[str]) -> Iterator[tuple[str, str]]:
 
 
 def _hushed(said: str) -> str:
-    """``said`` without the mapping or the list it quotes, which can hold values."""
-    return re.sub(r"[\[{].*[\]}]", "…", said, flags=re.DOTALL)
+    """``said`` without what it quotes of a file whose shape is wrong, which can be a value: a mapping, a list, or the text
+    found in the place of one."""
+    said = re.sub(r"[\[{].*[\]}]", "…", said, flags=re.DOTALL)
+    said = re.sub(r"(not a cell: ).*", r"\1…", said, flags=re.DOTALL)
+    return re.sub(r"\b(variables?|settings|colors|grid|view) (['\"\d]).*?(?=: a field name| is not a | is neither|: a mapping)", r"\1 …",
+                  said, flags=re.DOTALL)
 
 
 def _view(view: Mapping[str, Any]) -> Iterator[str]:
@@ -148,11 +154,10 @@ def _left_out(cell: dashboards.Cell, report: Report, d: dashboards.Dashboard) ->
     for v in d.variables:
         if not v.values and not ((f := report.field_map.get(v.field)) and f.filterable):  # ``plan`` says it once a value is picked
             yield False, f"left out: filter on {v.field}: the report has no such filter"
-    values = {v.field: [str(x) for x in v.values] for v in d.variables}
     for said in plan.unapplied:  # for the charts that have the field: one that has not is no mistake
-        name = next((n for n in values if said.startswith(f"filter on {n}: ")), None)
-        if name is not None and any(x in said.removeprefix(f"filter on {name}: ") for x in values[name]):
-            said = f"filter on {name}: a value is not of the field's type"
+        # The other reasons are a value's that is not of the field's type, and quote it.
+        if said.startswith("filter on ") and not said.endswith(PLAIN):
+            said = f"{said.partition(': ')[0]}: a value is not of the field's type"
         yield False, f"left out: {said}"
 
 

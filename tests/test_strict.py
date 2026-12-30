@@ -173,6 +173,13 @@ def test_the_dashboards_own_mistakes_one_level_down(folder, capsys):
     {"cells": [{"report": "sales"}], "variables": [{"feild": "day", "values": ["SECRETV"]}]},
     {"cells": [{"report": "sales"}], "colors": {"region": ["SECRETV"]}},
     {"cells": [["SECRETV"]]},
+    {"cells": ["SECRETV"]},
+    {"cells": [{"report": "sales", "settings": "SECRETV"}]},
+    {"cells": [{"report": "sales"}], "variables": ["SECRETV"]},
+    {"cells": [{"report": "sales"}], "variables": "SECRETV"},
+    {"cells": [{"report": "sales"}], "settings": "SECRETV"},
+    {"cells": [{"report": "sales"}], "colors": "SECRETV"},
+    {"cells": [{"report": "sales"}], "grid": "SECRETV"},
 ])
 def test_no_message_quotes_a_value(folder, capsys, doc):
     board(folder, **doc)
@@ -193,12 +200,12 @@ def test_a_report_that_is_not_active_is_not_drawn(folder, capsys):
     assert "the report is not active" in strict(folder, capsys)[1]
 
 
-@pytest.mark.parametrize("values", [["North"], []])
+@pytest.mark.parametrize("values", [["North"], ["a"], []])
 def test_what_one_chart_cannot_take_of_the_dashboard_is_a_warning(folder, capsys, values):
     (folder / "other.yml").write_text("id: other\ntitle: O\nsql: select 1 as a\nresult_columns: [{name: a}]\n", "utf-8")
     board(folder, cells=[{"report": "sales"}, {"report": "other"}], variables=[{"field": "region", "values": values}])
     code, text = strict(folder, capsys)
-    assert code == 0 and text.count("warn") == 1 and "warn   dashboards/d.json: chart 2 (other): left out: filter on region" in text
+    assert code == 0 and text.count("warn") == 1 and "warn   dashboards/d.json: chart 2 (other): left out: filter on region: the report has no such filter" in text
 
 
 def test_a_dashboard_without_a_mistake_is_said_to_be_read(folder, capsys):
