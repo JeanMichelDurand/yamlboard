@@ -70,6 +70,12 @@ MEASURE = "__measure"  # charts.MEASURE: the colour key of a chart of several me
 AXIS_PROPS = tuple(AxisDef.model_fields)  # min, max, log, units, decimals, prefix, suffix
 
 
+# What one report's settings may hold: ``_restore_report`` and ``format_of`` read these, and ignore any other.
+KEYS = ("axes", "chart", "colors", "column", "columns", "decimals", "descending", "empty", "filters", "grains", "graph_decimals",
+        "graph_number_style", "graph_wrap", "hide_partial", "measure", "measures", "number_style", "page_size", "periods", "row",
+        "series", "share", "sort", "sort_by_value", "split_first", "trim_empty", "views")
+
+
 def measures(report: Report) -> dict[str, Measure]:
     """The measures the board offers on ``report``, by alias: a row count, then each field's aggregations."""
     return {m.alias: m for m in [Measure()] + [Measure(f.name, a) for f in report.field_map.values()

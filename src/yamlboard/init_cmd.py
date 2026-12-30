@@ -114,7 +114,7 @@ jobs:
           python-version: "3.13"
       # The version that wrote this file. A development version is not on PyPI: name a released one.
       - run: python -m pip install "yamlboard[auth]==__VERSION__"
-      - run: yamlboard validate . --format github
+      - run: yamlboard validate . --strict --format github
       - run: yamlboard check . --format github
       - run: yamlboard test . --format github
 """

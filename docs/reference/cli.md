@@ -9,7 +9,7 @@ description: "The yamlboard commands: init, validate, check, sql, dbt, schema, r
 # a ready project that runs at once
 yamlboard init [FOLDER]
 # exit 1 if a file does not load
-yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE]
+yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE] [--strict]
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
 yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]...
 yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--select REPORT_ID]...
@@ -48,7 +48,7 @@ to Streamlit.
 | Command | What it does |
 |---|---|
 | `init` | [Writes a new project](../how-to/new-project.md) into FOLDER (default: here); overwrites nothing |
-| `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1 |
+| `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1. `--strict` also refuses [misspelt keys and dashboards that would leave something out](../how-to/ci.md#strict-misspelt-keys-and-dashboards) |
 | `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails: [reports in CI](../how-to/ci.md) |
 | `alert` | Checks the reports' [alerts](../how-to/alerts.md) and tells their channels what started or ended; exit codes there |
 | `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |

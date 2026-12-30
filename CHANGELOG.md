@@ -22,6 +22,9 @@
   a password of yours was shown, change it.
 
 ### Added
+- **`yamlboard validate --strict`** also refuses what loads without an error: a key of a report that yamlboard does not know (it
+  names the nearest one), and a dashboard that does not load or whose charts would leave something out. The project of `yamlboard init` uses
+  it in its CI. Without `--strict` nothing changes. See `docs/how-to/ci.md`.
 - **Accessibility.** Each chart, map, graph and Gantt chart has a *Table* icon: its numbers as a table, on a report and in a
   dashboard. The detail's table sorts and filters from the keyboard. The icon buttons have names for a screen reader, a
   browser tab names its report or dashboard, and the texts of messages and axes have more contrast: every board looks a

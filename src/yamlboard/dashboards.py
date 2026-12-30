@@ -58,6 +58,7 @@ DEFAULT_COLUMNS = 2
 DEFAULT_HEIGHT = 320
 HEIGHTS = (150, 1200)  # the chart's height in pixels, bounds included
 KNOWN = ("yamlboard_dashboard", "name", "description", "grid", "settings", "variables", "colors", "cells")
+CELL_KEYS = ("report", "title", "view", "width", "height", "settings")
 
 
 class DashboardError(ValueError):

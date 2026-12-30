@@ -132,6 +132,13 @@ def _validate(args: argparse.Namespace) -> int:
             errors.append((report.path, msg))
     errors += [(r.path, f"report {r.id!r}: {p}") for r in ws.reports.values() for p in links.problems(r, ws.reports)]
     _validate_alerts(ws, args, errors, warnings)
+    if args.strict:
+        from yamlboard import strict
+
+        files = dict.fromkeys([*(r.path for r in ws.reports.values()), *map(ws.file_of, ws.errors)])
+        errors += strict.report_problems(f for f in files if f)
+        wrong, notes = strict.dashboard_problems(args.reports, ws.reports)
+        errors, warnings = errors + wrong, warnings + notes
     if look := Path(args.theme) if args.theme else theme.find(args.reports):
         try:
             warnings += [(str(look), f"{look.name}: {w}") for w in theme.warnings(theme.load(look))]
@@ -1019,6 +1026,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
     p.add_argument("--channels", help="channels file of the alerts (default: <reports>/channels.yml)")
     p.add_argument("--theme", metavar="FILE", help="the board's theme file (default: <reports>/theme.yml, if any)")
+    p.add_argument("--strict", action="store_true", help="also refuse the report keys yamlboard does not know, which it "
+                   "otherwise ignores, and the dashboards whose charts would leave something out")
 
     p = sub.add_parser("alert", help="check the reports' alerts and tell their channels what started or ended; exit "
                        "1 if a check failed, 3 if a delivery failed, 4 if both")
