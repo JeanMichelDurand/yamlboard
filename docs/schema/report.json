@@ -2687,6 +2687,20 @@
           "description": "A Cypher query, sent to Neo4j's Query API, read-only. Parameters go in `params`, never in its text",
           "title": "Cypher"
         },
+        "aql": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An AQL query, sent to ArangoDB, read-only. Parameters go in `params`, never in its text",
+          "title": "Aql"
+        },
         "database": {
           "anyOf": [
             {
@@ -2697,13 +2711,13 @@
             }
           ],
           "default": null,
-          "description": "The database read: `influx_sql` needs it; `cypher` reads `neo4j` without it",
+          "description": "The database read: `influx_sql` needs it; without it, `cypher` reads `neo4j` and `aql` reads `_system`",
           "title": "Database"
         },
         "params": {
           "additionalProperties": true,
           "default": {},
-          "description": "The values the query names, each used in it, and no other: `site: \":site\"` for `$site` in `influx_sql` and `cypher`, for `params.site` in `flux`. A list goes in `in ($site)` in `influx_sql`, and is a list in the others. A parameter in `optional` is sent as NULL when the reader gives none; `flux` takes none",
+          "description": "The values the query names, each used in it, and no other: `site: \":site\"` for `$site` in `influx_sql` and `cypher`, for `@site` in `aql`, for `params.site` in `flux`. A list goes in `in ($site)` in `influx_sql`, and is a list in the others. A parameter in `optional` is sent as NULL when the reader gives none; `flux` takes none",
           "title": "Params",
           "type": "object"
         },
@@ -3015,7 +3029,7 @@
             }
           ],
           "default": null,
-          "description": "What to ask of a REST or GraphQL API, of InfluxDB or of Neo4j, in place of `sql`"
+          "description": "What to ask of a REST or GraphQL API, of InfluxDB, of Neo4j or of ArangoDB, in place of `sql`"
         },
         "types": {
           "anyOf": [

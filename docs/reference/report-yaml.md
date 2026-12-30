@@ -48,7 +48,7 @@ A table of a report with `sources`: a query on a database, or a `request` to an 
 |---|---|---|---|
 | `datasource` | text | required | A connection's name in `datasources.yml` |
 | `sql` | text | none | The query, in that database's SQL; `:name` binds a parameter of the report, `:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` inserts a snippet |
-| `request` | [sources.NAME.request](#request) | none | What to ask of a REST or GraphQL API, of InfluxDB or of Neo4j, in place of `sql` |
+| `request` | [sources.NAME.request](#request) | none | What to ask of a REST or GraphQL API, of InfluxDB, of Neo4j or of ArangoDB, in place of `sql` |
 | `types` | mapping of text to one of [types](#types) | none | The type of a column its datasource does not say, by column name: a date SQLite keeps as text, a column that can be all empty |
 | `max_rows` | integer | `200000` | The most rows it may return: past it, the report fails, it is never cut |
 
@@ -68,8 +68,9 @@ What a source asks of an API datasource. `:name` in `path`, `query`, `body`, `va
 | `flux` | text | none | A query in Flux, for InfluxDB 2. Parameters go in `params`, never in its text, which names them `params.name`; the address and the reading of the answer are yamlboard's to set |
 | `org` | text | none | The InfluxDB 2 organization `flux` runs in |
 | `cypher` | text | none | A Cypher query, sent to Neo4j's Query API, read-only. Parameters go in `params`, never in its text |
-| `database` | text | none | The database read: `influx_sql` needs it; `cypher` reads `neo4j` without it |
-| `params` | mapping of text to any | none | The values the query names, each used in it, and no other: `site: ":site"` for `$site` in `influx_sql` and `cypher`, for `params.site` in `flux`. A list goes in `in ($site)` in `influx_sql`, and is a list in the others. A parameter in `optional` is sent as NULL when the reader gives none; `flux` takes none |
+| `aql` | text | none | An AQL query, sent to ArangoDB, read-only. Parameters go in `params`, never in its text |
+| `database` | text | none | The database read: `influx_sql` needs it; without it, `cypher` reads `neo4j` and `aql` reads `_system` |
+| `params` | mapping of text to any | none | The values the query names, each used in it, and no other: `site: ":site"` for `$site` in `influx_sql` and `cypher`, for `@site` in `aql`, for `params.site` in `flux`. A list goes in `in ($site)` in `influx_sql`, and is a list in the others. A parameter in `optional` is sent as NULL when the reader gives none; `flux` takes none |
 | `optional` | list of text | none | Parameters whose value is left out of the request when the reader gives none. Any other parameter without a value stops the request: left out, it would bring every row |
 | `allow_in_text` | text | none | A text parameter written inside a longer text, as in `state=:state`, may hold letters, digits and `_-.@` only, so that it cannot add a condition. These characters are allowed too, a space for example: only those that mean nothing in the API's query language |
 | `timestamps` | `iso` or `space` or `epoch` or `epoch_ms` | `iso` | How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, `epoch` seconds, `epoch_ms` milliseconds |

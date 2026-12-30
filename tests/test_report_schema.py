@@ -159,7 +159,7 @@ COMPARES = re.compile(r"grains need a|need a numeric field|the axis's min|a log 
                       r"|`size` is needed with|`hidden_rows` needs|`into: body` needs|paging: two values of the same"
                       r"|go with `graphql`|optional: |paging sets|needs `method: POST`|`influx_sql`|influx_sql: |is not in the query"
                       r"|`flux`|flux: |Flux has no empty value"
-                      r"|goes with `cypher`|does not go with `cypher`|`cypher`|params: |database: ")
+                      r"|goes with `cypher`|does not go with `(cypher|aql)`|`cypher`|params: |aql: |database: ")
 
 
 def _loader_refuses(doc) -> list[str]:

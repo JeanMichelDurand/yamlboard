@@ -47,7 +47,7 @@ result_columns:
 that runs without a server.
 
 A source can also be a [REST API](rest-api.md), [ServiceNow](servicenow.md), [GraphQL](graphql.md),
-[InfluxDB](influxdb.md) or [Neo4j](neo4j.md): it has a `request` in place of `sql`. The rest of this page holds for it too, except that its columns are typed in the request's `fields`.
+[InfluxDB](influxdb.md), [Neo4j](neo4j.md) or [ArangoDB](arangodb.md): it has a `request` in place of `sql`. The rest of this page holds for it too, except that its columns are typed in the request's `fields`.
 
 ## Share them between reports
 

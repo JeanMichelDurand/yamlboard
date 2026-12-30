@@ -7,6 +7,8 @@
   query, with their type, and Neo4j is always asked for read access. Nodes, relationships, paths, dates and points have
   columns, and the Graph view draws the result. No driver to install. Tested on Neo4j Community 5.26 and 2026.11; not on Aura,
   Enterprise or a cluster. See `docs/how-to/neo4j.md`.
+- **ArangoDB as a datasource.** The same with an `aql` query, which runs in a transaction that can only read: ArangoDB refuses
+  what writes. Tested on ArangoDB 3.11 and 3.12; not on a cluster. See `docs/how-to/arangodb.md`.
 
 ## 1.13.0 (2026-12-30)
 

@@ -17,6 +17,8 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+NAME = "Neo4j"
+PARAMS = "parameters"  # where the body holds the values
 MEDIA = "application/vnd.neo4j.query"  # the typed JSON
 DATABASE = "neo4j"  # the name a server gives its first database
 _NOT_CODE = re.compile(r"""'(?:[^'\\]|\\.)*' | "(?:[^"\\]|\\.)*" | `[^`]*` | //[^\n\r]* | /\*.*?\*/""", re.DOTALL | re.VERBOSE)
@@ -42,7 +44,7 @@ def parameters(cypher: str) -> set[str]:
 def body(cypher: str, params: Mapping[str, Any], seconds: float) -> dict[str, Any]:
     """The request's JSON. ``params`` are Python values. ``maxExecutionTime`` has the server stop by itself: it goes on
     with the statement of a client that left. 5.26 takes the key and does nothing of it."""
-    return {"statement": cypher, "parameters": {name: _sent(name, value) for name, value in params.items()},
+    return {"statement": cypher, PARAMS: {name: _sent(name, value) for name, value in params.items()},
             "accessMode": "READ", "maxExecutionTime": math.ceil(seconds)}
 
 
