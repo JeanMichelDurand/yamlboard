@@ -206,7 +206,7 @@ class Channels:
             settings = {k: v for k, v in entry.items() if k != "type"}
             unknown = sorted(set(settings) - set(cls.model_fields))
             missing = sorted(k for k, f in cls.model_fields.items() if f.is_required() and k not in settings)
-            out += [f"channel {name!r}: unknown key {k!r}" for k in unknown]
+            out += [f"channel {name!r}: unknown key {yaml_text.key(k)!r}" for k in unknown]
             out += [f"channel {name!r}: {k!r} is missing" for k in missing]
             pairs = [] if unknown or missing else cls.key_problems(set(settings))
             out += [f"channel {name!r}: {p}" for p in pairs]
@@ -271,7 +271,7 @@ class Channels:
 
 def _details(e: ValidationError) -> str:
     """Pydantic's reasons without the values it was given, which may be secrets."""
-    return "; ".join(f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors())
+    return "; ".join(f"{yaml_text.where(err['loc'])}: {err['msg']}" for err in e.errors())
 
 
 def _expanded(value: Any, secrets: dict[str, str]) -> Any:

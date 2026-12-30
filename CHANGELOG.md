@@ -42,7 +42,7 @@
 - The *Separators* list has two more looks, `1.234,56` and `1'234.56`.
 
 ### Fixed
-- The error of a YAML file that is not valid gives the reason and the line, in one sentence.
+- The error of a YAML file that is not valid gives the reason, and the line when it is known, in one sentence.
 - The link of an alert's message (`yamlboard alert`) opened the first report of the list when the report's title is not its `id`: it
   opens its report, by its `id`, whatever the titles of the others.
 - The audit trail noted a refusal when a reader opened a report whose title is also a hidden report's.

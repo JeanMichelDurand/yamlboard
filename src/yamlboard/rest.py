@@ -46,7 +46,7 @@ from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlencode, ur
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator, model_validator
 from pydantic import Field as F
 
-from yamlboard import arangodb, flux, neo4j, refs, times
+from yamlboard import arangodb, flux, neo4j, refs, times, yaml_text
 
 log = logging.getLogger("yamlboard")
 
@@ -479,7 +479,7 @@ class ApiSource(_Model):
             return cls.model_validate(entry)
         except ValidationError as e:
             raise RestError(f"datasource {name!r}: " + "; ".join(
-                f"{'.'.join(map(str, x['loc']))}: {x['msg']}" if x["loc"] else x["msg"] for x in e.errors())) from None
+                f"{yaml_text.where(x['loc'])}: {x['msg']}" if x["loc"] else x["msg"] for x in e.errors())) from None
 
 
 class _Paging(_Model):

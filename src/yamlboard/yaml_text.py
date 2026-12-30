@@ -7,6 +7,8 @@ module: nothing is copied from the file, and no other exception is chained to it
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from typing import Any
 
 import yaml
@@ -16,13 +18,16 @@ _REASONS = {
     **{text: text for text in (
         "mapping values are not allowed here", "mapping keys are not allowed here", "sequence entries are not allowed here",
         "could not find expected ':'", "found unexpected end of stream", "found unexpected document separator",
-        "found unhashable key", "expected a single document in the stream", "expected <block end>", "expected ',' or ']'",
+        "found unhashable key", "expected <block end>", "expected ',' or ']'",
         "expected ',' or '}'", "expected the node content")},
+    "but found another document": "expected a single document: remove the second ---",
+    "expected '<document start>'": "found a text after the end of what the file holds: quote the whole text",
     "found undefined alias": "found an alias (*name) that nothing defines: quote a text that starts with *",
     "found duplicate anchor": "found an anchor (&name) twice: quote a text that starts with &",
     "expected alphabetic or numeric character": "a name is missing after * or &: quote a text that starts with one",
     "could not determine a constructor for the tag": "found a tag (!name) that means nothing here: quote a text that starts with !",
     "found undefined tag handle": "found a tag (!name) that means nothing here: quote a text that starts with !",
+    "found character '\\t'": "found a tab: indent with spaces",
     "found character": "found a character that cannot start a text: quote the text",
     "found unknown escape character": "found an unknown escape in a text in double quotes: write \\\\ for a backslash, or use single quotes",
     "expected chomping or indentation indicators": "after | or >, only an indentation or a - or + is expected: quote a text that starts with one",
@@ -63,7 +68,20 @@ def unread(e: OSError | UnicodeDecodeError) -> str:
     return "not UTF-8 text" if isinstance(e, UnicodeDecodeError) else str(e)
 
 
+def key(name: Any) -> str:
+    """A key as an error may show it: its first word. In ``{type: slack, webhook:https://...}`` YAML takes the last one whole,
+    address included, for a key."""
+    text = str(name)
+    word = re.split(r"[^\w-]", text, maxsplit=1)[0]
+    return text if word == text else f"{word}… (a space is missing after a colon?)"
+
+
+def where(loc: Iterable[Any]) -> str:
+    """The place of a pydantic error, its keys as ``key`` shows them."""
+    return ".".join(map(key, loc))
+
+
 def refused(e: Any) -> str:
     """The reasons of a pydantic ``ValidationError``, each with its key: its own text quotes the values."""
-    return "; ".join(": ".join(x for x in (".".join(map(str, err["loc"])), err["msg"].removeprefix("Value error, ")) if x)
+    return "; ".join(": ".join(x for x in (where(err["loc"]), err["msg"].removeprefix("Value error, ")) if x)
                      for err in e.errors(include_input=False, include_url=False))

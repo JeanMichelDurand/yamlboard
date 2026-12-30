@@ -67,6 +67,9 @@ def test_no_piece_of_a_value(value):
     ("a: 1\nb: *c\n", "found an alias (*name) that nothing defines: quote a text that starts with *, line 2"),
     ("a: 1\nb: [1\nc: 2\n", "expected ',' or ']', line 3 (in what starts at line 2)"),
     ("a: 1\nb: 2026-02-30\n", "a value does not fit its type, such as a day that does not exist"),
+    ("a:\n\tb: 1\n", "found a tab: indent with spaces, line 2"),
+    ("a: 1\n---\nb: 2\n", "expected a single document: remove the second ---, line 2 (in what starts at line 1)"),
+    ('"a" b\n', "found a text after the end of what the file holds: quote the whole text, line 1"),
     ("a: 1\nb: \x01\n", "found a character that YAML does not allow, line 2"),
 ])
 def test_the_reason_and_the_line(text, said):
@@ -110,6 +113,21 @@ def test_a_rule_that_does_not_fit(tmp_path, text):
     with pytest.raises(access.AccessError) as e:
         access.load(tmp_path)
     quiet(whole(e.value))
+
+
+@pytest.mark.parametrize(("name", "text", "said"), [
+    ("channels.yml", "channels: {ops: {type: slack, webhook:https://hooks.example/%s}}", "webhook…"),
+    ("channels.yml", "channels: {ops: {type: slack, password=%s: 1}}", "password…"),
+    ("datasources.yml", "crm: {api: 'https://x.example', auth: {type: bearer, token:%s}}", "token…"),
+    ("access.yml", "providers: [corp]\nembed: [{issuer: a, audience: b, keys:%s, domains: [a.com]}]", "keys…"),
+])
+def test_a_value_stuck_to_its_key(tmp_path, capsys, name, text, said):
+    """No space after the colon, in braces: YAML makes one key of both."""
+    (tmp_path / name).write_text(text % PASSWORD, "utf-8")
+    assert cli.main(["validate", str(tmp_path), "--format", "github"]) == 1
+    out = "".join(capsys.readouterr())
+    quiet(out)
+    assert said in out
 
 
 @pytest.mark.parametrize("name", ["datasources.yml", "channels.yml", "access.yml", "theme.yml", "board.yml", "r.yml", "snippets/sources.yml"])
