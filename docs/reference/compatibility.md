@@ -54,7 +54,7 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.1.0 to 1.9.0 | `map`, `cache`, `tests`, `snippets`, `alerts`, `sources` and `gantt` became keys of a report. A file that already had one, ignored until then, may fail to load. | Rename your key, or make it a comment |
 | 1.10.0 | `--log-dir -` is standard output, not a folder named `-` | Write `./-` |
 | 1.10.0 | In a CSV file, a text that a spreadsheet could run as a formula gets an apostrophe in front | A program that needs the exact text can read JSON |
-| Next | `owner`, `tags` and `deprecated` became keys of a report, as above | Rename your key, or make it a comment |
+| Next | `owner`, `tags`, `deprecated` and `aggregations` became keys of a report, as above | Rename your key, or make it a comment |
 
 ## Before an upgrade
 
