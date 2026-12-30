@@ -75,12 +75,12 @@ def show_gantt(bars: Any, report: Any, colors: Any = None, legend_width: int | N
             st.altair_chart(gantt.build(bars, report, colors, width))
 
 
-def _refused(_df: Any, kind: Any, report: Any, _x: str, measure: Any, color: str | None = None, *_: Any,
+def _refused(_df: Any, kind: Any, report: Any, x: str, measure: Any, color: str | None = None, *_: Any,
              fmt: Any = None, **__: Any) -> str | None:
     """Why ``charts.build``'s chart is not drawn (``charts.adds_up``); None: it is."""
     from yamlboard import charts
 
-    return charts.adds_up(report, kind, measure, color, fmt)
+    return charts.adds_up(report, kind, measure, color, fmt, x)
 
 
 def show(*args: Any, key: str | None = None, on_pick: Callable[[Any], None] | None = None,

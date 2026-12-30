@@ -79,6 +79,10 @@ export` writes the numbers of the period shown, on one row, without the comparis
 A yamlboard before 1.11 does not know `kpi`: it refuses a report whose `view` has it, and a dashboard whose `settings`
 have `chart: kpi`. From a saved view, or a dashboard cell's `view`, it skips the chart and draws the report's own.
 
+A pie, a percent chart, a stack and a split area add up their parts. For a measure that does not add up (an average, a
+distinct count), the board [draws another chart](../how-to/aggregations.md#say-whether-its-results-add-up) and says so;
+`parts_add_up: true` keeps yours when you know that the parts do add up.
+
 ## Several measures
 
 Several measures are drawn over the row group, one series each in one legend, not split. Each one can have its own

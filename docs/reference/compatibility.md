@@ -55,7 +55,8 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.10.0 | `--log-dir -` is standard output, not a folder named `-` | Write `./-` |
 | 1.10.0 | In a CSV file, a text that a spreadsheet could run as a formula gets an apostrophe in front | A program that needs the exact text can read JSON |
 | 1.11.0 | `owner`, `tags` and `deprecated` became keys of a report, `link` a key of a field, `kpi` and `sort_by_value` keys of `view`, `good` a key of a measure, `reader` and `sees` keys of a data test, as above | Rename your key, or make it a comment |
-| Next | `aggregations` became a key of a report, as above | Rename your key, or make it a comment |
+| Next | `aggregations` became a key of a report, and `parts_add_up` a key of `view`, as above | Rename your key, or make it a comment |
+| Next | A chart whose total was wrong is drawn otherwise: a pie, a percent chart, a stack or a split area of `avg`, `min`, `max`, `median` or `count_distinct` becomes bars, columns or lines, and [says so](../how-to/aggregations.md#say-whether-its-results-add-up). The report, dashboard or saved view still opens, and its file does not change. | `view.parts_add_up: true`, if the parts do add up; not for `median` |
 
 ## Before an upgrade
 

@@ -688,7 +688,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                       type="tertiary", on_click=lambda: mine.pop(key, None))
 
 
-    def format_chart(shown: list[q.Measure], drawn: Mapping[str, ChartType], split: str | None,
+    def format_chart(kind: ChartType, shown: list[q.Measure], drawn: Mapping[str, ChartType], split: str | None,
                      split_values: list[Any]) -> None:
         """The chart's format: the share line of some of the ``split`` field's values; empty cells; with several
         measures, each one's chart and axis; each axis's bounds, scale and labels. Opens on the view's own (``view.empty``, ``view.measures``, ``view.axes``)."""
@@ -802,15 +802,18 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         # The chart's rows: the result and its empty cells (a day with no rows, a region with no Gizmo).
         chart_df, unfilled = df, False
         said: list[str] = []
+        as_kind = kind  # the chart drawn: another than the one picked where that would show a false total
         if charted:
-            chart_df, said = charts.add_share(df, kind, report, x.field, shown, color and color.field, fmt, truncated)
+            as_kind, fmt, note = charts.instead(df, kind, report, x.field, shown, color and color.field, fmt)
+            chart_df, said = charts.add_share(df, as_kind, report, x.field, shown, color and color.field, fmt, truncated)
+            said = [note, *said] if note else said
             span = q.timeframe(report, x.field, params, filters) if x.grain and fields[x.field].type.temporal else None
-            if kept and not kind.one_dimension:
-                chart_df, whole_cells = charts.fill_split(chart_df, totals, kind, report, x.field, shown, color.field, x.grain,
+            if kept and not as_kind.one_dimension:
+                chart_df, whole_cells = charts.fill_split(chart_df, totals, as_kind, report, x.field, shown, color.field, x.grain,
                                                           fmt.empty, span, trim=fmt.trim_empty)
                 unfilled = not whole_cells
             else:
-                filled = charts.fill(chart_df, kind, report, x.field, shown, color and color.field, x.grain, fmt.empty, span,
+                filled = charts.fill(chart_df, as_kind, report, x.field, shown, color and color.field, x.grain, fmt.empty, span,
                                      trim=fmt.trim_empty)
                 chart_df, unfilled = (chart_df, True) if filled is None else (filled, False)
         hidden = 0
@@ -835,9 +838,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             df = df[shown_rows]
             totals = totals[whole(totals)] if totals is not None else None
         heading = charts.title(report, chosen, x and x.field, x and x.grain, color and color.field, color and color.grain)
-        dim, values = (charts.legend(chart_df, kind, report, x.field, color and color.field, x.grain,
+        dim, values = (charts.legend(chart_df, as_kind, report, x.field, color and color.field, x.grain,
                                      color and color.grain, shown) if charted else (None, []))
-        drawn = charts.marks(kind, shown, fmt, color and color.field) if charted else {}
+        drawn = charts.marks(as_kind, shown, fmt, color and color.field) if charted else {}
         over_hues = charts.over_palette(  # of the measures drawn over a split one
             report, shown[1:], charts.palette(report, dim, values, st.session_state.get(f"{rid}:colors", {}).get(dim)).values(),
             st.session_state.get(f"{rid}:colors", {}).get(charts.MEASURE)) if kept and charted else {}
@@ -850,23 +853,23 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 if over_hues:
                     st.divider()
                     color_picker(charts.MEASURE, list(over_hues), over_hues)
-            if not kind.one_dimension:
+            if not as_kind.one_dimension:
                 with slot.popover(":material/tune:", help="Format the chart: a share line, empty cells, each measure's chart and "
                                   "axis, the axes' bounds, scale and labels", type="tertiary", key=f"{rid}:format_open"):
                     found = df[color.field].drop_duplicates().sort_values(na_position="last") if color else ()
-                    format_chart(shown, drawn, color and color.field,
+                    format_chart(as_kind, shown, drawn, color and color.field,
                                  [None if pd.isna(v) else settings.plain(fields[color.field], v) for v in found])
             return table
 
         with st.container(border=True):
-            card_header(heading, ("Whole period" if kind and kind.cards else f"{groups:,} groups")
+            card_header(heading, ("Whole period" if as_kind and as_kind.cards else f"{groups:,} groups")
                         + (f" · {len(filters)} filters" if filters else "") + (f" · {hidden:,} partial hidden" if hidden else ""), table,
                         "aggregate", st, chart_tools if charted else None, view="Chart" if "Chart" in modes else None)
             if truncated:
                 st.warning(f"More than {q.MAX_GROUPS:,} groups: showing the first {q.MAX_GROUPS:,}. "
                            "Use a coarser grain or a filter.", icon=":material/warning:")
             if "Chart" in modes:
-                if kind.cards:
+                if as_kind.cards:
                     kpi.show(report, chosen, kpi.values(df, chosen), was, fmt)
                 elif not rows and not columns:
                     tiles = st.container(horizontal=True)
@@ -880,7 +883,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         st.caption(f"With its empty cells, the chart would pass {q.MAX_GROUPS:,} groups: they are "
                                    "not drawn. Use a coarser grain.")
                     mine = st.session_state.get(f"{rid}:colors", {}).get(dim or charts.SERIES)
-                    split = None if kind.one_dimension else color
+                    split = None if as_kind.one_dimension else color
                     # A click is consumed once: the chart's key changes after each one, so its selection starts empty
                     # on the next run. Kept, it would be reported again whenever the chart is drawn anew (a filter
                     # removed) and would bring back a filter the user had removed.
@@ -898,11 +901,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         st.session_state[f"{rid}:page"] = 1
                         st.session_state[picks_key] = st.session_state.get(picks_key, 0) + 1  # last: taken once
 
-                    clickable = [f for fs in charts.selections(kind, x.field, split and split.field, drawn).values()
+                    clickable = [f for fs in charts.selections(as_kind, x.field, split and split.field, drawn).values()
                                  for f in fs]  # none on a line with one series
-                    selectable = (chart_engine.reports_clicks(kind) and bool(clickable)
+                    selectable = (chart_engine.reports_clicks(as_kind) and bool(clickable)
                                   and all(fields[f].filterable for f in clickable))
-                    chart_engine.show(chart_df, kind, report, x.field, shown, split and split.field, x.grain,
+                    chart_engine.show(chart_df, as_kind, report, x.field, shown, split and split.field, x.grain,
                                       color and color.grain, mine, fmt=fmt, key=chart_key, measure_colors=over_hues,
                                       on_pick=pick if selectable else None,
                                       height=FOCUS_CHART_HEIGHT if focus else "content")

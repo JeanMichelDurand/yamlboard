@@ -19,7 +19,7 @@ kept everywhere, and becomes two bounds when the SQL is written.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import datetime, time, timedelta
@@ -1125,11 +1125,57 @@ def additive(report: Report, aggregation: Aggregation | CustomAggregation) -> bo
     return aggregation in report.aggregations and report.aggregations[aggregation].additive
 
 
+def summed(report: Report, m: Measure) -> bool:
+    """Whether its results over the parts add up to the whole's: a count, a sum, or an ``additive`` aggregation."""
+    return m.aggregation in (Aggregation.COUNT, Aggregation.SUM) or additive(report, m.aggregation)
+
+
+def _divided(kind: ChartType, measures: Sequence[Measure], x: str | None,
+             color: str | None) -> tuple[str | None, Sequence[Measure]]:
+    """What a chart's parts are the values of, and the measures they are of: the slices' or the split's field, of the first
+    measure; None, of several unsplit ones, which are the parts themselves."""
+    if kind.one_dimension:
+        return x, measures[:1]
+    if color is not None:
+        return color, measures[:1]
+    return (x if len(measures) == 1 else None), measures
+
+
+def _view_divided(report: Report) -> tuple[str | None, Sequence[Measure]]:
+    view, measures = report.view, view_measures(report)
+    x, color = next(iter(view.rows), None), next(iter(view.columns), None)
+    return _divided(view.chart, measures, x, color if color != x and (len(measures) == 1 or view.split_first) else None)
+
+
+def same_parts(report: Report, kind: ChartType, measures: Sequence[Measure], x: str | None, color: str | None) -> bool:
+    """Whether a chart has the parts of the view's own: the same measures, divided by the same field."""
+    field, of = _divided(kind, measures, x, color)
+    own, known = _view_divided(report)
+    return field == own and set(of) <= set(known)
+
+
+def vouched(report: Report, kind: ChartType, measures: Sequence[Measure], x: str | None,
+            color: str | None) -> frozenset[Measure]:
+    """The measures whose parts ``view.parts_add_up`` says add up in this chart: the view's, divided by the field the view
+    divides them by. Divided by another one, a customer may be in two parts: the author said nothing of that. Never a
+    median or a percentile: no parts make them add up."""
+    if not report.view.parts_add_up:
+        return frozenset()
+    field, of = _divided(kind, measures, x, color)
+    own, known = _view_divided(report)
+    return frozenset(m for m in of if field == own and m in known and m.aggregation not in QUANTILES)
+
+
 def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split: bool,
-            fmt: ChartFormat | None = None) -> Measure | None:
+            fmt: ChartFormat | None = None, known: Collection[Measure] = ()) -> Measure | None:
     """The first measure that a ``kind`` chart would add up with others, as the slices of a whole or the parts of a
     stack, when its results do not add up: a percentile, or one of the report's own ``aggregations`` that its author does
-    not say is ``additive``. None: none."""
+    not say is ``additive``. None: none. ``known``: those its author says add up here (``vouched``)."""
+    return next((m for m in added(kind, measures, split, fmt) if _unsummable(report, m) and m not in known), None)
+
+
+def added(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: ChartFormat | None = None) -> Sequence[Measure]:
+    """The measures a ``kind`` chart adds up, as the slices of a whole or the parts of a stack."""
     if kind.one_dimension:
         parts = measures[:1]
     elif split and len(measures) > 1:  # `view.split_first`: the first alone has parts, drawn as `charts.split_kind` says
@@ -1140,14 +1186,15 @@ def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split:
         upright = kind in (ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
         own = {m: fmt.chart_of(m.alias) if fmt and upright else None for m in measures}
         bars = [m for m in measures if own[m] in (None, ChartType.COLUMN)] if kind.stacked else []
-        parts = bars if kind in PERCENT_CHARTS or len(bars) > 1 else []
+        sides = [fmt.axis_of(m.alias) if fmt else None for m in bars]  # each axis has a stack of its own
+        parts = bars if kind in PERCENT_CHARTS else [m for m, s in zip(bars, sides, strict=True) if sides.count(s) > 1]
     else:
         parts = measures if kind in PERCENT_CHARTS or (split and (kind.stacked or kind is ChartType.AREA)) else []
-    return next((m for m in parts if _unsummable(report, m)), None)
+    return parts
 
 
 def _unsummable(report: Report, m: Measure) -> bool:
-    """Not ``avg``, ``median`` and the like: they were drawn before, and still are."""
+    """Not ``avg``, ``median`` and the like, drawn before: they have another chart (``charts.instead``), not a refusal."""
     if isinstance(m.aggregation, Aggregation):
         return m.aggregation in LISTED_ONLY
     return not additive(report, m.aggregation)
@@ -1164,14 +1211,35 @@ def view_problem(report: Report) -> str | None:
         return None
     measures = view_measures(report)
     split = bool(view.columns) and view.columns[0] != view.rows[0] and (len(measures) == 1 or view.split_first)
-    if m := adds_up(report, view.chart, measures, split, view.chart_format()):
+    known = vouched(report, view.chart, measures, view.rows[0], view.columns[0] if split else None)
+    if m := adds_up(report, view.chart, measures, split, view.chart_format(), known):
         own = "" if isinstance(m.aggregation, Aggregation) else (
             f", or set aggregations.{m.aggregation.value}.additive if its results add up")
         return (f"view.chart: a {view.chart.value} chart{' with a split' if split else ''} adds up its parts, and "
                 f"{m.aggregation.value} of {m.field!r} {_not_additive(m)}: use column, bar or line{own}")
-    if view.share and split and len(measures) == 1 and _unsummable(report, measures[0]):
+    if view.share and split and len(measures) == 1 and _unsummable(report, measures[0]) and measures[0] not in known:
         return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} {_not_additive(measures[0])}"
     return None
+
+
+def view_note(report: Report) -> str | None:
+    """What ``validate`` says of a view that loads and whose chart is not drawn as asked, for its total would be false
+    (``charts.instead``)."""
+    view = report.view
+    if not view.rows:
+        return None
+    measures = view_measures(report)
+    split = bool(view.columns) and view.columns[0] != view.rows[0] and (len(measures) == 1 or view.split_first)
+    known = vouched(report, view.chart, measures, view.rows[0], view.columns[0] if split else None)
+    wrong = [m for m in added(view.chart, measures, split, view.chart_format()) if not summed(report, m) and m not in known]
+    if not wrong:
+        return None
+    names = ", ".join(f"{m.aggregation.value} of {m.field!r}" for m in wrong)
+    when = " where a bar has several parts" if split and view.chart in (ChartType.COLUMN_STACKED, ChartType.BAR_STACKED) else ""
+    way_out = "" if all(m.aggregation in QUANTILES for m in wrong) else (
+        "; if these parts do add up, set view.parts_add_up: true")
+    return (f"view.chart: the parts of a {view.chart.value} chart are added up, and those of {names} do not add up: "
+            f"it is drawn as another chart{when}{way_out}")
 
 
 def _instant(value: Any, end: bool) -> datetime | None:

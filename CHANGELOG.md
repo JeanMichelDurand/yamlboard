@@ -20,6 +20,16 @@
 - **Several measures with a split.** `view.split_first` splits the first measure and draws the others over it, each a line
   of the row group's own value, on either axis; also on the page and in a dashboard chart's settings. Off by default:
   existing reports are drawn as before, unsplit. See `docs/concepts/views.md`.
+- **`view.parts_add_up: true`** keeps a pie, a stack or a share line of a measure that does not add up in general, where the
+  author knows that the parts do (distinct tables by schema). It holds for the view's own measures and split, and never
+  for `median`, `p90` or `p95`. See `docs/how-to/aggregations.md`.
+
+### Changed
+- **No false totals: some existing charts look different.** A pie, donut, percent chart, stack or split area of `avg`, `min`,
+  `max`, `median` or `count_distinct` showed a total and shares that mean nothing. It is now drawn as columns, bars side by
+  side or lines, with a line under it saying so. A stack where no bar has two parts stays. Every report still loads;
+  `yamlboard validate` warns. To keep the old chart where the parts do add up: `view.parts_add_up: true` (not for
+  `median`). See `docs/reference/compatibility.md`.
 
 ### Fixed
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.

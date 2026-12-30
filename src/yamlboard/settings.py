@@ -22,7 +22,16 @@ from typing import Any
 from yamlboard import times
 from yamlboard.graphs import ONE_LINE
 from yamlboard.query import OPS as QUERY_OPS
-from yamlboard.query import Filter, Measure, _check_filter, check_rules, coerce_value, same_as, view_measures
+from yamlboard.query import (
+    Filter,
+    Measure,
+    _check_filter,
+    check_rules,
+    coerce_value,
+    same_as,
+    same_parts,
+    view_measures,
+)
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -404,6 +413,11 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
         out["axes"] = axes
     if v.kpi.compare is not Compare.PREVIOUS:
         out["kpi"] = {"compare": v.kpi.compare.value}
+    if v.parts_add_up:  # said of the view's own parts: not of others the board shows now
+        kind = ChartType(out["chart"])
+        alone = "columns" not in out or (len(ms) > 1 and not out.get("split_first"))
+        if same_parts(report, kind, ms, row, None if alone else col):
+            out["parts_add_up"] = True
     if fmt.share and "columns" in out:
         split = fields[col]
         out["share"] = ({"values": [_share_value(split, x) for x in fmt.share.values]}
