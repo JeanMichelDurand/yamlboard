@@ -1,5 +1,5 @@
 ---
-title: "Show the board in French, or in each reader's language"
+title: "Board language: French, or each reader's own"
 description: "yamlboard run --language: the board's buttons, labels, messages and emails in English or in French, or in the language of each reader's browser. What is translated, and what stays as it is."
 ---
 

@@ -1,5 +1,5 @@
 ---
-title: "Run the board as a Databricks App"
+title: "Databricks Apps: run the board there"
 description: "Host the yamlboard board in Databricks Apps: app.yaml, requirements.txt, the SQL warehouse's token, who can open it, and what does not work there."
 ---
 

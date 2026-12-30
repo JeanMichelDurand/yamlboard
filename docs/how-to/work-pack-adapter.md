@@ -1,5 +1,5 @@
 ---
-title: "Connect the project and support pack to an unknown schema"
+title: "Project and support pack: connect it to an unknown schema"
 description: "Which questions to ask of a tracker's database you do not know, and how to turn it into the four tables of yamlboard's project and support pack step by step, checking each step."
 ---
 

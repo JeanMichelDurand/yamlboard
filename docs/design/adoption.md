@@ -57,6 +57,9 @@ At each release, add a row; do not rewrite the old ones.
 | Date | Release | Stars | Outside contributors | Issues from outside | Companies in `ADOPTERS.md` |
 |---|---|---|---|---|---|
 | 2026-12-24 | 1.6.0 | 2 | 0 | 0 | 0 |
+| 2026-12-30 | 1.13.0 | 2 | 0 | 0 | 0 |
+
+On 2026-12-30 the GitHub community profile was at 100%, up from 42% on 2026-12-24.
 
 If a milestone's features are out and its proof is not there after two more releases, we stop adding features and ask
 the people who tried yamlboard and left.

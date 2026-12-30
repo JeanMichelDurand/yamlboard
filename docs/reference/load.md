@@ -1,5 +1,5 @@
 ---
-title: "How many readers one replica holds"
+title: "Load of one replica: how many readers it holds"
 description: "Measured load of one yamlboard replica: response times, CPU and memory from 1 to 200 readers, with and without the result cache, and the script that measures yours."
 ---
 

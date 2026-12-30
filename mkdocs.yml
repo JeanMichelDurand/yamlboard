@@ -116,7 +116,7 @@ nav:
       - Read the run log: how-to/run-log.md
       - Audit trail: how-to/audit-trail.md
       - Prometheus and Datadog: how-to/metrics.md
-      - "Storage (being built)": how-to/storage.md
+      - PostgreSQL storage: how-to/storage.md
       - Send dashboards: how-to/send-dashboards.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
@@ -137,6 +137,11 @@ nav:
   - Compared with:
       - Overview: compare/index.md
       - Metabase: compare/metabase.md
+      - Apache Superset: compare/superset.md
+      - Lightdash: compare/lightdash.md
+      - Grafana: compare/grafana.md
+      - Rill: compare/rill.md
+      - dbt Charts: compare/dbt-charts.md
       - Evidence: compare/evidence.md
       - Redash: compare/redash.md
       - Streamlit: compare/streamlit.md

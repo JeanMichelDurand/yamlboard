@@ -1,5 +1,5 @@
 ---
-title: "Edit reports with completion"
+title: "Editor completion for report files"
 description: "Point your editor at the yamlboard JSON Schema: completion, hover text and errors while you write a report YAML file."
 ---
 

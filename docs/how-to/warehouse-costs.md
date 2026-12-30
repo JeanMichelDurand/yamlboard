@@ -1,5 +1,5 @@
 ---
-title: "Follow what your data warehouse costs"
+title: "Warehouse costs: reports for Snowflake, BigQuery and Databricks"
 description: "Ready-made yamlboard reports on the cost of Snowflake, BigQuery or Databricks: cost per day and warehouse, idle time, what grew in a week, the costliest queries and people."
 ---
 

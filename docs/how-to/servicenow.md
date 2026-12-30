@@ -1,5 +1,5 @@
 ---
-title: "Chart ServiceNow tickets with yamlboard"
+title: "ServiceNow tickets in a report"
 description: "Read ServiceNow tables through the Table API in a yamlboard report: OAuth client credentials, paging, dates in UTC, display values, and an incident report to start from."
 ---
 

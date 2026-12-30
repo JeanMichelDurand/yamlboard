@@ -1,5 +1,5 @@
 ---
-title: "Keep what each person builds: PostgreSQL storage"
+title: "PostgreSQL storage: keep what each person builds"
 description: "yamlboard run --store: the PostgreSQL tables yamlboard makes, their upgrades, what personal data they hold, how long, and how to delete it."
 ---
 

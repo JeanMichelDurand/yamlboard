@@ -1,5 +1,5 @@
 ---
-title: "Chart InfluxDB data"
+title: "InfluxDB data in a report"
 description: "Query InfluxDB 3 in SQL or InfluxDB 2 in Flux from a yamlboard report: the datasource, parameters sent as values, a reader's own rows, times and their precision, and limits."
 ---
 

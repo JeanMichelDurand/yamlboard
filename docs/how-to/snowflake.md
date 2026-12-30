@@ -1,5 +1,5 @@
 ---
-title: "Use Snowflake with yamlboard"
+title: "Snowflake with yamlboard"
 description: "Connect yamlboard to Snowflake: the snowflake extra, password, key-pair or single sign-on URLs, upper-case name folding, and what is not yet tested."
 ---
 

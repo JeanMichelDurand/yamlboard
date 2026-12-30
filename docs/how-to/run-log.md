@@ -1,5 +1,5 @@
 ---
-title: "Read the yamlboard run log"
+title: "Run log: every statement yamlboard ran"
 description: "Every statement yamlboard runs gets a UUID and a log line with its SQL, binds, row count and time: where the log is, how to change its directory and level, and what a failure looks like."
 ---
 

@@ -1,5 +1,5 @@
 ---
-title: "Use Trino with yamlboard"
+title: "Trino with yamlboard"
 description: "Connect yamlboard to Trino: the trino extra, the URL of a catalog, a read-only account, the time limit, exact medians, time zones and what was tested."
 ---
 

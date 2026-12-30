@@ -1,5 +1,5 @@
 ---
-title: "Watch the board with Prometheus or Datadog"
+title: "Prometheus and Datadog: watch the board"
 description: "Serve yamlboard's metrics to Prometheus or Datadog's Agent: queries, durations, errors, cache hits per report and datasource, and active sessions. Off by default, on a port of their own, with no reader's name."
 ---
 
