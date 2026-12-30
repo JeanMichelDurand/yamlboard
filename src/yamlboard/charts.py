@@ -78,7 +78,6 @@ LINE_NAME = "__line_name"  # the line's name, on the same rows
 WHOLE_ROW, ROW_CLICK = "__whole_row", "click_row"  # the mark: the measure's name
 SHARE_CHARTS = (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
 SUMMED = (Aggregation.COUNT, Aggregation.SUM)
-LINE_COLOR = "#C2185B"  # not one of the palette's
 LABEL_VALUES, LABEL_CHARS = 3, 40  # of the line's default name
 # Display units: what an axis's values are divided by, and the text after them.
 UNITS = {Units.THOUSANDS: (1_000, " k"), Units.MILLIONS: (1_000_000, " M"), Units.BILLIONS: (1_000_000_000, " bn")}
@@ -229,12 +228,18 @@ def palette(report: Report, field: str | None, values: list[str],
 
 def over_palette(report: Report, measures: Sequence[q.Measure], used: Iterable[str],
                  colors: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The colours of the measures drawn over a split one, by their label: the user's, else the first of the palette
-    that no split value has (``used``)."""
-    taken = {c.lower() for c in used}
-    free = [c for c in [*PALETTE, LINE_COLOR] if c.lower() not in taken] or [LINE_COLOR]
-    return {label: (colors or {}).get(label, free[i % len(free)])
-            for i, label in enumerate(measure_label(report, m) for m in measures)}
+    """The colours of the measures drawn over a split one, by their label: the user's, else the first of the theme's
+    that looks like no split value's (``used``) and no other line's."""
+    taken, hues = list(used), {}
+    for label in (measure_label(report, m) for m in measures):
+        hues[label] = theme.apart(taken, [*theme.series(), theme.line(), theme.ink()])
+        taken.append(hues[label])
+    return {label: (colors or {}).get(label, hue) for label, hue in hues.items()}
+
+
+def line_color(report: Report, color: str | None, values: list[str], colors: Mapping[str, str] | None) -> str:
+    """The share line's colour over columns split by ``color`` into ``values``."""
+    return theme.apart(palette(report, color, values, colors).values(), [theme.line(), *theme.series(), theme.ink()])
 
 
 def family(kind: ChartType, chart: ChartType | None = None) -> ChartType:
@@ -644,7 +649,7 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
         widths = [min(len(str(v)) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, name)]
         beside = max(widths[:-1], default=0) * len(values) + widths[-1] <= legend_width
         return _over(chart, line, kind, report, x, measures[0], color, x_grain, selectable, fmt,
-                     "top" if beside else "bottom", legend_width, order)
+                     "top" if beside else "bottom", legend_width, line_color(report, color, values, colors), order)
     if not selectable:
         return chart
     params = [alt.selection_point(name=name, fields=fields, bind="legend") if name == LEGEND
@@ -655,7 +660,7 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
 
 def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
           color: str, x_grain: Grain | None, selectable: bool, fmt: ChartFormat, orient: str,
-          legend_width: int, order: Sequence[str] | None = None) -> alt.LayerChart:
+          legend_width: int, hue: str, order: Sequence[str] | None = None) -> alt.LayerChart:
     """The share ``line`` over the columns of ``chart``: on the right, or on the one axis of a 100% chart. Its legend
     is its own (a stroke's), so a click on it is not one on a split value: at ``orient``, under the chart where the
     values' leaves no room beside it (Vega would cut it). The clicks are the columns'."""
@@ -674,10 +679,10 @@ def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report,
         y = alt.Y(f"{LINE}:Q", title=label, scale=alt.Scale(domain=[lo, hi], nice=False),
                   axis=alt.Axis(labelExpr=label_expr(axis), grid=False, orient="right"))
     category = _x(data, report, x, x_grain, True, order=order)
-    over = alt.Chart(data).mark_line(clip=True, strokeWidth=2.5, point={"filled": True, "color": LINE_COLOR, "size": 45}
+    over = alt.Chart(data).mark_line(clip=True, strokeWidth=2.5, point={"filled": True, "color": hue, "size": 45}
                                      if len(data) < 60 else False).encode(
         x=category, y=y,
-        stroke=alt.Stroke(f"{name}:N", scale=alt.Scale(domain=[label], range=[LINE_COLOR]),
+        stroke=alt.Stroke(f"{name}:N", scale=alt.Scale(domain=[label], range=[hue]),
                           legend=alt.Legend(orient=orient, title=None, symbolType="stroke",
                                             labelLimit=legend_width - SWATCH_PX)),
         tooltip=[alt.Tooltip(category.shorthand, title=field.title), alt.Tooltip(f"{text}:N", title=label),

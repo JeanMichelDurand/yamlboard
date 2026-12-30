@@ -14,7 +14,7 @@ import math
 import os
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from xml.parsers import expat
@@ -36,6 +36,7 @@ PAGE = {LIGHT: {"primary": "#174D98", "background": "#FFFFFF", "panels": "#EEF3F
 # the pivot carry the numbers. The dark ones, the same hues, are all over 3:1 on #0E1117.
 SERIES = {LIGHT: ["#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#008300", "#4A3AA7", "#52514E"],
           DARK: ["#338CED", "#E76624", "#00A888", "#D28E05", "#E24D8B", "#0AAC23", "#9887EF", "#C9CBD1"]}
+LINE = {LIGHT: "#C2185B", DARK: "#FF8AB0"}  # a line over columns: none of the series'
 INK = {LIGHT: "#1f2933", DARK: "#f1f3f5"}  # what a graph's boxes are written in, on a tint of the background
 SOFT = {LIGHT: "#52514E", DARK: "#C9CBD1"}  # a graph's links, a Gantt chart's line of now
 LINKS = {LIGHT: "#0054A3", DARK: "#8CC8FF"}
@@ -44,6 +45,7 @@ LINKS = {LIGHT: "#0054A3", DARK: "#8CC8FF"}
 MESSAGES = {LIGHT: {"GREEN": "#0E6B2B", "RED": "#A8323A", "YELLOW": "#7A5A04", "ORANGE": "#A84A00"},
             DARK: {"RED": "#FF9A9A", "BLUE": "#8CC8FF"}}
 CLOSE = 90  # of 441, black to white in RGB: a series colour nearer than this to one the theme lists is not added to them
+APART = 70  # the same measure, for a line over columns: the nearest two of the light series are 77 apart, of the dark, 55
 
 
 class ThemeError(ValueError):
@@ -371,6 +373,18 @@ def _on_page(colors: Mapping[str, str]) -> str:
     return colors[base if base in colors else mode()]
 
 
+def apart(used: Iterable[str], candidates: Sequence[str]) -> str:
+    """The first of ``candidates`` that looks like none of ``used``, else the one furthest from them."""
+    taken = [_rgb(h) for u in used if (h := _hex(u))]
+    far = {c: min((math.dist(_rgb(c), u) for u in taken), default=math.inf) for c in candidates}
+    return next((c for c, d in far.items() if d >= APART), max(far, key=far.__getitem__))
+
+
+def line() -> str:
+    """A line over the columns of a chart, where theirs are not close to it."""
+    return _on_page(LINE)
+
+
 def ink() -> str:
     """What a graph's boxes are written in."""
     return _on_page(INK)
@@ -386,5 +400,5 @@ def series() -> list[str]:
     return current().series(mode())
 
 
-__all__ = ["DARK", "INK", "LIGHT", "SERIES", "SOFT", "THEME_FILE", "VAR", "Side", "Theme", "ThemeError", "contrast", "current",
-           "find", "ink", "load", "mode", "on_primary", "primary", "series", "soft", "variables", "warnings"]
+__all__ = ["DARK", "INK", "LIGHT", "LINE", "SERIES", "SOFT", "THEME_FILE", "VAR", "Side", "Theme", "ThemeError", "apart",
+           "contrast", "current", "find", "ink", "line", "load", "mode", "on_primary", "primary", "series", "soft", "variables", "warnings"]

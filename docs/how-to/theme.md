@@ -45,6 +45,9 @@ when the board starts: restart it to see a change.
 fewer than eight, yamlboard's own colours follow, but for those too close to yours. A colour set
 [in a report](../concepts/views.md) or picked by a reader wins, on both sides: choose one that reads on both.
 
+A line over columns (a share line, or the other measures of `split_first`) takes a colour that is none of the columns', nor
+close to one of them; with seven split values or more, the furthest there is left.
+
 A map's colour scales do not follow the theme.
 
 ## Contrast

@@ -2,6 +2,7 @@
 and the pages. Off, the default: nothing is split."""
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -12,10 +13,10 @@ import pytest
 import yaml
 from streamlit.testing.v1 import AppTest
 
-from yamlboard import charts, dashboards, settings
+from yamlboard import charts, dashboards, settings, theme
 from yamlboard import query as q
 from yamlboard.cli import main
-from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series
+from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series, Share
 
 APP = Path(__file__).parent.parent / "src" / "yamlboard" / "app.py"
 STACKED = ChartType.COLUMN_STACKED
@@ -346,3 +347,60 @@ def test_the_export_keeps_its_columns(folder):
 
 def test_a_share_line_still_needs_one_measure():
     assert charts.no_share(REPORT, STACKED, MEASURES, "cat") == "it needs one measure"
+
+
+# --- the theme ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def brand(tmp_path, monkeypatch):
+    """A theme whose colours are close to yamlboard's own line, light and dark."""
+    def side(mode):
+        path = tmp_path / "theme.yml"
+        path.write_text(yaml.safe_dump({mode: {"charts": ["#C2185B", "#0F766E", "#B8174F"] if mode == "light" else
+                                               ["#FF8AB0", "#2DD4BF", "#F77FA8"]}}))
+        monkeypatch.setenv(theme.VAR, str(path))
+        theme._read.cache_clear()
+    yield side
+    theme._read.cache_clear()
+
+
+def far(a, b):
+    return math.dist(theme._rgb(a), theme._rgb(b)) >= theme.APART
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_lines_follow_the_theme_and_stay_apart_from_the_columns(brand, mode):
+    brand(mode)
+    for n in range(1, 9):
+        used = theme.series()[:n]
+        hues = list(charts.over_palette(REPORT, [AVG, PEOPLE], used).values())
+        assert hues[0] != hues[1]
+        if n < 7:  # past that, few colours are left: the furthest
+            assert all(far(h, u) for h in hues for u in used) and far(*hues), (n, hues)
+    assert charts.over_palette(REPORT, [AVG], theme.series()[2:])["Average of Hours"] in theme.series()[:2]
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_both_engines_draw_the_lines_in_the_themes_colours(brand, mode):
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
+    brand(mode)
+    df, _ = charts.fill_split(SPLIT, TOTALS, STACKED, REPORT, "day", MEASURES, "cat", Grain.MONTH)
+    split = charts.palette(REPORT, "cat", ["a", "b", "(empty)"])
+    want = charts.over_palette(REPORT, [AVG, PEOPLE], split.values())
+    args = (df, STACKED, REPORT, "day", MEASURES, "cat", Grain.MONTH)
+    figure = charts_plotly.build(*args)
+    assert {t.name: t.line.color for t in figure.data if t.type == "scatter"} == want
+    spec = json.dumps(charts.build(*args).to_dict())
+    assert all(hue in spec for hue in want.values())
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_a_share_line_stays_apart_from_the_columns(brand, mode):
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
+    assert charts.line_color(REPORT, "cat", ["a", "b"], None) == theme.LINE["light"]  # without a theme, as before
+    brand(mode)
+    df, _ = charts.add_share(SPLIT, STACKED, REPORT, "day", [ROWS], "cat", ChartFormat(share=Share("cat", ("a",))))
+    line = charts_plotly.build(df, STACKED, REPORT, "day", ROWS, "cat").data[-1].line.color
+    assert all(far(line, u) for u in theme.series()[:3])
+    assert line in json.dumps(charts.build(df, STACKED, REPORT, "day", ROWS, "cat").to_dict())
