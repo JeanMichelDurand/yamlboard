@@ -141,7 +141,7 @@ def test_chart_names_are_plain_text(app):
 def test_downloads_include_excel_and_the_run_id(app):
     app.run()
     labels = [b.proto.label for b in app.main.get("download_button")]
-    assert labels == [":material/bookmark:", "CSV", "JSON", "Excel"]  # the saved view, then the data
+    assert labels == [":material/bookmark: *Save this view*", "CSV", "JSON", "Excel"]  # the saved view, then the data
     assert any(c.value.startswith("Run `") for c in app.caption)
 
 

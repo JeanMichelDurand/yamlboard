@@ -35,7 +35,11 @@ SERIES = {LIGHT: ["#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#00830
           DARK: ["#338CED", "#E76624", "#00A888", "#D28E05", "#E24D8B", "#0AAC23", "#9887EF", "#C9CBD1"]}
 INK = {LIGHT: "#1f2933", DARK: "#f1f3f5"}  # what a graph's boxes are written in, on a tint of the background
 SOFT = {LIGHT: "#52514E", DARK: "#C9CBD1"}  # a graph's links, a Gantt chart's line of now
-LINKS = {LIGHT: "#0054A3", DARK: "#3D9DF3"}  # Streamlit's (1.64.0), which a theme does not change
+LINKS = {LIGHT: "#0054A3", DARK: "#8CC8FF"}
+# The texts of the messages and the badges, over 4.5:1 on their own tint, on the page and on the panels. Streamlit's own
+# (1.64.0) are under it on the panels but for blue on light, yellow, green and orange on dark.
+MESSAGES = {LIGHT: {"GREEN": "#0E6B2B", "RED": "#A8323A", "YELLOW": "#7A5A04", "ORANGE": "#A84A00"},
+            DARK: {"RED": "#FF9A9A", "BLUE": "#8CC8FF"}}
 CLOSE = 90  # of 441, black to white in RGB: a series colour nearer than this to one the theme lists is not added to them
 
 
@@ -204,10 +208,15 @@ def variables(theme: Theme) -> dict[str, str]:
     """Streamlit's theme options, as environment variables. One side is the only theme; with two, Streamlit follows the
     reader's system and offers both in its menu."""
     names = {"primary": "PRIMARY_COLOR", "background": "BACKGROUND_COLOR", "panels": "SECONDARY_BACKGROUND_COLOR", "text": "TEXT_COLOR"}
+
+    def options(mode: str) -> dict[str, str]:
+        return ({names[k]: v for k, v in theme.page(mode).items()} | {"LINK_COLOR": LINKS[mode]}
+                | {f"{hue}_TEXT_COLOR": v for hue, v in MESSAGES[mode].items()})
+
     modes = list(theme.sides)
     if len(modes) == 1:
-        return {"STREAMLIT_THEME_BASE": modes[0]} | {f"STREAMLIT_THEME_{names[k]}": v for k, v in theme.page(modes[0]).items()}
-    return {f"STREAMLIT_THEME_{m.upper()}_{names[k]}": v for m in modes for k, v in theme.page(m).items()}
+        return {"STREAMLIT_THEME_BASE": modes[0]} | {f"STREAMLIT_THEME_{k}": v for k, v in options(modes[0]).items()}
+    return {f"STREAMLIT_THEME_{m.upper()}_{k}": v for m in modes for k, v in options(m).items()}
 
 
 @functools.lru_cache(maxsize=8)

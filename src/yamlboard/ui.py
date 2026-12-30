@@ -18,9 +18,29 @@ NO_CSV_BUTTON = """<style>
 </style>"""
 
 
+# A button that shows an icon alone still has a name: Streamlit reads out the icon's own ("filter_alt icon", 1.64.0) and
+# a tooltip is no name. ``icon`` writes the name after it in italics, which no other button uses, and this hides it from
+# the eye only; without the rule, the name shows.
+NAME_CSS = """<style>
+button [data-testid="stMarkdownContainer"] p > em { position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }
+.yb-table { max-height: 24rem; overflow: auto; }
+.yb-table table { border-collapse: collapse; font-size: 0.875rem; }
+.yb-table caption { text-align: left; font-weight: 600; padding-bottom: 0.25rem; }
+.yb-table th, .yb-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid rgb(128 128 128 / 0.35); white-space: nowrap; }
+</style>"""
+
+
+def icon(name: str, label: str, count: int = 0) -> str:
+    """The label of a button that shows the Material icon ``name`` and, when there is one, a ``count``: ``label`` is
+    what a screen reader calls it."""
+    return f":material/{name}:{f' {count}' if count else ''} *{label}*"
+
+
 def logo(path: str) -> None:
     st.logo(path, size="large", icon_image=path)
     st.html(LOGO_CSS)
+    st.html(NAME_CSS)
 
 
 # Streamlit writes a main button, and a value picked in a list, in white whatever the primary colour (1.64.0): not

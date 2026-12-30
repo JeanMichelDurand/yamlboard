@@ -35,10 +35,10 @@ def write(tmp_path):
 
 
 def test_no_theme_is_the_board_of_before():
-    assert theme.variables(theme.Theme()) == {
+    assert theme.variables(theme.Theme()).items() >= {
         "STREAMLIT_THEME_BASE": "light", "STREAMLIT_THEME_PRIMARY_COLOR": "#174D98",
         "STREAMLIT_THEME_BACKGROUND_COLOR": "#FFFFFF", "STREAMLIT_THEME_SECONDARY_BACKGROUND_COLOR": "#EEF3F8",
-        "STREAMLIT_THEME_TEXT_COLOR": "#0B0B0B"}
+        "STREAMLIT_THEME_TEXT_COLOR": "#0B0B0B"}.items()
     assert theme.mode() == "light" and theme.series() == charts.PALETTE
 
 
@@ -94,6 +94,18 @@ def test_contrasts_that_are_too_low_are_named(write):
 def test_yamlboards_chart_colours_are_checked_on_a_background_of_the_theme(write):
     said = theme.warnings(theme.load(write('dark: {background: "#5B6470"}')))
     assert any("chart colour #338CED" in w for w in said)
+
+
+def test_messages_read_on_their_tint_on_the_page_and_the_panels():
+    tints = {"light": {"GREEN": ("#21c354", 0.1), "RED": ("#ff2b2b", 0.1), "YELLOW": ("#ffff12", 0.1), "ORANGE": ("#ffa421", 0.1)},
+             "dark": {"RED": ("#ff6c6c", 0.2), "BLUE": ("#3d9df3", 0.2)}}  # Streamlit 1.64.0
+    for side, texts in theme.MESSAGES.items():
+        assert texts.keys() == tints[side].keys()
+        for hue, text in texts.items():
+            for where in ("background", "panels"):
+                behind = theme._over(*tints[side][hue], theme.PAGE[side][where])
+                assert theme.contrast(text, behind) >= 4.5, (side, hue, where)
+                assert theme.contrast(theme.LINKS[side], behind) >= 4.5, (side, hue, where)
 
 
 def test_a_main_button_is_written_in_what_reads_on_it():

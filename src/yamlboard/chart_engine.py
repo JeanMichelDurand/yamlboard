@@ -72,7 +72,8 @@ def show_gantt(bars: Any, report: Any, colors: Any = None, legend_width: int | N
 
             st.plotly_chart(charts_plotly.gantt(bars, report, colors, width), height=tall, key=key)
         else:
-            st.altair_chart(gantt.build(bars, report, colors, width))
+            named = f"Gantt chart: Schedule by {report.field_map[report.gantt.label].title}"
+            st.altair_chart(_named(gantt.build(bars, report, colors, width), named))
 
 
 def _refused(_df: Any, kind: Any, report: Any, _x: str, measure: Any, color: str | None = None, *_: Any,
@@ -104,6 +105,16 @@ def show(*args: Any, key: str | None = None, on_pick: Callable[[Any], None] | No
     _draw(args, key, on_pick, height, legend_width, least is not None, kwargs)
 
 
+def _named(chart: Any, name: str) -> Any:
+    """``chart`` with ``name``, what it shows, for a screen reader (else Streamlit's: "Vega visualization"), and with
+    axes and a legend that read: Streamlit's light grey has a contrast of 3.7 on white (1.64.0)."""
+    from yamlboard import theme
+
+    ink = theme.SOFT[theme.mode()]
+    return chart.properties(description=name).configure_axis(
+        labelColor=ink, titleColor=ink).configure_legend(labelColor=ink, titleColor=ink)
+
+
 def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None] | None, height: int | str,
           legend_width: int | None, every_label: bool, kwargs: dict[str, Any]) -> None:
     """The chart, ``height`` high. ``every_label``: it is high enough for the label of each bar, and leaves none out."""
@@ -117,6 +128,9 @@ def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None]
         charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, every_label=every_label, **kwargs)
         return
     chart = charts.build(*args, selectable=on_pick is not None, legend_width=legend_width or charts.LEGEND_WIDTH, **kwargs)
+    _, kind, report, x, measure, color, x_grain, color_grain = (*args, None, None, None)[:8]
+    what = charts.title(report, measure, x, x_grain, None if kind.one_dimension else color, color_grain)
+    chart = _named(chart, f"{charts.chart_name(kind)} chart: {what}")
     if every_label:  # Vega drops every other one from about 19 px a bar (Chromium, 2026-12-30)
         chart = chart.configure_axisYBand(labelOverlap=False, labelFlush=False, labelBound=False)  # nor moves the first
     if key is None:  # a chart alone, or a dashboard's cell: its height is part of the chart

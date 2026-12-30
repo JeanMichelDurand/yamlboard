@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **Accessibility.** Each chart, map, graph and Gantt chart has a *Table* icon: its numbers as a table, on a report and in a
+  dashboard. The detail's table sorts and filters from the keyboard. The icon buttons have names for a screen reader, a
+  browser tab names its report or dashboard, and the texts of messages and axes have more contrast. An audit says what was
+  checked, and what is left: see `docs/concepts/accessibility.md`.
 - **Your logo and colours.** A `theme.yml` in the reports folder (or `yamlboard run --theme FILE`) sets the title, the logo, the
   page's colours and the charts', with either chart engine, for a light side, a dark side or both. `run` and `validate`
   warn when a contrast is too low to read. Without the file nothing changes. See `docs/how-to/theme.md`.

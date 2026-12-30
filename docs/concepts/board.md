@@ -32,6 +32,7 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   Only when every field the chart can pick is filterable.
 - **Detail** pages the rows. A click on a column header sorts every row in the database by it; Shift+click adds a
   column. The *Columns* icon picks the columns shown; the *Number format* icon sets decimals and separators.
+- **Table**, on a chart, a map, a graph or a Gantt chart: its numbers as a table ([Accessibility](accessibility.md)).
 - **Full screen** shows one view alone across the window.
 - **Advanced mode** adds the *Pivot* view, the *SQL* of each result with its run id, and *Auto-refresh*.
 - **Downloads.** CSV and JSON (dates as ISO-8601 UTC strings), Excel (real dates and numbers, in UTC); the report's

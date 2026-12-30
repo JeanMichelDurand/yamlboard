@@ -75,6 +75,7 @@ def _buttons(slot: Any) -> None:
     drafts.send_to_dashboard(slot, report)
 
 
+st.set_page_config(page_title=f"{report.title} · {theme.current().title}")
 report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown
 with report_state.kept(report):
     report_view.show(report, ws.url(report), ws.reports, advanced,

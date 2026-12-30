@@ -61,6 +61,7 @@ nav:
       - Sign-in and rights: concepts/sign-in.md
       - Row-level security: concepts/row-level-security.md
       - Security guide: concepts/security.md
+      - Accessibility: concepts/accessibility.md
       - The dev app: concepts/dev-app.md
       - yamlboard lite: concepts/lite.md
   - How-to guides:

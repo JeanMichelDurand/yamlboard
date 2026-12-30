@@ -47,6 +47,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/kpi.py` | KPI cards (`chart: kpi`): the period before, its statement, the change; drawn by neither chart engine |
 | `src/yamlboard/links.py` | A field's `link`: the address of another report filtered on the row's values, or none when it would not filter on exactly them; what `validate` refuses |
 | `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build` and `gantt.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
+| `src/yamlboard/chart_table.py` | The *Table* icon of a chart: its numbers as an HTML table, for a reader who does not see it. A button that shows an icon alone takes its label from `ui.icon(icon, name)` |
 | `src/yamlboard/theme.py` | `theme.yml`: the logo and the colours of the pages (Streamlit's options) and of the charts, light and dark; the contrast warnings. A chart takes its colours from `theme.series()`, never a constant |
 | `src/yamlboard/alerts.py`, `channels.py`, `senders/` | `yamlboard alert`: conditions, state, `channels.yml` and the sender interface (`docs/design/alerts-delivery.md`); server-only |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |

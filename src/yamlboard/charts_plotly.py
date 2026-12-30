@@ -447,6 +447,9 @@ def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
     import streamlit as st
 
     figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt, measure_colors)
+    ink = theme.SOFT[theme.mode()]  # Streamlit's light grey has a contrast of 3.7 on white (1.64.0)
+    figure.update_xaxes(tickfont_color=ink, title_font_color=ink)
+    figure.update_yaxes(tickfont_color=ink, title_font_color=ink)
     if every_label:  # Plotly leaves some out from about 10 px a bar
         figure.update_yaxes(tickmode="linear", dtick=1)
     options: dict[str, Any] = {"height": height}
