@@ -18,6 +18,11 @@
   reports by tag, and a deprecated report shows a warning, with what to use instead, and goes last in the list. See
   `docs/concepts/reports.md`. A file that already had one of these keys for another tool now shows it, and does not load
   when it is of another type (`tags: finance` in place of `tags: [finance]`).
+- An example runs several replicas on Kubernetes, `examples/kubernetes`: sticky sessions, health checks, read-only file
+  system, secrets. See `docs/how-to/kubernetes.md`, which says what a reader sees when a replica stops. CI proves on two
+  replicas behind a proxy that a reader who reconnects keeps their session.
+- A page says how many readers one replica holds, as measured: response times, CPU and memory from 1 to 60 readers. See
+  `docs/reference/load.md`; `tests/load/load.py` measures it on your machine.
 
 ### Security
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.

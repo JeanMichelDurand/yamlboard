@@ -61,5 +61,7 @@ volumes:
 - Other extras: `docker build --build-arg EXTRAS="postgres auth" -t yamlboard .`.
 - A database on the host is `host.docker.internal` from the container (on Linux, add
   `--add-host=host.docker.internal:host-gateway`).
+- How many readers one container holds: [Load of one replica](../reference/load.md).
+- Several containers behind a load balancer: see [Run several replicas on Kubernetes](kubernetes.md).
 - Put the board behind a TLS proxy for sign-in: the `redirect_uri` of `secrets.toml` is the public address plus
   `/oauth2callback`.
