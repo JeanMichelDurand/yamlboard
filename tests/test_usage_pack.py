@@ -163,6 +163,15 @@ def test_no_name_no_chosen_value_no_sql(board, writes):  # noqa: F811
     assert (failed["report"], failed["view"], failed["error_class"]) == ("sales", "Chart", "_duckdb.BinderException")
 
 
+def test_a_dashboard_a_reader_keeps_shows_without_its_name():
+    write(a_run(1, "sub=a report=sales view=Chart dashboard=Bob%20Martin%20-%20my%20leaving dashboard_id=42")
+          + a_run(2, "sub=a report=sales view=Chart dashboard=Overview")
+          + line(f"run {RUN}3 failed after 0.012 s: (a.B) c", level="WARNING",
+                 context="report=sales dashboard=Bob%20Martin%20-%20my%20leaving dashboard_id=42"))
+    assert {r["dashboard"] for r in rows("usage_readings")} == {"A dashboard of the storage", "Overview"}
+    assert not any("Bob" in repr(rows(report)) for report in DEFAULT)
+
+
 def test_without_sign_in_a_day_counts_once(monkeypatch, folder, writes):  # noqa: F811
     from streamlit.testing.v1 import AppTest
 
@@ -250,6 +259,9 @@ def test_alerts_are_flagged(here):
     ("bob: (b.C) is not a date\n  'x': (b.C) ", "Not said: look the run up in the log"),
     (str(TimeLimit(30)), "Stopped at the time limit"),
     ("tickets.example.com answered 400: the request is refused", "The API answered 400"),
+    ("Execution failed on sql 'SELECT {'a': (t.salary_of_bob) }\n': (_duckdb.BinderException) Binder Error", "_duckdb.BinderException"),
+    ("Execution failed on sql 'SELECT 1,\n {'a': (t.salary_of_bob) }': (_duckdb.BinderException) Binder Error", "_duckdb.BinderException"),
+    ("(x.Y) this text ends as a cached result does: served from the cache", "x.Y"),
     ("bob@example.com is not a date", "Not said: look the run up in the log")])
 def test_a_failure_shows_its_class_only(said, expected):
     write(line(f"run {RUN}1 failed after 0.012 s: {said}", context="report=sales view=Chart", level="WARNING"))

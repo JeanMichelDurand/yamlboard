@@ -59,7 +59,8 @@ Keep `export`, `send` and `dev` in the names, and out of the name of the board's
 
 - **Opened**, or **Not opened**, in the last 90 days. Change the number of days beside the report;
 - **Log too short**: the log starts later than that, so it cannot tell. The board keeps 10 MB and five older files. To look
-  further back, copy the old files away before they are replaced, and add their folder to `snippets/log_files.sql`;
+  further back, copy the old files away before they are replaced, and add their folder to `snippets/log_files.sql`. With
+  several replicas the start is that of the **oldest** log: check that each replica's log goes back far enough;
 - **Not in the folder**: opened once, since then renamed or deleted.
 
 It cannot see everything:
@@ -82,7 +83,8 @@ Setting `active: false` first, and deleting some weeks later, costs nothing.
 ['/var/log/board-1/yamlboard*.log*', '/var/log/board-2/yamlboard*.log*']
 ```
 
-With one missing, the figures would be too low, so the reports stop and name the pattern that finds no file.
+With one missing, the figures would be too low, so the reports stop and name the pattern that finds no file. A replica whose log
+starts later than the others' is not noticed: a report read only there, before its log starts, shows as *Not opened*.
 
 **On standard output** (`--log-dir -`) there is no file: the platform has the log, for as long as it keeps it. Save it to files,
 one per container:
@@ -101,7 +103,10 @@ kubectl logs yamlboard-7d9f-abcde > logs/yamlboard-pod-1.log
 ## Privacy
 
 The run log holds readers' addresses, the values they chose and the SQL. The reports show none of these: numbers of readers, the
-names of your reports and dashboards, and the class of an error without its text. A small number can still point to someone: "one
+names of your reports and of the dashboards in your folder, and the class of an error without its text. The dashboards that readers
+keep in the board's [storage](storage.md) show as *A dashboard of the storage*, without the name their owner gave (in lines
+written by yamlboard 1.11, which lack the dashboard's id, the name shows). The class is
+found by its form: in rare cases a column's name from the report's SQL can show in its place. A small number can still point to someone: "one
 reader" of the payroll report is a person you can name.
 
 Whoever runs this board needs to read the log itself, so keep both to the few people in charge of it. Every report has

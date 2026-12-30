@@ -3,7 +3,9 @@
 -- written_by (Board, Export, Mailing, Dev app). The reader is for counting: no report shows it but usage_readers.
 select logged_at, run_id, nullif(url_decode(regexp_extract(' ' || context || ' ', ' report=([^ ]*) ', 1)), '') as report,
        nullif(url_decode(regexp_extract(' ' || context || ' ', ' view=([^ ]*) ', 1)), '') as view,
-       nullif(url_decode(regexp_extract(' ' || context || ' ', ' dashboard=([^ ]*) ', 1)), '') as dashboard,
+       -- a dashboard readers keep in the board's storage has an id: its name is a reader's own words
+       case when context like '%dashboard\_id=%' escape '\' then 'A dashboard of the storage'
+            else nullif(url_decode(regexp_extract(' ' || context || ' ', ' dashboard=([^ ]*) ', 1)), '') end as dashboard,
        coalesce(nullif(url_decode(regexp_extract(' ' || context || ' ', ' email=([^ ]*) ', 1)), ''),
                 nullif(url_decode(regexp_extract(' ' || context || ' ', ' sub=([^ ]*) ', 1)), '')) as reader,
        outcome, rows, seconds, written_by
@@ -14,7 +16,7 @@ from (
          max(try_cast(nullif(regexp_extract(rest, '^: (\d+) rows in ', 1), '') as bigint)) as rows,
          max(try_cast(nullif(regexp_extract(rest, '^(: \d+ rows in| failed after) ([\d.]+) s', 2), '') as double)) as seconds
   from (select *, substr(message, 5, 36) as run_id, substr(message, 41) as rest from ({{ snippet('log_lines') }}) l
-        where regexp_matches(message, '^run [0-9a-f-]{36}') and message not like '% served from the cache')
+        where regexp_matches(message, '^run [0-9a-f-]{36}') and not regexp_matches(message, '^run [0-9a-f-]{36} served from the cache$'))
   group by run_id
   union all
   select logged_at, substr(message, 5, 36), coalesce(context, ''), written_by, 'cached', null, null
