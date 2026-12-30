@@ -53,6 +53,7 @@
 ### Fixed
 - An alert sent to people: a message that the mail server refuses, as too large, no longer counts as a server that is down, which
   stopped the messages to the others.
+- Dashboard editor: *Colours* opened on another colour than the one a value was drawn in.
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
 - Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
   crossed back over itself.
