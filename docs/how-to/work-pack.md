@@ -6,8 +6,8 @@ description: "Thirteen ready-made yamlboard reports and two dashboards on ticket
 # Project and support report pack
 
 [`examples/work`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/work) holds thirteen reports and two
-dashboards on tickets. They run at once on made-up data, with dates around today. One more report, *Check of the model*, is
-for whoever connects a tool.
+dashboards on tickets. They run at once on made-up data, with dates around today. Two more reports are apart: *Open, answer
+not known*, empty for most tools, and *Check of the model*, for whoever connects a tool.
 
 ```bash
 yamlboard run examples/work
@@ -43,7 +43,7 @@ the folder `snippets/`. A report is never edited.
 | `assignee`, `requester` | optional | names |
 | `start`, `due` | optional | dates |
 | `first_answered` | optional | a timestamp in UTC |
-| `first_answer` | may be left out | for a ticket with no `first_answered` because the tool does not say when: `Answered`, or `Not known`. *Oldest without an answer* leaves both out, and counts the open ones not known |
+| `first_answer` | may be left out | for a ticket with no `first_answered` because the tool does not say when: `Answered`, or `Not known`. *Oldest without an answer* leaves both out, and *Open, answer not known* lists the second |
 | `estimate_hours`, `spent_hours` | optional | `spent_hours` is the ticket's total, used when `time_logged` has no row for it |
 | `parent`, `url` | optional | no report reads them yet |
 
@@ -104,7 +104,7 @@ The adapter `github` reads the issues of one repository through GitHub's REST AP
 - In `labels.sql`, write your labels. GitHub has no priority and no "in progress": labels say them.
 - The first answer is the first comment by a member of the project who is neither the author nor a bot. Comments are read
   from 180 days ago, so for an issue opened before, the date of the first answer is not given. *Oldest without an answer* leaves these
-  issues out, and says how many open ones had no answer in the 180 days.
+  issues out, and *Open, answer not known* lists the open ones that had no answer in the 180 days.
 - GitHub has no estimate, no time log and no start: these columns are empty. The due date is the milestone's.
 - **Requests**: a page is 100 rows. 1,000 issues, 2,000 comments and 6,000 events are about 90 requests for all the reports,
   kept an hour (`cache: 1h`). The events cannot be asked from a date: past 20,000 (200 pages), the reports stop with an error.

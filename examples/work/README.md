@@ -20,6 +20,9 @@ Only two reports show a person's name, the assignee, so that somebody acts on th
 without an answer*. To leave names out, delete the line of `assignee` in their `result_columns`, and the column in their `sql`.
 The others work by team. Hours and days are calendar ones: nights and weekends count.
 
+*Open, answer not known* lists the open tickets of which the tool cannot tell whether they had a first answer. It is empty for most
+tools.
+
 `check.yml`, *Check of the model*, is for whoever changes `snippets/`: it says what is wrong in the model. Delete it, or give it
 `rights`, once the pack is in use.
 

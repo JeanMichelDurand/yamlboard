@@ -160,7 +160,10 @@ def test_the_page_s_conversions_to_utc(name):
     engine = create_engine(db_url(name))
     with engine.connect() as con:
         for t, hour in (("2026-01-15 10:00:00", 9), ("2026-07-15 10:00:00", 8)):
-            assert con.execute(text(PARIS[name]), {"t": t}).scalar().hour == hour
+            found = con.execute(text(PARIS[name]), {"t": t}).scalar()
+            if found is None and name == "mariadb":     # the page says it: convert_tz knows no zone there
+                pytest.skip("this MariaDB has no time zone tables: mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb mysql")
+            assert found.hour == hour
     engine.dispose()
 
 
@@ -295,8 +298,9 @@ def test_the_first_answer_on_github_is_a_member_s(github):
 def test_an_issue_older_than_the_comments_read_is_not_called_unanswered(github, server):  # noqa: F811
     """GitHub gives the comments of the last 180 days: #1, open for 400, may have been answered before them."""
     found = rows("support_unanswered", github)
-    assert [(r["key"], r["waiting_hours"]) for r in found] == [
-        ("#3", 240), ("#4", 240), ("#6", 240), ("1 not known (acme/shop)", None)]
+    assert [(r["key"], r["waiting_hours"]) for r in found] == [("#3", 240), ("#4", 240), ("#6", 240)]   # a row is a ticket, and only that
+    assert by(found, "priority") == {"None": 2, "Low": 1}
+    assert [r["key"] for r in rows("support_answer_unknown", github)] == ["#1"]
     (github / "snippets" / "targets.sql").write_text("select 'High' as priority, 4 as first_answer_hours, 24 as resolution_hours", "utf-8")
     assert [r["key"] for r in rows("support_targets", github) if r["target"] == "First answer"] == ["#2"]   # #1 is not late
 
@@ -306,7 +310,7 @@ def test_an_issue_older_than_the_comments_read_is_not_called_unanswered(github, 
     sources.forget()
     one = tickets(github)["#1"]
     assert (one["first_answered"], one["first_answer"]) == (None, "Answered")
-    assert [r["key"] for r in rows("support_unanswered", github)] == ["#3", "#4", "#6"]
+    assert [r["key"] for r in rows("support_unanswered", github)] == ["#3", "#4", "#6"] and rows("support_answer_unknown", github) == []
     assert cli.main(["test", str(github)]) == 0
 
 
@@ -340,15 +344,16 @@ def sla(n, task, days, hours=0) -> dict:
             "task": f"s{task}", "end_time": kept(days=days, hours=hours)}
 
 
-def kept_by(query: str, row: dict) -> bool:
-    """An encoded query as ServiceNow reads it: `^OR` joins the condition to the one before it, `^` a new one to all."""
+def kept_by(query: str, row: dict, midnight: str = "00:00:00") -> bool:
+    """An encoded query as ServiceNow reads it: `^OR` joins the condition to the one before it, `^` a new one to all.
+    ``midnight``: that of the time zone in which it counts days, in UTC."""
     every = []
     for part in query.split("^"):
         if part.startswith("ORDERBY"):
             continue
         name, op, value = re.fullmatch(r"(?:OR)?([a-z_.]+)(>=|=)(.*)", part).groups()
         if value == "javascript:gs.daysAgoStart(180)":
-            value = kept(days=180)[:10] + " 00:00:00"
+            value = f"{kept(days=180)[:10]} {midnight}"
         got = row[WHERE][name]      # a KeyError: a field that this stand-in does not know
         true = got >= value if op == ">=" else got == value
         if part.startswith("OR"):
@@ -395,12 +400,12 @@ def servicenow(server, tmp_path, monkeypatch):  # noqa: F811
         for row in tables[call.path.removeprefix("/api/now/table/")]:
             if "task" in row:
                 row = row | {WHERE: row[WHERE] | {f"task.{k}": v for k, v in tasks[row["task"]].items()}}
-            if kept_by(call.query["sysparm_query"], row):
+            if kept_by(call.query["sysparm_query"], row, server.midnight):
                 found.append({k: v for k, v in row.items() if k != WHERE})
         first, size = int(call.query["sysparm_offset"]), 2
         return 200, {"X-Total-Count": str(len(found))}, {"result": found[first:first + size]}
 
-    server.answer, server.tables = answer, tables
+    server.answer, server.tables, server.midnight = answer, tables, "00:00:00"
     monkeypatch.setenv("SERVICENOW_CLIENT_ID", "an-id-of-the-tests")
     monkeypatch.setenv("SERVICENOW_CLIENT_SECRET", "a-secret-of-the-tests")
     out = pack(tmp_path, "servicenow")
@@ -456,6 +461,18 @@ def test_an_incident_whose_first_states_are_not_read_has_no_cycle_time(serviceno
     assert [(r["tickets"], r["not_known"], r["median_days"]) for r in rows("work_cycle_time", servicenow)] == [(2, 4, 49.0)]   # 3 and 95
     assert by(rows("support_reopened", servicenow), "key", value="times_reopened") == {"INC1": 1, "INC9": 0}
     assert cli.main(["test", str(servicenow)]) == 0, capsys.readouterr()   # an incident open for long is no error
+
+
+def test_an_incident_opened_on_the_first_day_read_may_miss_its_first_states(servicenow, server):  # noqa: F811
+    """Where the day starts at 8:00 UTC, the states that ended before that hour are not read."""
+    server.midnight = "08:00:00"
+    first = ago(days=180).replace(hour=1, minute=0, second=0)
+    at = (NOW - first).total_seconds() / 86400      # days ago, 1:00 UTC on that day
+    server.tables["incident"] += [incident(6, "Closed", opened=at, resolved=10, closed=1), incident(7, "Closed", opened=at, resolved=10, closed=1)]
+    server.tables["metric_instance"] += [
+        *history(6, ("New", at), ("In Progress", at - 2 / 24), ("On Hold", at - 4 / 24), ("In Progress", 100), ("Resolved", 10), ("Closed", 1)),
+        *history(7, ("New", at), ("In Progress", 100), ("Resolved", 10), ("Closed", 1))]                       # all are read
+    assert [r["key"] for r in rows("servicenow_history", servicenow)] == ["INC6"]
 
 
 def test_without_the_metric_no_history_is_called_cut(servicenow, server):  # noqa: F811

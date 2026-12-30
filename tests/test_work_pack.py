@@ -61,7 +61,7 @@ def days(n):
 # --- projects ------------------------------------------------------------------------------------------------------
 
 def test_the_pack_holds_its_reports():
-    assert set(Workspace.open(EXAMPLE).reports) == PROJECTS | SUPPORT | {"work_check"}
+    assert set(Workspace.open(EXAMPLE).reports) == PROJECTS | SUPPORT | {"support_answer_unknown", "work_check"}
 
 
 def test_progress():
@@ -187,6 +187,13 @@ def test_the_oldest_without_an_answer():
     now = datetime.now(timezone.utc)
     nine = now.replace(hour=9, minute=0, second=0, microsecond=0)
     assert abs(found[0]["waiting_hours"] - (now - nine + timedelta(days=45)).total_seconds() / 3600) <= 1.1
+
+
+def test_a_ticket_whose_answer_is_not_known_is_in_a_report_of_its_own(pack):
+    path = pack / "snippets" / "tickets.sql"
+    path.write_text(f"select *, case when key = 'SUP-9' then 'Not known' end as first_answer from ({path.read_text('utf-8')}\n) x", "utf-8")
+    assert [r["key"] for r in rows("support_unanswered", pack)] == ["SUP-10", "SUP-11"]
+    assert [r["key"] for r in rows("support_answer_unknown", pack)] == ["SUP-9"] and rows("support_answer_unknown") == []
 
 
 def test_volume():
