@@ -231,7 +231,7 @@ A column of the report's SQL result, and what users may do with it.
 | `groupable_rows` | boolean | `false` | Readers may group rows by it (also read as `agregationLigne`) |
 | `groupable_columns` | boolean | `false` | Readers may split columns by it. `groupable: true` sets both groupable keys (also read as `agregationColone`, `agregationColonne`) |
 | `grains` | list of one of [grains](#grains) | none | The time buckets a date or timestamp is grouped by; `all`: every grain the type allows (minute to year, day to year on a date) (also read as `availableGroupingDateType`) |
-| `measures` | list of one of [aggregations](#aggregations) or a name of [`aggregations`](#aggregation-functions) | none | The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max and median need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which gets none. `[]`: none |
+| `measures` | list of one of [aggregations](#aggregations) or a name of [`aggregations`](#aggregation-functions) | none | The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max, median, p90 and p95 need an integer or number field. Not given: all the type allows but p90 and p95, except on a `visible: false` field, which gets none. `[]`: none |
 | `exclude` | boolean | `false` | Left out of the report: the board neither shows nor uses it |
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
 
@@ -467,6 +467,7 @@ OAuth 2.0 client credentials: a token for the application, asked for again when 
 | `tenants` | list of text | none | The Entra ID tenants whose accounts may sign in; required with an Entra ID provider or any `roles` |
 | `allow` | [Who: allow and each right](#who) | none | Who may open the board; none: anyone the providers sign in |
 | `rights` | mapping of text to [Who: allow and each right](#who) | none | Who holds each right a report's `rights` names, by right |
+| `profiles` | mapping of Profile to [Who: allow and each right](#who) | none | Who may do what with the dashboards the board keeps (`yamlboard run --store`): `editor` shares their own with everyone, `admin` also changes, stops sharing and deletes the shared ones of others. Anyone else is a reader, who keeps personal ones. A profile shows no report more |
 | `reader` | mapping of text to list of [reader rules (reader.NAME[])](#reader-rules) | none | Row-level security: named lists of values a report binds as `:reader_<name>`, each the `values` of every rule matching the reader; lower-case names, `email` is built in |
 
 ## Who: allow and each right {#who}
@@ -504,7 +505,7 @@ One rule of a reader value: the readers it matches get `values`.
 
 ### Aggregations {#aggregations}
 
-`count`, `count_distinct`, `sum`, `avg`, `min`, `max`, `median`
+`count`, `count_distinct`, `sum`, `avg`, `min`, `max`, `median`, `p90`, `p95`
 
 ### Charts {#charts}
 

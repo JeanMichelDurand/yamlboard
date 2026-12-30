@@ -55,6 +55,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from yamlboard.schema import ACCESS_FILE, ACCESS_FILES
+from yamlboard.store import Profile
 
 BUILTIN_VALUES = ("email",)  # reader values every signed-in reader has, from the identity alone
 _VALUE_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -174,6 +175,10 @@ class Access(BaseModel):
                                                      "an Entra ID provider or any `roles`")
     allow: Who | None = Field(None, description="Who may open the board; none: anyone the providers sign in")
     rights: dict[str, Who] = Field({}, description="Who holds each right a report's `rights` names, by right")
+    profiles: dict[Profile, Who] = Field(
+        {}, description="Who may do what with the dashboards the board keeps (`yamlboard run --store`): `editor` shares "
+                        "their own with everyone, `admin` also changes, stops sharing and deletes the shared ones of "
+                        "others. Anyone else is a reader, who keeps personal ones. A profile shows no report more")
     # access.yml `reader`: not a field named so, which `Access.reader` (the claims' reader) holds already.
     reader_rules: dict[str, tuple[ReaderRule, ...]] = Field(
         {}, validation_alias="reader",
@@ -188,6 +193,13 @@ class Access(BaseModel):
                 raise ValueError(f"reader value {name!r}: lower-case letters, digits and _, a letter first")
             if name in BUILTIN_VALUES:
                 raise ValueError(f"reader value {name!r} is built in: the reader's trusted email")
+        return v
+
+    @field_validator("profiles")
+    @classmethod
+    def _named_profiles(cls, v: dict[Profile, Who]) -> dict[Profile, Who]:
+        if Profile.READER in v:
+            raise ValueError("`reader` is the profile of anyone who is no editor and no admin: it is not listed")
         return v
 
     @field_validator("providers", mode="before")
@@ -207,6 +219,7 @@ class Access(BaseModel):
     def _roles_need_tenants(self) -> Access:
         """App roles from any tenant would grant anything: ``roles`` counts only with the tenants to trust."""
         everyone = [("allow", self.allow), *(("rights." + k, w) for k, w in self.rights.items()),
+                    *((f"profiles.{p.value}", w) for p, w in self.profiles.items()),
                     *((f"reader.{k}[{i}]", w) for k, rules in self.reader_rules.items() for i, w in enumerate(rules))]
         named = [n for n, who in everyone if who is not None and who.roles]
         if named and not self.tenants:
@@ -247,6 +260,10 @@ class Access(BaseModel):
 
     def rights_of(self, who: Reader) -> frozenset[str]:
         return frozenset(name for name, holders in self.rights.items() if holders.matches(who))
+
+    def profile_of(self, who: Reader) -> Profile:
+        return next((p for p in (Profile.ADMIN, Profile.EDITOR) if p in self.profiles and self.profiles[p].matches(who)),
+                    Profile.READER)
 
     def reader_values(self, who: Reader) -> dict[str, tuple[Any, ...]]:
         """Each reader value for this reader: the values of every rule matching them, once each, in file order.
