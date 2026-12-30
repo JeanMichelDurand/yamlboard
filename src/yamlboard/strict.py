@@ -107,7 +107,7 @@ def report_problems(paths: Iterable[str]) -> Iterator[tuple[str, str]]:
             data = {k: v for k, v in data.items() if not str(k).startswith(OWN)}
             if isinstance(data.get("options"), dict):  # the older format's own key, which never did anything here
                 data["options"] = {k: v for k, v in data["options"].items() if k != "viewType"}
-            wrong = region.misplaced(data)
+            wrong = region.misplaced(data, path)
             data = {k: v for k, v in data.items() if k not in region.ONLY_HERE}
             for said in (*wrong, *unknown_keys(data, known, schema.get("$defs", {})), *_twice(text)):
                 yield path, f"{path}: {said}"

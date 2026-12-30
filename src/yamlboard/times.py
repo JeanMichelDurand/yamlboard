@@ -135,11 +135,34 @@ def place(zone: str | None) -> str:
 
 
 def on_clock(values: pd.Series, zone: str | None) -> pd.Series:
-    """Instants as the clock of ``zone`` shows them, each with its offset."""
+    """Instants as the clock of ``zone`` shows them, each with its offset; outside ``ENDS``, as they are, without one."""
     import pandas as pd
 
     ts = pd.to_datetime(values, utc=True)
-    return ts.dt.tz_convert(_zone(zone)) if zone else ts
+    if not zone:
+        return ts
+    if (far := _far(ts)).any():
+        return ts.where(~far).dt.tz_convert(_zone(zone)).astype(object).where(~far, ts.dt.tz_localize(None).astype(object))
+    return ts.dt.tz_convert(_zone(zone))
+
+
+def _far(ts: pd.Series) -> pd.Series:
+    """Which of these instants are outside ``ENDS``."""
+    import pandas as pd
+
+    first, end = (pd.Timestamp(e, tz="UTC") for e in ENDS)
+    return (ts < first) | (ts >= end)
+
+
+def walls(values: pd.Series, zone: str | None) -> pd.Series:
+    """``wall`` of a column: what the clock of ``zone`` shows at its instants, without a zone."""
+    import pandas as pd
+
+    ts = pd.to_datetime(values, utc=True)
+    if not zone:
+        return ts.dt.tz_localize(None)
+    far = _far(ts)
+    return ts.where(~far).dt.tz_convert(_zone(zone)).dt.tz_localize(None).where(~far, ts.dt.tz_localize(None))
 
 
 def _again(ts: pd.Series, zone: str) -> pd.Series:
@@ -165,20 +188,25 @@ def shifts(zone: str | None, grain: Any, first: datetime | None = None,
            last: datetime | None = None) -> tuple[tuple[datetime, int], ...]:
     """What to add to an instant, in seconds, to cut it into periods of ``grain`` as ``zone`` does: ``changes``; of an hour
     or a minute, only what an offset has beyond whole ones, which is nothing in most zones. Empty: nothing to add.
-    ``first`` and ``last``: only what instants between them need, a bound left out being open."""
+    ``first`` and ``last``: only what instants between them need, a bound left out being open. Nothing outside ``ENDS``: some
+    databases stop at the year 9999, and Python at both."""
     if not zone:
         return ()
     size = {"minute": 60, "hour": 3600}.get(getattr(grain, "value", grain))
-    out: list[tuple[datetime, int]] = []
     known = changes(zone)
+    out = [(datetime(1, 1, 1), 0)] if first is None or first < ENDS[0] else []
     ends = (LAST, *(start for start, _ in known))  # each one's, which is the start of the one before it in the list
     held = [c for c, end in zip(known, ends, strict=False)
             if (last is None or c[0] <= last) and (first is None or end > first or c is known[0])]
     for start, seconds in reversed(held or known[-1:]):
         s = seconds % size if size else seconds
         if not out or out[-1][1] != s:
-            out.append((start, s))
-    return tuple(reversed(out)) if any(s for _, s in out) else ()
+            out.append((ENDS[0] if (start, seconds) == known[-1] else start, s))
+    if not any(s for _, s in out):
+        return ()
+    if (last is None or last >= ENDS[1]) and out[-1][1]:
+        out.append((ENDS[1], 0))
+    return tuple(reversed(out))
 
 
 def _shifted(at: datetime, zone: str | None, grain: Any) -> tuple[datetime, timedelta]:
@@ -285,14 +313,17 @@ def period_label(values: pd.Series, grain: Any, first_day: int, zone: str | None
     g = getattr(grain, "value", grain)
     ts = pd.to_datetime(values, utc=True)
     if zone and g in ("minute", "hour"):
-        out = on_clock(ts, zone).dt.strftime(_PERIOD_FORMATS["minute"]) + _again(ts, zone)
+        out = walls(ts, zone).dt.strftime(_PERIOD_FORMATS["minute"]) + _again(ts, zone)
     elif g == "week" and first_day:
-        out = (ts.dt.normalize() - pd.to_timedelta((ts.dt.weekday - first_day) % 7, unit="D")).dt.strftime("%Y-%m-%d")
+        days, back = ts.dt.normalize(), pd.to_timedelta((ts.dt.weekday - first_day) % 7, unit="D")
+        early = days < pd.Timestamp(datetime(1, 1, 1 + first_day), tz="UTC")  # in a week that starts before the year 1
+        out = days.where(early, days - back).dt.strftime("%Y-%m-%d")
     elif g == "week":
         iso = ts.dt.isocalendar()
         out = iso["year"].astype(str) + "-W" + iso["week"].astype(str).str.zfill(2)
     elif g == "quarter":
-        out = ts.dt.year.astype(str) + "-Q" + ts.dt.quarter.astype(str)
+        year, quarter = (n.astype("Int64").astype(str) for n in (ts.dt.year, ts.dt.quarter))  # with an empty date, 2025.0
+        out = year + "-Q" + quarter
     else:
         out = ts.dt.strftime(_PERIOD_FORMATS[g])
     return out.where(ts.notna(), "(empty)").astype(object)
@@ -343,6 +374,8 @@ def _period_start(value: datetime, grain: Any, first_day: int) -> datetime:
     if g == "day":
         return day
     if g == "week":
+        if day < datetime(1, 1, 1 + first_day):
+            return datetime(1, 1, 1)  # in a week that starts before the year 1: as ``Dialect.bucket``
         return day - timedelta(days=(value.weekday() - first_day) % 7)
     if g == "month":
         return day.replace(day=1)

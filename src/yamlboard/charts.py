@@ -379,6 +379,9 @@ def _by_clock(value: str, values: pd.Series, zone: str, fm: Formats) -> str:
         if (before := found[i + 1][1]) > seconds:
             sign, m = "-" if seconds < 0 else "+", abs(seconds) // 60
             again = f"({at} >= {ms} && {at} < {ms + (before - seconds) * 1000} ? ' {sign}{m // 60:02d}:{m % 60:02d}' : {again})"
+    for end, sign in zip(times.ENDS, ("<", ">="), strict=True):  # no clock there (``times.wall``)
+        if first < end if sign == "<" else last >= end:
+            offset = f"({at} {sign} {(end - datetime(1970, 1, 1)) // timedelta(milliseconds=1)} ? 0 : {offset})"
     return f"utcFormat({at} + {offset}, '{fm.d3('%Y-%m-%d %H:%M')}')" + ("" if again == "''" else f" + {again}")
 
 
@@ -805,14 +808,27 @@ def fill_split(df: pd.DataFrame, totals: pd.DataFrame, kind: ChartType, report: 
     return split.merge(whole[[x, *(m.alias for m in measures[1:])]], on=x, how="left"), filled
 
 
-def split_table(df: pd.DataFrame, totals: pd.DataFrame, report: Report, x: str, color: str,
-                measures: Sequence[q.Measure]) -> pd.DataFrame:
-    """The numbers of such a chart, one line per row group: the first measure in a column per ``color`` value, then the
-    others' own value of the row group."""
+def headings(values: Iterable[Any], report: Report, field: str, grain: Grain | None, fm: Formats = formats.PLAIN) -> list[str]:
+    """What the columns of a pivot split by ``field`` are called, "(empty)" for the empty one. On a board with a time zone or a
+    date format, a period by its name, not by the midnight in UTC that stands for it, and an instant by the clock there; else
+    each value as it is. ``fm``: how a day is written; a file has none."""
+    values, f = list(values), report.field_map[field]
+    texts: Iterable[Any] = values
+    if f.type.temporal and grain and (report.time_zone or fm.dates):
+        texts = times.period_label(pd.Series(values), grain, report.first_day, f.zone)
+    elif f.type is FieldType.TIMESTAMP and report.time_zone and not grain:
+        texts = times.on_clock(pd.Series(values), f.zone) if f.zone else times.walls(pd.Series(values), None)
+    return ["(empty)" if pd.isna(v) else fm.say(str(t)) if f.type.temporal else str(t) for v, t in zip(values, texts, strict=True)]
+
+
+def split_table(df: pd.DataFrame, totals: pd.DataFrame, report: Report, x: str, color: str, measures: Sequence[q.Measure],
+                color_grain: Grain | None = None, fm: Formats = formats.PLAIN) -> pd.DataFrame:
+    """The numbers of such a chart, one line per row group: the first measure in a column per ``color`` value, called as
+    ``headings`` says, then the others' own value of the row group."""
     wide = df.set_index([x, color])[measures[0].alias].unstack(color)
     wide = wide[[*(c for c in wide.columns if not pd.isna(c)), *(c for c in wide.columns if pd.isna(c))]]  # the empty one last
     others = [m.alias for m in measures[1:]]
-    names = ["(empty)" if pd.isna(c) else str(c) for c in wide.columns]
+    names = headings(wide.columns, report, color, color_grain, fm)
     wide.columns = [f"{measures[0].alias}: {n}" if n in (x, *others) else n for n in names]
     out = q.ordered(report, wide.reset_index().merge(totals[[x, *others]], on=x, how="left"), x).reset_index(drop=True)
     out.attrs = dict(df.attrs)

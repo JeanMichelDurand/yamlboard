@@ -150,16 +150,18 @@ class Dialect:
 
     def since(self, expr: str, at: datetime) -> str:
         """Whether a timestamp is ``at`` (UTC) or later."""
-        return f"{expr} >= TIMESTAMP '{at:%Y-%m-%d %H:%M:%S}'"
+        return f"{expr} >= TIMESTAMP '{at}'"
 
     def bucket(self, grain: Grain, expr: str, ftype: FieldType, first_day: int = 0,
                shifts: Sequence[tuple[datetime, int]] = ()) -> str:
         """The start of ``expr``'s ``grain`` period, for a group of a field of type ``ftype``. ``first_day``: the week's,
-        0 (Monday) to 6. The databases cut weeks on Monday: a Sunday week is the Monday one of the day after, moved back.
+        0 (Monday) to 6. The databases cut weeks on Monday: a Sunday week is the Monday one of six days before, moved forward
+        (and not of the day after, moved back: 9999-12-31 has none).
         ``shifts``: a zone's (``times.shifts``), newest first. They are written in the SQL, not bound: a database compares the
         text of a SELECT with its GROUP BY's, and they are instants and numbers of Python's list, nothing a reader gave."""
         if shifts and not self.zones:
             raise ValueError(f"a board's time zone is not available on {self.name}")
+        column = expr
         if shifts:
             def one(seconds: int) -> str:
                 there = self.later(expr, seconds) if seconds else expr
@@ -177,7 +179,10 @@ class Dialect:
             return self._bucket(grain, expr, ftype)
         if not self.first_days:
             raise ValueError(f"weeks that start on another day than Monday are not available on {self.name}")
-        return self.moved(self._bucket(grain, self.moved(expr, 7 - first_day), ftype), first_day - 7)
+        week = self.moved(self._bucket(grain, self.moved(expr, -first_day), ftype), first_day)
+        # The days before the first such week of the year 1 are in one that starts in no year of Python's, nor of most drivers:
+        # 0001-01-01, which is a Monday, stands for its start.
+        return f"CASE WHEN {self.since(column, datetime(1, 1, 1 + first_day))} THEN {week} ELSE {self._bucket(grain, column, ftype)} END"
 
     def _bucket(self, grain: Grain, expr: str, ftype: FieldType) -> str:
         return self.trunc(grain, expr)
@@ -798,7 +803,7 @@ class SQLite(Dialect):
         return f"datetime({expr}, '{seconds:+d} seconds')"
 
     def since(self, expr: str, at: datetime) -> str:
-        return f"datetime({expr}) >= '{at:%Y-%m-%d %H:%M:%S}'"  # its texts may be written with a T, or an offset
+        return f"datetime({expr}) >= '{at}'"  # its texts may be written with a T, or an offset
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return _SQLITE_GRAINS[grain].format(x=expr)

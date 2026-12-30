@@ -162,6 +162,14 @@ def test_validate_says_a_key_of_the_board_in_a_report(folder, capsys):
     assert said.count("time_zone is ignored") == said.count("first_day is ignored") == 1
 
 
+def test_validate_says_why_a_report_named_board_yml_is_not_the_settings(folder, capsys):
+    """It said to write the key in board.yml: the file it is in."""
+    (folder / "board.yml").write_text("id: b\ntitle: B\nsql: select 1 as n\nfields: [{name: n}]\nfirst_day: sunday\n")
+    assert main(["validate", str(folder)]) == 0
+    said = "".join(capsys.readouterr())
+    assert "first_day is ignored: this file has `sql`, so it is read as a report" in said and "write it in board.yml" not in said
+
+
 def test_validate_refuses_a_week_the_database_does_not_cut(folder, capsys):
     (folder / "datasources.yml").write_text("default: 'snowflake://u:p@a/d'\n")
     assert main(["validate", str(folder)]) == 1
@@ -265,7 +273,7 @@ def test_a_monday_s_sql_is_the_one_before(name):
 
 def test_time_bucket_is_moved_too():
     sql = TimescaleDB("public", "2.32.3").bucket(Grain.WEEK, "x", FieldType.TIMESTAMP, SUNDAY)
-    assert sql == "(\"public\".time_bucket(INTERVAL '1 week', (x + INTERVAL '1' DAY)) - INTERVAL '1' DAY)"
+    assert "(\"public\".time_bucket(INTERVAL '1 week', (x - INTERVAL '6' DAY)) + INTERVAL '6' DAY)" in sql
 
 
 @pytest.mark.parametrize("name", sorted(DIALECTS))
@@ -358,7 +366,7 @@ def test_the_alert_command_reads_the_board_s_week(folder, monkeypatch):
 
 def test_the_sql_command(folder, capsys):
     assert main(["sql", str(folder / "deep" / "r.yml")]) == 0
-    assert "date_trunc('week', (ts + INTERVAL '1' DAY)) - INTERVAL '1' DAY" in capsys.readouterr().out
+    assert "date_trunc('week', (ts - INTERVAL '6' DAY)) + INTERVAL '6' DAY" in capsys.readouterr().out
     assert main(["sql", str(folder / "deep" / "r.yml"), "--dialect", "bigquery"]) == 1
     assert "Sunday" in capsys.readouterr().err
 

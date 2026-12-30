@@ -129,7 +129,7 @@ def _validate(args: argparse.Namespace) -> int:
         warnings += [(report.path, f"report {report.id!r}: {note}") for note in q.clock_notes(report)]
         if not args.strict:  # which refuses it, with the keys nobody knows
             warnings += [(report.path, f"report {report.id!r}: {note}")
-                         for note in region.misplaced(yaml.safe_load(Path(report.path).read_text(encoding="utf-8")))]
+                         for note in region.misplaced(yaml.safe_load(Path(report.path).read_text(encoding="utf-8")), report.path)]
         if report.rights and rules is None and not broken:
             msg = f"report {report.id!r} names rights but there is no {ACCESS_FILE}: every reader sees it"
             warnings.append((report.path, msg))

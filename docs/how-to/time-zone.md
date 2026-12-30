@@ -101,6 +101,9 @@ and *Last hour* is an hour of that clock, not the last 60 minutes.
   the zone. Upgrade `yamlboard send` together with the board: an older one would take the new hours for UTC's.
 - One zone per board: no zone per reader or per report, as two people would read two totals. `yamlboard validate` warns of a `time_zone` written in a report.
 - Rows before 1970 or after 2037 can be an hour or so off.
+- **The days that stand for "no start" and "no end"**, 0001-01-01, 0001-01-02, 9999-12-30 and 9999-12-31, are the same on every clock: `9999-12-31
+  23:59:59` stays that, without an offset. This was tried on DuckDB, SQLite, PostgreSQL and MariaDB; on Oracle, MySQL and TimescaleDB, not yet with these dates.
+  With pandas 2, the one Python 3.10 installs, a chart stops on such a date, with a time zone or without.
 - [yamlboard lite](../concepts/lite.md) counts in UTC.
 
 ## Files

@@ -96,7 +96,7 @@ def on_clock(df: pd.DataFrame, columns: Columns, zone: str | None, fmt: str) -> 
         stamped = field.type is FieldType.TIMESTAMP
         if fmt == "XLSX":
             if stamped:
-                out[name] = times.on_clock(df[name], None if day else field.zone).dt.tz_localize(None)
+                out[name] = times.walls(df[name], None if day else field.zone)
                 names[name] = f"{name} ({times.place(zone)})"
         elif day:
             out[name] = pd.to_datetime(df[name], utc=True).dt.date.astype(object).where(df[name].notna(), None)

@@ -200,19 +200,18 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
         _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
 
 
-def by_clock(df: pd.DataFrame, fields: Mapping[str, FieldDef], grains: Mapping[str, Grain | None] | None = None,
-             fm: formats.Formats = formats.PLAIN) -> pd.DataFrame:
+def by_clock(df: pd.DataFrame, fields: Mapping[str, FieldDef], grains: Mapping[str, Grain | None] | None = None) -> pd.DataFrame:
     """``df`` for the eye, its instants as the clock of the board shows them, each with its offset; an hour or a minute of a
-    group (``grains``), by its name. A column on that clock already (``local_time``) says no zone, as its values have none."""
+    group (``grains``), by its name, which sorts as text: ``written`` puts it in the board's format. A column on that clock already (``local_time``) says no zone, as its values have none."""
     out = {}
     for name, field in fields.items():
         grain = (grains or {}).get(name)
         if name not in df or field.type is not FieldType.TIMESTAMP or not field._board or (grains is not None and name not in grains):
             continue
         if not field.zone:
-            out[name] = pd.to_datetime(df[name], utc=True).dt.tz_localize(None) if grain is None else df[name]
+            out[name] = times.walls(df[name], None) if grain is None else df[name]
         elif grain in (Grain.MINUTE, Grain.HOUR):
-            out[name] = times.period_label(df[name], grain, 0, field.zone).map(fm.say)
+            out[name] = times.period_label(df[name], grain, 0, field.zone)
         elif grain is None:
             out[name] = times.on_clock(df[name], field.zone)
     return df.assign(**out) if out else df
@@ -1004,7 +1003,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             report, shown[1:], charts.palette(report, dim, values, st.session_state.get(f"{rid}:colors", {}).get(dim)).values(),
             st.session_state.get(f"{rid}:colors", {}).get(charts.MEASURE)) if kept and charted else {}
         groups = len(df)
-        table = charts.split_table(df, totals, report, rows[0].field, columns[0].field, chosen) if kept else df
+        table = charts.split_table(df, totals, report, rows[0].field, columns[0].field, chosen, columns[0].grain) if kept else df
 
         def chart_tools(slot: Any) -> pd.DataFrame:
             with slot.popover(ui.icon("palette", tr("Colours")), help=tr("Colours"), type="tertiary", key=f"{rid}:colors_open"):
@@ -1078,19 +1077,17 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             if "Pivot" in modes:
                 st.html(ui.NO_CSV_BUTTON)  # the card has its Download
                 index = [g.field for g in rows]
-                df, table = (by_clock(d, fields, {g.field: g.grain for g in rows + columns}, fm) for d in (df, table))
+                if kept:  # the same as the download, its headings in the board's format
+                    table = charts.split_table(df, totals, report, rows[0].field, columns[0].field, chosen, columns[0].grain, fm)
+                df, table = (by_clock(d, fields, {g.field: g.grain for g in (rows if columns and index else rows + columns)}) for d in (df, table))
                 names: dict[str, Any] = {}
                 if kept:  # the split measure's columns, then the others' own
                     pivot = table.set_index(index).rename(columns=charts.series_names(report, chosen))
                 elif columns and index:
                     # One row per group already; pivot_table would drop the NULL groups the chart shows.
                     pivot = df.set_index([*index, columns[0].field])[chosen[0].alias].unstack(columns[0].field)
-                    split_dates = fields[columns[0].field].type.temporal
-                    head = [str(c) for c in pivot.columns]
-                    if split_dates and columns[0].grain and (fm.dates or report.time_zone) and not charts.on_the_clock(fields[columns[0].field], columns[0].grain):
-                        # a period of the board by its name, not as the midnight in UTC that stands for it
-                        head = times.period_label(pd.Series(pivot.columns), columns[0].grain, report.first_day, fields[columns[0].field].zone).tolist()
-                    pivot.columns = [tr("(empty)") if pd.isna(c) else fm.say(h) if split_dates else h for c, h in zip(pivot.columns, head, strict=True)]
+                    pivot.columns = [tr("(empty)") if pd.isna(c) else h for c, h in zip(
+                        pivot.columns, charts.headings(pivot.columns, report, columns[0].field, columns[0].grain, fm), strict=True)]
                 else:
                     pivot, index = df, index[:1]
                     names = {f: fields[f].title for f in df.columns if f in fields} | charts.series_names(report, chosen)
@@ -1099,6 +1096,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 flat = pivot.reset_index() if columns and index else pivot
                 named = {g.field: functools.partial(times.period_label, grain=g.grain, first_day=report.first_day, zone=fields[g.field].zone)
                          for g in rows + columns if g.grain and g.field in flat and not charts.on_the_clock(fields[g.field], g.grain)}
+                # named by the clock already (``by_clock``): only the format is missing
+                named |= {g.field: lambda values: values for g in rows + columns if g.grain and g.field in flat and charts.on_the_clock(fields[g.field], g.grain)}
                 signs = {c: s for m in chosen if (s := charts.sign(report, m)) != formats.NO_SIGN
                          for c in ([m.alias] if m.alias in flat else [c for c in flat if c != index[0]] if columns and index else [])}
                 shown_links = links.as_links(report, index[0], to[index[0]], flat) if to and index[0] in flat else None

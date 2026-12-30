@@ -93,7 +93,7 @@ def bars(df: pd.DataFrame, report: Report, now: datetime) -> Bars:
         out[role] = _instants(df[f"yb_{role}"]) if name else pd.Series(pd.NaT, df.index, "datetime64[us, UTC]")
         if name and fields[name].zone:
             exact[role] = out[role]
-            out[role] = times.on_clock(out[role], zone).dt.tz_localize(None).dt.tz_localize("UTC")
+            out[role] = times.walls(out[role], zone).dt.tz_localize("UTC")
         if whole[role]:  # a DATE that holds a time (Oracle's) is its day
             out[role] = out[role].dt.normalize()
         if role.endswith("end"):

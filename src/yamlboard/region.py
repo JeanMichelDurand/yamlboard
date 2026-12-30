@@ -157,9 +157,12 @@ def is_board(path: Path) -> bool:
 ONLY_HERE = ("region", "first_day", "time_zone")
 
 
-def misplaced(data: Any) -> list[str]:
-    """What to say of a report's keys that only ``board.yml`` may have."""
+def misplaced(data: Any, path: str | Path) -> list[str]:
+    """What to say of the keys of the report at ``path`` that only ``board.yml`` may have."""
     held = [k for k in ONLY_HERE if k in data] if isinstance(data, dict) and "sql" in data else []
+    if Path(path).name in BOARD_FILES:
+        return [f"{k} is ignored: this file has `sql`, so it is read as a report and not as the board's settings. Give the report "
+                f"another file name, and keep {k} in {BOARD_FILE} without `sql`" for k in held]
     return [f"{k} is ignored in a report: write it in {BOARD_FILE}, beside the reports, for all of them" for k in held]
 
 

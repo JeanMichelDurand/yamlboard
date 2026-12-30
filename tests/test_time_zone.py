@@ -581,7 +581,7 @@ def test_check_asks_what_time_a_column_holds(folder, capsys, name):
 def test_the_sql_command(folder, capsys):
     write(folder, NIGHT)
     assert main(["sql", str(folder / "r.yml")]) == 0
-    assert "CASE WHEN ts >= TIMESTAMP '2037-" in capsys.readouterr().out
+    assert "WHEN ts >= TIMESTAMP '2037-" in capsys.readouterr().out
 
 
 CUTS = [  # around the change of 8 March 2026: filters that start or end on that day, hold it, or stop short of it
@@ -860,6 +860,120 @@ def test_the_headings_of_a_pivot_split_by_time(board, folder, zone, grain, heads
     board.segmented_control(key="r:mode:advanced").set_value(["Pivot"]).run()
     assert not board.exception and not board.error
     assert [c for c in board.dataframe[0].value.columns if c != "k"] == heads
+
+
+# --- the days that stand for no start and no end ----------------------------------------------------------------------
+
+
+NO_END, NO_START = datetime(9999, 12, 31, 23, 59, 59), datetime(1, 1, 1)
+ENDLESS = [NO_START, datetime(2026, 3, 2, 2, 30), datetime(9999, 12, 31), NO_END]
+
+
+@ON_EACH
+@pytest.mark.parametrize("first", [0, SUNDAY])
+@pytest.mark.parametrize("zone", [PARIS, NY, "Asia/Kolkata", None])
+def test_every_database_keeps_the_days_of_no_end(name, zone, first):
+    """An hour later, 9999-12-31 23:59:59 is in no year of Python's, nor of some databases."""
+    engine, report = connected(name), report_in(zone, table(name, ENDLESS), first)
+    for grain in Grain:
+        if name == "mariadb" and grain in (Grain.QUARTER, Grain.YEAR):
+            continue  # the year 1 is 2001 there, as it always was
+        expected = Counter(times.period_start(at, grain, first, zone) for at in ENDLESS)
+        assert counted(engine, report, [q.Group("ts", grain)]) == expected, grain
+    ends = {times.period_start(NO_END, g, first, zone) for g in (Grain.DAY, Grain.WEEK)}
+    assert ends == {datetime(9999, 12, 31), datetime(9999, 12, 27 if first == 0 else 26)}
+    assert times.period_start(NO_START, Grain.WEEK, first, zone) == NO_START
+
+
+@pytest.mark.skipif(int(pd.__version__.split(".")[0]) < 3, reason="pandas 2 (Python 3.10) has no such date: the page stops on it without a zone too")
+@pytest.mark.parametrize("engine", ["vega", "plotly"])
+@pytest.mark.parametrize("grain", [None, "hour", "day", "week", "month"])
+@pytest.mark.parametrize(("zone", "region_", "at"), [(PARIS, "de-DE", NO_END), (NY, "en-US", NO_END), (PARIS, "de-DE", NO_START), (NY, "en-US", NO_START)])
+def test_the_page_shows_the_days_of_no_end(board, folder, monkeypatch, zone, region_, at, grain, engine):
+    if engine == "plotly":
+        pytest.importorskip("plotly")
+    monkeypatch.setenv("YAMLBOARD_CHARTS", engine)
+    (folder / "board.yml").write_text(f"time_zone: {zone}\nregion: {region_}")
+    write(folder, f"{NIGHT} union all select timestamp '{at}', 1 union all select null, 1", view={
+        "rows": ["ts"], "grains": {"ts": grain} if grain else {}, "measures": [{"field": "n", "aggregation": "sum"}]})
+    board.session_state["advanced"] = True
+    board.run()
+    board.segmented_control(key="r:mode:advanced").set_value(["Chart", "Pivot", "Detail"]).run()
+    assert not board.exception and not board.error
+    day = "31{0}12{0}9999" if at == NO_END else "01{0}01{0}0001"
+    shown = day.format(".") if zone == PARIS else "12/31/9999" if at == NO_END else "01/01/0001"
+    assert any(str(v).startswith(shown) for v in detail_of(board)["ts"])
+
+
+@pytest.mark.parametrize("fmt", ["CSV", "JSON", "XLSX"])
+@pytest.mark.parametrize("zone", [PARIS, NY])
+def test_a_file_holds_the_days_of_no_end(zone, fmt):
+    report = report_in(zone, "s")
+    df = pd.DataFrame({"ts": pd.Series([NO_END, datetime(2026, 3, 2, 2, 30), None], dtype="datetime64[us]")})
+    out = export.render(df, fmt, columns={"ts": (report.field_map["ts"], None)}, zone=zone)
+    if fmt == "XLSX":
+        assert pd.read_excel(io.BytesIO(out), dtype=str).iloc[0, 0].startswith("9999-12-31 23:59:59")
+    else:
+        assert "9999-12-31T23:59:59Z" in out
+
+
+# --- the names of a pivot's periods -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("zone", [None, NY])
+@pytest.mark.parametrize("grain", Grain)
+def test_an_empty_date_does_not_change_the_names_of_the_others(grain, zone):
+    """A quarter was 2025.0-Q4.0."""
+    dates = pd.Series([datetime(2025, 12, 1), datetime(2026, 3, 2)])
+    assert times.period_label(pd.concat([dates, pd.Series([None])]), grain, 0, zone).tolist() == [
+        *times.period_label(dates, grain, 0, zone), "(empty)"]
+
+
+SPREAD = " union all ".join(f"select timestamp '{t}' as ts, 'a' as k, 1 as n" for t in (
+    "2026-02-01 12:00", "2026-03-02 02:00", "2026-11-01 05:00", "2027-01-01 12:00"))
+
+
+def pivot_of(board, folder, region_, grain, **view):
+    zone = PARIS if region_ == "de-DE" else NY
+    (folder / "board.yml").write_text(f"time_zone: {zone}\nregion: {region_}")
+    write(folder, SPREAD, fields=[*FIELDS, {"name": "k", "groupable": True}], view={
+        "grains": {"ts": grain}, "measures": [{"field": "n", "aggregation": "sum"}], **view})
+    board.session_state["advanced"] = True
+    board.run()
+    board.segmented_control(key="r:mode:advanced").set_value(["Pivot"]).run()
+    assert not board.exception and not board.error
+    return board.dataframe[0]
+
+
+@pytest.mark.parametrize("down", [False, True])
+@pytest.mark.parametrize(("region_", "heads"), [
+    ("de-DE", ["01.02.2026 13:00", "02.03.2026 03:00", "01.11.2026 06:00", "01.01.2027 13:00"]),
+    ("en-US", ["02/01/2026 07:00", "03/01/2026 21:00", "11/01/2026 01:00", "01/01/2027 07:00"])])
+def test_the_hours_of_a_pivot_are_in_order(board, folder, region_, heads, down):
+    """They were sorted as they are written, day or month first."""
+    table_ = pivot_of(board, folder, region_, "hour", rows=["ts"] if down else ["k"], columns=["k"] if down else ["ts"])
+    if not down:
+        assert [c for c in table_.value.columns if c != "k"] == heads
+        return
+    assert table_.value["ts"].tolist() == sorted(table_.value["ts"])  # what a click on the heading sorts
+    texts = table_.proto.arrow_data.styler.display_values
+    found = [texts.index(h.encode()) for h in heads]
+    assert found == sorted(found)
+
+
+@pytest.mark.parametrize(("grain", "heads"), [
+    ("day", ["02/01/2026", "03/01/2026", "11/01/2026", "01/01/2027"]), ("month", ["02/2026", "03/2026", "11/2026", "01/2027"]),
+    ("hour", ["02/01/2026 07:00", "03/01/2026 21:00", "11/01/2026 01:00", "01/01/2027 07:00"])])
+def test_a_pivot_that_keeps_its_split_names_its_columns_too(board, folder, grain, heads):
+    """They were midnights and hours of UTC. The download has the same columns, their days in ISO."""
+    shown = pivot_of(board, folder, "en-US", grain, rows=["k"], columns=["ts"], chart="column-stacked", split_first=True,
+                     measures=[{"field": "n", "aggregation": "sum"}, {"field": "*", "aggregation": "count"}]).value
+    assert [c for c in shown.columns if str(c)[:1].isdigit()] == heads
+    r = load_reports(folder)[0]["r"]
+    df = pd.DataFrame({"k": "a", "ts": pd.to_datetime(["2026-03-02 02:00", "2026-02-01 12:00"], utc=True), TOTAL.alias: [1, 2]})
+    file = charts.split_table(df, pd.DataFrame({"k": ["a"], COUNT.alias: [2]}), r, "k", "ts", [TOTAL, COUNT], Grain(grain))
+    names = {"day": ["2026-02-01", "2026-03-02"], "month": ["2026-02", "2026-03"], "hour": ["2026-02-01 07:00", "2026-03-01 21:00"]}
+    assert list(file.columns)[1:3] == names[grain]
 
 
 @ON_EACH
