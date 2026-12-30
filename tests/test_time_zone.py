@@ -1,0 +1,599 @@
+"""``time_zone`` of ``board.yml``: the days, weeks, months and hours of a zone, the same in Python and on every database."""
+
+import os
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+import pytest
+import yaml
+from streamlit.testing.v1 import AppTest
+
+from tests.sql_without_zone import statements
+from tests.test_app import APP, charts_of
+from tests.test_region import SERVERS, SUNDAY, URLS
+from yamlboard import alerts, charts, kpi, links, region, settings, times
+from yamlboard import query as q
+from yamlboard.cli import main
+from yamlboard.dialects import DIALECTS, TimescaleDB
+from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, run
+from yamlboard.schema import Aggregation, ChartType, Grain, Report, load_reports
+from yamlboard.sources import engine_at
+
+COUNT, TOTAL = q.Measure("*", Aggregation.COUNT), q.Measure("n", Aggregation.SUM)
+NY, PARIS = "America/New_York", "Europe/Paris"
+# A day around which each zone's clock changes, or one like any other. Lord Howe's change is of 30 minutes; in Beirut and
+# São Paulo, midnight is what the clock skips; Havana has midnight twice; Kolkata and Kathmandu are not whole hours away.
+CHANGES = {
+    NY: ["2026-03-08", "2026-11-01"], PARIS: ["2026-03-29", "2026-10-25"], "Asia/Kolkata": ["2026-05-01"],
+    "Asia/Kathmandu": ["2026-01-01"], "Australia/Lord_Howe": ["2026-04-05", "2026-10-04"], "America/Sao_Paulo": ["2018-02-18", "2018-11-04"],
+    "Asia/Beirut": ["2026-03-29", "2026-10-25"], "America/Havana": ["2026-03-08", "2026-11-01"]}
+
+
+def instants(zone: str) -> list[datetime]:
+    """Every 10 minutes, from 26 hours before the day to 50 hours after it starts in UTC."""
+    return [datetime.fromisoformat(d) + timedelta(minutes=10 * i) for d in CHANGES[zone] for i in range(-6 * 26, 6 * 50)]
+
+
+def clock(at: datetime, zone: str) -> datetime:
+    """What a clock shows there, asked of Python alone: no arithmetic shared with the code tested."""
+    return at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)).replace(tzinfo=None)
+
+
+def period(at: datetime, zone: str, grain: Grain, first: int = 0) -> datetime:
+    """The start of the period ``at`` is in: a day there, or the instant its hour or its minute starts at."""
+    there = clock(at, zone)
+    if grain is Grain.MINUTE:
+        return at.replace(second=0)
+    if grain is Grain.HOUR:
+        return at - timedelta(minutes=there.minute, seconds=there.second)
+    day = there.date()
+    if grain is Grain.WEEK:
+        while day.weekday() != first:
+            day -= timedelta(days=1)
+    if grain in (Grain.MONTH, Grain.QUARTER, Grain.YEAR):
+        month = {Grain.MONTH: day.month, Grain.QUARTER: (day.month - 1) // 3 * 3 + 1, Grain.YEAR: 1}[grain]
+        day = day.replace(day=1, month=month)
+    return datetime(day.year, day.month, day.day)
+
+
+# --- without a zone ---------------------------------------------------------------------------------------------------
+
+
+def test_a_board_without_a_zone_has_the_sql_it_had(monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_TODAY", "2026-03-10")
+    assert "\n".join(statements()) == (Path(__file__).parent / "fixtures" / "sql_without_zone.txt").read_text(encoding="utf-8")
+
+
+# --- the file ---------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("text", "zone"), [
+    ("", None), ("region: en-US", None), ("time_zone: Europe/Paris", PARIS), ("time_zone: europe/paris", PARIS), ("time_zone: UTC", None),
+    ("time_zone: Etc/UTC", None)])
+def test_the_zone_of_a_board(tmp_path, text, zone):
+    (tmp_path / "board.yml").write_text(text)
+    assert region.load(tmp_path).zone == zone
+
+
+@pytest.mark.parametrize("text", ["time_zone: Paris", "time_zone: '+02:00'", "time_zone: CEST", "time_zone: 2", "time_zone: ''"])
+def test_a_wrong_zone_is_refused(tmp_path, text):
+    (tmp_path / "board.yml").write_text(text)
+    with pytest.raises(region.RegionError, match="time_zone"):
+        region.load(tmp_path)
+
+
+# --- in Python --------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("zone", CHANGES)
+def test_python_s_periods(zone):
+    found = instants(zone)
+    for at in found:
+        assert times.wall(at, zone) == clock(at, zone)
+        back = times.utc(clock(at, zone), zone)
+        assert back <= at and clock(back, zone) == clock(at, zone)  # the first of the two, in the hour that comes twice
+        for grain in Grain:
+            assert times.period_start(at, grain, SUNDAY, zone) == period(at, zone, grain, SUNDAY), (at, grain)
+    for grain in (Grain.HOUR, Grain.DAY, Grain.WEEK, Grain.MONTH):
+        first = found[:6 * 76]  # around one change
+        starts = times.period_starts(first[0], first[-1], grain, SUNDAY, zone)
+        assert starts == sorted({period(at, zone, grain, SUNDAY) for at in first})
+
+
+@pytest.mark.parametrize("zone", CHANGES)
+def test_a_day_is_the_instants_between_two_midnights(zone):
+    for at in instants(zone):
+        day = clock(at, zone).date()
+        assert times.day_start(day, zone) <= at < times.day_start(day + timedelta(days=1), zone)
+
+
+def test_the_time_a_clock_skips_is_the_change():
+    assert times.utc(datetime(2026, 3, 8, 2, 30), NY) == datetime(2026, 3, 8, 7)
+    assert times.day_start(date(2018, 11, 4), "America/Sao_Paulo") == datetime(2018, 11, 4, 3)
+
+
+# --- on every database ------------------------------------------------------------------------------------------------
+
+
+FIELDS = [{"name": "ts", "type": "timestamp", "filterable": True, "groupable": True, "grains": "all"},
+          {"name": "n", "type": "integer", "measures": ["sum"]}]
+
+
+def table(name: str, found: list[datetime]) -> str:
+    """The instants as rows, each database in its own words: ``timescale`` and ``postgres`` with a zone, the others in UTC."""
+    if name == "sqlite":  # 500 SELECT at most in a UNION
+        rows = ", ".join(f"('{at}', 1)" for at in found)
+        return f"select column1 as ts, column2 as n from (values {rows})"
+    row = {"oracle": "select timestamp '{0}' as ts, 1 as n from dual",
+           "mariadb": "select cast('{0}' as datetime) as ts, 1 as n"}.get(name, "select timestamp '{0}' as ts, 1 as n")
+    if name in ("timescale", "postgres"):
+        row = "select timestamptz '{0}+00' as ts, 1 as n"
+    return " union all ".join(row.format(at) for at in found)
+
+
+def report_in(zone: str | None, sql: str, first: int = 0, **field) -> Report:
+    return Report.model_validate({"id": "r", "title": "R", "sql": sql, "time_zone": zone, "first_day": first,
+                                  "fields": [{**FIELDS[0], **field}, FIELDS[1]]})
+
+
+def connected(name: str):
+    engine = engine_for(os.environ[URLS[name]] if name in SERVERS else URLS[name])
+    if name == "timescale":
+        assert isinstance(dialect_of(engine), TimescaleDB)
+    return engine
+
+
+def counted(engine, report: Report, rows, filters=()) -> dict:
+    df = run(engine, q.aggregate(report, dialect_of(engine), {}, filters, rows=rows, measures=[COUNT],
+                                 columns_map=columns_for(engine, report, {})))
+    return {pd.Timestamp(k).tz_localize(None).to_pydatetime(): int(n) for k, n in zip(df[rows[0].field], df[COUNT.alias], strict=True)}
+
+
+ON_EACH = pytest.mark.parametrize("name", [n if n not in SERVERS else pytest.param(n, marks=pytest.mark.db(n)) for n in URLS])
+
+
+@ON_EACH
+@pytest.mark.parametrize("zone", CHANGES)
+def test_every_database_counts_what_python_does(name, zone):
+    found = instants(zone)[::3 if name == "oracle" else 1]
+    engine = connected(name)
+    for first in (0, SUNDAY):
+        report = report_in(zone, table(name, found), first)
+        for grain in Grain if first == 0 else (Grain.WEEK,):
+            expected = Counter(period(at, zone, grain, first) for at in found)
+            assert counted(engine, report, [q.Group("ts", grain)]) == expected, grain
+
+
+@ON_EACH
+@pytest.mark.parametrize("zone", [NY, "Australia/Lord_Howe"])
+def test_a_click_returns_the_rows_its_bar_counts(name, zone):
+    """Days of 23, 24 and 25 hours: together they are every row, and each is found again by its filter."""
+    found = instants(zone)[::3 if name == "oracle" else 1]
+    engine, report = connected(name), report_in(zone, table(name, found))
+    for grain in (Grain.DAY, Grain.HOUR):
+        bars = counted(engine, report, [q.Group("ts", grain)])
+        assert sum(bars.values()) == len(found)
+        for start, n in list(bars.items())[:: 1 if grain is Grain.DAY else 9]:
+            picked = q.pick_filter(report.field_map["ts"], start, grain)
+            sql = q.count(report, dialect_of(engine), {}, [picked], columns_map=columns_for(engine, report, {}))
+            if (grain, zone) != (Grain.HOUR, "Australia/Lord_Howe"):  # its change cuts an hour in two halves of one name
+                assert int(run(engine, sql).iloc[0, 0]) == n, start
+
+
+@ON_EACH
+def test_a_pivot_by_two_periods(name):
+    """The longest text: 130 changes, twice in the SELECT, the GROUP BY and the ORDER BY."""
+    engine = connected(name)
+    report = Report.model_validate({
+        "id": "r", "title": "R", "sql": f"select ts, ts as ts2, n from ({table(name, instants(NY)[::12])}) x", "time_zone": NY,
+        "fields": [*FIELDS, {**FIELDS[0], "name": "ts2"}]})
+    df = run(engine, q.aggregate(report, dialect_of(engine), {}, rows=[q.Group("ts", Grain.MONTH)], columns=[q.Group("ts2", Grain.DAY)],
+                                 measures=[COUNT], columns_map=columns_for(engine, report, {})))
+    assert int(df[COUNT.alias].sum()) == len(instants(NY)[::12])
+
+
+ZONED = {  # a column that has a zone, in each database's words, at 02:30 on the 2nd in UTC: still the 1st in New York
+    "postgres": "select timestamptz '2026-03-02 03:30:00+01' as ts, 1 as n",
+    "timescale": "select timestamptz '2026-03-02 03:30:00+01' as ts, 1 as n",
+    "duckdb": "select timestamptz '2026-03-02 03:30:00+01' as ts, 1 as n",
+    "oracle": "select timestamp '2026-03-02 03:30:00 +01:00' as ts, 1 as n from dual",
+    "oracle local": "select cast(timestamp '2026-03-02 03:30:00 +01:00' as timestamp with local time zone) as ts, 1 as n from dual",
+    "oracle date": "select to_date('2026-03-02 02:30', 'YYYY-MM-DD HH24:MI') as ts, 1 as n from dual",
+}
+
+
+@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.db(n.split()[0])) if n.split()[0] in SERVERS else n for n in ZONED])
+def test_a_column_with_a_zone(name):
+    engine, report = connected(name.split()[0]), report_in(NY, ZONED[name])
+    assert counted(engine, report, [q.Group("ts", Grain.DAY)]) == {datetime(2026, 3, 1): 1}
+    assert counted(engine, report, [q.Group("ts", Grain.HOUR)]) == {datetime(2026, 3, 2, 2): 1}
+    day = [q.Filter("ts", "between", ("2026-03-01", "2026-03-01"))]
+    assert counted(engine, report, [q.Group("ts", Grain.DAY)], day) == {datetime(2026, 3, 1): 1}
+
+
+@pytest.mark.db("mariadb")
+def test_mariadb_s_timestamp():
+    """Kept in UTC by the server, read in the session's zone, UTC too."""
+    from sqlalchemy import create_engine, text
+
+    with create_engine(os.environ[URLS["mariadb"]]).connect() as con:
+        con.execute(text("DROP TABLE IF EXISTS yb_zoned"))
+        con.execute(text("CREATE TABLE yb_zoned (ts TIMESTAMP NULL, n INT)"))
+        con.execute(text("SET time_zone = '+01:00'"))
+        con.execute(text("INSERT INTO yb_zoned VALUES ('2026-03-02 03:30:00', 1)"))
+        con.commit()
+        try:
+            report = report_in(NY, "select ts, n from yb_zoned")
+            assert counted(connected("mariadb"), report, [q.Group("ts", Grain.DAY)]) == {datetime(2026, 3, 1): 1}
+        finally:
+            con.execute(text("DROP TABLE yb_zoned"))
+
+
+@pytest.mark.parametrize("name", sorted(DIALECTS))
+def test_a_database_not_tried_refuses(name):
+    dialect, report = DIALECTS[name], report_in(NY, "select 1")
+
+    def ask(grain, of=report):
+        return q.aggregate(of, dialect, {}, rows=[q.Group("ts", grain)], measures=[COUNT])
+
+    assert dialect.zones == (name in ("duckdb", "sqlite", "postgresql", "oracle", "mariadb", "mysql"))
+    ask(Grain.HOUR)  # New York is whole hours away: an hour is the same in both
+    ask(Grain.DAY, report_in(NY, "select 1", local_time=True))
+    if dialect.zones:
+        ask(Grain.DAY)
+        return
+    with pytest.raises(q.NotAllowed, match="time_zone"):
+        ask(Grain.DAY)
+    with pytest.raises(q.NotAllowed, match="Kolkata"):
+        ask(Grain.HOUR, report_in("Asia/Kolkata", "select 1"))
+
+
+# --- columns that hold the board's time already -----------------------------------------------------------------------
+
+
+def where(report: Report, filters=(), **params) -> list:
+    """The values a filter binds, in order."""
+    binds = q.count(report, DIALECTS["duckdb"], params, filters).binds
+    return [v for k, v in binds.items() if k.startswith("yb_")]
+
+
+def test_a_column_on_local_time_is_read_as_it_is():
+    """Half past nine in the evening of 1 March, as the server's clock wrote it: the CASE would make it an afternoon."""
+    sql = "select timestamp '2026-03-01 02:30:00' as ts, 1 as n"
+    engine = connected("duckdb")
+    assert counted(engine, report_in(NY, sql), [q.Group("ts", Grain.DAY)]) == {datetime(2026, 2, 28): 1}
+    mine = report_in(NY, sql, local_time=True)
+    assert counted(engine, mine, [q.Group("ts", Grain.DAY)]) == {datetime(2026, 3, 1): 1}
+    assert counted(engine, mine, [q.Group("ts", Grain.HOUR)]) == {datetime(2026, 3, 1, 2): 1}
+    for grain in (Grain.DAY, Grain.HOUR):
+        assert "CASE" not in q.aggregate(mine, DIALECTS["duckdb"], {}, rows=[q.Group("ts", grain)]).sql
+    assert where(mine, [q.Filter("ts", "between", ("2026-03-01", "2026-03-01"))]) == [datetime(2026, 3, 1), datetime(2026, 3, 2)]
+
+
+def test_local_time_needs_a_timestamp_and_does_nothing_without_a_zone():
+    for kind, more in (("fields", {}), ("parameters", {"fields": [{"name": "x"}], "sql": "select :d"})):
+        with pytest.raises(ValueError, match="local_time"):
+            Report.model_validate({"id": "r", "title": "R", "sql": "s", kind: [{"name": "d", "type": "date", "local_time": True}], **more})
+    plain, local = (report_in(None, "select 1", local_time=x) for x in (False, True))
+    for grain in Grain:
+        a, b = (q.aggregate(r, DIALECTS["duckdb"], {}, [q.Filter("ts", "between", ("2026-03-01", None))], rows=[q.Group("ts", grain)])
+                for r in (plain, local))
+        assert (a.sql, a.binds) == (b.sql, b.binds)
+
+
+# --- now, today, filters ----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def evening(monkeypatch):
+    """1 March 2026, 21:30 in New York: 2 March, 02:30, in UTC."""
+    class Any(type):  # every datetime is still one
+        def __instancecheck__(cls, value):
+            return isinstance(value, datetime)
+
+    class Clock(datetime, metaclass=Any):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 3, 2, 2, 30, 40, tzinfo=timezone.utc).astimezone(tz)
+    monkeypatch.setattr(times, "datetime", Clock)
+
+
+def test_today_and_now(evening, monkeypatch):
+    assert (times.today(), times.today(NY), times.today("Asia/Tokyo")) == (date(2026, 3, 2), date(2026, 3, 1), date(2026, 3, 2))
+    assert times.now(NY) == times.now() == datetime(2026, 3, 2, 2, 30)
+    monkeypatch.setenv("YAMLBOARD_TODAY", "2026-07-01")
+    assert (times.today(NY), times.now(NY)) == (date(2026, 7, 1), datetime(2026, 7, 2, 3, 59))
+
+
+def test_a_period_ending_now(evening):
+    utc, local = report_in(NY, "s"), report_in(NY, "s", local_time=True)
+    week = [q.Filter("ts", "period", ("last_7_days",))]
+    assert where(utc, week) == [datetime(2026, 2, 23, 2, 30), datetime(2026, 3, 2, 2, 30)]
+    assert where(local, week) == [datetime(2026, 2, 22, 21, 30), datetime(2026, 3, 1, 21, 30)]
+    hour = [q.Filter("ts", "period", ("last_hour",))]
+    assert where(utc, hour) == [datetime(2026, 3, 2, 1, 30), datetime(2026, 3, 2, 2, 30)]
+    assert where(local, hour) == [datetime(2026, 3, 1, 20, 30), datetime(2026, 3, 1, 21, 30)]
+    days = Report.model_validate({"id": "r", "title": "R", "sql": "s", "time_zone": NY, "fields": [
+        {"name": "d", "type": "date", "filterable": True}]})
+    assert where(days, [q.Filter("d", "period", ("last_7_days",))]) == [date(2026, 2, 22), date(2026, 3, 1)]
+
+
+def test_seven_days_across_a_change_start_at_the_same_time_of_the_clock():
+    lo, hi = times.period_bounds("last_7_days", False, datetime(2026, 3, 10, 14), NY)  # 10 in the morning, in summer
+    assert (clock(lo, NY), hi) == (datetime(2026, 3, 3, 10), datetime(2026, 3, 10, 14))
+
+
+def test_the_last_hour_of_a_local_column_when_the_hour_comes_twice():
+    """At the second 01:10, the clock of an hour ago also said 01:10: an hour of its own time, never an empty period."""
+    assert times.period_bounds("last_hour", False, datetime(2026, 11, 1, 6, 10), NY, local=True) == (
+        datetime(2026, 11, 1, 0, 10), datetime(2026, 11, 1, 1, 10))
+
+
+@pytest.mark.parametrize(("f", "bounds"), [
+    (("between", ("2026-03-08", "2026-03-08")), ["2026-03-08T05:00", "2026-03-09T04:00"]),  # 23 hours
+    (("between", ("2026-11-01", "2026-11-01")), ["2026-11-01T04:00", "2026-11-02T05:00"]),  # 25
+    (("between", ("2026-03-08", None)), ["2026-03-08T05:00"]), (("between", (None, "2026-03-08")), ["2026-03-09T04:00"]),
+    (("in", ("2026-03-08",)), ["2026-03-08T05:00"]),
+    (("between", ("2026-03-08T05:30:00Z", "2026-03-08T06:30:00Z")), ["2026-03-08T05:30", "2026-03-08T06:30"]),
+])
+def test_a_filter_s_instants(f, bounds):
+    assert where(report_in(NY, "s"), [q.Filter("ts", *f)]) == [datetime.fromisoformat(b) for b in bounds]
+
+
+def test_a_date_never_moves():
+    report = Report.model_validate({"id": "r", "title": "R", "sql": "s", "time_zone": NY, "fields": [
+        {"name": "d", "type": "date", "filterable": True, "groupable": True, "grains": "all"}]})
+    s = q.aggregate(report, DIALECTS["duckdb"], {}, [q.Filter("d", "between", ("2026-03-08", "2026-03-08"))], rows=[q.Group("d", Grain.DAY)])
+    assert "CASE" not in s.sql and list(s.binds.values()) == [date(2026, 3, 8), date(2026, 3, 8)]
+
+
+def test_a_click_cut_to_the_period_shown(evening):
+    report = report_in(NY, "s")
+    field, week = report.field_map["ts"], q.Filter("ts", "period", ("last_7_days",))
+    first = q.within_period(field, q.pick_filter(field, datetime(2026, 2, 22), Grain.DAY), [week])
+    assert first.values == (datetime(2026, 2, 23, 2, 30), datetime(2026, 2, 23, 4, 59, 59, 999999))
+    whole = q.within_period(field, q.pick_filter(field, datetime(2026, 2, 24), Grain.DAY), [week])
+    assert whole.values == (date(2026, 2, 24), date(2026, 2, 24))
+
+
+# --- parameters -------------------------------------------------------------------------------------------------------
+
+
+def with_range(kind: str, field: str | None = "ts", local=(), rules=(), **ts) -> Report:
+    sql = "s" if field else "select * from t where ts >= :a and ts < :b"
+    params = [{"name": n, "type": kind, **({"local_time": True} if n in local else {})} for n in "ab"]
+    return Report.model_validate({"id": "r", "title": "R", "sql": sql, "time_zone": NY, "parameters": params, "rules": rules,
+                                  "ranges": [{"start": "a", "end": "b", **({"field": field} if field else {})}], "fields": [{**FIELDS[0], **ts}, FIELDS[1]]})
+
+
+def test_a_day_given_to_a_parameter():
+    given = {"a": "2026-03-08", "b": "2026-03-09"}
+    midnights = {"a": datetime(2026, 3, 8, 5), "b": datetime(2026, 3, 9, 4)}
+    assert q.coerce_parameters(with_range("timestamp"), given) == midnights
+    assert q.coerce_parameters(with_range("timestamp"), midnights) == midnights  # typed once
+    assert q.coerce_parameters(with_range("timestamp", local="ab"), given) == {"a": datetime(2026, 3, 8), "b": datetime(2026, 3, 9)}
+    assert q.coerce_parameters(with_range("date"), given) == {"a": date(2026, 3, 8), "b": date(2026, 3, 9)}
+
+
+def test_a_range_applied_to_a_field_is_written_as_the_field_is():
+    noon = {"a": "2026-03-08T16:00:00Z", "b": "2026-03-08T17:00:00Z"}
+    instants_, local = [datetime(2026, 3, 8, 16), datetime(2026, 3, 8, 17)], [datetime(2026, 3, 8, 12), datetime(2026, 3, 8, 13)]
+    assert where(with_range("timestamp"), **noon) == instants_
+    assert where(with_range("timestamp", local_time=True), **noon) == local
+    there = {"a": local[0], "b": local[1]}
+    assert where(with_range("timestamp", local="ab"), **there) == instants_
+    assert where(with_range("timestamp", local="ab", local_time=True), **there) == local
+    days = {"a": "2026-03-08", "b": "2026-03-08"}
+    assert where(with_range("date"), **days) == [datetime(2026, 3, 8, 5), datetime(2026, 3, 9, 4)]
+    assert where(with_range("date", local_time=True), **days) == [datetime(2026, 3, 8), datetime(2026, 3, 9)]
+
+
+def test_the_rules_count_the_days_of_the_board():
+    rules = [{"param": "a", "other": "b", "rule": "max_days", "value": 7}, {"param": "a", "rule": "min", "value": "2026-10-30"}]
+    report = with_range("timestamp", rules=rules)
+    q.coerce_parameters(report, {"a": "2026-10-30", "b": "2026-11-06"})  # 169 hours
+    with pytest.raises(q.InvalidParameters, match="7 day"):
+        q.coerce_parameters(report, {"a": "2026-10-30", "b": "2026-11-07"})
+    with pytest.raises(q.InvalidParameters, match="at least"):
+        q.coerce_parameters(report, {"a": "2026-10-29", "b": "2026-11-01"})
+    east = Report.model_validate({**report.model_dump(mode="json"), "time_zone": PARIS})
+    q.coerce_parameters(east, {"a": "2026-10-30", "b": "2026-11-06"})  # its midnight is the 29th in UTC
+
+
+def test_the_period_a_range_opens_on(evening):
+    rg = with_range("timestamp").ranges[0]
+    assert settings.period_ends(with_range("timestamp"), rg, "last_day") == (datetime(2026, 3, 1, 2, 30), datetime(2026, 3, 2, 2, 30))
+    assert settings.period_ends(with_range("timestamp", local="ab"), rg, "last_day") == (datetime(2026, 2, 28, 21, 30), datetime(2026, 3, 1, 21, 30))
+    assert settings.period_ends(with_range("date"), rg, "last_day") == (date(2026, 2, 28), date(2026, 3, 1))
+    assert settings.default_range(with_range("date"), with_range("date").parameters[0])[1] == date(2026, 3, 1)
+
+
+# --- what is made of the periods --------------------------------------------------------------------------------------
+
+
+def test_the_gaps_of_a_chart(evening):
+    report = report_in(NY, "s")
+    day = [q.Filter("ts", "between", ("2026-02-26", "2026-03-05"))]
+    df = pd.DataFrame({"ts": pd.to_datetime(["2026-02-27"], utc=True), COUNT.alias: [2]})
+    full = charts.fill(df, ChartType.COLUMN, report, "ts", [COUNT], x_grain=Grain.DAY, span=q.timeframe(report, "ts", {}, day))
+    assert [str(v.date()) for v in full["ts"]] == ["2026-02-26", "2026-02-27", "2026-02-28", "2026-03-01"]  # not the 2nd, UTC's today
+    one = [q.Filter("ts", "between", ("2025-11-02", "2025-11-02"))]  # 25 hours
+    df = pd.DataFrame({"ts": pd.to_datetime(["2025-11-02T05:00Z"], utc=True), COUNT.alias: [2]})
+    full = charts.fill(df, ChartType.COLUMN, report, "ts", [COUNT], x_grain=Grain.HOUR, span=q.timeframe(report, "ts", {}, one))
+    assert len(full) == 25 and full["ts"].iloc[0] == pd.Timestamp("2025-11-02T04:00Z")
+
+
+def test_the_periods_that_are_whole(evening):
+    report = report_in(NY, "s")
+    days = pd.Series(pd.to_datetime(["2026-02-27", "2026-02-28", "2026-03-01"], utc=True))
+    assert q.complete_periods(days, report, "ts", Grain.DAY, {}).tolist() == [True, True, False]  # today, in New York
+    since = [q.Filter("ts", "between", ("2026-02-28", None))]
+    assert q.complete_periods(days, report, "ts", Grain.DAY, {}, since).tolist() == [False, True, False]
+    spans = pd.DataFrame({"yb_start": pd.to_datetime(["2026-03-07", "2026-03-08", "2026-03-09"]),  # full days, one of 23 hours
+                          "yb_lo": pd.to_datetime(["2026-03-07T05:00", "2026-03-08T05:00", "2026-03-09T04:00"]),
+                          "yb_hi": pd.to_datetime(["2026-03-08T04:59", "2026-03-09T03:59", "2026-03-10T03:59"])})
+    assert q._cut_by_data(spans, Grain.DAY, NY) == set()
+
+
+def test_the_grain_follows_the_days_of_the_zone():
+    report = report_in(NY, "s")
+    assert q.default_grain(report, "ts", {}, [q.Filter("ts", "between", ("2026-03-08", "2026-03-08"))]) is Grain.HOUR
+
+
+def test_the_period_before_of_a_card():
+    """The week of the change, 167 hours, against the week before, 168: whole days in both."""
+    report = report_in(NY, "s")
+    week = [q.Filter("ts", "between", ("2026-03-08", "2026-03-14"))]
+    before = kpi.before(report, {}, week, datetime(2026, 5, 1))
+    assert kpi.span_text(before.now) == "2026-03-08 to 2026-03-14" and kpi.span_text(before.was) == "2026-03-01 to 2026-03-07"
+    assert where(report, before.filters) == [datetime(2026, 3, 1, 5), datetime(2026, 3, 8, 5)]
+    ranged = with_range("timestamp")
+    given = {"a": times.day_start(date(2026, 3, 8), NY), "b": times.day_start(date(2026, 3, 15), NY) - timedelta(microseconds=1)}
+    before = kpi.before(ranged, given, [], datetime(2026, 5, 1))
+    assert before.params == {"a": datetime(2026, 3, 1, 5), "b": datetime(2026, 3, 8, 5) - timedelta(microseconds=1)}
+
+
+def test_an_alert_s_periods(evening):
+    assert [w.text() for w in alerts.windows("yesterday", 0, NY)] == ["2026-02-28", "2026-02-27"]
+    assert [w.text() for w in alerts.windows("yesterday")] == ["2026-03-01", "2026-02-28"]
+    alert = {"name": "a", "period": "yesterday", "date": "ts", "notify": ["x"], "when": {"above": 2}}
+    for more, bounds in (({}, [datetime(2026, 2, 28, 5), datetime(2026, 3, 1, 5)]),
+                         ({"local_time": True}, [datetime(2026, 2, 28), datetime(2026, 3, 1)])):
+        report = Report.model_validate({**report_in(NY, "s", **more).model_dump(mode="json", exclude_unset=True), "alerts": [alert]})
+        scope = alerts.scope(report, report.alerts[0], alerts.windows("yesterday", 0, NY)[0])
+        assert where(report, scope.filters) == bounds
+    ranged = with_range("timestamp")
+    ranged = Report.model_validate({**ranged.model_dump(mode="json", exclude_unset=True), "alerts": [{**alert, "date": "ts"}]})
+    assert alerts.scope(ranged, ranged.alerts[0], alerts.windows("yesterday", 0, NY)[0]).params == {
+        "a": datetime(2026, 2, 28, 5), "b": datetime(2026, 3, 1, 5) - timedelta(microseconds=1)}
+
+
+def test_a_link_to_a_report_on_the_other_clock():
+    target = Report.model_validate({**with_range("timestamp", None).model_dump(mode="json", exclude_unset=True), "id": "t", "title": "T"})
+    there = Report.model_validate({**report_in(NY, "s", local_time=True).model_dump(mode="json", exclude_unset=True), "id": "u", "title": "U"})
+    at = pd.Timestamp("2026-03-08T05:00Z")  # midnight in New York
+
+    def address(to, link):
+        source = Report.model_validate({"id": "r", "title": "R", "sql": "s", "time_zone": NY, "fields": [
+            {**FIELDS[0], "link": {"report": to.id, **link}}]})
+        return links.href(source, source.fields[0].link, to, {"ts": at})
+
+    assert "2026-03-08T00%3A00%3A00Z" in address(there, {"filters": {"ts": "ts"}})
+    days = address(target, {"parameters": {"a": "ts", "b": "ts"}})
+    assert days and "2026-03-08" in days and "05%3A00" not in days  # the box shows a day
+
+
+# --- the commands -----------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def folder(tmp_path):
+    (tmp_path / "datasources.yml").write_text("default: 'duckdb:///:memory:'\nother: 'sqlite://'\n")
+    (tmp_path / "board.yml").write_text(f"time_zone: {NY}\n")
+    return tmp_path
+
+
+def write(folder, sql, name="r", **more):
+    (folder / f"{name}.yml").write_text(yaml.safe_dump({"id": name, "title": name, "sql": sql, "fields": FIELDS, "view": {
+        "rows": ["ts"], "grains": {"ts": "day"}}, **more}))
+
+
+NIGHT = "select timestamp '2026-03-02 02:30' as ts, 1 as n"
+
+
+def test_every_way_to_load_a_report_has_the_zone(folder):
+    write(folder, NIGHT)
+    report = load_reports(folder)[0]["r"]
+    assert (report.time_zone, report.field_map["ts"].zone) == (NY, NY)
+    again = Report.model_validate_json(report.model_dump_json())  # as the board's caches hand it over
+    assert again == report and again.field_map["ts"].zone == NY
+    (folder / "r.yml").write_text("time_zone: Europe/Paris\n" + (folder / "r.yml").read_text())  # a report has no say
+    assert load_reports(folder)[0]["r"].time_zone == NY
+
+
+def test_joined_sources_count_the_board_s_days(folder):
+    write(folder, "select a.ts, a.n from a cross join b", datasource=None, sources={
+        "a": {"datasource": "default", "sql": NIGHT}, "b": {"datasource": "other", "sql": "select 1 as one"}})
+    ws = Workspace.open(folder)
+    report = ws.reports["r"]
+    assert counted(engine_at(q.place(report, ws.url(report), {})), report, [q.Group("ts", Grain.DAY)]) == {datetime(2026, 3, 1): 1}
+
+
+def test_validate_says_the_zone_and_names_a_date_compared_with_a_timestamp(folder, capsys):
+    write(folder, f"select * from ({NIGHT}) where ts >= :since", parameters=[{"name": "since", "type": "date"}])
+    assert main(["validate", str(folder)]) == 0
+    said = "".join(capsys.readouterr())
+    assert f"days are counted in {NY}" in said and "parameter since" in said and "type: timestamp" in said
+    write(folder, f"select * from ({NIGHT}) where ts >= :since", parameters=[{"name": "since", "type": "timestamp"}])
+    assert main(["validate", str(folder)]) == 0 and "parameter since" not in "".join(capsys.readouterr())
+    write(folder, f"select * from ({NIGHT}) where ts >= :since", parameters=[{"name": "since", "type": "timestamp"}],
+          fields=[{**FIELDS[0], "local_time": True}, FIELDS[1]])
+    assert main(["validate", str(folder)]) == 0 and "local_time: true" in "".join(capsys.readouterr())
+
+
+def test_validate_refuses_a_database_that_was_not_tried(folder, capsys):
+    (folder / "datasources.yml").write_text("default: 'snowflake://u:p@a/d'\n")
+    write(folder, "select 1")
+    assert main(["validate", str(folder)]) == 1 and "time_zone" in "".join(capsys.readouterr())
+
+
+CREATED = {"duckdb": ("select timestamp '2026-03-02 02:30' as ts, 1 as n", "select timestamptz '2026-03-02 02:30:00+00' as ts, 1 as n"),
+           "postgres": ("select timestamp '2026-03-02 02:30' as ts, 1 as n", "select timestamptz '2026-03-02 02:30:00+00' as ts, 1 as n"),
+           "mariadb": ("select cast('2026-03-02 02:30' as datetime) as ts, 1 as n", "select from_unixtime(1772418600) as ts, 1 as n"),
+           "oracle": ("select timestamp '2026-03-02 02:30:00' as ts, 1 as n from dual",
+                      "select timestamp '2026-03-02 02:30:00 +00:00' as ts, 1 as n from dual")}
+
+
+@pytest.mark.parametrize("name", [n if n not in SERVERS else pytest.param(n, marks=pytest.mark.db(n)) for n in CREATED])
+def test_check_asks_what_time_a_column_holds(folder, capsys, name):
+    url = os.environ[URLS[name]] if name in SERVERS else URLS[name]
+    (folder / "datasources.yml").write_text(yaml.safe_dump({"default": url}))
+    naive, zoned = CREATED[name]
+
+    def said(sql, **field):
+        write(folder, sql, fields=[{**FIELDS[0], **field}, FIELDS[1]])
+        assert main(["check", str(folder)]) == 0
+        return "".join(capsys.readouterr())
+
+    assert "'ts': its column has no time zone" in said(naive)
+    assert "time zone" not in said(naive, local_time=True) and "time zone" not in said(naive, local_time=False)
+    if name != "mariadb":  # its functions return a DATETIME; a TIMESTAMP is a table's column
+        assert "time zone" not in said(zoned)
+        assert "read hours off" in said(zoned, local_time=True)
+    (folder / "board.yml").unlink()
+    assert "time zone" not in said(naive)
+
+
+def test_the_sql_command(folder, capsys):
+    write(folder, NIGHT)
+    assert main(["sql", str(folder / "r.yml")]) == 0
+    assert "CASE WHEN ts >= TIMESTAMP '2037-" in capsys.readouterr().out
+
+
+# --- the page ---------------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def board(folder, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    return AppTest.from_file(str(APP), default_timeout=60)
+
+
+@pytest.mark.parametrize(("local", "days"), [(False, ["2026-03-01", "2026-03-02"]), (True, ["2026-03-02"])])
+def test_the_page_counts_the_board_s_days(board, folder, local, days):
+    write(folder, f"{NIGHT} union all select timestamp '2026-03-02 12:00', 1", fields=[{**FIELDS[0], "local_time": local}, FIELDS[1]])
+    board.session_state["advanced"] = True
+    board.run()
+    board.segmented_control(key="r:mode:advanced").set_value(["Pivot"]).run()
+    assert not board.exception and not board.error
+    assert [str(v)[:10] for v in board.dataframe[0].value.reset_index()["ts"]] == days
+
+
+def test_a_wrong_zone_stops_the_page(board, folder):
+    write(folder, NIGHT)
+    (folder / "board.yml").write_text("time_zone: Paris")
+    board.run()
+    assert not board.exception and "time_zone" in board.error[0].value and not charts_of(board)

@@ -166,7 +166,7 @@ class Run:
             # Not the groups told before, as for a channel: one that neither period returns may be one they lost the right to.
             runs: list[tuple[str | None, int]] = []
             readings = alerts.evaluate(report, alert, self.ws.url(report), {}, asker, runs)
-            window = alerts.windows(alert.period, report.first_day)[0] if alert.period else None
+            window = alerts.windows(alert.period, report.first_day, report.time_zone)[0] if alert.period else None
             period = window.text() if window else ""
             events, over = alerts.people_changes({k: r.on for k, r in readings.items()}, told, alert, period, at)
             url = self.channels.url

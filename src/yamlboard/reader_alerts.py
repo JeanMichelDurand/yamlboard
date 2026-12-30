@@ -141,7 +141,7 @@ def _opening(report: Report) -> dict[str, Any]:
     for rg in report.ranges:
         name = settings.default_period(report, rg, settings.periods(report, rg))
         if name != settings.CUSTOM:
-            out[rg.start], out[rg.end] = times.period_bounds(name, settings.day_range(report, rg))
+            out[rg.start], out[rg.end] = settings.period_ends(report, rg, name)
     return out
 
 

@@ -35,7 +35,7 @@ def param_widget(p: Parameter, report: Report, values: Mapping[str, Any] | None 
     default = tested if tested is not None else q.coerce(p.type, p.default)
     if p.type.temporal:
         starts = {r.start for r in report.ranges}
-        today = times.today()
+        today = times.today(report.time_zone)
         return st.date_input(label + " (UTC)", value=default or (today - timedelta(days=30) if p.name in starts
                                                                   else today), key=key)
     if p.type.numeric:

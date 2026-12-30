@@ -15,6 +15,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from yamlboard import times
 from yamlboard.formats import DATE_STYLES, MONEY_STYLES, NUMBER_STYLES, DateStyle, MoneyStyle, NumberStyle
 from yamlboard.names import BOARD_FILE, BOARD_FILES, RegionError
 
@@ -48,6 +49,9 @@ _MONEY = {  # where the sign of the euro goes, from the same place
 REGIONS = {r: {"money": next((k for k, rs in _MONEY.items() if r in rs), "1 €"),
                "first_day": day, "numbers": next((k for k, rs in _NUMBERS.items() if r in rs), "1,234.56"),
                "dates": next((k for k, rs in _DATES.items() if r in rs), "31/12/2026")} for r, day in FIRST_DAYS.items()}
+
+
+_UTC = (None, "UTC", "Etc/UTC", "UCT", "Etc/UCT", "Universal", "Etc/Universal", "Zulu", "Etc/Zulu")
 
 
 def example(value: Any, key: str) -> str | None:
@@ -92,6 +96,19 @@ class Board(BaseModel):
             raise ValueError(f"{v!r} is not a region yamlboard knows ({', '.join(sorted(REGIONS))}). Write `numbers`, `dates` and `first_day` in its place")
         return found
 
+    time_zone: str | None = Field(None, description="Where the board counts its days, hours and \"today\", by its name in the IANA list: "
+                                                     "`Europe/Paris`, `America/New_York`. Default: UTC")
+
+    @field_validator("time_zone")
+    @classmethod
+    def _listed(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if (zone := times.known_zone(v)) is None:
+            raise ValueError(f"{v!r} is not a time zone: write its name in the IANA list, such as `Europe/Paris` or `America/New_York`, "
+                             "not an offset, which changes with the season")
+        return zone
+
     @field_validator("first_day", mode="before")
     @classmethod
     def _any_case(cls, v: Any) -> Any:
@@ -110,10 +127,16 @@ class Board(BaseModel):
         """The first day of the week, 0 (Monday) to 6."""
         return DAYS.index(self.first_day or self._default("first_day") or DAYS[MONDAY])
 
+    @property
+    def zone(self) -> str | None:
+        """The board's zone; None: UTC, written or not."""
+        return None if self.time_zone in _UTC else self.time_zone
+
     def said(self) -> str:
         """``weeks start on Sunday (region: en-US)``."""
         why = f"first_day: {self.first_day}" if self.first_day else f"region: {self.region}" if self.region else "no region"
-        return f"weeks start on {day_name(self.week)} ({why})"
+        where = f", days are counted in {self.zone}" if self.zone else ""
+        return f"weeks start on {day_name(self.week)} ({why}){where}"
 
 
 def day_name(first_day: int) -> str:

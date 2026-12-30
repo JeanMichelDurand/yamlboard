@@ -93,7 +93,13 @@ def periods(report: Report, rg: ParamRange) -> list[str]:
     days = day_range(report, rg)
     names = times.DAY_PERIODS if days else tuple(times.PERIODS)
     return [n for n in names
-            if not check_rules(report, dict(zip((rg.start, rg.end), times.period_bounds(n, days), strict=True)))]
+            if not check_rules(report, dict(zip((rg.start, rg.end), period_ends(report, rg, n), strict=True)))]
+
+
+def period_ends(report: Report, rg: ParamRange, name: str) -> tuple[Any, Any]:
+    """The two values a period ending now gives a range."""
+    days, params = day_range(report, rg), report.param_map
+    return params[rg.start].period(name, days)[0], params[rg.end].period(name, days)[1]
 
 
 def default_period(report: Report, rg: ParamRange, offered: list[str]) -> str:
@@ -108,7 +114,7 @@ def default_period(report: Report, rg: ParamRange, offered: list[str]) -> str:
 def default_range(report: Report, start: Parameter) -> tuple[date, date]:
     """The two dates a custom range opens on: as many days back as its ``max_days`` rule allows, else 7."""
     span = next((r.value for r in report.rules if r.param == start.name and r.rule is Rule.MAX_DAYS), 7)
-    today = times.today()
+    today = times.today(report.time_zone)
     return today - timedelta(days=int(span)), today
 
 

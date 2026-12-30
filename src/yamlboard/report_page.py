@@ -70,17 +70,19 @@ def map_section(r: Report, slot: Any | None) -> dict[str, str] | None:
     out = {k: v for k, v in (yaml_map or {}).items() if k not in roles} | {"lat": picked["lat"], "lon": picked["lon"]}
     return out | ({"label": picked["label"]} if picked["label"] else {})
 
+NOWHERE = region.Board()  # of no board: weeks from Monday, days in UTC
+
 
 def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None], url: str | Mapping[str, str] | None,
          source: Source, no_url: Callable[[], None], runs_on: str, edit_fields: bool = True,
          on_address: Callable[[], None] | None = None,
-         joined: Callable[[Report], Mapping[str, str]] | None = None, first_day: int = region.MONDAY) -> None:
+         joined: Callable[[Report], Mapping[str, str]] | None = None, place: region.Board = NOWHERE) -> None:
     """The page. ``set_yaml``: replaces the YAML in the app's state (``dev_state.set_yaml``…); ``toolbar``: draws
     the buttons under the check, for the report and the YAML text; ``url``: where the report runs, None for nowhere
     yet (``no_url`` says so, and the report is not shown); ``runs_on``: what the caption above the report names;
     ``joined``: the URLs of a report's ``sources`` (``engine.source_urls``), or a ``ValueError`` that says why not;
     None: this page cannot run such a report, and says so;
-    ``first_day``: that of the week of the board the report is for (``region``);
+    ``place``: the settings of the board the report is for (``region``), its weeks and its zone;
     ``on_address``: ``report_view.show``'s, for a toolbar that shows the page address;
     ``edit_fields``: the fields table is an editor (not in lite: stlite's Arrow is a stub).
     The YAML is ``st.session_state.yaml_text``, its editor keyed by ``yaml_version``."""
@@ -102,7 +104,7 @@ def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None]
         st.stop()
 
     try:
-        report: Report = parse_report(yaml_text, "report").model_copy(update={"first_day": first_day})
+        report: Report = parse_report(yaml_text, "report").placed(place)
     except ReportError as e:
         checks.error(str(e).removeprefix("report: ").replace("; ", "\n\n"), icon=":material/error:")
         st.stop()
@@ -157,8 +159,7 @@ def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None]
                      if report.sources else f"{runs_on}, whatever the report's datasource (`{report.datasource}`)")
             st.caption(f"Below: the report as `yamlboard run` shows it, on {where}. Change its view there, then "
                        "*Update the YAML*."
-                       + (f" Its weeks start on {region.day_name(first_day)}, as `{region.BOARD_FILE}` beside it says."
-                          if first_day else ""))
+                       + (f" Its {place.said()}, as `{region.BOARD_FILE}` beside it says." if place.week or place.zone else ""))
 
     # The report as its readers will see it: the board's own view, every control included, full width.
     if not focus:
@@ -180,7 +181,7 @@ def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None]
     shown = report
     if placed != yaml_map:  # the map's fields picked above, tried before they are written
         try:
-            shown = parse_report(discover.with_section(yaml_text, "map", placed), "report").model_copy(update={"first_day": first_day})
+            shown = parse_report(discover.with_section(yaml_text, "map", placed), "report").placed(place)
         except ReportError as e:
             st.error("Map not applied: " + str(e).removeprefix("report: "), icon=":material/error:")
     report_view.show(shown, url, {rid: shown}, advanced, source, defaults=state.tested_params,

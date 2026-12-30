@@ -18,7 +18,7 @@ binaries = []
 # lite/app.py is Pyodide code (top-level await), run in the browser only: data, not a module.
 hiddenimports = collect_submodules("yamlboard", filter=lambda name: name != "yamlboard.lite.app")
 # Snowflake stays out: its connector would roughly double the file; `pip install yamlboard[snowflake]` has it.
-for name in ("streamlit", "altair", "duckdb_engine", "psycopg", "oracledb", "pymysql", "paramiko", "authlib", "httpx", "plotly"):
+for name in ("streamlit", "altair", "duckdb_engine", "psycopg", "oracledb", "pymysql", "paramiko", "authlib", "httpx", "plotly", "tzdata"):
     d, b, h = collect_all(name)
     datas += d
     binaries += b

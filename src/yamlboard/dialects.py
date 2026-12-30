@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -78,6 +78,9 @@ class Dialect:
     # Whether a week can start on another day than Monday (``bucket``): only where ``moved`` was run on the database
     # (tests/test_region.py). Another refuses it: a Monday week under a Sunday's name would be a wrong total.
     first_days = False
+    # Whether it can count days in a board's time zone: only where ``bucket`` was run on the database in each of
+    # tests/test_time_zone.py's zones. Another refuses it.
+    zones = False
     timed_dates = False  # whether a DATE column can hold a time of day
 
     @property
@@ -125,6 +128,11 @@ class Dialect:
     # Whether the driver hands over a ``zoned`` column without its zone, hours off and with no error.
     drops_zones = False
 
+    def instants(self, driver_type: Any) -> bool | None:
+        """Whether a column of this type (``cursor.description``) holds instants, as one with a time zone does; False: a date
+        and a time, whose zone nothing says; None: not known, or not a timestamp. What ``yamlboard check`` warns on."""
+        return None
+
     def in_utc(self, expr: str) -> str:
         """A timestamp that has a zone, as one without, in UTC."""
         return expr
@@ -136,9 +144,35 @@ class Dialect:
         """A date or a timestamp, ``days`` later (before, when negative)."""
         return f"({expr} {'-' if days < 0 else '+'} INTERVAL '{abs(days)}' DAY)"
 
-    def bucket(self, grain: Grain, expr: str, ftype: FieldType, first_day: int = 0) -> str:
+    def later(self, expr: str, seconds: int) -> str:
+        """A timestamp, ``seconds`` later (before, when negative)."""
+        return f"({expr} {'-' if seconds < 0 else '+'} INTERVAL '{abs(seconds)}' SECOND)"
+
+    def since(self, expr: str, at: datetime) -> str:
+        """Whether a timestamp is ``at`` (UTC) or later."""
+        return f"{expr} >= TIMESTAMP '{at:%Y-%m-%d %H:%M:%S}'"
+
+    def bucket(self, grain: Grain, expr: str, ftype: FieldType, first_day: int = 0,
+               shifts: Sequence[tuple[datetime, int]] = ()) -> str:
         """The start of ``expr``'s ``grain`` period, for a group of a field of type ``ftype``. ``first_day``: the week's,
-        0 (Monday) to 6. The databases cut weeks on Monday: a Sunday week is the Monday one of the day after, moved back."""
+        0 (Monday) to 6. The databases cut weeks on Monday: a Sunday week is the Monday one of the day after, moved back.
+        ``shifts``: a zone's (``times.shifts``), newest first. They are written in the SQL, not bound: a database compares the
+        text of a SELECT with its GROUP BY's, and they are instants and numbers of Python's list, nothing a reader gave."""
+        if shifts and not self.zones:
+            raise ValueError(f"a board's time zone is not available on {self.name}")
+        if shifts:
+            def one(seconds: int) -> str:
+                there = self.later(expr, seconds) if seconds else expr
+                if grain not in (Grain.MINUTE, Grain.HOUR):
+                    return there
+                start = self._bucket(grain, there, ftype)
+                return self.later(start, -seconds) if seconds else start
+
+            whens = " ".join(f"WHEN {self.since(expr, at)} THEN {one(s)}" for at, s in shifts[:-1])
+            moved = f"CASE {whens} ELSE {one(shifts[-1][1])} END" if whens else one(shifts[-1][1])
+            if grain in (Grain.MINUTE, Grain.HOUR):
+                return moved
+            expr = moved
         if grain is not Grain.WEEK or not first_day:
             return self._bucket(grain, expr, ftype)
         if not self.first_days:
@@ -265,9 +299,13 @@ ORDER BY ordinal_position"""
 class DuckDB(Dialect):
     name = "duckdb"
     first_days = True
+    zones = True
     has_functions = True  # an aggregate macro; names ignore case, quoted or not
     interrupts = True
     reserved = frozenset(_DUCKDB_WORDS.split())
+
+    def instants(self, driver_type: Any) -> bool | None:
+        return {"TIMESTAMP WITH TIME ZONE": True, "TIMESTAMP": False}.get(str(driver_type))
 
     def median(self, expr: str) -> str:
         return f"median({expr})"
@@ -282,6 +320,7 @@ class DuckDB(Dialect):
 class Postgres(Dialect):
     name = "postgresql"
     first_days = True
+    zones = True
     has_functions = True
     name_bytes = 63  # a longer one is cut, with a notice nobody sees
     timeout_codes = ("57014",)
@@ -293,6 +332,9 @@ class Postgres(Dialect):
 
     def fold(self, ident: str) -> str:
         return ident.lower()
+
+    def instants(self, driver_type: Any) -> bool | None:
+        return {1184: True, 1114: False}.get(driver_type)  # timestamptz, timestamp
 
     def limit_transaction(self, seconds: int) -> str:
         # Not on the session: behind PgBouncer in transaction mode, it would limit other clients' statements.
@@ -584,6 +626,7 @@ class Oracle(Dialect):
 
     name = "oracle"
     first_days = True
+    zones = True
     has_functions = True
     name_bytes = 128  # 12.2 and later; a longer one is an error
     # python-oracledb's thin and thick modes; the last when the server did not answer the request to stop in time (seen on
@@ -599,6 +642,10 @@ class Oracle(Dialect):
         # WITH LOCAL TIME ZONE is not one: it comes in the session's zone, UTC.
         return getattr(driver_type, "name", "") == "DB_TYPE_TIMESTAMP_TZ"
 
+    def instants(self, driver_type: Any) -> bool | None:
+        return {"DB_TYPE_TIMESTAMP_TZ": True, "DB_TYPE_TIMESTAMP_LTZ": True, "DB_TYPE_TIMESTAMP": False,
+                "DB_TYPE_DATE": False}.get(getattr(driver_type, "name", ""))
+
     def in_utc(self, expr: str) -> str:
         # Not sys_extract_utc: grouped by its month beside its minimum, over rows made in the query, it fails on
         # Oracle 23.26 (ORA-30175).
@@ -606,6 +653,10 @@ class Oracle(Dialect):
 
     def moved(self, expr: str, days: int) -> str:
         return f"({expr} {'-' if days < 0 else '+'} {abs(days)})"  # a number of days, on a DATE and on a TIMESTAMP
+
+    def later(self, expr: str, seconds: int) -> str:
+        # An INTERVAL literal has two digits of seconds unless told otherwise (ORA-01873).
+        return f"({expr} {'-' if seconds < 0 else '+'} NUMTODSINTERVAL({abs(seconds)}, 'SECOND'))"
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"TRUNC({expr}, '{_ORACLE_GRAINS[grain]}')"
@@ -664,6 +715,7 @@ class MariaDB(Dialect):
 
     name = "mariadb"
     first_days = True
+    zones = True
     names = ("mariadb", "mysql")
     timeout_codes = ("1969", "3024")  # MariaDB's, MySQL's
     has_median = False
@@ -674,6 +726,9 @@ class MariaDB(Dialect):
 
     def ref(self, ident: str) -> str:
         return self.quote(ident)  # a column's name ignores case here, and MySQL reserves more words (rank, groups)
+
+    def instants(self, driver_type: Any) -> bool | None:
+        return {7: True, 12: False}.get(driver_type)  # TIMESTAMP, read in the session's zone, UTC; DATETIME
 
     def moved(self, expr: str, days: int) -> str:
         return f"({expr} {'-' if days < 0 else '+'} INTERVAL {abs(days)} DAY)"
@@ -732,11 +787,18 @@ class SQLite(Dialect):
 
     name = "sqlite"
     first_days = True
+    zones = True
     interrupts = True
     system_schemas = ()
 
     def moved(self, expr: str, days: int) -> str:
         return f"date({expr}, '{days:+d} days')"  # its time of day goes: a week's start has none
+
+    def later(self, expr: str, seconds: int) -> str:
+        return f"datetime({expr}, '{seconds:+d} seconds')"
+
+    def since(self, expr: str, at: datetime) -> str:
+        return f"datetime({expr}) >= '{at:%Y-%m-%d %H:%M:%S}'"  # its texts may be written with a T, or an offset
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return _SQLITE_GRAINS[grain].format(x=expr)

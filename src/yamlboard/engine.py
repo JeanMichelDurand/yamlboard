@@ -36,6 +36,7 @@ from yamlboard.schema import (
     MAX_CACHE,
     QUANTILES,
     READER_PREFIX,
+    FieldType,
     Report,
     ReportError,
     SourceDef,
@@ -780,6 +781,19 @@ def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:
 
     execute(engine, probe(report, dialect, params), read)
     return resolve_columns(report, names)
+
+
+def clocks(engine: Engine, report: Report, params: dict) -> dict[str, bool | None]:
+    """Whether each timestamp field's column holds instants (``Dialect.instants``), by the field's name."""
+    dialect, types = dialect_of(engine), {}
+
+    def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> list[Any]:
+        with con.execute(sql, binds) as result:
+            types.update({str(n).lower(): c[1] for n, c in zip(result.keys(), result.cursor.description, strict=True)})
+        return []
+
+    execute(engine, probe(report, dialect, params), read)
+    return {f.name: dialect.instants(types.get(f.name.lower())) for f in report.field_map.values() if f.type is FieldType.TIMESTAMP}
 
 
 def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> dict[str, str | ApiSource]:

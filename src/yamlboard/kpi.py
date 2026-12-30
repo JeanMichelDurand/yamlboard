@@ -78,8 +78,7 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
 
     The period shown is the report's range, narrowed by a filter on its date; without a range, the one date
     field filtered on a period or between two dates."""
-    at = at or times.now()
-    fields = report.field_map
+    fields, given = report.field_map, report.param_map
     ends = [(r, params.get(r.start), params.get(r.end)) for r in report.ranges]
     if any((lo is None) is not (hi is None) for _, lo, hi in ends):
         return None  # open on one side: the period before would fall out of it
@@ -98,12 +97,21 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
     if own:
         los.append(own[0].values[0])
         his.append(own[0].values[1])
-    los = [q._instant(v, False) for v in los if v not in (None, "")]
-    his = [q._instant(v, True) for v in his if v not in (None, "")]
+    field = fields[name] if name else None
+    of = field or given[range_.start]  # whose values the bounds are, instants or times of the board's clock
+    if range_ and field:
+        los[0], his[0] = q._across(given[range_.start], field, los[0]), q._across(given[range_.end], field, his[0])
+    los = [q._instant(v, False, of.zone) for v in los if v not in (None, "")]
+    his = [q._instant(v, True, of.zone) for v in his if v not in (None, "")]
     if not los or not his or max(los) > min(his):
         return None
-    lo, hi = max(los), min(his)
-    field = fields[name] if name else None
+    lo, hi, at = max(los), min(his), at or of.now()
+    # Whole days are days of the board's clock, of 23 or 25 hours twice a year: moved there, then turned into instants.
+    zone = of.zone
+    if zone and _whole_days(there := times.wall(lo, zone), until := times.wall(hi, zone)):
+        lo, hi, at = there, until, times.wall(at, zone)
+    else:
+        zone = None
     if field and field.type is FieldType.DATE:  # its values are days, whatever the bounds
         lo, hi = datetime.combine(lo.date(), time()), _day_end(hi.date())
     by_day = range_ is not None and report.param_map[range_.start].type is FieldType.DATE
@@ -112,13 +120,18 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
              else not by_day)
     start, stop = _shift(lo, hi, at, timed)
     days = _whole_days(start, stop)
+    begin = times.utc(start, zone)
+    end = times.day_start(stop.date() + timedelta(days=1), zone) - _LAST if days else times.utc(stop, zone)
     after = dict(params)
-    if range_:
-        after |= {range_.start: start.date() if by_day else start, range_.end: stop.date() if by_day else stop}
+    if range_ and by_day:
+        after |= {range_.start: start.date(), range_.end: stop.date()}
+    elif range_:
+        for p, v in ((given[range_.start], begin), (given[range_.end], end)):
+            after[p.name] = p.typed(of.instant(v))
     kept = list(filters)
     if own or (range_ and by_day and not days):
         kept = [f for f in kept if f.field != name or f.op not in _INCLUSIONS]
-        kept.append(q.Filter(name, "between", (start.date(), stop.date()) if days else (start, stop)))
+        kept.append(q.Filter(name, "between", (start.date(), stop.date()) if days else (begin, end)))
     return Before(after, kept, (lo, hi), (start, stop))
 
 

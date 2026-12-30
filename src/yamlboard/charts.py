@@ -692,15 +692,19 @@ def fill(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Se
         stamps = pd.to_datetime(df[x], utc=True)
         work = df.assign(**{x: stamps})
         known = stamps.dropna()
-        first, last = (span[0], min(span[1], at or times.now())) if span and not trim else (None, None)
+        first, last = (span[0], min(span[1], at or fields[x].now())) if span and not trim else (None, None)
+        zone = fields[x].zone
+        if x_grain not in (Grain.MINUTE, Grain.HOUR):  # ``df`` names a day of the board's clock, not an instant
+            first, last = (t and times.wall(t, zone) for t in (first, last))
+            zone = None
         if len(known):
             lo, hi = (t.tz_convert(None).to_pydatetime() for t in (known.min(), known.max()))
             first, last = min(first or lo, lo), max(last or hi, hi)
         starts: list[datetime] = []
         if first is not None and first <= last:
-            if times.period_count(first, last, x_grain, report.first_day) * per_x > q.MAX_GROUPS:
+            if times.period_count(first, last, x_grain, report.first_day, zone) * per_x > q.MAX_GROUPS:
                 return None
-            starts = times.period_starts(first, last, x_grain, report.first_day)
+            starts = times.period_starts(first, last, x_grain, report.first_day, zone)
         generated = pd.Series(pd.to_datetime(starts, utc=True), dtype=stamps.dtype)
         xs = pd.concat([generated, known]).drop_duplicates().sort_values()
         if stamps.isna().any():

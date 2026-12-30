@@ -124,6 +124,7 @@ def _validate(args: argparse.Namespace) -> int:
             errors.append((report.path, f"report {report.id!r}: {note}"))
         if note := q.view_note(report):
             warnings.append((report.path, f"report {report.id!r}: {note}"))
+        warnings += [(report.path, f"report {report.id!r}: {note}") for note in q.clock_notes(report)]
         if report.rights and rules is None and not broken:
             msg = f"report {report.id!r} names rights but there is no {ACCESS_FILE}: every reader sees it"
             warnings.append((report.path, msg))
@@ -177,7 +178,9 @@ def _weeks_refused(ws: Workspace, report: Report) -> str | None:
     dialect = DIALECTS["duckdb"] if report.sources else url_dialect(ws.datasources[report.datasource])
     weekly = [f.name for f in report.fields if Grain.WEEK in f.grains]
     why = q.no_weeks(report, dialect) if dialect and weekly else None
-    return why and f"{', '.join(weekly)}: {why}"
+    if why or not dialect:
+        return why and f"{', '.join(weekly)}: {why}"
+    return next((why for f in report.fields for g in f.grains if (why := q.no_zone(f, dialect, g))), None)
 
 
 def _channels_file(args: argparse.Namespace) -> Path:
@@ -316,7 +319,7 @@ def _param_values(report: Report, given: dict[str, str],
     except q.InvalidParameters as e:
         def example(kind: FieldType) -> str:
             if kind.temporal:
-                return times.today().isoformat()
+                return times.today(report.time_zone).isoformat()
             return "true" if kind is FieldType.BOOLEAN else "1" if kind.numeric else "VALUE"
 
         missing = [p for p in report.parameters if p.required and raw.get(p.name, p.default) in (None, "")]
@@ -356,6 +359,24 @@ def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: 
     return out
 
 
+def _clock_notes(engine: Engine, report: Report, values: dict[str, object]) -> list[str]:
+    """What the types of the columns say against the fields' ``local_time``, on a board with a time zone."""
+    from yamlboard.engine import clocks
+    from yamlboard.schema import FieldType
+
+    if not any(f.type is FieldType.TIMESTAMP for f in report.fields):
+        return []
+    out = []
+    for name, instants in clocks(engine, report, values).items():
+        field = report.field_map[name]
+        if instants and field.local_time:
+            out.append(f"{name!r} is `local_time`, but its column has a time zone: its values are instants, read hours off. Take the key out")
+        if instants is False and "local_time" not in field.model_fields_set:
+            out.append(f"{name!r}: its column has no time zone, and is read as UTC. Write `local_time: true` if it holds the time of "
+                       f"{report.time_zone}, `local_time: false` if it is UTC")
+    return out
+
+
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
@@ -385,6 +406,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             engine = engine_at(q.place(report, ws.url(report), values))
             warnings += [n for n in _notes(engine, report, shared) if n not in warnings]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
+            if report.time_zone and not report.sources:
+                warnings += [(report.path, f"report {report.id!r}: {n}") for n in _clock_notes(engine, report, values)]
             shown = None if args.probe_only else run(
                 engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
             failed = _aggregation_errors(report, engine, values, cmap, rows=not args.probe_only)

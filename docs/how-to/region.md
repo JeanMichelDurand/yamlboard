@@ -23,6 +23,7 @@ region: en-US
 | `dates` | How a day is written, by example: `"31/12/2026"`, `"31.12.2026"`, `"31-12-2026"`, `"12/31/2026"`, `"2026/12/31"` or `"2026-12-31"` |
 | `money` | Where the sign of a currency goes, by example: `€1`, `€ 1` or `1 €`. It says where, for every currency, and never which one: see [Currencies](#currencies) |
 | `first_day` | `monday`, `sunday` or `saturday` |
+| `time_zone` | Where days are counted: `America/New_York`. It changes totals, and `region` never sets it: see [Time zone](time-zone.md) |
 
 A key you write wins over the region's. The regions' habits come from Unicode's CLDR, which many systems use. They may not be your
 company's: Portugal's week starts on Sunday there, for instance. Then write `first_day`. India's thousands are grouped by three here,
@@ -93,5 +94,5 @@ What does not follow it:
 
 DuckDB (files and [joined datasources](join-datasources.md) too), PostgreSQL, TimescaleDB, MariaDB, MySQL, Oracle and SQLite.
 
-On Snowflake, Databricks, BigQuery and SQL Server it has not been tried on a real server yet, so yamlboard refuses it: a chart by
+On Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino it has not been tried on a real server yet, so yamlboard refuses it: a chart by
 week says why, and `yamlboard validate` names the fields. Take `week` out of their `grains`, or keep Monday.

@@ -1,0 +1,108 @@
+---
+title: "The time zone of a board"
+description: "Count days, weeks, months and today in your own time zone: first find out what time your columns hold, then set time_zone in board.yml. What changes, on which databases, and what stays in UTC."
+---
+
+# The time zone of a board
+
+By default a day is a UTC day: in New York, a sale at 8 pm in winter counts for the next day. With a time zone, the board counts its days
+where you are. **Your totals by day, week and month then change**, so read this page in order.
+
+## 1. What time do your columns hold?
+
+Do this first: a wrong answer gives wrong totals, and no error.
+
+**If the column has a zone**, there is nothing to do: it holds instants.
+
+| Database | Has a zone | Has none: find out |
+|---|---|---|
+| PostgreSQL, TimescaleDB | `timestamptz` | `timestamp` |
+| DuckDB | `TIMESTAMPTZ` | `TIMESTAMP` |
+| MySQL, MariaDB | `TIMESTAMP` | `DATETIME` |
+| Oracle | `TIMESTAMP WITH TIME ZONE`, `TIMESTAMP WITH LOCAL TIME ZONE` | `DATE`, `TIMESTAMP` |
+| SQLite | | every date |
+
+**If it has none**, it holds what the application wrote: UTC, or the time of a server's clock. Compare its latest value with the time in UTC, on a
+table that gets rows all the time:
+
+| Database | Query |
+|---|---|
+| PostgreSQL, TimescaleDB | `select max(created), now() at time zone 'UTC' from orders` |
+| DuckDB | `select max(created), now() at time zone 'UTC' from orders` |
+| MySQL, MariaDB | `select max(created), utc_timestamp() from orders` |
+| Oracle | `select max(created), sys_extract_utc(systimestamp) from orders` |
+| SQLite | `select max(created), datetime('now') from orders` |
+
+- The two are close: the column is in **UTC**.
+- They are some whole hours apart, and the first is the time on your wall: the column is in **local time**. In London in winter, or anywhere on UTC, they
+  are close in both cases: look at a row of the summer.
+
+## 2. Say it in the reports
+
+A column in local time says so on its field:
+
+```yaml
+result_columns:
+  - {name: created, type: timestamp, local_time: true, filterable: true, groupable: true, grains: all}
+```
+
+It is then read as it is. "Local" is the zone of the board: a column that holds the time of *another* place must be converted in the report's SQL.
+A column in UTC needs nothing; `local_time: false` says that you looked.
+
+**Parameters that your SQL compares** with a column must be written as the column is:
+
+| The column | The parameter |
+|---|---|
+| UTC, or with a zone | `type: timestamp`: a day picked starts at midnight in your zone. A `date` would start at midnight UTC |
+| Local time | `type: date`, or `type: timestamp` with `local_time: true` |
+| A date without a time | `type: date` |
+
+A range with a [`field`](../reference/report-yaml.md) needs nothing: yamlboard writes that comparison itself.
+
+## 3. Set the zone
+
+In `board.yml`, in the reports folder:
+
+```yaml
+time_zone: America/New_York
+```
+
+It is a name of the [IANA list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), not an offset such as `-05:00`, which is wrong half of the
+year. `region` never sets it, as a country may have several.
+
+Then run:
+
+- `yamlboard validate`: it names the `date` parameters used in the SQL of a report that has timestamps, for you to check. It cannot tell what they
+  are compared with.
+- `yamlboard check`: it asks the database, and names each column without a zone whose field has no `local_time`, true or false.
+
+## What changes
+
+- Charts, pivots, tables and downloads by day, week, month, quarter and year; a click on a bar, and the days picked in a filter.
+- *Today*, *Last 7 days* and the other periods, a date box that opens on today, `--today`.
+- The periods of [alerts](alerts.md#periods) and of [readers' alerts](reader-alerts.md): *yesterday* is yours.
+- `yamlboard sql`, `export`, `check` and the dev app, when the report's file is in the folder. `sql` shows a long `CASE`: the clock changes.
+
+A date without a time never moves. The day the clocks change has 23 or 25 hours, and is one day.
+
+**The hour that comes twice**, in autumn, is two bars by hour. In a `local_time` column nothing tells the two apart: one bar holds both,
+and *Last hour* is an hour of that clock, not the last 60 minutes.
+
+## What does not
+
+- **SQL you wrote**: `current_date`, `now()` and `date_trunc('day', …)` are in UTC, as every session is. Oracle's `sysdate` is the
+  server's own clock.
+- **Times shown**, for now: the detail, the tooltips and an axis by hour still show UTC, and so do Excel files. A `local_time` column shows its own.
+- **Addresses, CSV and JSON files, logs**: instants stay in UTC.
+- **The hours of [dashboards sent by email](send-dashboards.md)**, for now: UTC.
+- One zone per board: no zone per reader or per report, as two people would read two totals.
+- Rows before 1970 or after 2037 can be an hour or so off.
+- [yamlboard lite](../concepts/lite.md) counts in UTC.
+
+## On which databases
+
+DuckDB (files and [joined datasources](join-datasources.md) too), PostgreSQL, TimescaleDB, MariaDB, MySQL, Oracle and SQLite. They need no zone tables:
+yamlboard writes the clock changes into the SQL. On Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino it has not been tried on a real server yet, so a chart
+by day is refused with the reason, and `yamlboard validate` says so.
+
+A chart by day takes longer: on 10 million rows in DuckDB, 154 ms in place of 56; on a million in PostgreSQL, 356 in place of 118.

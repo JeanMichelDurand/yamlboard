@@ -288,7 +288,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         label = p.title + (" *" if p.required else "")
         default = default_of(p)
         if p.type.temporal:
-            return st.date_input(f"{label} (UTC)", value=default or times.today(), key=key, **fm.date_box)
+            return st.date_input(f"{label} (UTC)", value=default or times.today(report.time_zone), key=key, **fm.date_box)
         if p.type is FieldType.INTEGER:
             return st.number_input(label, value=default, step=1, key=key)
         if p.type is FieldType.NUMBER:
@@ -301,7 +301,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         """``p``'s widget's value when the report opens, the link aside: only a value that differs goes in it."""
         default = default_of(p, linked=False)
         if p.type.temporal:
-            return default or times.today()
+            return default or times.today(report.time_zone)
         if p.type is FieldType.BOOLEAN:
             return bool(default)
         return "" if default is None and p.type is FieldType.STRING else default
@@ -324,7 +324,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 format_func=period_label,
                 key=f"{rid}:period:{rg.start}", **KEEP,
             )
-            bounds = None if period == CUSTOM else times.period_bounds(period, days)
+            bounds = None if period == CUSTOM else settings.period_ends(report, rg, period)
             if bounds:
                 lo, hi = bounds
                 if day := times.frozen():

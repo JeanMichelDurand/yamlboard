@@ -572,7 +572,6 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     params = report.param_map
     in_range = set()
     for rg in report.ranges:
-        days = settings.day_range(report, rg)
         offered = settings.periods(report, rg)
         name = setting(f"period:{rg.start}", settings.default_period(report, rg, offered))
         dates = None
@@ -595,15 +594,15 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
         elif name == settings.CUSTOM:
             bounds = settings.default_range(report, params[rg.start])
         else:
-            bounds = times.period_bounds(name, days)
+            bounds = settings.period_ends(report, rg, name)
             period = period or times.period_name(name)
         keys[f"{rid}:period:{rg.start}"] = name
         raw[rg.start], raw[rg.end] = bounds
         in_range |= {rg.start, rg.end}
     for p in report.parameters:
         if p.name not in in_range:
-            default = q.coerce(p.type, p.default)
-            raw[p.name] = times.today() if default is None and p.type.temporal else default
+            default = q.typed(p, p.default)
+            raw[p.name] = times.today(report.time_zone) if default is None and p.type.temporal else default
 
     kind = setting("chart", view.chart)
     row = setting("row", view.rows[0] if view.rows else None)

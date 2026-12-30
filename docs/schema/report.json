@@ -1443,6 +1443,20 @@
           "description": "The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, maximum, median, p90 and p95. An integer or number field only; the board converts nothing",
           "title": "Currency"
         },
+        "local_time": {
+          "default": false,
+          "description": "A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by a server on local time. It is then read as it is. Without a `time_zone`, no effect",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Local Time",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
         "link": {
           "anyOf": [
             {
@@ -2563,6 +2577,20 @@
           "default": null,
           "description": "The value the board opens with",
           "title": "Default"
+        },
+        "local_time": {
+          "default": false,
+          "description": "A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. Without a `time_zone`, no effect",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Local Time",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
         "mapping": {
           "description": "The older name of `name`",

@@ -5,6 +5,9 @@
 - Inside: every timestamp is converted to UTC and handed to the database as a naive UTC value, and every
   session runs with ``TimeZone = 'UTC'`` (``engine.engine_for``), so ``current_date``, ``date_trunc`` and
   ``timestamptz`` columns agree with the values bound. A naive ``datetime`` object is taken as UTC.
+- A board may count its days in a zone (``time_zone`` of ``board.yml``): instants stay UTC, and ``wall`` and ``utc`` go from one
+  to the clock there and back. A period of a day or longer is named by its first day there, at midnight and with no zone; a
+  period of an hour or a minute, by the instant it starts.
 - Out: result timestamps are UTC (``to_utc``) and exported as ISO-8601 with ``Z`` (``for_export``).
 """
 
@@ -15,7 +18,9 @@ import re
 import time
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo, available_timezones
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -46,9 +51,94 @@ def frozen() -> date | None:
     return parse_date(raw)
 
 
-def today() -> date:
-    """Today in UTC, whatever the server's zone; the day the clock is set to, if it is."""
-    return frozen() or datetime.now(timezone.utc).date()
+def today(zone: str | None = None) -> date:
+    """Today in UTC, whatever the server's zone, or in ``zone``; the day the clock is set to, if it is."""
+    return frozen() or wall(datetime.now(timezone.utc).replace(tzinfo=None), zone).date()
+
+
+# --- a zone's clock ---------------------------------------------------------
+
+# The years whose clock changes are known one by one: outside them, the nearest offset. Python's list ends in 2037 for most
+# zones and goes on by a rule; before 1970 it is not reliable.
+FIRST, LAST = datetime(1970, 1, 1), datetime(2038, 1, 1)
+
+
+@lru_cache(maxsize=64)
+def known_zone(name: str) -> str | None:
+    """The zone of the IANA list that ``name`` names, whatever its case; None: no such one."""
+    return next((z for z in available_timezones() if z.lower() == name.strip().lower()), None)
+
+
+@lru_cache(maxsize=64)
+def _zone(name: str) -> ZoneInfo:
+    return ZoneInfo(name)
+
+
+@lru_cache(maxsize=64)
+def changes(zone: str) -> tuple[tuple[datetime, int], ...]:
+    """The offsets of ``zone`` in seconds, each with the instant (naive UTC) it starts at, the newest first: what the SQL
+    of a period is made of (``Dialect.bucket``), so that a database and Python cannot disagree."""
+    def offset(at: datetime) -> int:
+        return int(at.replace(tzinfo=timezone.utc).astimezone(_zone(zone)).utcoffset().total_seconds())  # type: ignore[union-attr]
+
+    found, at = [(FIRST, offset(FIRST))], FIRST
+    while at < LAST:
+        later = at + timedelta(days=1)
+        if offset(later) != found[-1][1]:
+            before, after = at, later
+            while after - before > timedelta(seconds=1):
+                middle = before + timedelta(seconds=(after - before) // timedelta(seconds=2))
+                before, after = (middle, after) if offset(middle) == found[-1][1] else (before, middle)
+            found.append((after, offset(after)))
+        at = later
+    return tuple(reversed(found))
+
+
+def _offset(at: datetime, zone: str) -> timedelta:
+    return timedelta(seconds=next((s for start, s in changes(zone) if at >= start), changes(zone)[-1][1]))
+
+
+def wall(at: datetime, zone: str | None) -> datetime:
+    """What the clock of ``zone`` shows at an instant (naive UTC), without a zone."""
+    return at + _offset(at, zone) if zone else at
+
+
+def utc(at: datetime, zone: str | None) -> datetime:
+    """The instant (naive UTC) the clock of ``zone`` shows ``at``: the first of the two in the hour that happens twice, and
+    the instant of the change when it skips that time."""
+    if not zone:
+        return at
+    # The offsets that may hold around then; the smallest instant is the first.
+    near = {_offset(at + timedelta(days=d), zone) for d in (-1, 0, 1)}
+    if found := [at - o for o in near if wall(at - o, zone) == at]:
+        return min(found)
+    return next(start for start, _ in reversed(changes(zone)) if wall(start, zone) > at)
+
+
+def day_start(day: date, zone: str | None) -> datetime:
+    """The first instant of a day (naive UTC)."""
+    return utc(datetime(day.year, day.month, day.day), zone)
+
+
+def shifts(zone: str | None, grain: Any) -> tuple[tuple[datetime, int], ...]:
+    """What to add to an instant, in seconds, to cut it into periods of ``grain`` as ``zone`` does: ``changes``; of an hour
+    or a minute, only what an offset has beyond whole ones, which is nothing in most zones. Empty: nothing to add."""
+    if not zone:
+        return ()
+    size = {"minute": 60, "hour": 3600}.get(getattr(grain, "value", grain))
+    out: list[tuple[datetime, int]] = []
+    for start, seconds in reversed(changes(zone)):
+        s = seconds % size if size else seconds
+        if not out or out[-1][1] != s:
+            out.append((start, s))
+    return tuple(reversed(out)) if any(s for _, s in out) else ()
+
+
+def _shifted(at: datetime, zone: str | None, grain: Any) -> tuple[datetime, timedelta]:
+    """An instant as its period is cut from, and what to take from that period's start."""
+    found = shifts(zone, grain)
+    s = timedelta(seconds=next((s for start, s in found if at >= start), found[-1][1]) if found else 0)
+    return at + s, s if getattr(grain, "value", grain) in ("minute", "hour") else timedelta(0)
 
 
 def is_day(value: Any) -> bool:
@@ -162,9 +252,10 @@ GRAINS = ("minute", "hour", "day", "week", "month", "quarter", "year")  # finest
 AUTO_PERIODS = 60
 
 
-def period_index(value: datetime, grain: Any, first_day: int = 0) -> int:
+def period_index(value: datetime, grain: Any, first_day: int = 0, zone: str | None = None) -> int:
     """The number of the ``grain`` period that holds ``value`` (naive UTC): consecutive periods differ by one.
-    ``first_day``: the week's, 0 (Monday) to 6."""
+    ``first_day``: the week's, 0 (Monday) to 6. ``zone``: whose days, as in every function here."""
+    value, _ = _shifted(value, zone, grain)
     g = getattr(grain, "value", grain)
     if g in ("minute", "hour"):
         seconds = (value - datetime(1970, 1, 1)) // timedelta(seconds=1)
@@ -183,9 +274,15 @@ def period_index(value: datetime, grain: Any, first_day: int = 0) -> int:
     raise ValueError(f"unknown grain {g!r}")
 
 
-def period_start(value: datetime, grain: Any, first_day: int = 0) -> datetime:
+def period_start(value: datetime, grain: Any, first_day: int = 0, zone: str | None = None) -> datetime:
     """The start of the ``grain`` period that holds ``value`` (naive UTC), as ``Dialect.bucket`` gives it: a week starts
-    on ``first_day``, 0 (Monday, as ISO's and ``date_trunc``'s) to 6."""
+    on ``first_day``, 0 (Monday, as ISO's and ``date_trunc``'s) to 6. In a ``zone``, that of a day or longer is its first day
+    there, at midnight and without a zone; that of an hour or a minute stays an instant."""
+    value, back = _shifted(value, zone, grain)
+    return _period_start(value, grain, first_day) - back
+
+
+def _period_start(value: datetime, grain: Any, first_day: int) -> datetime:
     g = getattr(grain, "value", grain)
     if g == "minute":
         return value.replace(second=0, microsecond=0)
@@ -208,28 +305,33 @@ def period_start(value: datetime, grain: Any, first_day: int = 0) -> datetime:
 _FREQ = {"minute": "min", "hour": "h", "day": "D", "week": "7D", "month": "MS", "quarter": "QS", "year": "YS"}
 
 
-def period_starts(first: datetime, last: datetime, grain: Any, first_day: int = 0) -> list[datetime]:
+def period_starts(first: datetime, last: datetime, grain: Any, first_day: int = 0, zone: str | None = None) -> list[datetime]:
     """The start of every ``grain`` period the instants from ``first`` to ``last`` (naive UTC) touch, in order."""
     import pandas as pd
 
     g = getattr(grain, "value", grain)
     if last < first:
         return []
-    return [t.to_pydatetime() for t in pd.date_range(period_start(first, g, first_day), last, freq=_FREQ[g])]
+    start = period_start(first, g, first_day, zone)
+    if g == "hour" and shifts(zone, g):  # an offset of half an hour, which may change by half an hour: Lord Howe's
+        steps = pd.date_range(start, last, freq="15min")
+        return list(dict.fromkeys(period_start(t.to_pydatetime(), g, first_day, zone) for t in steps))
+    until = last if g in ("minute", "hour") else wall(last, zone)
+    return [t.to_pydatetime() for t in pd.date_range(start, until, freq=_FREQ[g])]
 
 
-def period_count(first: datetime, last: datetime, grain: Any, first_day: int = 0) -> int:
+def period_count(first: datetime, last: datetime, grain: Any, first_day: int = 0, zone: str | None = None) -> int:
     """How many ``grain`` periods the instants from ``first`` to ``last`` (both included) touch."""
-    return period_index(last, grain, first_day) - period_index(first, grain, first_day) + 1
+    return period_index(last, grain, first_day, zone) - period_index(first, grain, first_day, zone) + 1
 
 
-def auto_grain(first: datetime, last: datetime, grains: Iterable[Any], first_day: int = 0) -> Any:
+def auto_grain(first: datetime, last: datetime, grains: Iterable[Any], first_day: int = 0, zone: str | None = None) -> Any:
     """The finest of ``grains`` that cuts ``first``..``last`` into at most ``AUTO_PERIODS`` periods, else the
     coarsest. Returns the item of ``grains`` itself (a ``Grain`` or its name)."""
     ordered = sorted(grains, key=lambda g: GRAINS.index(getattr(g, "value", g)))
     if not ordered:
         raise ValueError("no grain to choose from")
-    return next((g for g in ordered if period_count(first, last, g, first_day) <= AUTO_PERIODS), ordered[-1])
+    return next((g for g in ordered if period_count(first, last, g, first_day, zone) <= AUTO_PERIODS), ordered[-1])
 
 
 # Periods ending now: the UI keeps the name and resolves it on every run (``period_bounds``), so a period
@@ -250,11 +352,11 @@ def period_name(name: str) -> str:
     return known(PERIODS[name][0])
 
 
-def now() -> datetime:
+def now(zone: str | None = None) -> datetime:
     """Now in UTC, naive, to the minute: the queries of one minute share their binds, and their cache. With the
-    clock set to a day, that day's last minute, the same all day: every period ends then."""
+    clock set to a day, that day's last minute, ``zone``'s, the same all day: every period ends then."""
     if day := frozen():
-        return datetime(day.year, day.month, day.day, 23, 59)
+        return utc(datetime(day.year, day.month, day.day, 23, 59), zone)
     return datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
 
 
@@ -267,13 +369,21 @@ def as_of(when: float | None) -> str:
     return tr("as of {time} UTC", time=f"{at:%H:%M}" if at.date() == current.date() else f"{at:%Y-%m-%d %H:%M}")
 
 
-def period_bounds(name: str, days: bool, at: datetime | None = None) -> tuple[Any, Any]:
+def period_bounds(name: str, days: bool, at: datetime | None = None, zone: str | None = None,
+                  local: bool = False) -> tuple[Any, Any]:
     """The start and end of a period ending ``at`` (default: ``now()``).
 
-    ``days``: for date parameters, the start's day to today; else two naive UTC instants.
+    ``days``: for date parameters, the start's day to today; else two naive UTC instants. In a ``zone``, days are counted
+    there: *last 7 days* starts at the same time of its clock. ``local``: two times of that clock in place of instants, for a
+    column that holds them.
     """
     import pandas as pd
 
-    end = at or now()
-    start = (pd.Timestamp(end) - pd.DateOffset(**PERIODS[name][1])).to_pydatetime()
-    return (start.date(), end.date()) if days else (start, end)
+    end = at or now(zone)
+    if not days and not local and name == "last_hour":
+        return end - timedelta(hours=1), end
+    there = wall(end, zone)
+    start = (pd.Timestamp(there) - pd.DateOffset(**PERIODS[name][1])).to_pydatetime()
+    if days:
+        return start.date(), there.date()
+    return (start, there) if local else (utc(start, zone), end)

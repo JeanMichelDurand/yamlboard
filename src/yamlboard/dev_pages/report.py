@@ -95,11 +95,11 @@ def toolbar(report: Report, yaml_text: str) -> None:
         getattr(st, kind)(text, icon=":material/save:" if kind == "success" else None)
 
 
-def first_day() -> int:
-    """That of the week of the board the file is for: the totals here are those its readers will see."""
+def place() -> region.Board:
+    """The settings of the board the file is for: the totals here are those its readers will see."""
     try:
         folder = region.above(Path(state.yaml_path or "report.yml").expanduser())
-        return region.load(folder).week if folder else region.MONDAY
+        return region.load(folder) if folder else region.Board()
     except region.RegionError as e:
         st.error(f"The board's regional settings do not load: {e}", icon=":material/public_off:")
         st.stop()
@@ -107,4 +107,4 @@ def first_day() -> int:
 
 report_page.draw(dev_state.set_yaml, toolbar, state.url, board.SOURCE,
                  lambda: st.info("Connect to a database to see the report.", icon=":material/link_off:"),
-                 "the connection in the sidebar", joined=dev_state.source_urls, first_day=first_day())
+                 "the connection in the sidebar", joined=dev_state.source_urls, place=place())

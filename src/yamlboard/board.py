@@ -779,6 +779,12 @@ def formats_of_board() -> formats.Formats:
     return formats.Formats(**mine | (region.load(folder).formats if folder else {}))
 
 
+def zone() -> str | None:
+    """The board's time zone (``board.yml``); None: UTC."""
+    folder = reports_dir()
+    return region.load(folder).zone if folder else None
+
+
 def foot() -> None:
     """The theme's own text and help link, at the foot of the sidebar."""
     look = theme.current()

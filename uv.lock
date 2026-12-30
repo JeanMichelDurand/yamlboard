@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -4901,6 +4901,7 @@ dependencies = [
     { name = "sqlalchemy", version = "2.0.54", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "sqlalchemy", version = "2.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "streamlit" },
+    { name = "tzdata" },
 ]
 
 [package.optional-dependencies]
@@ -4998,6 +4999,7 @@ requires-dist = [
     { name = "sqlalchemy-redshift", marker = "extra == 'redshift'", specifier = ">=1" },
     { name = "streamlit", specifier = ">=1.61" },
     { name = "trino", extras = ["sqlalchemy"], marker = "extra == 'trino'", specifier = ">=0.333" },
+    { name = "tzdata" },
 ]
 provides-extras = ["postgres", "snowflake", "databricks", "bigquery", "mssql", "clickhouse", "redshift", "trino", "oracle", "mariadb", "plotly", "auth", "ssh"]
 

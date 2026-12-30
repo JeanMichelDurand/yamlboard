@@ -101,7 +101,7 @@ class Alerts:
 
 @pytest.fixture
 def mine(world, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(times, "now", lambda: world.now.replace(second=0))
+    monkeypatch.setattr(times, "now", lambda zone=None: world.now.replace(second=0))
     return Alerts(world)
 
 

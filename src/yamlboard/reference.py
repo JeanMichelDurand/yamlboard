@@ -64,7 +64,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
 )
 # Set by the loader, never read from the file.
 INTERNAL = {(schema.Report, "folder"), (schema.Report, "path"), (schema.Report, "filename"),
-            (schema.Report, "first_day")}
+            (schema.Report, "first_day"), (schema.Report, "time_zone")}
 
 # The value lists, with their anchors (explicit, attr_list: a slug of `parameters[]` is not obvious).
 ENUMS: tuple[tuple[type[Enum], str, str], ...] = (

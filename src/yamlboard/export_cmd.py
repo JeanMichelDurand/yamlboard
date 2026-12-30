@@ -27,7 +27,7 @@ from typing import Any
 import pandas as pd
 from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 
-from yamlboard import access, audit, export, logs, settings, times
+from yamlboard import access, audit, export, logs, settings
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, run
 from yamlboard.schema import Report, ReportError, load_report
@@ -108,7 +108,7 @@ def parameters(report: Report, given: Sequence[str]) -> dict:
         offered = settings.periods(report, rg)
         period = settings.default_period(report, rg, offered)
         if period != settings.CUSTOM:
-            raw[rg.start], raw[rg.end] = times.period_bounds(period, settings.day_range(report, rg))
+            raw[rg.start], raw[rg.end] = settings.period_ends(report, rg, period)
     try:
         return q.coerce_parameters(report, raw)
     except q.InvalidParameters as e:

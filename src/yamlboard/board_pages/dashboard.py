@@ -303,7 +303,7 @@ def days_of(values: Sequence[Any]) -> tuple[date, ...]:
 def init() -> None:
     """The dashboard's state as its file says it, for what the page does not hold yet."""
     d = dashboard
-    today = times.today()
+    today = times.today(board.zone())
     state.setdefault(P + "only_theirs", only_theirs)
     state.setdefault(P + "columns", d.columns)
     state.setdefault(P + "height", d.height)

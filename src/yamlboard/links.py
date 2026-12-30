@@ -22,7 +22,7 @@ import pandas as pd
 from yamlboard import query as q
 from yamlboard import settings, times, url_state
 from yamlboard.i18n import tr
-from yamlboard.schema import READER_PREFIX, FieldDef, FieldType, LinkDef, Report
+from yamlboard.schema import READER_PREFIX, FieldDef, FieldType, LinkDef, Parameter, Report
 
 # A longer address makes no link: nginx refuses a request line past 8 kB as it comes (large_client_header_buffers), and
 # the board's own host and path come before this.
@@ -131,6 +131,16 @@ def _to(ftype: FieldType, v: Any) -> Any:
     return str(v) if ftype is FieldType.STRING else v
 
 
+def _across(source: FieldDef, to: FieldDef | Parameter, v: Any) -> Any:
+    """An instant of ``source`` as ``to`` holds its own: one may be a time of the board's clock (``local_time``)."""
+    return to.typed(source.instant(v)) if to.type is FieldType.TIMESTAMP else v
+
+
+def _box(p: Parameter, v: Any) -> Any:
+    """What the date box of ``p`` shows of one of its values: a day of the board's clock."""
+    return times.wall(v, p.zone) if isinstance(v, datetime) else v
+
+
 def _filter(field: FieldDef, v: Any) -> q.Filter:
     if field.type is FieldType.TIMESTAMP and times.is_day(v):  # a day: all of it
         return q.Filter(field.name, "between", (v, v))
@@ -161,9 +171,9 @@ def href(report: Report, link: LinkDef, target: Report, row: Mapping[str, Any], 
     applications, which names a report by its id."""
     fields, params = target.field_map, target.param_map
     try:
-        mine = [_filter(fields[name], _own(report.field_map[source], row[source]))
+        mine = [_filter(fields[name], _across(at := report.field_map[source], fields[name], _own(at, row[source])))
                 for name, source in link.filters.items()]
-        values = {name: _parameter(params[name].type, _own(report.field_map[source], row[source]))
+        values = {name: _parameter(params[name].type, _box(p := params[name], _across(at := report.field_map[source], p, _own(at, row[source]))))
                   for name, source in link.parameters.items()}
     except (_NoLinkError, KeyError, ValueError, TypeError, OverflowError):  # a KeyError: what `problems` refuses
         return None

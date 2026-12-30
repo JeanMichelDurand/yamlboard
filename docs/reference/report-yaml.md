@@ -168,6 +168,7 @@ A value bound into the report's SQL as `:name`.
 | `label` | text | none | What the board shows; default: the name |
 | `required` | boolean | `false` | The report does not run without a value |
 | `default` | any | none | The value the board opens with |
+| `local_time` | boolean | `false` | A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. Without a `time_zone`, no effect |
 
 ## ranges[] {#ranges}
 
@@ -244,6 +245,7 @@ A column of the report's SQL result, and what users may do with it.
 | `exclude` | boolean | `false` | Left out of the report: the board neither shows nor uses it |
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
 | `currency` | text | none | The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, maximum, median, p90 and p95. An integer or number field only; the board converts nothing |
+| `local_time` | boolean | `false` | A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by a server on local time. It is then read as it is. Without a `time_zone`, no effect |
 | `link` | [result_columns[].link](#link) | none | Makes its values links to another report, filtered on them |
 
 ## result_columns[].link {#link}
@@ -492,6 +494,7 @@ What `board.yml` holds.
 | `numbers` | `1 234.56` or `1,234.56` or `1 234,56` or `1234.56` or `1.234,56` or `1'234.56` | none | How numbers are written, by example. Default: the region's, else the language's |
 | `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How a day is written, by example. Default: the region's, else the language's |
 | `money` | `€1` or `€ 1` or `1 €` | none | Where the sign of a currency goes, by example, whatever the currency (a field's `currency`). Default: the region's, else the language's |
+| `time_zone` | text | none | Where the board counts its days, hours and "today", by its name in the IANA list: `Europe/Paris`, `America/New_York`. Default: UTC |
 
 ## access.yml {#accessyml}
 

@@ -7,6 +7,9 @@ description: "How yamlboard handles dates and times: ISO-8601 in UTC everywhere,
 
 ## UTC and ISO-8601
 
+This is how a board counts unless its `board.yml` sets a [time zone](../how-to/time-zone.md). With one, instants are still bound and
+kept in UTC; days, weeks, months and "today" are counted there.
+
 The backend works in UTC only, and every date or time it accepts is ISO-8601. The board labels its date pickers
 *(UTC)*; the same holds for the library and the command line.
 
