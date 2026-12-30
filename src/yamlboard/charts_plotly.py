@@ -91,10 +91,12 @@ def _value_axis(a: AxisDef, title: str, percent: bool) -> tuple[dict[str, Any], 
 
 
 def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
-              banded: bool, order: list[str] | None = None) -> tuple[pd.DataFrame, list[Any], dict[str, Any]]:
+              banded: bool, order: list[str] | None = None,
+              joined: bool = False) -> tuple[pd.DataFrame, list[Any], dict[str, Any]]:
     """The rows in the row group's order, each one's position on its axis, and the axis: a band per value or per
     period, or a time axis in UTC (naive strings: Plotly then keeps the browser's zone out).
-    ``order``: the bands in this order (``charts.by_value``)."""
+    ``order``: the bands in this order (``charts.by_value``). ``joined``: the rows too, for a line, which Plotly draws
+    from row to row and not from band to band."""
     field = report.field_map[x]
     axis: dict[str, Any] = {"title": {"text": _escape(field.title)}}
     if field.type.temporal and not banded:
@@ -113,7 +115,10 @@ def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
     rows = df.sort_values(x, na_position="last", kind="stable")
     labels = charts._text(rows[x], field.type.temporal, x_grain)
     if order is not None:
-        pass
+        if joined:
+            rank = {v: i for i, v in enumerate(order)}
+            labels = labels.sort_values(key=lambda v: v.map(rank), kind="stable")
+            rows = rows.loc[labels.index]
     elif field.type.temporal and x_grain:  # the periods' labels sort in time order, the empty one last
         order = sorted(set(labels) - {EMPTY}) + ([EMPTY] if EMPTY in set(labels) else [])
     else:
@@ -252,7 +257,8 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         figure.update_traces(**second)
 
     data = df[[x, *(m.alias for m in others)]].drop_duplicates(x)
-    rows, positions, _ = _category(data, report, x, x_grain, kind in charts.BANDED)
+    rows, positions, _ = _category(data, report, x, x_grain, kind in charts.BANDED,
+                                   charts.by_value(df, kind, report, x, first, fmt), joined=True)
     x_labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain).tolist()
     axes = {side: _value_axis(fmt.axis(side), title, kind in charts.PERCENT and side is AxisSide.PRIMARY)
             for side, title in titles.items()}
@@ -269,7 +275,11 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     layout = {value: axes[AxisSide.PRIMARY][0]}
     if AxisSide.SECONDARY in axes:
         layout[f"{value}2"] = axes[AxisSide.SECONDARY][0] | {
-            "overlaying": value[0], "side": "top" if across else "right", "showgrid": False, "tickmode": "auto"}
+            "side": "top" if across else "right", "showgrid": False}
+        # The axis that lies over the other is the one without the split measure: its columns would hide the lines.
+        over, under = (value, f"{value}2") if sides[first.alias] is AxisSide.SECONDARY else (f"{value}2", value)
+        # Its ticks are its own round ones: Plotly's default there is the other axis's positions.
+        layout[over] |= {"overlaying": under.replace("axis", ""), "tickmode": "auto"}
     figure.update_layout(**layout)
     return figure
 
@@ -308,8 +318,9 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     sides = {a: fmt.axis_of(a) for a in names}
     if len(set(sides.values())) < 2:  # a secondary axis needs a primary one
         sides = dict.fromkeys(names, AxisSide.PRIMARY)
+    lines = any(mark in (ChartType.LINE, ChartType.AREA) for mark in drawn.values())
     rows, positions, category = _category(df, report, x, x_grain, kind in charts.BANDED,
-                                          charts.by_value(df, kind, report, x, measures[0], fmt))
+                                          charts.by_value(df, kind, report, x, measures[0], fmt), joined=lines)
     rows = rows.reset_index(drop=True)
     x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain).tolist()
     x_shown = [_escape(v) for v in x_labels]

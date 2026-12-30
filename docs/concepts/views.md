@@ -112,6 +112,8 @@ of the database in a second query, not worked out from the categories' averages.
 - In a 100% chart, the others are on the second axis whatever their `axis` says: the first one is a percentage.
 - A click on a part filters on its row group and its split value. A click on a point of a line filters on the row group.
 - The pivot and its download have a column per split value, then one per other measure.
+- With a split by a date, *Hide partial periods* takes the partial ones out of the first measure only: the others still
+  cover the whole row group.
 - It does nothing in a pie, KPI cards or a map, nor to `yamlboard export`, which writes the measures unsplit.
 
 ## A share line

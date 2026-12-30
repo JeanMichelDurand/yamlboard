@@ -803,8 +803,10 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
                                columns=max(1, int(legend_width // max(widths))), labelLimit=int(legend_width / 3) + 12)
     scale = alt.Scale(domain=list(hues), range=list(hues.values()))
     category = _x(data, report, x, x_grain, banded, alt.Y if across else alt.X, order)
-    layers: dict[AxisSide, list[alt.Chart]] = {side: [] for side in AxisSide}
-    layers[sides[first.alias]].append(split)
+    # The split measure's axis first: what is drawn later lies over it, and its columns would hide the lines.
+    under = sides[first.alias]
+    layers: dict[AxisSide, list[alt.Chart]] = {side: [] for side in sorted(AxisSide, key=lambda s: s is not under)}
+    layers[under].append(split)
     for m in others:
         side, name = sides[m.alias], names[m.alias]
         axis = fmt.axis(side)
@@ -820,6 +822,14 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
             stroke=alt.Stroke(f"{WHOLE_ROW}:N", scale=scale, legend=stroke_legend)))
         layers[side].append(base.mark_point(filled=True, color=hues[name], size=45, opacity=1 if len(data) < 60 else 0,
                                             **{k: v for k, v in opts.items() if k == "clip"}).properties(name="yb_row"))
+    if under is AxisSide.SECONDARY:  # Vega-Lite puts the first axis on the left, with the grid: each keeps its place
+        for side, group in layers.items():
+            main = side is AxisSide.PRIMARY
+            place = {"orient": ("bottom" if main else "top") if across else ("left" if main else "right"), "grid": main}
+            for layer in group:
+                channel = layer.encoding[measured]
+                format_ = {} if channel["axis"] is alt.Undefined else channel["axis"].to_dict()
+                channel["axis"] = alt.Axis(**format_ | place)
     out = alt.layer(*(alt.layer(*g) for g in layers.values() if g))
     # Altair 6 ends the name of each layer of a group with the group's number, here and when it writes the chart: names
     # that end so already stay, one each.

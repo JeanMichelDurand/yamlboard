@@ -15,7 +15,7 @@ from streamlit.testing.v1 import AppTest
 from yamlboard import charts, dashboards, settings
 from yamlboard import query as q
 from yamlboard.cli import main
-from yamlboard.schema import AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series
+from yamlboard.schema import AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series
 
 APP = Path(__file__).parent.parent / "src" / "yamlboard" / "app.py"
 STACKED = ChartType.COLUMN_STACKED
@@ -162,6 +162,61 @@ def test_plotly(kind):
     assert [v for v in values if v is not None and not pd.isna(v)] == [20, 6]
     assert over[0].line.color == "#123456"
     assert ("xaxis2" if kind in charts.BARS else "yaxis2") in figure.layout
+
+
+CATS = pd.DataFrame({"cat": ["a", "a", "b", "b", None], "day": pd.to_datetime(["2026-01-01", "2026-03-01"] * 2 + ["2026-01-01"]),
+                     ROWS.alias: [1, 1, 5, 4, 3]})
+CAT_TOTALS = pd.DataFrame({"cat": ["a", "b", None], AVG.alias: [10.0, 20.0, 30.0]})
+
+
+@pytest.mark.parametrize("kind", [k for k in KINDS if k in charts.BANDED])
+def test_plotly_joins_the_points_in_the_order_of_the_bars_by_value(kind):
+    """The line crossed back over itself: b, (empty), a are the bars, and it ran a, b, (empty)."""
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
+    df, _ = charts.fill_split(CATS, CAT_TOTALS, kind, REPORT, "cat", [ROWS, AVG], "day", None)
+    fmt = ChartFormat(sort_by_value=True, series={AVG.alias: Series(ChartType.LINE)})
+    split = charts_plotly.build(df, kind, REPORT, "cat", [ROWS, AVG], "day", fmt=fmt)
+    whole = CATS.groupby("cat", dropna=False, as_index=False)[ROWS.alias].sum().merge(CAT_TOTALS, on="cat")
+    unsplit = charts_plotly.build(whole, kind, REPORT, "cat", [ROWS, AVG], fmt=fmt)
+    for figure in (split, unsplit) if kind in charts.COMBO else (split,):  # unsplit bars take no line
+        line = next(t for t in figure.data if t.name == "Average of Hours")
+        bands, values = (line.y, line.x) if kind in charts.BARS else (line.x, line.y)
+        axis = figure.layout.yaxis if kind in charts.BARS else figure.layout.xaxis
+        assert list(bands) == list(axis.categoryarray) == ["b", "(empty)", "a"] and list(values) == [20, 30, 10]
+        assert [c[0] for c in line.customdata] in (["b", "(empty)", "a"], [None] * 3)  # a click on the split's picks
+
+
+SPLIT_SECOND = ChartFormat(series={ROWS.alias: Series(None, AxisSide.SECONDARY)},
+                           axes={AxisSide.PRIMARY: AxisDef(suffix=" h"), AxisSide.SECONDARY: AxisDef(suffix=" t")})
+
+
+@pytest.mark.parametrize("kind", [k for k in KINDS if k not in charts.PERCENT])
+def test_vega_draws_the_others_over_a_split_on_the_second_axis(kind):
+    spec = charts.build(filled(kind)[0], kind, REPORT, "day", [ROWS, AVG], "cat", Grain.MONTH, selectable=True,
+                        fmt=SPLIT_SECOND).to_dict()
+    channel, sides = ("x", ("top", "bottom")) if kind in charts.BARS else ("y", ("right", "left"))
+    split, others = spec["layer"]
+    assert "stroke" not in json.dumps([leaf["encoding"] for leaf in leaves(split)]), "the last drawn is on top"
+    for group, side, title, unit in ((split, sides[0], "Row count", " t"), (others, sides[1], "Average of Hours", " h")):
+        for leaf in leaves(group):
+            value = leaf["encoding"][channel]
+            assert (value["title"], value["axis"]["orient"], value["axis"]["grid"]) == (title, side, side == sides[1])
+            assert unit in value["axis"]["labelExpr"]
+    names = [leaf["name"] for leaf in leaves(spec) if "name" in leaf]
+    assert len(names) == len(set(names)) and all(p["views"][0] in names for p in spec["params"])
+
+
+@pytest.mark.parametrize("kind", [k for k in KINDS if k not in charts.PERCENT])
+def test_plotly_draws_the_others_over_a_split_on_the_second_axis(kind):
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
+    figure = charts_plotly.build(filled(kind)[0], kind, REPORT, "day", [ROWS, AVG], "cat", Grain.MONTH, fmt=SPLIT_SECOND)
+    letter = "x" if kind in charts.BARS else "y"
+    main, second = figure.layout[f"{letter}axis"], figure.layout[f"{letter}axis2"]
+    assert main.overlaying == f"{letter}2" and second.overlaying is None
+    assert main.tickmode == "auto", "else its ticks are at the other axis's positions: 8.14549491777"
+    assert (main.title.text, main.ticksuffix, second.title.text, second.ticksuffix) == ("Average of Hours", " h", "Row count", " t")
+    assert second.side == ("top" if letter == "x" else "right")
+    assert {t.name for t in figure.data if t[f"{letter}axis"] == f"{letter}2"} == {"a", "b", "(empty)"}
 
 
 def test_what_a_plotly_click_picks():
