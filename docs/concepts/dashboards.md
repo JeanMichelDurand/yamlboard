@@ -78,7 +78,7 @@ charts of reports the reader may not see. The example is
 
 ## What a cell says
 
-Under its title a cell says what it shows: the chart, its period, and every filter it runs with, the saved view's
+Under its title a cell says what it shows: the chart, its period with its dates, and every filter it runs with, the saved view's
 and the dashboard's variables (`Region: North, South`, `Amount: 10 to 50`, `City is empty`; a long list reads
 `A, B, C, D +7`). A legend of many values wraps into rows to the cell's width.
 

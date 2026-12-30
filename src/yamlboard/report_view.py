@@ -64,6 +64,7 @@ DEFAULT_PAGE_SIZE = 50
 VIEWS = settings.VIEWS
 DETAIL = "detail-rows"  # the place of the detail in the page, for a link to it
 CUSTOM = settings.CUSTOM  # a range entered as two dates
+DATED = ("in", "between", "period")  # what keeps dates: a period takes the place of the others on its field
 MAX_SEGMENTS = 4  # more grains than this: a dropdown
 BASIC_VIEWS = ("Chart", "Map", "Graph", "Gantt", "Detail")  # the pivot and the SQL need the advanced mode
 # The view's main choices go in the page address, so a link reopens them; every report-scoped widget keeps its
@@ -334,8 +335,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             if bounds:
                 lo, hi = (times.wall(v, p.zone) if isinstance(v, datetime) else v for v, p in zip(bounds, (start, end), strict=True))
                 if day := times.frozen():
-                    shown = tr("{start} to {end}", start=fm.day(lo), end=fm.day(hi))
+                    shown = fm.span(period, lo, hi) if period in times.CALENDAR else tr("{start} to {end}", start=fm.day(lo), end=fm.day(hi))
                     aside.caption(tr("{period}, {zone}: the board's clock is set to {day}", zone=times.place(report.time_zone), period=shown, day=fm.day(day)))
+                elif period in times.CALENDAR:
+                    aside.caption(f"{fm.span(period, lo, hi)}, {times.place(report.time_zone)}")
                 else:
                     aside.caption(tr("{start} to today, {zone}", start=fm.day(lo), zone=times.place(report.time_zone)) if days else
                                   tr("{start} to now ({time}), {zone}", start=fm.day(lo), time=f"{hi:%H:%M}", zone=times.place(report.time_zone)))
@@ -438,7 +441,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     def describe(f: q.Filter) -> str:
         if f.op == "period":
-            return f"{fields[f.field].title}: {times.period_name(f.values[0])}"
+            of = fields[f.field]
+            return f"{of.title}: {fm.period(f.values[0], *map(of.clock, q.dated(of, f).values))}"
         def said(v: Any) -> str:
             if isinstance(v, datetime):
                 v = times.wall(v, fields[f.field].zone)
@@ -459,42 +463,62 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         return " · ".join(p for p in parts if p)
 
 
-    def filter_builder(field: FieldDef) -> q.Filter | None:
-        """Widgets for one new filter on ``field``; the filter once complete, else None.
+    def changeable(f: q.Filter) -> bool:
+        """Whether ``filter_builder`` has the widgets for ``f``: not for a list of dates or of decimal numbers, from a click."""
+        kind, ftype = q.NEGATED.get(f.op, f.op), fields[f.field].type
+        numeric = ftype in (FieldType.NUMBER, FieldType.INTEGER)
+        return not (kind == "in" and (ftype.temporal or ftype is FieldType.NUMBER) or kind == "between" and not (ftype.temporal or numeric))
 
-        Dates take a period ending now or a range, numbers a range, other fields a list of values, a text field a
+
+    def in_days(f: q.Filter) -> q.Filter:
+        """``f`` with the days of its instants, a click's on an hour: all that its boxes show."""
+        days = (fields[f.field].clock(v) for v in f.values)
+        return q.Filter(f.field, f.op, tuple(v.date() if isinstance(v, datetime) else v for v in days))
+
+
+    def filter_builder(field: FieldDef, key: str, was: q.Filter | None = None) -> q.Filter | None:
+        """Widgets for one filter on ``field``, on the values of ``was`` when there is one; the filter once complete, else None.
+
+        Dates take a period or a range, numbers a range, other fields a list of values, a text field a
         text its values contain, any
         field can match empty (NULL) values; each one can be negated.
         """
-        key = f"{rid}:new:{field.name}"
-        ranged = field.type.temporal or field.type is FieldType.NUMBER
+        kind = q.NEGATED.get(was.op, was.op) if was else None
+        lo, hi = in_days(was).values if was and kind == "between" else (None, None)
+        ranged = field.type.temporal or field.type is FieldType.NUMBER or kind == "between"  # whole numbers too, from the YAML
         row = st.container(horizontal=True)
-        exclude = row.segmented_control(tr("Keep"), ["Include", "Exclude"], default="Include", key=f"{key}:not", format_func=known,
+        exclude = row.segmented_control(tr("Keep"), ["Include", "Exclude"], default="Exclude" if was and was.op != kind else "Include", key=f"{key}:not", format_func=known,
                                         label_visibility="collapsed") == "Exclude"
         texts = ["Contains"] if field.type is FieldType.STRING else []
         first = "Period" if field.type.temporal else "Range" if ranged else "Values"
-        match = row.segmented_control(tr("Match"), [first, *texts, "Empty"], default=first, key=f"{key}:match", format_func=known,
+        default = {"is_null": "Empty", "contains": "Contains"}.get(kind or "", first)
+        match = row.segmented_control(tr("Match"), [first, *texts, "Empty"], default=default, key=f"{key}:match", format_func=known,
                                       label_visibility="collapsed")
         if match is None:
             return None
         if match == "Empty":
             return q.Filter(field.name, "not_null" if exclude else "is_null")
         if match == "Contains":
-            text = st.text_input(tr("Text"), key=f"{key}:text", placeholder=tr("Any case"), width=260)
+            text = st.text_input(tr("Text"), value=was.values[0] if was and kind == "contains" else "", key=f"{key}:text", placeholder=tr("Any case"), width=260)
             return q.Filter(field.name, "not_contains" if exclude else "contains", (text,)) if text else None
         if field.type.temporal and not exclude:  # a period is kept by its name: leaving one out takes its dates
-            period = st.selectbox(tr("Period"), [*q.period_names(field.type), CUSTOM], key=f"{key}:period", width=260,
-                                  index=q.period_names(field.type).index("last_7_days"), format_func=period_label)
+            names = [*q.period_names(field.type), CUSTOM]
+            opened = CUSTOM if kind == "between" else was.values[0] if was and kind == "period" else "last_7_days"
+            period = st.selectbox(tr("Period"), names, key=f"{key}:period", width=260, index=names.index(opened), format_func=period_label)
             if period != CUSTOM:
+                days = fm.span(period, *map(field.clock, field.period(period, field.type is FieldType.DATE)))
+                st.caption(f"{days}, {times.place(report.time_zone)}")
                 return q.Filter(field.name, "period", (period,))
         if ranged:
             row = st.container(horizontal=True)
             if field.type.temporal:  # UTC days; a timestamp keeps the whole "To" day
-                lo = row.date_input(tr("From ({zone})", zone=times.place(report.time_zone)), value=None, key=f"{key}:lo", **fm.date_box)
-                hi = row.date_input(tr("To ({zone})", zone=times.place(report.time_zone)), value=None, key=f"{key}:hi", **fm.date_box)
+                lo = row.date_input(tr("From ({zone})", zone=times.place(report.time_zone)), value=lo, key=f"{key}:lo", **fm.date_box)
+                hi = row.date_input(tr("To ({zone})", zone=times.place(report.time_zone)), value=hi, key=f"{key}:hi", **fm.date_box)
             else:
-                lo = row.number_input(tr("Min"), value=None, key=f"{key}:lo")
-                hi = row.number_input(tr("Max"), value=None, key=f"{key}:hi")
+                of = {"step": 1} if field.type is FieldType.INTEGER else {}
+                lo, hi = (None if v is None else int(v) if of else float(v) for v in (lo, hi))
+                lo = row.number_input(tr("Min"), value=lo, **of, key=f"{key}:lo")
+                hi = row.number_input(tr("Max"), value=hi, **of, key=f"{key}:hi")
             if lo is not None and hi is not None and lo > hi:
                 st.caption(tr(":red[The start is after the end.]"))
                 return None
@@ -510,9 +534,21 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             st.caption(tr("First {n} values only: add another filter first to reach the others.", n=limit))
             values = values[:limit]
         values = [None if pd.isna(v) else v for v in values]
-        picked = st.multiselect(tr("Values"), values, format_func=lambda v: tr("(empty)") if v is None else str(v), placeholder=tr("Choose"),
+        held = list(was.values) if was and kind == "in" else []
+        values = [*(v for v in held if v not in values), *values]  # past the first ones, or in no row now
+        picked = st.multiselect(tr("Values"), values, default=held or None, format_func=lambda v: tr("(empty)") if v is None else str(v), placeholder=tr("Choose"),
                                 key=f"{key}:values")
         return q.Filter(field.name, "not_in" if exclude else "in", tuple(picked)) if picked else None
+
+
+    def change_filter(i: int, new: q.Filter) -> int:
+        """Put ``new`` in the place of the filter ``i``, by the rules of ``add_filter``; where it is then."""
+        rest = [f for f in filters[:i] if new.op not in DATED or f.field != new.field or f.op not in DATED or "period" not in (f.op, new.op)]
+        filters.pop(i)
+        add_filter(new)
+        if filters[-1] == new:  # not merged into another one
+            filters.insert(len(rest), filters.pop())
+        return next(n for n, f in enumerate(filters) if f.field == new.field and f.op == new.op and set(new.values) <= set(f.values))
 
 
     def add_filter(new: q.Filter) -> bool:
@@ -521,9 +557,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         of the last 7 days would show the 7 days."""
         if new in filters:
             return False
-        dates = ("in", "between", "period")
-        if new.op in dates:
-            filters[:] = [f for f in filters if f.field != new.field or f.op not in dates
+        if new.op in DATED:
+            filters[:] = [f for f in filters if f.field != new.field or f.op not in DATED
                           or "period" not in (f.op, new.op)]
         for i, f in enumerate(filters):
             if f.op in ("in", "not_in") and (f.field, f.op) == (new.field, new.op):
@@ -537,7 +572,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     filterable = [f.name for f in fields.values() if f.filterable]
     title = lambda name: fields[name].title
     title_of = lambda name: fields[name].title if name in fields else str(name)
-    filters_open = f"{rid}:filters_open"
+    filters_open, changing = f"{rid}:filters_open", f"{rid}:filter_changing"
     added = st.session_state.pop(f"{rid}:filters_added", None)  # by a click on the chart, the run before
     if added:  # out of sight in the Filters popover: say so, and flag its button for a few seconds
         st.toast(tr("Filter added: {filters}. Remove it in Filters.",
@@ -548,13 +583,33 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         for i, f in enumerate(filters):
             row = st.container(horizontal=True, vertical_alignment="center")
             row.markdown(describe(f))
+            # Which filter is open, as it was then, and how many were opened before: its widgets are new each time.
+            n, at, was, now = st.session_state.get(changing, (0, None, None, None))
+            opened = at == i and now == f
+            if changeable(f) and row.button(tr("Close") if opened else tr("Edit"), key=f"{rid}:change:{i}", type="tertiary",
+                                            icon=":material/expand_less:" if opened else ":material/edit:",
+                                            help=tr("Change the values of this filter")):
+                st.session_state[changing] = (n, None, None, None) if opened else (n + 1, i, f, f)
+                st.rerun()
             if row.button(tr("Remove"), icon=":material/close:", key=f"{rid}:rm:{i}:{f}", type="tertiary"):
                 filters.pop(i)
+                st.session_state[changing] = (n, None, None, None)
                 st.rerun()
+            if opened:
+                with st.container(border=True):
+                    new = filter_builder(fields[f.field], f"{rid}:changed:{n}", was)
+                    # Stays open and enabled: the keyboard is on it, and would be lost with it.
+                    if st.button(tr("Apply"), icon=":material/check:", key=f"{rid}:apply", type="primary"):
+                        if new is None:
+                            st.caption(tr("Choose a value first, or remove the filter."))
+                        elif new not in (f, in_days(f)):  # else nothing was changed: its hours stay
+                            at = change_filter(i, new)
+                            st.session_state[changing] = (n, at, was, filters[at])
+                            st.rerun()
         if filterable:
             field = st.selectbox(tr("Add a filter on"), filterable, index=None, format_func=title,
                                  placeholder=tr("Choose a field"), key=f"{rid}:new_field", width=260)
-            new = filter_builder(fields[field]) if field else None
+            new = filter_builder(fields[field], f"{rid}:new:{field}") if field else None
             if st.button(tr("Add filter"), icon=":material/add:", disabled=new is None, key=f"{rid}:add"):
                 add_filter(new)
                 for k in [k for k in st.session_state if str(k).startswith(f"{rid}:new")]:

@@ -69,10 +69,9 @@ def context(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filte
             if p.name not in ends and params.get(p.name) not in (None, "")]
     for f in filters:
         words = dashboards.filter_text(f, report, len(f.values))
-        if f.op == "period":
+        if f.op == "period":  # with their time of day: a file does not say when it was opened
             of = report.field_map[f.field]
-            lo, hi = of.period(f.values[0], of.type is FieldType.DATE)
-            words += f" ({_span(lo, hi, fm, of.zone)})"
+            words = f"{of.title}: {times.period_name(f.values[0])} ({_span(*of.period(f.values[0], of.type is FieldType.DATE), fm, of.zone)})"
         out.append((tr("Filter"), words))
     return out
 

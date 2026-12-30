@@ -7,7 +7,16 @@
 - **The missing driver, named.** A connection to a database whose driver is not installed says which extra to install, such as
   `pip install "yamlboard[postgres]"`. The quickstart lists the extra of each database.
 
+- **Yesterday, This month, This year.** Three more periods, in reports, filters and dashboards, by the board's time zone:
+  `yesterday`, `this_month` and `this_year`. They are whole: *This month* runs to its last day, and a KPI card compares it with the same
+  part of the month before. What a report opens on does not change. See `docs/concepts/board.md`.
+- **A filter changed in its place.** *Edit*, beside *Remove* in *Filters*, opens a filter on its values; *Apply* keeps them. It had to be
+  removed and added again.
+
 ### Changed
+- The period `last_year` is called *Last 12 months*, which is what it has always been. Its key and its results are the same.
+- A period says which dates it covers: beside its name in the filters and under a dashboard's charts, and in the box where a filter's
+  period is picked.
 - `yamlboard run FOLDER` says at start who can open the board, when it has no `access.yml` and is not limited to this machine. The
   address it listens on is the same as before.
 - After a connection that fails, the dev app's sidebar shows one message: the reason, and what the pages still use.

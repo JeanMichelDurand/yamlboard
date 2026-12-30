@@ -358,7 +358,7 @@ A filter the view opens with: `{field: region, op: in, values: [North]}`. The op
 |---|---|---|---|
 | `field` | text | required | A filterable field |
 | `op` | text | `in` | The operator: in, not_in, between, not_between, is_null, not_null, contains, not_contains, period |
-| `values` | list of any | none | Its values; dates as ISO text or YAML dates. For `period`, one name: last_hour (a timestamp only), last_day, last_7_days, last_month, last_3_months or last_year, ending now |
+| `values` | list of any | none | Its values; dates as ISO text or YAML dates. For `period`, one name: last_hour (a timestamp only), last_day, last_7_days, last_month, last_3_months or last_year (12 months), ending now; or yesterday, this_month or this_year, whole |
 
 ## view.axes.primary, view.axes.secondary {#viewaxes}
 

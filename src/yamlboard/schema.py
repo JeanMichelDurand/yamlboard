@@ -359,8 +359,12 @@ class _Clocked(_Model):
         return now if self.zone else times.wall(now, self._board)
 
     def period(self, name: str, days: bool) -> tuple[Any, Any]:
-        """The two ends of a period ending now (``times.period_bounds``), as its values are written."""
+        """The two ends of a period (``times.period_bounds``), as its values are written."""
         return times.period_bounds(name, days, zone=self._board, local=not self.zone)
+
+    def clock(self, value: Any) -> Any:
+        """One of its values as the clock of the board shows it; a day stays."""
+        return times.wall(value, self.zone) if isinstance(value, datetime) else value
 
     def typed(self, instant: Any) -> Any:
         """An instant (naive UTC) as its values are written; a day, or nothing, stays."""
@@ -929,7 +933,8 @@ class ViewFilter(_Model):
                                   "not_contains, period")
     values: tuple[Any, ...] = F((), description="Its values; dates as ISO text or YAML dates. For `period`, one name: "
                                                 "last_hour (a timestamp only), last_day, last_7_days, last_month, "
-                                                "last_3_months or last_year, ending now")
+                                                "last_3_months or last_year (12 months), ending now; or yesterday, "
+                                                "this_month or this_year, whole")
 
     @field_validator("values", mode="before")
     @classmethod

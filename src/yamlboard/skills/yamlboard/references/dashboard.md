@@ -49,12 +49,13 @@ The names differ:
 |---|---|
 | `grid` | `columns` from 1 to 6, `height` of a chart in pixels from 150 to 1200 |
 | `cells[].width` | How many grid columns the chart takes. Cells fill the grid row by row, in their order |
-| `settings.period` | `last_hour`, `last_day`, `last_7_days`, `last_month`, `last_3_months`, `last_year`, or `custom` with `start` and `end` |
+| `settings.period` | `last_hour`, `last_day`, `last_7_days`, `last_month`, `last_3_months`, `last_year`, `yesterday`, `this_month`, `this_year`, or `custom` with `start` and `end` |
 | `settings.grain` | A grain for every date shown |
 | `variables` | Filters above the grid, one per field: each chart whose report has that field, filterable, is filtered on it. No values: no filter |
 | `colors` | `{"region": {"North": "#2a78d6"}}`, the same on every chart |
 
-- **These periods are rolling**: they end now. There is no "this quarter" or "this month". For one, use
+- **The `last_…` periods are rolling**: they end now. `last_month` is not the calendar month before, and `last_year` is the last 12
+  months. `yesterday`, `this_month` and `this_year` are whole days, months and years. There is no "this quarter". For one, use
   `{"period": "custom", "start": "2026-10-01", "end": "2026-12-31"}`, and tell the person that someone must change the dates.
 - The period acts on the report's `ranges`, else on its one filterable date. A period longer than the report's `max_days` rule is
   not applied.
