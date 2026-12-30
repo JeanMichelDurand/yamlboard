@@ -145,6 +145,23 @@ def test_a_broken_or_a_long_answer_is_an_error(server):  # noqa: F811
     assert "more than 10 rows" in refused(server, SQL, {"site": "a"}, max_rows=10)
 
 
+def test_an_answer_that_is_no_list_of_rows_is_an_error(server):  # noqa: F811
+    server.answer = lambda call: (200, {}, {"message": "try again"})
+    assert "the answer is an object, not a list of rows" in refused(server, SQL, {"site": "a"})
+
+
+def test_a_time_out_of_the_calendar_is_an_error(server):  # noqa: F811
+    server.answer = lambda call: (200, {}, [{"time": "9999-12-31T23:59:59-05:00"}])
+    assert "no date of the years 1 to 9999" in refused(server, SQL, {"site": "a"})
+
+
+def test_a_long_text_of_a_flux_answer_is_read(server):  # noqa: F811
+    long = "x" * 200_000
+    server.answer = lambda call: (200, {"Content-Type": "text/csv"}, csv_of(
+        "#datatype,string", "#group,false", "#default,", ",note", f",{long}"))
+    assert ask(server, FLUX, {"site": "a"}, max_bytes=1_000_000) == [{"note": long}]
+
+
 def test_the_log_has_the_query_and_no_value():
     request = Request(**SQL)
     assert rest.written(request) == ('POST /api/v3/query_sql\ndatabase = plant\nselect * from sensor where site = $site\n'
@@ -214,7 +231,8 @@ def test_a_value_as_a_flux_literal(value, node):
 
 
 @pytest.mark.parametrize("value", [2**63, float("nan"), Decimal("Infinity"), None, b"x",
-                                   {"type": "Identifier"}, (1,), object()])
+                                   {"type": "Identifier"}, (1,), object(), date(1677, 9, 20), date(2262, 4, 12),
+                                   date(9999, 12, 31), datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=1)))])
 def test_what_is_no_flux_literal(value):
     with pytest.raises(flux.FluxError) as e:
         flux.extern({"secretive": value})
@@ -225,6 +243,8 @@ def test_what_is_no_flux_literal(value):
     ('params.a params . b params["c"] r.params.d myparams.e', {"a", "b", "c"}),
     ('"params.a ${params.b} \\${params.c} \\" params.d" // params.e\nparams.f', {"b", "f"}),
     ('r.x =~ /a"params.b\\/\\// and params.c == "x"', {"c"}),
+    ('"${params["a"]} \\\\${params["b"]}" params.c "$" "$${params.d}"', {"a", "b", "c", "d"}),
+    ('"\\${params.x} ${params["a"]}"', {"a"}),
     ('params == 1', set())])
 def test_the_names_a_flux_query_uses(query, names):
     assert flux.parameters(query) == names

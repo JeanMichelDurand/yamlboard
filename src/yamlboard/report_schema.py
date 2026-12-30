@@ -171,6 +171,18 @@ def _api_requests(defs: dict[str, Any]) -> None:
         _retype(kind, type="string", const=kind.get("const") or kind["enum"][0])
 
 
+def _as_reader(node: dict[str, Any]) -> None:
+    """``tests[].reader``: an account, or its ``values``."""
+    props = node["properties"]
+    for key, pattern, error in (("email", schema.READER_EMAIL, "Write an email address"),
+                                ("domain", schema.READER_DOMAIN, "Write a domain, such as example.com")):
+        _retype(props[key], type=["string", "null"], pattern=f"^{pattern}$", patternErrorMessage=error)
+    account = {"anyOf": [*({"properties": {k: {"type": "string"}}, "required": [k]} for k in ("email", "domain")),
+                         *({"properties": {k: {"type": "array", "minItems": 1}}, "required": [k]}
+                           for k in ("groups", "roles"))]}
+    node["oneOf"] = [account, {"properties": {"values": {"type": "object", "minProperties": 1}}, "required": ["values"]}]
+
+
 def build() -> dict[str, Any]:
     """The schema as a dict: the ``Report`` model's, made to agree with its validators."""
     out = _plain_refs(schema.Report.model_json_schema(mode="validation", by_alias=True))
@@ -223,6 +235,10 @@ def build() -> dict[str, Any]:
     accepted = test["properties"]["accepted_values"]
     accepted["minProperties"] = 1
     accepted["additionalProperties"] |= {"minItems": 1, "items": {"not": {"type": "null"}}}
+    sees = test["properties"]["sees"]
+    sees["minProperties"] = 1
+    sees["additionalProperties"] |= {"minItems": 1}
+    _as_reader(defs["AsReader"])
     _retype(test["properties"]["row_count"], **{"$ref": "#/$defs/RowCount"})
     _retype(test["properties"]["expression"], type="string", pattern=r"\S")
     for key in ("min", "max"):

@@ -14,7 +14,7 @@
 
 A dashboard's ``settings`` apply to every chart, a cell's own ``settings`` to its chart, over the dashboard's:
 ``period`` (a period ending now, or ``custom`` with ``start`` and ``end`` dates), ``grain`` (of the chart's date
-fields), ``chart``, ``hide_partial`` and ``trim_empty``. ``variables`` are filters on the whole dashboard, one per
+fields), ``chart``, ``hide_partial``, ``trim_empty`` and ``sort_by_value``. ``variables`` are filters on the whole dashboard, one per
 field, ``{"field": "region", "values": ["North"]}``: each chart whose report has the field is filtered on it, in
 place of its own filters on that field; no values, no filter. The board shows them all above the grid and on each
 chart, where readers change them, and saves the dashboard as it shows it.
@@ -37,11 +37,15 @@ open one from the reader's disk, and write one from saved view files.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
-from collections.abc import Mapping, Sequence
+import re
+import unicodedata
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from yamlboard import charts, settings, times
@@ -53,10 +57,14 @@ MAX_COLUMNS = 6
 DEFAULT_COLUMNS = 2
 DEFAULT_HEIGHT = 320
 HEIGHTS = (150, 1200)  # the chart's height in pixels, bounds included
+KNOWN = ("yamlboard_dashboard", "name", "description", "grid", "settings", "variables", "colors", "cells")
 
 
 class DashboardError(ValueError):
     """Not a dashboard file."""
+
+
+FLAGS = ("hide_partial", "trim_empty", "sort_by_value")  # the settings that are on, off or not set
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,7 @@ class Settings:
     chart: ChartType | None = None
     hide_partial: bool | None = None
     trim_empty: bool | None = None
+    sort_by_value: bool | None = None
 
     def over(self, other: Settings) -> Settings:
         """These settings, and ``other``'s where these are not set."""
@@ -81,7 +90,7 @@ class Settings:
     def to_dict(self, typed: bool = False) -> dict[str, Any]:
         """The settings set, as the file writes them (``typed``: as the class holds them, ``dates`` left out)."""
         out: dict[str, Any] = {}
-        for k in ("period", "grain", "chart", "hide_partial", "trim_empty"):
+        for k in ("period", "grain", "chart", *FLAGS):
             v = getattr(self, k)
             if k == "period" and v == settings.CUSTOM and not self.dates and not typed:
                 continue  # a range being picked: no period of its own yet
@@ -98,7 +107,7 @@ def read_settings(raw: Any) -> Settings:
         return Settings()
     if not isinstance(raw, dict):
         raise DashboardError(f"settings {raw!r} is not a mapping")
-    unknown = set(raw) - {"period", "start", "end", "grain", "chart", "hide_partial", "trim_empty"}
+    unknown = set(raw) - {"period", "start", "end", "grain", "chart", *FLAGS}
     if unknown:
         raise DashboardError(f"unknown settings: {', '.join(sorted(unknown))}")
     period, dates = raw.get("period"), None
@@ -125,8 +134,7 @@ def read_settings(raw: Any) -> Settings:
             raise DashboardError(f"{name} must be true or false, not {v!r}")
         return v
 
-    return Settings(period, dates, enum("grain", Grain), enum("chart", ChartType), flag("hide_partial"),
-                    flag("trim_empty"))
+    return Settings(period, dates, enum("grain", Grain), enum("chart", ChartType), *map(flag, FLAGS))
 
 
 @dataclass(frozen=True)
@@ -136,9 +144,13 @@ class Variable:
 
     field: str
     values: tuple[Any, ...] = ()
+    raw: Mapping[str, Any] = field(default_factory=dict, compare=False)  # as the file writes it, to save it back
 
     def to_dict(self) -> dict[str, Any]:
-        return {"field": self.field, "values": [settings._value(v) for v in self.values]}
+        out = {**self.raw, "field": self.field, "values": [settings._value(v) for v in self.values]}
+        if self.raw and "values" not in self.raw and not self.values:
+            del out["values"]
+        return out
 
 
 def _variables(raw: Any) -> list[Variable]:
@@ -152,7 +164,7 @@ def _variables(raw: Any) -> list[Variable]:
             raise DashboardError(f"variable {v!r}: a field name and a list of values")
         if any(x.field == v["field"] for x in out):
             raise DashboardError(f"two variables on {v['field']!r}")
-        out.append(Variable(v["field"], tuple(v.get("values", []))))
+        out.append(Variable(v["field"], tuple(v.get("values", [])), v))
     return out
 
 
@@ -184,7 +196,9 @@ class Cell:
     error: str | None = None
     height: int | None = None  # pixels; None: the grid's
     settings: Settings = field(default_factory=Settings)
-    key: int = 0  # its place in the file, which names its state on the page whatever its place on the grid
+    # Its place in the file, which names its state on the page whatever its place on the grid; a name of its own for one
+    # added on the page.
+    key: int | str = 0
     raw: Any = field(default_factory=dict)  # as the file writes it, to save it back
 
 
@@ -200,11 +214,16 @@ class Dashboard:
     variables: list[Variable] = field(default_factory=list)
     colors: dict[str, dict[str, str]] = field(default_factory=dict)  # a value's colour on every chart, by field
     sig: str = ""  # a digest of the file: the page's state of a dashboard starts over when its file changes
+    file: str = ""  # its path from the dashboards' directory; empty: opened from a disk, or not saved yet
+    twin: bool = False  # another file gives the same name in the same folder: the label says which one this is
+    extra: dict[str, Any] = field(default_factory=dict)  # what the file says that yamlboard does not know, saved back
+    grid: dict[str, Any] = field(default_factory=dict)  # and what it says of its grid
 
     @property
     def label(self) -> str:
         """``folder - name``, as the board lists reports; the name alone at the top level."""
-        return f"{self.folder} - {self.name}" if self.folder else self.name
+        label = f"{self.folder} - {self.name}" if self.folder else self.name
+        return f"{label} ({PurePosixPath(self.file).name})" if self.twin else label
 
 
 def _int(grid: Mapping[str, Any], name: str, default: int, lo: int, hi: int) -> int:
@@ -283,6 +302,8 @@ def load(text: str | bytes, base: Path | None = None, name: str = "", folder: st
         settings=read_settings(doc.get("settings")), variables=_variables(doc.get("variables")),
         colors=read_colors(doc.get("colors")),
         sig=hashlib.sha1(text if isinstance(text, bytes) else text.encode()).hexdigest()[:12],
+        extra={k: v for k, v in doc.items() if k not in KNOWN},
+        grid={k: v for k, v in grid.items() if k not in ("columns", "height")},
     )
 
 
@@ -306,7 +327,7 @@ def dump(d: Dashboard, cells: Sequence[Cell], columns: int, height: int, shared:
     doc: dict[str, Any] = {"yamlboard_dashboard": VERSION, "name": d.name}
     if d.description:
         doc["description"] = d.description
-    doc["grid"] = {"columns": columns, "height": height}
+    doc["grid"] = {"columns": columns, "height": height, **d.grid}
     if s := shared.to_dict():
         doc["settings"] = s
     if variables:
@@ -314,7 +335,29 @@ def dump(d: Dashboard, cells: Sequence[Cell], columns: int, height: int, shared:
     if colors := {f: dict(c) for f, c in (colors or {}).items() if c}:
         doc["colors"] = colors
     doc["cells"] = out
-    return doc
+    return {**doc, **d.extra}
+
+
+def with_view(cell: Cell, title: str | None, changed: Mapping[str, Any]) -> Cell:
+    """``cell`` with this title (None: the report's) and what ``changed`` sets of its view, as a file writes them. A
+    view of a file of its own is then written in the cell: the file, which other dashboards may use, stays as it is. What
+    is no cell stays as it is too."""
+    if not isinstance(cell.raw, Mapping):
+        return cell
+    raw = {k: v for k, v in cell.raw.items() if k != "title"} | ({"title": title} if title else {})
+    view = {**cell.view, **changed}
+    if changed:
+        raw |= {"report": cell.report, "view": view}
+    return replace(cell, title=title or None, view=view, raw=raw)
+
+
+def file_name(name: str, taken: Iterable[str]) -> str:
+    """The file for a new dashboard called ``name``: ``Sales by day`` is ``sales-by-day.json``, then
+    ``sales-by-day-2.json`` when a file of ``taken`` has it, whatever its case."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    stem = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:60].strip("-") or "dashboard"
+    held = {t.lower() for t in taken}
+    return next(f for n in itertools.count(1) if (f := f"{stem}{'' if n == 1 else f'-{n}'}.json") not in held)
 
 
 def load_dir(directory: str | Path) -> tuple[list[Dashboard], dict[str, str]]:
@@ -331,10 +374,13 @@ def load_dir(directory: str | Path) -> tuple[list[Dashboard], dict[str, str]]:
             text = path.read_text(encoding="utf-8")
             if _is_view(text):
                 continue
-            found.append(load(text, path.parent, path.stem, "" if rel.parent == Path() else rel.parent.as_posix()))
+            d = load(text, path.parent, path.stem, "" if rel.parent == Path() else rel.parent.as_posix())
+            found.append(replace(d, file=rel.as_posix()))
         except (OSError, DashboardError) as e:
             errors[str(path)] = f"{rel}: {e}"
-    return sorted(found, key=lambda d: (d.folder.lower(), d.name.lower())), errors
+    names = Counter(d.label for d in found)
+    found = [replace(d, twin=names[d.label] > 1) for d in found]
+    return sorted(found, key=lambda d: (d.folder.lower(), d.name.lower(), d.file)), errors
 
 
 def _is_view(text: str) -> bool:
@@ -377,7 +423,7 @@ class Plan:
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
     period_filter: q.Filter | None = None  # the dashboard's period, on a report without a range: one of ``filters``
-    mode: str = "Chart"  # "Map", "Gantt": the cell shows the report's map or schedule, as its view was saved on it
+    mode: str = "Chart"  # "Map", "Gantt", "Graph": the cell shows the report's own, as its view was saved on it
 
     @property
     def shown(self) -> list[q.Measure]:
@@ -498,10 +544,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     unapplied: list[str] = []
     if over.chart is not None:
         keys[f"{rid}:chart"] = over.chart
-    if over.hide_partial is not None:
-        keys[f"{rid}:hide_partial"] = over.hide_partial
-    if over.trim_empty is not None:
-        keys[f"{rid}:trim_empty"] = over.trim_empty
+    keys |= {f"{rid}:{flag}": mine for flag in FLAGS if (mine := getattr(over, flag)) is not None}
     picked = _variable_filters(keys, report, variables, unapplied)
     mine = keys.get(f"{rid}:colors", {})
     shared = {f: c for f, c in (colors or {}).items() if f in report.field_map or f == charts.MEASURE}
@@ -552,11 +595,13 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     row = setting("row", view.rows[0] if view.rows else None)
     offered = settings.measures(report)
     measures = [offered[a] for a in setting("measures", settings.default_measures(report))]
-    column = None if kind.one_dimension or len(measures) > 1 else setting("col", view.columns[0] if view.columns else None)
+    column = None if kind.one_dimension or kind.cards or len(measures) > 1 else setting("col", view.columns[0] if view.columns else None)
     if column == row:
         column = None
     filters = setting("filters", settings.view_filters(report))
     own = None if report.ranges else _period_filter(report, over, (row, column), unapplied)
+    if kind.cards:  # no group: the view's only told which date the dashboard's period filters
+        row = None
     if own and own.field in picked:  # the dashboard's filter on that date says more
         own = None
     if own:  # in place of what the view keeps of that date, not of what it leaves out
@@ -579,12 +624,21 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
 def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
     """What a cell draws: ``"Gantt"`` or ``"Map"`` when the report has one and the view was saved on it (without the
     Chart), or was never given rows, as the Reports page opens it; else ``"Chart"``. A view saved on several draws
-    one, the chart first: a cell is one picture."""
+    one, the chart first: a cell is one picture. ``"Graph"`` only when the view says so: before 1.11 a cell drew none, and
+    a dashboard keeps what it shows."""
     offered = [m for m, section in (("Gantt", report.gantt), ("Map", report.map)) if section]
     saved = keys.get(f"{report.id}:mode:advanced") or keys.get(f"{report.id}:mode:basic")
     if saved:
-        return "Chart" if "Chart" in saved else next((m for m in offered if m in saved), "Chart")
-    return "Chart" if report.view.rows or not offered else offered[0]
+        drawn = [*offered, *(["Graph"] if report.graph else [])]
+        return "Chart" if "Chart" in saved else next((m for m in drawn if m in saved), "Chart")
+    cards = keys.get(f"{report.id}:chart", report.view.chart).cards  # they need no row group to open on
+    return "Chart" if cards or report.view.rows or not offered else offered[0]
+
+
+def new_cell(report: Report) -> dict[str, Any]:
+    """A report as the editor puts it on a dashboard. One whose page opens on the Graph says so in its view."""
+    opens_on_graph = report.graph and not report.view.charted and not report.gantt
+    return {"report": report.id} | ({"view": {"views": {m: ["Graph"] for m in settings.MODES}}} if opens_on_graph else {})
 
 
 def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
@@ -631,6 +685,8 @@ def chart_title(p: Plan, report: Report) -> str:
     if p.mode == "Map":
         label = charts.measure_label(report, p.measures[0]) if p.measures else "Rows"
         return f"{label} by place"
+    if p.mode == "Graph":
+        return f"{charts.measure_label(report, p.measures[0]) if p.measures else 'Row count'} by link"
     return charts.title(report, p.shown, p.row, p.grains.get(p.row), p.column, p.grains.get(p.column))
 
 

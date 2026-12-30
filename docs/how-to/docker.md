@@ -26,7 +26,7 @@ docker run -d --name yamlboard -p 8501:8501 \
 |---|---|
 | `/reports` | The reports folder, with its `datasources.yml` (read-only is enough); `${VAR}` in it reads the container's environment (`-e`) |
 | `/app/.streamlit/secrets.toml` | The sign-in providers, with `access.yml` in the reports (see [Sign-in and rights](../concepts/sign-in.md)); leave it out without sign-in |
-| `/app/logs` | The [run log](run-log.md), which must be writable or the board does not start: a volume, or a folder uid 10001 can write to |
+| `/app/logs` | The [run log](run-log.md), which must be writable or the board does not start: a volume, or a folder uid 10001 can write to. Not needed with `-e YAMLBOARD_LOG_DIR=-`, which logs to [standard output only](run-log.md#in-a-container-standard-output-only) |
 
 ## Compose
 
@@ -55,8 +55,13 @@ volumes:
   mounted inside a read-only `/reports` fails to start when the folder has none.
 - `dev`, or `run` without a folder, listens on the container's `localhost`, which `-p` cannot reach: they are not
   usable from the host. Adding `--server.address=0.0.0.0` makes them reachable, and whoever reaches them runs SQL.
+- A password as a Docker secret, not a variable: write `${file:/run/secrets/pgpassword}` in `datasources.yml`
+  ([Secrets from files](../concepts/datasources.md#secrets-from-files)). The user of the image, uid 10001, must be able to
+  read it.
 - Other extras: `docker build --build-arg EXTRAS="postgres auth" -t yamlboard .`.
 - A database on the host is `host.docker.internal` from the container (on Linux, add
   `--add-host=host.docker.internal:host-gateway`).
+- How many readers one container holds: [Load of one replica](../reference/load.md).
+- Several containers behind a load balancer: see [Run several replicas on Kubernetes](kubernetes.md).
 - Put the board behind a TLS proxy for sign-in: the `redirect_uri` of `secrets.toml` is the public address plus
   `/oauth2callback`.

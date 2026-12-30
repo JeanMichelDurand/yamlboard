@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED = ROOT / "docs" / "schema" / "report.json"
 REPORTS = sorted(
     f for pattern in ("*.yml", "*.yaml") for f in (ROOT / "examples").rglob(pattern)
-    if isinstance(d := yaml.safe_load(f.read_text(encoding="utf-8")), dict) and "sql" in d
+    for d in yaml.safe_load_all(f.read_text(encoding="utf-8"))      # examples/kubernetes: several documents in a file
+    if isinstance(d, dict) and "sql" in d
 )
 
 
@@ -135,8 +136,10 @@ PLACES = {
     "ViewFilter": (lambda n: {**BASE, "view": {"filters": [n]}}, {"field": "a"}),
     "AxisDef": (lambda n: {**BASE, "view": {"axes": {"primary": n}}}, {}),
     "ShareDef": (lambda n: {**BASE, "result_columns": ["a"], "view": {"columns": ["a"], "share": n}}, {"values": ["x"]}),
+    "KpiDef": (lambda n: {**BASE, "view": {"kpi": n}}, {}),
     "MapDef": (lambda n: {**BASE, "map": n}, {"lat": "a", "lon": "a"}),
     "DataTest": (lambda n: {**BASE, "tests": [n]}, {"not_null": ["a"]}),
+    "AsReader": (lambda n: {**BASE, "tests": [{"row_count": {"max": 0}, "reader": n}]}, {"email": "a@example.com"}),
     "RowCount": (lambda n: {**BASE, "tests": [{"row_count": n}]}, {"min": 1}),
     "GraphDef": (lambda n: {**BASE, "graph": n}, {"source": "a", "target": "a"}),
     "GanttDef": (lambda n: {**BASE, "gantt": n}, {"start": "a", "end": "a", "label": "a"}),

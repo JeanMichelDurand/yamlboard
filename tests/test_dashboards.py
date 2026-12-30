@@ -1,4 +1,5 @@
 import json
+import shutil
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 from tests.conftest import EXAMPLES
 from yamlboard import dashboards, settings
 from yamlboard import query as q
+from yamlboard.dashboard_editor import Card
 from yamlboard.dashboards import Cell, DashboardError, Settings, Variable
 from yamlboard.engine import Workspace
 from yamlboard.schema import ChartType, Grain
@@ -317,21 +319,273 @@ def test_the_page_offers_the_dashboard_settings_and_applies_them(board):
     assert any("(week)" in c.value for c in board.caption)
 
 
-def test_the_page_edits_the_layout(board):
+# --- the editor on the page -------------------------------------------------------------------------------------
+# AppTest runs no JavaScript: ``arranged`` gives the page what the editor's browser side would send.
+
+@pytest.fixture
+def arranged(monkeypatch):
+    """Set ``arranged["to"]`` to a function of the layout given: its result is the editor's answer, once."""
+    from yamlboard import dashboard_editor
+
+    told = {}
+
+    def edit(layout, reports, worklist, key):
+        told["given"], told["reports"] = layout, reports
+        change = told.pop("to", None)
+        return change and change(layout)
+
+    monkeypatch.setattr(dashboard_editor, "edit", edit)
+    return told
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    """A folder of reports the board edits."""
+    shutil.copytree(EXAMPLES, tmp_path / "reports")
+    monkeypatch.setenv("YAMLBOARD_EDIT", "1")
+    return tmp_path / "reports"
+
+
+@pytest.fixture
+def editing_board(board, folder, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    return board.run()
+
+
+def report_card(key, report="sales"):
+    return Card("new-" + key, "Any", source=f"report:{report}")
+
+
+def saved(folder, name):
+    return json.loads((folder / "dashboards" / name).read_text(encoding="utf-8"))
+
+
+def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    assert at.title[0].value == "New dashboard" and at.button(key="dashboard:write").disabled
+    assert "None" not in [m.value.strip("`") for m in at.markdown]  # an expression alone on its line is written on the page
+    assert {"report:sales", "report:planning"} <= {c.key for c in arranged["reports"]}
+    arranged["to"] = lambda layout: replace(layout, cards=(report_card("1"), replace(report_card("2"), width=2)),
+                                            selected="new-1")
+    at.run()
+    d = at.session_state["dash:draft"].dashboard
+    prefix = f"dash:{d.label}:{d.sig}:"
+    chart = prefix + "cnew-1:e:"
+    at.text_input(key=chart + "title").set_value("By region").run()
+    at.selectbox(key=chart + "chart").set_value(ChartType.DONUT).run()
+    at.selectbox(key=chart + "row").set_value("region").run()
+    at.multiselect(key=chart + "measures").set_value(["count"]).run()
+    assert not at.exception and not at.error and len(charts_of(at)) == 2
+    assert "Row count by Region · Last year" in [c.value for c in at.caption]  # the preview
+    at.text_input(key=prefix + "name").set_value(" ").run()
+    at.button(key="dashboard:write").click().run()
+    assert any("give the dashboard a name" in m.value for m in [*at.error, *at.warning, *at.info])
+    assert not (folder / "dashboards/new-dashboard.json").exists()
+    at.text_input(key=prefix + "name").set_value("Sales, day by day").run()
+    at.button(key="dashboard:write").click().run()
+    assert not at.exception and at.title[0].value == "Sales, day by day"
+    assert at.toast[0].value == "Saved in dashboards/sales-day-by-day.json"
+    assert saved(folder, "sales-day-by-day.json")["cells"] == [
+        {"report": "sales", "view": {"row": "region", "measures": ["count"]}, "title": "By region",
+         "settings": {"chart": "donut"}}, {"report": "sales", "width": 2}]
+
+
+def test_an_existing_dashboard_is_edited(editing_board, arranged, folder):
+    at, file = editing_board, folder / "dashboards" / "overview.json"
+    before = json.loads(file.read_text())
+    file.write_text(json.dumps({**before, "team": "sales", "cells": [*before["cells"], {"report": "gone", "note": 1}]}))
+    view_file = (folder / "dashboards/views/sales-by-region.json").read_bytes()
+    at.run()
+    at.button(key="dashboard:edit").click().run()
+    assert at.button(key="dashboard:discard").label == "Close"
+    assert [c.title for c in arranged["given"].cards] == ["Sales", "Orders by product", "Database activity by wait class",
+                                                         "gone"]
+    arranged["to"] = lambda layout: replace(layout, cards=(
+        layout.cards[1], replace(layout.cards[0], width=2, height=600), layout.cards[3]), selected=layout.cards[0].key)
+    at.run()
+    assert at.button(key="dashboard:discard").label == "Yes, discard them"  # asked first, under Discard changes
+    column = next(s for s in at.selectbox if s.label == "Split by")
+    column.set_value("channel").run()
+    assert 600 in [json.loads(c.proto.spec)["height"] for c in charts_of(at)]
+    at.button(key="dashboard:write").click().run()
+    assert not at.exception and at.title[0].value == "Overview"
+    kept = saved(folder, "overview.json")
+    first = before["cells"][1]
+    assert kept["cells"][0] == first and kept["cells"][2] == {"report": "gone", "note": 1}  # a broken chart is kept
+    assert kept["cells"][1]["view"]["column"] == "channel" and kept["cells"][1]["view"]["row"] == "order_date"
+    assert (kept["cells"][1]["report"], kept["cells"][1]["width"], kept["cells"][1]["height"]) == ("sales", 2, 600)
+    assert kept["team"] == "sales" and kept["description"] == before["description"]
+    assert (folder / "dashboards/views/sales-by-region.json").read_bytes() == view_file  # others may use it
+
+
+def test_the_same_chart_twice_is_drawn_twice_with_plotly(editing_board, folder, monkeypatch):
+    pytest.importorskip("plotly")
+    monkeypatch.setenv("YAMLBOARD_CHARTS", "plotly")
+    cells = [{"report": "sales"}, {"report": "sales"}, {"report": "planning"}, {"report": "planning"}]
+    (folder / "dashboards" / "twice.json").write_text(doc(name="Twice", cells=cells))
+    editing_board.run()
+    editing_board.selectbox(key="dashboard").set_value("Twice").run()
+    assert not editing_board.exception and not editing_board.error
+    assert len(editing_board.get("plotly_chart")) == 4
+
+
+ODD = [
+    {"report": "sales", "note": "mine", "width": 2},
+    {"report": "gone", "title": "Gone", "settings": {"hide_partial": True, "trim_empty": True, "period": "last_7_days"}},
+    "junk", 3, None,
+    {"view": "views/missing.json", "height": 450, "title": "Missing"},
+    {"report": "sales", "settings": {"hide_partial": False, "period": "last_hour"}, "view": {"row": "region", "zzz": 1}}]
+
+
+def edit_odd(at, folder, **more):
+    """Open the editor on a dashboard with what the page cannot draw or does not know."""
+    given = {"yamlboard_dashboard": 1, "name": "Odd", "grid": {"columns": 2, "height": 300, "gap": 7},
+             "variables": [{"field": "region", "values": ["North"], "label": "Zone"}, {"field": "order_date", "label": "Day"}],
+             "cells": ODD, **more}
+    (folder / "dashboards" / "odd.json").write_text(json.dumps(given))
+    at.run()
+    at.selectbox(key="dashboard").set_value("Odd").run()
+    at.button(key="dashboard:edit").click().run()
+    d = at.session_state["dash:draft"].dashboard
+    return given, f"dash:{d.label}:{d.sig}:"
+
+
+def test_saving_keeps_what_the_page_does_not_know_or_cannot_draw(editing_board, arranged, folder):
+    at = editing_board
+    given, prefix = edit_odd(at, folder)
+    for card in arranged["given"].cards:  # looking at a chart's settings changes nothing
+        arranged["to"] = lambda layout, card=card: replace(layout, selected=card.key)
+        at.run()
+        assert not at.exception, card
+        assert (card.title in ("Sales",)) == any(t.label == "Title" for t in at.text_input), card
+    assert at.button(key="dashboard:discard").label == "Close"
+    at.text_input(key=prefix + "name").set_value("Odd 2").run()
+    at.button(key="dashboard:write").click().run()
+    assert not at.exception and saved(folder, "odd.json") == {**given, "name": "Odd 2"}
+
+
+def test_what_is_no_chart_does_not_stop_a_title_from_being_saved():
+    junk = dashboards.load(doc(cells=["junk"])).cells[0]
+    assert dashboards.with_view(junk, "Hello", {"row": "region"}) == junk
+
+
+def test_a_period_picked_to_read_is_not_written(editing_board, arranged, folder):
+    at, before = editing_board, saved(folder, "overview.json")
+    at.selectbox(key=overview_prefix_of(at) + "period").set_value("last_7_days").run()
+    at.button(key="dashboard:edit").click().run()
+    prefix = overview_prefix_of(at)
+    assert at.selectbox(key=prefix + "period").value != "last_7_days"
+    assert at.button(key="dashboard:discard").label == "Close"
+    at.text_input(key=prefix + "description").set_value("New").run()
+    at.button(key="dashboard:write").click().run()
+    assert saved(folder, "overview.json") == {**before, "description": "New"}
+
+
+def overview_prefix_of(at) -> str:
+    return next(s.key for s in at.selectbox if s.label == "Period" and s.key.startswith("dash:")).removesuffix("period")
+
+
+def test_a_copy_that_was_not_written_the_first_time_keeps_its_name(editing_board, arranged, folder, monkeypatch):
+    from yamlboard import editing
+
+    at, file, write = editing_board, folder / "dashboards" / "overview.json", editing.save
+    at.button(key="dashboard:edit").click().run()
+    file.write_text(file.read_text().replace("at a glance", "today"))
+    at.button(key="dashboard:write").click().run()
+
+    def full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(editing, "save", full)
+    at.button(key="dashboard:copy").click().run()
+    assert "disk full" in at.error[0].value
+    monkeypatch.setattr(editing, "save", write)
+    at.button(key="dashboard:copy").click().run()
+    assert at.title[0].value == "Overview (copy)" == saved(folder, "overview-copy.json")["name"]
+
+
+def test_reports_of_the_same_title_are_told_apart(editing_board, arranged):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    notes = {c.key: (c.title, c.note) for c in arranged["reports"]}
+    assert notes["report:sales"] == ("Sales", "")
+    assert notes["report:pg-activity"] == ("Database activity", "pg-activity")
+
+
+def test_closing_the_editor_writes_nothing(editing_board, arranged, folder):
+    at, file = editing_board, folder / "dashboards" / "overview.json"
+    before = file.read_bytes()
+    at.button(key="dashboard:edit").click().run()
+    arranged["to"] = lambda layout: replace(layout, cards=layout.cards[:1])
+    at.run()
+    assert len(charts_of(at)) == 1
+    at.button(key="dashboard:discard").click().run()
+    assert len(charts_of(at)) == 3 and at.title[0].value == "Overview" and file.read_bytes() == before
+
+
+def test_a_file_someone_else_changed_is_not_overwritten(editing_board, arranged, folder):
+    at, file = editing_board, folder / "dashboards" / "overview.json"
+    at.button(key="dashboard:edit").click().run()
+    arranged["to"] = lambda layout: replace(layout, cards=layout.cards[:2])
+    at.run()
+    theirs = file.read_text().replace("at a glance", "today")
+    file.write_text(theirs)
+    at.button(key="dashboard:write").click().run()
+    assert any("changed by someone else" in w.value for w in at.warning) and len(charts_of(at)) == 2
+    at.button(key="dashboard:copy").click().run()
+    assert file.read_text() == theirs and len(saved(folder, "overview-copy.json")["cells"]) == 2
+    assert at.title[0].value == "Overview (copy)"
+
+
+def test_without_edit_the_dashboard_is_downloaded(board, arranged):
     board.run()
-    prefix = overview_prefix()
-    board.toggle(key=prefix + "edit").set_value(True).run()
-    assert not board.exception
-    order = [k for k, _, _ in board.session_state[prefix + "layout"]]
-    board.button(key=prefix + f"c{order[0]}:right").click().run()
-    assert [k for k, _, _ in board.session_state[prefix + "layout"]][:2] == [order[1], order[0]]
-    board.selectbox(key=prefix + f"c{order[2]}:height").set_value(600).run()
-    assert board.session_state[prefix + "layout"][2][2] == 600
-    assert 600 in [json.loads(c.proto.spec)["height"] for c in charts_of(board)]
-    board.button(key=prefix + f"c{order[2]}:remove").click().run()
-    assert len(charts_of(board)) == 2
-    board.button(key=prefix + "reset").click().run()
-    assert len(charts_of(board)) == 3 and not board.exception
+    before = {p: p.read_bytes() for p in DASHBOARDS.rglob("*.json")}
+    board.button(key="dashboard:edit").click().run()
+    assert not board.exception and "dashboard:write" not in [b.key for b in board.button]
+    [download] = [b for b in board.get("download_button") if b.proto.label == "Download"]
+    assert not download.proto.disabled
+    assert {p: p.read_bytes() for p in DASHBOARDS.rglob("*.json")} == before
+
+
+def test_a_report_is_sent_to_a_dashboard(editing_board, arranged, folder):
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        import streamlit as st
+
+        from yamlboard import board, drafts
+
+        report = board.workspace().reports["sales"]
+        st.session_state.setdefault("sales:chart", "bar")
+        st.session_state.setdefault("sales:row", "region")
+        drafts.send_to_dashboard(st, report)
+        st.json(st.session_state.get(drafts.INCOMING, []))
+
+    at = AppTest.from_function(page, default_timeout=60).run()
+    assert at.selectbox[0].options[0] == "A new dashboard" and "Overview" in at.selectbox[0].options
+    at.selectbox[0].set_value("Overview").run()
+    at.button(key="yb:send:sales:add").click().run()  # its page switch has no page to go to in this test
+    draft, sent = at.session_state["dash:draft"], at.session_state["dash:incoming"]
+    assert sent == [{"report": "sales", "title": None, "view": {"chart": "bar", "row": "region"}, "settings": {}}]
+    editing_board.session_state["dash:draft"], editing_board.session_state["dash:incoming"] = draft, sent
+    editing_board.run()
+    assert not editing_board.exception and len(charts_of(editing_board)) == 4
+    given = arranged["given"]
+    assert (given.cards[-1].kind, given.selected) == ("bar", given.cards[-1].key)
+
+
+def test_two_dashboards_of_the_same_name_are_both_listed(tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / f"{name}.json").write_text(doc(name="Same"))
+    assert [d.label for d in dashboards.load_dir(tmp_path)[0]] == ["Same (a.json)", "Same (b.json)"]
+
+
+@pytest.mark.parametrize("name, taken, file", [
+    ("Sales by day", [], "sales-by-day.json"), ("Été / hiver", ["ETE-HIVER.json"], "ete-hiver-2.json"),
+    ("../../etc", [], "etc.json"), ("日本", [], "dashboard.json"), ("x" * 200, [], "x" * 60 + ".json")])
+def test_a_new_dashboard_s_file_name(name, taken, file):
+    assert dashboards.file_name(name, taken) == file
 
 
 def test_a_custom_period_being_picked_is_not_saved():
@@ -352,8 +606,6 @@ def test_custom_dates_the_report_rules_refuse_are_not_applied(reports):
 
 
 def test_back_to_the_dashboard_drops_the_chart_own_file_settings(board, tmp_path, monkeypatch):
-    import shutil
-
     shutil.copytree(EXAMPLES, tmp_path / "r")
     (tmp_path / "r" / "dashboards" / "overview.json").write_text(doc(
         settings={"grain": "month"}, cells=[{"report": "sales", "view": {"row": "order_date"},
@@ -413,8 +665,6 @@ def test_the_dashboard_colours_are_saved():
 
 
 def test_the_page_colours_a_value_on_every_chart(board, tmp_path, monkeypatch):
-    import shutil
-
     shutil.copytree(EXAMPLES, tmp_path / "r")
     (tmp_path / "r" / "dashboards" / "overview.json").write_text(doc(cells=[
         {"view": "views/sales-by-region.json"}, {"report": "sales", "view": {"chart": "pie", "row": "region"}}]))
@@ -431,7 +681,7 @@ def test_the_page_colours_a_value_on_every_chart(board, tmp_path, monkeypatch):
     assert north() == ["#d00000", "#d00000"]                                   # the first view's, on the pie too
     d = dashboards.load_dir(tmp_path / "r" / "dashboards")[0][0]
     prefix = f"dash:{d.label}:{d.sig}:"
-    board.toggle(key=prefix + "edit").set_value(True).run()
+    board.button(key="dashboard:edit").click().run()
     board.selectbox(key=prefix + "color_field").set_value("region").run()
     board.selectbox(key=prefix + "color_value:region").set_value("North").run()
     board.color_picker(key=prefix + "color:region:North:#d00000").pick("#123456").run()
@@ -468,8 +718,6 @@ def test_a_cell_draws_the_map_its_view_was_saved_on(reports):
 
 @pytest.mark.parametrize("mode, points", [("aggregate", False), ("auto", True)])
 def test_the_dashboard_page_draws_a_map_cell(tmp_path, monkeypatch, mode, points):
-    import shutil
-
     from streamlit.testing.v1 import AppTest
 
     from yamlboard import maps
@@ -517,8 +765,6 @@ def test_a_filter_is_said_as_the_cell_shows_it(reports):
 
 
 def test_a_cell_says_its_own_filters(tmp_path, monkeypatch):
-    import shutil
-
     from streamlit.testing.v1 import AppTest
 
     reports_dir = tmp_path / "reports"
@@ -554,8 +800,6 @@ def test_a_variable_on_a_date_field_filters_each_chart_between_its_days(reports)
 
 
 def test_the_page_filters_every_cell_on_a_date_variable(tmp_path, monkeypatch):
-    import shutil
-
     from streamlit.testing.v1 import AppTest
 
     reports_dir = tmp_path / "reports"
@@ -580,8 +824,6 @@ def test_the_page_filters_every_cell_on_a_date_variable(tmp_path, monkeypatch):
 
 
 def test_a_date_variable_written_as_timestamps_or_badly_does_not_stop_the_page(tmp_path, monkeypatch):
-    import shutil
-
     from streamlit.testing.v1 import AppTest
 
     reports_dir = tmp_path / "reports"
@@ -602,3 +844,71 @@ def test_a_date_variable_written_as_timestamps_or_badly_does_not_stop_the_page(t
         picker = next(s for s in at.sidebar.selectbox if s.label == "Dashboard")
         picker.select(next(o for o in picker.options if o.endswith(name))).run()
         assert at.title[0].value == name and not at.exception, name
+
+
+def test_a_dashboard_chart_sorts_its_bars_by_value(folder):
+    text = doc(cells=[{"report": "sales", "settings": {"sort_by_value": True}}, {"report": "sales"}])
+    d = dashboards.load(text, folder)
+    reports = Workspace.open(EXAMPLES).reports
+    assert [dashboards.plan(c, reports["sales"], c.settings).fmt.sort_by_value for c in d.cells] == [True, False]
+    assert d.cells[0].settings.to_dict() == {"sort_by_value": True}
+
+
+# --- graphs --------------------------------------------------------------------------------------------------------
+
+CHAIN = """id: {id}
+title: {id}
+sql: select * from (values ('b', 'a', 'waiting', 30), ('c', 'b', 'waiting', 20), ('d', 'c', 'waiting', 10)) t(s, t, k, n) where n > {over}
+result_columns:
+  - {{name: s, filterable: true}}
+  - {{name: t}}
+  - {{name: k}}
+  - {{name: n, type: integer, measures: [max]}}
+graph: {{source: s, target: t, source_kind: k}}
+view: {{measures: [{{field: n, aggregation: max}}]}}
+"""
+ON_GRAPH = {"views": {"basic": ["Graph"]}}
+
+
+@pytest.fixture
+def chains(folder):
+    for name, over in (("chain", 0), ("nobody", 99)):
+        (folder / f"{name}.yml").write_text(CHAIN.format(id=name, over=over), encoding="utf-8")
+    return folder
+
+
+def test_a_cell_is_a_graph_only_when_its_view_says_so(chains):
+    report = Workspace.open(chains).reports["chain"]
+    def mode(view):
+        return dashboards.plan(Cell("chain", view=view), report).mode
+    assert [mode(v) for v in ({}, ON_GRAPH, {"views": {"basic": ["Chart", "Graph"]}})] == ["Chart", "Graph", "Chart"]
+    # a report whose page opens on the graph says so when it is added; another one says nothing
+    assert dashboards.new_cell(report) == {"report": "chain", "view": {"views": {"basic": ["Graph"], "advanced": ["Graph"]}}}
+    assert dashboards.new_cell(Workspace.open(chains).reports["sales"]) == {"report": "sales"}
+
+
+def test_a_dashboard_draws_a_graph_and_says_when_nobody_waits(board, chains, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(chains))
+    (chains / "dashboards" / "locks.json").write_text(doc(name="Locks", cells=[
+        {"report": "chain", "view": ON_GRAPH}, {"report": "nobody", "view": ON_GRAPH}, {"report": "chain"}]))
+    board.run()
+    board.selectbox(key="dashboard").set_value("Locks").run()
+    assert not board.exception and not board.error and not board.main.warning
+    drawn = board.get("graphviz_chart")
+    assert len(drawn) == 1 and drawn[0].proto.spec.count("->") == 3   # the third cell shows its number, as before
+    assert "Max of n by link" in [c.value for c in board.caption]
+    assert sum("No links to show" in m.value for m in board.markdown) == 1 and len(board.metric) == 1
+
+
+def test_a_graph_added_in_the_editor_is_saved_as_one(chains, editing_board, arranged):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    arranged["to"] = lambda layout: replace(layout, cards=(report_card("1", "chain"),), selected="new-1")
+    at.run()
+    assert not at.exception and at.get("graphviz_chart")
+    shown = next(s for s in at.get("button_group") if s.label == "Show")
+    assert shown.value == "Graph"
+    at.button(key="dashboard:write").click().run()
+    assert not at.exception
+    cell = saved(chains, "my-dashboard.json")["cells"][0]
+    assert cell["report"] == "chain" and cell["view"]["views"]["basic"] == ["Graph"]

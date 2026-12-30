@@ -1,0 +1,61 @@
+# From pg_stat_statements, for all the server's databases. Its times are elapsed (waits included): PostgreSQL gives no
+# CPU figure in SQL. The view reads its text file once per run: on a server with thousands of long statements it is the
+# heaviest report of the pack with "Databases".
+id: pg_statements
+title: Heaviest statements (execution time)
+description: Where the execution time went since the counters were reset. Elapsed time, not CPU
+rights: [dba]
+sql: |
+  select t.*,
+    row_number() over (order by t.total_seconds desc, t.query_id) as time_rank,
+    round(100 * t.total_seconds / nullif(sum(t.total_seconds) over (), 0), 2) as percent_of_time
+  from (
+    select cast(s.queryid as text) as query_id,
+      coalesce(d.datname, '(dropped)') as database_name,
+      coalesce(r.rolname, '(dropped)') as user_name,
+      left(regexp_replace(s.query, '\s+', ' ', 'g'), 60) as statement,
+      s.calls,
+      round(cast(s.total_exec_time / 1000 as numeric), 3) as total_seconds,
+      round(cast(s.mean_exec_time as numeric), 2) as mean_ms,
+      round(cast(s.max_exec_time as numeric), 2) as max_ms,
+      s.rows as rows_returned,
+      s.shared_blks_hit as blocks_from_cache,
+      s.shared_blks_read as blocks_read,
+      s.temp_blks_written as temp_blocks_written,
+      round(s.wal_bytes / 1048576, 1) as wal_mb,
+      (select i.stats_reset at time zone 'UTC' from pg_stat_statements_info i) as counted_since,
+      left(s.query, 4000) as sql_text
+    from pg_stat_statements s
+    left join pg_database d on d.oid = s.dbid
+    left join pg_roles r on r.oid = s.userid
+    where s.calls > 0
+  ) t
+result_columns:
+  - {name: time_rank, label: Rank by time, type: integer, filterable: true, measures: []}
+  - {name: statement, label: Statement, filterable: true, groupable_rows: true}
+  - {name: total_seconds, label: Total execution time (s), type: number, filterable: true, measures: [sum]}
+  - {name: percent_of_time, label: Share of all execution time (%), type: number, filterable: true, measures: [sum]}
+  - {name: calls, label: Calls, type: integer, filterable: true, measures: [sum]}
+  - {name: mean_ms, label: Mean time (ms), type: number, filterable: true, measures: [max]}
+  - {name: max_ms, label: Longest (ms), type: number, filterable: true, measures: [max]}
+  - {name: rows_returned, label: Rows, type: integer, measures: [sum]}
+  - {name: blocks_from_cache, label: Blocks found in cache, type: integer, measures: [sum]}
+  - {name: blocks_read, label: Blocks read, type: integer, filterable: true, measures: [sum]}
+  - {name: temp_blocks_written, label: Temporary blocks written, type: integer, filterable: true, measures: [sum]}
+  - {name: wal_mb, label: WAL written (MB), type: number, filterable: true, measures: [sum]}
+  - {name: database_name, label: Database, filterable: true, groupable: true}
+  - {name: user_name, label: User, filterable: true, groupable: true}
+  - {name: counted_since, label: Counters last reset, type: timestamp}
+  - {name: query_id, label: Query id, filterable: true, groupable_rows: true}
+  - {name: sql_text, label: SQL text}
+view:
+  rows: [statement]
+  measures: [{field: total_seconds, aggregation: sum}]
+  chart: bar
+  filters:
+    - {field: time_rank, op: between, values: [1, 20]}   # the 20 heaviest; remove it to see all
+readme: |
+  <p><b>This is execution time, not CPU.</b> It is the time each statement took from start to end, waits for disk and locks
+  included. PostgreSQL has no CPU figure in SQL: read the processor from the operating system or your monitoring.</p>
+  <p>The counters add up from the date in <i>Counters last reset</i>. The least used statements are dropped when the list
+  is full (<code>pg_stat_statements.max</code>). A statement counts when it ends: one still running is not here.</p>

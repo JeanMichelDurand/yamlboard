@@ -1,0 +1,107 @@
+# Every index of the connected database, from the catalog and the counters. No table is read.
+# pg_get_expr and pg_get_indexdef wait for a table someone else has locked, so the conditions are compared as they are
+# stored (without the position in the text), and the definition is left out while the table is locked.
+id: pg_indexes
+title: Indexes
+description: Unused, duplicate, redundant and invalid indexes, and the largest ones, in the connected database
+rights: [dba]
+sql: |
+  with i as materialized (
+    select x.*, c.relname as index_name, c.relpages, c.relam, a.amname, tc.relname as table_name, n.nspname,
+      cast(x.indkey as text) || ' ' as keys,
+      cast(x.indclass as text) || ' ' as classes,
+      cast(x.indcollation as text) || ' ' as collations,
+      cast(x.indoption as text) || ' ' as options,
+      coalesce(regexp_replace(cast(x.indpred as text), '.location -?[0-9]+', '', 'g'), '') as predicate,
+      coalesce(regexp_replace(cast(x.indexprs as text), '.location -?[0-9]+', '', 'g'), '') as expressions,
+      k.conindid is not null as backs_constraint
+    from pg_index x
+    join pg_class c on c.oid = x.indexrelid and c.relkind = 'i'
+    join pg_class tc on tc.oid = x.indrelid and tc.relkind in ('r', 'm')
+    join pg_am a on a.oid = c.relam
+    join pg_namespace n on n.oid = tc.relnamespace
+    left join (select distinct conindid from pg_constraint where contype in ('p', 'u', 'x')) k on k.conindid = x.indexrelid
+    where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
+  ),
+  locked as materialized (
+    select distinct l.relation from pg_locks l
+    where l.mode = 'AccessExclusiveLock' and l.locktype = 'relation'
+      and l.database = (select d.oid from pg_database d where d.datname = current_database())
+  ),
+  -- one join per table, then the tests on each pair: 20,000 indexes took over 30 s with a search per index
+  pairs as (
+    select i.indexrelid,
+      -- of two alike, the one that backs a constraint stays, else the older
+      min(j.index_name) filter (where j.keys = i.keys and j.indnkeyatts = i.indnkeyatts and j.classes = i.classes
+        and j.collations = i.collations and j.options = i.options and j.predicate = i.predicate
+        and j.expressions = i.expressions and j.indisunique = i.indisunique
+        and (j.backs_constraint, -cast(j.indexrelid as bigint)) > (i.backs_constraint, -cast(i.indexrelid as bigint)))
+        as same_as,
+      min(j.index_name) filter (where i.amname = 'btree' and not i.indisunique and i.expressions = ''
+        and i.indnatts = i.indnkeyatts and j.indnkeyatts >= i.indnkeyatts and (j.indnatts > i.indnatts or j.indisunique)
+        and starts_with(j.keys, i.keys) and starts_with(j.classes, i.classes)
+        and starts_with(j.collations, i.collations) and starts_with(j.options, i.options)
+        and (j.predicate = '' or j.predicate = i.predicate)) as covered_by
+    from i
+    join i j on j.indrelid = i.indrelid and j.relam = i.relam and j.indexrelid <> i.indexrelid and j.indisvalid
+    group by i.indexrelid
+  ),
+  found as (
+    select i.*, s.idx_scan, p.same_as, p.covered_by,
+      exists (select 1 from pg_constraint f
+              where f.contype = 'f' and f.conrelid = i.indrelid and i.indpred is null
+                and (cast(string_to_array(trim(i.keys), ' ') as int2[]))[1:cardinality(f.conkey)] @> f.conkey
+                and i.indnkeyatts >= cardinality(f.conkey)) as backs_foreign_key
+    from i
+    left join pairs p on p.indexrelid = i.indexrelid
+    left join pg_stat_user_indexes s on s.indexrelid = i.indexrelid
+  )
+  select quote_ident(f.nspname) || '.' || quote_ident(f.table_name) as table_name,
+    f.index_name,
+    case when p.index_relid is not null then 'Being built'
+         when not f.indisvalid then 'Invalid'
+         when f.same_as is not null and not f.backs_constraint then 'Duplicate'
+         when f.covered_by is not null and not f.backs_constraint and not f.indisreplident then 'Redundant'
+         when f.idx_scan = 0 and not f.indisunique and not f.backs_constraint and not f.indisreplident then 'Unused'
+         else 'Nothing found' end as finding,
+    case when f.indisvalid and not f.backs_constraint and not f.indisreplident then coalesce(f.same_as, f.covered_by) end
+      as covered_by,
+    round(cast(f.relpages as numeric) * cast(current_setting('block_size') as int) / 1048576, 1) as size_mb,
+    row_number() over (order by f.relpages desc, f.indexrelid) as size_rank,
+    f.idx_scan as scans,
+    (select d.stats_reset at time zone 'UTC' from pg_stat_database d where d.datname = current_database()) as counted_since,
+    f.indisunique as is_unique,
+    f.backs_constraint,
+    f.backs_foreign_key,
+    case when f.indrelid in (select l.relation from locked l) or f.indexrelid in (select l.relation from locked l)
+         then '(the table is locked)' else pg_get_indexdef(f.indexrelid) end as definition
+  from found f
+  left join pg_stat_progress_create_index p on p.index_relid = f.indexrelid
+result_columns:
+  - {name: finding, label: Finding, filterable: true, groupable: true,
+     colors: {Invalid: "#c02800", Duplicate: "#eb6834", Redundant: "#eda100", Unused: "#2a78d6", Being built: "#1baf7a",
+              Nothing found: "#b8c0c8"}}
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: index_name, label: Index, filterable: true, groupable: true}
+  - {name: covered_by, label: Same or covered by}
+  - {name: size_mb, label: Size (MB), type: number, filterable: true, measures: [sum, max]}
+  - {name: scans, label: Scans since the counters started, type: integer, filterable: true, measures: [sum]}
+  - {name: counted_since, label: Counters last reset, type: timestamp}
+  - {name: is_unique, label: Unique, type: boolean, filterable: true}
+  - {name: backs_constraint, label: Backs a key or constraint, type: boolean, filterable: true}
+  - {name: backs_foreign_key, label: Helps a foreign key, type: boolean, filterable: true}
+  - {name: size_rank, label: Rank by size, type: integer, filterable: true, measures: []}
+  - {name: definition, label: Definition}
+view:
+  rows: [finding]
+  measures: [{field: size_mb, aggregation: sum}, {field: "*", chart: line, axis: secondary}]
+  chart: column
+readme: |
+  <p><b>Unused</b>: no scan since the counters started. An empty date means they were never reset. Before you drop an
+  index, make sure they cover a full business cycle (a month end, a year end), and look at each replica: its scans are
+  counted there, not here. An index that helps a foreign key also speeds up deletes on the parent table.</p>
+  <p><b>Duplicate</b>: the same columns, order, options and condition as another index. <b>Redundant</b>: its columns are the
+  first columns of another index. The narrower one can still be faster, so test. <b>Invalid</b>: a
+  <code>create index concurrently</code> that failed; it costs writes and serves no query.</p>
+  <p>Sizes are those of the last vacuum or analyze of the table.</p>
+  <p>Unique indexes and those behind a constraint are never called unused: they enforce a rule.</p>

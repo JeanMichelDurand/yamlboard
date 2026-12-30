@@ -1,0 +1,74 @@
+"""Bar charts in a browser: every bar has its label. Runs with YAMLBOARD_TEST_BROWSER set, as CI does."""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+import pytest
+
+pytestmark = pytest.mark.browser
+REPORT = """id: r{n}
+title: R{n}
+sql: select 'event ' || lpad(cast(i as varchar), 2, '0') as ev, (i * 37) % 23 + 1 as n from range({n}) t(i)
+result_columns:
+  - {{name: ev, groupable: true}}
+  - {{name: n, type: integer, measures: [sum]}}
+view: {{rows: [ev], measures: [{{field: n, aggregation: sum}}], chart: bar, sort_by_value: true}}
+"""
+BARS = (12, 22, 45)
+LABELS = """() => [...document.querySelectorAll('svg')].map(s => [...s.querySelectorAll('text')].filter(
+  t => /^event/.test(t.textContent) && getComputedStyle(t).opacity !== '0').sort(
+  (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map(t => t.textContent)).filter(l => l.length)"""
+
+
+@pytest.fixture(params=["vega", "plotly"])
+def board(request, tmp_path):
+    if request.param == "plotly":
+        pytest.importorskip("plotly")
+    for n in BARS:
+        (tmp_path / f"r{n}.yml").write_text(REPORT.format(n=n), encoding="utf-8")
+    (tmp_path / "dashboards").mkdir()
+    (tmp_path / "dashboards" / "d.json").write_text(json.dumps(
+        {"yamlboard_dashboard": 1, "name": "D", "grid": {"columns": 2, "height": 300}, "cells": [{"report": f"r{n}"} for n in BARS]}))
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    log = tmp_path / "board.log"
+    with log.open("w") as out:
+        app = subprocess.Popen(
+            [sys.executable, "-m", "yamlboard", "run", str(tmp_path), "--log-dir", str(tmp_path / "logs"), f"--server.port={port}",
+             "--server.address=127.0.0.1", "--server.headless=true"], stdout=out, stderr=out,
+            env={**os.environ, "YAMLBOARD_CHARTS": request.param})
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        for _ in range(300):
+            try:
+                direct.open(f"{url}/_stcore/health", timeout=1).close()
+                break
+            except OSError:
+                assert app.poll() is None, log.read_text()
+                time.sleep(0.1)
+        yield url
+    finally:
+        app.terminate()
+        app.wait(10)
+
+
+def test_every_bar_of_a_dashboard_chart_has_its_label_highest_first(board):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = getattr(p, os.environ["YAMLBOARD_TEST_BROWSER"]).launch()
+        page = browser.new_page()
+        page.goto(f"{board}/dashboard")
+        until, drawn = time.monotonic() + 30, []
+        while [len(names) for names in drawn] != list(BARS) and time.monotonic() < until:
+            page.wait_for_timeout(100)
+            drawn = page.evaluate(LABELS)
+        browser.close()
+    for n, names in zip(BARS, drawn, strict=True):
+        assert names == [f"event {i:02}" for i in sorted(range(n), key=lambda i: -((i * 37) % 23 + 1))]

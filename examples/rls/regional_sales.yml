@@ -15,6 +15,15 @@ sql: |
     from range(0, 20000) t(i)
   )
   where region in (:reader_regions)   -- the reader's values, bound one by one; none: no rows
+tests:                                # yamlboard test examples/rls: each runs as a reader access.yml knows
+  - reader: {email: ana@example.com}
+    sees: {region: [North]}           # exactly these regions, and a row of each
+  - reader: {email: someone@hq.example.com}
+    sees: {region: [North, South, East, West]}
+  - reader: {email: nobody@example.com}
+    row_count: {max: 0}               # no rule matches: nothing
+  - reader: {values: {regions: [South, East]}}   # the SQL alone, without access.yml
+    sees: {region: [South, East]}
 result_columns:
   - name: order_date
     type: date

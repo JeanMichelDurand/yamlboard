@@ -1,0 +1,57 @@
+# Where the server's CPU went since the instance started, from GV$OSSTAT and GV$SYS_TIME_MODEL. One figure per part: these
+# views have no history. For the last hour, minute by minute: licence_to_confirm/cpu_history.yml.
+id: ora_cpu
+title: CPU since startup
+description: The server's processor time since the instance started, by who used it. An average, not the load now
+rights: [dba]
+cache: 1m
+sql: |
+  with os as (
+    select o.inst_id,
+      max(case when o.stat_name = 'BUSY_TIME' then o.value end) / 100 as busy,
+      max(case when o.stat_name = 'IDLE_TIME' then o.value end) / 100 as idle,
+      max(case when o.stat_name = 'NUM_CPUS' then o.value end) as cpus,
+      max(case when o.stat_name = 'LOAD' then o.value end) as load_now
+    from gv$osstat o group by o.inst_id
+  ),
+  db as (
+    select m.inst_id,
+      max(case when m.stat_name = 'DB CPU' then m.value end) / 1000000 as sessions,
+      max(case when m.stat_name = 'background cpu time' then m.value end) / 1000000 as background
+    from gv$sys_time_model m group by m.inst_id
+  )
+  select p.inst_id as instance, p.used_by,
+    round(p.seconds / 3600, 2) as cpu_hours,
+    round(100 * p.seconds / nullif(p.busy + p.idle, 0), 2) as percent_of_cpu,
+    p.cpus, round(p.load_now, 2) as load_now,
+    cast(sys_extract_utc(systimestamp) as date) - (sysdate - i.startup_time) as started_at
+  from (
+    select os.*, 'Database sessions' as used_by, db.sessions as seconds from os join db on db.inst_id = os.inst_id
+    union all
+    select os.*, 'Database background', db.background from os join db on db.inst_id = os.inst_id
+    union all
+    select os.*, 'Other processes', greatest(os.busy - db.sessions - db.background, 0)
+    from os join db on db.inst_id = os.inst_id
+    union all
+    select os.*, 'Idle', os.idle from os
+  ) p
+  join gv$instance i on i.inst_id = p.inst_id
+result_columns:
+  - {name: used_by, label: Used by, filterable: true, groupable: true,
+     colors: {Database sessions: "#008300", Database background: "#1baf7a",
+              Other processes: "#eda100", Idle: "#b8c0c8"}}
+  - {name: percent_of_cpu, label: Share of CPU time (%), type: number, filterable: true, measures: [sum]}
+  - {name: cpu_hours, label: Processor hours, type: number, measures: [sum]}
+  - {name: instance, label: Instance, type: integer, filterable: true, groupable: true, measures: []}
+  - {name: cpus, label: Processors, type: integer, measures: [max]}
+  - {name: load_now, label: Load now (processes running or waiting to), type: number, measures: [max]}
+  - {name: started_at, label: Instance started, type: timestamp}
+view:
+  rows: [used_by]
+  measures: [{field: percent_of_cpu, aggregation: sum}]
+  chart: bar
+readme: |
+  <p>An average since the instance started: a peak this morning does not show. <i>Load now</i> is the only figure of the moment. In a
+  pluggable database, the first two are that one's, and the other pluggable databases are in <i>Other processes</i>. Oracle counts
+  CPU when a call ends, and the start of the server can come before the instance's: read the shares as rough.</p>
+  <p>Which statements use it: <i>Heaviest SQL</i>. Which sessions: the CPU column of <i>Sessions</i>.</p>

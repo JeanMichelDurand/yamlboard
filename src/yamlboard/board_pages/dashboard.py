@@ -1,9 +1,12 @@
 """The Dashboards page: a grid of charts, each a report seen through a saved view (see ``dashboards.py``).
 
 Above the grid, the dashboard's settings (period, grain) and variables, for every chart; on each chart, its own
-(:material/tune:), over the dashboard's. *Edit layout* moves, sizes and removes the charts, sets the grid, picks
-the variables, and gives a value its colour on every chart (:material/palette:); the save icon writes the dashboard as the page shows it. The page keeps them per dashboard file, and
-starts over when the file changes or with *Reset*.
+(:material/tune:), over the dashboard's. The page keeps them per dashboard file, and starts over when the file changes
+or with *Reset*.
+
+*New dashboard* and *Edit* open the editor (``dashboard_editor``) above the charts: it adds, moves, sizes and removes
+them, and the chart selected in it shows its settings. *Save* writes the file where the board edits its files
+(``yamlboard run --edit``), else the dashboard is downloaded.
 
 The grid is drawn whole first, each cell's title and a slot of the chart's height; the cells' queries then run
 side by side (a DuckDB file's one at a time, see ``engine.run``), and each chart fills its slot as its result
@@ -13,6 +16,7 @@ comes. Drawn cell after cell, the page grew one chart at a time, each waiting fo
 from __future__ import annotations
 
 import threading
+import uuid
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
@@ -24,10 +28,26 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
-from yamlboard import chart_engine, charts, dashboards, gantt, logs, maps, settings, times
+from yamlboard import (
+    chart_engine,
+    charts,
+    dashboard_editor,
+    dashboards,
+    drafts,
+    editing,
+    gantt,
+    graphs,
+    kpi,
+    logs,
+    maps,
+    report_state,
+    settings,
+    times,
+)
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
+    RIGHTS,
     dashboards_dir,
     db_error,
     fetch,
@@ -42,6 +62,7 @@ from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings
 from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when
 from yamlboard.schema import ChartType, Grain, Report
+from yamlboard.sort_table import NumberFormat
 from yamlboard.sources import dialect_at
 
 UPLOADED = "\0opened"  # the option of a dashboard opened from the reader's disk; no file is named so
@@ -51,7 +72,8 @@ CUSTOM = settings.CUSTOM
 HEIGHT_STEPS = (150, 200, 250, 320, 400, 500, 600, 800, 1000, 1200)  # within dashboards.HEIGHTS
 VALUES_LIMIT = 500  # the values a variable offers, from each report that has its field
 CHART_NAMES = {ChartType.COLUMN_STACKED: "Stacked column", ChartType.BAR_STACKED: "Stacked bar",
-               ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar"}
+               ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar",
+               ChartType.KPI: "KPI cards"}
 
 
 UNSET = "\0unset"  # a choice left to the next level down: a selectbox shows a None option as no choice at all
@@ -78,6 +100,8 @@ if dashboards_dir() is None:
     st.stop()
 found, errors = dashboards.load_dir(dashboards_dir())
 hidden = hidden_reports()  # access.yml: the reports this reader may not see
+if editing.enabled():  # whoever edits the files reads them: a chart left out here would be lost by saving
+    hidden = set()
 # A dashboard drawing only such reports is not listed: it would show its name and an empty grid.
 by_label = {d.label: d for d in found if not d.cells or any(c.report not in hidden for c in d.cells)}
 state = st.session_state
@@ -108,7 +132,19 @@ def make(doc: dict) -> None:
     state["new_dashboard_upload"] = state.get("new_dashboard_upload", 0) + 1
 
 
+def start(d: Dashboard | None) -> None:
+    """Edit ``d``, or a new dashboard."""
+    try:
+        if d is None:
+            drafts.new()
+        else:
+            drafts.take(d)
+    except (editing.EditError, OSError, DashboardError) as e:
+        state["dashboard_msg"] = f"This dashboard cannot be edited: {e}"
+
+
 opened: Dashboard | None = state.get("dashboard_opened")
+draft = drafts.current()
 with st.sidebar:
     st.header("yamlboard", anchor=False)
     if errors:
@@ -116,16 +152,43 @@ with st.sidebar:
             for err in errors.values():
                 st.caption(err)
     options = list(by_label) + ([UPLOADED] if opened else [])
-    choice = st.selectbox("Dashboard", options, key="dashboard", bind="query-params",
+    if draft:
+        st.caption("Editing a dashboard: save it or close it to open another one.")
+    choice = None if draft else st.selectbox("Dashboard", options, key="dashboard", bind="query-params",
                           format_func=lambda o: f"{opened.name} (not saved)" if o == UPLOADED and opened else o,
                           placeholder="No dashboard yet") if options else None
-dashboard = opened if choice == UPLOADED else by_label.get(choice) if choice else None
+dashboard = (draft.dashboard if draft else opened if choice == UPLOADED else by_label.get(choice) if choice
+             else None)
 if dashboard and hidden:  # a cell of a report this reader may not see is not drawn
     dashboard = replace(dashboard, cells=[c for c in dashboard.cells if c.report not in hidden])
 
 # --- the page's state of this dashboard: its settings, variables and layout, as the reader changes them ----------
 P = f"dash:{dashboard.label}:{dashboard.sig}:" if dashboard else ""  # a copy of a file has its own state
-by_key = {c.key: c for c in dashboard.cells} if dashboard else {}
+
+
+def reset() -> None:
+    for k in [k for k in state if isinstance(k, str) and k.startswith(P)]:
+        del state[k]
+
+
+if draft and state.get("dashboard_edited") is not draft:
+    state["dashboard_edited"] = draft
+    reset()  # the editor starts from the file: a period picked to read the dashboard is not written in it
+
+
+def cells_now() -> dict[int | str, Cell]:
+    """The dashboard's charts by key, with those added on the page, their titles and their views as changed there."""
+    out: dict[int | str, Cell] = {c.key: c for c in dashboard.cells}
+    for key, added in state.get(P + "added", {}).items():
+        out[key] = Cell(added["report"], view=added.get("view") or {}, key=key,
+                        settings=dashboards.read_settings(added.get("settings")),
+                        raw={k: v for k, v in added.items() if v and k in ("report", "view")})
+    changed, titles = state.get(P + "views", {}), state.get(P + "titles", {})
+    return {k: dashboards.with_view(c, titles.get(k, c.title), changed.get(k, {})) if k in changed or k in titles else c
+            for k, c in out.items()}
+
+
+by_key = cells_now() if dashboard else {}
 
 
 def cell_report(c: Cell) -> Report | None:
@@ -139,7 +202,7 @@ def title_of(c: Cell) -> str:
 
 
 def view_flag(c: Cell, report: Report, name: str) -> bool:
-    """A cell's hide_partial or trim_empty before its own settings: the dashboard's, else its view's."""
+    """One of a cell's ``dashboards.FLAGS`` before its own settings: the dashboard's, else its view's."""
     shared = getattr(dashboard.settings, name)
     if shared is not None:
         return shared
@@ -148,7 +211,7 @@ def view_flag(c: Cell, report: Report, name: str) -> bool:
 
 def is_date(name: str) -> bool:
     """The variable is on a date field (in the first report that has it): one date picker, not a list of values."""
-    for c in dashboard.cells:
+    for c in by_key.values():
         if (report := cell_report(c)) is not None and (f := report.field_map.get(name)) is not None and f.filterable:
             return f.type.temporal
     return False
@@ -182,21 +245,16 @@ def init() -> None:
     state.setdefault(P + "colors", {f: dict(c) for f, c in d.colors.items()})
     for v in d.variables:
         state.setdefault(P + f"var:{v.field}", days_of(v.values) if is_date(v.field) else list(v.values))
-    for c in d.cells:
+    for c in by_key.values():
         k, own = P + f"c{c.key}:", c.settings
         state.setdefault(k + "period", own.period or UNSET)
         state.setdefault(k + "dates", own.dates or state[P + "dates"])
         state.setdefault(k + "grain", own.grain or UNSET)
         state.setdefault(k + "chart", own.chart or UNSET)
         if (report := cell_report(c)) is not None:
-            for flag in ("hide_partial", "trim_empty"):
+            for flag in dashboards.FLAGS:
                 mine = getattr(own, flag)
                 state.setdefault(k + flag, view_flag(c, report, flag) if mine is None else mine)
-
-
-def reset() -> None:
-    for k in [k for k in state if isinstance(k, str) and k.startswith(P)]:
-        del state[k]
 
 
 def dates_of(key: str) -> tuple | None:
@@ -208,24 +266,34 @@ def shared() -> Settings:
     """The dashboard's settings as the page shows them."""
     period = unset(state[P + "period"])
     return Settings(period, dates_of(P + "dates") if period == CUSTOM else None, unset(state[P + "grain"]),
-                    *(getattr(dashboard.settings, k) for k in ("chart", "hide_partial", "trim_empty")))
+                    *(getattr(dashboard.settings, k) for k in ("chart", *dashboards.FLAGS)))
 
 
 def own(c: Cell) -> Settings:
-    """A chart's own settings as the page shows them; a flag as its view has it is not the chart's own."""
+    """A chart's own settings as the page shows them; a flag changed to what its view has is not the chart's own. A
+    chart the page cannot draw offers none to change: they are the file's."""
+    if (report := cell_report(c)) is None:
+        return c.settings
     k = P + f"c{c.key}:"
     period = unset(state.get(k + "period", UNSET))
-    flags = {}
-    if (report := cell_report(c)) is not None:
-        flags = {f: v for f in ("hide_partial", "trim_empty")
-                 if (v := state.get(k + f)) is not None and v != view_flag(c, report, f)}
+    flags = {f: getattr(c.settings, f) for f in dashboards.FLAGS}
+    for f, mine in flags.items():
+        if (v := state.get(k + f)) is not None and v != mine:
+            flags[f] = None if v == view_flag(c, report, f) else v
     return Settings(period, dates_of(k + "dates") if period == CUSTOM else None, unset(state.get(k + "grain", UNSET)),
-                    unset(state.get(k + "chart", UNSET)), flags.get("hide_partial"), flags.get("trim_empty"))
+                    unset(state.get(k + "chart", UNSET)), **flags)
 
 
 def variables() -> list[Variable]:
-    return [Variable(f, days_of(state.get(P + f"var:{f}") or ()) if is_date(f) else tuple(state.get(P + f"var:{f}") or ()))
-            for f in state[P + "vars"]]
+    """The variables as the page shows them; one not changed, as the file writes it."""
+    given = {v.field: v for v in dashboard.variables}
+    out = []
+    for f in state[P + "vars"]:
+        dated = is_date(f)
+        v = given.get(f, Variable(f))
+        values = days_of(state.get(P + f"var:{f}") or ()) if dated else tuple(state.get(P + f"var:{f}") or ())
+        out.append(v if values == (days_of(v.values) if dated else v.values) else replace(v, values=values))
+    return out
 
 
 def layout() -> list[Cell]:
@@ -234,10 +302,12 @@ def layout() -> list[Cell]:
     return [replace(by_key[k], width=min(w, columns), height=h) for k, w, h in state[P + "layout"] if k in by_key]
 
 
-def as_shown() -> str:
-    """The dashboard as the page shows it, to save."""
+def as_shown(name: str = "") -> str:
+    """The dashboard as the page shows it, to save, under another ``name`` when one is given."""
     cells = [replace(c, settings=own(c)) for c in layout()]
-    return settings.dumps(dashboards.dump(dashboard, cells, state[P + "columns"], state[P + "height"], shared(),
+    named = replace(dashboard, name=name or (state.get(P + "name") or "").strip() or dashboard.name,
+                    description=(state.get(P + "description", dashboard.description) or "").strip())
+    return settings.dumps(dashboards.dump(named, cells, state[P + "columns"], state[P + "height"], shared(),
                                           variables(), state[P + "colors"]))
 
 
@@ -246,51 +316,105 @@ def palette() -> dict[str, dict[str, str]]:
     return dashboards.palette([(c, r) for c in layout() if (r := cell_report(c)) is not None], state[P + "colors"])
 
 
+def forget() -> None:
+    """Leave the editor: the dashboard's file again."""
+    reset()
+    drafts.stop()
+    state.pop("dashboard_conflict", None)
+
+
+def save(copy: bool = False) -> None:
+    """Write the dashboard as the page shows it, and show it from its file; what went wrong is said, nothing is lost."""
+    name = (state.get(P + "name") or "").strip()
+    if not name:
+        state["dashboard_msg"] = "Not saved: give the dashboard a name."
+        return
+    if copy:
+        name += " (copy)"  # not in the page's state: a write that fails is tried again
+    try:
+        file = drafts.save(draft, name, as_shown(name), copy)
+    except editing.Changed as e:
+        state["dashboard_conflict"] = str(e)
+        return
+    except (editing.EditError, OSError) as e:
+        state["dashboard_msg"] = f"Not saved: {e}"
+        return
+    forget()
+    label = next((d.label for d in dashboards.load_dir(dashboards_dir())[0] if d.file == file), None)
+    if label:
+        state["dashboard"] = label
+    state["dashboard_saved"] = f"Saved in {dashboards_dir().name}/{file}"
+
+
+def place(key: int | str, width: int = 1, height: int | None = None) -> None:
+    """A chart after the others, and selected."""
+    state[P + "layout"] = [*state[P + "layout"], [key, min(width, state[P + "columns"]), height or state[P + "height"]]]
+    state[P + "selected"] = key
+
+
 if dashboard:
     init()
+    if draft and (sent := state.pop(drafts.INCOMING, None)):  # from Send to dashboard
+        for new in sent:
+            key = f"{dashboard_editor.NEW}{uuid.uuid4().hex[:12]}"
+            state[P + "added"] = {**state.get(P + "added", {}), key: new}
+            if new["title"]:
+                state[P + "titles"] = {**state.get(P + "titles", {}), key: new["title"]}
+            place(key)
+        by_key = cells_now()
+        init()
 
 # The title line: the dashboard's name, then its tools as icons, as on the Reports page.
 head = st.container(horizontal=True, vertical_alignment="center")
-head.title(dashboard.name if dashboard else "Dashboards", anchor=False, width="content")
-tools = head.container(horizontal=True, width="content", gap="small")
-if dashboard:
-    tools.download_button(":material/download:", as_shown(), f"{dashboard.name}.json", "application/json",
-                          on_click="ignore", type="tertiary", key="dashboard:save",
-                          help="Save this dashboard as it is shown: its settings, variables and layout. Put the file "
-                          f"in `{dashboards_dir().name}/`, in the reports' directory, to list it here for everyone "
-                          "(in place of its old file, to change that one).")
-with tools.popover(":material/folder_open:", help="Open a dashboard file", type="tertiary"):
-    st.file_uploader("Open a dashboard file", type=["json"], on_change=open_file,
-                     key=f"dashboard_file:{state.get('dashboard_upload', 0)}",
-                     help="Its views must be written in: a file opened from your disk cannot point at others.")
-with tools.popover(":material/add:", help="Make a dashboard from saved views", type="tertiary"):
-    st.caption("Save the views with :material/bookmark: on the Reports page, then put them here, in the order "
-               "of the grid: row by row.")
-    name = st.text_input("Name", "My dashboard", key="new_dashboard:name")
-    columns = st.number_input("Charts per row", 1, dashboards.MAX_COLUMNS, dashboards.DEFAULT_COLUMNS,
-                              key="new_dashboard:columns")
-    views = st.file_uploader("Saved views", type=["json"], accept_multiple_files=True,
-                             key=f"new_dashboard:views:{state.get('new_dashboard_upload', 0)}")
-    doc, skipped = dashboards.skeleton(name.strip() or "My dashboard",
-                                       [(f.name, f.getvalue()) for f in views or []], int(columns))
-    for s in skipped:
-        st.caption(f":material/warning: {s}")
-    st.button("Make the dashboard", icon=":material/dashboard:", type="primary", disabled=not doc["cells"],
-              on_click=make, args=(doc,), key="new_dashboard:make")
+head.title(dashboard.name if dashboard and not draft else "Edit the dashboard" if draft and dashboard.cells else
+           "New dashboard" if draft else "Dashboards", anchor=False, width="content")
+tools = head.container(horizontal=True, width="content", gap="small", vertical_alignment="center")
+if saved := state.pop("dashboard_saved", None):
+    st.toast(saved, icon=":material/check:")
 if msg := state.pop("dashboard_msg", None):
     st.error(msg, icon=":material/error:")
+LEFT_OUT = " Charts of reports you may not open are not in the file." if RIGHTS in state else ""
+if dashboard and not draft:
+    tools.button("Edit", icon=":material/edit:", key="dashboard:edit", on_click=start, args=(dashboard,),
+                 help="Add, move, size and remove its charts, and change what each one shows")
+    tools.download_button(":material/download:", as_shown(), f"{dashboard.name}.json", "application/json",
+                          on_click="ignore", type="tertiary", key="dashboard:save",
+                          help="Download this dashboard as it is shown: its settings, variables and layout. Put the file "
+                          f"in `{dashboards_dir().name}/`, in the reports' directory, to list it here for everyone "
+                          "(in place of its old file, to change that one)." + LEFT_OUT)
+if not draft:
+    tools.button("New dashboard", icon=":material/add:", key="dashboard:new", on_click=start, args=(None,),
+                 type="secondary" if dashboard else "primary")
+    with tools.popover(":material/folder_open:", help="Open a dashboard file, or make one from saved views",
+                       type="tertiary"):
+        st.file_uploader("Open a dashboard file", type=["json"], on_change=open_file,
+                         key=f"dashboard_file:{state.get('dashboard_upload', 0)}",
+                         help="Its views must be written in: a file opened from your disk cannot point at others.")
+        st.divider()
+        st.caption("Or make one from views saved with :material/bookmark: on the Reports page, in the order of the "
+                   "grid: row by row.")
+        name = st.text_input("Name", drafts.NEW_NAME, key="new_dashboard:name")
+        columns = st.number_input("Charts per row", 1, dashboards.MAX_COLUMNS, dashboards.DEFAULT_COLUMNS,
+                                  key="new_dashboard:columns")
+        views = st.file_uploader("Saved views", type=["json"], accept_multiple_files=True,
+                                 key=f"new_dashboard:views:{state.get('new_dashboard_upload', 0)}")
+        doc, skipped = dashboards.skeleton(name.strip() or drafts.NEW_NAME,
+                                           [(f.name, f.getvalue()) for f in views or []], int(columns))
+        for s in skipped:
+            st.caption(f":material/warning: {s}")
+        st.button("Make the dashboard", icon=":material/dashboard:", type="primary", disabled=not doc["cells"],
+                  on_click=make, args=(doc,), key="new_dashboard:make")
 if dashboard is None:
-    st.info(f"No dashboard in `{dashboards_dir()}`. Make one from saved views with :material/add:, or open a "
-            "dashboard file with :material/folder_open:.", icon=":material/dashboard:")
+    st.info("No dashboard yet. Press **New dashboard**, then drag your reports onto it.", icon=":material/dashboard:")
     st.stop()
-if dashboard.description:
+if dashboard.description and not draft:
     st.caption(dashboard.description)
 
 
 def filter_fields() -> dict[str, str]:
     """The fields a variable can be on: those a chart's report filters on, by name, with their label."""
     out: dict[str, str] = {}
-    for c in dashboard.cells:
+    for c in by_key.values():
         if (report := cell_report(c)) is not None:
             for f in report.field_map.values():
                 if f.filterable:
@@ -302,7 +426,7 @@ def values_of(name: str) -> list[Any]:
     """What a variable offers: its field's values in each report that has it, over the dashboard's period."""
     found: set[Any] = set()
     seen: set[str] = set()
-    for c in dashboard.cells:
+    for c in by_key.values():
         report = cell_report(c)
         if report is None or report.id in seen or not (f := report.field_map.get(name)) or not f.filterable:
             continue
@@ -322,9 +446,219 @@ def values_of(name: str) -> list[Any]:
     return sorted(found, key=str)
 
 
+# --- the editor, above the charts -------------------------------------------------------------------------------
+
+def kind_of(c: Cell, report: Report) -> str:
+    """The chart a cell draws, for its icon; none for a map or a schedule."""
+    p = dashboards.plan(c, report, own(c).over(shared()))
+    return p.kind.value if p.mode == "Chart" else ""
+
+
+def set_columns() -> None:
+    columns = state[P + "columns"]
+    state[P + "layout"] = [[k, min(w, columns), h] for k, w, h in state[P + "layout"]]
+
+
+def set_height() -> None:
+    old, new = state.get(P + "height_was", dashboard.height), state[P + "height"]
+    state[P + "layout"] = [[k, w, new if h == old else h] for k, w, h in state[P + "layout"]]  # the cells left default
+
+
+def put_back() -> None:
+    k = unset(state.pop(P + "put_back", UNSET))
+    if k is not None:
+        place(k, by_key[k].width, by_key[k].height)
+
+
+def twin(report: Report) -> str:
+    """The report's id, when another one has its title."""
+    return report.id if sum(r.title == report.title for r in ws.reports.values() if r.active) > 1 else ""
+
+
+def arrange() -> None:
+    """The editor, and what the reader did in it since the last run into the page's state."""
+    cards = [dashboard_editor.Card(str(c.key), title_of(c), kind_of(c, r) if (r := cell_report(c)) else "", c.width,
+                                   c.height, note=twin(r) if r else "") for c in layout()]
+    offered = [dashboard_editor.Card(f"report:{r.id}", r.title, r.view.chart.value if r.view.charted else "", note=twin(r))
+               for r in sorted(ws.reports.values(), key=lambda r: (bool(r.deprecated), r.title.casefold())) if r.active]
+    picked = state.get(P + "selected")
+    given = dashboard_editor.Layout(state[P + "columns"], tuple(cards), state[P + "height"],
+                                    None if picked is None else str(picked))
+    changed = dashboard_editor.edit(given, offered, [], P + "editor")
+    if changed is None:
+        return
+    keys = {str(k): k for k in by_key}
+    added = {c.key: dashboards.new_cell(ws.reports[c.source.removeprefix("report:")]) for c in changed.cards if c.key not in keys}
+    state[P + "added"] = {**state.get(P + "added", {}), **added}
+    state[P + "layout"] = [[keys.get(c.key, c.key), c.width, c.height or state[P + "height"]] for c in changed.cards]
+    state[P + "selected"] = keys.get(changed.selected, changed.selected)
+
+
+def tune(cell: Cell, report: Report, plan: Plan) -> None:
+    """The chart's own settings, over the dashboard's."""
+    k = P + f"c{cell.key}:"
+    dated = None if report.ranges else dashboards.period_field(report, plan.row, plan.column)
+    if report.ranges or dated:
+        offered = settings.periods(report, report.ranges[0]) if report.ranges else q.period_names(dated.type)
+        if (now := state.get(k + "period")) not in (UNSET, CUSTOM, *offered):
+            if now == cell.settings.period:  # the file's: said not to apply, never dropped by looking at it
+                offered = [*offered, now]
+            else:
+                state[k + "period"] = UNSET
+        st.selectbox("Period", [UNSET, *offered, CUSTOM], key=k + "period", **KEEP,
+                     format_func=lambda n: period_name(n, "The dashboard's"))
+        if state.get(k + "period") == CUSTOM:
+            st.date_input("From – to (UTC)", key=k + "dates", **KEEP)
+    offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
+    grains = sorted(offered_grains, key=list(Grain).index)
+    if grains and plan.mode not in ("Gantt", "Graph"):  # its bars run from day to day; links have no date
+        if (now := state.get(k + "grain")) not in (UNSET, *grains):
+            if now == cell.settings.grain:
+                grains = [*grains, now]
+            else:
+                state[k + "grain"] = UNSET
+        st.selectbox("Grain", [UNSET, *grains], key=k + "grain", **KEEP,
+                     format_func=lambda g: grain_name(g, "The dashboard's"))
+    if plan.mode == "Chart":  # a map or a schedule has no periods to trim
+        st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
+                  help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
+        st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
+                  help="The time axis runs from the first period with data to the last.")
+        if charts.can_sort(report, plan.kind, plan.row):
+            st.toggle("Sort by value", key=k + "sort_by_value", **KEEP, help="The highest first, by the first measure.")
+
+    def clear() -> None:  # not popped: the page would put the file's own settings back
+        for name in ("period", "grain", "chart"):
+            state[k + name] = UNSET
+        for flag in dashboards.FLAGS:
+            state[k + flag] = view_flag(cell, report, flag)
+
+    st.button("Back to the dashboard's", icon=":material/restart_alt:", key=k + "clear", type="tertiary", on_click=clear)
+
+
+def change_view(cell: Cell, name: str, widget: str) -> None:
+    """What the reader picked in ``widget``, into the cell's view."""
+    value: Any = state[widget]
+    if name == "views":
+        value = {m: [value or "Chart"] for m in settings.MODES}
+    elif name == "measures" and not value:  # a chart shows one at least
+        return
+    else:
+        value = unset(value)
+    views = state.get(P + "views", {})
+    state[P + "views"] = {**views, cell.key: {**views.get(cell.key, {}), name: value}}
+
+
+def change_title(cell: Cell, widget: str) -> None:
+    state[P + "titles"] = {**state.get(P + "titles", {}), cell.key: state[widget].strip() or None}
+
+
+def chart_settings(cell: Cell) -> None:
+    """The settings of the chart selected in the editor: its title, what it shows and how."""
+    report, k = cell_report(cell), P + f"c{cell.key}:"
+    if report is None:
+        st.caption((cell.error or f"No report `{cell.report}` can be shown here.").rstrip(".") + ". Saving keeps what the file "
+                   "says of this chart.")
+        return
+    plan = dashboards.plan(cell, report, own(cell).over(shared()), variables())
+    with st.container(gap="small"):
+        state[k + "e:title"] = cell.title or ""
+        st.text_input("Title", key=k + "e:title", on_change=change_title, args=(cell, k + "e:title"),
+                      placeholder=report.title)
+        modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else []),
+                 *(["Graph"] if report.graph else [])]
+        if len(modes) > 1:
+            state[k + "e:views"] = plan.mode
+            st.segmented_control("Show", modes, key=k + "e:views", on_change=change_view, args=(cell, "views", k + "e:views"))
+        if plan.mode == "Chart":
+            state[k + "e:chart"] = plan.kind
+
+            def set_chart() -> None:
+                state[k + "chart"] = state[k + "e:chart"]
+
+            st.selectbox("Chart", list(ChartType), key=k + "e:chart", format_func=chart_name, on_change=set_chart)
+
+        def pick(label: str, name: str, value: str | None, fields: list[str], none: str, **more: Any) -> None:
+            state[k + f"e:{name}"] = UNSET if value is None else value
+            options = [UNSET, *fields] if value is None or value in fields else [UNSET, value, *fields]
+            st.selectbox(label, options, key=k + f"e:{name}", on_change=change_view, args=(cell, name, k + f"e:{name}"),
+                         format_func=lambda f: none if f == UNSET else report.field_map[f].title, **more)
+
+        if plan.mode != "Gantt":
+            offered = settings.measures(report)
+            state[k + "e:measures"] = [m.alias for m in plan.measures]
+            st.multiselect("Values", list(offered), key=k + "e:measures", on_change=change_view,
+                           args=(cell, "measures", k + "e:measures"), format_func=lambda a: measure_label(report, offered[a]),
+                           help="A pie or a donut shows the first one.")
+        if plan.mode == "Chart":
+            if plan.kind.cards:
+                st.caption("One number per value, over the whole period, and its change since the period before.")
+                return
+            pick("Group by", "row", plan.row, [f.name for f in report.fields if f.groupable_rows], "Nothing: the total")
+            alone = plan.kind.one_dimension or len(plan.measures) > 1
+            pick("Split by", "column", plan.column,
+                 [f.name for f in report.fields if f.groupable_columns and f.name != plan.row], "Nothing", disabled=alone,
+                 help="One colour for each value. Not with several values shown, nor on a pie or a donut.")
+    with st.expander("Period and grain"):
+        tune(cell, report, plan)
+
+
+# The settings stay beside the grid while a long one scrolls; on a phone they are below it.
+BESIDE = """<style>@media (min-width: 641px) { [data-testid="stColumn"]:has(> div .st-key-dashboard-chart-settings) {
+  position: sticky; top: 4rem; align-self: flex-start; max-height: calc(100vh - 5rem); overflow-y: auto; } }</style>"""
+
+if draft:
+    edit_head = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
+    state.setdefault(P + "name", dashboard.name)
+    state.setdefault(P + "description", dashboard.description)
+    edit_head.text_input("Name", key=P + "name", width=320, **KEEP)
+    edit_head.text_input("Description", key=P + "description", width="stretch", placeholder="Optional, under the name",
+                         **KEEP)
+    save_slot = edit_head.container(horizontal=True, width="content", gap="small", vertical_alignment="bottom")
+    conflict = st.container()
+    edit_grid = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
+    editor_side, settings_side = st.columns([7, 3], gap="medium")
+    with editor_side:
+        arrange()
+    by_key = cells_now()
+    init()
+    ready = bool(state[P + "layout"])
+    # Save comes last: at the right edge, it stays under a click that leaves a text box, whatever the other button is
+    untouched = as_shown() == settings.dumps(dashboards.dump(
+        dashboard, dashboard.cells, dashboard.columns, dashboard.height, dashboard.settings, dashboard.variables,
+        dashboard.colors))
+    if untouched:
+        save_slot.button("Close", key="dashboard:discard", on_click=forget)
+    else:
+        with save_slot.popover("Discard changes"):
+            st.markdown("Your changes are not saved. The dashboard goes back to what it was.")
+            st.button("Yes, discard them", key="dashboard:discard", on_click=forget, type="primary")
+    if editing.enabled():
+        save_slot.button("Save", icon=":material/save:", type="primary", key="dashboard:write", on_click=save,
+                         disabled=not ready, help="Writes the dashboard's file, in the reports folder" if ready else
+                         "Add a report first")
+    else:
+        save_slot.download_button("Download", as_shown(), f"{state[P + 'name'] or dashboard.name}.json",
+                                  "application/json", on_click="ignore", type="primary", key="dashboard:write",
+                                  icon=":material/download:", disabled=not ready,
+                                  help=f"This board does not write files: put this one in `{dashboards_dir().name}/`, in "
+                                  "the reports folder, to list it here (or start it with `yamlboard run REPORTS --edit`)."
+                                  + LEFT_OUT)
+    if why := state.get("dashboard_conflict"):
+        with conflict.container(border=True):
+            st.warning(f"Not saved: {why}. Your changes are still here.", icon=":material/sync_problem:")
+            st.button("Save mine as a copy", key="dashboard:copy", on_click=save, args=(True,), type="primary")
+    st.html(BESIDE)
+    with settings_side.container(border=True, key="dashboard-chart-settings"):
+        if (picked := by_key.get(state.get(P + "selected"))) is not None:
+            st.markdown(f"**{title_of(picked)}**: what this chart shows")
+            chart_settings(picked)
+        else:
+            st.caption("Click a chart to set what it shows." if ready else "Add a report: its settings open here.")
+    st.subheader("Preview", anchor="preview")
+
 # --- the dashboard's settings and variables, above the grid ----------------------------------------------------
 fields = filter_fields()
-editing = state.get(P + "edit", False)
 bar = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
 bar.selectbox("Period", [UNSET, *times.PERIODS, CUSTOM], key=P + "period", width=170, **KEEP,
               format_func=lambda n: period_name(n, "Each chart's own"),
@@ -345,23 +679,12 @@ for name in state[P + "vars"]:
             bar.multiselect(fields.get(name, name), values_of(name), key=P + f"var:{name}", width=220, **KEEP,
                             placeholder="All", format_func=str,
                             help="Filters every chart whose report has this field, in place of its own filter on it.")
-bar.toggle("Edit layout", key=P + "edit", **KEEP)
 bar.button(":material/restart_alt:", key=P + "reset", type="tertiary", on_click=reset,
            help="Back to the dashboard's file: its settings, variables and layout.")
 
 
-def set_columns() -> None:
-    columns = state[P + "columns"]
-    state[P + "layout"] = [[k, min(w, columns), h] for k, w, h in state[P + "layout"]]
-
-
-def set_height() -> None:
-    old, new = state.get(P + "height_was", dashboard.height), state[P + "height"]
-    state[P + "layout"] = [[k, w, new if h == old else h] for k, w, h in state[P + "layout"]]  # the cells left default
-
-
-if editing:
-    grid = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
+if draft:
+    grid = edit_grid
     state[P + "height_was"] = state[P + "height"]
     grid.number_input("Charts per row", 1, dashboards.MAX_COLUMNS, key=P + "columns", width=140, on_change=set_columns,
                       **KEEP)
@@ -370,41 +693,18 @@ if editing:
     grid.multiselect("Dashboard filters", list(dict.fromkeys([*fields, *state[P + "vars"]])), key=P + "vars", format_func=lambda f: fields.get(f, f),
                      width=360, **KEEP, help="A filter above the grid for each field picked, on every chart whose "
                      "report has it.")
+    grid.markdown("[See the preview](#preview)", width="content")
     colours = grid.popover(":material/palette:", help="A value's colour on every chart", type="tertiary")
     removed = [k for k in by_key if k not in {k for k, _, _ in state[P + "layout"]}]
     if removed:
-        grid.selectbox("Put back", [UNSET, *removed], key=P + "put_back", width=220, on_change=lambda: put_back(),
+        grid.selectbox("Put back", [UNSET, *removed], key=P + "put_back", width=220, on_change=put_back,
                        format_func=lambda k: "A removed chart…" if k == UNSET else title_of(by_key[k]))
-
-
-def put_back() -> None:
-    k = unset(state.pop(P + "put_back", UNSET))
-    if k is not None:
-        c = by_key[k]
-        state[P + "layout"] = [*state[P + "layout"], [k, min(c.width, state[P + "columns"]), c.height or state[P + "height"]]]
-
-
-def move(i: int, step: int) -> None:
-    cells = state[P + "layout"]
-    j = i + step
-    if 0 <= j < len(cells):
-        cells[i], cells[j] = cells[j], cells[i]
-        state[P + "layout"] = list(cells)
-
-
-def remove(i: int) -> None:
-    state[P + "layout"] = [c for j, c in enumerate(state[P + "layout"]) if j != i]
-
-
-def resize(i: int, k: int) -> None:
-    cells = [list(c) for c in state[P + "layout"]]
-    cells[i][1], cells[i][2] = state[P + f"c{k}:width"], state[P + f"c{k}:height"]
-    state[P + "layout"] = cells
 
 
 def open_in_board(report: Report, keys: dict) -> None:
     """The cell's view on the Reports page, as an opened view: chart, grouping, filters, colours, period."""
     state.update(settings.over_page(settings.given_by_author(keys, report), [report]))
+    report_state.opened(report.id)
     state["report"] = report.id
     # The Reports page's own URL: without query_params, switch_page clears them all, and raises on the bound `dashboard`
     st.switch_page(REPORT_PAGE, query_params={"report": report.id})
@@ -429,63 +729,9 @@ class Pending:
     key: int = 0  # the cell's, which names its map across reruns
 
 
-def tune(cell: Cell, report: Report, plan: Plan) -> None:
-    """The chart's own settings, over the dashboard's."""
-    k = P + f"c{cell.key}:"
-    dated = None if report.ranges else dashboards.period_field(report, plan.row, plan.column)
-    if report.ranges or dated:
-        offered = settings.periods(report, report.ranges[0]) if report.ranges else q.period_names(dated.type)
-        if state.get(k + "period") not in (UNSET, CUSTOM, *offered):
-            state[k + "period"] = UNSET
-        st.selectbox("Period", [UNSET, *offered, CUSTOM], key=k + "period", **KEEP,
-                     format_func=lambda n: period_name(n, "The dashboard's"))
-        if state.get(k + "period") == CUSTOM:
-            st.date_input("From – to (UTC)", key=k + "dates", **KEEP)
-    offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
-    grains = sorted(offered_grains, key=list(Grain).index)
-    if grains and plan.mode != "Gantt":  # its bars run from day to day
-        if state.get(k + "grain") not in (UNSET, *grains):
-            state[k + "grain"] = UNSET
-        st.selectbox("Grain", [UNSET, *grains], key=k + "grain", **KEEP,
-                     format_func=lambda g: grain_name(g, "The dashboard's"))
-    if plan.mode == "Chart":  # a map or a schedule has no periods to trim
-        st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
-                  help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
-        st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
-                  help="The time axis runs from the first period with data to the last.")
-
-    def clear() -> None:  # not popped: the page would put the file's own settings back
-        for name in ("period", "grain", "chart"):
-            state[k + name] = UNSET
-        for flag in ("hide_partial", "trim_empty"):
-            state[k + flag] = view_flag(cell, report, flag)
-
-    st.button("Back to the dashboard's", icon=":material/restart_alt:", key=k + "clear", type="tertiary", on_click=clear)
-
-
-def edit_bar(cell: Cell, i: int, count: int) -> None:
-    """Move, size and remove a chart."""
-    k = P + f"c{cell.key}:"
-    state[k + "width"], state[k + "height"] = cell.width, cell.height
-    row = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
-    row.button(":material/arrow_back:", key=k + "left", type="tertiary", disabled=i == 0, on_click=move, args=(i, -1),
-               help="Move before the previous chart")
-    row.button(":material/arrow_forward:", key=k + "right", type="tertiary", disabled=i == count - 1, on_click=move,
-               args=(i, 1), help="Move after the next chart")
-    row.selectbox("Width", list(range(1, state[P + "columns"] + 1)), key=k + "width", width=90, on_change=resize,
-                  args=(i, cell.key), format_func=lambda w: f"{w} col.")
-    heights = sorted({*HEIGHT_STEPS, cell.height})
-    row.selectbox("Height", heights, key=k + "height", width=110, on_change=resize, args=(i, cell.key),
-                  format_func=lambda h: f"{h} px")
-    row.button(":material/delete:", key=k + "remove", type="tertiary", on_click=remove, args=(i,),
-               help="Remove from the dashboard (Put back above the grid)")
-
-
-def frame(cell: Cell, i: int, count: int) -> Pending | None:
+def frame(cell: Cell) -> Pending | None:
     """One cell's title, what of its view was skipped, and a slot of the chart's height; None when the cell has
     no chart to wait for (an error in it stays in it)."""
-    if editing:
-        edit_bar(cell, i, count)
     report = cell_report(cell)
     if report is None:
         st.markdown(f"**{title_of(cell)}**")
@@ -498,8 +744,9 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
         st.markdown(f"**{title_of(cell)}**")
         problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
         st.error("\n".join(f"- {p}" for p in problems), icon=":material/error:")
-        with st.popover(":material/tune:", help="This chart's settings"):
-            tune(cell, report, plan)
+        if not draft:  # else beside the editor
+            with st.popover(":material/tune:", help="This chart's settings"):
+                tune(cell, report, plan)
         return None
     plan = dashboards.with_grains(plan, report, params)
 
@@ -511,6 +758,8 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
     filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
     text.caption(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x))
     icons = header.container(horizontal=True, width="content", gap="small")
+    if report.deprecated:
+        icons.badge("deprecated", icon=":material/warning:", color="orange", help=report.deprecation)
     if plan.skipped:
         icons.badge(f"{len(plan.skipped)} skipped", icon=":material/warning:", color="orange",
                     help="Skipped, the report no longer allows it:\n" + "\n".join(f"- {s}" for s in plan.skipped))
@@ -518,9 +767,10 @@ def frame(cell: Cell, i: int, count: int) -> Pending | None:
         icons.badge(f"{len(plan.unapplied)} not applied", icon=":material/info:", color="gray",
                     help="The dashboard's, not taken by this chart:\n" + "\n".join(f"- {s}" for s in plan.unapplied))
     mine = own(cell).to_dict(typed=True)
-    with icons.popover(":material/tune:", type="tertiary",
-                       help="This chart's settings" + (f" ({len(mine)} of its own)" if mine else "")):
-        tune(cell, report, plan)
+    if not draft:
+        with icons.popover(":material/tune:", type="tertiary",
+                           help="This chart's settings" + (f" ({len(mine)} of its own)" if mine else "")):
+            tune(cell, report, plan)
     if icons.button(":material/open_in_new:", key=f"dashboard:{cell.key}:open", type="tertiary",
                     help="Open this view on the Reports page"):
         open_in_board(report, plan.keys)
@@ -542,12 +792,19 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         dialect = dialect_at(p.place)
         if p.plan.mode == "Map":
             return map_result(p, dialect, cmap)
+        if p.plan.mode == "Graph":
+            stmt = q.graph_edges(p.report, dialect, p.params, p.plan.filters, next(iter(p.plan.measures), None), columns_map=cmap)
+            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
         if p.plan.mode == "Gantt":
             stmt = q.gantt_rows(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
             return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
                            limit=q.MAX_GROUPS + 1, columns_map=cmap)
         df = fetch(p.place, stmt.sql, stmt.binds, p.report.cache)
+        if p.plan.kind.cards:
+            return df, {"was": kpi.compare(
+                p.report, dialect, ws.url(p.report), p.params, p.plan.filters, p.plan.shown, cmap,
+                lambda at, s: fetch(at, s.sql, s.binds, p.report.cache), DB_ERRORS)}
         spans = {}
         if p.plan.hide_partial:
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
@@ -599,11 +856,33 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
                    icon=":material/warning:")
     bars = gantt.bars(df.head(q.MAX_BARS), p.report, times.now())
     if len(bars.rows):
-        chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height)
+        chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height,
+                                key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:gantt"))
     else:
         st.info("No bar to draw.", icon=":material/view_timeline:")
     if said := gantt.caption(bars, p.report):
         st.caption(said)
+
+
+def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
+    """The links, as many as the cell shows large enough to read."""
+    if not len(edges):  # nobody waits for nobody: no fault, and nothing to frame
+        st.markdown(":material/check_circle: No links to show.")
+        return
+    m, rid = next(iter(p.plan.measures), q.Measure()), p.report.id
+    kept = {k: p.plan.keys.get(f"{rid}:graph_{k}") for k in ("wrap", "decimals", "number_style")}  # the saved view's
+    number = NumberFormat(NumberFormat.decimals if kept["decimals"] is None else kept["decimals"],
+                          kept["number_style"] or NumberFormat.style)
+    graph = p.report.graph if kept["wrap"] is None else p.report.graph.model_copy(update={"wrap": kept["wrap"] or None})
+    weighted = graphs.weighted(edges, m)
+    shown, graph = graphs.readable(edges.head(q.MAX_EDGES), graph, (p.width / 96, (p.height - graphs.CAPTION) / 96),
+                                   graphs.link_texts(edges.head(q.MAX_EDGES), weighted, number))
+    kinds = graphs.report_kinds(shown, p.report, p.plan.colors)
+    st.graphviz_chart(graphs.dot(shown, graph, kinds, weighted, number), width="stretch", height=p.height - graphs.CAPTION)
+    found = f"more than {q.MAX_EDGES:,}" if len(edges) > q.MAX_EDGES else f"{len(edges):,}"
+    left = f"The {len(shown):,} heaviest of {found} links: open the report for the rest." if len(shown) < len(edges) else ""
+    if said := " · ".join(x for x in (graphs.legend_html(kinds), left) if x):
+        st.caption(said, unsafe_allow_html=True)
 
 
 def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
@@ -621,6 +900,9 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     if plan.mode == "Map":
         draw_map(p, df, spans)
         return None
+    if plan.mode == "Graph":
+        draw_graph(p, df)
+        return None
     if plan.mode == "Gantt":
         draw_gantt(p, df)
         return None
@@ -630,6 +912,10 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         st.caption(f":material/warning: The first {q.MAX_GROUPS:,} groups only: pick a coarser grain.")
     df = df.head(q.MAX_GROUPS)
     df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown})
+    if plan.kind.cards:
+        with st.container(height=p.height, border=False):
+            kpi.show(report, plan.shown, kpi.values(df, plan.shown), spans["was"], plan.fmt)
+        return None
     if not rows:
         if columns:
             st.info("This view has no row group: no chart.", icon=":material/bar_chart:")
@@ -655,7 +941,8 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
                            plan.shown)
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                       color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt,
-                      legend_width=p.width, height=p.height)
+                      legend_width=p.width, height=p.height,
+                      key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:chart"))
     for note in said:
         st.caption(note)
     return (dim, values) if dim else None
@@ -699,15 +986,13 @@ pending: list[Pending] = []
 hues = palette()
 shown = layout()
 columns = state[P + "columns"]
-place = 0
 for cells in dashboards.grid_rows(shown, columns):
     used = sum(c.width for c in cells)
     slots = st.columns([c.width for c in cells] + ([columns - used] if used < columns else []))
     for j, cell in enumerate(cells):
         with slots[j].container(border=True), shown_errors():
-            if (p := frame(cell, place, len(shown))) is not None:
+            if (p := frame(cell)) is not None:
                 pending.append(p)
-        place += 1
 
 # A rerun stops this script at its next Streamlit call: the queries not started yet are dropped, not waited for,
 # those queued behind a DuckDB file's lock too (`gone`). One already running ends on its own.
@@ -725,7 +1010,7 @@ try:
 finally:
     gone.set()
     pool.shutdown(wait=False, cancel_futures=True)
-if editing:  # filled last: it offers the values the charts show
+if draft:  # filled last: it offers the values the charts show
     titles = {f.name: f.title for c in shown if (r := cell_report(c)) is not None for f in r.fields}
     with colours, shown_errors():
         colour_picker(seen, titles)

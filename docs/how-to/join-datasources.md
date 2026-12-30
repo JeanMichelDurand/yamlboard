@@ -117,6 +117,11 @@ refresh button, for the reader who presses it. Viewers on the same auto-refresh 
 Without a `cache` of its own, the report takes the shortest one of its datasources. Loaded rows always serve for
 10 seconds at least, so that a page loads them once: also with `cache: off`, and with `--cache-ttl 0`.
 
+## A time limit
+
+A database's [`timeout`](query-timeout.md) stops its source past it, and the page names the source. The SQL that joins the
+rows gets the longest `timeout` among them.
+
 ## Try it
 
 ```bash

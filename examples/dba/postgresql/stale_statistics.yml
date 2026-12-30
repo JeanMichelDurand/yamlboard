@@ -1,0 +1,53 @@
+# How far each table moved since its last analyze, from the counters.
+id: pg_stale_statistics
+title: Statistics out of date
+description: Tables changed a lot since their last analyze, or never analyzed. The planner works from these statistics
+rights: [dba]
+sql: |
+  select t.table_name, t.live_rows, t.changed_rows,
+    round(cast(100.0 * t.changed_rows / nullif(greatest(t.live_rows, t.changed_rows), 0) as numeric), 1) as changed_percent,
+    round(cast(t.analyze_at as numeric)) as autoanalyze_from,
+    case when t.never and t.live_rows > 0 then 'Never analyzed' when t.changed_rows > t.analyze_at then 'Out of date'
+         else 'Nothing found' end as finding,
+    t.last_analyze_at,
+    round(cast(extract(epoch from now() - t.last_analyze_tz) / 3600 as numeric), 1) as hours_since_analyze,
+    row_number() over (order by t.changed_rows desc, t.table_name) as change_rank
+  from (
+    select quote_ident(s.schemaname) || '.' || quote_ident(s.relname) as table_name,
+      s.n_live_tup as live_rows, s.n_mod_since_analyze as changed_rows,
+      coalesce(o.threshold, cast(current_setting('autovacuum_analyze_threshold') as float8))
+        + coalesce(o.scale, cast(current_setting('autovacuum_analyze_scale_factor') as float8)) * greatest(c.reltuples, 0)
+        as analyze_at,
+      -- reltuples stays when the counters are reset: -1 is a table no vacuum or analyze has seen
+      c.reltuples < 0 as never,
+      greatest(s.last_analyze, s.last_autoanalyze) as last_analyze_tz,
+      greatest(s.last_analyze, s.last_autoanalyze) at time zone 'UTC' as last_analyze_at
+    from pg_stat_user_tables s
+    join pg_class c on c.oid = s.relid and c.relkind in ('r', 'm')
+    cross join lateral (
+      select max(case when x.option_name = 'autovacuum_analyze_threshold' then cast(x.option_value as float8) end) as threshold,
+        max(case when x.option_name = 'autovacuum_analyze_scale_factor' then cast(x.option_value as float8) end) as scale
+      from pg_options_to_table(c.reloptions) x) o
+  ) t
+result_columns:
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: finding, label: Finding, filterable: true, groupable: true,
+     colors: {Never analyzed: "#c02800", Out of date: "#eb6834", Nothing found: "#b8c0c8"}}
+  - {name: changed_rows, label: Rows changed since analyze, type: integer, filterable: true, measures: [sum]}
+  - {name: changed_percent, label: Rows changed (%), type: number, filterable: true, measures: [max]}
+  - {name: live_rows, label: Live rows (estimate), type: integer, filterable: true, measures: [sum]}
+  - {name: autoanalyze_from, label: Autoanalyze starts at (changed rows), type: number}
+  - {name: last_analyze_at, label: Last analyze, type: timestamp, filterable: true}
+  - {name: hours_since_analyze, label: Hours since the last analyze, type: number, filterable: true, measures: [max]}
+  - {name: change_rank, label: Rank by rows changed, type: integer, filterable: true, measures: []}
+view:
+  rows: [table_name]
+  columns: [finding]
+  measures: [{field: changed_rows, aggregation: sum}]
+  chart: bar-stacked
+  filters:
+    - {field: change_rank, op: between, values: [1, 25]}
+readme: |
+  <p><b>Out of date</b>: more rows changed than the limit where autoanalyze starts, each table's own settings included. A few
+  minutes of it is normal. A partitioned table as a whole is not listed: autoanalyze never does it, run <code>analyze</code>
+  on it yourself.</p>

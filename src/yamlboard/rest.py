@@ -20,7 +20,6 @@ import ipaddress
 import json
 import logging
 import math
-import os
 import re
 import secrets
 import socket
@@ -43,7 +42,7 @@ from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlencode, ur
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator, model_validator
 from pydantic import Field as F
 
-from . import flux
+from yamlboard import flux, refs
 
 log = logging.getLogger("yamlboard")
 
@@ -72,7 +71,7 @@ _REASON_MAX = 200  # characters of an API's own message in an error
 
 _sleep = time.sleep  # replaced by the tests
 
-_ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")  # as engine._ENV
+_ENV = refs.REF
 # What in a SQL text is not code, and a `$name` in what is. A `'` in an `E'...'` text may be written `\\'`.
 _SQL_PARAM = re.compile(r"""(?<!\w)[eE]'(?:[^'\\]|\\.|'')*'|'[^']*'|"[^"]*"|`[^`]*`|\$\$.*?\$\$|--[^\n]*|/\*.*?\*/"""
                         r"""|\$([A-Za-z_][A-Za-z0-9_]*)""", re.DOTALL)
@@ -236,8 +235,9 @@ def _telling(value: str, alone: bool = False) -> bool:
 
 def _split(url: str) -> tuple[str, str]:
     """An address as written: its host, with a ``${VAR}`` that may hold more, and what follows the first ``/``."""
+    url, back = refs.mask(url)  # a ${file:/path} has a / of its own
     host, _, path = (url.partition("://")[2] if "://" in url else url).partition("/")
-    return host, path
+    return refs.restore(host, back), refs.restore(path, back)
 
 
 def _past_host(host: str) -> list[str]:
@@ -246,7 +246,7 @@ def _past_host(host: str) -> list[str]:
     names = _ENV.findall(host)
     if not names:
         return []
-    full = _ENV.sub(lambda m: os.environ.get(m.group(1), "").strip(), host)
+    full = _ENV.sub(lambda m: refs.get(m.group(1), "").strip(), host)
     full = full.partition("://")[2] if "://" in full else full
     where = re.split(r"[/?#\\]", full, maxsplit=1)[0]
     after, login = full[len(where):].rstrip("/"), where.rpartition("@")[0]
@@ -415,8 +415,8 @@ class ApiSource(_Model):
 
         def read(text: str) -> list[tuple[str, str]]:
             """The values of a text's variables, and the text's own."""
-            found = [(os.environ.get(name, ""), f"${{{name}}}") for name in _ENV.findall(text)]
-            return [*found, (_ENV.sub(lambda m: os.environ.get(m.group(1), ""), text), "***")]
+            found = [(refs.get(name, ""), f"${{{name}}}") for name in _ENV.findall(text)]
+            return [*found, (_ENV.sub(lambda m: refs.get(m.group(1), ""), text), "***")]
 
         auth = self.auth.model_dump() if self.auth else {}
         for given in (v.get_secret_value() for v in auth.values() if isinstance(v, SecretStr)):
@@ -448,7 +448,7 @@ class ApiSource(_Model):
         """Equal for the same settings with the same values of their ``${VAR}``, secrets included: what a cache keys on,
         since the settings' own ``repr`` hides the secrets. It gives none away, and lasts as long as the process."""
         plain, hidden = self._texts()
-        values = {name: os.environ.get(name) for name in sorted(set(_ENV.findall("\n".join(plain + hidden))))}
+        values = {name: refs.get(name) for name in sorted(set(_ENV.findall("\n".join(plain + hidden))))}
         said = json.dumps([self.model_dump_json(exclude={"auth", "headers"}), type(self.auth).__name__, plain, hidden, values])
         return hmac.new(_IDENTITY, said.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
@@ -1074,7 +1074,10 @@ def _influx_times(records: list[Any]) -> list[Any]:
 def _plain(value: Any) -> Any:
     """A value whose column has no type: a number with a point as a double, a list as its JSON text."""
     if isinstance(value, flux.InstantText):
-        return _instant(value)
+        try:
+            return _instant(value)
+        except (ValueError, OverflowError):
+            raise RestError("a time of the answer is no date of the years 1 to 9999") from None
     if isinstance(value, Decimal):
         try:
             return _double(value)
@@ -1393,9 +1396,13 @@ class _Client:
 
     def _expand(self, name: str, text: str) -> str:
         def sub(m: re.Match[str]) -> str:
-            if m.group(1) not in os.environ:
-                raise RestError(f"{name}: environment variable {m.group(1)} is not set")
-            return os.environ[m.group(1)]
+            try:
+                value = refs.read(m.group(1))
+            except ValueError as e:
+                raise RestError(f"{name}: {e}") from None
+            if m.group(1).startswith(refs.FILE) and value.strip():  # it may have changed since ``source.remember``
+                self.secrets.setdefault(value.strip(), "***")
+            return value
 
         out = _ENV.sub(sub, text).strip()  # a secret read from a file often ends with a newline
         if _CONTROL.search(out) or _SURROGATE.search(out):
@@ -1404,6 +1411,8 @@ class _Client:
 
     def _secret(self, name: str, text: str) -> str:
         value = self._expand(name, text)
+        if value and refs.FILE in text:
+            self._hide(value)
         if name.startswith("auth.") and not value:
             raise RestError(f"{name}: is empty")
         try:
@@ -1832,6 +1841,8 @@ class _Pages:
         except RestError as e:
             raise RestError(f"{self._where()}{e}") from None
         if self.request.influx_sql is not None:
+            if isinstance(content, dict):  # its rows are always a list: this is a message, not a row
+                raise RestError(f"{self._where()}the answer is an object, not a list of rows")
             records = _influx_times(records)
         if records and records == before:
             raise RestError(f"pages {self.page - 1} and {self.page} hold the same rows: the API ignores the paging values, "

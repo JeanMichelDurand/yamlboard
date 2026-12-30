@@ -1,0 +1,98 @@
+# Foreign keys that no index of their own table serves. A btree index serves one when its first columns are the key's,
+# in any order; a hash index serves a key of one column. A partial index counts only if its condition is "column is not
+# null" on a column of the key.
+id: pg_fk_without_index
+title: Foreign keys without an index
+description: Deleting a parent row, or changing its key, reads the whole child table for each of these
+rights: [dba]
+sql: |
+  with keys as (
+    select c.oid, c.conname, c.conrelid, c.confrelid, c.conkey, c.confkey, c.confdeltype, c.confupdtype,
+      cardinality(c.conkey) as n
+    from pg_constraint c
+    join pg_class t on t.oid = c.conrelid and t.relkind = 'r'   -- a partitioned table: its partitions, one by one
+    join pg_namespace s on s.oid = t.relnamespace
+    where c.contype = 'f' and s.nspname not in ('pg_catalog', 'information_schema')
+      -- a key to a partitioned table has a copy per partition of that table: keep the first
+      and not exists (select 1 from pg_constraint p where p.oid = c.conparentid and p.conrelid = c.conrelid)
+  ),
+  served as (
+    -- a lookup per key, by the catalog's index on the table: a join of two lists took 30 s on 5,000 keys
+    select k.oid, i.*
+    from keys k
+    cross join lateral (
+      select bool_or(x.full_match and x.whole and x.indisvalid) as ok,
+        bool_or(x.full_match and x.whole) as invalid_only,
+        bool_or(x.full_match) as partial_only,
+        bool_or(x.amname = 'btree' and x.columns[1] = any (k.conkey) and x.whole and x.indisvalid) as some_columns
+      from (
+        select y.*, y.indnkeyatts >= k.n and y.columns[1:k.n] @> k.conkey and (y.amname = 'btree' or k.n = 1) as full_match
+        from (
+          select i.indisvalid, i.indnkeyatts, a.amname,
+            cast(string_to_array(cast(i.indkey as text), ' ') as int2[]) as columns,
+            -- the condition as it is stored: pg_get_expr would wait for a table someone else has locked
+            i.indpred is null or coalesce(cast(substring(cast(i.indpred as text) from
+              '^{NULLTEST .arg {VAR .varno 1 .varattno ([0-9]+) [^{}]*} .nulltesttype 1 ') as int2) = any (k.conkey), false)
+              as whole
+          from pg_index i
+          join pg_class c on c.oid = i.indexrelid
+          join pg_am a on a.oid = c.relam and a.amname in ('btree', 'hash')
+          where i.indrelid = k.conrelid) y) x) i
+  ),
+  named as (
+    select k.*,
+      (select string_agg(quote_ident(a.attname), ', ' order by u.place)
+       from unnest(k.conkey) with ordinality as u(attnum, place)
+       join pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.attnum) as key_columns
+    from keys k
+  )
+  select quote_ident(n.nspname) || '.' || quote_ident(t.relname) as table_name,
+    k.conname as foreign_key,
+    k.key_columns,
+    quote_ident(pn.nspname) || '.' || quote_ident(p.relname) as parent_table,
+    case when s.invalid_only then 'Its index is invalid' when s.partial_only then 'Partial index only'
+         when s.some_columns then 'Index on some of its columns' else 'No index' end as finding,
+    case k.confdeltype when 'a' then 'no action' when 'r' then 'restrict' when 'c' then 'cascade' when 'n' then 'set null'
+      when 'd' then 'set default' end as on_delete,
+    round(cast(t.relpages as numeric) * cast(current_setting('block_size') as int) / 1048576, 1) as table_mb,
+    cast(greatest(t.reltuples, 0) as bigint) as table_rows,
+    row_number() over (order by t.relpages desc, k.oid) as size_rank,
+    ps.n_tup_del as parent_rows_deleted,
+    ps.n_tup_upd as parent_rows_updated,
+    'create index concurrently on ' || quote_ident(n.nspname) || '.' || quote_ident(t.relname) || ' (' || k.key_columns || ')'
+      as index_to_consider
+  from named k
+  join served s on s.oid = k.oid and s.ok is not true
+  join pg_class t on t.oid = k.conrelid
+  join pg_namespace n on n.oid = t.relnamespace
+  join pg_class p on p.oid = k.confrelid
+  join pg_namespace pn on pn.oid = p.relnamespace
+  left join pg_stat_user_tables ps on ps.relid = k.confrelid
+result_columns:
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: foreign_key, label: Foreign key, filterable: true, groupable: true}
+  - {name: key_columns, label: Columns}
+  - {name: finding, label: Finding, filterable: true, groupable: true,
+     colors: {No index: "#c02800", Its index is invalid: "#eb6834", Partial index only: "#eda100",
+              Index on some of its columns: "#2a78d6"}}
+  - {name: parent_table, label: Parent table, filterable: true, groupable: true}
+  - {name: on_delete, label: On delete, filterable: true, groupable: true}
+  - {name: table_mb, label: Table size (MB), type: number, filterable: true, measures: [max]}
+  - {name: table_rows, label: Table rows (estimate), type: integer, filterable: true, measures: [max]}
+  - {name: parent_rows_deleted, label: Parent rows deleted since the counters started, type: integer, filterable: true, measures: [max]}
+  - {name: parent_rows_updated, label: Parent rows updated since the counters started, type: integer, filterable: true, measures: [max]}
+  - {name: size_rank, label: Rank by size, type: integer, filterable: true, measures: []}
+  - {name: index_to_consider, label: Index to consider}
+view:
+  rows: [foreign_key]
+  columns: [finding]
+  measures: [{field: table_mb, aggregation: max}]
+  chart: bar-stacked
+  filters:
+    - {field: size_rank, op: between, values: [1, 25]}   # the 25 largest; remove it to see all
+readme: |
+  <p>A missing index matters when parent rows are deleted, or their key is changed, and the child table is large: each
+  one then reads the whole child table. With no delete on the parent and no join on the key, you may not need the index. The
+  counters of the parent's deleted and updated rows help to decide; an update counts whatever column it changed.</p>
+  <p>Sizes and rows are those of the table's last vacuum or analyze.</p>
+  <p>The last column is a statement to review, not to run as it is.</p>

@@ -20,9 +20,15 @@ from typing import Any
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # `params["x"]` and `params.x`, then what is not code: a text, a comment, a regular expression.
+# A text's `${...}` is code, which may hold a text of its own: `"${params["x"]}"`.
 _TOKEN = re.compile(r"""(?<![\w.])params\s*(?:\[\s*"([^"\\]*)"\s*\]|\.\s*([A-Za-z_]\w*)|(=)(?![=~]))"""
-                    r"""|("(?:[^"\\]|\\.)*")|//[^\n]*|[=!]~\s*/(?:[^/\\\n]|\\.)+/""", re.DOTALL)
-_INSIDE = re.compile(r"(?<!\\)\$\{([^}]*)")
+                    r"""|("(?:[^"\\$]|\\.|\$\{[^}]*\}|\$(?!\{))*")|//[^\n]*|[=!]~\s*/(?:[^/\\\n]|\\.)+/""", re.DOTALL)
+_INSIDE = re.compile(r"\\.|\$\{([^}]*)", re.DOTALL)  # an escaped character, or a text's code
+# What InfluxDB can keep, nanoseconds since 1970 in 64 bits, to the second: past it, a time may turn into another one.
+_FIRST, _LAST = datetime(1677, 9, 21, 0, 12, 44), datetime(2262, 4, 11, 23, 47, 16)
+_NO_TIME = f"a time InfluxDB cannot keep: it goes from {_FIRST:%Y-%m-%d} to {_LAST:%Y-%m-%d}"
+# A cell may be a long text; the module's own limit is 131,072 characters. The answer's size has its limit in ``rest``.
+csv.field_size_limit(max(csv.field_size_limit(), 2**31 - 1))
 
 
 class FluxError(ValueError):
@@ -57,6 +63,12 @@ def parameters(query: str) -> set[str]:
     return out
 
 
+def _time(utc: datetime) -> dict[str, Any]:
+    if not _FIRST <= utc <= _LAST:
+        raise FluxError(_NO_TIME)
+    return {"type": "DateTimeLiteral", "value": utc.isoformat() + "Z"}
+
+
 def literal(value: Any) -> dict[str, Any]:
     """A value as a node of Flux's syntax tree. Only these types: anything else is refused, never written as a text."""
     if isinstance(value, bool):
@@ -72,10 +84,13 @@ def literal(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         return {"type": "StringLiteral", "value": str(value)}
     if isinstance(value, datetime):  # naive is UTC, as everywhere
-        utc = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-        return {"type": "DateTimeLiteral", "value": utc.replace(tzinfo=None).isoformat() + "Z"}
+        try:
+            utc = value if value.tzinfo is None else value.astimezone(timezone.utc).replace(tzinfo=None)
+        except OverflowError:
+            raise FluxError(_NO_TIME) from None
+        return _time(utc)
     if isinstance(value, date):  # Flux has no day: its first instant
-        return {"type": "DateTimeLiteral", "value": f"{value.isoformat()}T00:00:00Z"}
+        return _time(datetime(value.year, value.month, value.day))
     if isinstance(value, list):
         return {"type": "ArrayExpression", "elements": [literal(v) for v in value]}
     raise FluxError(f"a {type(value).__name__} cannot be sent")
