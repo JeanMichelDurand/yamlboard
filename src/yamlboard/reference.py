@@ -38,6 +38,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.AsReader, "tests[].reader", "asreader"),
     (schema.FieldDef, "result_columns[]", "result_columns"),
     (schema.LinkDef, "result_columns[].link", "link"),
+    (schema.AggregationDef, "aggregations.NAME", "aggregation-functions"),
     (schema.Alert, "alerts[]", "alerts"),
     (schema.Condition, "alerts[].when", "alertswhen"),
     (schema.Change, "alerts[].when.change", "alertschange"),
@@ -77,6 +78,7 @@ ENUMS: tuple[tuple[type[Enum], str, str], ...] = (
     (schema.Good, "Good ways", "good-ways"),
 )
 _ENUM_LINKS = {e: f"one of [{title.lower()}](#{anchor})" for e, title, anchor in ENUMS}
+_NAMES = {schema.CustomAggregation: "a name of [`aggregations`](#aggregation-functions)"}
 _MODEL_LINKS = {m: f"[{title}](#{anchor})" for m, title, anchor in MODELS}
 
 
@@ -109,6 +111,8 @@ def _type(t: Any) -> str:
         return f"mapping of {_type(args[0])} to {_type(args[1])}"
     if origin is typing.Literal:
         return " or ".join(f"`{a}`" for a in args)
+    if t in _NAMES:
+        return _NAMES[t]
     if t in _MODEL_LINKS:
         return _MODEL_LINKS[t]
     if t in _ENUM_LINKS:
@@ -169,7 +173,7 @@ def render() -> str:
         "# Report YAML and access.yml reference",
         "",
         ("Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in "
-         "its `sources` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key."),
+         "its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key."),
         "",
     ]
     for model, title, anchor in MODELS:

@@ -72,7 +72,8 @@ profiles:
 - An admin who changes a dashboard with charts they may not see is told how many, and saving keeps them.
 - With `yamlboard run --edit` as well, *New dashboard* writes a file, as without storage.
 - To send a dashboard by email, or its link to Slack or Teams, once or on a schedule: [Send dashboards](send-dashboards.md).
-- Sharing, stopping and deleting are in the [run log](run-log.md) file, with who did it.
+- Sharing, stopping and deleting are in the [run log](run-log.md) file, with who did it. The
+  [audit trail](audit-trail.md), when it is on, records these and each save.
 
 ## Upgrades
 

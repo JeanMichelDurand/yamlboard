@@ -278,7 +278,7 @@ def _fields(new: dict[str, Any], report: Report, edit: Mapping[str, Any]) -> Non
     after = page_parts.field_edits(page_parts.fields_table(report, f"yb:edit:fields:{edit['turn']}"))
     if after != before:
         key = forms.fields_key(new)
-        new[key] = forms.with_fields(new[key], before, after)
+        new[key] = forms.with_fields(new[key], before, after, discover.declared_aggregations(new))
 
 
 def _settings(new: dict[str, Any], doc: Mapping[str, Any], report: Report, edit: dict[str, Any]) -> None:

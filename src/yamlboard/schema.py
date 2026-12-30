@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import yaml
 from pydantic import (
@@ -28,6 +28,7 @@ from pydantic import (
     model_validator,
 )
 from pydantic import Field as F
+from pydantic_core import CoreSchema, core_schema
 
 from yamlboard import rest, times
 from yamlboard import snippets as sn
@@ -76,15 +77,51 @@ class Aggregation(str, Enum):
     MIN = "min"
     MAX = "max"
     MEDIAN = "median"
+    P90 = "p90"
+    P95 = "p95"
 
 
+# The percentiles, with their share of the rows; between two rows, a value in proportion. Exact, or not offered: a
+# database without a median (``Dialect.has_median``) has none of them.
+QUANTILES = {Aggregation.MEDIAN: 0.5, Aggregation.P90: 0.9, Aggregation.P95: 0.95}
 # count and count_distinct work on any field; every other aggregation needs a number.
-NUMERIC_ONLY = frozenset({Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX, Aggregation.MEDIAN})
+NUMERIC_ONLY = frozenset({Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX, *QUANTILES})
+# Only where a field lists them: a report written before they came offers what it did (docs/reference/compatibility.md).
+LISTED_ONLY = frozenset({Aggregation.P90, Aggregation.P95})
 
 
 def default_measures(ftype: FieldType) -> tuple[Aggregation, ...]:
-    """What readers may pick on a shown field that lists no ``measures``: all its type allows."""
-    return tuple(a for a in Aggregation if ftype.numeric or a not in NUMERIC_ONLY)
+    """What readers may pick on a shown field that lists no ``measures``: all its type allows, but
+    ``LISTED_ONLY``."""
+    return tuple(a for a in Aggregation if a not in LISTED_ONLY and (ftype.numeric or a not in NUMERIC_ONLY))
+
+
+AGG_LABELS = {
+    Aggregation.COUNT: "Count", Aggregation.COUNT_DISTINCT: "Distinct count", Aggregation.SUM: "Sum",
+    Aggregation.AVG: "Average", Aggregation.MIN: "Min", Aggregation.MAX: "Max", Aggregation.MEDIAN: "Median",
+    Aggregation.P90: "90th percentile", Aggregation.P95: "95th percentile",
+}
+_AGGREGATION_NAME = re.compile(r"[a-z][a-z0-9_]{0,29}")
+
+
+class CustomAggregation(str):
+    """The name of an aggregation the report declares under ``aggregations``: a function of its database. It reads as an
+    ``Aggregation`` does (``value``); what it runs is only ever ``Report.aggregations``' entry of that name."""
+
+    __slots__ = ()
+
+    @property
+    def value(self) -> str:
+        return str(self)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, _source: Any, _handler: Any) -> CoreSchema:
+        return core_schema.no_info_after_validator_function(
+            cls, core_schema.str_schema(pattern=f"^{_AGGREGATION_NAME.pattern}$"))
+
+
+# A standard aggregation, else the name of a declared one, which ``Report`` checks. Left to right: "sum" is the enum's.
+AnyAggregation = Annotated[Aggregation | CustomAggregation, F(union_mode="left_to_right")]
 
 
 class ChartType(str, Enum):
@@ -320,9 +357,10 @@ class FieldDef(_Model):
     grains: tuple[Grain, ...] = F((), validation_alias=AliasChoices("grains", "availableGroupingDateType"),
                                   description="The time buckets a date or timestamp is grouped by; `all`: every "
                                               "grain the type allows (minute to year, day to year on a date)")
-    measures: tuple[Aggregation, ...] = F((), description=(
-        "The aggregations readers may pick; sum, avg, min, max and median need an integer or number field. Not given: "
-        "all the type allows, except on a `visible: false` field, which gets none. `[]`: none"))
+    measures: tuple[AnyAggregation, ...] = F((), description=(
+        "The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max, median, "
+        "p90 and p95 need an integer or number field. Not given: all the type allows but p90 and p95, except on a "
+        "`visible: false` field, which gets none. `[]`: none"))
     exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
     colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
                                                '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
@@ -560,7 +598,7 @@ class MeasureDef(_Model):
 
     field: str = F("*", validation_alias=AliasChoices("field", "uniqueName"),
                    description="The field aggregated; `*`: the row count")
-    aggregation: Aggregation = F(Aggregation.COUNT, description="One of the field's `measures`")
+    aggregation: AnyAggregation = F(Aggregation.COUNT, description="One of the field's `measures`")
     chart: ChartType | None = F(None, description="Its own chart in a combo: column, line or area; none: the view's")
     axis: AxisSide = F(AxisSide.PRIMARY, description="The value axis it is drawn on")
     good: Good | None = F(None, description="On a KPI card, the way that is good, `up` or `down`: its change is green that "
@@ -628,6 +666,117 @@ class _Strict(_Model):
     """An alert's mappings refuse unknown keys: a misspelt ``remind`` would otherwise be silently dropped."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True, frozen=True)
+
+
+# A part of a function's name: plain, folded to the database's case, or in double quotes, kept as written. Neither can
+# hold what a statement's text would read as something else: a quote, a bind's colon, a backslash, a percent sign.
+_FUNCTION_PART = r"""(?:[A-Za-z_][A-Za-z0-9_$#]{0,127}|"[^":%\\\x00-\x1f\x7f]{1,128}")"""
+_FUNCTION = re.compile(rf"{_FUNCTION_PART}(?:\.{_FUNCTION_PART})?")
+
+
+def function_parts(name: str) -> list[tuple[str, bool]]:
+    """``schema.name`` or ``name`` as its parts, each with whether it was quoted (its case is then kept).
+    ``ValueError``: not an identifier."""
+    if not _FUNCTION.fullmatch(name):
+        raise ValueError(f"{name!r} is not a function's name: write name or schema.name, in letters, digits and _, "
+                         "or a part in double quotes to keep its case")
+    return [(p.strip('"'), p.startswith('"')) for p in re.findall(_FUNCTION_PART, name)]
+
+
+class AggregationDef(_Strict):
+    """An aggregate function of the report's database that readers may pick beside sum and avg, by its name here. It takes
+    one argument, the field's values, and returns one number. PostgreSQL, Oracle and DuckDB."""
+
+    function: str = F(description="Its name in the database: `name` or `schema.name`. A part in double quotes keeps its "
+                                  "case; another is folded as the database does")
+    label: str | None = F(None, min_length=1, max_length=60,
+                          description="What the board shows, as in `Weighted margin of Amount`; default: its name here")
+    returns: FieldType = F(FieldType.NUMBER, description="The type of its result: `number` or `integer`")
+    additive: bool = F(False, description=(
+        "The results of the parts add up to the whole's, as a sum's do: it may then be drawn where parts are added (pie, "
+        "percent, stacked, share line, map), and is 0 where there is no row"))
+    fields: tuple[str, ...] = F((), description="The fields it applies to. One that lists its `measures` must list it too")
+    types: tuple[FieldType, ...] = F((), description="The field types it applies to: every shown field of the type that "
+                                                     "lists no `measures`, or lists it")
+
+    @field_validator("function")
+    @classmethod
+    def _function(cls, v: str) -> str:
+        function_parts(v)
+        return v
+
+    @field_validator("returns", mode="before")
+    @classmethod
+    def _returns(cls, v: Any) -> Any:
+        return _normalise(v, _TYPE_ALIASES)
+
+    @field_validator("returns")
+    @classmethod
+    def _number(cls, v: FieldType) -> FieldType:
+        if not v.numeric:
+            raise ValueError(f"a measure is a number: returns number or integer, not {v.value}")
+        return v
+
+    @field_validator("types", mode="before")
+    @classmethod
+    def _types(cls, v: Any) -> Any:
+        return [_normalise(t, _TYPE_ALIASES) for t in v] if isinstance(v, list | tuple) else v
+
+    @model_validator(mode="after")
+    def _applies(self) -> AggregationDef:
+        if not self.fields and not self.types:
+            raise ValueError("name the `fields` or the `types` it applies to")
+        return self
+
+
+def custom_measures(declared: Mapping[str, AggregationDef], field: FieldDef) -> tuple[CustomAggregation, ...]:
+    """The declared aggregations offered on a field that lists no ``measures``."""
+    return tuple(CustomAggregation(n) for n, d in declared.items()
+                 if field.name in d.fields or (field.visible and field.type in d.types))
+
+
+def unknown_aggregation(name: str) -> str:
+    return (f"{name!r} is not an aggregation (one of {', '.join(a.value for a in Aggregation)}, or one declared under "
+            "`aggregations`)")
+
+
+def _aggregation_problems(declared: Mapping[str, AggregationDef], fields: Mapping[str, FieldDef]) -> list[str]:
+    """What the declared aggregations and the fields' ``measures`` do not agree on."""
+    problems: list[str] = []
+    labels = {v.lower(): k.value for k, v in AGG_LABELS.items()}
+    for name, d in declared.items():
+        where = f"aggregations.{name}"
+        if not _AGGREGATION_NAME.fullmatch(name):
+            problems.append(f"aggregations: {name!r} is not a name (lower-case letters, digits and _, a letter first, "
+                            "30 at most)")
+        elif name in _AGG_ALIASES or name in {a.value for a in Aggregation}:
+            problems.append(f"{where}: this name is a standard aggregation's")
+        if unknown := [f for f in d.fields if f not in fields]:
+            problems.append(f"{where}: not a field: {', '.join(unknown)}")
+        label = (d.label or name).lower()
+        if label in labels:  # the board's address names a measure by its label
+            problems.append(f"{where}: its label is already the one of {labels[label]}")
+        labels.setdefault(label, name)
+        for f in d.fields:
+            if f in fields and "measures" in fields[f].model_fields_set and name not in fields[f].measures:
+                problems.append(f"{where}: the field {f!r} lists its measures without it: add {name} to them")
+        if not unknown and not any(name in f.measures for f in fields.values()):
+            problems.append(f"{where}: no field offers it")
+    taken = {f.lower(): f"the field {f!r}" for f in fields} | {"count": "the row count"}
+    for f in fields.values():
+        for agg in f.measures:
+            custom = isinstance(agg, CustomAggregation)
+            if custom and agg not in declared:
+                problems.append(f"field {f.name!r}: {unknown_aggregation(agg)}")
+                continue
+            if custom and f.name not in declared[agg].fields and f.type not in declared[agg].types:
+                problems.append(f"field {f.name!r}: aggregations.{agg.value} applies neither to it nor to its type, "
+                                f"{f.type.value}")
+            alias, this = f"{agg.value}_{f.name}".lower(), f"{agg.value} of {f.name!r}"
+            if alias in taken and (custom or " of " in taken[alias] and taken[alias].split(" of ")[0] in declared):
+                problems.append(f"aggregations: {this} would have the name of {taken[alias]} ({alias}): rename it")
+            taken.setdefault(alias, this)
+    return problems
 
 
 class Change(_Strict):
@@ -1070,6 +1219,9 @@ class Report(_Model):
     # The columns of the SQL result and what users may do with each. ``fields`` is the older name.
     fields: tuple[FieldDef, ...] = F(validation_alias=AliasChoices("result_columns", "fields"),
                                      description="The columns of the SQL result, and what readers may do with each")
+    aggregations: dict[str, AggregationDef] = F({}, description=(
+        "Aggregate functions of the database readers may pick beside the standard ones, by the name `measures`, "
+        "`view.measures` and saved views use; not with `sources`"))
     tests: tuple[DataTest, ...] = F((), description="Assertions on the SQL result, run by `yamlboard test`")
     alerts: tuple[Alert, ...] = F((), description="Limits on the report's numbers, checked by `yamlboard alert`")
     view: View = F(View(), description="What the report opens on")
@@ -1158,7 +1310,13 @@ class Report(_Model):
         if dupes := sorted({n for n in alert_names if alert_names.count(n) > 1}):
             problems.append(f"duplicate alert names: {', '.join(dupes)}")
 
+        if self.aggregations:
+            self._offer_custom()
         fields = self.field_map
+        problems += _aggregation_problems(self.aggregations, fields)
+        if self.aggregations and self.sources:
+            problems.append("aggregations: a report with `sources` is computed in an in-memory DuckDB, which has none of "
+                            "its databases' functions: call the function in a source's `sql`")
         for name in self.view.rows:
             if name not in fields or not fields[name].groupable_rows:
                 problems.append(f"view.rows: {name!r} is not a field with groupable_rows")
@@ -1175,11 +1333,21 @@ class Report(_Model):
             if name not in fields or grain not in fields[name].grains:
                 problems.append(f"view.grains: {grain.value!r} is not a grain of field {name!r}")
         for m in self.view.measures:
+            if isinstance(m.aggregation, CustomAggregation) and m.aggregation not in self.aggregations:
+                problems.append(f"view.measures: {unknown_aggregation(m.aggregation)}")
+                continue
             if m.field == "*":
                 if m.aggregation is not Aggregation.COUNT:
                     problems.append(f"view.measures: '*' only supports count, not {m.aggregation.value}")
             elif m.field not in fields or m.aggregation not in fields[m.field].measures:
                 problems.append(f"view.measures: {m.aggregation.value} of {m.field!r} is not allowed by the field")
+
+        for a in self.alerts:  # a standard one the field does not allow: ``alerts.problems``, where alerts are checked
+            if isinstance(agg := a.measure.aggregation, CustomAggregation):
+                if agg not in self.aggregations:
+                    problems.append(f"alert {a.name!r}: {unknown_aggregation(agg)}")
+                elif a.measure.field not in fields or agg not in fields[a.measure.field].measures:
+                    problems.append(f"alert {a.name!r}: {agg.value} of {a.measure.field!r} is not allowed by the field")
 
         if self.map:
             for role in ("lat", "lon"):
@@ -1210,8 +1378,16 @@ class Report(_Model):
                 if source not in self.field_map:
                     problems.append(f"link of field {f.name!r}: {source!r} is not a field of this report")
         if not problems:  # the filter checks read the fields: only once they are sound
-            from yamlboard.query import Filter, NotAllowed, _check_filter, coerce_value  # query imports this module
+            from yamlboard.query import (  # query imports this module
+                Filter,
+                NotAllowed,
+                _check_filter,
+                coerce_value,
+                view_problem,
+            )
 
+            if problem := view_problem(self):
+                problems.append(problem)
             for v in self.view.share.values if self.view.share else ():
                 try:
                     coerce_value(fields[self.view.columns[0]].type, v, self.view.columns[0])
@@ -1268,6 +1444,18 @@ class Report(_Model):
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+    def _offer_custom(self) -> None:
+        """Each field that lists no ``measures`` offers the declared aggregations that apply to it. The list stays
+        unset, as ``FieldDef`` leaves its default one."""
+        fields = []
+        for f in self.fields:
+            if "measures" not in f.model_fields_set and (extra := custom_measures(self.aggregations, f)):
+                kept = tuple(a for a in f.measures if not isinstance(a, CustomAggregation))
+                f = f.model_copy()
+                f.__dict__["measures"] = (*kept, *extra)
+            fields.append(f)
+        self.__dict__["fields"] = tuple(fields)
 
     @property
     def deprecation(self) -> str:

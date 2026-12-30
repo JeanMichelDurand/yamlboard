@@ -69,7 +69,7 @@ def source(datasource: str) -> Iterator[None]:
 
 
 def _series() -> _Series:
-    report = logs.current("report")
+    report = logs.current().get("report")
     known = _REPORTS.get(report) if report else None
     key = (report if report and known is not None else OTHER, _SOURCE.get() or known or OTHER)
     return _SERIES.setdefault(key, _Series())

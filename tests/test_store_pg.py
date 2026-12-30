@@ -14,6 +14,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from urllib.parse import quote
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -769,7 +770,7 @@ def test_run_makes_the_tables_and_passes_the_address_on(opened, address, monkeyp
         return 0
 
     monkeypatch.setattr(cli, "_call", call)
-    monkeypatch.setenv("STORE_PASSWORD", make_url(address).password)
+    monkeypatch.setenv("STORE_PASSWORD", quote(make_url(address).password or "", safe=""))  # as an address holds it
     url = _address(address, password="PLACE").replace("PLACE", "${STORE_PASSWORD}")
     (tmp_path / "access.yml").write_text("providers:\n  - name: idp\n")  # sign-in is asked for, however well
     assert main(["run", str(tmp_path), "--log-dir", str(tmp_path), "--store", url, "--store-keep", "90"]) == 0

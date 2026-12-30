@@ -10,15 +10,120 @@
             "avg",
             "min",
             "max",
-            "median"
+            "median",
+            "p90",
+            "p95"
           ]
         },
         {
-          "pattern": "^\\s*([Cc][Oo][Uu][Nn][Tt]_[Dd][Ii][Ss][Tt][Ii][Nn][Cc][Tt]|[Dd][Ii][Ss][Tt][Ii][Nn][Cc][Tt][Cc][Oo][Uu][Nn][Tt]|[Aa][Vv][Ee][Rr][Aa][Gg][Ee]|[Mm][Ee][Dd][Ii][Aa][Nn]|[Cc][Oo][Uu][Nn][Tt]|[Mm][Ee][Aa][Nn]|[Aa][Vv][Gg]|[Mm][Aa][Xx]|[Mm][Ii][Nn]|[Ss][Uu][Mm])\\s*$",
+          "pattern": "^\\s*([Cc][Oo][Uu][Nn][Tt]_[Dd][Ii][Ss][Tt][Ii][Nn][Cc][Tt]|[Dd][Ii][Ss][Tt][Ii][Nn][Cc][Tt][Cc][Oo][Uu][Nn][Tt]|[Aa][Vv][Ee][Rr][Aa][Gg][Ee]|[Mm][Ee][Dd][Ii][Aa][Nn]|[Cc][Oo][Uu][Nn][Tt]|[Mm][Ee][Aa][Nn]|[Aa][Vv][Gg]|[Mm][Aa][Xx]|[Mm][Ii][Nn]|[Pp]90|[Pp]95|[Ss][Uu][Mm])\\s*$",
           "type": "string"
         }
       ],
       "title": "Aggregation"
+    },
+    "AggregationDef": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "fields": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "fields"
+          ]
+        },
+        {
+          "properties": {
+            "types": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "types"
+          ]
+        }
+      ],
+      "description": "An aggregate function of the report's database that readers may pick beside sum and avg, by its name here. It takes\none argument, the field's values, and returns one number. PostgreSQL, Oracle and DuckDB.",
+      "properties": {
+        "function": {
+          "description": "Its name in the database: `name` or `schema.name`. A part in double quotes keeps its case; another is folded as the database does",
+          "pattern": "^(?:[A-Za-z_][A-Za-z0-9_$#]{0,127}|\"[^\":%\\\\\\x00-\\x1f\\x7f]{1,128}\")(?:\\.(?:[A-Za-z_][A-Za-z0-9_$#]{0,127}|\"[^\":%\\\\\\x00-\\x1f\\x7f]{1,128}\"))?$",
+          "patternErrorMessage": "Write name or schema.name",
+          "title": "Function",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the board shows, as in `Weighted margin of Amount`; default: its name here",
+          "title": "Label"
+        },
+        "returns": {
+          "anyOf": [
+            {
+              "enum": [
+                "number",
+                "integer"
+              ]
+            },
+            {
+              "pattern": "^\\s*([Dd][Ee][Cc][Ii][Mm][Aa][Ll]|[Ii][Nn][Tt][Ee][Gg][Ee][Rr]|[Dd][Oo][Uu][Bb][Ll][Ee]|[Nn][Uu][Mm][Bb][Ee][Rr]|[Ff][Ll][Oo][Aa][Tt]|[Ii][Nn][Tt])\\s*$",
+              "type": "string"
+            }
+          ],
+          "default": "number",
+          "description": "The type of its result: `number` or `integer`"
+        },
+        "additive": {
+          "default": false,
+          "description": "The results of the parts add up to the whole's, as a sum's do: it may then be drawn where parts are added (pie, percent, stacked, share line, map), and is 0 where there is no row",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Additive",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        "fields": {
+          "default": [],
+          "description": "The fields it applies to. One that lists its `measures` must list it too",
+          "items": {
+            "type": "string"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "types": {
+          "default": [],
+          "description": "The field types it applies to: every shown field of the type that lists no `measures`, or lists it",
+          "items": {
+            "$ref": "#/$defs/FieldType"
+          },
+          "title": "Types",
+          "type": "array"
+        }
+      },
+      "required": [
+        "function"
+      ],
+      "title": "AggregationDef",
+      "type": "object"
     },
     "Alert": {
       "additionalProperties": false,
@@ -1272,7 +1377,15 @@
           "anyOf": [
             {
               "items": {
-                "$ref": "#/$defs/Aggregation"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Aggregation"
+                  },
+                  {
+                    "pattern": "^\\s*[A-Za-z][A-Za-z0-9_]{0,29}\\s*$",
+                    "type": "string"
+                  }
+                ]
               },
               "type": "array"
             },
@@ -1281,7 +1394,7 @@
             }
           ],
           "default": [],
-          "description": "The aggregations readers may pick; sum, avg, min, max and median need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which gets none. `[]`: none",
+          "description": "The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max, median, p90 and p95 need an integer or number field. Not given: all the type allows but p90 and p95, except on a `visible: false` field, which gets none. `[]`: none",
           "title": "Measures"
         },
         "exclude": {
@@ -1791,9 +1904,18 @@
           "type": "string"
         },
         "aggregation": {
-          "$ref": "#/$defs/Aggregation",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Aggregation"
+            },
+            {
+              "pattern": "^\\s*[A-Za-z][A-Za-z0-9_]{0,29}\\s*$",
+              "type": "string"
+            }
+          ],
           "default": "count",
-          "description": "One of the field's `measures`"
+          "description": "One of the field's `measures`",
+          "title": "Aggregation"
         },
         "chart": {
           "anyOf": [
@@ -3208,6 +3330,82 @@
     {
       "if": {
         "not": {
+          "required": [
+            "aggregations"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "result_columns": {
+            "items": {
+              "properties": {
+                "measures": {
+                  "items": {
+                    "$ref": "#/$defs/Aggregation"
+                  }
+                }
+              }
+            }
+          },
+          "fields": {
+            "doNotSuggest": true,
+            "items": {
+              "properties": {
+                "measures": {
+                  "items": {
+                    "$ref": "#/$defs/Aggregation"
+                  }
+                }
+              }
+            }
+          },
+          "view": {
+            "properties": {
+              "measures": {
+                "items": {
+                  "properties": {
+                    "aggregation": {
+                      "$ref": "#/$defs/Aggregation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "slice": {
+            "doNotSuggest": true,
+            "properties": {
+              "measures": {
+                "items": {
+                  "properties": {
+                    "aggregation": {
+                      "$ref": "#/$defs/Aggregation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "alerts": {
+            "items": {
+              "properties": {
+                "measure": {
+                  "properties": {
+                    "aggregation": {
+                      "$ref": "#/$defs/Aggregation"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
           "anyOf": [
             {
               "required": [
@@ -3707,6 +3905,34 @@
       },
       "title": "Result Columns",
       "type": "array"
+    },
+    "aggregations": {
+      "additionalProperties": {
+        "$ref": "#/$defs/AggregationDef"
+      },
+      "default": {},
+      "description": "Aggregate functions of the database readers may pick beside the standard ones, by the name `measures`, `view.measures` and saved views use; not with `sources`",
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "count",
+            "count_distinct",
+            "sum",
+            "avg",
+            "min",
+            "max",
+            "median",
+            "p90",
+            "p95",
+            "distinctcount",
+            "average",
+            "mean"
+          ]
+        },
+        "pattern": "^[a-z][a-z0-9_]{0,29}$"
+      },
+      "title": "Aggregations",
+      "type": "object"
     },
     "tests": {
       "default": [],

@@ -44,7 +44,7 @@ def _fill(url: str) -> None:
 
 def _report_yaml(name: str) -> dict:
     d = for_name(name)
-    measures = ["sum", "median"] if d.has_median else ["sum"]
+    measures = ["sum", "median", "p90", "p95"] if d.has_median else ["sum"]
     return {
         "id": "orders", "title": "Orders", "datasource": "db",
         "parameters": [{"name": "since", "type": "date", "required": True}],
@@ -207,20 +207,24 @@ def test_a_board_alert_and_export_read_oracles_zones_in_utc(tmp_path, monkeypatc
         assert isinstance(cmap["at"], q.ZonedColumn)
 
 
-def test_median(db):
+@pytest.mark.parametrize("agg, value", [(A.MEDIAN, 45.5), (A.P90, 81.1), (A.P95, 85.55)])
+def test_median_and_percentiles(db, agg, value):
     engine, d, report, cmap = db
-    stmt = lambda: q.aggregate(report, d, P, measures=[q.Measure("qty", A.MEDIAN)], columns_map=cmap)
+    stmt = lambda: q.aggregate(report, d, P, measures=[q.Measure("qty", agg)], columns_map=cmap)
     if not d.has_median:
-        with pytest.raises(q.NotAllowed, match="median"):
+        # its report cannot list them, or it would not load: here one that does, as after a change of datasource
+        report = report.model_copy(update={"fields": [f.model_copy(update={"measures": [*(f.measures or []), agg]})
+                                                      if f.name == "qty" else f for f in report.fields]})
+        with pytest.raises(q.NotAllowed, match=f"{agg.value} is not available on {d.name}"):
             stmt()
         return
     try:
         df = run(engine, stmt())
     except Exception as e:  # SQLite built without its percentile functions (Python before 3.14)
-        if d.name == "sqlite" and "median" in str(e):
-            pytest.skip("this SQLite has no median()")
+        if d.name == "sqlite" and "no such function" in str(e):
+            pytest.skip("this SQLite has no percentile functions")
         raise
-    assert df["median_qty"].iloc[0] == 45.5
+    assert float(df[f"{agg.value}_qty"].iloc[0]) == pytest.approx(value, abs=1e-9)
 
 
 def test_filters_and_distinct(db):

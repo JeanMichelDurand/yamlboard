@@ -78,6 +78,35 @@ def _retype(node: dict[str, Any], **keys: Any) -> None:
     node.update({**keys, **kept})
 
 
+def _custom_aggregations(out: dict[str, Any]) -> None:
+    """``aggregations``, and where a measure names one. A report that declares none has the standard names only, so an
+    editor still marks a misspelt one; one that does is left to ``validate``."""
+    defs, props = out["$defs"], out["properties"]
+    standard = [a.value for a in schema.Aggregation]
+    props["aggregations"]["propertyNames"] = {"pattern": f"^{schema._AGGREGATION_NAME.pattern}$",
+                                              "not": {"enum": [*standard, *schema._AGG_ALIASES]}}
+    entry = defs["AggregationDef"]["properties"]
+    entry["function"] |= {"pattern": f"^{schema._FUNCTION.pattern}$", "patternErrorMessage": "Write name or schema.name"}
+    _retype(entry["returns"], anyOf=_words(["number", "integer"], [
+        k for k, v in schema._TYPE_ALIASES.items() if v in ("number", "integer")]))
+    defs["AggregationDef"]["anyOf"] = [
+        {"properties": {k: {"minItems": 1}}, "required": [k]} for k in ("fields", "types")]
+    any_name = {"type": "string", "pattern": r"^\s*[A-Za-z][A-Za-z0-9_]{0,29}\s*$"}
+    either = {"anyOf": [{"$ref": "#/$defs/Aggregation"}, any_name]}
+    defs["FieldDef"]["properties"]["measures"]["items"] = either
+    _retype(defs["MeasureDef"]["properties"]["aggregation"], **either)
+    only = {"$ref": "#/$defs/Aggregation"}
+    fields = {"items": {"properties": {"measures": {"items": only}}}}
+    measure = {"properties": {"aggregation": only}}
+    out.setdefault("allOf", []).append({
+        "if": {"not": {"required": ["aggregations"]}},
+        "then": {"properties": {
+            "result_columns": fields, "fields": {**fields, "doNotSuggest": True},
+            "view": {"properties": {"measures": {"items": measure}}},
+            "slice": {"properties": {"measures": {"items": measure}}, "doNotSuggest": True},
+            "alerts": {"items": {"properties": {"measure": measure}}}}}})
+
+
 def _booleans(node: dict[str, Any]) -> None:
     for prop in node["properties"].values():
         if prop.get("type") == "boolean":
@@ -261,6 +290,7 @@ def build() -> dict[str, Any]:
     defs["Condition"]["anyOf"] = [*given, {"properties": {"no_data": yes}, "required": ["no_data"]}]
     defs["Change"]["anyOf"] = [{"properties": {k: {"not": {"type": "null"}}}, "required": [k]}
                                for k in ("above", "below")]
+    _custom_aggregations(out)
     for model, keys in _EMPTY_IS_DEFAULT.items():
         for key in keys:
             _or_null(defs[model]["properties"][key])

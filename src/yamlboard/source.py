@@ -39,6 +39,10 @@ class Source:
     # Called first in a fragment that shows rows: it reruns alone, without the page's sign-in. Given the report as the
     # page was, it reruns the page if the reader may no longer see it so. None: no sign-in.
     recheck: Callable[[Report], None] | None = None
+    # The board's audit trail: told of a request the report does not allow; and given a download (its view, its format,
+    # its rows, what builds it), what builds it once recorded. None: no trail.
+    refused: Callable[[q.NotAllowed], None] | None = None
+    recorded: Callable[[str, str, pd.DataFrame, Callable[[], Any]], Callable[[], Any]] | None = None
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:
@@ -46,6 +50,8 @@ class Source:
         try:
             yield
         except q.NotAllowed as e:
+            if self.refused:
+                self.refused(e)
             st.error(str(e), icon=":material/block:")
         except self.errors as e:
             self.error(e)

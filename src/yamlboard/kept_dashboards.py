@@ -74,8 +74,8 @@ def without(d: Dashboard, hidden: Collection[str], reports: Mapping[str, Report]
     left = {f for c in cells if (r := reports.get(c.report or "")) is not None for f in r.field_map} | {charts.MEASURE}
     fields = frozenset({v.field for v in d.variables} | set(d.colors)) - left
     colors = {f: c for f, c in d.colors.items() if f not in fields}
-    known = {"Row count"} | {f"{a} of {f.title}" for c in cells if (r := reports.get(c.report or "")) is not None
-                             for f in r.field_map.values() for a in charts.AGG_LABELS.values()}  # charts.measure_label
+    known = {"Row count"} | {charts.measure_label(r, m) for c in cells if (r := reports.get(c.report or "")) is not None
+                             for m in settings.measures(r).values()}
     measures = colors.pop(charts.MEASURE, {})
     if shown := {m: c for m, c in measures.items() if m in known}:
         colors[charts.MEASURE] = shown

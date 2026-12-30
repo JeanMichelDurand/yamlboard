@@ -33,8 +33,8 @@ from yamlboard.schema import (
     CACHE_TTL,
     DATASOURCES_FILE,
     MAX_CACHE,
+    QUANTILES,
     READER_PREFIX,
-    Aggregation,
     Report,
     ReportError,
     SourceDef,
@@ -500,14 +500,21 @@ def _unsupported(report: Report, url: str) -> str | None:
     """What the report asks of its datasource's database that it lacks."""
     if not (dialect := _url_dialect(url)):
         return None
+    if report.aggregations and not dialect.has_functions:
+        return (f"aggregations: a report's own aggregations are not available on {dialect.name}, only on PostgreSQL, "
+                "Oracle and DuckDB")
+    for f in report.fields if dialect.name_bytes else ():
+        for agg in f.measures:
+            if agg in report.aggregations and len(f"{agg.value}_{f.name}".encode()) > dialect.name_bytes:
+                return (f"aggregations.{agg.value}: with the field {f.name!r}, its column would have a name longer than the "
+                        f"{dialect.name_bytes} bytes of {dialect.name}: shorten the aggregation's name or the field's")
     if dialect.has_median:
         return None
-    listed = [f.name for f in report.fields
-              if "measures" in f.model_fields_set and Aggregation.MEDIAN in f.measures]
-    asked = [m.field for m in (*report.view.measures, *(a.measure for a in report.alerts))
-             if m.aggregation is Aggregation.MEDIAN]
-    if names := list(dict.fromkeys(listed + asked)):
-        return f"median is not available on {dialect.name} (fields {', '.join(names)})"
+    for agg in QUANTILES:
+        listed = [f.name for f in report.fields if "measures" in f.model_fields_set and agg in f.measures]
+        asked = [m.field for m in (*report.view.measures, *(a.measure for a in report.alerts)) if m.aggregation is agg]
+        if names := list(dict.fromkeys(listed + asked)):
+            return f"{agg.value} is not available on {dialect.name} (fields {', '.join(names)})"
     return None
 
 

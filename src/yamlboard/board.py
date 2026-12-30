@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import importlib.util
+import logging
 import os
 import time
-from collections.abc import Callable, Mapping
+import uuid
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import access, channels, logs, mailings, metrics, reader_alerts, store, uploads
+from yamlboard import access, audit, channels, logs, mailings, metrics, reader_alerts, store, uploads
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
@@ -118,6 +121,152 @@ def logged_reader() -> AbstractContextManager[None]:
     except access.AccessError:
         rules = None
     return logs.context(**logs.reader_fields(signed, rules.reader(signed).email if rules else None))
+
+
+# --- the audit trail (audit.py): what cannot be recorded is not shown ----------------------------------------------
+
+AUDIT_SESSION, AUDITED = "yb:audit:session", "yb:audit:seen"  # an id of ours for the session, and the events it wrote
+
+
+class NotAudited(q.NotAllowed):
+    """The audit trail cannot be written, so the reader gets nothing: the pages show it as a refused request."""
+
+
+def _audit_session() -> str:
+    # not Streamlit's session id, which lets a browser join the session again
+    return st.session_state.setdefault(AUDIT_SESSION, uuid.uuid4().hex)
+
+
+def _write_audit(event: str, outcome: str = "ok", **known: Any) -> None:
+    try:
+        audit.write(event, outcome, channel="board", **known)
+    except audit.AuditError as e:
+        logging.getLogger(logs.LOGGER).error("%s", e)
+        raise NotAudited("This board records who reads what, and its record cannot be written: nothing is shown. "
+                         "Tell the person who runs it.") from e
+
+
+def audited(event: str, outcome: str = "ok", key: tuple = (), **known: Any) -> None:
+    """Write an event of this session, with the reader, report, view and dashboard of the run log's context. Once a
+    session for the same event and ``key``: Streamlit reruns the page on every click."""
+    if not audit.active():
+        return
+    known = {**audit.fields(), **known}
+    told = ("reason", "report", "view", "dashboard", "dashboard_id", "run_id")
+    once = (event, outcome, *(known.get(k) for k in told), *key)
+    seen = st.session_state.setdefault(AUDITED, set())
+    if once not in seen:
+        _write_audit(event, outcome, session=_audit_session(), **known)
+        seen.add(once)  # after: one that could not be written is tried again
+
+
+T = TypeVar("T")
+_CHANGES = {store.Action.BUILD: "create", store.Action.CHANGE: "change", store.Action.SHARE: "share",
+            store.Action.UNSHARE: "unshare", store.Action.DELETE: "delete"}
+
+
+def _note(event: str, outcome: str = "ok", **known: Any) -> None:
+    """``_write_audit`` of what is done already: one that cannot be written is in the run log only."""
+    with contextlib.suppress(NotAudited):
+        _write_audit(event, outcome, **known)
+
+
+def _about(entry: store.Entry) -> dict[str, Any]:
+    return {"dashboard": entry.name, "dashboard_id": entry.id, "own": entry.mine}
+
+
+def changed(action: store.Action | None, do: Callable[[], T], entry: store.Entry | None = None,
+            also: Sequence[store.Entry] = ()) -> T:
+    """``do()``, a change to what the storage keeps for this person, and its records: one before it (``started``), or it
+    is not made, and one of what came of it. So a disk that fills in between leaves a line all the same. ``action``:
+    None deletes all their data, and ``also`` the dashboards that go with it. Raises what ``do`` does, and
+    ``StoreError`` when the first record cannot be written."""
+    if not audit.active():
+        return do()
+    event = f"dashboard_{_CHANGES[action]}" if action else "data_delete"
+    known = {"own": True, **(_about(entry) if entry else {}), "session": _audit_session()}
+    with logged_reader():
+        known = {**{k: v for k, v in audit.fields().items() if k in ("sub", "tid", "email")}, **known}
+        try:
+            _write_audit(event, "started", **known)
+        except NotAudited:
+            raise store.StoreError("This board records who changes what, and its record cannot be written. Tell the "
+                                   "person who runs it.") from None
+        try:
+            done = do()
+        except store.Refused:
+            allowed = action is None or store.may(person(), action, entry)
+            _note(event, "refused", reason="request" if allowed else "rights", **known)
+            raise
+        except store.StoreError as e:
+            reason = "conflict" if isinstance(e, (store.Conflict, store.Missing)) else "storage"
+            _note(event, "failed", reason=reason, **known)
+            raise
+        for gone in also:
+            _note("dashboard_delete", **{**known, **_about(gone)})
+        _note(event, **{**known, **(_about(done.entry) if isinstance(done, store.Stored) else {})})
+    return done
+
+
+def refused_dashboard(name: str, id: str | None = None) -> None:
+    """An address naming a dashboard that is not listed. The page opens another one, so this need not stop it."""
+    with contextlib.suppress(NotAudited), logged_reader():
+        audited("read", "refused", dashboard=name, dashboard_id=id,
+                reason="rights" if RIGHTS in st.session_state else "reader_values")
+
+
+def refused_request(e: q.NotAllowed) -> None:
+    """A request the report does not allow. Nothing is shown, so a trail that cannot be written changes nothing."""
+    if not isinstance(e, NotAudited):
+        with contextlib.suppress(NotAudited), logged_reader():
+            audited("read", "refused", key=(str(e),), reason="request")
+
+
+def _recorded(view: str, fmt: str, df: pd.DataFrame, build: Callable[[], Any]) -> Callable[[], Any]:
+    """``build``, a download's file, recorded each time it is built, before the browser gets it. Streamlit builds it on a
+    click, in a thread that knows no session: who and what are read now."""
+    if not audit.active():
+        return build
+    with logged_reader():
+        known = {"view": view, **audit.fields(), "session": _audit_session(), "format": fmt.lower(), "rows": len(df),
+                 "run_id": df.attrs.get("run_id")}
+
+    def recorded() -> Any:
+        content = build()
+        _write_audit("export", **known)
+        return content
+
+    return recorded
+
+
+def _audit_gate(folder: Path | None) -> None:
+    """Record the reader ``gate`` let in, and an address naming a report they may not see, or none: the page opens
+    another one."""
+    if not audit.active():
+        return
+    _audit_session()  # both made here: a dashboard's cells, each in its thread, would make their own
+    st.session_state.setdefault(AUDITED, set())
+    with logged_reader():
+        if RIGHTS in st.session_state:
+            audited("sign_in")
+        asked = st.query_params.get("report")
+        if folder is None or not asked:
+            return
+        named = [rid for rid, r in _every(folder).reports.items() if asked in (rid, r.name)]
+        if not named:
+            audited("read", "refused", reason="unknown_report")
+        for rid in hidden_reports().intersection(named):
+            audited("read", "refused", report=rid,
+                    reason="rights" if RIGHTS in st.session_state else "reader_values")
+
+
+def _sign_out() -> None:
+    try:
+        with logged_reader():
+            audited("sign_out")
+    except NotAudited:  # logged: a reader can always leave
+        pass
+    st.logout()
 
 
 def _auth_secrets() -> Mapping[str, Any]:
@@ -246,6 +395,16 @@ def _signed_out() -> None:
 
 
 def gate() -> None:
+    """``_gate``, then its record in the audit trail; one that cannot be written stops the page."""
+    try:
+        _gate()
+        _audit_gate(reports_dir())
+    except NotAudited as e:
+        st.error(str(e), icon=":material/lock:")
+        st.stop()
+
+
+def _gate() -> None:
     """Sign the reader in when the reports' folder holds ``access.yml``; stop the page for a reader it refuses.
     Without the file, nothing: every report shows, as before 1.3. A broken file or a provider missing from
     ``secrets.toml`` stops the board: it never falls back to showing every report."""
@@ -289,8 +448,9 @@ def gate() -> None:
     who = rules.reader(signed)
     if why := rules.refusal(who):
         _signed_out()
+        audited("sign_in", "refused", reason=rules.refusal_code(who), **audit.reader(signed, who.email))
         st.warning(f"Signed in as {who.name or 'an unknown account'}, but {why}.", icon=":material/block:")
-        st.button("Sign out", on_click=st.logout, icon=":material/logout:")
+        st.button("Sign out", on_click=_sign_out, icon=":material/logout:")
         st.stop()
     st.session_state[RIGHTS] = rules.rights_of(who)
     st.session_state[READER] = rules.reader_values(who)
@@ -300,7 +460,7 @@ def gate() -> None:
     with st.sidebar:
         row = st.container(horizontal=True, vertical_alignment="center")
         row.caption(who.name)
-        row.button("Sign out", on_click=st.logout, icon=":material/logout:", type="tertiary", key="yb:sign_out")
+        row.button("Sign out", on_click=_sign_out, icon=":material/logout:", type="tertiary", key="yb:sign_out")
         if storage() is not None:
             _own_data(row)
 
@@ -319,12 +479,14 @@ def _own_data(slot: DeltaGenerator) -> None:
 
 
 def _forget() -> None:
+    kept, who, shared_too = storage(), person(), bool(st.session_state.get("yb:forget_shared"))
     try:
-        storage().forget(person(), bool(st.session_state.get("yb:forget_shared")))
+        gone = [e for e in kept.dashboards(who) if e.mine and (shared_too or not e.shared)] if audit.active() else []
+        changed(None, lambda: kept.forget(who, shared_too), also=gone)
     except store.StoreError as e:
         st.session_state["yb:forget_failed"] = f"Not deleted: {e}"
         return
-    st.logout()  # a session that went on would be a visit again
+    _sign_out()  # a session that went on would be a visit again
 
 
 def recheck(report: Report) -> None:
@@ -473,13 +635,21 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
 
 def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
     """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
-    is logged too. ``ttl``: the report's ``cache``, None to use the board's."""
+    is logged too. ``ttl``: the report's ``cache``, None to use the board's. Every result a reader sees comes through
+    here, dashboards included: the audit trail records it before it is returned."""
     slot = cache_key(own=ttl)
     place = _now(place, cache_ttl(own=ttl), slot)
     with logged_reader(), logs.watch_runs() as fresh:
-        df = (_query(place, sql, binds) if slot is None
-              else cached(_fetch, cache_ttl(own=ttl))(place, sql, binds, slot))
-        if logs.served(df.attrs.get("run_id"), fresh):
+        try:
+            df = (_query(place, sql, binds) if slot is None
+                  else cached(_fetch, cache_ttl(own=ttl))(place, sql, binds, slot))
+        except DB_ERRORS as e:
+            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            raise
+        run_id = df.attrs.get("run_id")
+        from_cache = logs.served(run_id, fresh)
+        audited("read", rows=len(df), cached=run_id not in fresh, run_id=run_id)
+        if from_cache:  # after the record: what it refuses was not served
             metrics.hit()
     return df
 
@@ -500,9 +670,13 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) ->
     slot = cache_key(own=own)
     place = _now(place, cache_ttl(own=own), slot)
     with logged_reader():
-        if slot is None:
-            return _columns(place, definition, params)
-        return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
+        try:
+            if slot is None:
+                return _columns(place, definition, params)
+            return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
+        except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
+            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            raise
 
 
 def auto_refresh(key: str, every: float | None) -> None:
@@ -531,7 +705,7 @@ def db_error(e: Exception) -> None:
 
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
-                reader=reader_values, recheck=recheck)
+                reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded)
 
 
 def shown_errors() -> AbstractContextManager[None]:
