@@ -39,7 +39,7 @@ Every line has all of them, in this order; a key that does not apply is `null`.
 | `session` | A random id for one browser tab, the same on all its lines |
 | `sub`, `tid`, `email` | The reader, as in the [run log](run-log.md#who-ran-what). `null` without [sign-in](../concepts/sign-in.md), and for `yamlboard export` |
 | `report` | The report's id |
-| `view` | What was shown: `Chart`, `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt`, `Detail`, `Dashboard`; for `yamlboard export`, `aggregate` or `detail`; `null` for a filter's list of values |
+| `view` | What was shown: `Chart`, `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt`, `Detail`, `Dashboard`; for `yamlboard export`, `aggregate` or `detail`; `null` for a filter's list of values, and for a report that failed or was refused before any view |
 | `dashboard` | The dashboard's name |
 | `dashboard_id` | The id of a dashboard the storage keeps, the same after it is renamed; `null` for one that is a file |
 | `own` | For a change to what the storage keeps: `true` when it is the reader's own, `false` when an admin changes someone else's |
@@ -60,7 +60,7 @@ the reader saw, which can quote what they typed.
 | `sign_out` | The reader presses *Sign out* |
 | `read` `ok` | A result is about to be shown. Once a tab for the same result: a click that shows it again adds nothing, new rows do. A view that asks the database several things (its rows, their count, the dates they span) adds a line for each |
 | `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in), a dashboard that draws only such reports (the same codes, with its name in `dashboard`), or no report at all (`unknown_report`, with `report` at `null`: the address is the reader's text, and is not copied); or asks for something the report does not allow (`request`) |
-| `read` `failed` | The `database` failed |
+| `read` `failed` | The `database` failed: a query, or the look at the report's columns before the first one |
 | `export` `ok` | A file is built, just before the browser gets it or `yamlboard export` writes it |
 | `export` `refused`, `failed` | `yamlboard export` only: `rights`, `reader_values`; `configuration`, `database`, `write`, `error` |
 | `dashboard_create`, `dashboard_change` | A dashboard is saved: a new one (or a copy), or over the one it was |

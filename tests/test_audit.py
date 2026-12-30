@@ -424,6 +424,73 @@ def test_a_request_the_report_does_not_allow(board, trail, monkeypatch):
     assert "secret" not in trail.read_text()
 
 
+@pytest.mark.parametrize("page", ["report", "dashboard"])
+def test_a_request_refused_before_any_query(board, trail, monkeypatch, page):
+    from yamlboard import query as q
+
+    def no(*_args, **_known):
+        raise q.NotAllowed("no 'secret value'")
+
+    at = board(BOB, report="Sales")
+    trail.unlink()
+    monkeypatch.setattr(q, "coerce_parameters", no)
+    at.run() if page == "report" else at.switch_page("board_pages/dashboard.py").run()
+    assert not at.exception and "secret value" in at.error[0].value
+    refused = [e for e in events(trail) if e["event"] == "read"]
+    assert refused and all((e["outcome"], e["reason"], e["sub"]) == ("refused", "request", "bob-1") for e in refused)
+    assert all(e["report"] for e in refused) and "secret" not in trail.read_text()
+    if page == "dashboard":
+        assert all(e["dashboard"] and e["view"] == "Dashboard" for e in refused)
+
+
+def _broken(folder):
+    """The sales report on a table that is gone."""
+    import yaml
+
+    path = folder / "sales.yml"
+    sql = "select * from gone_table where order_date between :start and :end"
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "sql": sql}))
+
+
+def test_a_report_on_a_missing_table_leaves_a_line(board, trail, folder):
+    _broken(folder)
+    at = board(BOB, report="Sales")
+    assert not at.exception and at.error
+    reads = [e for e in events(trail) if e["event"] == "read"]
+    assert [(e["outcome"], e["reason"], e["report"], e["sub"]) for e in reads] == [("failed", "database", "sales", "bob-1")]
+    assert "gone_table" not in trail.read_text()
+
+
+def test_a_dashboard_on_a_missing_table_leaves_a_line_for_each_chart(board, trail, folder):
+    _broken(folder)
+    for path in (folder / "dashboards").glob("*.json"):
+        path.unlink()
+    (folder / "dashboards" / "v.json").write_text(json.dumps(
+        {"yamlboard_dashboard": 1, "name": "V", "variables": [{"field": "region"}],
+         "cells": [{"report": "sales", "view": {"chart": "line"}}]}))
+    at = board(BOB)
+    trail.unlink()
+    at.switch_page("board_pages/dashboard.py").run()
+    assert not at.exception
+    assert {(e["outcome"], e["reason"], e["report"], e["dashboard"]) for e in events(trail)} == {
+        ("failed", "database", "sales", "V")}
+    assert {e["view"] for e in events(trail)} == {None, "Dashboard"}
+
+
+def test_a_failure_that_cannot_be_recorded_is_said(board, trail, folder, monkeypatch):
+    _broken(folder)
+    real = audit.write
+
+    def full(event, outcome="ok", **known):
+        if event == "read":
+            raise audit.AuditError("No space left on device")
+        real(event, outcome, **known)
+
+    monkeypatch.setattr(audit, "write", full)
+    at = board(BOB, report="Sales")
+    assert not at.exception and "record cannot be written" in at.error[0].value
+
+
 def test_a_download_is_recorded_when_it_is_built(trail, monkeypatch):
     import pandas as pd
 

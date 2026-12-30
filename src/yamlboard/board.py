@@ -213,7 +213,7 @@ def refused_dashboard(name: str, id: str | None = None) -> None:
                 reason="rights" if RIGHTS in st.session_state else "reader_values")
 
 
-def _refused_request(e: q.NotAllowed) -> None:
+def refused_request(e: q.NotAllowed) -> None:
     """A request the report does not allow. Nothing is shown, so a trail that cannot be written changes nothing."""
     if not isinstance(e, NotAudited):
         with contextlib.suppress(NotAudited), logged_reader():
@@ -627,9 +627,13 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) ->
     slot = cache_key(own=own)
     place = _now(place, cache_ttl(own=own), slot)
     with logged_reader():
-        if slot is None:
-            return _columns(place, definition, params)
-        return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
+        try:
+            if slot is None:
+                return _columns(place, definition, params)
+            return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
+        except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
+            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            raise
 
 
 def auto_refresh(key: str, every: float | None) -> None:
@@ -658,7 +662,7 @@ def db_error(e: Exception) -> None:
 
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
-                reader=reader_values, recheck=recheck, refused=_refused_request, recorded=_recorded)
+                reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded)
 
 
 def shown_errors() -> AbstractContextManager[None]:

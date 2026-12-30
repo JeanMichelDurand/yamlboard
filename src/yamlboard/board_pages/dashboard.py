@@ -58,6 +58,7 @@ from yamlboard.board import (
     person,
     reader_values,
     refused_dashboard,
+    refused_request,
     resolved_columns,
     shown_errors,
     storage,
@@ -565,11 +566,11 @@ def values_of(name: str) -> list[Any]:
             p = dashboards.plan(c, report, shared())
             params = q.coerce_parameters(report, p.raw_params, reader_values())
             place = q.place(report, ws.url(report), params)
-            stmt = q.distinct_values(report, dialect_at(place), params, name,
-                                     [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
-                                     limit=VALUES_LIMIT,
-                                     columns_map=resolved_columns(place, report.model_dump_json(), params))
             with logs.context(report=report.id, dashboard=dashboard.name, dashboard_id=stored and stored.entry.id):
+                stmt = q.distinct_values(report, dialect_at(place), params, name,
+                                         [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
+                                         limit=VALUES_LIMIT,
+                                         columns_map=resolved_columns(place, report.model_dump_json(), params))
                 values = fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist()
             found |= {v for v in values if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
@@ -880,6 +881,10 @@ def frame(cell: Cell) -> Pending | None:
     try:
         params = q.coerce_parameters(report, plan.raw_params, reader_values())
     except (q.InvalidParameters, q.NotAllowed) as e:
+        if isinstance(e, q.NotAllowed):
+            with logs.context(report=report.id, view="Dashboard", dashboard=dashboard.label,
+                              dashboard_id=stored and stored.entry.id):
+                refused_request(e)
         st.markdown(f"**{plain(title_of(cell))}**")
         problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
         st.error("\n".join(f"- {plain(p)}" for p in problems), icon=":material/error:")

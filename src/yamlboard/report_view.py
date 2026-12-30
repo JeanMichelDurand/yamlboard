@@ -300,6 +300,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
         st.stop()
     except q.NotAllowed as e:
+        if source.refused:
+            source.refused(e)
         st.error(str(e), icon=":material/lock:")
         st.stop()
     if any(not params[k] for k in params if k.startswith(q.READER_PREFIX)):  # IN (NULL): no row can show
@@ -314,7 +316,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     try:
         with st.spinner("Loading the sources…") if report.sources else contextlib.nullcontext():
             cmap = source.resolved_columns(place, report.model_dump_json(), params)
-    except q.ColumnMismatch as e:
+    except (q.ColumnMismatch, q.NotAllowed) as e:  # NotAllowed: the failure cannot be recorded (``board.NotAudited``)
         st.error(str(e), icon=":material/error:")
         st.stop()
     except source.errors as e:
