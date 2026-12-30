@@ -12,6 +12,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 RELEASE = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 PAGE = (ROOT / "docs" / "how-to" / "docker.md").read_text(encoding="utf-8")
@@ -119,3 +120,8 @@ def test_the_release_job_is_off_until_enabled_and_pushes_after_a_smoke_test():
 
 def test_the_readme_names_the_published_image():
     assert f"{IMAGE}:" in README and f"{IMAGE}:" in PAGE
+
+
+def test_every_job_of_ci_blocks_a_merge():
+    """``ci-ok`` is the one check a merge waits for: a job it does not need can fail unseen."""
+    assert set(CI["jobs"]["ci-ok"]["needs"]) == set(CI["jobs"]) - {"ci-ok"}
