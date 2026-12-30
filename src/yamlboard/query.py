@@ -33,6 +33,7 @@ from yamlboard.rest import ApiSource, Request
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
+    QUANTILES,
     READER_PREFIX,
     Aggregation,
     ChartFormat,
@@ -672,8 +673,8 @@ class _Builder:
         return self.d.bucket(g.grain, col, _field(self.report, g.field).type) if g.grain else col
 
     def measure_expr(self, m: Measure) -> str:
-        if m.aggregation is Aggregation.MEDIAN and not self.d.has_median:
-            raise NotAllowed(f"median is not available on {self.d.name}")
+        if m.aggregation in QUANTILES and not self.d.has_median:
+            raise NotAllowed(f"{m.aggregation.value} is not available on {self.d.name}")
         if m.field == "*":
             return self.d.aggregate(m.aggregation, "*")
         if not isinstance(m.aggregation, Aggregation):
@@ -849,7 +850,7 @@ GRID = (0.000001, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 
 MAX_CELLS = 50_000  # the cells sent to the browser at most, which clusters them by zoom
 NEAR_UNIQUE = 0.9  # distinct places per row from which `mode: auto` draws the rows themselves
 # A cluster of cells combines their measures: so can a count, a sum, a min, a max, and an average carried as a sum
-# and a count. A distinct count or a median of cells is not the one of their rows.
+# and a count. A distinct count, a median or a percentile of cells is not the one of their rows.
 MAP_AGGREGATIONS = (Aggregation.COUNT, Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX)
 
 

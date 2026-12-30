@@ -32,7 +32,7 @@ What differs:
   (weeks from Monday, `iso_week`).
 - **No median.** SQL Server has no median aggregate (`PERCENTILE_CONT` is a window function): a report that offers
   `median` (or shows it in its view or an alert) is refused, with the reason in `yamlboard validate`; a field that
-  lists no `measures` offers none.
+  lists no `measures` offers none. `p90` and `p95` are refused too.
 - An `avg` is computed as a float: SQL Server's `avg` of integers is an integer. An `integer` field's `sum` and
   every count are `BIGINT` (`count_big`): SQL Server keeps them in `INT`, which overflows past 2,147,483,647.
 - The report SQL is wrapped as a subquery: it cannot start with `WITH` (write the common table expression as a

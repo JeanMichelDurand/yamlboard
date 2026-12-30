@@ -2,6 +2,8 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 import pytest
+from pydantic import ValidationError
+from sqlalchemy import create_engine, text
 
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
@@ -532,6 +534,23 @@ def test_a_field_listing_no_measures_allows_all_its_type_does_unless_hidden(fiel
         else:
             with pytest.raises(q.NotAllowed, match="not allowed"):
                 build()
+
+
+def test_a_percentile_is_offered_only_where_a_field_lists_it():
+    r = Report(id="r", title="R", sql="select 1 as v", fields=[
+        {"name": "v", "type": "number"}, {"name": "w", "type": "integer", "measures": ["p90", "p95"]}])
+    assert [a.value for a in r.fields[0].measures] == list(ALL)
+    assert [a.value for a in r.fields[1].measures] == ["p90", "p95"]
+    with pytest.raises(ValidationError, match="p90 need a numeric field"):
+        Report(id="r", title="R", sql="select 1 as v", fields=[{"name": "v", "measures": ["p90"]}])
+
+
+def test_a_percentile_of_decimals_is_not_cut_to_their_scale():
+    r = Report(id="r", title="R", fields=[{"name": "v", "type": "number", "measures": ["p90"]}],
+               sql="select * from (values (1.0::decimal(4,1)), (1.1), (2.0), (2.3), (null)) t(v)")
+    with create_engine("duckdb://").connect() as con:
+        stmt = q.aggregate(r, DUCK, {}, measures=[q.Measure("v", A.P90)])
+        assert con.execute(text(stmt.sql), stmt.binds).scalar() == pytest.approx(2.21)
 
 
 @pytest.mark.parametrize("dialect", [d for d in DIALECTS.values() if not d.has_median], ids=lambda d: d.name)

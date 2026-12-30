@@ -29,7 +29,7 @@ What differs:
 
 - **No median.** BigQuery has no exact median aggregate (`PERCENTILE_CONT` is a window function, `APPROX_QUANTILES`
   an estimate). A report that lists `median` (or shows it in its view or an alert) is refused, with the reason in
-  `yamlboard validate`; a field that lists no `measures` offers none.
+  `yamlboard validate`; a field that lists no `measures` offers none. `p90` and `p95` are refused too.
 - A date grain is a `TIMESTAMP`, truncated in UTC (`TIMESTAMP_TRUNC`, weeks from Monday), whatever the column's
   type. BigQuery computes in UTC unless a statement names a time zone: there is no session to set.
 - A `timestamp` field's filter values are sent as `TIMESTAMP`. BigQuery does not compare a `DATETIME` column with

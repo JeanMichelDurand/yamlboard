@@ -12,7 +12,7 @@ Each entry of `result_columns` names a column of the SQL result and what a reade
 | `filterable: true` | Filtering on the field |
 | `groupable_rows`, `groupable_columns` | Grouping rows by it, splitting columns by it. `groupable: true` sets both |
 | `grains` | The time buckets of a date or timestamp field (see [Dates, times and grains](time.md)) |
-| `measures` | The aggregations a reader may pick: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median` on `integer` and `number` fields only. Not listed: all of these the type allows (see [Measures](#measures)). A row count (`*`) is always available |
+| `measures` | The aggregations a reader may pick: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median`, `p90`, `p95` on `integer` and `number` fields only. Not listed: all of these the type allows, but `p90` and `p95` (see [Measures](#measures)). A row count (`*`) is always available |
 | `visible`, `label`, `exclude` | Shown in the detail table, its name, left out altogether |
 | `colors` | A value's colour in a chart, keyed by the value as text (`CPU: "#00cc00"`, `"(empty)"` for NULL) |
 
@@ -21,13 +21,17 @@ Types: `string`, `integer`, `number`, `boolean`, `date`, `timestamp`. A number n
 
 ## Measures
 
-A field that lists no `measures` offers every aggregation its type allows. To offer fewer, list them; `measures: []`
-offers none.
+A field that lists no `measures` offers every aggregation its type allows, but `p90` and `p95`. To offer fewer, or these
+two, list them; `measures: []` offers none.
 
 - A `visible: false` field offers only what it lists. This is not access control: a reader can still add the column to
   the detail table. `exclude: true` leaves a field out altogether.
 - A database without a median (MariaDB and MySQL, BigQuery, SQL Server, a SQLite without its percentile functions)
   offers none on such a field.
+- `p90` and `p95` are the 90th and 95th percentiles: 90% of the rows are at that value or below. They are exact, and
+  computed in proportion between two rows, as the median is; a database without a median has neither, and a report that
+  lists one there is refused. As a median, they cannot be added up from their parts: a total is computed from the rows
+  again, and the map does not draw them.
 - A report can add an aggregate function of its own database to these, under `aggregations`: see
   [Your database's own aggregates](../how-to/aggregations.md).
 

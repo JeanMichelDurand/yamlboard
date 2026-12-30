@@ -85,10 +85,10 @@ chart:
 | Stacked columns or bars of several measures, when it is one of the bars | Column or bar, or give it a line |
 | The share line, the map | |
 
-The standard aggregations are treated otherwise. The board draws `avg`, `min`, `max`, `median` and `count_distinct` on a
-pie or a stack when a reader asks for it, and the total and the shares it then shows are sums of averages, which mean
+The standard aggregations are treated otherwise. The board draws `avg`, `min`, `max`, `median`, `p90`, `p95` and `count_distinct`
+on a pie or a stack when a reader asks for it, and the total and the shares it then shows are sums of averages, which mean
 nothing. Everyone knows that an average does not add up; nobody can tell from its name what a function of your own does,
-so yamlboard asks. Only the share line (`count` and `sum`) and the map (not `median` nor `count_distinct`) refuse some of
+so yamlboard asks. Only the share line (`count` and `sum`) and the map (not `median`, `p90`, `p95` nor `count_distinct`) refuse some of
 the standard ones.
 
 A report whose `view` opens on one of these charts does not load. Nor does a report with

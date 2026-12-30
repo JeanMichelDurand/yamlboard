@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from functools import cached_property
 from typing import Any
 
-from yamlboard.schema import Aggregation, FieldType, Grain, Report, function_parts
+from yamlboard.schema import QUANTILES, Aggregation, FieldType, Grain, Report, function_parts
 
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # Reserved words: a plain name that is one of them is quoted. DuckDB's from ``duckdb_keywords()``, PostgreSQL's
@@ -132,10 +132,18 @@ class Dialect:
             return f"count(DISTINCT {expr})"
         if agg is Aggregation.MEDIAN:
             return self.median(expr)
+        if agg in QUANTILES:
+            if not self.has_median:
+                raise ValueError(f"{self.name} has no exact percentile aggregate")
+            return self.percentile(QUANTILES[agg], expr)
         return f"{agg.value}({expr})"
 
     def median(self, expr: str) -> str:
-        return f"percentile_cont(0.5) WITHIN GROUP (ORDER BY {expr})"
+        return self.percentile(0.5, expr)
+
+    def percentile(self, share: float, expr: str) -> str:
+        """The value ``share`` of the rows are at or below, in proportion between two of them; NULL left out."""
+        return f"percentile_cont({share}) WITHIN GROUP (ORDER BY {expr})"
 
     def bind_value(self, value: Any) -> Any:
         """A bind value as this database's driver should receive it (``engine.run``)."""
@@ -214,6 +222,9 @@ class DuckDB(Dialect):
 
     def median(self, expr: str) -> str:
         return f"median({expr})"
+
+    def percentile(self, share: float, expr: str) -> str:
+        return f"quantile_cont(CAST({expr} AS DOUBLE), {share})"  # of a DECIMAL, the result is cut to its decimals
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\'"
@@ -311,6 +322,9 @@ class Databricks(Dialect):
 
     def median(self, expr: str) -> str:
         return f"median({expr})"
+
+    def percentile(self, share: float, expr: str) -> str:
+        return f"percentile({expr}, {share})"  # exact, in proportion; percentile_cont needs a later runtime
 
     def utc_session(self) -> str:
         return "SET TIME ZONE 'UTC'"
@@ -602,6 +616,9 @@ class SQLite(Dialect):
 
     def median(self, expr: str) -> str:
         return f"median({expr})"
+
+    def percentile(self, share: float, expr: str) -> str:
+        return f"percentile_cont({expr}, {share})"  # SQLite's own order of arguments, in the build that has median
 
     @cached_property
     def default_median(self) -> bool:

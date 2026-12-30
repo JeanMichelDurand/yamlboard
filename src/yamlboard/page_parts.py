@@ -77,7 +77,7 @@ def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
             "Calculations", options=[*(a.value for a in Aggregation), *report.aggregations],
             format_func=lambda a: (report.aggregations[a].label or a if a in report.aggregations
                                    else charts.AGG_LABELS[Aggregation(a)]),
-            help="What readers may compute from it. Sum, average, min, max and median: numbers only (`measures`)"),
+            help="What readers may compute from it. Sum, average, min, max, median, percentiles: numbers only (`measures`)"),
         "colors": st.column_config.TextColumn("Colours", width="small",
                                               help="Its values' colours in a chart, set in the YAML (`colors`)"),
     }

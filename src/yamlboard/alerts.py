@@ -37,7 +37,7 @@ except ImportError:  # Windows
 
 STATE_FILE = "alerts-state.json"
 CHECK_FAILED, DELIVERY_FAILED, BOTH_FAILED = 1, 3, 4  # exit codes; 2 is a wrong command line
-# Over no row, these are 0; the average, minimum, maximum and median of nothing have no value.
+# Over no row, these are 0; the average, minimum, maximum, median and percentiles of nothing have no value.
 _ZERO_OVER_NOTHING = (Aggregation.COUNT, Aggregation.COUNT_DISTINCT, Aggregation.SUM)
 MAX_REMINDERS = 3  # to a person, in a period: chosen, not measured
 # A scheduler starts a run a few minutes early or late: without this, a daily reminder skips the day a run starts a

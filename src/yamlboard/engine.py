@@ -33,8 +33,8 @@ from yamlboard.schema import (
     CACHE_TTL,
     DATASOURCES_FILE,
     MAX_CACHE,
+    QUANTILES,
     READER_PREFIX,
-    Aggregation,
     Report,
     cache_seconds,
     load_reports,
@@ -507,12 +507,11 @@ def _unsupported(report: Report, url: str) -> str | None:
                         f"{dialect.name_bytes} bytes of {dialect.name}: shorten the aggregation's name or the field's")
     if dialect.has_median:
         return None
-    listed = [f.name for f in report.fields
-              if "measures" in f.model_fields_set and Aggregation.MEDIAN in f.measures]
-    asked = [m.field for m in (*report.view.measures, *(a.measure for a in report.alerts))
-             if m.aggregation is Aggregation.MEDIAN]
-    if names := list(dict.fromkeys(listed + asked)):
-        return f"median is not available on {dialect.name} (fields {', '.join(names)})"
+    for agg in QUANTILES:
+        listed = [f.name for f in report.fields if "measures" in f.model_fields_set and agg in f.measures]
+        asked = [m.field for m in (*report.view.measures, *(a.measure for a in report.alerts)) if m.aggregation is agg]
+        if names := list(dict.fromkeys(listed + asked)):
+            return f"{agg.value} is not available on {dialect.name} (fields {', '.join(names)})"
     return None
 
 

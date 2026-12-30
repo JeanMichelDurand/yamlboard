@@ -78,20 +78,29 @@ class Aggregation(str, Enum):
     MIN = "min"
     MAX = "max"
     MEDIAN = "median"
+    P90 = "p90"
+    P95 = "p95"
 
 
+# The percentiles, with their share of the rows; between two rows, a value in proportion. Exact, or not offered: a
+# database without a median (``Dialect.has_median``) has none of them.
+QUANTILES = {Aggregation.MEDIAN: 0.5, Aggregation.P90: 0.9, Aggregation.P95: 0.95}
 # count and count_distinct work on any field; every other aggregation needs a number.
-NUMERIC_ONLY = frozenset({Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX, Aggregation.MEDIAN})
+NUMERIC_ONLY = frozenset({Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX, *QUANTILES})
+# Only where a field lists them: a report written before they came offers what it did (docs/reference/compatibility.md).
+LISTED_ONLY = frozenset({Aggregation.P90, Aggregation.P95})
 
 
 def default_measures(ftype: FieldType) -> tuple[Aggregation, ...]:
-    """What readers may pick on a shown field that lists no ``measures``: all its type allows."""
-    return tuple(a for a in Aggregation if ftype.numeric or a not in NUMERIC_ONLY)
+    """What readers may pick on a shown field that lists no ``measures``: all its type allows, but
+    ``LISTED_ONLY``."""
+    return tuple(a for a in Aggregation if a not in LISTED_ONLY and (ftype.numeric or a not in NUMERIC_ONLY))
 
 
 AGG_LABELS = {
     Aggregation.COUNT: "Count", Aggregation.COUNT_DISTINCT: "Distinct count", Aggregation.SUM: "Sum",
     Aggregation.AVG: "Average", Aggregation.MIN: "Min", Aggregation.MAX: "Max", Aggregation.MEDIAN: "Median",
+    Aggregation.P90: "90th percentile", Aggregation.P95: "95th percentile",
 }
 _AGGREGATION_NAME = re.compile(r"[a-z][a-z0-9_]{0,29}")
 
@@ -329,9 +338,9 @@ class FieldDef(_Model):
                                   description="The time buckets a date or timestamp is grouped by; `all`: every "
                                               "grain the type allows (minute to year, day to year on a date)")
     measures: tuple[AnyAggregation, ...] = F((), description=(
-        "The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max and median "
-        "need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which "
-        "gets none. `[]`: none"))
+        "The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max, median, "
+        "p90 and p95 need an integer or number field. Not given: all the type allows but p90 and p95, except on a "
+        "`visible: false` field, which gets none. `[]`: none"))
     exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
     colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
                                                '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
