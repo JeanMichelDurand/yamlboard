@@ -112,7 +112,7 @@ class Folder:
 
     def check_report(self, file: str, parameters: dict[str, str] | None = None) -> dict[str, Any]:
         """Check a report file saved in the folder as `check_draft` does, then run it on its database as `yamlboard check` does: its SQL
-        with no row, then its opening view. It says whether they run, never what they return. The query runs with the rights of the
+        with no row, then its opening view. It says whether they run and what kind of error stops them, never what they return. The query runs with the rights of the
         datasource's account: write one that only reads. `parameters`: a value for each required one."""
         path = self._path(file)
         if not path.is_file():
@@ -128,7 +128,8 @@ class Folder:
         args = argparse.Namespace(reports=str(self.root), datasources=self.datasources, probe_only=False, format="json", out=out)
         cli._check(args, {report.id: {k: str(v) for k, v in (parameters or {}).items()}}, only=report.id)
         ran = self._relative(out.document)
-        return ran | {"problems": [*ran["problems"], *doc["problems"]]}  # the warnings of the file
+        told = {(p["key"], p["message"]) for p in ran["problems"]}
+        return ran | {"problems": [*ran["problems"], *(p for p in doc["problems"] if (p["key"], p["message"]) not in told)]}  # the file's warnings
 
     # --- what they share ---
 
@@ -224,6 +225,9 @@ class Folder:
             broken = True
             errors.append((str(self.root / ACCESS_FILES[0]), said.of(e)))
         wrong, notes = ([], []) if why else cli._report_problems(report, ws.datasources, rules, broken)
+        if not why:  # what `check` and `test` refuse, or warn of: it takes no database to say it
+            certain, unclear = cli._not_one_query(report, ws.datasources, tests=True)
+            wrong, notes = [*certain, *wrong], [*unclear, *notes]
         errors += [(file, p) for p in (*wrong, *cli._link_problems(report, {**others, report.id: report}))]
         try:
             errors += [(file, p) for p in cli._alert_problems(report, channels.load(self.root / CHANNELS_FILE))]

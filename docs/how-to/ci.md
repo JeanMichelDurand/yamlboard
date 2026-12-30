@@ -67,8 +67,13 @@ parameter given neither keeps its `default`; a required one without a default fa
 add in the message, and so does a `REPORT_ID:NAME` the report does not declare. A report that binds a reader's values
 runs as a reader with none (`IN (NULL)`, no rows), but its SQL and columns are checked. The exit code is 1 when any report fails.
 
-The reports' SQL runs as written. yamlboard opens a transaction and rolls it back, except on ClickHouse and Trino, which commit each
-statement, but only the account's rights protect the data: give CI a **read-only login** in any case. The password comes
+**A report must be one query.** `check` and `test` refuse, without running it, SQL that holds several statements or closes a parenthesis
+that it did not open. A `;` at the end is accepted. They only warn when the settings of the database decide how the SQL is read, as with a
+quote after a backslash.
+
+yamlboard runs the query inside a transaction that it rolls back. That undoes what the query itself changed, on the databases that have
+transactions (not ClickHouse or Trino). It does not undo what a function writes outside the transaction (a sequence, a file, a remote call),
+and it does not make the account read-only: give CI a **read-only login** in any case. The password comes
 from a CI secret through `${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the
 GitHub template asks for required reviewers on its `staging` environment, the GitLab one for a protected variable. The
 runner must reach the staging database: in practice a runner inside its network.

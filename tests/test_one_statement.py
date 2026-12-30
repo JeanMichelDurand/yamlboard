@@ -29,10 +29,10 @@ def test_what_every_database_reads_alike(dialect):
 
 @pytest.mark.parametrize(("dialect", "sql"), [
     ("postgresql", "select $$;)$$ as n"), ("postgresql", "select $a$ $$ ;) $a$ as n"), ("postgresql", r"select E'\';)' as n"),
-    ("postgresql", "select 1 /* a /* ; */ ) */ as n"), ("postgresql", r"select '\' as n"), ("duckdb", "select $$;)$$ as n"),
+    ("postgresql", "select 1 /* a /* ; */ ) */ as n"), ("duckdb", "select $$;)$$ as n"),
     ("snowflake", "select $$;)$$ as n // ;)"), ("snowflake", r"select '\';)' as n"), ("mssql", "select 1 as [a;)]"), ("mssql", "select 1 as [a]];)]"),
     ("oracle", "select q'[it's ;)]' as n from dual"), ("oracle", "select nq'!it's ;)!' as n from dual"),
-    ("mariadb", r"select '\';)' as `a;)` # ;)"), ("mariadb", "select 1--1 as n"), ("bigquery", "select '''it's ;)''' as n # ;)"),
+    ("mariadb", "select ';)' as `a;)` # ;)"), ("mariadb", "select 1--1 as n"), ("bigquery", "select '''it's ;)''' as n # ;)"),
     ("bigquery", r"select r'\d;)' as n"), ("databricks", r"select '\';)' as `;)`"), ("sqlite", "select 1 as [;)], 2 as `;)`"),
     ("clickhousedb", r"select '\';)' as `;)`"), ("trino", r"select '\' as n"),
 ])
@@ -73,10 +73,26 @@ def test_no_report_of_the_repository_is_refused():
     for ws in map(Workspace.open, folders):
         for report in ws.reports.values():
             seen += 1
-            assert cli._not_one_query(report, ws.datasources, tests=True) == [], report.path
+            assert cli._not_one_query(report, ws.datasources, tests=True) == ([], []), report.path
     assert seen > 50
 
 
 def test_every_database_has_its_reading():
     from yamlboard.dialects import DIALECTS
     assert {d.name for d in DIALECTS.values()} <= set(READINGS)
+
+
+@pytest.mark.parametrize(("dialect", "sql"), [
+    ("duckdb", "select 1; select 2"), ("postgresql", "select 1) x, (select 2"), ("mariadb", "select 1; drop table t"),
+    ("snowflake", "select 1 /* a */ ; 'b'"), ("clickhousedb", OUT)])
+def test_what_is_certain(dialect, sql):
+    assert problem(sql, dialect).certain
+
+
+@pytest.mark.parametrize(("dialect", "sql"), [
+    ("mariadb", r"select '\' as a) yb; drop table t -- '"), ("mariadb", r"""select "\" as a) yb; drop table t -- " """),
+    ("mariadb", r"select 'it\'s' as n"), ("postgresql", r"select '\' as n"), ("postgresql", r"select '\') x; drop table t; select (' '"),
+    ("postgresql", "select 1 as a$$) x"), ("duckdb", "select 1 -- a\r) x"), ("duckdb", "select 1; -- the end"), ("duckdb", "select (1"),
+    ("duckdb", "select 'a"), (None, "select 1; select 2")])
+def test_what_cannot_be_told_or_only_fails(dialect, sql):
+    assert not problem(sql, dialect).certain

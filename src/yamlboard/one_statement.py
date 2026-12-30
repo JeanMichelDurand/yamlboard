@@ -13,6 +13,22 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
+
+
+class Problem(str):
+    """Why a text is not one query. ``certain``: whatever the version and the settings of its database, it leaves the parentheses."""
+
+    certain: bool
+
+    def __new__(cls, text: str, certain: bool = False) -> Self:
+        self = super().__new__(cls, text)
+        self.certain = certain
+        return self
+
 
 _WORD = re.compile(r"\w+")
 _TAG = re.compile(r"\$(?:[^\W\d]\w*)?\$")
@@ -42,20 +58,25 @@ class _Reading:
 
 _BACKSLASH = (("'", "'", True), ('"', '"', True), ("`", "`", False))
 _POSTGRES = _Reading(nested=True, dollars="tag", escapes=True)
+_POSTGRES_OLD = replace(_POSTGRES, quotes=(("'", "'", True), ('"', '"', False)))  # standard_conforming_strings = off
+_MARIADB = _Reading(_BACKSLASH, ("--", "#"), spaced_dashes=True, code_comments=True)
+_PLAIN, _NAMES = ("'", "'", False), ('"', '"', False)
 _BIGQUERY = _Reading((("'", "'", True), ('"', '"', True), ("`", "`", True)), ("--", "#"), triple=True)
 _CLICKHOUSE = _Reading((("'", "'", True), ('"', '"', True), ("`", "`", True)), dollars="tag")
 _DATABRICKS = _Reading(_BACKSLASH, nested=True)
 _SNOWFLAKE = _Reading((("'", "'", True), ('"', '"', False)), ("--", "//"), dollars="plain")
 READINGS: dict[str, tuple[_Reading, ...]] = {
-    "duckdb": (_POSTGRES,), "postgresql": (_POSTGRES,),
+    "duckdb": (_POSTGRES,), "postgresql": (_POSTGRES, _POSTGRES_OLD),
     # Not known for certain: whether a backslash escapes in Redshift's plain strings.
-    "redshift": (_POSTGRES, replace(_POSTGRES, quotes=(("'", "'", True), ('"', '"', False)))),
+    "redshift": (_POSTGRES, _POSTGRES_OLD),
     "snowflake": (_SNOWFLAKE, replace(_SNOWFLAKE, nested=True)),
     "databricks": (_DATABRICKS, replace(_DATABRICKS, nested=False), replace(_DATABRICKS, raw=True), replace(_DATABRICKS, dollars="plain")),
     "bigquery": (_BIGQUERY,),
     "mssql": (_Reading((("'", "'", False), ('"', '"', False), ("[", "]", False)), nested=True),),
     "oracle": (_Reading(q_quotes=True),),
-    "mariadb": (_Reading(_BACKSLASH, ("--", "#"), spaced_dashes=True, code_comments=True),),
+    # Its sql_mode: ANSI_QUOTES makes "…" a name, NO_BACKSLASH_ESCAPES a backslash a character like another.
+    "mariadb": (_MARIADB, replace(_MARIADB, quotes=(_BACKSLASH[0], _NAMES, _BACKSLASH[2])),
+                replace(_MARIADB, quotes=(_PLAIN, _NAMES, _BACKSLASH[2]))),
     "sqlite": (_Reading((("'", "'", False), ('"', '"', False), ("`", "`", False), ("[", "]", False))),),
     # `#` starts a comment before a space or a `!` only.
     "clickhousedb": (_CLICKHOUSE, replace(_CLICKHOUSE, line_comments=("--", "# ", "#!")), replace(_CLICKHOUSE, nested=True)),
@@ -65,38 +86,48 @@ READINGS["mysql"] = READINGS["mariadb"]
 _Q_ENDS = {"[": "]", "(": ")", "{": "}", "<": ">"}
 
 
-def problem(sql: str, dialect: str | None) -> str | None:
+def problem(sql: str, dialect: str | None) -> Problem | None:
     """Why ``sql`` is not one query for the database ``dialect``, placed in parentheses; None: it is."""
     text = sql.strip().rstrip(";").rstrip()  # as ``query`` places it
     if dialect not in READINGS:
-        return "it cannot be told whether this is one query: its database is not known"
+        return Problem("it cannot be told whether this is one query: its database is not known")
     if _UNCLEAR_LINES.search(text):
-        return "it cannot be told whether this is one query: it has an end of line that databases do not all read as one"
-    return next((why for reading in READINGS[dialect] if (why := _problem(text, reading))), None)
+        return Problem("it cannot be told whether this is one query: it has an end of line that databases do not all read as one")
+    found = [_problem(text, reading) for reading in READINGS[dialect]]
+    if not any(found):
+        return None
+    if found[0] is None or not all(found):
+        return Problem("it cannot be told whether this is one query: its quotes, comments or `$` are read in several ways, by the settings or "
+                       "the version of the database. A quote in a text is written twice (`''`), not after a backslash")
+    return Problem(found[0], all(p is not None and p.certain for p in found))
 
 
-def _problem(text: str, reading: _Reading) -> str | None:
-    depth = 0
+def _problem(text: str, reading: _Reading) -> Problem | None:
+    depth, ended = 0, False
     try:
         for char in _code(text, reading):
-            if char == ";":
-                return "this is more than one statement: a report is one query, without a `;` in it"
+            if ended and not char.isspace() and char != ";":
+                return Problem("this is more than one statement: a report is one query, without a `;` in it", True)
+            ended = ended or char == ";"
             depth += (char == "(") - (char == ")")
             if depth < 0:
-                return "a parenthesis is closed that is not opened: a report is one query, which is placed in parentheses"
+                return Problem("a parenthesis is closed that is not opened: a report is one query, which is placed in parentheses", True)
     except _Open as e:
-        return f"{e} is not closed"
-    return "a parenthesis is not closed" if depth else None
+        return Problem(f"{e} is not closed")
+    if ended:
+        return Problem("a `;` has only a comment after it: take the `;` out")
+    return Problem("a parenthesis is not closed") if depth else None
 
 
 def _code(text: str, reading: _Reading) -> Iterator[str]:
-    """The characters of ``text`` outside its strings, its quoted names and its comments, but for its words."""
+    """The characters of ``text`` outside its strings, its quoted names and its comments; one letter for each word, string or name."""
     quotes = {start: (end, escaped) for start, end, escaped in reading.quotes}
     at, word = 0, ""  # ``word``: the one just before, with nothing between
     while at < len(text):
         char = text[at]
         if m := _WORD.match(text, at):
             at, word = m.end(), m[0]
+            yield "a"
             continue
         before, word = word, ""
         if text.startswith("/*", at):
@@ -117,8 +148,10 @@ def _code(text: str, reading: _Reading) -> Iterator[str]:
             if end < 0:
                 raise _Open(f"a string that starts with {m[0]}")
             at = end + len(m[0])
+            yield "a"
         elif char in quotes:
             at = _quoted_end(text, at, *quotes[char], before.lower(), reading)
+            yield "a"
         else:
             yield char
             at += 1

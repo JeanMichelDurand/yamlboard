@@ -28,7 +28,7 @@ from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_n
 from yamlboard.i18n import tr
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
-from yamlboard.said import Said, found_in, hushed, in_words, sql_words, under
+from yamlboard.said import Said, found_in, hushed, under
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -697,25 +697,36 @@ def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
     return f"{_codes(e, engine)}. {LEFT_OUT.format('Its text is', 'it')}"
 
 
-# How the errors about a statement itself start, of the databases whose codes do not tell them from the errors about a value.
-_ABOUT_SQL = re.compile(
-    r"no such |near |ambiguous column|wrong number of arg|misuse of|"  # SQLite
-    r"\[(UNRESOLVED_|TABLE_OR_VIEW_NOT_FOUND|PARSE_SYNTAX_ERROR)|"  # Databricks
-    r"(.*?: |\d+ )*(Unrecognized name|Syntax error|No matching signature|Not found: (Table|Dataset|Function))", re.DOTALL)  # BigQuery
-_SQL_CODES = re.compile(
-    r"42[0-9A-Z]{3}|"  # SQLSTATE's class 42: PostgreSQL, Redshift, Snowflake, SQL Server
-    r"ORA-009\d\d|ORA-01031|"  # Oracle
-    r"mysql (1044|1052|1054|1055|1064|1142|1146|1305|1582)|"  # MariaDB and MySQL
-    r"clickhouse (46|47|60|62|215)|"  # ClickHouse: function, name, table, syntax, GROUP BY
-    r"(COLUMN|TABLE|SCHEMA|FUNCTION|CATALOG)_NOT_FOUND|SYNTAX_ERROR|EXPRESSION_NOT_AGGREGATE")  # Trino
-_DUCKDB_SQL = ("BinderException", "CatalogException", "ParserException", "SyntaxException")
+# What an answer in JSON says of an error about the statement itself: one of these sentences, by the codes of the databases that have
+# one for it, by how the text starts for the others. Nothing of the text is shown, not even a word that is also in the report's SQL: an
+# error names what the database looked for, and that name can come from a cell (a pivot's column, a cast to ``regclass``).
+_KINDS = [(sentence, re.compile(codes), re.compile(starts, re.DOTALL)) for sentence, codes, starts in (
+    ("a column that the SQL names does not exist",
+     r"42703|42S22|ORA-00904|mysql 1054|clickhouse 47|COLUMN_NOT_FOUND",
+     (r"Binder Error: (Referenced column |(Table|Values list) .* does not have a column)|no such column|\[UNRESOLVED_COLUMN|"
+      r"(.*?: |\d+ )*Unrecognized name")),
+    ("a table or a schema that the SQL names does not exist",
+     r"42P01|42S02|3F000|ORA-00942|mysql 1146|clickhouse 60|(TABLE|SCHEMA|CATALOG)_NOT_FOUND",
+     r"Catalog Error: Table with name |no such table|\[TABLE_OR_VIEW_NOT_FOUND|(.*?: |\d+ )*Not found: (Table|Dataset)"),
+    ("a function that the SQL calls does not exist, or not for these types",
+     r"42883|mysql (1305|1582)|clickhouse 46|FUNCTION_NOT_FOUND",
+     (r"Catalog Error: \w+ (Function|Macro) with name |Binder Error: No function matches|no such function|wrong number of arg|misuse of|"
+      r"\[UNRESOLVED_ROUTINE|(.*?: |\d+ )*(No matching signature|Not found: Function)")),
+    ("a column that the SQL names is in several tables: write the table before it",
+     r"42702|ORA-00918|mysql 1052", r"Binder Error: Ambiguous reference |ambiguous column"),
+    ("a column is neither in the GROUP BY nor in an aggregate",
+     r"42803|ORA-00979|ORA-00937|mysql 1055|clickhouse 215|EXPRESSION_NOT_AGGREGATE", r"Binder Error: column .* must appear in the GROUP BY"),
+    ("the account may not read this", r"42501|ORA-01031|mysql (1044|1142)", r"(?!)"),
+    ("the SQL has a syntax error",
+     r"42601|ORA-009\d\d|mysql 1064|clickhouse 62|SYNTAX_ERROR",
+     r"Parser Error: |near |incomplete input|\[PARSE_SYNTAX_ERROR|(.*?: |\d+ )*Syntax error"),
+    ("the database refuses the SQL as it is written", r"42[0-9A-Z]{3}", r"(Binder|Catalog|Syntax) Error: |\[UNRESOLVED_"),
+)]
 
 
-def _about_sql(e: BaseException, engine: Engine) -> bool:
-    """Whether the database refused the statement as it is written, before it read a row."""
+def _kind_of(e: BaseException, engine: Engine) -> str | None:
+    """The sentence of ``_KINDS`` for the error of a statement that is refused as it is written; None for another error."""
     name = engine.dialect.name
-    if name == "duckdb":
-        return type(e).__name__ in _DUCKDB_SQL
     first = e.args[0] if e.args else None
     codes = [getattr(e, a, None) for a in ("sqlstate", "error_name")] + [getattr(first, "full_code", None)]
     codes += for_name(name).error_codes(e)
@@ -725,27 +736,27 @@ def _about_sql(e: BaseException, engine: Engine) -> bool:
         codes.append(first)
     elif found := re.search(r"\bcode: (\d+)", str(e), re.IGNORECASE) if name.startswith("clickhouse") else None:
         codes.append(f"clickhouse {found[1]}")
-    return any(isinstance(c, str) and _SQL_CODES.fullmatch(c) for c in codes) or bool(
-        name in ("sqlite", "databricks", "bigquery") and _ABOUT_SQL.match(str(e)))
+    codes = [c for c in codes if isinstance(c, str)]
+    text = str(e) if name in ("duckdb", "sqlite", "databricks", "bigquery") else None
+    return next((sentence for sentence, known, starts in _KINDS
+                 if any(known.fullmatch(c) for c in codes) or text is not None and starts.match(text)), None)
 
 
-def _without_data(e: BaseException, engine: Engine, statement: Statement, opened: bool) -> str:
-    """A failure as an answer in JSON may hold it (``answers``). A database quotes a cell in an error about a value, each in
-    its own way: the text is kept only when the statement is refused as it is written, or the connection. Then too, nothing is
-    shown but words of the statement and plain words (``in_words``): the name of a table or of a column can come from a cell, in a
-    pivot, a cast (``::regclass``) or a file without a header."""
+def _without_data(e: BaseException, engine: Engine, opened: bool) -> str:
+    """A failure as an answer in JSON may hold it (``answers``): its class, its codes and, when the statement is refused as it is
+    written, a sentence of ours. A database quotes a cell in an error about a value, each in its own way."""
     if isinstance(e, TimeLimit):
         return str(e)
     if not opened and str(getattr(e, "statement", "")).startswith("excel "):  # it reads the cells as it opens
         missing = isinstance(getattr(e, "orig", None), FileNotFoundError)
         return "the workbook is not there" if missing else "the workbook cannot be read. `yamlboard check` without `--format json` says why"
+    codes = _codes(e, engine)
     while (inner := getattr(e, "orig", None) or e.__cause__) is not None:
         e = inner
     if not opened:
         return hushed(error_text(e))
-    if engine not in _HOLDS_READER and not any(k.startswith(READER_BIND) for k in statement.binds) and _about_sql(e, engine):
-        return in_words(error_text(e), sql_words(statement.sql))  # its first line: a hint, a detail name what is in the database
-    return (f"{_codes(e, engine)}. Its text is left out: it can quote the data. The same command without `--format json` "
+    kind = _kind_of(e, engine)
+    return (f"{codes}{f': {kind}' if kind else ''}. Its text is left out: it can quote the data. The same command without `--format json` "
             "shows it")
 
 
@@ -797,7 +808,7 @@ def execute(engine: Engine, statement: Statement,
                     con.rollback()
         except Exception as e:
             failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
-            failure.without_data = _without_data(e, engine, statement, opened)  # type: ignore[attr-defined]
+            failure.without_data = _without_data(e, engine, opened)  # type: ignore[attr-defined]
             _failed(run_id, start, failure, _for_log(e, engine, sent))
             if failure is not e:
                 raise failure from None

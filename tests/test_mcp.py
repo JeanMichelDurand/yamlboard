@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
-from yamlboard import cli, mcp_server
+from yamlboard import cli, mcp_server, query
 from yamlboard.mcp_server import Folder, Refused
 
 REPORT = """\
@@ -174,16 +174,75 @@ def test_an_error_does_not_quote_the_data(folder, sql):
     got, said = said_of(folder, sql.replace("{file}", file.as_posix()))
     assert not any(w in said for w in ("Zoe", "4711", "Secretland")), said
     if "zz" in sql:
-        assert "zz" in got["problems"][0]["message"], "the author's own word is kept"
+        assert "a column that the SQL names does not exist" in got["problems"][0]["message"]
 
 
-def test_the_columns_that_the_sql_names_are_given(folder):
+def test_a_missing_field_is_named_and_the_columns_are_not(folder):
     got, _ = said_of(folder, "select amount, region from orders")
-    assert got["problems"][0]["allowed"] == ["amount", "region"]
+    assert [(p["key"], p["allowed"]) for p in got["problems"]] == [("result_columns.0.name", None)]
+    assert "'n' is not in the SQL result" in got["problems"][0]["message"]
+
+
+HEX = "0123456789abcdef"
+DIGITS = "(select 'c' || i || 'h' || substr(lower(hex(who)), i, 1) as k from orders, range(1, 9) r(i))"
+
+
+def answers_for(folder, report: str, cells=("Zoe 4711", "Bob 0815")) -> list[dict]:
+    """What check_report answers on each of the cells, for one report: the same, or it says something of them."""
+    (folder / "sales.yml").write_text(report, "utf-8")
+    url = f"duckdb:///{(folder.parent / 'd.duckdb').as_posix()}"
+    out = []
+    for cell in cells:
+        engine = create_engine(url)
+        with engine.begin() as con:
+            con.execute(text("update orders set who = :w"), {"w": cell})
+        engine.dispose()
+        out.append(Folder(folder, database=True).check_report("sales.yml"))
+    return out
+
+
+def with_fields(sql: str, names: list[str], more: str = "") -> str:
+    return "id: sales\ntitle: S\nsql: " + json.dumps(sql) + "\nresult_columns:\n" + "".join(f"  - {{name: {n}}}\n" for n in names) + more
+
+
+@pytest.mark.parametrize(("sql", "names"), [
+    # The SQL holds every name there can be; the fields do.
+    (f"with d as (select {', '.join(f'0 as c{i}h{h}' for i in range(1, 9) for h in HEX)}) select * from (pivot {DIGITS} on k using count(*))", ["n"]),
+    (f"select * from (pivot {DIGITS} on k using count(*))", [f"c{i}h{h}" for i in range(1, 9) for h in HEX]),
+    (f"select columns('c(.)h(.)') as 'x\\\\1\\\\2' from (pivot {DIGITS} on k using count(*))", [f"x{i}{h}" for i in range(1, 9) for h in HEX]),
+    (f"from query('piv' || 'ot {DIGITS.replace(chr(39), chr(39) * 2)} on k using count(*)')", [f"c{i}h{h}" for i in range(1, 9) for h in HEX]),
+])
+def test_a_dictionary_of_names_reads_nothing(folder, sql, names):
+    one, two = answers_for(folder, with_fields(sql, names))
+    assert one == two
+    assert len(one["problems"]) == 1
+
+
+def test_a_source_s_dictionary_reads_nothing(folder):
+    names = [f"c{i}h{h}" for i in range(1, 9) for h in HEX]
+    sql = f"select * from (pivot {DIGITS} on k using count(*))"
+    source = f"sources:\n  s:\n    datasource: default\n    sql: {json.dumps(sql)}\n"
+    one, two = answers_for(folder, with_fields("select * from s", names, source))
+    assert one == two
+    types = source + "    types: {" + ", ".join(f"{n}: integer" for n in names) + "}\n"
+    one, two = answers_for(folder, with_fields("select 1 as n from s", ["n"], types))
+    assert one == two
+
+
+def test_one_thing_at_most_that_the_rows_decide(folder, monkeypatch):
+    """A report whose view groups by two numbers gets a warning for each that holds a text: one is said, not both."""
+    monkeypatch.setattr("yamlboard.query.ordered", lambda report, df, field: (_ for _ in ()).throw(
+        query.ColumnMismatch(query._not_numbers(report, query.Measure(field)))))
+    more = "view:\n  rows: [a]\n  columns: [b]\n"
+    report = "id: sales\ntitle: S\nsql: select 1 as a, 2 as b, 3 as c\nresult_columns:\n" + "".join(
+        f"  - {{name: {n}, type: integer, groupable: true}}\n" for n in "abc") + more
+    (folder / "sales.yml").write_text(report, "utf-8")
+    got = Folder(folder, database=True).check_report("sales.yml")
+    assert (got["ok"], len([p for p in got["problems"] if p["key"].endswith("type")])) == (True, 1)
 
 
 @pytest.mark.db("postgres")
-@pytest.mark.parametrize("kind", ["regclass", "regtype", "regproc", "regrole"])
+@pytest.mark.parametrize("kind", ["regclass", "regtype", "regproc", "regrole", "regoper"])
 def test_postgresql_does_not_quote_the_data(folder, kind):
     url = os.environ["YAMLBOARD_TEST_PG_URL"]
     engine = create_engine(url)
@@ -196,8 +255,15 @@ def test_postgresql_does_not_quote_the_data(folder, kind):
         assert not got["ok"]
         assert "4711" not in said
         assert "zoe" not in said
+        # A dictionary of names, a name printed without quotes, one that holds a quote and words of the database's own.
+        names = ", ".join(f"0 as x{h}" for h in "0123456789abcdef")
+        for cast in ("('x' || {})::regclass", "('table list' || {} || '(int,int)')::regoperator", "('\"\"\"' || {} || ' type \"')::regclass",
+                     "('a.b.c.x' || {})::regclass"):
+            told = [said_of(folder, f"with d as (select {names}) select 1 as n from yb_mcp_people where " +
+                            cast.format(f"substr(md5(who), {i}, 1)") + " is not null")[1] for i in (1, 2, 3)]
+            assert len(set(told)) == 1, told
         got, said = said_of(folder, "select whoo as n from yb_mcp_people")
-        assert "whoo" in said
+        assert "42703: a column that the SQL names does not exist" in said
     finally:
         with engine.begin() as con:
             con.execute(text("drop table if exists yb_mcp_people"))
@@ -381,7 +447,7 @@ def test_the_command_line_does_not_load_the_library():
 
 
 @pytest.mark.parametrize(("sql", "types", "said_so"), [
-    (f"select * from {PIVOT}", "{x: integer}", "types: no such column: x"),
+    (f"select * from {PIVOT}", "{x: integer}", "types: a column that it names is not in the result"),
     ("select * from (pivot (select who as c, [1] as l from orders) on c using first(l))", "", ""),
 ])
 def test_a_source_s_columns_are_not_given(folder, sql, types, said_so):
@@ -392,3 +458,40 @@ def test_a_source_s_columns_are_not_given(folder, sql, types, said_so):
     assert '"ok": false' in got
     assert said_so in got
     assert not any(w in got for w in ("Zoe", "4711", "Secretland"))
+
+
+@pytest.mark.parametrize("database", [False, True])
+def test_what_is_not_one_query_is_said_without_a_database(folder, monkeypatch, database):
+    monkeypatch.setattr("yamlboard.engine.execute", lambda *a: pytest.fail("a statement was run"))
+    draft = REPORT.replace("from orders", "from orders) x; drop table orders; select * from (select 1")
+    tools = Folder(folder, database=database)
+    (p,) = tools.check_draft(draft, "sales.yml")["problems"]
+    assert (p["level"], p["key"], p["line"]) == ("error", "sql", 3)
+    (folder / "sales.yml").write_text(draft, "utf-8")
+    (p,) = tools.check_report("sales.yml")["problems"]
+    assert (p["level"], p["key"], p["line"]) == ("error", "sql", 3)
+    unclear = REPORT.replace("sql: select amount, region from orders", 'sql: "select amount, region from orders -- a\\r"').replace("a\\r", "a\\r-- b")
+    (folder / "sales.yml").write_text(unclear, "utf-8")
+    (p,) = tools.check_report("sales.yml")["problems"]
+    assert (p["level"], p["key"]) == ("error" if database else "warning", "sql")
+
+
+def test_a_failed_run_leaves_nothing_in_the_log_of_the_server(folder, tmp_path):
+    """The assistant's own log takes the standard error of the command."""
+    mcp, stdio = pytest.importorskip("mcp"), pytest.importorskip("mcp.client.stdio")
+    command = mcp.StdioServerParameters(command=sys.executable, args=["-m", "yamlboard", "mcp", str(folder), "--database"], env=dict(os.environ))
+    log = tmp_path / "err.txt"
+
+    async def talk():
+        with log.open("w", encoding="utf-8") as err:
+            async with mcp.Client(stdio.stdio_client(command, errlog=err)) as client:
+                out = []
+                for sql in ("select cast(who as integer) as n from orders", "select error(who) as n from orders", "select zz as n from orders"):
+                    (folder / "sales.yml").write_text(with_fields(sql, ["n"], "view: {measures: [{field: '*', aggregation: count}]}\n"), "utf-8")
+                    out.append((await client.call_tool("check_report", {"file": "sales.yml"})).content[0].text)
+                return out
+
+    got = asyncio.run(asyncio.wait_for(talk(), 60))
+    assert "a column that the SQL names does not exist" in got[-1]
+    for said in (*got, log.read_text("utf-8")):
+        assert not any(w in said for w in ("Zoe", "4711", "Secretland", "select "))

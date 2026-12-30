@@ -284,6 +284,8 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
             bare = said.bare if (said := found_in(e)) else message
         else:
             bare = getattr(e, "without_data", None) or hushed(message)
+            if isinstance(e, rest.RestError) and not isinstance(e, rest.SetupError):
+                bare = _without_numbers(hushed(bare))
         error.without_data = where + bare  # type: ignore[attr-defined]
         error.source = s.name  # type: ignore[attr-defined]
         return error
@@ -324,6 +326,11 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         raise fail(text, e) from None
 
 
+def _without_numbers(said: str) -> str:
+    """A message on an API's answer for an answer in JSON: a count or a total can be any number of the answer. The status stays."""
+    return re.sub(r"(?<!answered )(?<![\w`.])\d[\d,.]*(?!\w)", "…", said)
+
+
 def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
     """The rows of an API's answer, and the run's id."""
     _remember_secrets(s.source)
@@ -340,7 +347,7 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
         if not rows and not s.types and not declared:
             raise BadRows("no row, so no column: name the columns in the request's `fields`")
         if rows and (absent := [n for n, _ in s.types if n not in rows[0]]):
-            said.append(f"no row has {', '.join(absent)}, named in `types`: empty")
+            said.append(Said(f"no row has {', '.join(absent)}, named in `types`: empty", bare="no row has a column that `types` names: empty"))
         return from_dicts(rows, dict(s.types), s.max_rows, known=declared, shown=shown)
 
     def shown(text: str) -> str:
@@ -358,7 +365,7 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
     long = {v: label for v, label in secrets.items() if len(v) >= rest.SHORT}
     with metrics.source(s.datasource):
         out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
-    notes += [under(f"source {s.name!r}: ", Said(redact(n), bare=redact(getattr(n, "bare", n)))) for n in said]
+    notes += [under(f"source {s.name!r}: ", Said(redact(n), bare=_without_numbers(redact(getattr(n, "bare", n))))) for n in said]
     return out
 
 
@@ -422,7 +429,7 @@ class Rows:
         declared = {n.lower(): t for n, t in types.items()}
         if unknown := sorted(set(declared) - set(lower)):
             wrong = f"types: no such column: {', '.join(unknown)}"
-            raise BadRows(Said(f"{wrong}; it has {', '.join(self.names)}", bare=wrong))
+            raise BadRows(Said(f"{wrong}; it has {', '.join(self.names)}", bare="types: a column that it names is not in the result"))
         self.declared = [declared.get(n) for n in lower]
         self.chunks: list[list[pa.Array]] = [[] for _ in self.names]
         self.kinds: list[set[str]] = [set() for _ in self.names]  # over every batch: rows in another order fail alike
@@ -441,8 +448,8 @@ class Rows:
             self.chunks[i].append(array)
             self.nbytes += array.nbytes
         if self.nbytes > self.max_bytes:
-            raise BadRows(f"more than {self.max_bytes // 1_000_000:,} MB at row {self.count:,}, the limit of a source: "
-                          "select fewer columns, aggregate or filter there")
+            size, what = f"more than {self.max_bytes // 1_000_000:,} MB", "the limit of a source: select fewer columns, aggregate or filter there"
+            raise BadRows(Said(f"{size} at row {self.count:,}, {what}", bare=f"{size}, {what}"))
 
     def table(self) -> pa.Table:
         columns = []

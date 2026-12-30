@@ -223,12 +223,13 @@ def test_check_says_the_columns_there_are(folder, capsys):
     file = folder / "sales.yml"
     file.write_text(REPORT.replace("name: region", "name: regio"), "utf-8")
     p = one(answer(capsys, "check", folder, code=1))
-    assert (p["line"], p["key"], p["allowed"]) == (8, "result_columns.1.name", ["amount", "region", "day"])
+    assert (p["line"], p["key"], p["allowed"]) == (8, "result_columns.1.name", None)
+    assert "'regio' is not in the SQL result" in p["message"]
     file.write_text(REPORT.replace("select amount", "select amont as amount"), "utf-8")
     p = one(answer(capsys, "check", folder, code=1))
     assert (p["line"], p["key"]) == (3, "sql")
-    assert "amont" in p["message"]
-    assert "Candidate" not in p["message"], "the database's suggestions can be cells: a pivot's columns"
+    assert "a column that the SQL names does not exist" in p["message"]
+    assert "amo" not in p["message"], "no name of the database's sentence"
 
 
 SECRET = "Zoe O'Hara 4711"  # a cell
@@ -282,8 +283,8 @@ def test_postgres(folder, capsys):
         file = folder / "sales.yml"
         file.write_text(file.read_text("utf-8").replace("cast(who as integer)", "whoo"), "utf-8")
         said = one(answer(capsys, "check", folder, code=1))["message"]
-        assert 'column "whoo" does not exist' in said
-        assert "people.who" not in said, "the hint, which holds names that the SQL does not"
+        assert "42703: a column that the SQL names does not exist" in said
+        assert "who" not in said
     finally:
         with engine.begin() as con:
             con.execute(text("drop table people"))
@@ -297,7 +298,7 @@ def test_sqlite(folder, capsys):
     con.close()
     (folder / "datasources.yml").write_text(f"default: sqlite:///{(folder / 'd.sqlite').as_posix()}\n", "utf-8")
     (folder / "sales.yml").write_text("id: s\ntitle: S\nsql: select whoo as n from people\nresult_columns:\n  - {name: n}\n", "utf-8")
-    assert "no such column: whoo" in one(answer(capsys, "check", folder, code=1))["message"]
+    assert "a column that the SQL names does not exist" in one(answer(capsys, "check", folder, code=1))["message"]
 
 
 def test_a_source_of_a_joined_report(folder, capsys):
@@ -393,15 +394,30 @@ def test_a_sentence_with_a_place_is_a_text_like_another():
         assert (other, other.path, other.allowed, other.line, other.parts, other.bare) == ("a: b", ("x", 1), ("y",), 3, ("one",), "b")
 
 
-def test_a_second_statement_is_a_warning(folder, capsys):
-    """For a person's own command: a board that works goes on, and its checks too."""
+def test_a_second_statement_is_refused(folder, capsys, monkeypatch):
+    monkeypatch.setattr("yamlboard.engine.execute", lambda *a: pytest.fail("a statement was run"))
     file = folder / "sales.yml"
     file.write_text("id: s\ntitle: S\nsql: select 1 as n) x, (select 2 as m\nresult_columns:\n  - {name: n, type: integer}\n"
                     "tests:\n  - {expression: 'n = 1) or (n = 1'}\n", "utf-8")
-    found = [p for p in answer(capsys, "check", folder)["problems"] if p["level"] == "warning"]
-    assert [(p["key"], p["line"]) for p in found] == [("sql", 3)]
-    found = [p for p in answer(capsys, "test", folder)["problems"] if p["level"] == "warning"]
-    assert [p["key"] for p in found] == ["sql", "tests.0.expression"]
+    assert [(p["level"], p["key"], p["line"]) for p in answer(capsys, "check", folder, code=1)["problems"]] == [("error", "sql", 3)]
+    assert [p["key"] for p in answer(capsys, "test", folder, code=1)["problems"]] == ["sql", "tests.0.expression"]
+    assert cli.main(["check", str(folder)]) == 1
+    assert "a report is one query" in capsys.readouterr().err
+
+
+def test_what_cannot_be_told_is_a_warning(folder, capsys):
+    (folder / "sales.yml").write_text("id: s\ntitle: S\nsql: \"select 1 as n -- a\\r\"\nresult_columns:\n  - {name: n, type: integer}\n"
+                                      "tests:\n  - row_count: {min: 1}\n", "utf-8")
+    file = folder / "sales.yml"
+    file.write_text(file.read_text("utf-8").replace("-- a\\r", "-- a\\r-- b"), "utf-8")
+    for command in ("check", "test"):
+        doc = answer(capsys, command, folder, code=0)
+        assert [(p["level"], p["key"]) for p in doc["problems"]] == [("warning", "sql")]
+
+
+def test_a_final_semicolon_changes_nothing(folder, capsys):
+    (folder / "sales.yml").write_text(REPORT.replace("t(amount, region, day)", "t(amount, region, day);"), "utf-8")
+    assert answer(capsys, "check", folder, code=0)["problems"] == []
 
 
 def test_the_errors_of_a_data_test_do_not_quote_a_cell(folder, capsys):
@@ -409,7 +425,31 @@ def test_the_errors_of_a_data_test_do_not_quote_a_cell(folder, capsys):
         "id: s\ntitle: S\nsql: |\n  select zz as n from (pivot (select 'Zoe 4711' as c) on c using count(*))\nresult_columns:\n  - {name: n}\n"
         "tests:\n  - row_count: {min: 1}\n", "utf-8")
     doc = answer(capsys, "test", folder, code=1)
-    assert "zz" in json.dumps(doc)
-    assert not re.search("pivoted|Candidate", json.dumps(doc))
+    assert "a column that the SQL names does not exist" in json.dumps(doc)
+    assert not re.search("zz|pivoted|Candidate|Zoe", json.dumps(doc))
     (folder / "sales.yml").write_text((folder / "sales.yml").read_text("utf-8").replace("'Zoe 4711'", "'Zoe ' || 4711"), "utf-8")
     assert "Zoe 4711" not in json.dumps(answer(capsys, "test", folder, code=1))
+
+
+def test_the_numbers_of_the_data():
+    """What says how a result is wrong, and could give a figure of it."""
+    import pandas as pd
+
+    from yamlboard import query as q
+    from yamlboard.schema import FieldType, parse_report
+    from yamlboard.sources import BadRows, Rows, _without_numbers
+
+    report = parse_report("id: a\ntitle: A\nsql: select 1 as n\nresult_columns: [{name: n, type: integer, measures: [m]}]\n"
+                          "aggregations: {m: {function: f, returns: integer, fields: [n]}}\n", "a.yml")
+    said = q.aggregation_problem(report, "m", pd.DataFrame([[1, 4711.5]]))
+    assert "4711.5" in said
+    assert "4711" not in said.bare
+    assert "3" not in q.aggregation_problem(report, "m", pd.DataFrame([[1, 1]] * 3)).bare
+    rows = Rows(["n"], {}, [None], 10**6, max_bytes=100)
+    with pytest.raises(BadRows, match="at row 50") as e:
+        rows.add([("x" * 9,)] * 50)
+    assert "50" not in e.value.args[0].bare
+    with pytest.raises(BadRows, match="no such column: b") as e:
+        Rows(["n"], {"b": FieldType.DATE}, [None], 9)
+    assert "b" not in e.value.args[0].bare.replace("types: a column that it names is not in the result", "")
+    assert _without_numbers("GET /v2/x: answered 401: 12 rows where the API counts 4,711.") == "GET /v2/x: answered 401: … rows where the API counts …"

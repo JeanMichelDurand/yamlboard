@@ -63,6 +63,7 @@ They do not check dashboards, nor run the `tests:`. For these, run the commands 
 | `fields not in the SQL result: regio` | From `check`: the `name` is no column of the query. Look at the SQL |
 | `start is required; … add, with your values: -p …` | Give the values, as it says |
 | `database does not exist` | A relative path: run the command from the project's root |
+| `a report is one query` | A `;` in the middle, or a `)` too many. Write one `select`, with a `with` if it needs steps |
 | `unknown key view.row: did you mean rows?` | A misspelt or invented key, which yamlboard would ignore |
 | `chart 1 (sales): sales: row 'product' is not allowed` | The dashboard asks for what the report does not allow: `groupable: true` on the field, or another field |
 

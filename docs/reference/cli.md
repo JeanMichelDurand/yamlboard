@@ -60,7 +60,7 @@ to Streamlit.
 | `assistant` | Writes into a project the [instructions of an AI assistant](../how-to/ai-assistants.md); keeps the files you changed |
 | `import` | [Drafts a report per saved SQL question](../how-to/import.md) of Metabase or Redash, from their JSON; lists what it cannot convert |
 | `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1. `--strict` also refuses [misspelt keys and dashboards that would leave something out](../how-to/ci.md#strict-misspelt-keys-and-dashboards) |
-| `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails, a warning if its SQL is not one single query: [reports in CI](../how-to/ci.md) |
+| `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails, or is not one query: [reports in CI](../how-to/ci.md) |
 | `mcp` | Serves the folder to an AI assistant [over MCP](../how-to/mcp.md), on standard input and output: no rows, no port. It runs a report on its database only with `--database` |
 | `alert` | Checks the reports' [alerts](../how-to/alerts.md) and tells their channels what started or ended; exit codes there |
 | `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |

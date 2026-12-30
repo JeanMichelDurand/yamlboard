@@ -51,9 +51,9 @@ The dashboards and the data tests are not checked here: run `yamlboard validate 
 ## What it does not do
 
 - **It does not use your database**, unless you start it with `--database`. Read [what that changes](#let-it-run-the-reports) first.
-- **No rows.** With `--database` it says whether a report runs, never what it returns. An error of the database that can quote a cell is replaced by
-  its kind and its code. In the others, a name is given only if the report's SQL holds it. But **whether a query runs is itself an answer**: an
-  assistant that writes the query can learn something of the data from it, one yes or no at a time.
+- **No rows.** With `--database` it says whether a report runs, never its rows nor a value of them. An error of the database is given as its kind and
+  its code, without its text. The columns that the query returns are not listed. But **how a query fails is itself an answer**: an assistant that
+  writes the query can learn something of the data from it, a little with each run. [Read how much](#let-it-run-the-reports).
 - **No secret.** The address and the password of a database are not given, nor are the values written in a report: its SQL, filters, colours and default values.
 - **It saves no file.** The assistant does it with its own tools, which ask you as usual.
 - **It stays in the folder.** A path that leads elsewhere is refused. If a file that yamlboard reads there is a link to another place, the tools
@@ -69,17 +69,18 @@ Without your database, the assistant knows that its file is well written, not th
 yamlboard mcp reports --database
 ```
 
-It then runs what `yamlboard check` runs: the report's SQL with no row, then its opening view. A report that is not one single query is refused before
-anything runs. So is the SQL that yamlboard cannot read with certainty.
+It then runs what `yamlboard check` runs: the report's SQL with no row, then its opening view. A report must be one query: another is refused before
+anything runs. So is SQL that yamlboard cannot read with certainty. The tools say so without a database too.
 
 An assistant that can save files and run them can send any query it likes. Know what that means before you turn it on:
 
-- **It can ask yes or no questions of the data.** A query can be written to fail when a customer exists, and the assistant sees that it failed.
-  For data that must not leave your company, do not use `--database`.
+- **It can ask questions of the data.** A query can be written to fail when a customer exists, and the assistant sees that it failed. In one run
+  it learns whether the query ran, how long it took, and, if something is wrong, one problem that depends on the rows: its kind, and which
+  part of the report it is about. Many runs add up. For data that must not leave your company, do not use `--database`.
 - **On DuckDB, a query can read the files of your machine** that your own account can read, with `read_csv` or `read_text`. Their text is not
-  returned, but the same yes or no questions apply.
-- **A single query can write.** On some databases a `select` can call a function that changes data. yamlboard rolls back what it runs, but some
-  functions are not undone, and ClickHouse and Trino undo nothing. Use a **read-only account**, as for the board.
+  returned, but the same questions can be asked of it.
+- **A single query can write.** On some databases a `select` can call a function that changes data. The transaction that yamlboard rolls back does
+  not undo all of it, and ClickHouse and Trino undo nothing. Use a **read-only account**, as for the board.
 - **A request to an API is sent as it is written**, in a report that reads one: a `POST` does there what it does.
 
 Your assistant may ask you before each call of a tool. Keep that question for `check_report` when the database is on: the server does not declare it

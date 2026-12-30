@@ -32,7 +32,7 @@ from yamlboard.dialects import Dialect
 from yamlboard.formats import PLAIN, Formats
 from yamlboard.i18n import known, mark, tr
 from yamlboard.rest import ApiSource, Request
-from yamlboard.said import Said, sql_words, under
+from yamlboard.said import Said, under
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -487,6 +487,16 @@ class ZonedColumn(str):
     __slots__ = ()
 
 
+# What names columns after the data: a pivot; DuckDB's COLUMNS(…), which renames by a pattern, and query(…), whose text can be any of them.
+_NAMING = re.compile(r"""pivot|\b(columns|query|query_table)\b"?\s*(\(|/\*|--)""", re.IGNORECASE)
+
+
+def _names_from_data(report: Report) -> bool:
+    """Whether the names of the columns can depend on the rows: with those, or an API's answer whose columns are not chosen."""
+    return any(_NAMING.search(sql) for sql in (report.sql, *(s.sql for s in report.sources.values() if s.sql))) or any(
+        s.request is not None and not s.request.columns for s in report.sources.values())
+
+
 def resolve_columns(report: Report, actual: Sequence[str]) -> dict[str, str]:
     """Each field's column in the SQL result, matched ignoring case. A ``ZonedColumn`` stays one."""
     by_lower: dict[str, list[str]] = {}
@@ -506,12 +516,15 @@ def resolve_columns(report: Report, actual: Sequence[str]) -> dict[str, str]:
     )
     if problems:
         places = {f.name: ("result_columns", i, "name") for i, f in enumerate(report.fields)}
-        # A column's name can be a cell: a pivot, a file without a header. Those that the SQL writes are the author's.
-        words = {w.lower() for w in sql_words(report.sql)}
-        named = [c for c in actual if c.lower() in words]
-        more = "" if len(named) == len(actual) else " (columns that the SQL does not name are not listed)"
-        parts = [Said(f"field {n!r} is not in the SQL result{more}", places[n], named or None) for n in missing]
-        parts += [Said(f"field matching several columns: {a}", places[a.partition(" (")[0]], named or None) for a in ambiguous]
+        # An answer in JSON never lists the columns: a name can be a cell. Where the data makes the names, neither does it say
+        # which fields are missing: a report with a field for each name that there can be would read the cell so.
+        if _names_from_data(report):
+            parts = [Said("a field is not in the SQL result, or matches several of its columns. Their names can come from the data, so it is "
+                          "not said which. `yamlboard check` without `--format json` says it", ("result_columns",))]
+        else:
+            parts = [Said(f"field {n!r} is not in the SQL result", places[n]) for n in missing]
+            parts += [Said(f"field {n!r} matches several columns of the SQL result", places[n])
+                      for n in (a.partition(" (")[0] for a in ambiguous)]
         raise ColumnMismatch(Said(f"report {report.id!r}: " + "; ".join(problems), parts=parts))
     return resolved
 
@@ -882,7 +895,7 @@ def try_aggregation(
 def aggregation_problem(report: Report, name: str, result: pd.DataFrame) -> str | None:
     """What is wrong with ``try_aggregation``'s result: not what the report says the function returns."""
     if len(result) != 1:
-        return f"returned {len(result)} rows, not one: it is not an aggregate"
+        return Said(f"returned {len(result)} rows, not one: it is not an aggregate", bare="did not return one row: it is not an aggregate")
     returns = report.aggregations[name].returns
     for value in result.iloc[0, 1:]:
         scalar = pd.api.types.is_scalar(value)  # a list is not: ``isna`` would answer for each of its values
@@ -895,7 +908,7 @@ def aggregation_problem(report: Report, name: str, result: pd.DataFrame) -> str 
         if number is None:
             return f"returned {type(value).__name__}, not the {returns.value} it declares"
         if returns is FieldType.INTEGER and not number.is_integer():
-            return f"returned {number:g}, not the integer it declares"
+            return Said(f"returned {number:g}, not the integer it declares", bare="returned a number that is not the integer it declares")
     return None
 
 

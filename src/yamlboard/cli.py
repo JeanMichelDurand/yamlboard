@@ -436,6 +436,8 @@ def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: 
                 report, dialect_of(engine), values, name, columns_map=cmap, rows=rows)))
         except Exception as e:  # noqa: BLE001 — the function's failure, reported with the others
             problem, bare = error_text(e), _failure(e, "").bare
+        else:
+            bare = getattr(problem, "bare", None)
         if problem:
             where = f"aggregations.{name} ({declared.function}): "
             out.append(Said(where + problem, ("aggregations", name), bare=where + (bare or problem)))
@@ -465,8 +467,8 @@ def _clock_notes(engine: Engine, report: Report, values: dict[str, object]) -> l
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], only: str | None = None) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``. ``only``: this
-    report alone, for an assistant that may have written it: nothing runs that is not one query. For a person it is a warning, as
-    their board runs it."""
+    report alone, for an assistant that may have written it. It runs only what is one query for certain, and then says one thing at
+    most that the rows decide: several at once would be as many answers on them."""
     from yamlboard import query as q
     from yamlboard.engine import columns_for, dialect_of, redact, run, shared_sources_of
     from yamlboard.said import Said, found_in, under
@@ -483,6 +485,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
     if only is not None:
         errors = []
     warnings: list[Problem] = []
+    steady: list[Problem] = []  # those of them that the rows do not decide
+    asked = False
     shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
     errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
@@ -491,10 +495,14 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             errors.append((report.path, Said(f"report {report.id!r}: no parameter {', '.join(sorted(stray))}", ("parameters",),
                                              report.param_map)))
             continue
-        if more := _not_one_query(report, ws.datasources):
-            (warnings if only is None else errors).extend((report.path, p) for p in more)
-            if only is not None:
-                continue
+        wrong, unclear = _not_one_query(report, ws.datasources)
+        if only is not None:
+            wrong, unclear = wrong + unclear, []
+        warnings += [(report.path, p) for p in unclear]
+        if wrong:
+            errors += [(report.path, p) for p in wrong]
+            continue
+        asked = True
         given = {**params.get(None, {}), **params.get(report.id, {})}
         start = time.perf_counter()
         try:
@@ -503,7 +511,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             warnings += [n for n in _notes(engine, report, shared) if n not in warnings]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if report.time_zone and not report.sources:
-                warnings += [(report.path, under(f"report {report.id!r}: ", n)) for n in _clock_notes(engine, report, values)]
+                clocks = [(report.path, under(f"report {report.id!r}: ", n)) for n in _clock_notes(engine, report, values)]
+                steady, warnings = steady + clocks, warnings + clocks
             shown = None if args.probe_only else run(
                 engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
             failed = _aggregation_errors(report, engine, values, cmap, rows=not args.probe_only)
@@ -523,12 +532,16 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             errors += [(report.path, under(f"report {report.id!r}: ", e)) for e in failed]
             continue
         out.ok(f"{report.id} ({time.perf_counter() - start:.1f} s)", report.id, report.path)
+    if only is not None and asked:
+        by_rows = [] if errors else [w for w in warnings if w not in steady]
+        errors, warnings = errors[:1], steady + by_rows[-1:]
     return out.close(errors, warnings)
 
 
-def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool = False) -> list[Said]:
+def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool = False) -> tuple[list[Said], list[Said]]:
     """What is wrong in the report's SQL that leaves the parentheses it is placed in (``one_statement``): what it runs then is not
-    this one query, and may write. ``tests``: in the expressions of its data tests too."""
+    this one query, and may write. First what is certain, then what cannot be told. ``tests``: in the expressions of its data
+    tests too."""
     from yamlboard import one_statement
     from yamlboard.engine import url_dialect
     from yamlboard.said import Said
@@ -542,8 +555,11 @@ def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool =
     texts = [(("sql",), report.sql, own)]
     texts += [(("sources", n, "sql"), s.sql, database(s.datasource)) for n, s in report.sources.items() if s.sql]
     texts += [(("tests", i, "expression"), t.expression, own) for i, t in enumerate(report.tests) if tests and t.expression]
-    return [Said(f"report {report.id!r}: {'.'.join(map(str, at))}: {why}", at, bare=why)
-            for at, sql, name in texts if (why := one_statement.problem(sql, name))]
+    out: tuple[list[Said], list[Said]] = [], []
+    for at, sql, name in texts:
+        if why := one_statement.problem(sql, name):
+            out[not why.certain].append(Said(f"report {report.id!r}: {'.'.join(map(str, at))}: {why}", at, bare=str(why)))
+    return out
 
 
 def _failure(e: Exception, text: str, *at: Any) -> Said:
@@ -608,7 +624,11 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     for report in ws.reports.values():
         if not report.tests or (args.select and report.id not in args.select):
             continue
-        warnings += [(report.path, p) for p in _not_one_query(report, ws.datasources, tests=True)]
+        wrong, unclear = _not_one_query(report, ws.datasources, tests=True)
+        warnings += [(report.path, p) for p in unclear]
+        if wrong:
+            errors += [(report.path, p) for p in wrong]
+            continue
         given = {**params.get(None, {}), **params.get(report.id, {})}
         for reader, tests in data_tests.by_reader(report.tests):
             if reader is None and report.reader_values:  # no reader, no rows: all but row_count would pass on nothing
@@ -668,7 +688,9 @@ def _mcp(args: argparse.Namespace) -> int:
         return 1
     from yamlboard import mcp_server
 
-    logging.getLogger("yamlboard").addHandler(logging.NullHandler())  # else a failed run's own words reach the assistant's log
+    log = logging.getLogger("yamlboard")  # its own words of a failed run would reach the assistant's log
+    log.addHandler(logging.NullHandler())
+    log.propagate = False
     return mcp_server.serve(args.reports, args.datasources, args.database)
 
 

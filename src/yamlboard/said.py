@@ -112,39 +112,3 @@ def hushed(text: str, keep: Iterable[str] = (), quotes: str = "'\"") -> str:
     elif opened := re.search(rf"(?<!\w)[{quotes}](?=\w)", rest):
         rest = rest[:opened.start()] + "…"
     return "".join(out) + rest
-
-
-# The words of the databases' sentences about a statement: no other word of an error is shown but the statement's own.
-_THEIR_WORDS = frozenset("""
-a aggregate alias aliases ambiguous an and any are argument arguments as at base be binder by call candidate candidates cannot catalog cast
-clause code column columns cross database database's denied does duplicate end error exist exists explicit expression failed for found from
-function functions given group identifier in input incomplete invalid is it join list match matches matching missing more must name named near
-nested no not object of on operator operators or order parser permission query recognized reference referenced references relation resolve resolved
-scalar schema select set statement such supported syntax table tables taking than that the this to token too type types unexpected unknown
-unrecognized unresolved unterminated used using view was were where window with wrong number
-""".split())  # noqa: SIM905
-
-
-def in_words(text: str, words: Iterable[str]) -> str:
-    """``text``, a database's sentence, with nothing but the words of the statement and those of ``_THEIR_WORDS``. What it quotes
-    holds the statement's alone: a name there can be a cell, in a pivot or a cast to a table's name."""
-    own = {w.lower() for w in words}
-
-    def scrubbed(part: str, known: frozenset[str] | set[str]) -> str:
-        part = re.sub(r"\w+", lambda m: m[0] if m[0].lower() in known else "…", part)
-        return re.sub(r"[^\w\s…'\".,:;()]+", "…", part)
-
-    out = []
-    for i, part in enumerate(re.split(r"""('[^']*'|"[^"]*"|`[^`]*`)""", text)):
-        if i % 2:
-            inner = part[1:-1]
-            whole = bool(inner) and all(w.lower() in own for w in re.findall(r"\w+", inner)) and not re.search(r"[^\w\s.]", inner)
-            out.append(part if whole else f"{part[0]}…{part[0]}")
-        else:
-            out.append(scrubbed(part, own | _THEIR_WORDS))
-    return re.sub(r"…(?:[\s….,:;()]*…)+", "…", "".join(out))
-
-
-def sql_words(sql: str) -> set[str]:
-    """The words of a statement but those of its texts and comments, which can be values."""
-    return set(re.findall(r"\w+", re.sub(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/|\$(\w*)\$.*?\$\1\$", " ", sql, flags=re.DOTALL)))
