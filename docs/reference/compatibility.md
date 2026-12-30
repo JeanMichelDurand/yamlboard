@@ -55,6 +55,7 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.10.0 | `--log-dir -` is standard output, not a folder named `-` | Write `./-` |
 | 1.10.0 | In a CSV file, a text that a spreadsheet could run as a formula gets an apostrophe in front | A program that needs the exact text can read JSON |
 | 1.11.0 | `owner`, `tags` and `deprecated` became keys of a report, `link` a key of a field, `kpi` and `sort_by_value` keys of `view`, `good` a key of a measure, `reader` and `sees` keys of a data test, as above | Rename your key, or make it a comment |
+| Next | `validate`, `check` and `test` return 1 for a folder that is not there. They returned 0, having checked nothing. | Create the folder, even empty |
 | Next | `aggregations` became a key of a report, as above | Rename your key, or make it a comment |
 
 ## Before an upgrade

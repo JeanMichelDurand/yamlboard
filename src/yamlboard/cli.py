@@ -47,9 +47,20 @@ from yamlboard.engine import (
     error_text,
     redact,
     run,
+    shared_sources_of,
     without_reader_values,
 )
-from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, FieldType, Report, ReportError, load_report, load_reports
+from yamlboard.schema import (
+    CHANNELS_FILE,
+    DATASOURCES_FILE,
+    FieldType,
+    Report,
+    ReportError,
+    SourceDef,
+    load_report,
+    load_reports,
+)
+from yamlboard.snippets import SOURCES
 from yamlboard.sources import engine_at, notes_of
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
@@ -85,7 +96,18 @@ def _schema(args: argparse.Namespace) -> int:
     return 0
 
 
+def _missing(reports: str, fmt: str) -> bool:
+    """Say that ``reports`` is not there, if so: no report was found, so none was wrong. (A file in its place is said by
+    ``main`` and returns 0, as 1.11.0 does.)"""
+    if Path(reports).exists():
+        return False
+    _problems([(None, f"{reports} is not there: nothing was checked")], [], fmt)
+    return True
+
+
 def _validate(args: argparse.Namespace) -> int:
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     access_file = str(Path(args.reports) / access.ACCESS_FILE)
@@ -262,6 +284,15 @@ def _param_values(report: Report, given: dict[str, str],
         raise q.InvalidParameters([*e.problems, f"add, with your values: {options}"]) from None
 
 
+def _notes(engine: Engine, report: Report, shared: tuple[str, Mapping[str, SourceDef]]) -> list[Problem]:
+    """What the report's sources say of themselves; of the folder's shared ones, as that file's: the same for each report
+    that reads them. ``shared``: that file, and what it holds."""
+    path, sources = shared
+    if report.sources and report.sources == sources:
+        return [(path, f"{SOURCES}: {n}") for n in notes_of(engine)]
+    return [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
+
+
 def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: bool) -> list[str]:
     """What is wrong with each of the report's own ``aggregations``, run once each: a missing one, or one the login may
     not run, would else show only when a reader picks it."""
@@ -280,9 +311,12 @@ def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: 
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     warnings: list[Problem] = []
+    shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
     errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
     for report in ws.reports.values():
@@ -294,7 +328,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
         try:
             values = _param_values(report, given)
             engine = engine_at(q.place(report, ws.url(report), values))
-            warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
+            warnings += [n for n in _notes(engine, report, shared) if n not in warnings]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if not args.probe_only:
                 run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
@@ -325,10 +359,13 @@ def _refused(engine: Engine, report: Report, check: data_tests.Check, who: data_
 
 def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report's data tests: each as one query on its datasource that counts the rows breaking it."""
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
     warnings: list[Problem] = []
+    shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     ran = 0
     for report in ws.reports.values():
         if not report.tests or (args.select and report.id not in args.select):
@@ -345,8 +382,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                 who = data_tests.seen(reader, report, None if reader.values else access.load(args.reports)) if reader else None
                 values = _param_values(report, given, who.values if who else None)
                 engine = engine_at(q.place(report, ws.url(report), values))
-                notes = [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
-                warnings += [n for n in notes if n not in warnings]  # once, not per reader
+                warnings += [n for n in _notes(engine, report, shared) if n not in warnings]  # once, not per reader
                 checks = data_tests.build(report, dialect_of(engine), values, tests)
                 empty = (who is not None and who.refused is None and any(c.needs_rows for c in checks)
                          and not int(run(engine, data_tests.rows(report, dialect_of(engine), values)).iloc[0, 0]))
@@ -590,6 +626,8 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.reports:
+        if not Path(args.reports).is_dir():  # said, not refused: a volume may come after the board
+            print(f"warn   {args.reports} is not a folder: the board shows no report until it is", file=sys.stderr)
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
         if args.edit:
             env[editing.EDIT_VAR] = "1"

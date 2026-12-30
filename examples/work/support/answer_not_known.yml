@@ -1,0 +1,20 @@
+id: support_answer_unknown
+title: Open, answer not known
+description: Open tickets that may be waiting for a first answer, but the tool does not say. Not in Oldest without an answer
+sources: shared
+sql: |
+  select key, title, project, team, type, priority, cast(created as date) as created_on
+  from ({{ snippet('work') }}) w where is_open and first_answered is null and first_answer = 'Not known'
+  order by created
+result_columns:
+  - {name: key, label: Ticket, filterable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: created_on, label: Created, type: date, filterable: true, groupable: true, grains: [year, month]}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+view: {chart: bar, rows: [project], measures: [{field: "*", aggregation: count}]}
+readme: |
+  <p>Empty for most tools. GitHub, for one, gives the comments of the last 180 days: of an issue opened before and not answered since,
+  nobody can tell. Open the ticket in the tool to know.</p>

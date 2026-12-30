@@ -1,0 +1,2 @@
+# An account that only reads: CREATE SESSION, and SELECT on the tables of snippets/sources.yml. pip install "yamlboard[oracle]"
+default: "oracle+oracledb://reporting:${REPORTING_PASSWORD}@db.internal:1521/?service_name=TRACKER"

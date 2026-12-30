@@ -220,6 +220,18 @@ def test_the_commands_read_them(folder, capsys):
     assert "-- source tickets, on the datasource desk" in out and "-- source logged" in out
 
 
+def test_what_a_shared_source_warns_about_is_said_once(folder, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "notes_of", lambda e: ["source 'tickets': look at its paging"])
+    for command in ("check", "test"):
+        report(folder, "count", "select region, 1 as n from tickets", tests=[{"not_null": ["region"]}])
+        assert cli.main([command, str(folder)]) == 0
+        err = capsys.readouterr().err
+        assert err.count("look at its paging") == 1 and f"{SOURCES}: source 'tickets'" in err
+    report(folder, "alone", "select region, 1 as n from t", sources={"t": SHARED["tickets"]})
+    assert cli.main(["check", str(folder)]) == 0
+    assert "report 'alone': source 'tickets': look at its paging" in capsys.readouterr().err
+
+
 def test_an_alert_reads_them(folder):
     report(folder, "count", "select region, count(*) as n from tickets group by region", alerts=[
         {"name": "Many", "measure": {"field": "n", "aggregation": "sum"}, "when": {"above": 5}, "notify": ["ops"]}])

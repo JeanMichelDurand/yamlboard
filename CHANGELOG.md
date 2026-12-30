@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- **Reports for projects and support on more tools.** `examples/work-adapters` gains the SQL of Oracle and MySQL,
+  ServiceNow, and Jira Cloud and Data Center, these last two **never run on a real instance**.
+  `docs/how-to/work-pack-adapter.md` says, for any other schema, which questions to ask and how to check each step.
+- A request to an API can keep to the last days: `dates: {since: today-180d}`, then `:since` where it goes. See
+  `docs/how-to/rest-api.md`.
+- `yamlboard check` and `test` say what a shared source warns about once, under `snippets/sources.yml`, not for each report.
 - **Your database's own aggregates.** A report declares an aggregate function of PostgreSQL, Oracle or DuckDB under
   `aggregations` (its name, a label, the fields or types it applies to), and readers pick it next to sum, avg and count: in
   the board on both chart engines, dashboards, saved views, links, exports and alerts. The function takes one argument
@@ -42,6 +48,12 @@
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
 - Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
   crossed back over itself.
+- `yamlboard validate`, `check` and `test` on a folder that is not there passed and said nothing. They now say so and return 1.
+  `yamlboard run` warns, and starts as before.
+- In the project and support pack with the GitHub adapter, an issue opened more than 180 days ago was *without an answer* even if
+  somebody had answered it, as older comments are not read, and a later comment could pass for its first answer. These issues are
+  left out of the first answers, and a new report, *Open, answer not known*, lists the open ones that may be waiting. Copy `examples/work` and the
+  adapter again to have it. An adapter of your own needs no change.
 
 ## 1.11.0 (2026-12-30)
 

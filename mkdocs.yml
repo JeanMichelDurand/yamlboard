@@ -92,6 +92,7 @@ nav:
       - Join several datasources: how-to/join-datasources.md
       - Project activity report pack: how-to/project-activity.md
       - Project and support report pack: how-to/work-pack.md
+      - Connect the pack to an unknown schema: how-to/work-pack-adapter.md
       - Reports for a DBA: how-to/dba.md
       - Link a value to another report: how-to/link-reports.md
       - Cache query results: how-to/cache.md

@@ -494,3 +494,13 @@ def test_on_a_real_influxdb_2(influxdb2, tmp_path, monkeypatch):
         with pytest.raises(RestError, match=reason) as e:
             real(query)
         assert token not in str(e.value)
+
+
+@pytest.mark.parametrize("query, value", [
+    ({"influx_sql": "select * from sensor where time >= $since", "database": "plant"}, "2026-12-23"),
+    ({"flux": 'from(bucket: "b") |> range(start: params.since)', "org": "acme"}, "2026-12-23T00:00:00Z"),
+])
+def test_a_day_counted_from_today_goes_as_a_value(query, value):
+    request = Request(**query, params={"since": ":since"}, dates={"since": "today-7d"})
+    assert not request.parameters      # not one of the report's
+    assert json.dumps(value) in json.dumps(rest._Values(request, request.days(date(2026, 12, 30))).body())

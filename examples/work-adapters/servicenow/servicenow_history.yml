@@ -1,0 +1,14 @@
+# For whoever connects ServiceNow, as *Check of the model*: the incidents whose first states ended before the days that `states` reads.
+# They have no cycle time and are not in *Reopened tickets*. An incident open for long is one of them: this is no error.
+id: servicenow_history
+title: "ServiceNow: history cut short"
+description: Incidents opened before the history that is read. Their cycle time and reopenings are not shown
+sources: shared
+sql: |
+  select number as key, state_name as status, opened_at as created, first_state from ({{ snippet('cut_short') }}) c
+result_columns:
+  - {name: key, label: Incident, filterable: true}
+  - {name: status, label: State, filterable: true, groupable: true}
+  - {name: created, label: Opened (UTC), type: timestamp, filterable: true, groupable: true, grains: [month, year]}
+  - {name: first_state, label: First state read (UTC), type: timestamp}
+view: {chart: bar, rows: [status], measures: [{field: "*", aggregation: count}]}
