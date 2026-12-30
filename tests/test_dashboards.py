@@ -371,7 +371,7 @@ def test_a_kpi_card_has_its_own_period_in_the_editor(editing_board, arranged):
     assert not at.exception and not at.error and at.metric
     assert not [s for s in at.selectbox if s.label in ("Group by", "Split by")]
     at.selectbox(key=k + "period").set_value("last_month").run()
-    assert not at.exception and any("Last month" in c.value for c in at.caption)
+    assert not at.exception and any("One month to today" in c.value for c in at.caption)
 
 
 def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):

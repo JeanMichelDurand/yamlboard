@@ -425,10 +425,10 @@ def auto_grain(first: datetime, last: datetime, grains: Iterable[Any], first_day
 PERIODS: dict[str, tuple[str, dict[str, int]]] = {  # its label, and how long it is (a pandas DateOffset)
     "last_hour": (mark("Last hour"), {"hours": 1}),
     "yesterday": (mark("Yesterday"), {}),
-    "last_day": (mark("Last day"), {"days": 1}),
+    "last_day": (mark("Since yesterday"), {"days": 1}),
     "last_7_days": (mark("Last 7 days"), {"days": 7}),
     "this_month": (mark("This month"), {}),
-    "last_month": (mark("Last month"), {"months": 1}),
+    "last_month": (mark("One month to today"), {"months": 1}),
     "last_3_months": (mark("Last 3 months"), {"months": 3}),
     "this_year": (mark("This year"), {}),
     "last_year": (mark("Last 12 months"), {"years": 1}),

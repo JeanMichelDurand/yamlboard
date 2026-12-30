@@ -58,7 +58,7 @@ filtered on a period or between two dates. The period before it is:
 |---|---|
 | Whole calendar months: *This month*, *This year*, a quarter | As many calendar months: March is compared with February |
 | Other dates (*Yesterday*, *Last 7 days*, a week, custom dates) | As many days, just before |
-| With times (*Last hour*, *Last day* on a timestamp) | As long, just before |
+| With times (*Last hour*, *Since yesterday* on a timestamp) | As long, just before |
 | One that is not over: it holds today or later days | The same part of the one before |
 
 *Last 7 days* on a range of dates is today and the 7 days before, so 8 days are compared with 8. Today counts up to the

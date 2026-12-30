@@ -48,6 +48,6 @@ a reader picks holds until then.
 ## Partial periods
 
 *Hide partial periods* (or `view.hide_partial: true`) leaves out the periods the result holds only part of, which
-read lower than the others for want of time: on *Last month* by day, the first day when the range starts mid-day,
+read lower than the others for want of time: on *One month to today* by day, the first day when the range starts mid-day,
 and today. The report, a dashboard's chart, an emailed dashboard and an HTML file say how many groups are left out: *2 partial
 hidden*.

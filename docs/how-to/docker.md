@@ -28,6 +28,9 @@ docker run -d --name yamlboard -p 8501:8501 \
 | `/app/.streamlit/secrets.toml` | The sign-in providers, with `access.yml` in the reports (see [Sign-in and rights](../concepts/sign-in.md)); leave it out without sign-in |
 | `/app/logs` | The [run log](run-log.md), which must be writable or the board does not start: a volume, or a folder uid 10001 can write to. Not needed with `-e YAMLBOARD_LOG_DIR=-`, which logs to [standard output only](run-log.md#in-a-container-standard-output-only) |
 
+Without an `access.yml`, anyone who can reach the published port can open the board, and the board says so when it starts. To keep
+it to this machine, publish the port on it alone: `-p 127.0.0.1:8501:8501`.
+
 ## Compose
 
 ```yaml
