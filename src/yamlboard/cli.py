@@ -1308,16 +1308,19 @@ def _main(argv: list[str]) -> int:
     p = sub.add_parser("schema", help="print the JSON Schema of a report file, for an editor (completion, errors)")
     p.add_argument("-o", "--out", help="write it to this file instead of printing it")
 
-    p = sub.add_parser("export", help="run a report's view with no browser and write a CSV or Excel file "
+    p = sub.add_parser("export", help="run a report's view with no browser and write a CSV, Excel or HTML file "
                        "(exit codes in yamlboard.export_cmd)")
-    p.add_argument("report", help="a report id of the reports folder, or a report file in it")
+    p.add_argument("report", nargs="?", help="a report id of the reports folder, or a report file in it")
+    p.add_argument("--dashboard", metavar="NAME", help="a dashboard of the folder's dashboards/ in place of a report, by its "
+                   "name or its file; with --format html")
     p.add_argument("--reports", required=True, metavar="DIR", help="directory of report YAML files, with its "
                    "datasources.yml and access.yml")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
     p.add_argument("--view", default="aggregate", metavar="NAME", help="aggregate (default: the report's opening "
                    "view) or detail (its rows, 10,000 at most)")
     p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
-    p.add_argument("--format", required=True, choices=["csv", "xlsx"])
+    p.add_argument("--format", required=True, choices=["csv", "xlsx", "html"],
+                   help="html: one file with the chart and its numbers, that opens offline and prints")
     p.add_argument("-o", "--output", required=True, metavar="PATH")
     p.add_argument("--rights", action="append", default=[], metavar="NAME[,NAME]",
                    help="export as a holder of these access.yml rights, needed for a report that names rights; the command line is the only proof asked, whoever can run it can name any right")

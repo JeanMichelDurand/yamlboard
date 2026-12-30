@@ -79,10 +79,10 @@ Then run:
 ## What changes
 
 - Charts, pivots, tables and downloads by day, week, month, quarter and year; a click on a bar, and the days picked in a filter.
-- The [days counted from today](rest-api.md#days-counted-from-today) of a request to an API: `today-7d 00:00` is the first instant of that day in the zone.
+- The [days counted from today](rest-api.md#days-counted-from-today) of a request to an API, [Neo4j](neo4j.md) and [ArangoDB](arangodb.md) included: `today-7d` is the zone's day, `today-7d 00:00` its first instant there.
 - *Today*, *Last 7 days* and the other periods, a date box that opens on today, `--today`.
 - The periods of [alerts](alerts.md#periods) and of [readers' alerts](reader-alerts.md): *yesterday* is yours.
-- Every time shown: the detail, with its offset, tooltips, an axis by hour, filters, Gantt charts, *as of 09:32 New York*, and the emails that hold them.
+- Every time shown: the detail, with its offset, tooltips, an axis by hour, filters, Gantt charts, *as of 09:32 New York*, and the emails and [HTML files](export.md#an-html-file) that hold them.
   The date boxes say *(New York)* in place of *(UTC)*.
 - `yamlboard sql`, `export`, `check` and the dev app, when the report's file is in the folder. `sql` shows a long `CASE`, the clock
   changes; a filter or a range on the date field leaves only those it may meet.
@@ -114,7 +114,7 @@ and *Last hour* is an hour of that clock, not the last 60 minutes.
 | A day, a week, a month… | Its first day: `2026-03-01` | The same, as a date |
 | A `local_time` column | As it is, without `Z`: `2026-03-01T21:30:00` | As it is, `created (New York)` |
 
-A board without a time zone writes the files it wrote before, headers included.
+An HTML file is for people: it has the times the page shows. A board without a time zone writes the files it wrote before, headers included.
 
 ## On which databases
 

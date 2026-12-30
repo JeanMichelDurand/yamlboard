@@ -1,0 +1,5 @@
+# A Neo4j server's HTTP address (docs/how-to/neo4j.md). `yamlboard validate examples/neo4j` sends nothing. To run the
+# report, load setup.cypher into a database of your own and write its address here.
+graph:
+  api: https://neo4j.example.com:7473
+  auth: {type: basic, user: reporting, password: "${NEO4J_PASSWORD}"}

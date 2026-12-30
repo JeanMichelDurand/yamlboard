@@ -37,10 +37,10 @@ mistake in the file stops every command and the board: nothing goes back to Mond
 ## Numbers and dates
 
 They change what is shown, never a figure: charts and their tooltips, the table of a chart, the pivot, the detail, KPI cards, maps,
-graphs, Gantt charts, filters, the date boxes, and the figures of dashboards sent by email. A month follows the days: `03/2026`.
+graphs, Gantt charts, filters, the date boxes, the figures of dashboards sent by email, and [HTML files](export.md#an-html-file). A month follows the days: `03/2026`.
 Without `board.yml`, they follow the [board's language](language.md): in French, `1 234,56` and `31/12/2026`; in English, nothing changes.
 
-- **Downloads, addresses and logs do not change**: plain numbers and ISO dates, for programs. An Excel file holds real numbers and dates.
+- **CSV, JSON and Excel files, addresses and logs do not change**: plain numbers and ISO dates, for programs. An Excel file holds real numbers and dates.
 - **A number typed** in a column's search box is read as the board writes it: with `numbers: "1,234.56"`, `1,234` is one thousand two
   hundred and thirty-four. Without a setting it is 1.234, as before.
 - **A date typed** there stays `2026-03-04`, as `03/04` would mean two days.
@@ -60,7 +60,7 @@ result_columns:
 ```
 
 The board then writes *€1,234.50*, or *1 234,50 €* where its region or its language does: in the detail, and on the sum, average,
-minimum, maximum, median, p90 and p95 of the column, in charts, tooltips, pivots, KPI cards and emailed dashboards. A count has no
+minimum, maximum, median, p90 and p95 of the column, in charts, tooltips, pivots, KPI cards, emailed dashboards and HTML files. A count has no
 currency, nor does an [aggregation of your database](aggregations.md): it may return anything.
 
 - **Nothing is converted.** `currency` says what the numbers are. A column that mixes currencies must not have one: convert it in the
@@ -69,7 +69,7 @@ currency, nor does an [aggregation of your database](aggregations.md): it may re
   their sign. The others are written by their code, `CAD 12`, so that no two dollars look the same.
 - **An axis** has the sign when all its measures share it. With two currencies, or an amount and a count, it has none, and each tooltip has
   its own. The `prefix` or `suffix` you write on an axis wins, and an axis in percent has no sign.
-- **What has no sign**: maps, graphs, alerts, the filters' texts, and downloads, which keep plain numbers.
+- **What has no sign**: maps, graphs, alerts, the filters' texts, and CSV, JSON and Excel files, which keep plain numbers.
 
 ## The first day of the week
 

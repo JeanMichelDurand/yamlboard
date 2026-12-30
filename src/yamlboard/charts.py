@@ -126,7 +126,7 @@ def measure_label(report: Report, m: q.Measure) -> str:
     """What the page calls a measure, in the reader's language."""
     if m.field == "*":
         return tr("Row count")
-    title = report.field_map[m.field].title
+    title = " ".join(report.field_map[m.field].title.splitlines())  # a value of the chart: Vega's parser refuses U+2028 in one
     if m.aggregation in _OF:
         return known(_OF[m.aggregation]).replace("{field}", title)
     return tr("{name} of {field}", name=report.aggregations[m.aggregation].label or m.aggregation.value, field=title)
@@ -362,8 +362,8 @@ def on_the_clock(field: FieldDef, grain: Grain | None) -> bool:
     return field.zone is not None and grain in (None, Grain.MINUTE, Grain.HOUR)
 
 
-def _by_clock(value: str, values: pd.Series, zone: str, fm: Formats) -> str:
-    """A Vega expression: the time of the clock of ``zone`` at the instant ``value``, among ``values``."""
+def _by_clock(value: str, values: pd.Series, zone: str, written: str) -> str:
+    """A Vega expression: the time of the clock of ``zone`` at the instant ``value``, among ``values``, as d3's ``written``."""
     known = pd.to_datetime(values, utc=True).dropna()
     if known.empty:
         return "null"
@@ -382,18 +382,29 @@ def _by_clock(value: str, values: pd.Series, zone: str, fm: Formats) -> str:
     for end, sign in zip(times.ENDS, ("<", ">="), strict=True):  # no clock there (``times.wall``)
         if first < end if sign == "<" else last >= end:
             offset = f"({at} {sign} {(end - datetime(1970, 1, 1)) // timedelta(milliseconds=1)} ? 0 : {offset})"
-    return f"utcFormat({at} + {offset}, '{fm.d3('%Y-%m-%d %H:%M')}')" + ("" if again == "''" else f" + {again}")
+    return f"utcFormat({at} + {offset}, '{written}')" + ("" if again == "''" else f" + {again}")
+
+
+def _time_of(values: pd.Series, grain: Grain | None) -> str:
+    """The time a tooltip writes after the day: of an hour or a minute, and without a ``grain`` when one of ``values`` has any."""
+    at = _instants(values).dropna()
+    if grain in (Grain.HOUR, Grain.MINUTE):
+        return " %H:%M"
+    if grain is None and pd.api.types.is_datetime64_any_dtype(at) and (at != at.dt.normalize()).any():
+        return " %H:%M:%S" if (at != at.dt.floor("min")).any() else " %H:%M"
+    return ""
 
 
 def _dated(chart: alt.Chart, x: str, report: Report, grain: Grain | None, values: pd.Series) -> alt.Chart:
     """``chart`` with the date ``x`` as text, in UTC as its axis has it: Vega-Lite writes a tooltip's in the browser's zone,
     so west of UTC a day was the one before. Of a board with a time zone, an instant by the clock there. ``values``: those of
     ``x``."""
-    field, fm = report.field_map[x], formats.of(report)
+    field, fm, timed = report.field_map[x], formats.of(report), _time_of(values, grain)
     x = f"datum[{_quote(x)}]"
     if on_the_clock(field, grain):
-        return chart.transform_calculate(**{DATE: f"{x} == null ? null : " + _by_clock(x, values, field.zone, fm)})
-    written = fm.d3("%Y-%m-%d") if fm.dates else "%b %d, %Y"
+        return chart.transform_calculate(**{
+            DATE: f"{x} == null ? null : " + _by_clock(x, values, field.zone, fm.d3(f"%Y-%m-%d{timed or ' %H:%M'}"))})
+    written = fm.d3(f"%Y-%m-%d{timed}") if fm.dates else f"%b %d, %Y{timed}"
     return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '{written}')"})
 
 
@@ -915,8 +926,10 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
     Every period of the data has its band, an empty one too (Vega-Lite drops a band whose bars have no value).
     ``order``: the bands in this order (``by_value``)."""
     field = report.field_map[x]
+    # A date without a grain has its time: Streamlit's theme cuts a label at 100 px, before the seconds (1.64.0).
+    whole = {"axis": alt.Axis(labelLimit=0)} if field.type.temporal and not x_grain else {}
     if order is not None:
-        return channel(f"{x}:N", title=field.title, scale=alt.Scale(domain=list(order)))
+        return channel(f"{x}:N", title=field.title, scale=alt.Scale(domain=list(order)), **whole)
     if field.type.temporal and not banded:
         axis = alt.Axis(format=axis_format(report, x_grain), labelAngle=0) if x_grain else alt.Axis()
         if on_the_clock(field, x_grain):
@@ -931,7 +944,7 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
     if field.type.temporal:  # the dates' and the periods' labels sort in time order, the empty one last
         periods = sorted(set(data[x]) - {EMPTY}) + ([EMPTY] if EMPTY in set(data[x]) else [])
         # Vega cuts a label at 180 pixels: the offset of an hour that comes twice was what it lost.
-        whole = {"axis": alt.Axis(labelLimit=260)} if on_the_clock(field, x_grain) else {}
+        whole = {"axis": alt.Axis(labelLimit=260)} if x_grain and on_the_clock(field, x_grain) else whole
         return channel(f"{x}:O", title=field.title, scale=alt.Scale(domain=periods), **whole)
     return channel(f"{x}:N", title=field.title)
 
@@ -1019,6 +1032,33 @@ def _chart(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
               else alt.selection_point(name=name, fields=fields, on="click", clear=False)
               for name, fields in selections(kind, x, color).items()]
     return chart.add_params(*params) if params else chart
+
+
+def drawable(chart: Any) -> Any:
+    """``chart``, a new one, with titles that Vega-Lite can draw. It writes them into expressions, a tooltip's and a mark's
+    description, and escapes their quotes alone (6.5.0): with a backslash before one, or a line's end, nothing is drawn.
+    Such a mark goes without a description: a title escaped for it would show its backslashes twice on the axis."""
+    if isinstance(chart, alt.LayerChart):
+        for layer in chart.layer:
+            drawable(layer)
+        return chart
+    if not isinstance(chart, alt.Chart) or chart.encoding is alt.Undefined:
+        return chart
+    odd = False
+    for name in chart.encoding._kwds:
+        channel = chart.encoding[name]
+        for c in channel if isinstance(channel, list) else [channel]:
+            text = c._kwds.get("title") if isinstance(c, alt.SchemaBase) else None
+            if not isinstance(text, str) or ("\\" not in text and len(text.splitlines()) < 2):
+                continue
+            odd, text = True, " ".join(text.splitlines())
+            c.title = text.replace("\\", r"\\") if name == "tooltip" else text
+    if odd:
+        mark = {"type": chart.mark} if isinstance(chart.mark, str) else chart.mark.to_dict()
+        if point := mark.get("point"):  # a line's points are a mark of their own
+            mark["point"] = (point if isinstance(point, dict) else {}) | {"description": ""}
+        chart.mark = alt.MarkDef(**mark | {"description": ""})
+    return chart
 
 
 def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,

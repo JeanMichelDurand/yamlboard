@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import functools
 import re
-import weakref
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from typing import Any
@@ -41,7 +40,7 @@ from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.dialects import as_offered
 from yamlboard.formats import NUMBER_STYLES
-from yamlboard.i18n import LANGUAGES, known, mark, spoken, tr, trn, within
+from yamlboard.i18n import LANGUAGES, known, later, mark, spoken, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format here
 from yamlboard.schema import (
     MAX_DECIMALS,
@@ -74,27 +73,6 @@ REFRESH_EVERY = [None, 30, 60, 300, 900]  # seconds; None: off
 # not the rows (export.to_xlsx on CPython, 2026-12-23): 0.24 s for 5,000 rows of 4 columns (20,000 cells), 0.35 s
 # for 200 rows of 241 columns, 4.8 s for 2,430 rows of 241; more on Pyodide. CSV and JSON take 0.07 s at 20,000 rows.
 EAGER_XLSX_CELLS = 20_000
-
-
-FILES = "yb:files"  # in the session: a report's id and what builds each of its downloads (``_File``), last run first
-
-
-class _File:
-    """What builds a download, owned by the reader's session. Streamlit 1.64 keeps the function of a deferred download
-    once its reader has left, and one that holds the session keeps it for ever (through its file watcher): given
-    ``on_click``, it keeps neither the session nor the result's rows."""
-
-    build: Callable[[], Any]
-
-    def on_click(self) -> Callable[[], Any]:
-        held = weakref.ref(self)
-
-        def content() -> Any:
-            if (file := held()) is None:
-                raise RuntimeError("this download's session has ended")
-            return file.build()
-
-        return content
 
 
 def refresh_label(every: int | None) -> str:
@@ -263,14 +241,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def data(name: str, build: Callable[[], Any]) -> Any:
         """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""
         build = source.download(build) if source.download else build
-        if not source.deferred_downloads:
-            return build()
-        if st.session_state.get(FILES, ("",))[0] != rid:  # another report's results are let go
-            st.session_state[FILES] = (rid, {})
-        file, files = _File(), st.session_state[FILES][1]
-        file.build = build
-        files[name] = (file, *files.get(name, ())[:1])  # and the run before's: its button may be clicked until this one shows
-        return file.on_click()
+        return ui.on_click(rid, name, build) if source.deferred_downloads else build()
 
     aside = st.container() if source.framed else st.sidebar
     bound = {} if source.framed else URL
@@ -761,12 +732,14 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     def card_header(heading: str, subtitle: str, df: pd.DataFrame, name: str, slot: Any,
                     tools: Callable[[Any], pd.DataFrame] | None = None, view: str | None = None,
-                    table: pd.DataFrame | None = None, dates: export.Columns | None = None) -> pd.DataFrame:
+                    table: pd.DataFrame | None = None, dates: export.Columns | None = None,
+                    page: Callable[[], Callable[[], str]] | None = None) -> pd.DataFrame:
         """The card's title and subtitle on the left, its tools and downloads on the right.
 
         ``tools`` draws more icons in the header and returns the frame to show and download. ``view``: the view the
         card's full-screen icon shows alone. ``table``: the numbers of its chart, for a reader who does not see it.
         ``dates``: the columns that hold some, for the files of a board with a time zone.
+        ``page``, called once the tools are drawn: what builds the HTML file; None: this card has none.
         """
         header = slot.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
         text = header.container(gap=None)
@@ -780,17 +753,19 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if table is not None:
             chart_table.button(icons, table, heading, f"{rid}:{name}:table", fm)
         base = report.filename or report.id
-        with icons.popover(tr("Download"), icon=":material/download:", type="tertiary"):
-            for fmt in export.formats(report.formats):
+        offered = [f for f in export.formats(report.formats) if f != "HTML" or page is not None]
+        with icons.popover(tr("Download"), icon=":material/download:", type="tertiary") if offered else contextlib.nullcontext():
+            for fmt in offered:
                 # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second. Where
                 # the source cannot (lite), every run builds each file: no Excel past EAGER_XLSX_CELLS.
                 if fmt == "XLSX" and not source.deferred_downloads and df.size > EAGER_XLSX_CELLS:
                     st.caption(tr("Excel: up to {n} cells here (rows × columns); take the CSV.", n=amount(EAGER_XLSX_CELLS)))
                     continue
-                build = functools.partial(export.render, df, fmt, sheet=name, columns=dates, zone=report.time_zone)
+                build = page() if fmt == "HTML" else functools.partial(export.render, df, fmt, sheet=name, columns=dates,
+                                                                       zone=report.time_zone)
                 if source.recorded:
                     build = source.recorded(name, fmt, df, build)
-                st.download_button(export.LABELS[fmt], data(f"{name}.{fmt}", build),
+                st.download_button(known(export.LABELS[fmt]), data(f"{name}.{fmt}", build),
                                    f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
                                    key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
         if view:  # rerun the whole page, from the detail's fragment too
@@ -1019,13 +994,25 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                  [None if pd.isna(v) else settings.plain(fields[color.field], v) for v in found])
             return table
 
+        def html_page() -> Callable[[], str]:
+            """The card as a file, with the colours picked: it is built in a thread that has no session, on the theme's side
+            for a page, whatever side this reader sees."""
+            picked = st.session_state.get(f"{rid}:colors", {})
+            drawn_as = as_kind or view.chart  # the pivot alone: its numbers, in the report's chart
+            return later(functools.partial(
+                source.html, report, dict(params), list(filters), drawn_as, df, rows, columns, chosen, fmt,
+                chart_df=chart_df if charted else None, totals=totals, was=was if kind and kind.cards else None,
+                colors=picked.get(dim or charts.SERIES), measure_colors=picked.get(charts.MEASURE), notes=said,
+                truncated=truncated, drawn=charted, hidden=hidden, unfilled=unfilled))
+
         with st.container(border=True):
             card_header(heading, joined(
                 tr("Whole period") if as_kind and as_kind.cards else trn("{n} group", "{n} groups", groups),
                 filtered(), trn("{n} partial hidden", "{n} partial hidden", hidden) if hidden else ""), table,
                         "aggregate", st, chart_tools if charted else None, view="Chart" if "Chart" in modes else None,
                         table=chart_table.numbers(chart_df, report, rows + columns, shown, as_kind, fmt) if charted else None,
-                        dates={g.field: (fields[g.field], g.grain) for g in rows + columns})
+                        dates={g.field: (fields[g.field], g.grain) for g in rows + columns},
+                        page=html_page if source.html else None)
             if truncated:
                 st.warning(tr("More than {n} groups: showing the first {n}. Use a coarser grain or a filter.",
                               n=amount(q.MAX_GROUPS)), icon=":material/warning:")

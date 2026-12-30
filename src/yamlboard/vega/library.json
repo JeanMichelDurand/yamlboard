@@ -1,0 +1,23 @@
+[
+ {
+  "file": "vega.min.js",
+  "name": "vega",
+  "version": "6.4.6",
+  "licence": "BSD-3-Clause",
+  "sha256": "9fbbb8d714450d6a7adbc782d21ce111edbb71ded408567508f6d0a815ff06ac"
+ },
+ {
+  "file": "vega-lite.min.js",
+  "name": "vega-lite",
+  "version": "6.5.0",
+  "licence": "BSD-3-Clause",
+  "sha256": "4f35867b8d0403eb7911ed57e474ae699df6fff1597831e5e098555fe6f06014"
+ },
+ {
+  "file": "vega-interpreter.js",
+  "name": "vega-interpreter",
+  "version": "2.3.6",
+  "licence": "BSD-3-Clause",
+  "sha256": "944e64ea9f38933759940ce86611217877516832918013a9cf8ed8e5a3d8040a"
+ }
+]

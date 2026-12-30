@@ -400,3 +400,26 @@ def test_a_band_per_date_is_named_by_the_date(sales, measures):
     x = (spec.get("layer") or [spec])[0]["encoding"]["x"]
     assert x["scale"]["domain"] == ["2026-03-02", "2026-03-03", "(empty)"]
     assert charts.picked(df, sales, {"click": [{"order_date": "2026-03-03"}]}, "order_date") == [("order_date", date(2026, 3, 3), None)]
+
+
+@pytest.mark.parametrize("grain, stamps, said", [
+    (Grain.HOUR, ["2026-03-02 00:00:00"], " %H:%M"), (Grain.MINUTE, ["2026-03-02 01:05:00"], " %H:%M"),
+    (Grain.DAY, ["2026-03-02 00:00:00"], ""), (None, ["2026-03-02", "2026-03-03"], ""),
+    (None, ["2026-03-02 01:05:00"], " %H:%M"), (None, ["2026-03-02 01:05:07", "2026-03-02 01:05:09"], " %H:%M:%S")])
+def test_a_dates_tooltip_has_its_time(grain, stamps, said):
+    from yamlboard.schema import Report
+
+    r = Report.model_validate({"id": "r", "title": "R", "sql": "select 1", "fields": [
+        {"name": "at", "type": "timestamp", "groupable": True, "grains": "all"}, {"name": "n", "type": "number", "measures": ["sum"]}]})
+    count = q.Measure("*", Aggregation.COUNT)
+    df = pd.DataFrame({"at": pd.to_datetime(stamps), count.alias: range(1, len(stamps) + 1)})
+    written = json.dumps(charts.build(df, ChartType.LINE, r, "at", count, x_grain=grain).to_dict())
+    assert f"'%b %d, %Y{said}')" in written
+    written = json.dumps(charts.build(df, ChartType.LINE, r.model_copy(update={"dates": "31/12/2026"}), "at", count, x_grain=grain).to_dict())
+    assert f"'%d/%m/%Y{said}')" in written
+    there = Report.model_validate({**r.model_dump(), "time_zone": "America/New_York", "dates": "31/12/2026"})
+    written = json.dumps(charts.build(df, ChartType.LINE, there, "at", count, x_grain=grain).to_dict())
+    clock = said or (" %H:%M" if grain is None else "")  # midnight in UTC is an hour there
+    assert f"'%d/%m/%Y{clock}')" in written and ("-18000000" in written) == (grain is not Grain.DAY)
+    columns = charts.build(df, ChartType.COLUMN, r, "at", count, x_grain=grain).to_dict()["encoding"]["x"]
+    assert (columns.get("axis") == {"labelLimit": 0}) == (grain is None), "a label cut before the seconds"

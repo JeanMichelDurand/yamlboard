@@ -135,6 +135,35 @@ A source has `sql` or a `request`, never both. `rest.py` is the client: it knows
   list, boolean or time. InfluxDB 3's JSON names no type: only `time`, its own column, is taken for an instant without `fields`.
 - **The run log** has one run per source: the request as the author wrote it, its binds as for SQL.
 
+## Neo4j
+
+A `cypher` request goes the same way: `neo4j.py` makes its body and reads its answer, `rest.py` does the rest.
+
+- **HTTP, not the driver.** The Query API needs no dependency, and `rest.py` already has its sign-in, limits, timeouts and the
+  removal of secrets from errors. The driver would stream rows; a source is loaded whole anyway.
+- **Typed JSON both ways.** In plain JSON a date is a text: in Cypher, `n.day >= "2026-01-01"` is null for a `DATE`, so the
+  report would be empty without a word.
+- **Names are checked when the report loads.** The server ignores a parameter the query does not use: a condition that was
+  deleted, or commented out, would show every row to a reader whose values it held.
+- **Read access is not a setting.** `accessMode: READ` is in every request. `tests/test_neo4j.py` tries nine ways to write on
+  a real server.
+- **An answer is whole or an error.** The status is sent before the rows: `errors` beside `data` in a 202 is a failure in the
+  middle.
+
+## ArangoDB
+
+An `aql` request: `arangodb.py` makes the bodies and reads the answers, `rest.py` sends them.
+
+- **A transaction for its read-only side.** The cursor API runs an `INSERT` like any query, and ignores an option it does not
+  know (`readOnly`). A stream transaction with `read: []` and `allowImplicit` lets a query read any collection and write to
+  none. It is always aborted, its cursor first: with a cursor open, the server waits 3 seconds (3.11) or 9 (3.12), then answers
+  that the transaction is in use.
+- **Not streamed.** With `stream`, an error can come after rows, and there is no count. Without it, the first answer has the
+  number of rows: too many is known at once, and a missing batch is an error.
+- **Batches are asked for by their number.** After a 503, the request is sent again: by the cursor alone, the next batch would
+  come and one be missing. By its number, the server refuses a batch it has already given.
+- **No `@@collection`.** A value would choose what is read.
+
 ## What differs from the first contract
 
 - `types:` is new. JSON has no date, SQLite no column type, and an empty source would otherwise make `sum()` fail.

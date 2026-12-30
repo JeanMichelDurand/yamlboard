@@ -1,4 +1,5 @@
-"""A dashboard's figures with no browser, for one person: what ``yamlboard send`` writes in a message.
+"""A dashboard's figures with no browser, for one person: what ``yamlboard send`` writes in a message, and what an HTML
+file draws (``html_dashboard``).
 
 The same steps as the Dashboards page: the charts of reports the person may not see are left out
 (``kept_dashboards.without``), each cell is planned (``dashboards.plan``), its parameters checked with the person's
@@ -15,7 +16,7 @@ import traceback
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import pandas as pd
 from sqlalchemy.exc import ArgumentError
@@ -30,6 +31,7 @@ from yamlboard.schema import AxisDef, ChartType, Report
 from yamlboard.sources import engine_at
 
 log = logging.getLogger(logs.LOGGER)
+T = TypeVar("T")
 MAX_ROWS = 20  # of a table; a choice, to read on a phone
 MAX_COLUMNS = 6  # the most values of a split that become columns
 
@@ -72,7 +74,7 @@ class Reads:
 
 
 @dataclass
-class _Noted:
+class Noted:
     """``read`` for one chart, which keeps what each query returned."""
 
     read: Reads
@@ -95,30 +97,37 @@ def seen_by(d: Dashboard, ws: Workspace, hidden: Collection[str]) -> Dashboard:
 
 def panels(d: Dashboard, ws: Workspace, values: Mapping[str, tuple[Any, ...]] | None, read: Reads) -> list[Panel]:
     """Each chart of ``d`` (``seen_by``), computed with the reader ``values`` of the person it is for."""
-    return [_panel(c, d, ws, values, read) for c in d.cells]
+    return [each(c, d, ws, values, read, _table) for c in d.cells]
 
 
-def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[Any, ...]] | None, read: Reads) -> Panel:
+def only_there(mode: str) -> str:
+    """Why a map, a schedule or a graph is not drawn here, by a plan's mode."""
+    return {"Map": tr("This map shows on the board only."), "Gantt": tr("This schedule shows on the board only."),
+            "Graph": tr("This graph shows on the board only.")}[mode]
+
+
+def each(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[Any, ...]] | None, read: Reads,
+         make: Callable[..., T], colors: Mapping[str, Mapping[str, str]] | None = None) -> T | Panel:
+    """What ``make`` makes of one chart, given its title, what it shows, its report, its plan, its parameters, where it
+    reads and in which SQL, ``ws`` and ``read``; a ``Panel`` that says why there is none. ``colors``: the dashboard's palette."""
     report = ws.reports.get(cell.report or "")
     title = cell.title or (report.title if report else cell.report) or tr("Chart")
     if report is None or not report.active or cell.error:
         return Panel(title, note=tr("This chart cannot be shown."), failed=True)
     opened = False
     try:
-        plan = dashboards.plan(cell, report, cell.settings.over(d.settings), d.variables)
+        plan = dashboards.plan(cell, report, cell.settings.over(d.settings), d.variables, colors)
         params = q.coerce_parameters(report, plan.raw_params, values)
         plan = dashboards.with_grains(plan, report, params)
         about = " · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *(
             dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map)) if x)
         if plan.mode != "Chart":
-            return Panel(title, about, note={
-                "Map": tr("This map shows on the board only."), "Gantt": tr("This schedule shows on the board only."),
-                "Graph": tr("This graph shows on the board only.")}[plan.mode])
+            return Panel(title, about, note=only_there(plan.mode))
         with logs.context(report=report.id, view="Dashboard", dashboard=d.label):
             place = q.place(report, ws.url(report), params)
             dialect = dialect_of(engine_at(place))
             opened = True
-            return _table(title, about, report, plan, params, place, dialect, ws, read)
+            return make(title, about, report, plan, params, place, dialect, ws, read)
     except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch) as e:
         log.warning("report %s of the dashboard %s: %s", report.id, d.label, e)
         return Panel(title, note=tr("This chart cannot be shown."), failed=True)
@@ -149,7 +158,7 @@ def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str,
            ws: Workspace, read: Reads) -> Panel:
     cmap = read.columns(place, report, params)
     rows, columns = plan.groups()
-    noted = _Noted(read)
+    noted = Noted(read)
     df = noted(place, q.aggregate(report, dialect, params, plan.filters, rows, columns, plan.shown[:1] if plan.kept else
                                  plan.shown, limit=q.MAX_GROUPS + 1, columns_map=cmap))
     about = " · ".join(x for x in (about, times.as_of(df.attrs.get("read_at"), report.time_zone)) if x)
@@ -158,7 +167,7 @@ def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str,
 
 
 def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str, Any], place: q.Place, url: Any,
-           dialect: Dialect, cmap: dict[str, str], df: pd.DataFrame, read: _Noted) -> Panel:
+           dialect: Dialect, cmap: dict[str, str], df: pd.DataFrame, read: Noted) -> Panel:
     rows, columns = plan.groups()
     df = q.numbers(report, df, plan.shown)  # or refused, naming the field
     if plan.kind.cards or not rows + columns:
@@ -199,13 +208,13 @@ def _number(plan: Plan, report: Report, m: q.Measure, v: Any) -> str:
 
 
 def _cards(title: str, about: str, report: Report, plan: Plan, now: dict[str, Any], was: kpi.Compared) -> Panel:
-    rows = []
+    rows, names = [], charts.series_names(report, plan.shown)
     for m in plan.shown:
         old = (was.values or {}).get(m.alias)
         axis = _axis(plan, report, m)
         change = () if was.values is None else (
             "–" if old is None or now[m.alias] is None else kpi.change(now[m.alias], old, axis, formats.of(report)),)
-        rows.append((charts.measure_label(report, m), _number(plan, report, m, now[m.alias]), *change))
+        rows.append((names[m.alias], _number(plan, report, m, now[m.alias]), *change))
     header = ("", tr("Value")) if was.values is None else ("", tr("Value"), tr("Change"))
     return Panel(title, about, header, tuple(rows), was.note.replace("`", ""))
 

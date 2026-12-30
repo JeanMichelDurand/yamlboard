@@ -29,6 +29,7 @@ from yamlboard import (
     embed_token,
     embedding,
     formats,
+    html_report,
     i18n,
     kept_dashboards,
     logs,
@@ -373,6 +374,25 @@ def _recorded(view: str, fmt: str, df: pd.DataFrame, build: Callable[[], Any]) -
     def recorded() -> Any:
         content = build()
         _write_audit("export", **known)
+        return content
+
+    return recorded
+
+
+def recorded_dashboard(name: str, id: str | None, read: Sequence[Mapping[str, Any]],
+                       build: Callable[[], Any]) -> Callable[[], Any]:
+    """``build``, a dashboard's file, recorded as a download is (``_recorded``): a line per chart in it, of ``read``: its
+    report, its rows, its run."""
+    if not audit.active():
+        return build
+    with logged_reader():
+        known = {**audit.fields(), "view": "Dashboard", "dashboard": name, "dashboard_id": id, "session": _audit_session(),
+                 "format": "html"}
+
+    def recorded() -> Any:
+        content = build()
+        for one in read or [{}]:
+            _write_audit("export", **{**known, **one})
         return content
 
     return recorded
@@ -996,7 +1016,8 @@ def db_error(e: Exception) -> None:
 
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
-                reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded)
+                reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded,
+                html=html_report.write)
 
 
 def shown_errors() -> AbstractContextManager[None]:

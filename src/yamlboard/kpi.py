@@ -228,28 +228,50 @@ def change(now: float, was: float, axis: AxisDef, fm: Formats = PLAIN) -> str:
 # --- the cards ----------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Shown:
+    """A card, as text."""
+
+    label: str
+    value: str
+    change: str  # "" without one
+    flat: bool  # the change is of nothing
+    good: bool | None  # whether the change is welcome; None: neither, or the measure's ``good`` does not say
+    welcome: Good | None  # the measure's ``good``
+    said: str  # of the period before
+
+
+def cards(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], was: Compared, fmt: ChartFormat) -> list[Shown]:
+    """A card per measure."""
+    good = {q.Measure(m.field, m.aggregation).alias: m.good for m in report.view.measures}
+    out, names, fm = [], charts.series_names(report, measures), formats.of(report)
+    for m in measures:
+        axis, value = charts.money(report, [m], fmt.axis(fmt.axis_of(m.alias))), now.get(m.alias)
+        delta = said = ""
+        if was.values is not None and value is not None:
+            old = was.values.get(m.alias)
+            delta = "" if old is None else change(value, old, axis, fm)
+            said = tr("No data in the period before") if old is None else tr("Before: {value}", value=number(old, axis, fm))
+        flat, way = delta[:1] == "0", good.get(m.alias)
+        up = {Good.UP: True, Good.DOWN: False}.get(way)
+        out.append(Shown(names[m.alias], "–" if value is None else number(value, axis, fm), delta, flat,
+                         None if up is None or flat or not delta else (delta[0] == "+") is up, way, said))
+    return out
+
+
 def show(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], was: Compared, fmt: ChartFormat) -> None:
     """Draw a card per measure, and under them the two periods. The arrow and the sign tell the way; the colour, only
     for a measure whose ``good`` says which way is good."""
     import streamlit as st
 
-    good = {q.Measure(m.field, m.aggregation).alias: m.good for m in report.view.measures}
-    cards, fm = st.container(horizontal=True), formats.of(report)
-    for m in measures:
-        axis, value = charts.money(report, [m], fmt.axis(fmt.axis_of(m.alias))), now.get(m.alias)
-        text = "–" if value is None else number(value, axis, fm)
-        card = cards.container(width=_width(text), gap=None)
-        delta = said = None
-        if was.values is not None and value is not None:
-            old = was.values.get(m.alias)
-            delta = None if old is None else change(value, old, axis, fm)
-            said = tr("No data in the period before") if old is None else tr("Before: {value}", value=number(old, axis, fm))
-        flat = delta is not None and delta[0] == "0"
-        color = {Good.UP: "normal", Good.DOWN: "inverse"}.get(good.get(m.alias), "off")
-        card.metric(charts.measure_label(report, m), _plain(text),
-                    delta and _plain(delta), delta_color="off" if flat else color, delta_arrow="off" if flat else "auto")
-        if said:
-            card.caption(_plain(said))
+    row = st.container(horizontal=True)
+    for c in cards(report, measures, now, was, fmt):
+        card = row.container(width=_width(c.value), gap=None)
+        color = {Good.UP: "normal", Good.DOWN: "inverse"}.get(c.welcome, "off")
+        card.metric(c.label, _plain(c.value), _plain(c.change) or None,
+                    delta_color="off" if c.flat else color, delta_arrow="off" if c.flat else "auto")
+        if c.said:
+            card.caption(_plain(c.said))
     if was.note:
         st.caption(was.note)
 

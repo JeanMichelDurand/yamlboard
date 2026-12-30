@@ -1,0 +1,10 @@
+{"_key": "shop--orders", "_from": "service/shop", "_to": "service/orders", "per_minute": 420, "since": "2025-03-01"}
+{"_key": "shop--prices", "_from": "service/shop", "_to": "service/prices", "per_minute": 1800, "since": "2025-03-01"}
+{"_key": "shop--payments", "_from": "service/shop", "_to": "service/payments", "per_minute": 95, "since": "2025-06-15"}
+{"_key": "back-office--invoices", "_from": "service/back-office", "_to": "service/invoices", "per_minute": 12, "since": "2025-09-01"}
+{"_key": "orders--orders-db", "_from": "service/orders", "_to": "service/orders-db", "per_minute": 910, "since": "2025-03-01"}
+{"_key": "orders--payments", "_from": "service/orders", "_to": "service/payments", "per_minute": 90, "since": "2025-06-15"}
+{"_key": "prices--orders-db", "_from": "service/prices", "_to": "service/orders-db", "per_minute": 60, "since": "2026-02-01"}
+{"_key": "payments--ledger-db", "_from": "service/payments", "_to": "service/ledger-db", "per_minute": 180, "since": "2025-06-15"}
+{"_key": "invoices--ledger-db", "_from": "service/invoices", "_to": "service/ledger-db", "per_minute": 25, "since": "2025-09-01"}
+{"_key": "invoices--orders", "_from": "service/invoices", "_to": "service/orders", "per_minute": 8, "since": "2026-04-01"}

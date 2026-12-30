@@ -36,6 +36,7 @@ from yamlboard import (
     chart_table,
     charts,
     dashboard_editor,
+    dashboard_figures,
     dashboards,
     drafts,
     editing,
@@ -43,6 +44,9 @@ from yamlboard import (
     formats,
     gantt,
     graphs,
+    html_dashboard,
+    html_file,
+    html_report,
     kept_dashboards,
     kpi,
     logs,
@@ -71,6 +75,7 @@ from yamlboard.board import (
     person,
     posts_to,
     reader_values,
+    recorded_dashboard,
     refused_dashboard,
     refused_request,
     resolved_columns,
@@ -83,7 +88,7 @@ from yamlboard.charts import measure_label
 from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings, Variable
 from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when
-from yamlboard.i18n import known, tr, trn, within
+from yamlboard.i18n import known, later, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format there
 from yamlboard.schema import ChartType, Grain, Report
 from yamlboard.sort_table import NumberFormat
@@ -526,6 +531,8 @@ if dashboard and not draft and not FRAMED:
                           help=tr("Download this dashboard as it is shown: its settings, variables and layout. Put the file"
                                   " in `{folder}/`, in the reports' directory, to list it here for everyone (in "
                                   "place of its old file, to change that one).", folder=dashboards_dir().name) + LEFT_OUT)
+# The HTML page's button, filled last, with what the charts read. None in a frame, whose dashboard has no download.
+page_slot = tools.container(width="content") if dashboard and not draft and not FRAMED else None
 if not draft and not FRAMED:
     tools.button(tr("New dashboard"), icon=":material/add:", key="dashboard:new", on_click=start, args=(None,),
                  type="secondary" if dashboard else "primary")
@@ -1217,6 +1224,44 @@ def colour_picker(seen: dict[str, dict[str, str]], titles: dict[str, str]) -> No
                   help=tr("Back to the charts' own colours: each value takes the first chart's that sets one."))
 
 
+def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) -> None:
+    """*HTML page*: the dashboard as it is shown, from what its charts just read, so with the rights of who sees it. Built
+    on a click, in a thread without a session."""
+    out = html_dashboard.not_offered(ws.reports)
+    if not any(p.report.id not in out for p, _ in read.values()):
+        return
+    title = {c.key: title_of(c) for c in shown}
+    keys = [c.key for c in shown]
+    name, about = dashboard.name, dashboard.description
+
+    def one(key: int | str) -> html_file.Card:
+        if key not in read:
+            return html_dashboard.told(title[key], tr("This chart could not be shown."))
+        p, (df, extra) = read[key]
+        if p.report.id in out:
+            return html_dashboard.told(title[key], tr("This chart's report is not offered as an HTML page."))
+        if p.plan.mode != "Chart":
+            return html_dashboard.told(title[key], dashboard_figures.only_there(p.plan.mode),
+                                       dashboards.chart_title(p.plan, p.report))
+        spans = dict(extra)
+        got = html_report.Read(df, spans.pop("totals", None), was=spans.pop("was", None), spans=spans)
+        try:
+            return html_dashboard.drawn(title[key], p.report, p.plan, p.params, got)
+        except q.ColumnMismatch:  # its own, as on the page: the others are drawn
+            return html_dashboard.told(title[key], tr("This chart could not be shown."))
+
+    def build() -> str:
+        return html_file.render(replace(html_dashboard.page(dashboard, [one(k) for k in keys]), title=name, description=about))
+
+    rows = [{"report": p.report.id, "rows": len(df), "run_id": df.attrs.get("run_id")} for p, (df, _) in (read[k] for k in keys if k in read)
+            if p.report.id not in out and p.plan.mode == "Chart"]
+    page_slot.download_button(ui.icon("html", tr("HTML page")),
+                              ui.on_click(P, "html", recorded_dashboard(name, stored and stored.entry.id, rows, later(build))),
+                              f"{name}.html", "text/html", on_click="ignore", type="tertiary", key="dashboard:html",
+                              help=tr("Download this dashboard as it is shown, as one HTML page: it opens without the board, and "
+                                      "prints. Whoever has the file sees these figures."))
+
+
 pending: list[Pending] = []
 hues = palette()
 shown = layout()
@@ -1238,8 +1283,11 @@ try:
     asker = for_cells()
     futures = {pool.submit(result, p, ctx, gone, asker): p for p in pending}
     legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
+    results: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]] = {}  # of the charts that were read, for the page to download
     for future in as_completed(futures):
         p = futures[future]
+        if future.exception() is None:
+            results[p.key] = (p, future.result())
         with p.slot.container(), shown_errors():
             legends[p.key] = draw(p, future) or {}
 finally:
@@ -1253,3 +1301,5 @@ if draft:  # filled last: it offers the values the charts show
             seen.setdefault(field, {}).update(drawn)
     with colours, shown_errors():
         colour_picker(seen, titles)
+if page_slot is not None:
+    as_page(results)

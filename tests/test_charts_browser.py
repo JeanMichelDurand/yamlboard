@@ -40,7 +40,7 @@ view:
 # Dates near midnight in UTC: the day before in New York, and later the same day in Tokyo.
 DATES = {
     "Days": ("{rows: [day], grains: {day: day}, chart: line, measures: [{field: '*'}]}", "Mar 03, 2026", "2026-03-03"),
-    "Hours": ("{rows: [at], grains: {at: hour}, chart: line, measures: [{field: '*'}]}", "Mar 02, 2026", "2026-03-02 01:00"),
+    "Hours": ("{rows: [at], grains: {at: hour}, chart: line, measures: [{field: '*'}]}", "Mar 02, 2026 01:00", "2026-03-02 01:00"),
     "Years": ("{rows: [far], grains: {far: year}, chart: line, measures: [{field: '*'}]}", "Jan 01, 2021", "2021"),
     "Combo": ("{rows: [day], grains: {day: day}, chart: line, measures: [{field: '*'}, {field: n, aggregation: avg}]}", "Mar 03, 2026", "2026-03-03"),
     "Split": (("{rows: [day], grains: {day: day}, columns: [cat], chart: line, split_first: true, "

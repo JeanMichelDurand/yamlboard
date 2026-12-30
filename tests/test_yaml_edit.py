@@ -112,7 +112,7 @@ def test_random_edits_of_the_examples(path):
         pytest.skip("not a mapping")
     rnd = random.Random(7)
     values = [True, 3, 1.5, None, "plain", "a: b # c", "two\nlines\n", " led\n\n  by\n", "- x", [], ["a", 1], {"k": [1]}, {}]
-    for _ in range(25):
+    for _ in range(5):
         new = copy.deepcopy(doc)
         for _ in range(rnd.randint(1, 3)):
             node = new

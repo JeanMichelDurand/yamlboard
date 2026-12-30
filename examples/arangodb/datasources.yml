@@ -1,0 +1,7 @@
+# An ArangoDB server's address (docs/how-to/arangodb.md). `yamlboard validate examples/arangodb` sends nothing. To run the
+# report, load the two files of data into a database of your own, and write its address here:
+#   arangoimport --file service.jsonl --collection service --create-collection true
+#   arangoimport --file calls.jsonl --collection calls --create-collection true --create-collection-type edge
+graph:
+  api: https://arangodb.example.com:8529
+  auth: {type: basic, user: reporting, password: "${ARANGODB_PASSWORD}"}

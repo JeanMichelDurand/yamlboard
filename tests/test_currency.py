@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from streamlit.testing.v1 import AppTest
 
 from tests.test_app import APP, detail_of
-from yamlboard import chart_table, charts, dashboard_mail, formats, i18n, kpi, region
+from yamlboard import chart_table, charts, dashboard_figures, dashboard_mail, dashboards, formats, i18n, kpi, region
 from yamlboard import query as q
 from yamlboard.dashboard_figures import Panel
 from yamlboard.formats import MONEY_STYLES, NO_SIGN, Formats, signed
@@ -143,6 +143,19 @@ def test_two_measures_of_one_label_keep_their_signs():
     assert ">-€20<" in page and f">CAD{NB}2<" in page
     spec = charts.build(df, ChartType.COLUMN, report(fields=same), "code", [SUM, CAD]).to_json(ensure_ascii=False)
     assert '\\"Sum of Amount (eur)\\": \\"€\\"' in spec and f'\\"Sum of Amount (cad)\\": \\"CAD{NB}\\"' in spec
+
+
+def test_two_cards_of_one_label_keep_their_signs():
+    """On the board, in an HTML file and in an email: by the measure, not by its label."""
+    same = report(fields=[{**f, "label": "Amount"} if f["name"] in ("eur", "cad") else f for f in REPORT["fields"]])
+    now, was = {SUM.alias: 5, CAD.alias: 7}, kpi.Compared({SUM.alias: 4, CAD.alias: 9})
+    shown = kpi.cards(same, [SUM, CAD], now, was, ChartFormat())
+    assert [(c.label, c.value, c.change, c.said) for c in shown] == [
+        ("Sum of Amount (eur)", "€5", "+€1 (+25.0%)", "Before: €4"),
+        ("Sum of Amount (cad)", f"CAD{NB}7", f"-CAD{NB}2 (-22.2%)", f"Before: CAD{NB}9")]
+    plan = dashboards.Plan({}, [], ChartType.KPI, None, None, [SUM, CAD], {}, {}, {}, [])
+    sent = dashboard_figures._cards("T", "", same, plan, now, was)
+    assert sent.rows == tuple((c.label, c.value, c.change) for c in shown)
 
 
 @pytest.mark.parametrize("text", ["€5", "-€1,234.5", f"€{NB}5", f"-CAD{NB}5", f"CAD{NB}5", "R$5", f"-5{NB}€", "5", "-5", "–"])
