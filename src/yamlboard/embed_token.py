@@ -14,6 +14,7 @@ import base64
 import binascii
 import hmac
 import json
+import math
 import re
 import time
 from collections.abc import Iterable
@@ -145,12 +146,12 @@ def _identity(claims: dict[str, Any], host: Embed, nonce: str, now: float) -> Id
     if not all(isinstance(t, int | float) and not isinstance(t, bool) for t in (iat, exp, 0 if nbf is None else nbf)):
         raise Refused("iat or exp")
     try:
-        iat, exp = float(iat), float(exp)
+        iat, exp, nbf = float(iat), float(exp), float(iat if nbf is None else nbf)
     except OverflowError:  # an integer of hundreds of digits
         raise Refused("lifetime") from None
-    if not 0 < exp - iat <= MAX_LIFETIME:  # NaN is refused here
+    if not all(map(math.isfinite, (iat, exp, nbf))) or not 0 < exp - iat <= MAX_LIFETIME:
         raise Refused("lifetime")
-    if max(iat, iat if nbf is None else nbf) > now + LEEWAY:
+    if max(iat, nbf) > now + LEEWAY:
         raise Refused("not yet valid")
     if exp <= now:
         raise Refused("expired")
