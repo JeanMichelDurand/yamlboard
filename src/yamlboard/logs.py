@@ -37,7 +37,9 @@ FORMAT = "%(asctime)s %(levelname)s %(name)s%(context)s %(message)s"
 FIELDS = ("sub", "tid", "email", "report", "view", "dashboard")  # a record's context, in this order
 DEFAULT_DIR = "logs"
 STDOUT = "-"  # the log directory that means standard output, no file
-STDOUT_LOCK = threading.Lock()  # held for a whole record there, and for a whole line of the audit trail (audit.write)
+# Held for a whole record there, and for a whole line of the audit trail (audit.write). Re-entrant, as the lock of
+# logging's own handlers: formatting a record can log another.
+STDOUT_LOCK = threading.RLock()
 MAX_BYTES = 10 * 1024 * 1024
 BACKUPS = 5
 

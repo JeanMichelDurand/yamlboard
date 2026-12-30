@@ -283,6 +283,16 @@ def test_the_log_on_standard_output_alone(tmp_path):
     assert (r.run_id, r.outcome, r.rows) == (UUID1, "ok", 3)
 
 
+def test_a_record_logged_while_another_is_formatted_does_not_hang(tmp_path):
+    """An argument whose ``__str__`` logs. In a process with a time limit: a thread that hangs would keep the lock."""
+    code = ("from yamlboard import logs; log = logs.setup()\n"
+            "class Rows:\n    def __str__(self): log.info('inner'); return 'outer'\n"
+            "log.info('%s', Rows())")
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env={**os.environ, "YAMLBOARD_LOG_DIR": "-"},
+                          capture_output=True, text=True, check=True, timeout=30)
+    assert done.stderr == "" and [line.split()[-1] for line in done.stdout.splitlines()[-2:]] == ["inner", "outer"]
+
+
 @pytest.mark.parametrize("command, by_variable", [("run", False), ("run", True), ("dev", False)])
 def test_the_apps_start_with_no_log_directory(monkeypatch, tmp_path, command, by_variable):
     seen = {}
