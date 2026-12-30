@@ -14,7 +14,7 @@ A sender is a ``Channel`` subclass registered under its ``type``, in a module of
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
@@ -26,6 +26,7 @@ from pydantic import Field as F
 
 from yamlboard import yaml_text
 from yamlboard.engine import _ENV, expand_env
+from yamlboard.theme import File
 
 _KEYS = ("operations", "url", "people", "dashboards", "channels")
 
@@ -118,6 +119,10 @@ class Message:
     def html(self) -> str | None:
         """The message as an HTML email shows it beside ``text()``; None: its text is all there is."""
         return None
+
+    def images(self) -> Mapping[str, File]:
+        """The images ``html()`` shows, by the name its ``cid:`` addresses give them."""
+        return {}
 
     def subject(self) -> str:
         name = self.alert or self.title

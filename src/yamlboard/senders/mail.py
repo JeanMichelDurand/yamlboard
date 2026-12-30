@@ -91,6 +91,10 @@ class Email(Channel):
         mail.set_content(message.text() + "\n")
         if html := message.html():
             mail.add_alternative(html, subtype="html")
+            page = mail.get_payload()[-1]
+            for name, (data, kind) in message.images().items():
+                page.add_related(data, *kind.split("/"), cid=f"<{name}>", disposition="inline",
+                                 filename=f"{name}.{kind.rpartition('/')[2]}")
         # The envelope is given, not left to smtplib, which reads it back from the header.
         envelope = [x.addr_spec for x in mail["To"].addresses]
         if message.to and envelope != recipients:

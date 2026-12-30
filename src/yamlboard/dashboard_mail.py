@@ -1,24 +1,36 @@
 """The email that brings a dashboard to one person: ``dashboard_figures``' tables, as HTML and as text.
 
 Every text comes from the database, the report's author or whoever made the dashboard: the HTML escapes them all, and
-its only link is the board's own address. No image and nothing loaded from elsewhere: opening it tells nobody.
+its only link is the board's own address. Nothing is loaded from elsewhere, and opening it tells nobody: the logo of the
+board's theme travels in the message.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from html import escape
+from typing import NamedTuple
 
 from yamlboard.channels import Message
 from yamlboard.dashboard_figures import Panel
 from yamlboard.formats import SIGNS
 from yamlboard.i18n import language, tr
+from yamlboard.theme import File, Look
 
 _FONT = "font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif"
 _MONEY = re.compile(rf"^([+-]?)(?:{'|'.join(re.escape(s) for s in SIGNS.values())}|[A-Z]{{3}}(?=\u00a0))\s?")  # before a number
-_CELL = "padding:4px 10px;border-bottom:1px solid #dde4ec"
+LOGO_TYPES = ("image/png", "image/jpeg", "image/gif")  # what every mail program draws: Gmail and Outlook show no SVG
+LOGO_BYTES = 200_000  # each message carries it
+
+
+class _Colors(NamedTuple):
+    text: str = "#0b0b0b"
+    soft: str = "#4a5563"
+    background: str = "#ffffff"
+    panels: str = "#eef3f8"
+    borders: str = "#dde4ec"
 
 
 @dataclass(frozen=True)
@@ -29,6 +41,25 @@ class DashboardMail(Message):
     why: str = ""
     repeats: bool = True
     panels: tuple[Panel, ...] = field(default=())
+    look: Look | None = None  # the board's theme; None: it has none
+
+    def images(self) -> Mapping[str, File]:
+        logo = self.look and self.look.logo
+        return {"logo": logo} if logo and logo.type in LOGO_TYPES and len(logo.data) <= LOGO_BYTES else {}
+
+    def _brand(self) -> str:
+        """The logo, or the board's title where a mail program would not show it."""
+        if not self.look:
+            return ""
+        name = escape(self.look.title)
+        return (f'<p style="margin:0 0 16px"><img src="cid:logo" alt="{name}" height="32" style="height:32px;border:0"></p>'
+                if self.images() else f'<p style="margin:0 0 16px;font-size:16px;font-weight:600">{name}</p>')
+
+    def _button(self) -> str:
+        look, words = self.look, escape(tr("Open the dashboard"))
+        style = (f"display:inline-block;padding:8px 16px;background:{look.primary};color:{look.on_primary};"
+                 f"border-radius:{min(look.radius, 16)}px;text-decoration:none") if look else "color:#174d98"
+        return f'<p style="margin:24px 0"><a href="{escape(self.link or "")}" style="{style}">{words}</a></p>'
 
     def subject(self) -> str:
         return f"[test for {self.test_for}] {self.title}" if self.test_for else self.title
@@ -47,18 +78,24 @@ class DashboardMail(Message):
         return "\n\n".join(out)
 
     def html(self) -> str:
+        look = self.look
+        to = _Colors(look.text, look.soft, look.background, look.panels, look.borders) if look else _Colors()
         parts = [f'<h1 style="font-size:20px;margin:0 0 4px">{escape(self.title)}</h1>']
         if self.description:
-            parts.append(f'<p style="margin:0 0 8px;color:#4a5563">{escape(self.description)}</p>')
-        parts += [_section(p) for p in self.panels]
+            parts.append(f'<p style="margin:0 0 8px;color:{to.soft}">{escape(self.description)}</p>')
+        parts += [_section(p, to) for p in self.panels]
         if self.link:
-            parts.append(f'<p style="margin:24px 0"><a href="{escape(self.link)}" style="color:#174d98">'
-                         f"{escape(tr('Open the dashboard'))}</a></p>")
+            parts.append(self._button())
         foot = re.sub(r"\*([^*]+)\*(?=[^*]*$)", r"<em>\1</em>", escape(self._foot())) if self.repeats else escape(self._foot())
-        parts.append(f'<p style="margin:24px 0 0;font-size:12px;color:#4a5563">{foot}</p>')
+        parts.append(f'<p style="margin:24px 0 0;font-size:12px;color:{to.soft}">{foot}</p>')
+        body = "\n".join(parts)
+        if look:  # on a block of its own: some mail programs drop the body's colours, and a light text needs its dark page
+            if look.footer:
+                body += f'\n<p style="margin:8px 0 0;font-size:12px;color:{to.soft}">{escape(look.footer)}</p>'
+            body = f'<div style="padding:16px;background:{to.background};color:{to.text}">{self._brand()}{body}</div>'
         return (f'<!doctype html><html lang="{language()}"><head><meta charset="utf-8"><title>{escape(self.title)}</title></head>'
-                f'<body style="margin:0;padding:16px;background:#ffffff;color:#0b0b0b;font-size:14px;{_FONT}">'
-                + "\n".join(parts) + "</body></html>")
+                f'<body style="margin:0;padding:{0 if look else 16}px;background:{to.background};color:{to.text};font-size:14px;{_FONT}">'
+                f"{body}</body></html>")
 
 
 @dataclass(frozen=True)
@@ -73,22 +110,23 @@ class DashboardPost(Message):
         return "\n".join(x for x in (self.title, self.note, tr("Open the dashboard: {link}", link=self.link)) if x)
 
 
-def _section(p: Panel) -> str:
+def _section(p: Panel, to: _Colors) -> str:
+    cell = f"padding:4px 10px;border-bottom:1px solid {to.borders}"
     out = [f'<h2 style="font-size:16px;margin:24px 0 2px">{escape(p.title)}</h2>']
     if p.about:
-        out.append(f'<p style="margin:0 0 6px;font-size:12px;color:#4a5563">{escape(p.about)}</p>')
+        out.append(f'<p style="margin:0 0 6px;font-size:12px;color:{to.soft}">{escape(p.about)}</p>')
     if p.rows:
         numbers = _numeric(p)
 
         def row(tag: str, cells: Sequence[str], style: str) -> str:
             return "<tr>" + "".join(
-                f'<{tag}{" scope=col" if tag == "th" else ""} style="{_CELL};{style}text-align:'
+                f'<{tag}{" scope=col" if tag == "th" else ""} style="{cell};{style}text-align:'
                 f'{"right" if n else "left"}">{escape(c)}</{tag}>' for c, n in zip(cells, numbers, strict=True)) + "</tr>"
 
-        out.append('<table style="border-collapse:collapse;font-size:14px">' + row("th", p.header, "background:#eef3f8;")
+        out.append('<table style="border-collapse:collapse;font-size:14px">' + row("th", p.header, f"background:{to.panels};")
                    + "".join(row("td", r, "") for r in p.rows) + "</table>")
     if p.note:
-        out.append(f'<p style="margin:6px 0 0;font-size:12px;color:#4a5563">{escape(p.note)}</p>')
+        out.append(f'<p style="margin:6px 0 0;font-size:12px;color:{to.soft}">{escape(p.note)}</p>')
     return "\n".join(out)
 
 

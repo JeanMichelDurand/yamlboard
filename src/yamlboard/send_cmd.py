@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
-from yamlboard import access, audit, channels, dashboards, kept_dashboards, logs, mailings, store
+from yamlboard import access, audit, channels, dashboards, kept_dashboards, logs, mailings, store, theme
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
 from yamlboard.dashboard_figures import Reads, panels, seen_by
 from yamlboard.dashboard_mail import DashboardMail, DashboardPost
@@ -67,6 +67,7 @@ class Run:
     now: datetime
     dry_run: bool = False
     test_to: str | None = None
+    look: theme.Look | None = None
     query_failed: bool = False
     not_delivered: bool = False
     left_out: int = 0  # people not written to, for `operations`
@@ -218,7 +219,7 @@ class Run:
         return DashboardMail("dashboard", "", d.name, "", (), to=self.test_to or email, test_for=email if self.test_to else "",
                              link=self.link(shown),
                              description=d.description, why=why, repeats=m.when.every is not mailings.Every.ONCE,
-                             panels=tuple(found))
+                             panels=tuple(found), look=self.look)
 
     def one(self, m: Mailing, people: Iterable[tuple[str, Rights]]) -> bool:
         """Write to ``people``; whether everyone is dealt with."""
@@ -403,6 +404,18 @@ def main(args: argparse.Namespace) -> int:
         return _error(redact(str(e)))
 
 
+def _look(folder: Path) -> theme.Look | None:
+    """The look of the board's emails: its theme's, as ``yamlboard run`` finds it. One that does not load stops no message."""
+    path = os.environ.get(theme.VAR) or theme.find(folder)
+    if not path:
+        return None
+    try:
+        return theme.look(theme.load(path))
+    except (theme.ThemeError, OSError) as e:
+        print(f"warn   {redact(str(e))}: the emails have yamlboard's colours", file=sys.stderr)
+        return None
+
+
 def _error(message: str) -> int:
     print(f"error  {message}", file=sys.stderr)
     return QUERY_FAILED
@@ -436,7 +449,7 @@ def _run(args: argparse.Namespace) -> int:
     try:
         kept.prepare()
         return Run(ws, rules, found, files, kept, mailings_pg.PostgresMailings(kept), mailings.clock(), args.dry_run,
-                   test_to).all()
+                   test_to, _look(folder)).all()
     except store.StoreError as e:
         raise Stop(f"the storage: {getattr(e, 'why', e)}") from None
     finally:

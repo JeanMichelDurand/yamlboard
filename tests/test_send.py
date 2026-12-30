@@ -15,7 +15,19 @@ import yaml
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from yamlboard import access, board, channels, dashboard_figures, i18n, logs, mailings, send_cmd, times
+from yamlboard import (
+    access,
+    board,
+    channels,
+    dashboard_figures,
+    dashboard_mail,
+    i18n,
+    logs,
+    mailings,
+    send_cmd,
+    theme,
+    times,
+)
 from yamlboard.channels import Channels
 from yamlboard.cli import main
 from yamlboard.dashboard_figures import Panel, Reads, panels, seen_by
@@ -282,6 +294,61 @@ def test_a_name_with_line_breaks_adds_no_header(smtp):
     assert "<script" not in mail.get_body(("html",)).get_content()
 
 
+def _brand(tmp_path, logo: str, **more) -> theme.Look:
+    from PIL import Image
+
+    Image.new("RGB", (64, 32), "#0b6b63").save(tmp_path / "logo.png")
+    (tmp_path / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h9"/></svg>')
+    (tmp_path / "theme.yml").write_text(yaml.safe_dump({"title": "North & co", "logo": logo, "footer": "<Internal>"} | more))
+    return send_cmd._look(tmp_path)
+
+
+def _mail(look) -> DashboardMail:
+    return DashboardMail("dashboard", "", "Week", "", (), to="ben@example.com", link="https://b.example.com/", look=look,
+                         panels=(Panel("Sales", "", ("Shop", "Sum"), (("A", "1"),), ""),))
+
+
+def test_an_email_has_the_boards_logo_and_colours(tmp_path, smtp, monkeypatch):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    look = _brand(tmp_path, "logo.png", light={"primary": "#0b6b63", "text": "#102030", "panels": "#f0f5f4", "borders": "#334455"})
+    c = Channels({"mail": {"type": "email", "host": "h", "sender": "b@example.com", "security": "none", "domains": ["example.com"]}})
+    c.deliver("mail", _mail(look))
+    [mail] = smtp.sent
+    assert mail.get_content_type() == "multipart/alternative" and mail.get_body(("plain",)).get_content().startswith("Week")
+    html = mail.get_body(("html",)).get_content()
+    for part in ('src="cid:logo" alt="North &amp; co"', "background:#0b6b63;color:#ffffff", "color:#102030", "background:#f0f5f4",
+                 "solid #334455", "&lt;Internal&gt;"):
+        assert part in html, part
+    assert "http" not in html.replace("https://b.example.com/", "")  # nothing is loaded from elsewhere
+    [logo] = [p for p in mail.walk() if p.get_content_maintype() == "image"]
+    assert (logo["Content-ID"], logo.get_content_type(), logo.get_content_disposition()) == ("<logo>", "image/png", "inline")
+    assert logo.get_content() == (tmp_path / "logo.png").read_bytes()
+
+
+def test_a_logo_mail_programs_do_not_show_is_the_boards_title(tmp_path, monkeypatch):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    mail = _mail(_brand(tmp_path, "logo.svg"))
+    assert not mail.images() and "<img" not in mail.html() and ">North &amp; co</p>" in mail.html()
+    monkeypatch.setattr(dashboard_mail, "LOGO_BYTES", 10)
+    assert not _mail(_brand(tmp_path, "logo.png")).images()
+
+
+def test_a_dark_theme_colours_the_block_the_text_is_in(tmp_path, monkeypatch):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    look = _brand(tmp_path, "logo.png", dark={"primary": "#5eead4"})
+    assert f'<div style="padding:16px;background:{look.background};color:{look.text}">' in _mail(look).html() and look.mode == "dark"
+
+
+def test_without_a_theme_or_with_a_broken_one_an_email_is_yamlboards(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    assert send_cmd._look(tmp_path) is None and not capsys.readouterr().err
+    assert "cid:" not in _mail(None).html() and "#174d98" in _mail(None).html()
+    assert _brand(tmp_path, "gone.png") is None and "the emails have yamlboard's colours" in capsys.readouterr().err
+    (tmp_path / "other.yml").write_text("title: Other\n")
+    monkeypatch.setenv(theme.VAR, str(tmp_path / "other.yml"))  # as `yamlboard run` does
+    assert send_cmd._look(tmp_path).title == "Other"
+
+
 # --- channels.yml ------------------------------------------------------------------------------------------------
 
 def test_people_names_a_channel_with_domains(folder, capsys, own_log):
@@ -417,6 +484,16 @@ def test_an_email_has_the_reports_texts_in_its_language(world, smtp, monkeypatch
     world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
     assert world.send() == 0
     assert label in body(smtp.sent[0]) and ("Montant" in body(smtp.sent[0])) is (lang == "fr")
+
+
+@pg
+def test_yamlboard_send_takes_the_theme_of_the_folder(world, smtp, monkeypatch):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    (world.folder / "theme.yml").write_text('title: Northwind\nlight: {primary: "#0b6b63"}\n')
+    world.kept.ask(world.sign_in(person("ana", "g-pay", "g-all")), FILE, "Week", ["ana@example.com"], When())
+    assert world.send() == 0
+    html = smtp.sent[0].get_body(("html",)).get_content()
+    assert ">Northwind</p>" in html and "background:#0b6b63" in html
 
 
 @pg
