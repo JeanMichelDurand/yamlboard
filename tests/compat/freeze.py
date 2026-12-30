@@ -27,10 +27,10 @@ import yaml
 
 HERE = Path(__file__).parent
 ROOTS = ("reports", "rls", "sources", "api", "project-activity", "timesheets", "work", "dbt-runs",
-         "warehouse-costs")  # each a reports folder of examples/
+         "warehouse-costs", "usage", "dba/postgresql", "dba/oracle")  # each a reports folder of examples/
 # The files' models. A version without one of them did not read that file.
 MODELS = (("schema", "Report"), ("access", "Access"), ("rest", "ApiSource"), ("senders.mail", "Email"),
-          ("senders.slack", "Slack"), ("senders.teams", "Teams"), ("theme", "Theme"))
+          ("senders.slack", "Slack"), ("senders.teams", "Teams"), ("theme", "Theme"), ("region", "Board"))
 LIMITS = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems",
           "pattern", "multipleOf")
 
@@ -162,7 +162,10 @@ def options() -> dict[str, Any]:
 
 def offer(report: Any, url: Any) -> dict[str, Any]:
     """What ``report`` asks a reader and lets them do, and the columns of its default view: run when it needs only an
-    in-memory DuckDB, else null."""
+    in-memory DuckDB, else null, as for a report on files that are not there (the usage pack's logs)."""
+    from pandas.errors import DatabaseError
+    from sqlalchemy.exc import DBAPIError
+
     from yamlboard import query as q
     from yamlboard.engine import dialect_of, engine_for, run
 
@@ -184,7 +187,11 @@ def offer(report: Any, url: Any) -> dict[str, Any]:
             engine = engine_at(q.place(report, url, values))
         else:
             engine = engine_for(url)
-        out["view"] = [str(c) for c in run(engine, q.default_view(report, dialect_of(engine), values)).columns]
+        try:
+            out["view"] = [str(c) for c in run(engine, q.default_view(report, dialect_of(engine), values)).columns]
+        except (DBAPIError, DatabaseError) as e:  # by pandas' version
+            if "No files found" not in str(e):
+                raise
     return out
 
 
@@ -218,7 +225,7 @@ def freeze(examples: Path) -> None:
                 (out / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, out / name)
                 new.append(name)
-    ids = {(name.parts[0], (yaml.safe_load((examples / name).read_text(encoding="utf-8")) or {}).get("id"))
+    ids = {(name.parent.as_posix(), (yaml.safe_load((examples / name).read_text(encoding="utf-8")) or {}).get("id"))
            for name in new if name.suffix == ".yml"}
     offers = {}
     for root in ROOTS if new else ():

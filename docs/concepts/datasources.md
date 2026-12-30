@@ -84,7 +84,7 @@ account**: yamlboard rolls back every statement, except on ClickHouse and Trino,
 | BigQuery | `bigquery` | [BigQuery](../how-to/bigquery.md) | No `median`; grains are UTC timestamps | **Not on a real account**: text and a mocked connection |
 | Amazon Redshift | `redshift` | [Amazon Redshift](../how-to/redshift.md) | One `median` a query | **Not on a real service**: text, a mocked connection, and the driver on PostgreSQL |
 | SQL Server, Azure SQL | `mssql` | [SQL Server and Azure SQL](../how-to/sql-server.md) | 2022 or later; no `median`; no `WITH` in the report SQL | **Not on a real server**: text and a mocked connection |
-| Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case | Real, in CI: 23ai Free. Not on 19c |
+| Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case | Real, in CI: 18c XE and 23ai Free. Not on 19c |
 | MariaDB, MySQL | `mariadb` | [MariaDB and MySQL](../how-to/mariadb.md) | No `median` | Real, in CI: MariaDB 11.4, MySQL 8.4 |
 | ClickHouse | `clickhouse` | [ClickHouse](../how-to/clickhouse.md) | No transactions: the account must be read-only | Real, in CI: 26.8. Not on ClickHouse Cloud or a cluster |
 | Trino | `trino` | [Trino](../how-to/trino.md) | Each statement is committed: the account must be read-only | Real, in CI: 484, its `memory` catalog. Not on Hive, Iceberg or a cluster |
