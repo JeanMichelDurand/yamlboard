@@ -40,7 +40,8 @@ are merged.
 | 5. Approved by security | 1.12 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
 | 6. Easy to adopt | 1.13 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
 
-Then the target. 1.14 puts your brand on every page and file, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
+Then the target. 1.14 puts your brand on every page and file, writes numbers, dates and
+times your country's way, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
 assistant, and 1.16 brings changes made in the browser into the Git review, and
 deploys what is approved; what follows is planned from what those companies ask for.
 
@@ -219,7 +220,8 @@ report pack is built first, because it is part of the proof:
 
 - One board per client: a board has one brand, and each client has their own, with their own reports and rights.
 - Language, regional settings and time zone are three separate choices: a board can be in English, with French numbers, on New York
-  time. They are set per board, like the brand, so that everyone reads the same figures.
+  time. They are set per board, like the brand. A board may follow each browser's language, but its numbers and dates are the
+  same for everyone, so that everyone reads the same figures. The first day of the week changes totals by week.
 - A time zone changes totals, not only labels, so it is tested on the days the clocks change, on every database the
   automatic tests run. A date without a time never moves. A total a database cannot count in that zone is refused, not guessed.
 - Files for programs (CSV, JSON) keep plain numbers and ISO dates, whatever the board's settings.

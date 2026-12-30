@@ -21,7 +21,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from yamlboard import discover
+from yamlboard import discover, yaml_text
 from yamlboard.init_cmd import _say
 from yamlboard.query import coerce
 from yamlboard.schema import FieldType, Report, load_reports, sql_binds
@@ -104,14 +104,9 @@ def _document(path: Path, text: str) -> Any:
     except (ValueError, RecursionError) as e:
         raise ImportFileError(f"{path}: not JSON that can be read ({type(e).__name__})") from None
     try:
-        return yaml.safe_load(text)
-    except yaml.MarkedYAMLError as e:
-        mark = e.problem_mark
-        where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark else ""
-        problem = re.sub(r"'[^'<]{2,}'|\"[^\"]{2,}\"", "'...'", e.problem or "")  # an alias's name, say
-        raise ImportFileError(f"{path}: not JSON or YAML: {where}{problem}") from None
-    except (yaml.YAMLError, ValueError, RecursionError, AttributeError, TypeError, LookupError) as e:  # `!!timestamp abc`, say
-        raise ImportFileError(f"{path}: not JSON or YAML ({type(e).__name__})") from None
+        return yaml_text.load(text)
+    except yaml_text.BadYaml as e:
+        raise ImportFileError(f"{path}: not JSON or YAML: {e}") from None
 
 
 def _items(documents: list[Any]) -> list[Mapping[str, Any]]:

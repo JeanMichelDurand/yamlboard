@@ -22,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from yamlboard import charts, dashboards, region, report_schema, settings
+from yamlboard import charts, dashboards, region, report_schema, settings, yaml_text
 from yamlboard.i18n import LANGUAGES
 from yamlboard.schema import Report
 
@@ -101,7 +101,7 @@ def report_problems(paths: Iterable[str]) -> Iterator[tuple[str, str]]:
     for path in paths:
         try:
             text = Path(path).read_text(encoding="utf-8")
-            data = yaml.safe_load(text)
+            data = yaml_text.load(text)
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
         if isinstance(data, dict) and "sql" in data:
@@ -205,7 +205,7 @@ def _ids(paths: Iterable[str]) -> set[str]:
     out = set()
     for path in paths:
         try:
-            data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+            data = yaml_text.load(Path(path).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             continue
         if isinstance(data, dict) and isinstance(data.get("id"), str):

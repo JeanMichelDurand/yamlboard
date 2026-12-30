@@ -15,7 +15,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from yamlboard import times
+from yamlboard import times, yaml_text
 from yamlboard.formats import DATE_STYLES, MONEY_STYLES, NUMBER_STYLES, DateStyle, MoneyStyle, NumberStyle
 from yamlboard.names import BOARD_FILE, BOARD_FILES, RegionError
 
@@ -147,7 +147,7 @@ def is_board(path: Path) -> bool:
     """Whether the file is the board's, and not a report of that name, which yamlboard 1.13 and before read: a report has
     its query."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml_text.load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return True  # ``load`` says what is wrong
     return not (isinstance(data, dict) and "sql" in data)
@@ -180,19 +180,21 @@ def load(folder: str | Path) -> Board:
     if path is None:
         return Board()
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml_text.load(path.read_text(encoding="utf-8"))
         if data is None:
             data = {}
-        if not isinstance(data, dict):
-            raise RegionError(f"{path}: expected keys such as `region` and `first_day`")
-        return Board(**data)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
-        raise RegionError(f"{path}: {e}") from e
+        if isinstance(data, dict):
+            return Board(**data)
+        why = "expected keys such as `region` and `first_day`"
+    except (OSError, UnicodeDecodeError) as e:
+        why = yaml_text.unread(e)
+    except yaml.YAMLError as e:
+        why = str(e)
     except TypeError as e:  # a key that is not a text
-        raise RegionError(f"{path}: every key is a name ({e})") from e
+        why = f"every key is a name ({e})"
     except ValidationError as e:
-        problems = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg'].removeprefix('Value error, ')}" for x in e.errors())
-        raise RegionError(f"{path}: {problems}") from e
+        why = yaml_text.refused(e)
+    raise RegionError(f"{path}: {why}")  # out of the except, whose error could quote the file
 
 
 def above(path: str | Path) -> Path | None:

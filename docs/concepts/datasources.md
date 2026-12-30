@@ -84,14 +84,14 @@ account**: yamlboard rolls back every statement, except on ClickHouse and Trino,
 | BigQuery | `bigquery` | [BigQuery](../how-to/bigquery.md) | No `median`; grains are UTC timestamps | **Not on a real account**: text and a mocked connection |
 | Amazon Redshift | `redshift` | [Amazon Redshift](../how-to/redshift.md) | One `median` a query | **Not on a real service**: text, a mocked connection, and the driver on PostgreSQL |
 | SQL Server, Azure SQL | `mssql` | [SQL Server and Azure SQL](../how-to/sql-server.md) | 2022 or later; no `median`; no `WITH` in the report SQL | **Not on a real server**: text and a mocked connection |
-| Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case | Real, in CI: 23ai Free. Not on 19c |
+| Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case | Real, in CI: 18c XE and 23ai Free. Not on 19c |
 | MariaDB, MySQL | `mariadb` | [MariaDB and MySQL](../how-to/mariadb.md) | No `median` | Real, in CI: MariaDB 11.4, MySQL 8.4 |
 | ClickHouse | `clickhouse` | [ClickHouse](../how-to/clickhouse.md) | No transactions: the account must be read-only | Real, in CI: 26.8. Not on ClickHouse Cloud or a cluster |
 | Trino | `trino` | [Trino](../how-to/trino.md) | Each statement is committed: the account must be read-only | Real, in CI: 484, its `memory` catalog. Not on Hive, Iceberg or a cluster |
 | SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 | Real, in CI |
 | Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does | Real, in CI |
 | REST APIs | none | [REST APIs](../how-to/rest-api.md), [ServiceNow](../how-to/servicenow.md), [GraphQL](../how-to/graphql.md) | An entry with `api`, read through `sources` | **Not on a real service**: a stand-in server |
-| InfluxDB 3 and 2 | none | [InfluxDB](../how-to/influxdb.md) | An entry with `api`, read through `sources`: `influx_sql` for InfluxDB 3, `flux` for InfluxDB 2 | Real, by hand: InfluxDB 3 Core 3.12, InfluxDB OSS 2.10. Not on InfluxDB Cloud |
+| InfluxDB 3 and 2 | none | [InfluxDB](../how-to/influxdb.md) | An entry with `api`, read through `sources`: `influx_sql` for InfluxDB 3, `flux` for InfluxDB 2 | Real, in CI: InfluxDB 3 Core and InfluxDB OSS 2. Not on InfluxDB Cloud |
 | Neo4j | none | [Neo4j](../how-to/neo4j.md) | An entry with `api`, read in Cypher through `sources` | Real, in CI: Community 5.26 and 2026.11. **Not** on Aura, Enterprise or a cluster |
 | ArangoDB | none | [ArangoDB](../how-to/arangodb.md) | An entry with `api`, read in AQL through `sources` | Real, in CI: 3.11 and 3.12, one server. **Not** on a cluster or its cloud |
 

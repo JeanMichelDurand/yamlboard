@@ -23,7 +23,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import ArgumentError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, metrics, refs, snippets, times, xlsx
+from yamlboard import logs, metrics, refs, snippets, times, xlsx, yaml_text
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
@@ -250,9 +250,9 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
     if not path.exists():
         return {"default": "duckdb:///:memory:"}, {}
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yaml_text.load(path.read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError) as e:
-        raise ValueError(f"{path}: cannot be read: {e}") from e
+        raise ValueError(f"{path}: cannot be read: {yaml_text.unread(e)}") from None
     except yaml.YAMLError as e:
         raise ValueError(f"{path}: invalid YAML (quote URLs that contain ':'): {e}") from e
     if not isinstance(data, dict):
