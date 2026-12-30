@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
+  foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
+  wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
+  `setup.sql` creates the account they need, which reads no table. The Oracle reports that need the Diagnostics Pack are in
+  a folder apart. Tested on PostgreSQL 14, 17 and 18, and on Oracle 18c, 21c and 23; written for 19c, **not run on a 19c
+  server yet**. See `docs/how-to/dba.md`.
 - **Row-level security can be tested.** A data test takes a `reader`, an account that `access.yml` resolves or the values
   themselves, and the new kind `sees` says exactly which values a column shows them. `yamlboard test` and the GitHub Action
   fail when the SQL or `access.yml` shows a reader too much or too little. See `docs/how-to/data-tests.md`.

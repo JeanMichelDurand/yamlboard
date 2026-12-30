@@ -41,7 +41,9 @@ allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreS
 containers, MariaDB's again on MySQL 8.4, and on Oracle Free 23 in a job of its own; and `mkdocs build --strict` on these docs. Snowflake has no
 container: the `nightly` workflow runs its tests once a day on the account in the repository secret
 `YAMLBOARD_TEST_SNOWFLAKE_URL`, and passes without testing anything while that secret is not set. The tests drop and
-create a table `yb_orders` in the URL's schema: give them a scratch schema.
+create a table `yb_orders` in the URL's schema: give them a scratch schema. Those of the DBA pack (`tests/test_dba_pack.py`) go
+further, on a throwaway server only: they create a database or a schema and the user `yamlboard_dba`, and on Oracle sign in as
+SYS with the URL's password.
 
 The `replicas` tests need two containers of the image behind a proxy, and `YAMLBOARD_TEST_REPLICAS_URL`; CI runs them in a job of
 their own, which also checks `examples/kubernetes` against Kubernetes' schemas:

@@ -1,0 +1,88 @@
+# Who blocks whom, now, from GV$SESSION: the lock's type and mode are in the wait itself. GV$LOCK is not read, as it is
+# slow on a busy server.
+id: ora_locks
+title: Locks and blocked sessions
+description: Each session that another one blocks, on what and for how long. A picture of this moment
+rights: [dba]
+cache: off
+sql: |
+  with blocked as (
+    select s.*,
+      case when s.event like 'enq:%' then chr(bitand(s.p1, -16777216) / 16777215) || chr(bitand(s.p1, 16711680) / 65535) end
+        as lock_type,
+      case when s.event like 'enq:%' then bitand(s.p1, 65535) end as mode_no
+    from gv$session s
+    where s.blocking_session_status = 'VALID' and s.state = 'WAITING'
+  )
+  select w.sid || '@' || w.inst_id || ' ' || w.username as blocked_session,
+    k.sid || '@' || k.inst_id || ' ' || nvl(k.username, '(server)') as blocker_session,
+    w.inst_id as blocked_instance, w.sid as blocked_sid,
+    k.inst_id as blocker_instance, k.sid as blocker_sid, k.serial# as blocker_serial_no,
+    nvl(w.username, '(server)') as blocked_user,
+    nvl(k.username, '(server)') as blocker_user,
+    nvl(k.program, '(not given)') as blocker_program,
+    nvl(k.machine, '(not given)') as blocker_machine,
+    case when k.status = 'INACTIVE' then 'Idle in transaction' else initcap(k.status) end as blocker_state,
+    case when exists (select 1 from blocked x where x.inst_id = k.inst_id and x.sid = k.sid)
+         then 'Blocks and waits' else 'First blocker' end as blocker_role,
+    case when exists (select 1 from blocked x where x.blocking_instance = w.inst_id and x.blocking_session = w.sid)
+         then 'Blocks and waits' else 'Waits' end as blocked_role,
+    case w.lock_type when 'TX' then 'Row' when 'TM' then 'Table' else w.event end as lock_on,
+    w.event as wait_event,
+    nvl(o.owner || nullif('.' || o.object_name, '.'), '(not known)') as object_name,
+    case w.mode_no when 2 then 'Row share' when 3 then 'Row exclusive' when 4 then 'Share'
+      when 5 then 'Share row exclusive' when 6 then 'Exclusive' end as mode_wanted,
+    case when w.lock_type = 'TX' then 'Exclusive'
+         when w.lock_type = 'TM' then (
+           select decode(max(h.locked_mode), 2, 'Row share', 3, 'Row exclusive', 4, 'Share', 5, 'Share row exclusive',
+                         6, 'Exclusive')
+           from gv$locked_object h
+           where h.inst_id = k.inst_id and h.session_id = k.sid and h.object_id = w.p2) end as mode_held,
+    round(w.wait_time_micro / 1000000, 1) as waited_seconds,
+    round((sysdate - t.start_date) * 86400) as blocker_transaction_seconds,
+    (select max(q.sql_text) from gv$sqlstats q where q.inst_id = w.inst_id and q.sql_id = w.sql_id) as blocked_sql,
+    (select max(q.sql_text) from gv$sqlstats q where q.inst_id = k.inst_id and q.sql_id = nvl(k.sql_id, k.prev_sql_id))
+      as blocker_sql
+  from blocked w
+  join gv$session k on k.inst_id = w.blocking_instance and k.sid = w.blocking_session
+  left join gv$transaction t on t.inst_id = k.inst_id and t.addr = k.taddr
+  left join dba_objects o on o.object_id = case w.lock_type when 'TM' then w.p2 when 'TX' then nullif(w.row_wait_obj#, -1) end
+result_columns:
+  - {name: blocker_session, label: Blocker, filterable: true, groupable: true}
+  - {name: blocked_session, label: Blocked, filterable: true, groupable: true}
+  - {name: object_name, label: Object, filterable: true, groupable: true}
+  - {name: lock_on, label: Lock on, filterable: true, groupable: true}
+  - {name: mode_wanted, label: Mode wanted, filterable: true, groupable: true}
+  - {name: mode_held, label: Mode held}
+  - {name: waited_seconds, label: Waited (s), type: number, filterable: true, measures: [max, sum]}
+  - {name: blocker_state, label: Blocker is, filterable: true, groupable: true}
+  - {name: blocker_transaction_seconds, label: Blocker's transaction open (s), type: number, measures: [max]}
+  - {name: blocked_sql, label: SQL that waits}
+  - {name: blocker_sql, label: SQL running or last run by the blocker}
+  - {name: wait_event, label: Wait event, filterable: true, groupable: true}
+  - {name: blocker_program, label: Blocker's program, filterable: true, groupable: true}
+  - {name: blocker_machine, label: Blocker's machine, filterable: true, groupable: true}
+  - {name: blocked_user, label: Blocked user, filterable: true, groupable: true}
+  - {name: blocker_user, label: Blocker's user, filterable: true, groupable: true}
+  - {name: blocked_instance, label: Blocked session's instance, type: integer, measures: []}
+  - {name: blocked_sid, label: Blocked session's number, type: integer, measures: []}
+  - {name: blocker_instance, label: Blocker's instance, type: integer, measures: []}
+  - {name: blocker_sid, label: Blocker's number, type: integer, measures: []}
+  - {name: blocker_serial_no, label: Blocker's serial number, type: integer, measures: []}
+  - {name: blocker_role, label: Blocker's place in the chain, filterable: true, groupable: true,
+     colors: {First blocker: "#c02800", Blocks and waits: "#eda100", Waits: "#2a78d6"}}
+  - {name: blocked_role, label: Blocked session's place in the chain, filterable: true, groupable: true,
+     colors: {First blocker: "#c02800", Blocks and waits: "#eda100", Waits: "#2a78d6"}}
+graph:
+  source: blocker_session
+  target: blocked_session
+  source_kind: blocker_role
+  target_kind: blocked_role
+  label: object_name
+view:
+  measures: [{field: waited_seconds, aggregation: max}]
+readme: |
+  <p>An arrow goes from the session that blocks to the one that waits, named <i>session@instance user</i>. Start with the
+  <b>First blocker</b>: it waits for nobody. Its SQL is the last one it ran, which is not always the one that took the lock.</p>
+  <p>Oracle names one blocker per waiting session, even when several hold the lock. A wait on a <b>Table</b> often comes from a
+  foreign key without an index. No row: nobody is blocked.</p>
