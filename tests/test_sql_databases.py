@@ -324,20 +324,22 @@ def test_mysql_sorts_a_grain_by_what_it_can_tell_is_grouped():
 def test_sees_counts_other_values_and_values_without_a_row(db):
     from yamlboard import data_tests
     engine, d, _, _ = db
-    base = _report_yaml(d.name)
+    # Named as the SQL names them, unquoted: a data test's columns are not matched by case as fields are.
+    base = {**_report_yaml(d.name), "sql": "select order_date, kind, qty from yb_orders where order_date >= :since",
+            "fields": [{"name": "order_date", "type": "date"}, {"name": "kind"}, {"name": "qty", "type": "integer"}]}
 
     def numbers(sees):
         report = Report.model_validate({**base, "tests": [{"sees": sees}]})
         return [(int(run(engine, c.statement).iloc[0, 0]), c.listed) for c in data_tests.build(report, d, P)]
 
     # 30 rows each of a, b and NULL
-    assert numbers({"KIND": ["a", "b", None]}) == [(0, None), (3, 3)]
-    assert numbers({"KIND": ["a", "b"]}) == [(30, None), (2, 2)]
-    assert numbers({"KIND": ["a", "c", None]}) == [(30, None), (2, 3)]
-    assert numbers({"KIND": [None]}) == [(60, None), (1, 1)]
+    assert numbers({"kind": ["a", "b", None]}) == [(0, None), (3, 3)]
+    assert numbers({"kind": ["a", "b"]}) == [(30, None), (2, 2)]
+    assert numbers({"kind": ["a", "c", None]}) == [(30, None), (2, 3)]
+    assert numbers({"kind": [None]}) == [(60, None), (1, 1)]
     assert numbers({"qty": list(range(1, 91))}) == [(0, None), (90, 90)]
     if d.name != "sqlite":  # which has no date type
-        assert numbers({"orderDate": [START + timedelta(days=i) for i in range(1, 91)]}) == [(0, None), (90, 90)]
+        assert numbers({"order_date": [START + timedelta(days=i) for i in range(1, 91)]}) == [(0, None), (90, 90)]
 
 
 @pytest.mark.db("mariadb")
