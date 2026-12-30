@@ -422,7 +422,7 @@ def _run(args: argparse.Namespace) -> int:
         test_to = channels.address(args.send_people_to) if args.send_people_to else None
         if problems := [p for p in found.problems() if p.startswith(("people:", "dashboards:"))]:
             raise Stop(problems[0])
-        rules, (ws, files) = access.together(folder, lambda: (Workspace.open(folder, args.datasources),
+        rules, (ws, files) = access.together(folder, lambda: (Workspace.open(folder, args.datasources).told(mailed()),
                                                               dashboards.load_dir(folder / "dashboards")[0]))
         kept = store_pg.PostgresStore(url)
     except (ValueError, OSError) as e:

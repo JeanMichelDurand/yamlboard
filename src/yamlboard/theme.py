@@ -23,9 +23,9 @@ from typing import Any, Literal, NamedTuple
 from urllib.parse import unquote_to_bytes, urlsplit
 from xml.parsers import expat
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from yamlboard import yaml_text
 from yamlboard.i18n import mark
 from yamlboard.names import THEME_FILE, THEME_FILES
 from yamlboard.names import THEME_VAR as VAR
@@ -228,14 +228,16 @@ def load(path: str | Path) -> Theme:
     """The theme of a file, each of its images as Streamlit takes it: an absolute path, or the text of an SVG."""
     path = Path(path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml_text.load(path.read_text(encoding="utf-8"))
         if data is None:
             data = {}
         if not isinstance(data, dict):
             raise ThemeError(f"{path}: expected keys such as `logo` and `light`")
         theme = Theme(**data)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
-        raise ThemeError(f"{path}: {e}") from e
+    except yaml_text.BadYaml as e:
+        raise ThemeError(f"{path}: invalid YAML: {e}") from e
+    except (OSError, UnicodeDecodeError) as e:
+        raise ThemeError(f"{path}: {yaml_text.unread(e)}") from None
     except TypeError as e:  # a key that is not a text
         raise ThemeError(f"{path}: every key is a name ({e})") from e
     except ValidationError as e:

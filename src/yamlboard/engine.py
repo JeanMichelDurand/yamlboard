@@ -23,7 +23,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import ArgumentError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, metrics, refs, snippets, times, xlsx
+from yamlboard import logs, metrics, refs, snippets, times, xlsx, yaml_text
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
@@ -250,9 +250,9 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
     if not path.exists():
         return {"default": "duckdb:///:memory:"}, {}
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yaml_text.load(path.read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError) as e:
-        raise ValueError(f"{path}: cannot be read: {e}") from e
+        raise ValueError(f"{path}: cannot be read: {yaml_text.unread(e)}") from None
     except yaml.YAMLError as e:
         raise ValueError(f"{path}: invalid YAML (quote URLs that contain ':'): {e}") from e
     if not isinstance(data, dict):
@@ -850,6 +850,7 @@ class Workspace:
     errors: dict[str, str]
     datasources: dict[str, str | ApiSource] = field(default_factory=dict)
     files: dict[str, str] = field(default_factory=dict)  # every loaded report's file by id, refused ones included
+    _told: dict[str, Workspace] = field(default_factory=dict, repr=False, compare=False)  # by language: ``told``'s
 
     @classmethod
     def open(cls, reports_dir: str | Path, datasources_file: str | Path | None = None) -> Workspace:
@@ -871,6 +872,15 @@ class Workspace:
                 errors[report.id] = f"report {report.id!r}: {problem}"
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
                     if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()})
+
+    def told(self, lang: str) -> Workspace:
+        """The same reports, their texts in ``lang`` (``Report.told``). Another workspace, made once a language: this one,
+        which readers of every language share, does not change."""
+        if not any(r.translations for r in self.reports.values()):
+            return self
+        if lang not in self._told:
+            self._told[lang] = Workspace({k: r.told(lang) for k, r in self.reports.items()}, self.errors, self.datasources, self.files)
+        return self._told[lang]
 
     def file_of(self, key: str | None) -> str | None:
         """The file behind an error key: a report id, a file that did not load, or None."""

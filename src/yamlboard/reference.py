@@ -51,6 +51,12 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.MapDef, "map", "map"),
     (schema.GraphDef, "graph", "graph"),
     (schema.GanttDef, "gantt", "gantt"),
+    (schema.Translation, "translations.LANGUAGE", "translations"),
+    (schema.FieldTexts, "translations.LANGUAGE.fields.NAME", "translationsfields"),
+    (schema.ParameterTexts, "translations.LANGUAGE.parameters.NAME", "translationsparameters"),
+    (schema.AggregationTexts, "translations.LANGUAGE.aggregations.NAME", "translationsaggregations"),
+    (schema.ViewTexts, "translations.LANGUAGE.view", "translationsview"),
+    (schema.LinkTexts, "translations.LANGUAGE.fields.NAME.link, .view.share", "translationslabel"),
     (rest.ApiSource, "datasources.yml: NAME, an API", "api"),
     (rest.Bearer, "NAME.auth, type: bearer", "auth-bearer"),
     (rest.ApiKey, "NAME.auth, type: api_key", "auth-api-key"),
@@ -176,7 +182,7 @@ def render() -> str:
         "# Report YAML and access.yml reference",
         "",
         ("Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed are ignored in a report, and refused in "
-         "its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml`, in `board.yml` and in `access.yml`. The older French key names a report may use are listed with each key."),
+         "its `sources`, `aggregations`, `alerts` and `translations`, in an API of `datasources.yml`, in `board.yml` and in `access.yml`. The older French key names a report may use are listed with each key."),
         "",
     ]
     for model, title, anchor in MODELS:

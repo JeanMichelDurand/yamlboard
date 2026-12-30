@@ -28,13 +28,13 @@ def test_the_reports_of_a_released_version_load_and_offer_the_same(version, tmp_
     root = freeze.overlay(version, tmp_path)
     frozen = json.loads((freeze.HERE / version / "offers.json").read_text(encoding="utf-8"))
     assert frozen
-    for folder in sorted({name.split("/")[0] for name in frozen}):
+    for folder in sorted({name.rsplit("/", 1)[0] for name in frozen}):
         ws = Workspace.open(root / folder)
         assert ws.errors == {}
         for name, then in frozen.items():
-            if name.split("/")[0] != folder:
+            if name.rsplit("/", 1)[0] != folder:
                 continue
-            report = ws.reports[name.split("/")[1]]
+            report = ws.reports[name.rsplit("/", 1)[1]]
             now = freeze.offer(report, ws.url(report))
             if version in ("1.0.0", "1.1.0", "1.4.0", "1.7.0"):  # 1.8.0's change, in the page's list: a field with no
                 for field, f in then["fields"].items():          # `measures` offers those of its type
@@ -47,7 +47,7 @@ def test_the_reports_of_a_released_version_load_and_offer_the_same(version, tmp_
 def test_the_folders_of_a_released_version_validate_and_their_dashboards_open(version, tmp_path, variables, capsys):
     root = freeze.overlay(version, tmp_path)
     cells = 0
-    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+    for folder in (root / name for name in freeze.ROOTS if (root / name).is_dir()):
         assert cli.main(["validate", str(folder)]) == 0, capsys.readouterr().err
         found, errors = dashboards.load_dir(folder / "dashboards")
         assert errors == {}

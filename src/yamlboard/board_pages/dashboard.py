@@ -602,7 +602,7 @@ def values_of(name: str) -> list[Any]:
                 stmt = q.distinct_values(report, dialect_at(place), params, name,
                                          [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
                                          limit=VALUES_LIMIT,
-                                         columns_map=resolved_columns(place, report.model_dump_json(), params))
+                                         columns_map=resolved_columns(place, report.own.model_dump_json(), params))
                 values = fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist()
             found |= {v for v in values if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
@@ -976,7 +976,7 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event,
     add_script_run_ctx(threading.current_thread(), ctx)
     with asker(), abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
                                            dashboard_id=p.dashboard_id):
-        cmap = resolved_columns(p.place, p.report.model_dump_json(), p.params)
+        cmap = resolved_columns(p.place, p.report.own.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
         dialect = dialect_at(p.place)
         if p.plan.mode == "Map":

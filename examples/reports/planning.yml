@@ -31,3 +31,15 @@ gantt:
   color: status
   planned_start: planned_start
   planned_end: planned_end
+translations:
+  fr:
+    title: Planning du projet
+    description: Chaque tâche face à son plan
+    fields:
+      task: {label: Tâche}
+      team: {label: Équipe}
+      status: {label: État}
+      planned_start: {label: Début prévu}
+      planned_end: {label: Fin prévue}
+      start_date: {label: Début}
+      end_date: {label: Fin}

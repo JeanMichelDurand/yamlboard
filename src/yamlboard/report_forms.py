@@ -12,7 +12,7 @@ from typing import Any
 import pandas as pd
 import yaml
 
-from yamlboard import charts, discover
+from yamlboard import charts, discover, yaml_text
 from yamlboard import query as q
 from yamlboard.charts import chart_name, measure_label
 from yamlboard.i18n import mark, tr, trn
@@ -30,14 +30,14 @@ from yamlboard.snippets import Snippet
 
 FIELDS, CHART, SETTINGS, SQL, YAML = TABS = (mark("Fields"), mark("Chart"), mark("Settings"), "SQL", "YAML")
 # What reads the fields: left out to draw the other forms, or to test the SQL, while one of these is wrong.
-_ON_FIELDS = ("view", "slice", "options", "map", "graph", "gantt", "tests", "alerts")
+_ON_FIELDS = ("view", "slice", "options", "map", "graph", "gantt", "tests", "alerts", "translations")
 Doc = dict[str, Any]
 
 
 def load(text: str) -> Doc | None:
     """The YAML's mapping; None: it is not one."""
     try:
-        doc = yaml.safe_load(text)
+        doc = yaml_text.load(text)
     except yaml.YAMLError:
         return None
     return doc if isinstance(doc, dict) else None
@@ -139,6 +139,28 @@ def _typed(ftype: str | None, text: str) -> Any:
         return text
 
 
+def carried(doc: Mapping[str, Any], kind: str, now: Mapping[str, str | None]) -> Doc:
+    """``doc`` with the ``translations`` of its ``kind`` (``fields``, ``parameters``) under their names of ``now``, by the old
+    one; None: it is gone, and its texts with it. A shape the schema refuses is left for it to report."""
+    langs = doc.get("translations")
+    if not now or not isinstance(langs, dict):
+        return dict(doc)
+
+    def moved(texts: Any) -> Any:
+        if not isinstance(texts, dict) or not isinstance(texts.get(kind), dict) or not set(now) & set(texts[kind]):
+            return texts
+        kept = {now.get(n, n): x for n, x in texts[kind].items() if now.get(n, n) is not None}
+        return {k: kept if k == kind else v for k, v in texts.items() if k != kind or kept}
+
+    return {**doc, "translations": {lang: moved(texts) for lang, texts in langs.items()}}
+
+
+def renamed_parameters(before: pd.DataFrame, after: pd.DataFrame) -> dict[str, str | None]:
+    """The parameters whose name the table changed, by the old one; None: the line was taken out."""
+    now = {i: row["name"] for i, row in _rows(after)}
+    return {row["name"]: now.get(i) for i, row in _rows(before) if now.get(i) != row["name"]}
+
+
 def range_frame(report: Report) -> pd.DataFrame:
     return pd.DataFrame([{"start": r.start, "end": r.end, "field": r.field} for r in report.ranges],
                         columns=["start", "end", "field"]).astype("string")
@@ -193,7 +215,7 @@ def match_parameters(doc: Mapping[str, Any], missing: Sequence[str], unused: Seq
     key = parameters_key(doc)
     items = [p for p in doc.get(key) or [] if p.get(key_of(p, "name", "mapping")) not in unused]
     items += [{"name": n, "type": "string", "label": discover._label(n), "required": True} for n in missing]
-    out = {**doc, key: items}
+    out = {**carried(doc, "parameters", dict.fromkeys(unused)), key: items}
     for k in ("ranges", "rules", "customParametersFormType", "customParametersValidators"):
         if out.get(k):
             out[k] = [r for r in out[k] if not set(unused) & {v for v in r.values() if isinstance(v, str)}]
@@ -207,10 +229,19 @@ def field_gaps(report: Report, columns: Sequence[str]) -> tuple[list[str], list[
 
 
 def match_fields(doc: Mapping[str, Any], result: pd.DataFrame, new: Sequence[str], gone: Sequence[str]) -> Doc:
-    """``doc`` with a field drafted for each ``new`` column of ``result``, without those ``gone``."""
+    """``doc`` with a field drafted for each ``new`` column of ``result``, without those ``gone``. One column in the place of
+    another, of the same type, is the same one renamed: it keeps its translations."""
     key = fields_key(doc)
-    kept = [f for f in doc.get(key) or [] if f.get(key_of(f, "name", "mapping")) not in gone]
-    return {**doc, key: kept + [discover.draft_field(c, discover.infer_type(result[c])) for c in new]}
+    items = doc.get(key) or []
+    names = [f.get(key_of(f, "name", "mapping")) for f in items]
+    kept = [f for f, n in zip(items, names, strict=True) if n not in gone]
+    drafted = [discover.draft_field(c, discover.infer_type(result[c])) for c in new]
+    now: dict[str, str | None] = dict.fromkeys(gone)
+    if len(new) == len(gone) == 1:
+        at = names.index(gone[0])
+        if list(result.columns).index(new[0]) == at and items[at].get("type", "string") == drafted[0]["type"]:
+            now[gone[0]] = new[0]
+    return {**carried(doc, "fields", now), key: kept + drafted}
 
 
 def runs_differently(before: Report | None, after: Report) -> bool:

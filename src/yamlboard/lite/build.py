@@ -151,7 +151,7 @@ def _crawl_files(out: Path, url: str) -> None:
     (out / "llms.txt").write_text(
         f"# yamlboard\n\n> SQL reports declared in YAML, served as a self-service Streamlit dashboard: a query, and per "
         "column what readers may filter, group and aggregate. Python, MIT, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, "
-        "BigQuery, SQL Server, Oracle, MariaDB and SQLite; CSV, Parquet, "
+        "BigQuery, Redshift, SQL Server, Oracle, MariaDB, MySQL, ClickHouse, Trino and SQLite; Excel, CSV, Parquet, "
         "JSON and log files too.\n\n"
         f"yamlboard lite ({url}) runs its file side in the browser: open a file, query it with SQL on DuckDB-WASM, "
         "chart it, draft a report.\n\n"

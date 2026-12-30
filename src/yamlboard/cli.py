@@ -147,6 +147,7 @@ def _validate(args: argparse.Namespace) -> int:
 
         unloaded = [f for f in map(ws.file_of, ws.errors) if f and f not in {r.path for r in ws.reports.values()}]
         errors += strict.report_problems(dict.fromkeys([*(r.path for r in ws.reports.values()), *unloaded]))
+        warnings += strict.missing_texts(ws.reports.values()) + strict.same_titles(ws.reports.values())
         wrong, notes, fine = strict.dashboard_problems(args.reports, ws.reports, unloaded)
         errors, warnings = errors + wrong, warnings + notes
         for name in fine:
@@ -237,15 +238,16 @@ def _alert(args: argparse.Namespace) -> int:
         print(f"error  {redact(str(e))}", file=sys.stderr)
         return alerts.CHECK_FAILED
     try:
-        code = alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select,
+        code = alerts.run_alerts(ws.told(i18n.ENGLISH), found,  # as its own words are (docs/how-to/language.md)
+                                 args.state or alerts.STATE_FILE, args.dry_run, args.select,
                                  args.send_people_to)
     except OSError as e:
         print(f"error  the state file: {e}", file=sys.stderr)
         code = alerts.CHECK_FAILED
-    return _readers_alerts(args, ws, found, code)
+    return _readers_alerts(args, found, code)
 
 
-def _readers_alerts(args: argparse.Namespace, ws: Workspace, found: Channels, code: int) -> int:
+def _readers_alerts(args: argparse.Namespace, found: Channels, code: int) -> int:
     """The alerts people set on the board, when this is given its storage and `people` in channels.yml; the exit code of
     both. ``code``: that of the reports' alerts."""
     from yamlboard import alerts, reader_alerts_run

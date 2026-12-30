@@ -21,7 +21,7 @@ import pandas as pd
 
 from yamlboard import query as q
 from yamlboard import settings, times, url_state
-from yamlboard.i18n import tr
+from yamlboard.i18n import ENGLISH, tr
 from yamlboard.schema import READER_PREFIX, FieldDef, FieldType, LinkDef, Parameter, Report
 
 # A longer address makes no link: nginx refuses a request line past 8 kB as it comes (large_client_header_buffers), and
@@ -51,7 +51,8 @@ def problems(report: Report, reports: Mapping[str, Report]) -> list[str]:
         if f.link:
             target = reports.get(f.link.report)
             found = _problems(report, f.link, target)
-            if target and not _named_alone(target, reports):
+            if target and not all(_named_alone(target.told(lang), {k: r.told(lang) for k, r in reports.items()})
+                                  for lang in {ENGLISH, *target.translations}):
                 found.append(f"another report has the title of {target.id!r}: an address names a report by its title")
             out += [f"link of field {f.name!r}: {p}" for p in found]
     return out
