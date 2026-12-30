@@ -350,6 +350,12 @@ def board(speak, monkeypatch, tmp_path):
     return at
 
 
+def _address(at, key):
+    """What the page's address holds for ``key``. A single value is a text with Streamlit 1.69, a list before."""
+    held = at.query_params[key]
+    return [held] if isinstance(held, str) else list(held)
+
+
 def _views(at):
     at.segmented_control(key="sales:mode:advanced").set_value(["Chart", "Pivot", "Detail"]).run()
 
@@ -433,8 +439,8 @@ def test_a_link_made_in_one_language_opens_in_the_other(board, speak, lang, char
     assert not board.exception
     assert board.selectbox(key="sales:chart").value.value == "bar" and board.multiselect(key="sales:measures").value == ["avg_n"]
     # Its reader copies it in their own words.
-    assert board.query_params["sales:chart"] == ["Bar" if lang == "en" else "Barres"]
-    assert board.query_params["sales:measures"] == ["Average of «Orders»" if lang == "en" else "«Orders» (moyenne)"]
+    assert _address(board, "sales:chart") == ["Bar" if lang == "en" else "Barres"]
+    assert _address(board, "sales:measures") == ["Average of «Orders»" if lang == "en" else "«Orders» (moyenne)"]
 
 
 def test_two_measures_called_alike_are_both_picked(board, speak, tmp_path):
@@ -449,7 +455,7 @@ def test_two_measures_called_alike_are_both_picked(board, speak, tmp_path):
     assert not board.exception
     picker = board.multiselect(key="sales:measures")
     assert picker.value == ["avg_n", "mine_n"] and len(set(picker.options)) == len(picker.options)
-    assert board.query_params["sales:measures"] == both
+    assert _address(board, "sales:measures") == both
 
 
 @pytest.mark.parametrize(("lang", "given", "picked"), [
@@ -466,7 +472,7 @@ def test_a_link_made_before_a_name_was_repeated_keeps_its_measure(board, speak, 
     board.run()
     assert not board.exception
     assert board.multiselect(key="sales:measures").value == picked
-    assert board.query_params["sales:measures"][-1] == ("Average of «Orders» (n)" if lang == "en" else "«Orders» (moyenne) (n)")
+    assert _address(board, "sales:measures")[-1] == ("Average of «Orders» (n)" if lang == "en" else "«Orders» (moyenne) (n)")
 
 
 def test_an_address_with_no_measure_picked_is_kept(board, speak):
