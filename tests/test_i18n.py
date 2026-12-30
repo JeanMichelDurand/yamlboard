@@ -469,6 +469,14 @@ def test_a_link_made_before_a_name_was_repeated_keeps_its_measure(board, speak, 
     assert board.query_params["sales:measures"][-1] == ("Average of «Orders» (n)" if lang == "en" else "«Orders» (moyenne) (n)")
 
 
+def test_an_address_with_no_measure_picked_is_kept(board, speak):
+    speak("fr")
+    board.query_params.update({"report": "«Sales»", "sales:measures": "", "sales:chart": ""})
+    board.run()
+    assert not board.exception
+    assert board.multiselect(key="sales:measures").value == [] and board.selectbox(key="sales:chart").value.value == "column"
+
+
 def test_a_link_that_names_nothing_opens_the_report_s_own_view(board, speak):
     speak("fr")
     board.query_params.update({"report": "«Sales»", "sales:chart": "Nope", "sales:measures": "Nope"})

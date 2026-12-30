@@ -161,7 +161,7 @@ def _reworded(key: str, *names: Callable[[], Mapping[Any, str]]) -> bool:
     if key in st.session_state or key not in st.query_params:
         return False
     given, labels = st.query_params.get_all(key), names[0]()
-    if set(given) <= set(labels.values()):
+    if set(given) <= {"", *labels.values()}:  # empty: nothing picked, which is kept
         return False
     meant: dict[str, Any] = {}
     for option, text in labels.items():
