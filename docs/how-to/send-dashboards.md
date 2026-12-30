@@ -96,6 +96,7 @@ that the provider disabled.
 
 - **To stop someone at once, change `access.yml`**: take them out of `allow`, or out of the right or the reader rule. It is read
   at each sending.
+- The most recent sign-in counts. A browser still open on an older one does not bring back what it gave.
 - To shorten the delay, set `sign_in_days` on the channel, 1 to 30. People who open the board less often then receive nothing:
 
     ```yaml

@@ -399,6 +399,38 @@ def test_rights_are_read_again_at_each_run(world, smtp):
 
 
 @pg
+def test_an_older_browser_does_not_bring_rights_back(world, smtp):
+    world.now = NOW - timedelta(days=20)
+    world.sign_in(person("ana", "g-pay", "g-all"))
+    world.now = NOW
+    ana = world.sign_in(person("ana", "g-all"))
+    world.now = NOW - timedelta(days=20)
+    world.sign_in(person("ana", "g-pay", "g-all"))  # the first browser again, still on its own sign-in
+    world.now = NOW
+    known = world.kept.owner(ana)
+    assert known.signed_in == NOW and known.reader.groups == {"g-all"}
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
+    assert world.send() == 0 and "Pay" not in body(smtp.sent[0])
+
+
+@pg
+def test_an_address_leaves_with_its_person(world):
+    ana, ben = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
+    world.sign_in(person("cat"))
+    m = world.kept.ask(ana, FILE, "Week", ["ana@example.com", "ben@example.com", "cat@example.com"], When(Every.DAY, 10))
+    for who in ("ben", "cat"):
+        world.kept.dealt_with(m, f"{who}@example.com")
+    assert world.kept.everything()[0].done == ("ben@example.com", "cat@example.com")
+    world.kept.stop(ben, m.id)
+    assert world.kept.everything()[0].done == ("cat@example.com",)
+    world.kept.dealt_with(m, "ben@example.com")  # a run that had begun before ends its message
+    assert world.kept.everything()[0].done == ("cat@example.com",)
+    world.store.forget(Person(ISSUER, "cat"))
+    [now] = world.kept.everything()
+    assert now.done == () and now.to == ("ana@example.com",)
+
+
+@pg
 def test_a_dashboard_no_longer_shared_goes_to_its_owner_only(world, smtp):
     ana, _ = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
     e = world.store.save_dashboard(ana, dashboard({"report": "sales"}, name="Kept")).entry

@@ -41,9 +41,11 @@ class PostgresMailings:
 
     # --- the board
     def signed_in(self, who: Person, reader: access.Reader, at: datetime) -> None:
+        """Unless a later sign-in is known: another browser, still open on an older one, would bring back rights taken since."""
         with self._store._work() as conn:
             conn.execute(text("UPDATE yamlboard_people SET identity = CAST(:identity AS json), "
-                              "signed_in_at = CAST(:at AS timestamp) AT TIME ZONE 'UTC' WHERE id = :id"),
+                              "signed_in_at = CAST(:at AS timestamp) AT TIME ZONE 'UTC' WHERE id = :id AND "
+                              "(signed_in_at IS NULL OR signed_in_at <= CAST(:at AS timestamp) AT TIME ZONE 'UTC')"),
                          {"id": self._store._person(conn, who), "identity": mailings.dump_reader(reader), "at": at})
 
     def sent_by(self, who: Person) -> list[Mailing]:
@@ -82,7 +84,8 @@ class PostgresMailings:
             binds = {"id": store.valid_id(id), "me": me, "email": (who.email or "").lower()}
             conn.execute(text("DELETE FROM yamlboard_mailings WHERE id = :id AND (owner_id = :me OR recipients = "
                               "ARRAY[CAST(:email AS text)])"), binds)
-            conn.execute(text("UPDATE yamlboard_mailings SET recipients = array_remove(recipients, :email) "
+            conn.execute(text("UPDATE yamlboard_mailings SET recipients = array_remove(recipients, :email), "
+                              "done = array_remove(done, :email) "
                               "WHERE id = :id AND owner_id <> :me"), binds)
 
     # --- `yamlboard send`
@@ -110,9 +113,10 @@ class PostgresMailings:
 
     def dealt_with(self, m: Mailing, email: str) -> None:
         """``email`` needs no message more for this time, and the claim lasts longer. Even when another run has taken it
-        over meanwhile, which then writes to the others only."""
+        over meanwhile, which then writes to the others only. Not when they left the mailing: their address is not kept."""
         with self._store._work() as conn:
-            conn.execute(text("UPDATE yamlboard_mailings SET done = array_append(array_remove(done, :email), :email), "
+            conn.execute(text("UPDATE yamlboard_mailings SET done = CASE WHEN :email = ANY(recipients) THEN "
+                              "array_append(array_remove(done, :email), :email) ELSE array_remove(done, :email) END, "
                               "claimed_at = CASE WHEN claimed_by = :run THEN now() ELSE claimed_at END WHERE id = :id"),
                          {"id": m.id, "email": email, "run": self._run})
 

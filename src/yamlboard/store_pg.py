@@ -480,8 +480,9 @@ class PostgresStore:
         mailings of others, and one left with nobody goes."""
         conn.execute(text(
             "WITH gone AS (SELECT array_agg(lower(email)) AS emails FROM yamlboard_people WHERE id = ANY(:ids) AND email <> '') "
-            "UPDATE yamlboard_mailings SET recipients = ARRAY(SELECT r FROM unnest(recipients) r WHERE r <> ALL(gone.emails)) "
-            "FROM gone WHERE recipients && gone.emails"), {"ids": list(ids)})
+            "UPDATE yamlboard_mailings SET recipients = ARRAY(SELECT r FROM unnest(recipients) r WHERE r <> ALL(gone.emails)), "
+            "done = ARRAY(SELECT r FROM unnest(done) r WHERE r <> ALL(gone.emails)) "
+            "FROM gone WHERE recipients && gone.emails OR done && gone.emails"), {"ids": list(ids)})
         conn.execute(text("DELETE FROM yamlboard_mailings WHERE recipients = '{}'"))
         conn.execute(text("DELETE FROM yamlboard_dashboards WHERE owner_id = ANY(:ids) AND (:all OR NOT shared)"),
                      {"ids": list(ids), "all": shared_too})
