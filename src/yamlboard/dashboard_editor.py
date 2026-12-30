@@ -185,6 +185,7 @@ const ICONS = {
   line: '<path d="M2 12l4-5 3 3 5-7" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   area: '<path d="M2 14V10l4-4 3 3 5-6v11z"/>',
   pie: '<path d="M7 3a6 6 0 1 0 6 6H7z"/><path d="M9 1.5V7h5.5A6 6 0 0 0 9 1.5z" opacity=".6"/>',
+  kpi: '<path d="M2 3h12v10H2z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 10l2-2 1.5 1.5L11 6.5" fill="none" stroke="currentColor" stroke-width="1.4"/>',
   report: '<path d="M3 2h10v12H3zM5 5h6M5 8h6M5 11h4" fill="none" stroke="currentColor" stroke-width="1.4"/>',
 }
 const SCALE = 0.3       // a card's height for a chart's: 320 pixels show as 96
@@ -599,7 +600,7 @@ def _kinds() -> dict[str, str]:
     out = {}
     for c in ChartType:
         shape, _, stack = c.value.partition("-")
-        out[c.value] = before[stack] + shape if stack else shape.capitalize()
+        out[c.value] = "KPI cards" if c.cards else before[stack] + shape if stack else shape.capitalize()
     return out
 
 

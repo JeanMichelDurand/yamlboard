@@ -32,7 +32,7 @@ def _days(text: str) -> int:
 
 def add_options(p: argparse.ArgumentParser) -> None:
     """The storage's options of ``yamlboard run``."""
-    p.add_argument("--store", metavar="URL", help=URL_HELP + ". The tables are made; the board does not use them yet")
+    p.add_argument("--store", metavar="URL", help=URL_HELP + ": each person's reports reopen as they left them, on any machine")
     _keep_option(p)
 
 
@@ -117,7 +117,7 @@ def at_start(args: argparse.Namespace, env: dict[str, str]) -> int:
         return _say(f"warning: the board starts without its storage: {type(e).__name__}", 0)  # its text may quote a secret
     finally:
         opened.close()  # the board is another process: this one only waits for it
-    return _say(f"the storage's tables are ready ({opened.shown}). The board of this version does not use them yet", 0)
+    return _say(f"the storage is ready ({opened.shown}): each person's reports reopen as they left them", 0)
 
 
 def _say(message: str, code: int) -> int:

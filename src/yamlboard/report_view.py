@@ -22,6 +22,7 @@ from yamlboard import (
     export,
     gantt,
     graphs,
+    kpi,
     local_settings,
     logs,
     maps,
@@ -273,7 +274,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         type="tertiary", help="Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
         "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened.",
     )
-    tools.button(":material/restart_alt:", key=f"yb:defaults:{rid}", on_click=local_settings.forget, args=(rid,),
+    kept = rid in st.session_state.get(local_settings.RESTORED, [])  # in words when the report is not as its YAML has it
+    tools.button(":material/restart_alt:" + (" Report's own view" if kept else ""), key=f"yb:defaults:{rid}",
+                 on_click=source.forget or local_settings.forget, args=(rid,),
                  type="tertiary", help="Back to the report's defaults: its view as its YAML sets it")
     with tools.popover(":material/folder_open:", help="Open a saved view", type="tertiary"):
         st.file_uploader("Open a saved view", type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
@@ -475,7 +478,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                if (v != "Map" or report.map) and (v != "Graph" or report.graph) and (v != "Gantt" or report.gantt)]
     picked = top.segmented_control(  # one key per mode: the basic one has no pivot to keep
         "View", offered, selection_mode="multi",
-        default=["Gantt"] if report.gantt and not view.rows else ["Graph"] if report.graph and not view.rows else ["Map"] if report.map and not view.rows
+        default=["Chart"] if view.chart.cards else ["Gantt"] if report.gantt and not view.rows else ["Graph"] if report.graph and not view.rows else ["Map"] if report.map and not view.rows
         else ["Pivot"] if advanced and not view.rows else ["Chart"],
         key=f"{rid}:mode:{'advanced' if advanced else 'basic'}", help="Pick several to stack them, top to bottom.", **KEEP,
     )
@@ -502,13 +505,14 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     chosen: list[q.Measure] = []
     hide_partial = False
     if aggregated:
-        row_picked = top.selectbox(
-            "Group rows by", row_fields,
-            index=row_fields.index(view.rows[0]) if view.rows and view.rows[0] in row_fields else None,
-            format_func=title, placeholder="None", key=f"{rid}:row", width=200, **URL,
-        )
-        col_picked = None
-        if not (kind and kind.one_dimension):  # a pie's only dimension is its slices: no split, and none kept
+        row_picked = col_picked = None
+        if not (kind and kind.cards):  # cards: the whole period, no group
+            row_picked = top.selectbox(
+                "Group rows by", row_fields,
+                index=row_fields.index(view.rows[0]) if view.rows and view.rows[0] in row_fields else None,
+                format_func=title, placeholder="None", key=f"{rid}:row", width=200, **URL,
+            )
+        if not (kind and (kind.one_dimension or kind.cards)):  # a pie's only dimension is its slices: no split, and none kept
             col_picked = top.selectbox(
                 "Split columns by", col_fields, index=col_fields.index(view.columns[0]) if view.columns else None,
                 format_func=title, placeholder="None", key=f"{rid}:col", width=200, **URL,
@@ -758,6 +762,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         df = df.head(q.MAX_GROUPS)
         # PostgreSQL returns sum and avg of integers as NUMERIC, which pandas keeps as Decimal objects.
         df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in chosen})
+        if "Chart" in modes and kind.cards:
+            was = kpi.compare(report, dialect, url, params, filters, chosen, cmap,
+                              lambda at, s: fetch(at, s.sql, s.binds), source.errors)
         x, color = (rows[0] if rows else None), (columns[0] if columns else None)
         charted = "Chart" in modes and x is not None
         shown = chosen[:1] if kind and kind.one_dimension else chosen  # the chart's measures: a pie shows one
@@ -806,14 +813,16 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             return df
 
         with st.container(border=True):
-            card_header(heading, f"{len(df):,} groups" + (f" · {len(filters)} filters" if filters else "")
-                        + (f" · {hidden:,} partial hidden" if hidden else ""), df,
+            card_header(heading, ("Whole period" if kind and kind.cards else f"{len(df):,} groups")
+                        + (f" · {len(filters)} filters" if filters else "") + (f" · {hidden:,} partial hidden" if hidden else ""), df,
                         "aggregate", st, chart_tools if charted else None, view="Chart" if "Chart" in modes else None)
             if truncated:
                 st.warning(f"More than {q.MAX_GROUPS:,} groups: showing the first {q.MAX_GROUPS:,}. "
                            "Use a coarser grain or a filter.", icon=":material/warning:")
             if "Chart" in modes:
-                if not rows and not columns:
+                if kind.cards:
+                    kpi.show(report, chosen, kpi.values(df, chosen), was, fmt)
+                elif not rows and not columns:
                     tiles = st.container(horizontal=True)
                     for m in chosen:
                         value = df[m.alias].iloc[0] if len(df) else None
@@ -1034,6 +1043,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             source.recheck(given)
         with logs.context(report=rid, view="Detail"):  # a fragment rerun calls this alone, outside show's context
             detail_rows()
+        if source.drawn:
+            source.drawn(rid)
 
     def detail_rows() -> None:
         page_key = f"{rid}:page"

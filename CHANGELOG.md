@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **KPI cards.** `chart: kpi` shows each measure as one number over the whole period, and its change since the period
+  before, on a report and in a dashboard cell. A measure's `good: up` or `good: down` colours its change. See
+  `docs/concepts/views.md`.
 - **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
   lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
   `docs/concepts/views.md`.
@@ -15,6 +18,11 @@
   tables that will keep each person's report settings and dashboards, and `yamlboard store
   upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
   on PostgreSQL 16 and 17 on one machine only. See `docs/how-to/storage.md`.
+- **Each person's reports reopen as they left them, on any machine.** `yamlboard run DIR --store URL` keeps it in
+  PostgreSQL, for a board with sign-in: chart, grouping, filters, colours, period, the last report and the mode.
+  `yamlboard store upgrade|status|downgrade|purge|forget` manages the tables, which will also hold personal and shared
+  dashboards. Without `--store`, nothing changes. Tried on PostgreSQL 16 and 17 on one machine only. See
+  `docs/how-to/storage.md`.
 - **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
   foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
   wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
@@ -43,6 +51,9 @@
   replicas behind a proxy that a reader who reconnects keeps their session.
 - A page says how many readers one replica holds, as measured: response times, CPU and memory from 1 to 60 readers. See
   `docs/reference/load.md`; `tests/load/load.py` measures it on your machine.
+- **Each release can be verified.** The wheel, the source archive, the executables and the container image carry a signed
+  proof of the workflow that built them, and a list of their components (CycloneDX, SPDX) for vulnerability scanners. See
+  `docs/how-to/verify-release.md`. The wheel and the source archive are attached to the GitHub release again.
 
 ### Fixed
 - A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is

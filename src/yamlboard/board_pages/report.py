@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import streamlit as st
 
-from yamlboard import board, drafts, editing, local_settings, report_editor, report_view
+from yamlboard import board, drafts, editing, report_editor, report_state, report_view
 from yamlboard.board import reports_dir, workspace
 from yamlboard.schema import Report
 
@@ -33,8 +34,8 @@ def _tagged(offered: list[Report]) -> list[Report]:
     return [r for r in offered if not picked or r.id == now or picked & {t.casefold() for t in r.tags}]
 
 
-# Each report as it was left in this browser: read once a session, before anything is drawn; written on every run.
-local_settings.read(ws.reports, str(reports_dir()))
+# Each report as its reader left it, in the board's storage or in this browser: read before anything is drawn.
+report_state.start(ws.reports, str(reports_dir()))
 
 report_editor.after_save(ws.reports)
 
@@ -65,11 +66,7 @@ with st.sidebar:
     if board.can_import():
         with st.expander("Import another folder", icon=":material/folder_open:"):
             board.import_folder()
-    local_settings.write(ws.reports, rid, str(folder))
-
-if st.session_state.pop(local_settings.NOTICE, False) and rid in st.session_state.get(local_settings.RESTORED, []):
-    st.toast("Opened as you left it in this browser. :material/restart_alt: goes back to the report's defaults.",
-             icon=":material/history:")
+    report_state.follow(ws.reports, rid, advanced, str(folder))
 
 
 def _buttons(slot: Any) -> None:
@@ -79,4 +76,6 @@ def _buttons(slot: Any) -> None:
 
 
 report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown
-report_view.show(report, ws.url(report), ws.reports, advanced, board.SOURCE, actions=_buttons)
+with report_state.kept(report):
+    report_view.show(report, ws.url(report), ws.reports, advanced,
+                     replace(board.SOURCE, drawn=report_state.drawn, forget=report_state.forget), actions=_buttons)

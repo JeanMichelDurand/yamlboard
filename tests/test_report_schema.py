@@ -136,6 +136,7 @@ PLACES = {
     "ViewFilter": (lambda n: {**BASE, "view": {"filters": [n]}}, {"field": "a"}),
     "AxisDef": (lambda n: {**BASE, "view": {"axes": {"primary": n}}}, {}),
     "ShareDef": (lambda n: {**BASE, "result_columns": ["a"], "view": {"columns": ["a"], "share": n}}, {"values": ["x"]}),
+    "KpiDef": (lambda n: {**BASE, "view": {"kpi": n}}, {}),
     "MapDef": (lambda n: {**BASE, "map": n}, {"lat": "a", "lon": "a"}),
     "DataTest": (lambda n: {**BASE, "tests": [n]}, {"not_null": ["a"]}),
     "AsReader": (lambda n: {**BASE, "tests": [{"row_count": {"max": 0}, "reader": n}]}, {"email": "a@example.com"}),
