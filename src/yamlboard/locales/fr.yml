@@ -214,6 +214,7 @@
 "{n} not applied": "{n} non appliqué(s)"
 "{n} skipped": "{n} laissé(s) de côté"
 "{start} to {end}": "{start} au {end}"
+"{low} to {high}": "{low} à {high}"
 
 # report.py
 "Adds the pivot view and the SQL of each result.": "Ajoute le tableau croisé et le SQL de chaque résultat."
@@ -492,6 +493,7 @@
 "Your sign-in vouches for no email address: nothing can be sent for you.": "Votre connexion ne garantit aucune adresse e-mail : rien ne peut être envoyé pour vous."
 "every day at {time} UTC": "tous les jours à {time} UTC"
 "every {day} at {time} UTC": "chaque {day} à {time} UTC"
+"on day 1 of each month at {time} UTC": "le 1er de chaque mois à {time} UTC"
 "on day {day} of each month at {time} UTC": "le {day} de chaque mois à {time} UTC"
 "once": "une fois"
 "{n} addresses: {most} at most.": "{n} adresses : {most} au plus."

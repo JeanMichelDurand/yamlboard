@@ -45,6 +45,7 @@ except audit.AuditError as e:  # asked for and not writable: no trail, no app
 if frame is not None:
     board.ask_application()  # before `gate`, which stops the page of a reader it does not know yet
     board.gate(frame=True)
+    ui.speak()
     frame.run()
     st.stop()
 board.gate()  # access.yml in the reports' folder: sign the reader in, or stop here

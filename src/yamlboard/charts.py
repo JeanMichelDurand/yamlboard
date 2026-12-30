@@ -918,8 +918,8 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     titles = split_titles(kind, report, measures, sides)
     _, values = legend(df, kind, report, x, color, x_grain, color_grain)
     names = {m.alias: measure_label(report, m) for m in others}
-    hues = dict(zip(names.values(), over_palette(report, others, palette(report, color, values, colors).values(),
-                                                 measure_colors).values(), strict=True))
+    by_key = over_palette(report, others, palette(report, color, values, colors).values(), measure_colors)
+    hues = {names[m.alias]: by_key[measure_key(report, m)] for m in others}  # two may have one label: one colour then
 
     split = _build(df[[x, color, first.alias]], kind, report, x, first, color, x_grain, color_grain, colors, fmt,
                    legend_width, order, sides[first.alias])
@@ -1014,7 +1014,8 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     across = kind in BARS
     percent = kind in PERCENT
     names = {m.alias: measure_label(report, m) for m in measures}
-    hues = palette(report, MEASURE, [measure_key(report, m) for m in measures], colors)
+    by_key = palette(report, MEASURE, [measure_key(report, m) for m in measures], colors)
+    hues = {names[m.alias]: by_key[measure_key(report, m)] for m in measures}  # two may have one label: one colour then
     drawn = marks(kind, measures, fmt)
     sides = {a: fmt.axis_of(a) for a in names}
     if len(set(sides.values())) < 2:  # a secondary axis needs a primary one
@@ -1036,7 +1037,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     columns = [names[a] for a, mk in drawn.items() if mk in (ChartType.COLUMN, ChartType.BAR)]
     side_by_side = len(columns) > 1 and not kind.stacked
     color = alt.Color(f"{MEASURE}:N", title=None, legend=fit_legend(list(names.values()), legend_width),
-                      scale=alt.Scale(domain=list(names.values()), range=list(hues.values())))
+                      scale=alt.Scale(domain=list(hues), range=list(hues.values())))
     on_time = x_type == "T"
     tooltip = [alt.Tooltip(f"{DATE}:N" if on_time else f"{x}:{x_type}", title=fields[x].title),
                alt.Tooltip(f"{MEASURE}:N", title=tr("Measure")), alt.Tooltip(f"{VALUE}:Q", title=tr("Value"))]

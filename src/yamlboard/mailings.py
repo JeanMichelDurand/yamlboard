@@ -56,7 +56,8 @@ class When:
         return {Every.ONCE: tr("once"), Every.DAY: tr("every day at {time} UTC", **at),
                 Every.WEEKDAY: tr("Monday to Friday at {time} UTC", **at),
                 Every.WEEK: tr("every {day} at {time} UTC", day=known(DAYS[self.day % 7]), **at),
-                Every.MONTH: tr("on day {day} of each month at {time} UTC", day=self.day, **at)}[self.every]
+                Every.MONTH: tr("on day 1 of each month at {time} UTC", **at) if self.day == 1 else
+                tr("on day {day} of each month at {time} UTC", day=self.day, **at)}[self.every]
 
     def next(self, after: datetime) -> datetime | None:
         """The first time later than ``after`` (naive UTC); None: it was for once."""

@@ -403,7 +403,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if f.op in ("between", "not_between"):
             lo, hi = f.values
             values = tr("{names} and {last}", names="…" if lo is None else lo, last="…" if hi is None else hi)
-        return known(OP_LABELS[f.op]).replace("{field}", fields[f.field].title).replace("{values}", values)
+        return known(OP_LABELS[f.op], field=fields[f.field].title, values=values)
 
 
     def filtered() -> str:
@@ -550,7 +550,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     col_fields = [f.name for f in fields.values() if f.groupable_columns]
     measures = settings.measures(report)
     view = report.view
-    if any([_reworded(f"{rid}:chart", {c: functools.partial(charts.chart_name, c) for c in ChartType}),
+    if not source.framed and any([_reworded(f"{rid}:chart", {c: functools.partial(charts.chart_name, c) for c in ChartType}),
             _reworded(f"{rid}:measures", {a: functools.partial(measure_label, report, m) for a, m in measures.items()})]):
         st.rerun()  # a control reads the address as it was when the run began
 

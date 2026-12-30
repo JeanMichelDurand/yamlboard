@@ -142,10 +142,11 @@ def mark(text: str) -> str:
     return text
 
 
-def known(text: str) -> str:
+def known(text: str, /, **values: Any) -> str:
     """A text given to ``mark``, in the reader's language."""
     lang = language()
-    return OPEN + text + CLOSE if lang == PSEUDO else catalog(lang).get(text, text)
+    text = _fill(text if lang == PSEUDO else catalog(lang).get(text, text), values)
+    return OPEN + text + CLOSE if lang == PSEUDO else text
 
 
 def within(label: str) -> str:

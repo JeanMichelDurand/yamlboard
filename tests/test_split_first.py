@@ -135,6 +135,35 @@ def test_vega(kind, second):
     assert len(lines) == 2
 
 
+@pytest.mark.parametrize("plotly", [False, True])
+@pytest.mark.parametrize("color", ["cat", None])
+def test_two_measures_with_one_label(plotly, color):
+    """Nothing refuses two fields with one label: the chart draws, one colour for that label."""
+    if plotly:
+        pytest.importorskip("plotly")
+        from yamlboard import charts_plotly as engine
+    else:
+        engine = charts
+    raw = json.loads(json.dumps(YAML))
+    raw["fields"][2]["label"] = raw["fields"][3]["label"] = "Same"
+    raw["fields"][3]["measures"] = ["avg"]
+    raw["view"]["measures"] = [{"field": "*"}, {"field": "hours", "aggregation": "avg"}, {"field": "person", "aggregation": "avg"}]
+    report = Report.model_validate(raw)
+    measures = q.view_measures(report)
+    base = SPLIT if color else TOTALS.assign(**{ROWS.alias: [4, 2]})
+    df = base.assign(**{m.alias: [float(i) for i in range(len(base))] for m in measures[1:]})
+    made = engine.build(df, ChartType.COLUMN, report, "day", measures, color, Grain.MONTH)
+    spec = made.to_dict() if engine is charts else made.to_plotly_json()
+    if engine is charts:
+        for leaf in leaves(spec):
+            for channel in leaf.get("encoding", {}).values():
+                scale = channel.get("scale", {}) if isinstance(channel, dict) else {}
+                if "domain" in scale and "range" in scale:
+                    assert len(scale["domain"]) == len(scale["range"]) == len(set(scale["domain"]))
+    else:
+        assert sum(str(t.get("name")).lower().endswith("same") for t in spec["data"]) == 2
+
+
 def test_unsplit_columns_on_two_axes_take_clicks_on_one_layer():
     """Vega stopped at "Duplicate signal name", and drew nothing."""
     df = TOTALS.assign(**{ROWS.alias: [4, 2]})

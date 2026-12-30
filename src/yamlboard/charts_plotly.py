@@ -315,8 +315,8 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     across = kind in charts.BARS
     percent = kind in charts.PERCENT
     names = {m.alias: charts.measure_label(report, m) for m in measures}
-    hues = dict(zip(names, charts.palette(report, charts.MEASURE, [charts.measure_key(report, m) for m in measures],
-                                          colors).values(), strict=True))
+    by_key = charts.palette(report, charts.MEASURE, [charts.measure_key(report, m) for m in measures], colors)
+    hues = {m.alias: by_key[charts.measure_key(report, m)] for m in measures}
     drawn = charts.marks(kind, measures, fmt)
     sides = {a: fmt.axis_of(a) for a in names}
     if len(set(sides.values())) < 2:  # a secondary axis needs a primary one

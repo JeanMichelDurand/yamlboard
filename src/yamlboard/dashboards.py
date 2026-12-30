@@ -685,13 +685,14 @@ def filter_text(f: q.Filter, report: Report) -> str:
         return f"{title}: " + (tr("{start} to {end}", start=name, end=day) if day else name)
     if f.op in ("between", "not_between") and len(f.values) == 2:
         lo, hi = f.values
-        span = (tr("{start} to {end}", start=_bound(lo), end=_bound(hi)) if lo is not None and hi is not None else
+        span = ((tr("{start} to {end}", start=_bound(lo), end=_bound(hi)) if isinstance(lo, date) else
+                 tr("{low} to {high}", low=_bound(lo), high=_bound(hi))) if lo is not None and hi is not None else
                 tr("from {start}", start=_bound(lo)) if lo is not None else tr("up to {end}", end=_bound(hi)))
         return tr("{field} not: {span}", field=title, span=span) if f.op == "not_between" else f"{title}: {span}"
     values = [_bound(v) for v in f.values]
     shown = ", ".join(values[:MAX_FILTER_VALUES]) + (f" +{len(values) - MAX_FILTER_VALUES}" if len(values) > MAX_FILTER_VALUES else "")
     word = _OP_WORDS.get(f.op)
-    return f"{title}: {shown}" if word is None else known(word).replace("{field}", title).replace("{values}", shown)
+    return f"{title}: {shown}" if word is None else known(word, field=title, values=shown)
 
 
 def chart_title(p: Plan, report: Report) -> str:
