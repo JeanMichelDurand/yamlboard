@@ -666,4 +666,5 @@ def test_a_joined_report_tested_as_a_reader_says_no_part_of_a_value(url, source,
     assert cli.main(["test", str(tmp_path)]) == 1
     out, err = capsys.readouterr()
     assert f"error {said}. Its text is left out" in out + err, out + err
-    assert "ana" not in out + err + caplog.text and "bbb" not in out + err + caplog.text
+    said = re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "", out + err + caplog.text)  # a run's id can hold "bbb"
+    assert "ana" not in said and "bbb" not in said

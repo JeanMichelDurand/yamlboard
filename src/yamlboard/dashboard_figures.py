@@ -18,12 +18,13 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from sqlalchemy.exc import ArgumentError
 
 from yamlboard import charts, dashboards, kept_dashboards, kpi, logs, times
 from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
 from yamlboard.dialects import Dialect
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, error_text, redact, run
+from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, redact, run
 from yamlboard.schema import ChartType, Report
 from yamlboard.sources import engine_at
 
@@ -121,16 +122,25 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
         return Panel(title, note="This chart cannot be shown.", failed=True)
     except DB_ERRORS as e:  # nor in the message: a value of someone else's row
         # Not its text: it can quote the row-level values of the person it is for. The run's own line of the log says more.
-        log.warning("report %s of the dashboard %s: %s, run %s", report.id, d.label, type(e).__name__, getattr(e, "run_id", "-"))
+        # What comes before any connection has no such line, and names only what is written in the files.
+        said = f"{type(e).__name__}, run {getattr(e, 'run_id', '-')}"
+        if not opened and not hasattr(e, "run_id") and isinstance(e, SourceSetupError | ArgumentError):
+            said = redact(error_text(e))
+        log.warning("report %s of the dashboard %s: %s", report.id, d.label, said)
         return Panel(title, note="This chart could not be read from its database.", failed=True)
     except Exception as e:  # noqa: BLE001 — a datasource that cannot be opened (a variable not set, a driver missing) is this chart's
         # An error met while reading rows, or while computing with them, can quote one: its text is written only when
         # the datasource was not open yet, else where it was.
-        at = traceback.extract_tb(e.__traceback__)[-1]
         said = (f"{type(e).__name__}, run {e.run_id}" if hasattr(e, "run_id") else
-                f"{type(e).__name__} at {Path(at.filename).name}:{at.lineno}" if opened else redact(error_text(e)))
+                f"{type(e).__name__} at {_line(e)}" if opened else redact(error_text(e)))
         log.warning("report %s of the dashboard %s: %s", report.id, d.label, said)
         return Panel(title, note="This chart could not be read from its database.", failed=True)
+
+
+def _line(e: Exception) -> str:
+    """The last line of ours that ``e`` went through, not pandas'."""
+    return [f"{Path(x.filename).name}:{x.lineno}" for x in traceback.extract_tb(e.__traceback__)
+            if Path(x.filename).is_relative_to(Path(__file__).parent)][-1]
 
 
 def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str, Any], place: q.Place, dialect: Dialect,

@@ -243,5 +243,21 @@ def test_an_emailed_chart_that_breaks_on_a_date_logs_where_never_the_value(tmp_p
     d = load_dashboard(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": [{"report": "r"}]}))
     (panel,) = panels(d, ws, {"groups": ("zorro",), "email": ()}, Reads())
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert panel.failed and len(warned) == 1 and "ValueError at " in warned[0], (panel, warned)
+    assert panel.failed and len(warned) == 1 and "ValueError at query.py:" in warned[0], (panel, warned)
     assert "10:17" not in warned[0] and "zorro" not in warned[0]
+
+
+@pytest.mark.parametrize(("url", "sources", "said"), [
+    ("nosuch://db/x", None, "nosuch"),
+    ("nosuch://db/x", {"a": {"datasource": "default", "sql": "select 1 as amount", "types": {"amount": "integer"}}}, "source 'a'"),
+    ("duckdb:///${YB_NOT_SET}", {"a": {"datasource": "default", "sql": "select 1 as amount", "types": {"amount": "integer"}}}, "YB_NOT_SET"),
+])
+def test_the_log_of_an_emailed_chart_says_why_its_datasource_is_not_opened(tmp_path, caplog, url, sources, said):
+    (tmp_path / "datasources.yml").write_text(f"default: {url}\n", encoding="utf-8")
+    raw = {"id": "r", "title": "R", "fields": [{"name": "amount", "type": "integer", "measures": ["max"]}],
+           "sql": "select * from a", "view": {"measures": [AMOUNT], "chart": "kpi"}}
+    (tmp_path / "r.yml").write_text(yaml.safe_dump(raw | ({"sources": sources} if sources else {})), encoding="utf-8")
+    d = load_dashboard(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": [{"report": "r"}]}))
+    (panel,) = panels(d, Workspace.open(tmp_path), {}, Reads())
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert panel.failed and said not in panel.note and said in warned[-1], (panel, warned)
