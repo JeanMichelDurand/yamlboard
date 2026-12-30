@@ -10,6 +10,9 @@
 ### Fixed
 - A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is
   made taller when they do not fit, scrolling in its place. Past 200 bars it keeps its height and leaves labels out.
+- After the database server closed idle connections (a restart, a timeout, a firewall), the next queries failed with
+  "terminating connection" or "Can't reconnect". A connection is now checked before it is used again, on PostgreSQL, MySQL,
+  MariaDB, Oracle and SQL Server: one more round trip a query. A query cut while it runs still fails, and is not run twice.
 
 ## 1.10.0 (2026-12-30)
 

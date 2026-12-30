@@ -53,6 +53,10 @@ A report can also [join several datasources](../how-to/join-datasources.md): a q
 
 A new database means one small class in `dialects.py`, the SQL fragments that differ.
 
+PostgreSQL, MySQL, MariaDB, Oracle and SQL Server connections stay open between queries. Each is checked before it is used
+again, one round trip to the server, and opened anew if the server closed it. A query cut while it runs fails, and is
+not run twice.
+
 A DuckDB file is opened for each statement and closed after it: an open connection locks the file against every
 other process, so the board never keeps a writer (a loader, a notebook) out between queries.
 
