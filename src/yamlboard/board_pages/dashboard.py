@@ -714,10 +714,16 @@ def chart_settings(cell: Cell) -> None:
             st.caption("One number per value, over the whole period, and its change since the period before.")
         elif plan.mode == "Chart":
             pick("Group by", "row", plan.row, [f.name for f in report.fields if f.groupable_rows], "Nothing: the total")
-            alone = plan.kind.one_dimension or len(plan.measures) > 1
+            several = len(plan.measures) > 1 and not plan.kind.one_dimension
+            if several:
+                state[k + "e:split_first"] = bool(plan.keys.get(f"{report.id}:split_first", report.view.split_first))
+                st.toggle("Split the first value", key=k + "e:split_first", on_change=change_view,
+                          args=(cell, "split_first", k + "e:split_first"), disabled=plan.row is None,
+                          help="The first value is split, and each other one is a line over it. Off: none is split.")
+            alone = plan.kind.one_dimension or (several and not (plan.row and state[k + "e:split_first"]))
             pick("Split by", "column", plan.column,
                  [f.name for f in report.fields if f.groupable_columns and f.name != plan.row], "Nothing", disabled=alone,
-                 help="One colour for each value. Not with several values shown, nor on a pie or a donut.")
+                 help="One colour for each value. With several values shown, of the first one; not on a pie or a donut.")
     with st.expander("Period and grain"):
         tune(cell, report, plan)
 
@@ -926,8 +932,8 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         if p.plan.mode == "Gantt":
             stmt = q.gantt_rows(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
             return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
-        stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
-                           limit=q.MAX_GROUPS + 1, columns_map=cmap)
+        stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns,
+                           p.plan.shown[:1] if p.plan.kept else p.plan.shown, limit=q.MAX_GROUPS + 1, columns_map=cmap)
         df = fetch(p.place, stmt.sql, stmt.binds, p.report.cache)
         if p.plan.kind.cards:
             return df, {"was": kpi.compare(
@@ -938,6 +944,10 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
                 span = q.extents(p.report, dialect, p.params, g, p.plan.filters, columns_map=cmap)
                 spans[g] = fetch(p.place, span.sql, span.binds, p.report.cache)
+        if p.plan.kept:  # the other measures, by row group alone
+            over = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, (), p.plan.shown[1:],
+                               limit=q.MAX_GROUPS + 1, columns_map=cmap)
+            spans["totals"] = fetch(p.place, over.sql, over.binds, p.report.cache)
         return df, spans
 
 
@@ -1013,8 +1023,8 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
         st.caption(said, unsafe_allow_html=True)
 
 
-def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
-    """The cell's chart in its slot, or the error its query met; the field it colours by and its values, when
+def draw(p: Pending, future: Future) -> list[tuple[str, list[str]]] | None:
+    """The cell's chart in its slot, or the error its query met; the fields it colours by, each with its values, when
     the dashboard can colour them (not a single series)."""
     report, plan = p.report, p.plan
     try:
@@ -1041,7 +1051,7 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     if truncated:
         st.caption(f":material/warning: The first {q.MAX_GROUPS:,} groups only: pick a coarser grain.")
     df = df.head(q.MAX_GROUPS)
-    df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown})
+    df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown if m.alias in df})
     if plan.kind.cards:
         with st.container(height=p.height, border=False):
             kpi.show(report, plan.shown, kpi.values(df, plan.shown), spans["was"], plan.fmt)
@@ -1059,9 +1069,16 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     x, color = rows[0], columns[0] if columns else None
     span = q.timeframe(report, x.field, p.params, plan.filters) if x.grain else None
     df, said = charts.add_share(df, plan.kind, report, x.field, plan.shown, color and color.field, plan.fmt, truncated)
-    filled = charts.fill(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain, plan.fmt.empty,
-                         span, trim=plan.fmt.trim_empty)
-    df = df if filled is None else filled
+    spans = dict(spans)
+    totals = spans.pop("totals", None)
+    if plan.kept:
+        totals = totals.assign(**{m.alias: pd.to_numeric(totals[m.alias]) for m in plan.shown[1:]})
+        df, _ = charts.fill_split(df, totals, plan.kind, report, x.field, plan.shown, color.field, x.grain, plan.fmt.empty,
+                                  span, trim=plan.fmt.trim_empty)
+    else:
+        filled = charts.fill(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain, plan.fmt.empty,
+                             span, trim=plan.fmt.trim_empty)
+        df = df if filled is None else filled
     if spans:  # the periods the result holds only part of, left out
         keep = pd.Series(True, index=df.index)
         for g, data in spans.items():
@@ -1069,13 +1086,16 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         df = df[keep]
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
+    mine = plan.colors.get(dim or charts.SERIES)
+    over = charts.over_palette(report, plan.shown[1:], charts.palette(report, dim, values, mine).values(),
+                               plan.colors.get(charts.MEASURE)) if plan.kept else {}
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
-                      color and color.grain, plan.colors.get(dim or charts.SERIES), fmt=plan.fmt,
+                      color and color.grain, mine, fmt=plan.fmt, measure_colors=over,
                       legend_width=p.width, height=p.height,
                       key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:chart"))
     for note in said:
         st.caption(note)
-    return (dim, values) if dim else None
+    return [(d, v) for d, v in ((dim, values), (charts.MEASURE, list(over))) if d and v]
 
 
 def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> None:
@@ -1135,8 +1155,8 @@ try:
     for future in as_completed(futures):
         p = futures[future]
         with p.slot.container(), shown_errors():
-            if (legend := draw(p, future)) is not None:
-                seen.setdefault(legend[0], {}).update(dict.fromkeys(legend[1]))
+            for field, values in draw(p, future) or ():
+                seen.setdefault(field, {}).update(dict.fromkeys(values))
 finally:
     gone.set()
     pool.shutdown(wait=False, cancel_futures=True)

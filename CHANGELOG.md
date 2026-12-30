@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Several measures with a split.** `view.split_first` splits the first measure and draws the others over it, each a line
+  of the row group's own value, on either axis; also on the page and in a dashboard chart's settings. Off by default:
+  existing reports are drawn as before, unsplit. See `docs/concepts/views.md`.
+
+### Fixed
+- Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
+
 ## 1.11.0 (2026-12-30)
 
 ### Added

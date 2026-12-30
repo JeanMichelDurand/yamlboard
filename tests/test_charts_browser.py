@@ -7,8 +7,11 @@ import subprocess
 import sys
 import time
 import urllib.request
+from urllib.parse import unquote
 
 import pytest
+
+from yamlboard import charts
 
 pytestmark = pytest.mark.browser
 REPORT = """id: r{n}
@@ -37,6 +40,13 @@ view:
 LABELS = """() => [...document.querySelectorAll('svg')].map(s => [...s.querySelectorAll('text')].filter(
   t => /^event/.test(t.textContent) && getComputedStyle(t).opacity !== '0').sort(
   (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map(t => t.textContent)).filter(l => l.length)"""
+
+# The middle of the tallest column of a colour: that of the second axis over "two".
+TALLEST = """hex => {
+  const rgb = 'rgb(' + [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ') + ')';
+  const box = [...document.querySelectorAll('svg path')].filter(p => getComputedStyle(p).fill === rgb).map(
+    p => p.getBoundingClientRect()).filter(b => b.height > 40).sort((a, b) => b.height - a.height)[0];
+  return box && [box.x + box.width / 2, box.y + box.height / 2]}"""
 
 
 @pytest.fixture(params=["vega", "plotly"])
@@ -89,7 +99,7 @@ def test_every_bar_of_a_dashboard_chart_has_its_label_highest_first(board):
         assert names == [f"event {i:02}" for i in sorted(range(n), key=lambda i: -((i * 37) % 23 + 1))]
 
 
-def test_columns_on_two_axes_are_drawn(board):
+def test_columns_on_two_axes_are_drawn_and_one_of_the_second_filters(board):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
@@ -97,4 +107,11 @@ def test_columns_on_two_axes_are_drawn(board):
         page = browser.new_page()
         page.goto(f"{board}/?report=Two%20axes")
         page.locator("svg text", has_text="two").first.wait_for(timeout=30_000)
+        until, at = time.monotonic() + 30, None
+        while not at and time.monotonic() < until:
+            page.wait_for_timeout(100)
+            at = page.evaluate(TALLEST, charts.PALETTE[2])
+        assert at, "no column on the second axis"
+        page.mouse.click(*at)
+        page.wait_for_url(lambda url: '"values":["two"]' in unquote(url).replace(" ", ""), timeout=30_000)
         browser.close()

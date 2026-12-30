@@ -432,6 +432,11 @@ class Plan:
         """The chart's measures: a pie shows the first."""
         return self.measures[:1] if self.kind.one_dimension else self.measures
 
+    @property
+    def kept(self) -> bool:
+        """The first measure is split, and the others drawn over it (``charts.keeps_split``)."""
+        return charts.keeps_split(self.kind, self.measures, self.column)
+
     def groups(self) -> tuple[list[q.Group], list[q.Group]]:
         rows = [q.Group(self.row, self.grains.get(self.row))] if self.row else []
         columns = [q.Group(self.column, self.grains.get(self.column))] if self.column else []
@@ -597,7 +602,8 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     row = setting("row", view.rows[0] if view.rows else None)
     offered = settings.measures(report)
     measures = [offered[a] for a in setting("measures", settings.default_measures(report))]
-    column = None if kind.one_dimension or kind.cards or len(measures) > 1 else setting("col", view.columns[0] if view.columns else None)
+    alone = len(measures) > 1 and not (row and setting("split_first", view.split_first))  # several measures, none split
+    column = None if kind.one_dimension or kind.cards or alone else setting("col", view.columns[0] if view.columns else None)
     if column == row:
         column = None
     filters = setting("filters", settings.view_filters(report))

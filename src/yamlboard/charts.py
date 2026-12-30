@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -80,6 +80,9 @@ ADDITIVE = (Aggregation.COUNT, Aggregation.COUNT_DISTINCT, Aggregation.SUM)
 LINE, PART, WHOLE = "__line", "__part", "__whole"
 LINE_COLUMNS = (LINE, PART, WHOLE)
 LINE_NAME = "__line_name"  # the line's name, on the same rows
+# A chart that keeps its split with several measures (``keeps_split``): what marks the rows of the other measures, one
+# per row group, and the selection a click on their points makes.
+WHOLE_ROW, ROW_CLICK = "__whole_row", "click_row"  # the mark: the measure's name
 SHARE_CHARTS = (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
 SUMMED = (Aggregation.COUNT, Aggregation.SUM)
 LINE_COLOR = "#C2185B"  # not one of the palette's
@@ -126,11 +129,14 @@ def title(report: Report, measure: q.Measure | Sequence[q.Measure], x: str | Non
     def name(f: str, g: Grain | None) -> str:
         return fields[f].title + (f" ({g.value})" if g else "")
 
-    text = _and([measure_label(report, m) for m in _measures(measure)])
+    labels = [measure_label(report, m) for m in _measures(measure)]
+    text = _and(labels[:1] if color else labels)
     if x:
         text += f" by {name(x, x_grain)}"
     if color:
         text += f", split by {name(color, color_grain)}"
+        if labels[1:]:
+            text += f", with {_and(labels[1:])}"
     return text
 
 
@@ -172,13 +178,25 @@ def several(kind: ChartType, measures: Sequence[q.Measure]) -> bool:
     return len(measures) > 1 and not kind.one_dimension
 
 
+def keeps_split(kind: ChartType, measures: Sequence[q.Measure], color: str | None) -> bool:
+    """Whether the chart splits its first measure by ``color`` and draws the others over it, each a series of the row
+    group's own value (``view.split_first``). Their numbers come from a statement grouped by the row group alone: an
+    average, a median or a distinct count is not the sum of its parts' (``fill_split``)."""
+    return color is not None and several(kind, measures) and not kind.cards
+
+
+def split_kind(kind: ChartType, first: ChartType | None) -> ChartType:
+    """The chart of the split measure: ``kind``, unless that measure has a chart of its own of another family."""
+    return kind if first is None or kind not in COMBO or family(kind) is first else first
+
+
 def legend(df: pd.DataFrame, kind: ChartType, report: Report, x: str, color: str | None = None,
            x_grain: Grain | None = None, color_grain: Grain | None = None,
            measures: Sequence[q.Measure] = ()) -> tuple[str | None, list[str]]:
     """The field the chart colours by (the slices of a pie, else the split, else none) and its values as text,
     in legend order (the values' own order, empty last). One series: (None, [SERIES]). Several ``measures``:
     (MEASURE, their labels)."""
-    if several(kind, measures):
+    if several(kind, measures) and not color:
         return MEASURE, [measure_label(report, m) for m in measures]
     field, grain = (x, x_grain) if kind.one_dimension else (color, color_grain)
     if not field:
@@ -198,6 +216,16 @@ def palette(report: Report, field: str | None, values: list[str],
     return {v: chosen.get(v, PALETTE[i % len(PALETTE)]) for i, v in enumerate(values)}
 
 
+def over_palette(report: Report, measures: Sequence[q.Measure], used: Iterable[str],
+                 colors: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The colours of the measures drawn over a split one, by their label: the user's, else the first of the palette
+    that no split value has (``used``)."""
+    taken = {c.lower() for c in used}
+    free = [c for c in [*PALETTE, LINE_COLOR] if c.lower() not in taken] or [LINE_COLOR]
+    return {label: (colors or {}).get(label, free[i % len(free)])
+            for i, label in enumerate(measure_label(report, m) for m in measures)}
+
+
 def family(kind: ChartType, chart: ChartType | None = None) -> ChartType:
     """The mark a measure is drawn with: its own ``chart`` in a combo (column, line or area), else its chart's:
     COLUMN for any column chart, BAR for any bar chart, LINE, AREA."""
@@ -208,11 +236,17 @@ def family(kind: ChartType, chart: ChartType | None = None) -> ChartType:
     return kind if kind in (ChartType.LINE, ChartType.AREA) else ChartType.COLUMN
 
 
-def marks(kind: ChartType, measures: Sequence[q.Measure], fmt: ChartFormat | None = None) -> dict[str, ChartType]:
-    """Each measure's mark (``family``) by alias, in a chart of several measures; none in a chart of one."""
+def marks(kind: ChartType, measures: Sequence[q.Measure], fmt: ChartFormat | None = None,
+          color: str | None = None) -> dict[str, ChartType]:
+    """Each measure's mark (``family``) by alias, in a chart of several measures; none in a chart of one. Split by
+    ``color`` (``keeps_split``), the first has its own and the others are lines, or areas."""
     if not several(kind, measures):
         return {}
     fmt = fmt or ChartFormat()
+    if color is not None:
+        first, *others = measures
+        return {first.alias: family(split_kind(kind, fmt.chart_of(first.alias))),
+                **{m.alias: ChartType.AREA if fmt.chart_of(m.alias) is ChartType.AREA else ChartType.LINE for m in others}}
     return {m.alias: family(kind, fmt.chart_of(m.alias)) for m in measures}
 
 
@@ -221,7 +255,10 @@ def selections(kind: ChartType, x: str, color: str | None,
     """The fields each selection of the chart picks: a bar or a slice picks its row group and its split value, a
     line or an area only its series (a click on one is not on a period); the legend picks what it colours.
     ``drawn``: the ``marks`` of a chart of several measures, where a column or a bar picks its row group and
-    nothing else picks (a measure is no filter)."""
+    nothing else picks (a measure is no filter); with a split too (``keeps_split``), the split measure picks as it does
+    alone, and a point of the others its row group."""
+    if drawn and color:
+        return selections(split_kind(kind, next(iter(drawn.values()))), x, color) | {ROW_CLICK: [x]}
     if drawn:
         return {CLICK: [x]} if any(m in (ChartType.COLUMN, ChartType.BAR) for m in drawn.values()) else {}
     color = None if kind.one_dimension else color
@@ -277,7 +314,7 @@ def no_share(report: Report, kind: ChartType, measures: Sequence[q.Measure], col
     if kind not in SHARE_CHARTS:
         return "it is drawn over columns only"
     if len(measures) != 1:
-        return "it needs one measure (several are not split)"
+        return "it needs one measure"
     if measures[0].aggregation not in SUMMED:
         label = measure_label(report, measures[0])
         return f"the {label[0].lower()}{label[1:]} cannot be added up: pick a row count, a count or a sum"
@@ -409,6 +446,34 @@ def fill(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Se
     return out
 
 
+def fill_split(df: pd.DataFrame, totals: pd.DataFrame, kind: ChartType, report: Report, x: str,
+               measures: Sequence[q.Measure], color: str, x_grain: Grain | None = None, empty: Empty = Empty.GAPS,
+               span: tuple[datetime, datetime] | None = None, at: datetime | None = None,
+               trim: bool = False) -> tuple[pd.DataFrame, bool]:
+    """The rows of a chart that keeps its split (``keeps_split``): ``df``, the first of ``measures`` by row group and
+    ``color``, with the others' value of the row group, from ``totals``, on each of its rows; and whether the empty
+    cells of both are filled (``fill``)."""
+    split = fill(df, kind, report, x, measures[:1], color, x_grain, empty, span, at, trim)
+    whole = fill(totals, kind, report, x, measures[1:], None, x_grain, empty, span, at, trim)
+    filled = split is not None and whole is not None
+    if not filled:
+        split, whole = df, totals
+    return split.merge(whole[[x, *(m.alias for m in measures[1:])]], on=x, how="left"), filled
+
+
+def split_table(df: pd.DataFrame, totals: pd.DataFrame, x: str, color: str, measures: Sequence[q.Measure]) -> pd.DataFrame:
+    """The numbers of such a chart, one line per row group: the first measure in a column per ``color`` value, then the
+    others' own value of the row group."""
+    wide = df.set_index([x, color])[measures[0].alias].unstack(color)
+    wide = wide[[*(c for c in wide.columns if not pd.isna(c)), *(c for c in wide.columns if pd.isna(c))]]  # the empty one last
+    others = [m.alias for m in measures[1:]]
+    names = ["(empty)" if pd.isna(c) else str(c) for c in wide.columns]
+    wide.columns = [f"{measures[0].alias}: {n}" if n in (x, *others) else n for n in names]
+    out = wide.reset_index().merge(totals[[x, *others]], on=x, how="left").sort_values(x, na_position="last", ignore_index=True)
+    out.attrs = dict(df.attrs)
+    return out
+
+
 def can_sort(report: Report, kind: ChartType, x: str | None) -> bool:
     """Whether the bars of a ``kind`` chart by field ``x`` can go by value: a date keeps its order."""
     return kind in BANDED and x in report.field_map and not report.field_map[x].type.temporal
@@ -530,19 +595,23 @@ def bars_height(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measu
         return None
     dim, values = legend(df, kind, report, x, color, measures=measures)
     rows = -(-len(values) // fit_legend(values, width).columns) if dim else 0
+    if keeps_split(kind, measures, color):
+        rows += 1  # the other measures' names
     return bars * BAR_PX + AXIS_PX + rows * LEGEND_ROW_PX
 
 
 def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
           color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
           colors: Mapping[str, str] | None = None, selectable: bool = False,
-          fmt: ChartFormat | None = None, legend_width: int = LEGEND_WIDTH) -> alt.Chart | alt.LayerChart:
+          fmt: ChartFormat | None = None, legend_width: int = LEGEND_WIDTH,
+          measure_colors: Mapping[str, str] | None = None) -> alt.Chart | alt.LayerChart:
     """``kind`` of ``measure`` by field ``x``, split by field ``color`` (ignored by a one-dimension chart).
 
     ``x_grain`` and ``color_grain``: the grain each date field is grouped by, for its labels. ``colors``: the
     user's colour of each value of the coloured field (see ``legend``), over the report's own. ``selectable``:
     a click on a mark or on the legend is reported (see ``selections`` and ``picked``). Several measures are
-    drawn unsplit, each a series (a pie draws its first). ``fmt``: empty cells, each measure's chart and axis,
+    drawn unsplit, each a series (a pie draws its first); with ``color``, the first is split and the others go over it
+    (``keeps_split``, the rows of ``fill_split``), in ``measure_colors``. ``fmt``: empty cells, each measure's chart and axis,
     each axis's format. ``legend_width``: the pixels the legend may take (see ``fit_legend``).
     """
     measures = _measures(measure)
@@ -550,6 +619,9 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     order = by_value(df, kind, report, x, measures[0], fmt)
     if order is not None:  # by its text, as the order names it: ``picked`` reads it back
         df = df.assign(**{x: _text(df[x], False, None)})
+    if keeps_split(kind, measures, color):
+        return _split_combo(df, kind, report, x, measures, color, x_grain, color_grain, colors, measure_colors, selectable,
+                            fmt, legend_width, order)
     if several(kind, measures):
         return _combo(df, kind, report, x, measures, x_grain, colors, selectable, fmt, legend_width, order)
     df, line = split_share(df, x)
@@ -616,7 +688,8 @@ def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report,
 
 def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure, color: str | None,
            x_grain: Grain | None, color_grain: Grain | None, colors: Mapping[str, str] | None,
-           fmt: ChartFormat, legend_width: int = LEGEND_WIDTH, order: Sequence[str] | None = None) -> alt.Chart:
+           fmt: ChartFormat, legend_width: int = LEGEND_WIDTH, order: Sequence[str] | None = None,
+           side: AxisSide = AxisSide.PRIMARY) -> alt.Chart:
     fields = report.field_map
     y = measure.alias
     y_title = measure_label(report, measure)
@@ -626,7 +699,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     dim, values = legend(df, kind, report, x, color, x_grain, color_grain)
     hues = palette(report, dim, values, colors)
     percent = kind in PERCENT
-    axis = fmt.axis(AxisSide.PRIMARY)
+    axis = fmt.axis(side)
     labels: dict[str, pd.Series] = {}
     if fields[x].type.temporal and banded and x_grain:
         labels[x] = times.period_label(df[x], x_grain)
@@ -673,6 +746,101 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     if kind is ChartType.AREA:
         return base.mark_area(**mark).encode(x=x_enc, y=y_enc.stack(True), **enc)
     return base.mark_line(point=len(df) < 60, **mark).encode(x=x_enc, y=y_enc, **enc)
+
+
+def split_sides(kind: ChartType, measures: Sequence[q.Measure], fmt: ChartFormat) -> dict[str, AxisSide]:
+    """Each measure's axis in a chart that keeps its split. A 100% chart's axis is a share's: the others are on the
+    second one. A second axis alone is the first."""
+    first, *others = measures
+    if kind in PERCENT:
+        return {first.alias: AxisSide.PRIMARY, **{m.alias: AxisSide.SECONDARY for m in others}}
+    sides = {m.alias: fmt.axis_of(m.alias) for m in measures}
+    return sides if len(set(sides.values())) > 1 else dict.fromkeys(sides, AxisSide.PRIMARY)
+
+
+def split_titles(kind: ChartType, report: Report, measures: Sequence[q.Measure],
+                 sides: Mapping[str, AxisSide]) -> dict[AxisSide, str]:
+    """The title of each axis: the measures on it."""
+    out = {}
+    for side in AxisSide:
+        names = [measure_label(report, m) for m in measures if sides[m.alias] is side]
+        if names and kind in PERCENT and side is AxisSide.PRIMARY:
+            names = [f"Share of {names[0][0].lower()}{names[0][1:]}"]
+        if names:
+            out[side] = _and(names)
+    return out
+
+
+def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: list[q.Measure], color: str,
+                 x_grain: Grain | None, color_grain: Grain | None, colors: Mapping[str, str] | None,
+                 measure_colors: Mapping[str, str] | None, selectable: bool, fmt: ChartFormat, legend_width: int,
+                 order: Sequence[str] | None) -> alt.LayerChart:
+    """The first measure split by ``color``, as it is drawn alone, and each other one a line over it, or an area. Their
+    names are a legend of strokes beside the split values' (under the chart where there is no room), so neither is taken
+    for the other. A line's points, drawn on a short one, take the clicks: a line itself tells no row group."""
+    first, *others = measures
+    drawn = marks(kind, measures, fmt, color)
+    kind = split_kind(kind, drawn[first.alias])
+    fields, banded, across = report.field_map, kind in BANDED, kind in BARS
+    sides = split_sides(kind, measures, fmt)
+    titles = split_titles(kind, report, measures, sides)
+    _, values = legend(df, kind, report, x, color, x_grain, color_grain)
+    hues = over_palette(report, others, palette(report, color, values, colors).values(), measure_colors)
+    names = {m.alias: measure_label(report, m) for m in others}
+
+    split = _build(df[[x, color, first.alias]], kind, report, x, first, color, x_grain, color_grain, colors, fmt,
+                   legend_width, order, sides[first.alias])
+    measured = "x" if across else "y"
+    split.encoding[measured].title = titles[sides[first.alias]]
+    split = split.properties(name="yb_pick")
+
+    data = df[[x, *names]].drop_duplicates(x)
+    if fields[x].type.temporal and banded and x_grain:
+        data[x] = times.period_label(data[x], x_grain)
+    widths = [min(len(v) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, *names.values())]
+    beside = max(widths) * len(widths) <= legend_width
+    stroke_legend = alt.Legend(orient="top" if beside else "bottom", title=None, symbolType="stroke", symbolStrokeWidth=3,
+                               columns=max(1, int(legend_width // max(widths))), labelLimit=int(legend_width / 3) + 12)
+    scale = alt.Scale(domain=list(hues), range=list(hues.values()))
+    category = _x(data, report, x, x_grain, banded, alt.Y if across else alt.X, order)
+    layers: dict[AxisSide, list[alt.Chart]] = {side: [] for side in AxisSide}
+    layers[sides[first.alias]].append(split)
+    for m in others:
+        side, name = sides[m.alias], names[m.alias]
+        axis = fmt.axis(side)
+        rows = data[[x, m.alias]].assign(**{WHOLE_ROW: name}, **({m.alias: _positive(data[m.alias])} if axis.log else {}))
+        value = (alt.X if across else alt.Y)(f"{m.alias}:Q", title=titles[side], stack=None, **_value(axis, False))
+        base = alt.Chart(rows).encode(**({"x": value, "y": category} if across else {"x": category, "y": value}), tooltip=[
+            alt.Tooltip(category.shorthand, title=fields[x].title), alt.Tooltip(f"{m.alias}:Q", title=name, format=",.12~g")])
+        opts = _mark(drawn[m.alias], fmt.empty, axis)
+        orient = {"orient": "horizontal"} if across else {}
+        if drawn[m.alias] is ChartType.AREA:
+            layers[side].append(base.mark_area(color=hues[name], opacity=0.25, **opts, **orient))
+        layers[side].append(base.mark_line(strokeWidth=2.5, **opts, **orient).encode(
+            stroke=alt.Stroke(f"{WHOLE_ROW}:N", scale=scale, legend=stroke_legend)))
+        layers[side].append(base.mark_point(filled=True, color=hues[name], size=45, opacity=1 if len(data) < 60 else 0,
+                                            **{k: v for k, v in opts.items() if k == "clip"}).properties(name="yb_row"))
+    out = alt.layer(*(alt.layer(*g) for g in layers.values() if g))
+    # Altair 6 ends the name of each layer of a group with the group's number, here and when it writes the chart: names
+    # that end so already stay, one each.
+    views: dict[str, list[str]] = {"yb_pick": [], "yb_row": []}
+    for i, group in enumerate(out.layer):
+        for j, layer in enumerate(group.layer):
+            for what, found in views.items():
+                if isinstance(layer.name, str) and layer.name.startswith(what):
+                    layer.name = f"{what}_l{j}_{i}"
+                    found.append(layer.name)
+    if len(out.layer) > 1:
+        out = out.resolve_scale(**{measured: "independent"})
+    if selectable:  # Vega-Lite hears a click on any layer (as in ``_combo``): each selection keeps those on its own marks
+        ours = f"event.item && event.item.datum && isDefined(event.item.datum.{WHOLE_ROW})"
+        out.params = [alt.TopLevelSelectionParameter(
+            name=n, bind="legend" if n == LEGEND else alt.Undefined, views=views["yb_row" if n == ROW_CLICK else "yb_pick"][:1],
+            select=alt.PointSelectionConfig(type="point", fields=fs, **({} if n == LEGEND else {
+                "clear": False, "on": f"click[{ours} && event.item.mark.marktype === 'symbol']" if n == ROW_CLICK
+                else f"click[!({ours})]"})))
+            for n, fs in selections(kind, x, color, drawn).items()]
+    return out
 
 
 def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: list[q.Measure],

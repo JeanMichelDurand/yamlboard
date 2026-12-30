@@ -81,11 +81,38 @@ have `chart: kpi`. From a saved view, or a dashboard cell's `view`, it skips the
 
 ## Several measures
 
-Several measures are drawn over the row group, one series each in one legend, never split. Each one can have its own
+Several measures are drawn over the row group, one series each in one legend, not split. Each one can have its own
 `chart` (`column`, `line` or `area`) and its `axis` (`primary`, or `secondary` on the right): a combo chart.
 
 On the board, *Put … on a second axis* under the measures gives the last one its own scale, as a line
 when it was a column.
+
+### Split the first measure
+
+With a split, `split_first: true` splits the first measure, as when it is alone, and draws the others over it:
+
+```yaml
+view:
+  rows: [day]
+  grains: {day: month}
+  columns: [category]
+  chart: column-stacked
+  split_first: true
+  measures:
+    - {field: "*"}
+    - {field: hours, aggregation: avg, axis: secondary}
+```
+
+Each other measure is one line of the row group's own value: here the average over all the tickets of the month, asked
+of the database in a second query, not worked out from the categories' averages.
+
+- Off by default. On the page, *Split the first measure* turns it on, and in a dashboard chart's settings *Split the first
+  value*.
+- Another measure can be an `area`. A `column` is drawn as a line.
+- In a 100% chart, the others are on the second axis whatever their `axis` says: the first one is a percentage.
+- A click on a part filters on its row group and its split value. A click on a point of a line filters on the row group.
+- The pivot and its download have a column per split value, then one per other measure.
+- It does nothing in a pie, KPI cards or a map, nor to `yamlboard export`, which writes the measures unsplit.
 
 ## A share line
 
