@@ -1,6 +1,7 @@
 """The load test (tests/load/load.py), small: its numbers are only as good as what it counts."""
 
 import importlib.util
+import os
 import re
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ spec.loader.exec_module(load)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="it reads /proc")
+@pytest.mark.skipif(not os.environ.get("YAMLBOARD_TEST_LOAD"), reason="YAMLBOARD_TEST_LOAD not set: 16 s, run by one CI job")
 def test_two_readers_get_the_periods_they_ask_for(capsys):
     code = load.main(["--readers", "2", "--duration", "4", "--think", "0.5", "--rows", "1000", "--cpus", "0"])
     out, err = capsys.readouterr()

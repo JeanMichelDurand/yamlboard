@@ -215,6 +215,9 @@
 "{n} skipped": "{n} laissé(s) de côté"
 "{start} to {end}": "{start} au {end}"
 "{low} to {high}": "{low} à {high}"
+"Download this dashboard as it is shown, as one HTML page: it opens without the board, and prints. Whoever has the file sees these figures.": "Télécharger ce tableau de bord comme il est affiché, en une page HTML : elle s'ouvre sans le site, et s'imprime. Qui a le fichier voit ces chiffres."
+"This chart could not be shown.": "Ce graphique n'a pas pu être affiché."
+"This chart's report is not offered as an HTML page.": "Le rapport de ce graphique n'est pas proposé en page HTML."
 
 # report.py
 "Adds the pivot view and the SQL of each result.": "Ajoute le tableau croisé et le SQL de chaque résultat."
@@ -401,6 +404,22 @@
 
 # engine.py
 "stopped after {seconds} s, the longest a query may take here: a shorter period or more filters may make it faster": "arrêté après {seconds} s, la durée maximale d'une requête ici : une période plus courte ou plus de filtres peuvent l'accélérer"
+
+# export.py, html_file.py, html_report.py, html_dashboard.py
+"Figures read on {day} at {time} UTC": "Chiffres lus le {day} à {time} UTC"
+"Filter": "Filtre"
+"HTML page": "Page HTML"
+"More than {n} groups: these are the first {n}.": "Plus de {n} groupes : voici les {n} premiers."
+"No rows.": "Aucune ligne."
+"The table below has the figures.": "Le tableau ci-dessous donne les chiffres."
+"The table has infinite values (inf), which the chart leaves out.": "Le tableau a des valeurs infinies (inf), que le graphique laisse de côté."
+"This file has too many points for one more chart: here are its numbers alone. The board draws it.": "Ce fichier a trop de points pour un graphique de plus : voici ses chiffres seuls. Le site le trace."
+"This table is cut: the first {shown} of {n} rows.": "Ce tableau est coupé : les {shown} premières lignes sur {n}."
+"no": "non"
+"yes": "oui"
+"{field}: {n} value, {first}.": "{field} : {n} valeur, {first}."
+"{field}: {n} values, from {first} to {last}.": "{field} : {n} valeurs, de {first} à {last}."
+"{measure}: {low} at the lowest ({low_at}), {high} at the highest ({high_at}).": "{measure} : {low} au plus bas ({low_at}), {high} au plus haut ({high_at})."
 
 # gantt.py
 "Duration": "Durée"

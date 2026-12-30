@@ -95,6 +95,8 @@ nav:
       - GraphQL APIs: how-to/graphql.md
       - ServiceNow: how-to/servicenow.md
       - InfluxDB: how-to/influxdb.md
+      - Neo4j: how-to/neo4j.md
+      - ArangoDB: how-to/arangodb.md
       - Reports from a dbt project: how-to/dbt.md
       - Follow your dbt runs: how-to/dbt-runs.md
       - Warehouse costs report pack: how-to/warehouse-costs.md

@@ -1,14 +1,16 @@
 ---
-title: "Scheduled exports to CSV or Excel"
-description: "yamlboard export runs a report headless and writes a CSV or Excel file, with exit codes for a scheduler, access rules without a signed-in reader, and cron and Windows Task Scheduler examples."
+title: "Scheduled report exports to CSV, Excel or HTML"
+description: "yamlboard export runs a report headless and writes a CSV, Excel or offline HTML file, with exit codes for a scheduler, access rules without a signed-in reader, and cron and Windows Task Scheduler examples."
 ---
 
 # Scheduled exports
 
 ```bash
-yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
+yamlboard export REPORT --reports DIR --format csv|xlsx|html -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
                  [--datasources FILE] [--log-dir DIR] [--audit FILE]
+yamlboard export --dashboard NAME --reports DIR --format html -o PATH
+                 [--rights NAME[,NAME]] [--datasources FILE] [--log-dir DIR] [--audit FILE]
 ```
 
 Runs a report with no browser and writes the file. It is the board's own code: the report's SQL, the query builder
@@ -20,7 +22,7 @@ with every value bound, the parameters coerced and checked by the report's `rule
   field so a cut file holds the same rows each run. Map, Graph and Gantt are not exported.
 - A range parameter you leave out takes the period the board opens on (for example the last 7 days, ending now).
 - Excel files have one sheet named after the view, and timestamps as UTC without a zone. CSV timestamps are ISO 8601
-  in UTC. The extension must match `--format` (`.csv`, `.xlsx`).
+  in UTC. The extension must match `--format` (`.csv`, `.xlsx`, `.html`).
 - No text runs as a formula in an Excel file: it is written as text, unchanged. A CSV file cannot say so: there, a
   text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets an apostrophe in front (`'=1+1`), unless it is
   a signed number or a phone number. So does a formula after a `;`, a tab or a line break inside a text, where some
@@ -37,6 +39,54 @@ with every value bound, the parameters coerced and checked by the report's `rule
   in their text. `yamlboard log` reads the board's log, so search the export log with `grep`.
   With `--log-dir -` the log goes to [standard output](run-log.md#in-a-container-standard-output-only), success included.
 
+## An HTML file
+
+`--format html` writes one page that opens in a browser without the board or a network, and prints: from the browser, *Print*
+then *Save as PDF*. The board has it too, in a chart's *Download*, as *HTML page*, with the filters, the colours and the format
+set there.
+
+- A report's file has the title, when the figures were read, the period and the filters, the chart with its tooltips, and its numbers as a
+  table. A named period such as *Last 7 days* is written with its dates. KPI cards have no table.
+- A screen reader, or a program that runs no script, gets the chart in words: its kind, what it shows, the lowest and the
+  highest value of each measure.
+- It is the view the report opens on, as the board draws it: with `split_first`, the first measure is split, where the
+  CSV and Excel files keep one row per group and split. Vega-Lite draws the
+  chart, also for a board on [Plotly](plotly.md): its look can differ a little from the page's.
+- It has the title, the logo and the colours of the board's [theme](theme.md), on its light side when it has one. The command reads
+  the theme of `--reports`, or the one `YAMLBOARD_THEME` names.
+- As on the board, numbers that do not add up are not stacked, and the page says so.
+- The board writes the file in the language of its reader, the command in the one `YAMLBOARD_LANGUAGE` names, or else in English:
+  [Language](language.md).
+- `--view detail`, a map, a graph and a Gantt chart have no HTML file yet.
+- **A dashboard** makes one page with its charts one under the other, each with its period, its filters, when it was read and
+  its numbers. On the board, the *HTML page* icon of a dashboard writes it as it is shown, from the figures on the page. With the command,
+  `--dashboard` takes its name or its file in `dashboards/`. A map, a schedule or a graph is named, not drawn.
+- The table is cut at 2,000 rows, or 200 for each chart of a dashboard. It says so, and the command exits with 3. The chart
+  has every group. A split field has a
+  column per value up to 12 values, then a line per value.
+- The charts of a file have 20,000 points at most. Past that, a dashboard's next charts have their numbers only and say so,
+  and the command exits with 3.
+- Columns or bars side by side are not drawn when a value of the split has the invisible character U+2028: the page has the chart in
+  words and its table.
+- An infinite number is `inf` in the table. The chart leaves it out, and the page says so.
+- Numbers are rounded in the table: to two decimals, or to three significant digits below 1. For the exact ones, take the CSV or
+  Excel file.
+- A whole number above 9,007,199,254,740,992 (2^53) can be rounded, in an Excel file too. The CSV file has it exactly when the
+  database returns an integer, not a decimal.
+- With `hide_partial`, the page says how many groups are left out: *2 partial hidden*.
+- A file with a chart takes 0.9 MB: the library that draws it is inside, with its licences at the end of the page's source. One without takes a few kilobytes.
+- `formats` in a report limits the downloads of the board: with `formats: [CSV]`, there is no HTML page, and a dashboard's page
+  leaves that report's charts out and says so. The command writes HTML whatever `formats` says, as it does Excel.
+
+**What the file holds.** The groups and the numbers that the chart and the table show, the names of the report's fields and the
+values of its filters and parameters. Not the rows behind them, the SQL, the datasource, or a hidden
+field (`visible: false`), unless the view filters or groups on it: the page then names it, as the board does. Whoever has the file
+sees what its author saw: send it as you would send the figures.
+
+**What it may do.** Nothing but show itself: its security policy lets the browser ask nothing of any host, and run no script but
+those the file came with. It has no link of its own. Where scripts do not run, the chart is
+replaced by its words.
+
 ## Access
 
 Nobody is signed in, so `access.yml` is read as follows:
@@ -52,6 +102,9 @@ Nobody is signed in, so `access.yml` is read as follows:
 Whoever runs the command can read the report files and the credentials of the datasources already: the right you
 name in the schedule is a record of intent, not a barrier.
 
+A dashboard follows the same rules for each of its reports: one that is refused stops the export, with exit code 4. So does a chart
+that cannot be read, with 1: the file of the last good run stays.
+
 ## Exit codes
 
 | Exit | Meaning |
@@ -59,7 +112,7 @@ name in the schedule is a record of intent, not a barrier.
 | 0 | written |
 | 1 | the database failed (connection, SQL), or an unexpected error (the log has the trace) |
 | 2 | usage or configuration: unknown report or view, invalid parameter, broken report, datasources or `access.yml` |
-| 3 | written, but cut: more than 10,000 groups or rows |
+| 3 | written, but cut: more than 10,000 groups or rows, or 2,000 rows in an HTML file's table |
 | 4 | refused by the access rules |
 | 5 | the file could not be written, or not recorded in the [audit trail](audit-trail.md) |
 

@@ -142,7 +142,7 @@ def test_chart_names_are_plain_text(app):
 def test_downloads_include_excel_and_the_run_id(app):
     app.run()
     labels = [b.proto.label for b in app.main.get("download_button")]
-    assert labels == [":material/bookmark: *Save this view*", "CSV", "JSON", "Excel"]  # the saved view, then the data
+    assert labels == [":material/bookmark: *Save this view*", "CSV", "JSON", "Excel", "HTML page"]  # the saved view, then the data
     assert any(c.value.startswith("Run `") for c in app.caption)
 
 
@@ -154,7 +154,7 @@ def test_a_download_keeps_nothing_of_a_reader_who_left(app, monkeypatch):
     given = {}
     monkeypatch.setattr(button, "marshall_file", lambda _, data, proto, mime, name, **_more: given.update({name: data}))
     app.run()
-    assert len(given) == 4 and all(map(callable, given.values()))
+    assert len(given) == 5 and all(map(callable, given.values()))
     assert json.loads(given["sales-view.json"]()) and given["sales-aggregate.csv"]().count("\n") > 2
     first = dict(given)
     app.selectbox(key="report").set_value("ash-activity").run().run()  # AppTest itself keeps the state of the run before

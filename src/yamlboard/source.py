@@ -47,6 +47,8 @@ class Source:
     framed: bool = False
     # Around what builds a download's file, which runs outside the page: refuses it once the reader's time is over.
     download: Callable[[Callable[[], Any]], Callable[[], Any]] | None = None
+    # Writes the HTML download (``html_report.write``). None: not offered, as in lite, which does not carry its library.
+    html: Callable[..., str] | None = None
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:

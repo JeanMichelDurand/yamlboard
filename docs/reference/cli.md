@@ -31,7 +31,7 @@ yamlboard cases [--delete NAME]
 yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv]
               [--log-dir DIR] [--file NAME]
 # a report to a file, no browser
-yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
+yamlboard export REPORT --reports DIR --format csv|xlsx|html -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
                  [--datasources FILE] [--log-dir DIR] [--audit FILE]
 # the storage's tables
@@ -66,7 +66,7 @@ to Streamlit.
 | `test` | Runs the [data tests](../how-to/data-tests.md) of the reports on their databases; exit 1 if one fails |
 | `schema` | Prints the [JSON Schema](../how-to/editor.md) of a report file; `-o FILE` writes it |
 | `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
-| `export` | Runs a report headless and writes a CSV or Excel file: [scheduled exports](../how-to/export.md); exit codes there |
+| `export` | Runs a report headless and writes a CSV, Excel or HTML file, or a dashboard as an HTML file: [scheduled exports](../how-to/export.md); exit codes there |
 | `store` | Makes, upgrades and empties the tables of the [storage](../how-to/storage.md); exit codes there |
 | `send` | [Sends the dashboards](../how-to/send-dashboards.md) that people asked for on the board, by email or to Slack and Teams; exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |

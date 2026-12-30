@@ -4,7 +4,7 @@
 
 ## How it was checked
 
-- [ ] `uv run pytest` passes
+- [ ] `uv run pytest -n 4` passes
 - [ ] `uvx ruff@0.16.10 check src tests packaging examples` is clean
 - [ ] A bug fix comes with the test that failed before it
 - [ ] `docs/` updated, if users see the change

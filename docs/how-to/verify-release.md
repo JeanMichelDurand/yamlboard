@@ -67,7 +67,8 @@ docker pull ghcr.io/jeanmicheldurand/yamlboard@sha256:...
 
 CycloneDX and SPDX are the formats vulnerability scanners and inventory tools read: give them the file attached to the
 release. An executable's list names the Python packages it was built from: it may hold a little less, and Python itself
-is not in the list. A wheel does not contain its dependencies: `pip`
+is not in the list. From yamlboard 1.14, both CycloneDX lists also name the JavaScript that yamlboard carries, Vega and
+Vega-Lite, which draw the charts of [HTML files](export.md#an-html-file); the image's SPDX list does not. A wheel does not contain its dependencies: `pip`
 picks their versions when you install, so scan your own environment too.
 
 ## What this proves, and what it does not

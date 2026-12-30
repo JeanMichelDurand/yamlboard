@@ -1155,8 +1155,8 @@ class SourceDef(_Strict):
     sql: str | None = F(None, description="The query, in that database's SQL; `:name` binds a parameter of the report, "
                                           "`:reader_<name>` the signed-in reader's values, `{{ snippet('name') }}` "
                                           "inserts a snippet")
-    request: rest.Request | None = F(None, description="What to ask of a REST or GraphQL API, or of InfluxDB, in place "
-                                                     "of `sql`")
+    request: rest.Request | None = F(None, description="What to ask of a REST or GraphQL API, of InfluxDB, of Neo4j or of "
+                                                     "ArangoDB, in place of `sql`")
     types: dict[str, FieldType] = F({}, description="The type of a column its datasource does not say, by column name: "
                                                     "a date SQLite keeps as text, a column that can be all empty")
     max_rows: int = F(SOURCE_ROWS, gt=0, strict=True,
@@ -1238,7 +1238,8 @@ class Report(_Model):
     gantt: GanttDef | None = F(None, description="The fields that start, end and name a bar: offers the Gantt view")
     rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"),
                                 description="The rights of `access.yml` a reader needs to see it, any one of them")
-    formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel); none: all three")
+    formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel), HTML (one file with the chart "
+                                                 "and its numbers); none: all")
     readme: str = F("", description="HTML shown under *About this report*")
     cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "

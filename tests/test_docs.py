@@ -76,7 +76,7 @@ def test_the_pinned_versions_are_the_last_release():
     released = re.findall(r"^## (\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)$", changelog, re.MULTILINE)
     latest = max(released, key=lambda v: tuple(map(int, v.split("."))))
     pages = [p for p in PAGES if p not in POSTS]     # an article says what it was run on, and stays so
-    files = [ROOT / "README.md", *pages, *(p for p in sorted((ROOT / "examples").rglob("*"))
+    files = [ROOT / "README.md", ROOT / "action.yml", *pages, *(p for p in sorted((ROOT / "examples").rglob("*"))
                                             if p.is_file() and (p.suffix in {".md", ".yml", ".yaml", ".txt", ".toml"} or p.name == "Dockerfile"))]
     pins = [(f"{path.relative_to(ROOT)}:{n}", "".join(m.groups(default="")).rstrip("."))
             for path in files for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) for m in PIN.finditer(line)]

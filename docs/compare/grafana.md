@@ -17,7 +17,7 @@ Read on 2026-12-30, in its public repository: each statement links the file it c
 | What you write | A YAML file per report | Panels in its interface. Dashboards can also be [code](https://github.com/grafana/grafana/blob/main/docs/sources/as-code/_index.md), and [Git Sync](https://github.com/grafana/grafana/blob/main/docs/sources/as-code/git-sync/_index.md) stores them as JSON files in Git |
 | What a reader changes | Filters, groups, grain, measures, chart or pivot, as the YAML allows | The dashboard's [variables](https://github.com/grafana/grafana/blob/main/docs/sources/visualizations/dashboards/variables/_index.md). A control lets them [add filters and groups](https://github.com/grafana/grafana/blob/main/docs/sources/visualizations/dashboards/build-dashboards/filter-group-by/index.md): its docs list grouping for Prometheus and Loki, no SQL database |
 | Row-level access | [`access.yml`](../concepts/row-level-security.md), for every database | [Label-based access](https://github.com/grafana/grafana/blob/main/docs/sources/administration/data-source-management/teamlbac/_index.md), in Enterprise and Cloud, for Loki, Prometheus and Tempo; the page lists no SQL database |
-| Reports by email | [In the package](../how-to/send-dashboards.md), as tables, each reader with their own rows | [PDF on a schedule](https://github.com/grafana/grafana/blob/main/docs/sources/visualizations/dashboards/create-reports/_index.md), in Enterprise and Cloud |
+| Reports by email | [In the package](../how-to/send-dashboards.md), as tables, each reader with their own rows | [PDF or CSV on a schedule](https://github.com/grafana/grafana/blob/main/docs/sources/visualizations/dashboards/create-reports/_index.md), in Enterprise and Cloud |
 | Live monitoring | No: a page runs its queries when a reader opens or changes it | Its main job, with [alerting](https://github.com/grafana/grafana/blob/main/README.md) to Slack, PagerDuty and others |
 | Licence | MIT | [AGPL 3.0](https://github.com/grafana/grafana/blob/main/README.md#license), and a commercial Enterprise edition |
 
@@ -29,7 +29,7 @@ Read on 2026-12-30, in its public repository: each statement links the file it c
 
 ## Choose yamlboard when
 
-- Readers want a pivot, a total by region and an Excel file, not a graph that moves.
+- Readers want a pivot, a total by region and an Excel file rather than a live graph.
 - Each reader must see only their own rows of a SQL table.
 - A report must be a short text that a colleague can review.
 
