@@ -71,7 +71,7 @@ REFRESH_EVERY = [None, 30, 60, 300, 900]  # seconds; None: off
 EAGER_XLSX_CELLS = 20_000
 
 
-FILES = "yb:files"  # in the session: a report's id and what builds each of its downloads (``_File``)
+FILES = "yb:files"  # in the session: a report's id and what builds each of its downloads (``_File``), last run first
 
 
 class _File:
@@ -177,8 +177,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             return build()
         if st.session_state.get(FILES, ("",))[0] != rid:  # another report's results are let go
             st.session_state[FILES] = (rid, {})
-        file = st.session_state[FILES][1].setdefault(name, _File())
+        file, files = _File(), st.session_state[FILES][1]
         file.build = build
+        files[name] = (file, *files.get(name, ())[:1])  # and the run before's: its button may be clicked until this one shows
         return file.on_click()
 
     # The page address, read once a session per report: its filters, periods and parameters (``url_state``). Kept

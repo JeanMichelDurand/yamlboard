@@ -26,6 +26,7 @@ OPEN = "Open them as their YAML sets them"  # the button for a browser that keep
 VISITS = 3
 BOARD = ["run", str(EXAMPLES)]
 DEV = ["dev", "--yaml", str(EXAMPLES / "sales.yml"), "--file", "{csv}"]
+DEV_URL = ["dev", "--url", "duckdb:///:memory:"]
 # The command, the page, its address, what its reader does there, and what must then be on it.
 PAGES = {
     "report": (BOARD, "", "report=Sales", ["views"], "vega_lite_chart"),
@@ -36,6 +37,7 @@ PAGES = {
     "dashboard, edited": (BOARD, "dashboard", "dashboard=Overview", ["Edit"], "bidi_component"),
     "report, --edit": ([*BOARD, "--edit"], "", "report=Sales", ["views"], "vega_lite_chart"),
     "dev, file": (DEV, "file", "", [], "dataframe"),
+    "dev, schema": (DEV_URL, "", "", [], "alert"),
     "dev, query": (DEV, "query", "", [], "button"),
     "dev, report": (DEV, "report", "", ["views"], "vega_lite_chart"),
 }
@@ -117,7 +119,9 @@ class Server:
                     f"http://127.0.0.1:{self.port}/_stcore/health", timeout=2).close()
                 return
             except OSError:
-                assert self.process.poll() is None and time.monotonic() < end, (folder / "err.txt").read_text("utf-8")
+                if self.process.poll() is not None or time.monotonic() > end:
+                    self.close()
+                    raise AssertionError((folder / "err.txt").read_text("utf-8")) from None
                 time.sleep(0.1)
 
     def sessions(self) -> int:
@@ -138,11 +142,16 @@ class Server:
         asyncio.run(one())
 
     def close(self) -> None:
-        self.process.terminate()
-        self.process.wait(30)
+        self.process.stdin.close()  # it ends with its input
+        try:
+            self.process.wait(30)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
 
 
-@pytest.mark.parametrize("command", [BOARD, [*BOARD, "--edit"], DEV], ids=["board", "board --edit", "dev"])
+@pytest.mark.parametrize("command", [BOARD, [*BOARD, "--edit"], DEV, DEV_URL],
+                         ids=["board", "board --edit", "dev", "dev --url"])
 def test_no_page_keeps_the_session_of_a_reader_who_left(command, tmp_path, monkeypatch):
     csv = tmp_path / "data.csv"
     csv.write_text("day,region,amount\n" + "".join(f"2026-01-{d:02},North,{d}\n" for d in range(1, 29)), encoding="utf-8")

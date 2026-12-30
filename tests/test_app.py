@@ -164,6 +164,18 @@ def test_a_download_keeps_nothing_of_a_reader_who_left(app, monkeypatch):
             content()
 
 
+def test_a_download_clicked_as_the_page_reruns_is_the_one_shown(app, monkeypatch):
+    from streamlit.elements.widgets import button
+
+    given = []
+    monkeypatch.setattr(button, "marshall_file", lambda _, data, proto, mime, name: given.append((name, data)))
+    app.run()
+    shown = dict(given)["sales-aggregate.csv"]
+    before = shown()
+    app.selectbox(key="sales:row").set_value("region").run()
+    assert dict(given)["sales-aggregate.csv"]() != before == shown()
+
+
 def test_add_filter_and_switch_report(app):
     app.run()
     app.selectbox(key="report").set_value("ash-activity").run()
