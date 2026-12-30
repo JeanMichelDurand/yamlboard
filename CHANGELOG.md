@@ -66,8 +66,9 @@
   every 10 seconds, with results in the cache, and 60 when each change runs its query.
 
 ### Fixed
-- **A chart of several measures, two of them with the same name** (two fields with one `label`), drew the values of both under each. The lists of measures tell them apart too: only the first could be picked.
+- **A chart of several measures, two of them with the same name** (two fields with one `label`), drew the values of both under each.
   They are now apart, each with its own colour, and the field's name follows: *Average of Orders (web)*. Saved colours do not change.
+  The lists of measures tell them apart too: only the first could be picked. A link made before still opens its measure.
 - `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
 - A report file that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
   the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and

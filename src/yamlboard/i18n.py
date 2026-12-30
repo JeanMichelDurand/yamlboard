@@ -15,7 +15,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime
@@ -85,15 +85,6 @@ def spoken(lang: str) -> Iterator[None]:
         yield
     finally:
         _SPOKEN.reset(token)
-
-
-def everywhere(text: Callable[[], str]) -> set[str]:
-    """``text()`` in each of the board's languages."""
-    out = set()
-    for lang in LANGUAGES:
-        with spoken(lang):
-            out.add(text())
-    return out
 
 
 def mailed() -> str:

@@ -38,7 +38,7 @@ from yamlboard import (
 from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.dialects import as_offered
-from yamlboard.i18n import everywhere, known, mark, tr, trn, within
+from yamlboard.i18n import LANGUAGES, known, mark, spoken, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format here
 from yamlboard.schema import (
     MAX_DECIMALS,
@@ -154,22 +154,25 @@ FOCUS_HELP = {"Chart": mark("Full screen: the chart alone, the filters still at 
               "Detail": mark("Full screen: the rows alone, the filters still at hand")}
 
 
-def _reworded(key: str, options: Mapping[Any, Callable[[], str]]) -> bool:
+def _reworded(key: str, *names: Callable[[], Mapping[Any, str]]) -> bool:
     """Whether the address was written again for the control ``key``, bound to it: it holds the label of what was picked,
-    which whoever sent the link may have read in another language. ``options``: what gives the label of each."""
+    which whoever sent the link may have read in another language. ``names``: the label of each option in the language
+    spoken, then what the links made before may hold; the first option of a label is meant."""
     if key in st.session_state or key not in st.query_params:
         return False
-    given = st.query_params.get_all(key)
-    if set(given) <= {label() for label in options.values()}:
+    given, labels = st.query_params.get_all(key), names[0]()
+    if set(given) <= set(labels.values()):
         return False
-    meant = {text: option for option, label in options.items() for text in everywhere(label)}
-    st.query_params[key] = [options[meant[g]]() for g in given if g in meant]
+    meant: dict[str, Any] = {}
+    for option, text in labels.items():
+        meant.setdefault(text, option)
+    for called in names:
+        for lang in LANGUAGES:
+            with spoken(lang):
+                for option, text in called().items():
+                    meant.setdefault(text, option)
+    st.query_params[key] = list(dict.fromkeys(labels[meant[g]] for g in given if g in meant))
     return True
-
-
-def _series_name(report: Report, measures: Mapping[str, q.Measure], alias: str) -> str:
-    """What the list of measures calls one of them: two of the same label are told apart, or only the first is picked."""
-    return charts.series_names(report, measures.values())[alias]
 
 
 def key_class(key: str) -> str:
@@ -555,8 +558,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     col_fields = [f.name for f in fields.values() if f.groupable_columns]
     measures = settings.measures(report)
     view = report.view
-    if not source.framed and any([_reworded(f"{rid}:chart", {c: functools.partial(charts.chart_name, c) for c in ChartType}),
-            _reworded(f"{rid}:measures", {a: functools.partial(_series_name, report, measures, a) for a in measures})]):
+    if not source.framed and any([
+            _reworded(f"{rid}:chart", lambda: {c: charts.chart_name(c) for c in ChartType}),
+            _reworded(f"{rid}:measures", lambda: charts.series_names(report, measures.values()),
+                      lambda: {a: measure_label(report, m) for a, m in measures.items()})]):
         st.rerun()  # a control reads the address as it was when the run began
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.

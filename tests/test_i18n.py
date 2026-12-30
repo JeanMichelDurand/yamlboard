@@ -452,6 +452,23 @@ def test_two_measures_called_alike_are_both_picked(board, speak, tmp_path):
     assert board.query_params["sales:measures"] == both
 
 
+@pytest.mark.parametrize(("lang", "given", "picked"), [
+    ("en", ["Row count", "Average of «Orders»"], ["count", "avg_n"]), ("en", ["Average of «Orders»"], ["avg_n"]),
+    ("fr", ["Average of «Orders»"], ["avg_n"]), ("en", ["«Orders» (moyenne)"], ["avg_n"]),
+    ("en", ["Average of «Orders»", "Average of «Orders» (n)"], ["avg_n"])])
+def test_a_link_made_before_a_name_was_repeated_keeps_its_measure(board, speak, tmp_path, lang, given, picked):
+    """It holds the plain name: the first measure of that name, as before, and not the report's own view."""
+    path = tmp_path / "reports" / "sales.yml"
+    path.write_text(REPORT.replace("t(d, region, n)", "t(d, region, n), (select 1 as k)").replace(
+        "view:", "  - {name: k, label: «Orders», type: integer, measures: [avg]}\nview:"), encoding="utf-8")
+    speak(lang)
+    board.query_params.update({"report": "«Sales»", "sales:measures": given})
+    board.run()
+    assert not board.exception
+    assert board.multiselect(key="sales:measures").value == picked
+    assert board.query_params["sales:measures"][-1] == ("Average of «Orders» (n)" if lang == "en" else "«Orders» (moyenne) (n)")
+
+
 def test_a_link_that_names_nothing_opens_the_report_s_own_view(board, speak):
     speak("fr")
     board.query_params.update({"report": "«Sales»", "sales:chart": "Nope", "sales:measures": "Nope"})
