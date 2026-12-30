@@ -476,6 +476,77 @@ def test_the_log_names_the_reader_and_never_the_token(frame, caplog):
 # --- what a reader holds ---
 
 
+@pytest.fixture
+def trail(frame, tmp_path_factory, monkeypatch):
+    """The audit trail's lines."""
+    from yamlboard import audit
+
+    path = tmp_path_factory.mktemp("audit") / "audit.jsonl"
+    monkeypatch.setattr(audit, "_target", str(path))
+    frame.board.st.query_params = {}
+    return lambda: [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+
+def told(lines) -> list[tuple]:
+    return [(x["event"], x["outcome"], x["reason"], x["email"], x["report"]) for x in lines]
+
+
+def test_the_audit_trail_has_each_reader_of_a_frame(frame, trail):
+    frame.gate(), frame.gate()
+    assert trail() == []  # nobody yet: nothing to record
+    frame.hand(), frame.gate(), frame.gate()
+    frame.hand(sub="2", email="bob@example.com"), frame.gate()
+    assert told(trail()) == [("sign_in", "ok", None, "ana@example.com", None), ("sign_in", "ok", None, "bob@example.com", None)]
+    assert len({x["session"] for x in trail()}) == 2
+
+
+def test_the_audit_trail_of_what_a_frame_refuses(frame, trail):
+    frame.gate(), frame.hand(), frame.gate()
+    for asked in ("secret", "<typed>", "secret", ""):
+        with pytest.raises(Stopped):
+            frame.board.not_here("report", asked)
+    assert len(set(frame.said[-4:])) == 1  # on the page, the same words
+    assert told(trail())[1:] == [("read", "refused", "rights", "ana@example.com", "secret"),
+                                 ("read", "refused", "unknown_report", "ana@example.com", None)]
+    assert "typed" not in json.dumps(trail())
+    rules(frame.folder, allow={"emails": ["bob@example.com"]})
+    frame.board._access.clear()
+    assert not frame.gate()
+    assert told(trail())[-1] == ("sign_in", "refused", "account", "ana@example.com", None)
+
+
+def test_what_ends_with_the_session_is_no_refused_request(frame, trail):
+    """Shown on the page in place of a result, without a line naming nobody, nor an error of its own."""
+    frame.gate(), frame.hand(), frame.gate()
+    before = trail()
+    frame.clock.now += 100
+    with pytest.raises(q.NotAllowed) as e:
+        frame.board.logged_reader()
+    frame.board.refused_request(e.value)
+    frame.board.refused_dashboard("D")
+    assert trail()[:len(before)] == before and [x["event"] for x in trail()[len(before):]] == ["read"]  # the dashboard's
+    assert trail()[-1]["email"] is None
+
+
+def test_a_frame_shows_nothing_that_cannot_be_recorded(frame, trail, monkeypatch, tmp_path):
+    from yamlboard import audit
+
+    frame.gate(), frame.hand()
+    monkeypatch.setattr(audit, "_target", str(tmp_path))  # a folder
+    assert not frame.gate()
+    assert "its record cannot be written" in frame.said[-1]
+
+
+def test_who_is_refused_can_still_sign_out(frame, trail, monkeypatch):
+    """The button of the page that refuses them: its record names nobody, and must not stop it."""
+    left = []
+    monkeypatch.setattr(frame.board.st, "logout", lambda: left.append(1), raising=False)
+    frame.state[frame.board.RIGHTS] = REFUSED
+    frame.state["yb:embed"] = False
+    frame.board._sign_out()
+    assert left == [1] and told(trail()) == [("sign_out", "ok", None, None, None)]
+
+
 def test_refused_is_neither_none_nor_empty():
     assert not can_see([], REFUSED) and not can_see(["a"], REFUSED)
     assert can_see([], frozenset()) and can_see(["a"], None)

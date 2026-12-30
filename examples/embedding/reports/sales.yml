@@ -7,7 +7,11 @@ sql: |
   where region in (:reader_regions)
 result_columns:
   - {name: region, label: Region, filterable: true, groupable: true}
-  - {name: product, label: Product, filterable: true, groupable: true}
+  - name: product
+    label: Product
+    filterable: true
+    groupable: true
+    link: {report: margins, filters: {product: product}}   # for whoever may open it: managers
   - {name: amount, label: Amount, type: number, measures: [sum]}
 formats: [CSV]
 view: {rows: [region], measures: [{field: amount, aggregation: sum}], chart: bar}

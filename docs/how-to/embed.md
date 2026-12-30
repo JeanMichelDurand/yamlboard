@@ -10,8 +10,8 @@ with a short-lived signed token, and `access.yml` decides what each one sees, [r
 [row-level security](../concepts/row-level-security.md) included.
 
 !!! note
-    Tested in Chromium, over plain HTTP on one machine. **Not tried**: Firefox, Safari, mobile browsers, HTTPS behind a
-    proxy, several replicas. The Angular component ran on Angular 22.
+    Tested in Chromium, over plain HTTP and behind an HTTPS proxy (Traefik, a self-signed certificate, two replicas), all on
+    one machine. **Not tried**: Firefox, Safari, mobile browsers. The Angular component ran on Angular 22.
 
 ## Try it
 
@@ -109,8 +109,12 @@ an address.
 ## What the reader sees
 
 The report alone, with its parameters, filters, chart choices and downloads (its `formats`). No menu, no *Advanced mode*, no
-saved view, no dashboard editor. Nothing of what they choose is kept, on the board or in the browser: the frame opens each
-time as the report's file says, or as the address says, which can hold [filters](share-a-link.md).
+saved view, no dashboard editor. Nothing of what they choose is kept, on the board, in the browser or in the frame's address:
+the frame opens each time as the report's file says. Its address can add filters, periods and parameters, written as in
+[a link to a view](share-a-link.md).
+
+[A value linked to another report](link-reports.md) opens it in the same frame, for a reader who may; others see a plain value.
+The address the link opens in the frame has the value clicked, so the board's proxy can log it: do not link on a secret.
 
 | Case | The frame shows |
 |---|---|
@@ -124,9 +128,12 @@ at its address, which only its reader was given, until the page empties, or for 
 
 ## Put both under one domain
 
-`portal.example.com` and `reports.example.com` are one site for a browser; two unrelated domains are not. On two sites, a
-browser does not send the cookie that keeps a reader on one replica (`SameSite=Lax` in our
-[Kubernetes example](kubernetes.md)), so on several replicas a reconnection or a download can fail. On one site it is sent.
+`portal.example.com` and `reports.example.com` are one site for a browser; two unrelated domains are not. On two sites,
+a browser does not send the cookie that keeps a reader on one replica (`SameSite=Lax` in our [Kubernetes
+example](kubernetes.md)), so on several replicas **some downloads answer 404**, and a reconnection can lose the page: 4
+of 12 requests for a file did, on two replicas (2026-12-30). On one site it is sent. If they must stay on two sites,
+give that cookie `SameSite=None` and `Secure`: none of 12 failed, in Chromium with its default settings. A browser that
+blocks third-party cookies does not send it either.
 
 The board's sign-in cookie then reaches the frame too. It counts for nothing there: only the token does.
 
@@ -134,3 +141,10 @@ The board's sign-in cookie then reaches the frame too. It counts for nothing the
 
 Each accepted token is a line with the application, `sub` and the email; each refused one, the reason. The token is never
 written. Queries are logged with their reader, as after a sign-in.
+
+With an [audit trail](audit-trail.md), a frame's readers are on it like the others: their sign-in, what they read and export, and
+what they are refused. A bad token is a `sign_in` `refused`, with no name. Leaving your application writes no `sign_out`.
+[Metrics](metrics.md) count frames too, and a [theme](theme.md) gives them its colours, without the logo and the title.
+
+Dashboards by email and alerts that readers set need a sign-in on the board itself: someone known by your application alone has
+neither.

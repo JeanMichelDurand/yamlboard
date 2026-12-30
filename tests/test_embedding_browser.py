@@ -54,7 +54,7 @@ def opened(url: str, data: bytes | None = None, **headers):
 class Site:
     """A portal and its board."""
 
-    def __init__(self, folder: Path, lifetime: int, sign_in=lambda port: "", portal_host="localhost"):
+    def __init__(self, folder: Path, lifetime: int, sign_in=lambda port: "", portal_host="localhost", more=()):
         self.port, self.folder, self.logs = free_port(), folder / "reports", folder / "logs"
         self.board = f"http://127.0.0.1:{self.port}"
         shutil.copytree(EXAMPLE / "reports", self.folder)
@@ -66,7 +66,7 @@ class Site:
         self.out = (folder / "board.out").open("w+")
         self.process = subprocess.Popen(
             [sys.executable, "-m", "yamlboard", "run", str(self.folder), "--log-dir", str(self.logs), f"--server.port={self.port}",
-             "--server.address=127.0.0.1", "--server.headless=true", "--server.fileWatcherType=none", "--logger.level=debug"],
+             "--server.address=127.0.0.1", "--server.headless=true", "--server.fileWatcherType=none", "--logger.level=debug", *more],
             stdout=self.out, stderr=subprocess.STDOUT, cwd=folder)  # its .streamlit/secrets.toml
         for _ in range(300):
             try:
@@ -189,6 +189,46 @@ def test_an_unknown_report_looks_like_a_forbidden_one(site, reader):
         r.shows("there is none of this name, or your account may not see it")
         said.append(r.text().strip())
     assert said[0] == said[1]
+
+
+def test_a_link_stays_in_the_frame_with_the_targets_rights_and_rows(site, reader):
+    bob, ana = reader(site, "bob"), reader(site, "ana")
+    for r in (bob, ana):
+        r.shows("Sales of your regions")
+        r.board.get_by_text("Detail", exact=True).first.click()
+        r.board.get_by_role("cell", name="Chairs").first.wait_for(timeout=20_000)
+    assert ana.board.locator("a[href*=report]").count() == 0 and "argin" not in ana.board.locator("body").inner_html()
+    links = bob.board.get_by_role("link", name="Lamps")
+    assert links.count() == 2
+    top, asked = bob.page.url, len(bob.asked)
+    links.first.click()
+    bob.shows("Margins")
+    bob.until(lambda: "Lamps" in bob.text() or "Lamps" in " ".join(bob.board.locator("svg text").all_text_contents()))
+    assert bob.page.url == top and len(bob.page.context.pages) == 1
+    assert len(bob.asked) == asked + 1  # a new page, which asks who is there
+    shown = bob.page.frames[1].url
+    assert "/embed?report=margins&" in shown
+    bob.board.get_by_text("Detail", exact=True).first.click()
+    bob.board.get_by_role("link", name="Lamps").wait_for(timeout=20_000)
+    assert bob.board.get_by_role("link").count() == 1  # the one product clicked
+    bob.board.get_by_role("link", name="Lamps").click()
+    bob.shows("Sales of your regions")
+    bob.until(lambda: bob.regions() == {"South", "East"})
+    # The same address in Ana's frame: the words of an unknown report.
+    ana.page.evaluate("(src) => document.getElementById('board').src = src", shown)
+    ana.shows("there is none of this name, or your account may not see it")
+
+
+def test_what_a_reader_picks_is_not_in_the_frames_address(site, reader):
+    r = reader(site, "bob")
+    r.until(lambda: r.regions() == {"South", "East"})
+    before, steps = r.page.frames[1].url, r.page.evaluate("history.length")
+    r.board.get_by_role("combobox", name="Group rows by").click()
+    r.board.get_by_role("option", name="Product").click()
+    r.until(lambda: "Lamps" in " ".join(r.board.locator("svg text").all_text_contents()))
+    r.page.wait_for_timeout(500)
+    assert (r.page.frames[1].url, r.page.evaluate("history.length")) == (before, steps)
+    assert r.page.frames[1].evaluate("Object.keys(localStorage).filter(k => k.includes('sales'))") == []
 
 
 def test_nobody_in_the_application_sees_nothing(site, reader):
@@ -362,6 +402,49 @@ def test_no_token_in_an_address_nor_in_the_log(site, brief, reader):
     said = site.said() + brief.said()  # at the debug level
     assert "embed token accepted" in said
     assert "eyJ" not in said
+
+
+# --- with the audit trail, the metrics and a theme ---
+
+
+@pytest.fixture
+def watched(tmp_path):
+    (tmp_path / "theme.yml").write_text('title: Acme figures\nlight: {primary: "#ffd400"}\n')
+    metrics = free_port()
+    out = Site(tmp_path, 300, more=["--audit", str(tmp_path / "audit.jsonl"), "--metrics", str(metrics),
+                                    "--theme", str(tmp_path / "theme.yml")])
+    out.audit, out.metrics = tmp_path / "audit.jsonl", f"http://127.0.0.1:{metrics}/metrics"
+    yield out
+    out.close()
+
+
+def test_a_frame_is_recorded_counted_and_in_the_theme(watched, reader):
+    ana, bob = reader(watched, "ana"), reader(watched, "bob")
+    for r, regions in ((ana, {"North"}), (bob, {"South", "East"})):
+        r.until(lambda r=r, regions=regions: r.regions() == regions)
+    ink = bob.board.locator('button [data-testid="stMarkdownContainer"] p > em')
+    assert ink.count() and ink.first.evaluate("e => e.getBoundingClientRect().width") <= 1  # an icon's name is not shown
+    assert not re.search("Alert me|Send this|Acme figures", bob.text())
+    bob.board.get_by_role("button", name="Download").first.click()
+    with bob.page.expect_download():
+        bob.board.get_by_role("button", name="CSV").click()
+    ana.page.evaluate("(src) => document.getElementById('board').src = src", f"{watched.board}/embed?report=typed-by-ana")
+    ana.shows("there is none of this name, or your account may not see it")
+    ana.page.evaluate("(src) => document.getElementById('board').src = src", f"{watched.board}/embed?report=margins")
+    ana.until(lambda: '"report":"margins"' in watched.audit.read_text())
+    watched.portal.token = lambda who, nonce: "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0."
+    reader(watched, "ana").shows("did not prove who you are")
+    lines = [json.loads(x) for x in watched.audit.read_text().splitlines()]
+    found = {(x["event"], x["outcome"], x["reason"], x["email"], x["report"]) for x in lines}
+    assert {("sign_in", "ok", None, "ana@example.com", None), ("read", "ok", None, "bob@example.com", "sales"),
+            ("export", "ok", None, "bob@example.com", "sales"), ("read", "refused", "unknown_report", "ana@example.com", None),
+            ("read", "refused", "rights", "ana@example.com", "margins"), ("sign_in", "refused", "no_identity", None, None)} <= found
+    with opened(watched.metrics) as answer:
+        counted = answer.read().decode()
+    assert re.search(r'yamlboard_queries_total\{report="sales",.*outcome="ok"\} [1-9]', counted)
+    assert re.search("yamlboard_active_sessions [23]\\b", counted)
+    said = watched.said() + watched.audit.read_text() + counted
+    assert "eyJ" not in said and "typed-by-ana" not in said
 
 
 # --- beside the board's own sign-in ---

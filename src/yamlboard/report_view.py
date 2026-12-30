@@ -184,6 +184,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         return file.on_click()
 
     aside = st.container() if source.framed else st.sidebar
+    bound = {} if source.framed else URL
 
     # The page address, read once a session per report: its filters, periods and parameters (``url_state``). Kept
     # in the session, so the widgets' first values stay the same on every run.
@@ -490,16 +491,21 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if skipped := st.session_state.pop(f"{rid}:link_skipped", None):
         st.warning("Left out of the link, not valid for this report:\n"
                    + "\n".join(f"- {s}" for s in skipped), icon=":material/link_off:")
-    # The page address follows the filters, periods and parameters: a copied link reopens this view.
-    periods = {rg.start: st.session_state.get(f"{rid}:period:{rg.start}") for rg in report.ranges}
-    wanted = url_state.write(report, filters, periods, raw_params, {p.name: first_value(p) for p in report.parameters})
-    for k in [k for k in st.query_params if url_state.is_link_key(k) and k not in wanted]:
-        del st.query_params[k]  # another report's, opened before: a copied link carries only this one's
-    for k, v in wanted.items():
-        if v is None:
-            st.query_params.pop(k, None)
-        elif st.query_params.get(k) != v:
-            st.query_params[k] = v
+    def write_address() -> None:
+        periods = {rg.start: st.session_state.get(f"{rid}:period:{rg.start}") for rg in report.ranges}
+        wanted = url_state.write(report, filters, periods, raw_params, {p.name: first_value(p) for p in report.parameters})
+        for k in [k for k in st.query_params if url_state.is_link_key(k) and k not in wanted]:
+            del st.query_params[k]  # another report's, opened before: a copied link carries only this one's
+        for k, v in wanted.items():
+            if v is None:
+                st.query_params.pop(k, None)
+            elif st.query_params.get(k) != v:
+                st.query_params[k] = v
+
+    # The page address follows the filters, periods and parameters: a copied link reopens this view. A frame's is only
+    # read: written, it would add to the history of the page around it, and keep what the reader picked.
+    if not source.framed:
+        write_address()
     if on_address:
         on_address()
 
@@ -525,7 +531,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     kind = None
     if "Chart" in modes:
         kind = top.selectbox(
-            "Chart", list(ChartType), index=list(ChartType).index(view.chart), key=f"{rid}:chart", width=170, **URL,
+            "Chart", list(ChartType), index=list(ChartType).index(view.chart), key=f"{rid}:chart", width=170, **bound,
             format_func=charts.chart_name,  # a selectbox shows no icon markup
         )
     aggregated = "Chart" in modes or "Pivot" in modes
@@ -534,7 +540,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def pick_measures() -> list[q.Measure]:
         return [measures[a] for a in top.multiselect(
             "Measures", list(measures), default=settings.default_measures(report), placeholder="Pick a measure",
-            format_func=lambda a: measure_label(report, measures[a]), key=f"{rid}:measures", width=300, **URL,
+            format_func=lambda a: measure_label(report, measures[a]), key=f"{rid}:measures", width=300, **bound,
             help="Several: one series each, unsplit, or the first one split and the others over it (*Split the first "
                  "measure*); the chart's format (:material/tune:) "
                  "puts each on its own chart and axis. A map shows the first.",
@@ -550,12 +556,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             row_picked = top.selectbox(
                 "Group rows by", row_fields,
                 index=row_fields.index(view.rows[0]) if view.rows and view.rows[0] in row_fields else None,
-                format_func=title, placeholder="None", key=f"{rid}:row", width=200, **URL,
+                format_func=title, placeholder="None", key=f"{rid}:row", width=200, **bound,
             )
         if not (kind and (kind.one_dimension or kind.cards)):  # a pie's only dimension is its slices: no split, and none kept
             col_picked = top.selectbox(
                 "Split columns by", col_fields, index=col_fields.index(view.columns[0]) if view.columns else None,
-                format_func=title, placeholder="None", key=f"{rid}:col", width=200, **URL,
+                format_func=title, placeholder="None", key=f"{rid}:col", width=200, **bound,
             )
         chosen = pick_measures()
         grains = {}
@@ -563,7 +569,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if row_picked and col_picked and col_picked != row_picked and len(chosen) > 1:
             split_key = f"{rid}:split_first"
             # The view's value as the default: the address then says a split turned off, and stays short otherwise.
-            kept = top.toggle("Split the first measure", view.split_first, key=split_key, **URL,
+            kept = top.toggle("Split the first measure", view.split_first, key=split_key, **bound,
                               help=f"{measure_label(report, chosen[0])} is split by {title(col_picked)}, and each other "
                               "measure is a line over it, of the row group's own value. Off: no measure is split.")
         split_field = col_picked if len(chosen) < 2 or kept else None
@@ -1255,7 +1261,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                        number=number, integers={f.name for f in fields.values() if f.type is FieldType.INTEGER},
                        searches={c: SEARCH_HINTS[fields[c].type] for c in df.columns
                                  if c in fields and fields[c].filterable}, on_search=search,
-                       links={c: (links.words(report, c, to), links.hrefs(report, c, to, page_rows))
+                       links={c: (links.words(report, c, to), links.hrefs(report, c, to, page_rows, source.framed))
                               for c, to in links.targets(report, reports, df.columns).items()} if linked else None)
             pager = st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="center")
             pager.selectbox("Rows per page", PAGE_SIZES, index=PAGE_SIZES.index(DEFAULT_PAGE_SIZE), width=130,

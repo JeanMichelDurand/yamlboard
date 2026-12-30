@@ -11,7 +11,7 @@ Status: built, 2026-12-30, for yamlboard 1.13. The design is of 2026-12-24, with
 | The pages for a frame, `/embed` and `/embed-dashboard`, and the component that asks for tokens | `app.py`, `board_pages/embed.py`, `board.ask_application` |
 | Who may frame which page: another start, with a header | `serve.py`, only with `embed` |
 | How to use it, and an application to try | `docs/how-to/embed.md`, `examples/embedding/` |
-| **Not yet**: links from a report to another | |
+| Links from a report to another, in the same frame | `links.href(framed=True)`, by id |
 
 ## Goal
 
@@ -178,8 +178,13 @@ once; Streamlit 1.61 beyond the presence of `st.App`.
 - **Profiles** (`editor`, `admin`) follow the email. In a frame everybody is a plain reader.
 - **Several replicas**: the nonce is in the session, so nothing is shared. The cookie that keeps a reader on one replica is
   not sent in a frame of another site when it is `SameSite=Lax`, as in our Kubernetes example. Both sites under one parent
-  domain avoid it. Not tried on several replicas.
-- **Links from a report to another** will stay in the frame. An unknown report looks like a forbidden one.
+  domain avoid it, or `SameSite=None`: tried on two replicas behind HTTPS (`docs/how-to/embed.md` has the figures).
+- **Links from a report to another** stay in the frame. Its address then has the value clicked, and nothing else a
+  reader picks is written there. A frame has no pivot, whose links open another tab. An unknown report looks like a
+  forbidden one.
+
+- **The audit trail** (1.12) says who was refused, so its records never ask whether the reader may come in
+  (`board._named`); only what gives rows does (`board.logged_reader`).
 
 ## Decisions
 
@@ -195,7 +200,7 @@ change 1, 5, 6 and 8, each in one place.
 | 5 | What the frame shows | The report or the dashboard alone, without *Advanced mode* | The `/embed` page |
 | 6 | The Angular component | An example to copy | |
 | 7 | When | 1.13 | |
-| 8 | What a frame keeps of a person | Nothing, neither in the storage nor in the browser | `board.storage` |
+| 8 | What a frame keeps of a person | Nothing, neither in the storage nor in the browser; its address is read, not written | `board.storage`, `Source.framed` |
 
 ## Out of scope
 

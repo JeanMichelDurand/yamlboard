@@ -14,5 +14,5 @@ asked = st.query_params.get("report", "")
 report = ws.reports.get(asked)
 if report is None or not report.active:
     board.not_here("report", asked)
-report_view.show(report, ws.url(report), {report.id: report}, False,
-                 replace(board.SOURCE, framed=True, download=board.while_here))
+report_view.show(report, ws.url(report), ws.reports, False,  # those this reader may open: a link to another is no link
+                 replace(board.SOURCE, framed=True, download=board.while_here), linked=True)
