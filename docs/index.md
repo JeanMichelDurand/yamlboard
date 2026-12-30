@@ -32,7 +32,7 @@ MariaDB/MySQL and SQLite: CSV, Parquet, JSON and log files included.
 | Go from a database URL to a first report | [Quickstart](quickstart.md) |
 | Understand what a report file holds | [Report files](concepts/reports.md), then [Fields and filters](concepts/fields.md) |
 | Connect your database | The how-to of [DuckDB](how-to/duckdb.md), [PostgreSQL](how-to/postgresql.md), [Snowflake](how-to/snowflake.md), [Databricks SQL](how-to/databricks.md), [BigQuery](how-to/bigquery.md), [SQL Server](how-to/sql-server.md), [Oracle](how-to/oracle.md), [MariaDB/MySQL](how-to/mariadb.md) or [SQLite](how-to/sqlite.md) |
-| Serve the board to others | [Run in Docker](how-to/docker.md), [Sign-in and rights](concepts/sign-in.md) |
+| Serve the board to others | [Run in Docker](how-to/docker.md), [Sign-in and rights](concepts/sign-in.md), [Security guide](concepts/security.md) |
 | Look up a key | [Report YAML reference](reference/report-yaml.md) |
 | Compare it with Metabase, Evidence, Redash or Streamlit | [Compared with](compare/index.md) |
 | Try a ready-made report pack | The [examples gallery](how-to/gallery.md), opened in one click from lite |

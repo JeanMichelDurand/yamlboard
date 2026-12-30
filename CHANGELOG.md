@@ -10,6 +10,14 @@
   past it, by the database itself where it can, and says so to the reader: on the board, and in `export`, `alert`,
   `check` and `test`. Without it nothing changes. Tried on DuckDB, SQLite, PostgreSQL, MariaDB, MySQL and Oracle; not
   on Snowflake, Databricks, BigQuery and SQL Server. See `docs/how-to/query-timeout.md`.
+- **A security guide**, `docs/concepts/security.md`: what the board protects and what it leaves to you, the steps to harden a
+  deployment, and answers to a security review's usual questions.
+- **Secrets from files.** `${file:/run/secrets/name}` reads a mounted file wherever `${VAR}` reads a variable: databases,
+  APIs and alert channels. A changed file applies from the next query. See `docs/concepts/datasources.md`.
+- **`owner`, `tags` and `deprecated` on a report.** The page shows the first two under the title, the sidebar filters the
+  reports by tag, and a deprecated report shows a warning, with what to use instead, and goes last in the list. See
+  `docs/concepts/reports.md`. A file that already had one of these keys for another tool now shows it, and does not load
+  when it is of another type (`tags: finance` in place of `tags: [finance]`).
 
 ### Security
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.

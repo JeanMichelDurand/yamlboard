@@ -55,6 +55,9 @@ volumes:
   mounted inside a read-only `/reports` fails to start when the folder has none.
 - `dev`, or `run` without a folder, listens on the container's `localhost`, which `-p` cannot reach: they are not
   usable from the host. Adding `--server.address=0.0.0.0` makes them reachable, and whoever reaches them runs SQL.
+- A password as a Docker secret, not a variable: write `${file:/run/secrets/pgpassword}` in `datasources.yml`
+  ([Secrets from files](../concepts/datasources.md#secrets-from-files)). The user of the image, uid 10001, must be able to
+  read it.
 - Other extras: `docker build --build-arg EXTRAS="postgres auth" -t yamlboard .`.
 - A database on the host is `host.docker.internal` from the container (on Linux, add
   `--add-host=host.docker.internal:host-gateway`).

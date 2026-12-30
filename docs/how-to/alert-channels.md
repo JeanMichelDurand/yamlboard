@@ -27,7 +27,8 @@ channels:
     webhook: ${SLACK_WEBHOOK}
 ```
 
-`${VAR}` is replaced from the environment when a message is sent, so the file can be committed. A webhook address is
+`${VAR}` is replaced from the environment when a message is sent, so the file can be committed;
+`${file:/run/secrets/slack}` reads a [mounted file](../concepts/datasources.md#secrets-from-files). A webhook address is
 a secret, as a password is: whoever has it can post.
 
 ## What a message holds
