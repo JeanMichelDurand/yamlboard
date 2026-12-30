@@ -1,0 +1,233 @@
+"""The board's logo and colours (``theme.yml``)."""
+
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+import pytest
+
+from tests.conftest import EXAMPLES
+from tests.test_app import APP
+from yamlboard import charts, cli, gantt, graphs, theme
+from yamlboard.schema import load_reports
+
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="{}"/></svg>'
+BOTH = """title: Northwind reports
+logo: logo.svg
+light: {primary: "#0F766E", charts: ["#0f766e", "#C2410C"]}
+dark: {logo: night.svg, primary: "#5EEAD4", charts: ["#2DD4BF"]}
+"""
+
+
+@pytest.fixture
+def write(tmp_path):
+    (tmp_path / "logo.svg").write_text(SVG.format("#0f766e"))
+    (tmp_path / "night.svg").write_text(SVG.format("#ccfbf1"))
+
+    def write(text, name="theme.yml"):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        return tmp_path / name
+
+    return write
+
+
+def test_no_theme_is_the_board_of_before():
+    assert theme.variables(theme.Theme()) == {
+        "STREAMLIT_THEME_BASE": "light", "STREAMLIT_THEME_PRIMARY_COLOR": "#174D98",
+        "STREAMLIT_THEME_BACKGROUND_COLOR": "#FFFFFF", "STREAMLIT_THEME_SECONDARY_BACKGROUND_COLOR": "#EEF3F8",
+        "STREAMLIT_THEME_TEXT_COLOR": "#0B0B0B"}
+    assert theme.mode() == "light" and theme.series() == charts.PALETTE
+
+
+def test_the_colours_of_yamlboard_are_readable_on_both_sides():
+    assert theme.warnings(theme.Theme(light={}, dark={})) == []
+
+
+def test_a_theme_reaches_streamlit_and_the_charts(write):
+    t = theme.load(write(BOTH))
+    env = theme.variables(t)
+    assert env["STREAMLIT_THEME_LIGHT_PRIMARY_COLOR"] == "#0f766e" and env["STREAMLIT_THEME_DARK_PRIMARY_COLOR"] == "#5eead4"
+    assert env["STREAMLIT_THEME_DARK_BACKGROUND_COLOR"] == "#0E1117" and "STREAMLIT_THEME_BASE" not in env
+    assert t.logo_of("light").endswith("logo.svg") and t.logo_of("dark").endswith("night.svg")
+    light = t.series("light")
+    assert light[:2] == ["#0f766e", "#c2410c"] and "#2A78D6" in light and len(light) <= 8
+    assert "#EB6834" not in light  # too near the theme's own orange
+
+
+def test_one_side_is_the_only_one(write, monkeypatch):
+    t = theme.load(write("dark:\n"))
+    assert theme.variables(t)["STREAMLIT_THEME_BASE"] == "dark"
+    monkeypatch.setenv(theme.VAR, str(write("dark:\n", "night.yml")))
+    monkeypatch.setattr(theme, "_reader_mode", lambda: "light")  # the reader's system, not what the board shows
+    assert theme.mode() == "dark"
+
+
+@pytest.mark.parametrize(("text", "why"), [
+    ("light: {primary: #174D98\n}", "no colour: write it in quotes"),
+    ("light: {primary: navy}", "is not a #rrggbb colour"),
+    ("light: {accent: '#174D98'}", "light.accent"),
+    ("light: {charts: '#174D98'}", "light.charts"),
+    ("logo: missing.svg", "no file 'missing.svg'"),
+    ("logo: https://example.com/logo.svg", "beside the theme"),
+    ("dark: {logo: theme.yml}", "dark.logo: 'theme.yml' is not an image"),
+    ("- a", "expected keys"),
+    ("light: {", "theme.yml"),
+])
+def test_a_wrong_theme_says_what_is_wrong(write, text, why):
+    with pytest.raises(theme.ThemeError, match="theme.yml") as e:
+        theme.load(write(text))
+    assert why in str(e.value)
+
+
+def test_contrasts_that_are_too_low_are_named(write):
+    assert theme.contrast("#000000", "#ffffff") == pytest.approx(21)
+    said = theme.warnings(theme.load(write('light: {primary: "#FFD400", text: "#6B7280", charts: ["#FFE680", "#0F766E"]}')))
+    assert any("primary #ffd400" in w and "under 4.5" in w for w in said)
+    assert any("drawn at 60%" in w for w in said)
+    assert [w for w in said if "chart colour" in w] == [
+        "light: chart colour #ffe680 on background #FFFFFF has a contrast of 1.24, under 3"]
+
+
+def test_yamlboards_chart_colours_are_checked_on_a_background_of_the_theme(write):
+    said = theme.warnings(theme.load(write('dark: {background: "#5B6470"}')))
+    assert any("chart colour #338CED" in w for w in said)
+
+
+def test_a_main_button_is_written_in_what_reads_on_it():
+    assert theme.on_primary("#174D98") == "#ffffff" and theme.on_primary("#8AB8F0") == "#0b0b0b"
+
+
+def test_a_theme_is_no_report_and_a_report_named_theme_stays_one(write, tmp_path):
+    assert theme.find(tmp_path) is None
+    write(BOTH)
+    assert load_reports(tmp_path) == ({}, {}) and theme.find(tmp_path) == tmp_path / "theme.yml"
+    write("id: theme\ntitle: Theme\nsql: select 1 as a\nresult_columns: [{name: a}]\n")
+    assert list(load_reports(tmp_path)[0]) == ["theme"] and theme.find(tmp_path) is None
+
+
+# --- the commands -----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def started(monkeypatch, tmp_path):
+    """The environment of the app a command starts."""
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.clear() or seen.update(env) or 0)
+
+    def start(*argv):
+        cli.main([*argv, "--log-dir", str(tmp_path / "logs")])
+        return seen
+
+    return start
+
+
+def test_run_finds_the_theme_of_the_folder(write, started, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    path = write('light: {primary: "#FFD400"}')
+    env = started("run", str(tmp_path))
+    assert env[theme.VAR] == str(path) and env["STREAMLIT_THEME_PRIMARY_COLOR"] == "#ffd400"
+    assert "warning" in capsys.readouterr().err
+    other = write('light: {primary: "#0F766E"}', "other.yml")
+    assert started("run", str(tmp_path), "--theme", str(other))["STREAMLIT_THEME_PRIMARY_COLOR"] == "#0f766e"
+    monkeypatch.setenv(theme.VAR, str(other))
+    assert started("run", str(tmp_path))["STREAMLIT_THEME_PRIMARY_COLOR"] == "#0f766e"
+    monkeypatch.setenv("STREAMLIT_THEME_PRIMARY_COLOR", "#000000")
+    assert started("run", str(tmp_path))["STREAMLIT_THEME_PRIMARY_COLOR"] == "#000000"  # as without a theme
+
+
+def test_the_dev_app_keeps_its_colours(write, started, monkeypatch):
+    monkeypatch.setenv(theme.VAR, str(write(BOTH)))
+    env = started("dev")
+    assert theme.VAR not in env and env["STREAMLIT_THEME_PRIMARY_COLOR"] == "#174D98"
+
+
+def test_run_does_not_start_on_a_theme_that_does_not_load(write, started, tmp_path, monkeypatch):
+    monkeypatch.delenv(theme.VAR, raising=False)
+    write("light: {primary: navy}")
+    with pytest.raises(SystemExit, match="navy"):
+        started("run", str(tmp_path))
+
+
+def test_validate_checks_the_theme(write, tmp_path, capsys):
+    write('light: {primary: "#FFD400"}')
+    assert cli.main(["validate", str(tmp_path)]) == 0
+    said = capsys.readouterr()
+    assert "ok     theme.yml" in said.out and "warn   theme.yml: light: primary #ffd400" in said.err
+    write("light: {primary: navy}")
+    assert cli.main(["validate", str(tmp_path)]) == 1
+
+
+# --- the pages --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("side", ["light", "dark"])
+def test_the_page_draws_the_side_the_reader_sees(write, monkeypatch, side):
+    import json
+
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv(theme.VAR, str(write(BOTH)))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(EXAMPLES))
+    monkeypatch.setattr(theme, "_reader_mode", lambda: side)
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.session_state["report"] = "sales"
+    at.run()
+    assert not at.exception and not at.error
+    assert at.sidebar.header[0].value == "Northwind reports"
+    spec = json.loads((at.get("arrow_vega_lite_chart") or at.get("vega_lite_chart"))[0].proto.spec)
+    assert spec["encoding"]["color"]["scale"]["range"][0] == {"light": "#0f766e", "dark": "#2dd4bf"}[side]
+
+
+def test_what_a_dark_board_draws_itself_is_light(write, monkeypatch):
+    from tests.test_gantt import NOW, REPORT, rows
+
+    monkeypatch.setenv(theme.VAR, str(write("dark:\n")))
+    rule = gantt.build(gantt.bars(rows(), REPORT, NOW), REPORT).to_dict()["layer"][-1]
+    assert rule["mark"]["color"] == theme.SOFT["dark"]
+    import pandas as pd
+
+    from tests.test_graphs import GRAPH, GRAPH_YAML
+    from yamlboard.schema import parse_report
+
+    empty = pd.DataFrame(columns=["yb_source", "yb_target", "yb_n", "yb_m"])
+    assert theme.INK["dark"] in graphs.dot(empty, parse_report(GRAPH_YAML + GRAPH).graph, {}, False)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("engine", ["vega", "plotly"])
+def test_the_menu_of_the_page_changes_the_charts_too(write, tmp_path, engine):
+    from playwright.sync_api import sync_playwright
+
+    path = write(BOTH)
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    app = subprocess.Popen(
+        [sys.executable, "-m", "yamlboard", "run", str(EXAMPLES), "--theme", str(path), "--charts", engine, "--log-dir",
+         str(tmp_path / "logs"), f"--server.port={port}", "--server.address=127.0.0.1", "--server.headless=true"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    drawn = """(rgb) => [...document.querySelectorAll('[data-testid=stMain] svg path')].some(
+        p => [p.getAttribute('stroke'), getComputedStyle(p).stroke].includes(rgb))"""
+    try:
+        for _ in range(300):
+            try:
+                direct.open(f"{url}/_stcore/health", timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        with sync_playwright() as p:
+            browser = getattr(p, os.environ["YAMLBOARD_TEST_BROWSER"]).launch()
+            page = browser.new_page(color_scheme="light")
+            page.goto(f"{url}/?report=Sales")
+            page.wait_for_function(drawn, arg="rgb(15, 118, 110)", timeout=30_000)
+            page.locator("[data-testid=stMainMenu]").click()
+            page.get_by_role("menuitemradio", name="Dark").click(timeout=8_000)
+            page.wait_for_function(drawn, arg="rgb(45, 212, 191)", timeout=15_000)
+            browser.close()
+    finally:
+        app.terminate()
+        app.wait(timeout=20)

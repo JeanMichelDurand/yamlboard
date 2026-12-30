@@ -17,13 +17,12 @@ from typing import Any
 import altair as alt
 import pandas as pd
 
-from yamlboard import charts
+from yamlboard import charts, theme
 from yamlboard.schema import EMPTY, FieldType, Report
 
 LINE, AXIS, LEGEND_ROW = 26, 50, 22  # pixels: a line's height, the time axis's with its margins, a legend row's
 HEIGHT = 560  # pixels: the card's chart at most, as a map's; more lines scroll
 PLANNED = "#c9d0d8"  # the bar of what was planned, behind
-NOW = "#52514E"
 FOREVER = 9999
 DAY = pd.Timedelta(days=1)
 # The columns of ``Bars.rows`` a tooltip shows, with their titles; the label's and the colour's are the fields'.
@@ -127,7 +126,7 @@ def tips(report: Report) -> dict[str, str]:
 def kinds(b: Bars, report: Report, colors: Mapping[str, str] | None = None) -> dict[str, str]:
     """Each value's colour, in legend order (one bar colour: the single key ``""``)."""
     if not report.gantt.color:
-        return {"": (colors or {}).get(charts.SERIES) or report.view.color or charts.PALETTE[0]}
+        return {"": (colors or {}).get(charts.SERIES) or report.view.color or theme.series()[0]}
     values = sorted(set(b.rows["kind"]), key=lambda v: (v == EMPTY, v))
     return charts.palette(report, report.gantt.color, values, colors)
 
@@ -197,6 +196,6 @@ def build(b: Bars, report: Report, colors: Mapping[str, str] | None = None,
         layers.append(alt.Chart(marks).mark_point(shape="diamond", size=110, filled=True, opacity=1).encode(
             x=x("start"), y=y, color=color, tooltip=tooltip))
     if b.shows_now:
-        layers.append(alt.Chart(pd.DataFrame({"now": [b.now]})).mark_rule(strokeDash=[4, 3], color=NOW).encode(
+        layers.append(alt.Chart(pd.DataFrame({"now": [b.now]})).mark_rule(strokeDash=[4, 3], color=theme.SOFT[theme.mode()]).encode(
             x=x("now")))
     return alt.layer(*layers).properties(height=height(b, report, legend_width))

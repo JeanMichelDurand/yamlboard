@@ -7,7 +7,7 @@ from typing import Any
 
 import streamlit as st
 
-from yamlboard import board, drafts, editing, report_editor, report_state, report_view
+from yamlboard import board, drafts, editing, report_editor, report_state, report_view, theme
 from yamlboard.board import reports_dir, workspace
 from yamlboard.schema import Report
 
@@ -40,7 +40,7 @@ report_state.start(ws.reports, str(reports_dir()))
 report_editor.after_save(ws.reports)
 
 with st.sidebar:
-    st.header("yamlboard", anchor=False)
+    st.header(theme.current().title, anchor=False)
     if ws.errors:
         with st.expander(f"{len(ws.errors)} report(s) not loaded", icon=":material/error:"):
             for err in ws.errors.values():

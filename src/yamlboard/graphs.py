@@ -15,7 +15,7 @@ from typing import Any
 
 import pandas as pd
 
-from yamlboard.charts import PALETTE
+from yamlboard import theme
 from yamlboard.query import Measure
 from yamlboard.schema import GraphDef, Report
 
@@ -30,7 +30,6 @@ LINK_CHAR_WIDTH = 0.065  # a link's label, 9-point Helvetica
 READABLE = 0.7  # the smallest scale of a dashboard's graph: its names 10 px high, its links' labels 8
 CARD = (1100 / 96, HEIGHT / 96)
 NEUTRAL = "#9aa5b1"  # a node with no kind
-INK = "#1f2933"
 ONE_LINE = 0  # "steps per line" for no wrapping, in the session and in view files: a selectbox cannot hold None
 
 
@@ -186,7 +185,7 @@ def report_kinds(edges: pd.DataFrame, report: Report, colors: Mapping[str, Mappi
     for name in (report.graph.target_kind, report.graph.source_kind):
         if name:
             out |= {**report.field_map[name].colors, **(colors or {}).get(name, {})}
-    return kind_colors(edges, out, PALETTE)
+    return kind_colors(edges, out, theme.series())
 
 
 def dot(edges: pd.DataFrame, graph: GraphDef, kinds: Mapping[str, str], show_weight: bool,
@@ -207,12 +206,13 @@ def dot(edges: pd.DataFrame, graph: GraphDef, kinds: Mapping[str, str], show_wei
         nodes = dict(sorted(nodes.items(), key=lambda kv: line[kv[0]]))
     weights = pd.to_numeric(edges["yb_m"], errors="coerce").abs() if len(edges) else pd.Series(dtype=float)
     top = float(weights.max()) if len(weights) and weights.notna().any() else 0.0
+    ink, soft = theme.INK[theme.mode()], theme.SOFT[theme.mode()]
     lines = [
         "digraph {",
         f'  graph [rankdir={graph.direction}, bgcolor="transparent", nodesep=0.25, ranksep=0.6, fontname="Helvetica"];',
-        (f'  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="{INK}", '
-         f'fontcolor="{INK}", penwidth=0.6];'),
-        '  edge [fontname="Helvetica", fontsize=9, color="#7b8794", fontcolor="#52606d", arrowsize=0.6];',
+        (f'  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="{ink}", '
+         f'fontcolor="{ink}", penwidth=0.6];'),
+        f'  edge [fontname="Helvetica", fontsize=9, color="#7b8794", fontcolor="{soft}", arrowsize=0.6];',
     ]
     for name, kind in nodes.items():
         fill = kinds.get(kind, NEUTRAL) if kind else NEUTRAL

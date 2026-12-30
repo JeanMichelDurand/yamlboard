@@ -50,8 +50,9 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   its datasource can set its own `cache:`, which wins over any value but `0` ([Cache query results](../how-to/cache.md)).
 - **Clock.** `--today 2026-08-17` (or `YAMLBOARD_TODAY`) sets the board's today for data that stops on a known day,
   such as an export.
-- **Theme.** The board starts on a light theme, navy for selected controls. A `STREAMLIT_THEME_*` variable or a
-  `--theme.*` option overrides it.
+- **Theme.** The board starts on a light theme, navy for selected controls. A `theme.yml` puts your logo and colours on
+  it, light and dark ([Your logo and colours](../how-to/theme.md)). A `STREAMLIT_THEME_*` variable or a `--theme.*`
+  option wins.
 - **Toolbar.** `yamlboard run` shows readers Streamlit's viewer toolbar, without the *Deploy* button and the developer
   options. `STREAMLIT_CLIENT_TOOLBAR_MODE` or `--client.toolbarMode` overrides it. `yamlboard dev` keeps Streamlit's
   default.

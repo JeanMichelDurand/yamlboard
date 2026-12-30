@@ -33,6 +33,7 @@ from yamlboard import (
     logs,
     rest,
     store_cmd,
+    theme,
     times,
 )
 from yamlboard import query as q
@@ -55,15 +56,7 @@ AUDIT_HELP = ("record who signed in, was refused, read and exported which report
               "standard output); default: $YAMLBOARD_AUDIT, else no record. Nothing is shown or exported that it "
               "cannot record")
 
-# Navy for the selected controls and the main button, instead of Streamlit's red (red means an error here),
-# a blue-grey for the sidebar and the inputs. The same colours as the icon (assets/yamlboard.svg).
-THEME = {
-    "STREAMLIT_THEME_BASE": "light",
-    "STREAMLIT_THEME_PRIMARY_COLOR": "#174D98",
-    "STREAMLIT_THEME_BACKGROUND_COLOR": "#FFFFFF",
-    "STREAMLIT_THEME_SECONDARY_BACKGROUND_COLOR": "#EEF3F8",
-    "STREAMLIT_THEME_TEXT_COLOR": "#0B0B0B",
-}
+THEME = theme.variables(theme.Theme())  # yamlboard's own colours
 
 
 Problem = tuple[str | None, str]  # (the file it is about, if any; the message)
@@ -112,6 +105,12 @@ def _validate(args: argparse.Namespace) -> int:
             errors.append((report.path, msg))
     errors += [(r.path, f"report {r.id!r}: {p}") for r in ws.reports.values() for p in links.problems(r, ws.reports)]
     _validate_alerts(ws, args, errors, warnings)
+    if look := Path(args.theme) if args.theme else theme.find(args.reports):
+        try:
+            warnings += [(str(look), f"{look.name}: {w}") for w in theme.warnings(theme.load(look))]
+            print(f"ok     {look.name}")
+        except theme.ThemeError as e:
+            errors.append((str(look), str(e)))
     if rules:
         print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
     return _problems(errors, warnings, args.format)
@@ -462,7 +461,8 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
     env["YAMLBOARD_LOG_DIR"] = str(d)
-    for name, value in THEME.items():  # a default: a STREAMLIT_THEME_* variable or a --theme.* option wins
+    # A default: a STREAMLIT_THEME_* variable or a --theme.* option wins.
+    for name, value in theme.variables(theme.current(env)).items():
         env.setdefault(name, value)
     # No usage statistics sent to Streamlit unless asked for, as in the Docker image: a variable or an option wins.
     env.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
@@ -501,6 +501,22 @@ def _chart_engine(env: dict[str, str], args: argparse.Namespace) -> None:
     if name == chart_engine.PLOTLY and importlib.util.find_spec("plotly") is None:
         raise SystemExit("yamlboard: the plotly chart engine needs Plotly: pip install 'yamlboard[plotly]'")
     env[chart_engine.VAR] = name
+
+
+def _theme(env: dict[str, str], args: argparse.Namespace) -> None:
+    """``--theme``, else ``$YAMLBOARD_THEME``, else the reports' folder's, checked, into the app's environment. A theme
+    that does not load stops here; a contrast that is too low is only said."""
+    named = args.theme or env.pop(theme.VAR, None)
+    path = Path(named) if named else theme.find(args.reports) if args.reports else None
+    if path is None:
+        return
+    try:
+        found = theme.load(path)
+    except theme.ThemeError as e:
+        raise SystemExit(f"yamlboard: {e}") from e
+    for w in theme.warnings(found):
+        print(f"yamlboard: warning: {path}: {w}", file=sys.stderr)
+    env[theme.VAR] = str(path.resolve())
 
 
 def _no_edit(reports: str | None) -> str | None:
@@ -547,6 +563,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         _loopback_or_warn(env, extra, "the board started without a folder")
     _clock_and_cache(env, args)
     _chart_engine(env, args)
+    _theme(env, args)
     if code := store_cmd.at_start(args, env):
         return code
     if args.datasources:
@@ -623,6 +640,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     _loopback_or_warn(env, extra, "the dev app")
     _clock_and_cache(env, args)
     _chart_engine(env, args)
+    env.pop(theme.VAR, None)  # the board's: the dev app keeps yamlboard's colours
     if args.url:
         env["YAMLBOARD_DEV_URL"] = args.url
     if args.file:
@@ -865,6 +883,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--format", choices=["text", "github"], default="text",
                    help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
     p.add_argument("--channels", help="channels file of the alerts (default: <reports>/channels.yml)")
+    p.add_argument("--theme", metavar="FILE", help="the board's theme file (default: <reports>/theme.yml, if any)")
 
     p = sub.add_parser("alert", help="check the reports' alerts and tell their channels what started or ended; exit "
                        "1 if a check failed, 3 if a delivery failed, 4 if both")
@@ -949,6 +968,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
                    "$YAMLBOARD_CHARTS, else vega)")
+    p.add_argument("--theme", metavar="FILE", help="the logo and the colours of the pages and the charts (default: "
+                   "$YAMLBOARD_THEME, else <reports>/theme.yml, if any)")
     store_cmd.add_options(p)
     p.add_argument("--edit", action="store_true", help="edit the reports and dashboards from their pages. Whoever "
                    "opens the board then writes these files and runs SQL: it listens on this machine only")

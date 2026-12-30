@@ -44,6 +44,7 @@ from yamlboard import (
     maps,
     report_state,
     settings,
+    theme,
     times,
 )
 from yamlboard import query as q
@@ -172,7 +173,7 @@ def start(d: Dashboard | None, kept: Stored | None = None) -> None:
 opened: Dashboard | None = state.get("dashboard_opened")
 draft = drafts.current()
 with st.sidebar:
-    st.header("yamlboard", anchor=False)
+    st.header(theme.current().title, anchor=False)
     if errors:
         with st.expander(f"{len(errors)} dashboard(s) not loaded", icon=":material/error:"):
             for err in errors.values():
@@ -1003,7 +1004,7 @@ def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
     cells = cells.head(q.MAX_CELLS)
     measure = maps.map_measure(m.field, m.aggregation, label)
     maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:c{p.key}:map",
-                   color=report.view.color or charts.PALETTE[0], signature=info["signature"], height=p.height,
+                   color=report.view.color or theme.series()[0], signature=info["signature"], height=p.height,
                    points=info["points"], value_label="" if m.field == "*" else report.field_map[m.field].title)
 
 
@@ -1132,7 +1133,7 @@ def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> N
     if state.get(value_key) not in values:
         state.pop(value_key, None)
     target = st.selectbox(plain(titles.get(field, field)), values, key=value_key)
-    hue = hues.get(field, {}).get(target) or charts.PALETTE[values.index(target) % len(charts.PALETTE)]
+    hue = hues.get(field, {}).get(target) or theme.series()[values.index(target) % len(theme.series())]
 
     def store(widget: str) -> None:
         if state[widget]:  # a pill clicked off is None
@@ -1140,7 +1141,7 @@ def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> N
 
     # Keyed on the colour shown too: a reset shows its colour, not the last one picked.
     picker = P + f"color:{field}:{target}:{hue}"
-    st.pills("Quick colours", charts.QUICK_COLORS, format_func=charts.swatch, key=picker + ":quick", on_change=store,
+    st.pills("Quick colours", charts.quick_colors(), format_func=charts.swatch, key=picker + ":quick", on_change=store,
              args=(picker + ":quick",))
     st.color_picker("Any colour", hue, key=picker, on_change=store, args=(picker,),
                     help="Pick, then click the swatch again to apply it.")

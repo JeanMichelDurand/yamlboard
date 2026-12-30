@@ -28,6 +28,7 @@ from yamlboard import (
     logs,
     maps,
     settings,
+    theme,
     times,
     ui,
     url_state,
@@ -678,7 +679,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
         # Keyed on the colour shown too: a reset or an opened view shows its colour, not the last one picked.
         picker = f"{rid}:color:{key}:{target}:{hues[target]}"
-        st.pills("Quick colours", charts.QUICK_COLORS, format_func=charts.swatch, key=picker + ":quick",
+        st.pills("Quick colours", charts.quick_colors(), format_func=charts.swatch, key=picker + ":quick",
                  on_change=store, args=(picker + ":quick", target))
         st.color_picker("Any colour", hues[target], key=picker, on_change=store, args=(picker, target),
                         help="Pick, then click the swatch again to apply it.")
@@ -983,7 +984,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 st.caption(f"A map shows one measure: {label}.")
             measure = maps.map_measure(m.field, m.aggregation, label)
             value_label = "" if m.field == "*" else report.field_map[m.field].title
-            circles = view.color or charts.PALETTE[0]
+            circles = view.color or theme.series()[0]
             maps.map_chart(cells, report.map, measure, key=f"{rid}:map", color=circles,
                            signature=f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}",
                            height=FOCUS_HEIGHT if focus else maps.HEIGHT,

@@ -14,7 +14,7 @@ from typing import Any
 import pandas as pd
 import plotly.graph_objects as go
 
-from yamlboard import charts, times
+from yamlboard import charts, theme, times
 from yamlboard import gantt as gantt_view
 from yamlboard import query as q
 from yamlboard.schema import EMPTY, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Units
@@ -411,7 +411,7 @@ def gantt(b: gantt_view.Bars, report: Report, colors: Mapping[str, str] | None =
             figure.add_trace(go.Scatter(x=at(marks["start"]), mode="markers", showlegend=bool(value) and not len(lasting),
                                         marker={"symbol": "diamond", "size": 11, "color": hue}, **common(marks), **named))
     if b.shows_now:
-        figure.add_vline(x=b.now.strftime("%Y-%m-%dT%H:%M:%S"), line={"dash": "dash", "width": 1, "color": gantt_view.NOW})
+        figure.add_vline(x=b.now.strftime("%Y-%m-%dT%H:%M:%S"), line={"dash": "dash", "width": 1, "color": theme.SOFT[theme.mode()]})
     figure.update_layout(
         barmode="overlay", height=gantt_view.height(b, report, legend_width),
         margin={"l": 0, "r": 0, "b": 0, "t": gantt_view.AXIS + gantt_view.legend_height(b, report, legend_width)},

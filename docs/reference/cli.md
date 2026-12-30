@@ -9,7 +9,7 @@ description: "The yamlboard commands: init, validate, check, sql, dbt, schema, r
 # a ready project that runs at once
 yamlboard init [FOLDER]
 # exit 1 if a file does not load
-yamlboard validate DIR [--datasources FILE] [--channels FILE]
+yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE]
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
 yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]...
 yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--select REPORT_ID]...
@@ -17,7 +17,7 @@ yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--sel
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
-              [--store URL] [--store-keep DAYS]
+              [--theme FILE] [--store URL] [--store-keep DAYS]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR] [--charts ENGINE]
 yamlboard schema [-o FILE]
@@ -70,6 +70,7 @@ to Streamlit.
 | `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
 | `--charts ENGINE` | `YAMLBOARD_CHARTS` | What draws the charts: `vega` (default) or [`plotly`](../how-to/plotly.md), on `run` and `dev`; `lite` takes the option only |
+| `--theme FILE` | `YAMLBOARD_THEME` | The board's [logo and colours](../how-to/theme.md), on `run`; `validate` takes the option only. Default: `theme.yml` in the reports folder, if any |
 | `--store URL` | `YAMLBOARD_STORE` | The PostgreSQL [storage](../how-to/storage.md), on `run` and `store`: each person's reports reopen as they left them |
 | `--store-keep DAYS` | `YAMLBOARD_STORE_KEEP` | How long the storage keeps someone who no longer opens the board (default 365) |
 | `--datasources FILE` | | Default: `datasources.yml` in the reports folder |

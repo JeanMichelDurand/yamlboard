@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **Your logo and colours.** A `theme.yml` in the reports folder (or `yamlboard run --theme FILE`) sets the title, the logo, the
+  page's colours and the charts', with either chart engine, for a light side, a dark side or both. `run` and `validate`
+  warn when a contrast is too low to read. Without the file nothing changes. See `docs/how-to/theme.md`.
 - **Your database's own aggregates.** A report declares an aggregate function of PostgreSQL, Oracle or DuckDB under
   `aggregations` (its name, a label, the fields or types it applies to), and readers pick it next to sum, avg and count: in
   the board on both chart engines, dashboards, saved views, links, exports and alerts. The function takes one argument
