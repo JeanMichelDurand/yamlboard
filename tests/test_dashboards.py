@@ -844,3 +844,71 @@ def test_a_date_variable_written_as_timestamps_or_badly_does_not_stop_the_page(t
         picker = next(s for s in at.sidebar.selectbox if s.label == "Dashboard")
         picker.select(next(o for o in picker.options if o.endswith(name))).run()
         assert at.title[0].value == name and not at.exception, name
+
+
+def test_a_dashboard_chart_sorts_its_bars_by_value(folder):
+    text = doc(cells=[{"report": "sales", "settings": {"sort_by_value": True}}, {"report": "sales"}])
+    d = dashboards.load(text, folder)
+    reports = Workspace.open(EXAMPLES).reports
+    assert [dashboards.plan(c, reports["sales"], c.settings).fmt.sort_by_value for c in d.cells] == [True, False]
+    assert d.cells[0].settings.to_dict() == {"sort_by_value": True}
+
+
+# --- graphs --------------------------------------------------------------------------------------------------------
+
+CHAIN = """id: {id}
+title: {id}
+sql: select * from (values ('b', 'a', 'waiting', 30), ('c', 'b', 'waiting', 20), ('d', 'c', 'waiting', 10)) t(s, t, k, n) where n > {over}
+result_columns:
+  - {{name: s, filterable: true}}
+  - {{name: t}}
+  - {{name: k}}
+  - {{name: n, type: integer, measures: [max]}}
+graph: {{source: s, target: t, source_kind: k}}
+view: {{measures: [{{field: n, aggregation: max}}]}}
+"""
+ON_GRAPH = {"views": {"basic": ["Graph"]}}
+
+
+@pytest.fixture
+def chains(folder):
+    for name, over in (("chain", 0), ("nobody", 99)):
+        (folder / f"{name}.yml").write_text(CHAIN.format(id=name, over=over), encoding="utf-8")
+    return folder
+
+
+def test_a_cell_is_a_graph_only_when_its_view_says_so(chains):
+    report = Workspace.open(chains).reports["chain"]
+    def mode(view):
+        return dashboards.plan(Cell("chain", view=view), report).mode
+    assert [mode(v) for v in ({}, ON_GRAPH, {"views": {"basic": ["Chart", "Graph"]}})] == ["Chart", "Graph", "Chart"]
+    # a report whose page opens on the graph says so when it is added; another one says nothing
+    assert dashboards.new_cell(report) == {"report": "chain", "view": {"views": {"basic": ["Graph"], "advanced": ["Graph"]}}}
+    assert dashboards.new_cell(Workspace.open(chains).reports["sales"]) == {"report": "sales"}
+
+
+def test_a_dashboard_draws_a_graph_and_says_when_nobody_waits(board, chains, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(chains))
+    (chains / "dashboards" / "locks.json").write_text(doc(name="Locks", cells=[
+        {"report": "chain", "view": ON_GRAPH}, {"report": "nobody", "view": ON_GRAPH}, {"report": "chain"}]))
+    board.run()
+    board.selectbox(key="dashboard").set_value("Locks").run()
+    assert not board.exception and not board.error and not board.main.warning
+    drawn = board.get("graphviz_chart")
+    assert len(drawn) == 1 and drawn[0].proto.spec.count("->") == 3   # the third cell shows its number, as before
+    assert "Max of n by link" in [c.value for c in board.caption]
+    assert sum("No links to show" in m.value for m in board.markdown) == 1 and len(board.metric) == 1
+
+
+def test_a_graph_added_in_the_editor_is_saved_as_one(chains, editing_board, arranged):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    arranged["to"] = lambda layout: replace(layout, cards=(report_card("1", "chain"),), selected="new-1")
+    at.run()
+    assert not at.exception and at.get("graphviz_chart")
+    shown = next(s for s in at.get("button_group") if s.label == "Show")
+    assert shown.value == "Graph"
+    at.button(key="dashboard:write").click().run()
+    assert not at.exception
+    cell = saved(chains, "my-dashboard.json")["cells"][0]
+    assert cell["report"] == "chain" and cell["view"]["views"]["basic"] == ["Graph"]

@@ -15,6 +15,7 @@ ENGINES = (VEGA, PLOTLY)
 VAR = "YAMLBOARD_CHARTS"
 # yamlboard lite has no environment to set: its build writes the engine into this file of the page.
 MARKER = "chart_engine.txt"
+PAGE_HEIGHT, PAGE_LIMIT = 300, 560  # pixels: a chart on the Reports page, at least; past the limit (a map's) it scrolls
 
 
 def engine() -> str:
@@ -78,12 +79,31 @@ def show(*args: Any, key: str | None = None, on_pick: Callable[[Any], None] | No
 
     from yamlboard import charts  # here: the CLI reads this module and needs no pandas or Altair
 
+    df, kind, report, x, measure, color = (*args, None)[:6]
+    least = charts.bars_height(df, kind, report, x, charts._measures(measure), color, legend_width or charts.LEGEND_WIDTH)
+    limit = PAGE_LIMIT if height == "content" else height
+    if least and least > (PAGE_HEIGHT if height == "content" else height):  # as high as its labels need, scrolling past the limit
+        with st.container(height=limit, border=False) if least > limit else st.container():
+            _draw(args, key, on_pick, least, legend_width, True, kwargs)
+        return
+    _draw(args, key, on_pick, height, legend_width, least is not None, kwargs)
+
+
+def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None] | None, height: int | str,
+          legend_width: int | None, every_label: bool, kwargs: dict[str, Any]) -> None:
+    """The chart, ``height`` high. ``every_label``: it is high enough for the label of each bar, and leaves none out."""
+    import streamlit as st
+
+    from yamlboard import charts
+
     if engine() == PLOTLY:
         from yamlboard import charts_plotly
 
-        charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, **kwargs)
+        charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, every_label=every_label, **kwargs)
         return
     chart = charts.build(*args, selectable=on_pick is not None, legend_width=legend_width or charts.LEGEND_WIDTH, **kwargs)
+    if every_label:  # Vega drops every other one from about 19 px a bar (Chromium, 2026-12-30)
+        chart = chart.configure_axisYBand(labelOverlap=False, labelFlush=False, labelBound=False)  # nor moves the first
     if key is None:  # a chart alone, or a dashboard's cell: its height is part of the chart
         st.altair_chart(chart if height == "content" else chart.properties(height=height))
         return

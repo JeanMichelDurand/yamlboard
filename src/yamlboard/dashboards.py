@@ -14,7 +14,7 @@
 
 A dashboard's ``settings`` apply to every chart, a cell's own ``settings`` to its chart, over the dashboard's:
 ``period`` (a period ending now, or ``custom`` with ``start`` and ``end`` dates), ``grain`` (of the chart's date
-fields), ``chart``, ``hide_partial`` and ``trim_empty``. ``variables`` are filters on the whole dashboard, one per
+fields), ``chart``, ``hide_partial``, ``trim_empty`` and ``sort_by_value``. ``variables`` are filters on the whole dashboard, one per
 field, ``{"field": "region", "values": ["North"]}``: each chart whose report has the field is filtered on it, in
 place of its own filters on that field; no values, no filter. The board shows them all above the grid and on each
 chart, where readers change them, and saves the dashboard as it shows it.
@@ -64,6 +64,9 @@ class DashboardError(ValueError):
     """Not a dashboard file."""
 
 
+FLAGS = ("hide_partial", "trim_empty", "sort_by_value")  # the settings that are on, off or not set
+
+
 @dataclass(frozen=True)
 class Settings:
     """What a reader sets on the whole dashboard or on one chart; None: not set, the next one down applies (the
@@ -75,6 +78,7 @@ class Settings:
     chart: ChartType | None = None
     hide_partial: bool | None = None
     trim_empty: bool | None = None
+    sort_by_value: bool | None = None
 
     def over(self, other: Settings) -> Settings:
         """These settings, and ``other``'s where these are not set."""
@@ -86,7 +90,7 @@ class Settings:
     def to_dict(self, typed: bool = False) -> dict[str, Any]:
         """The settings set, as the file writes them (``typed``: as the class holds them, ``dates`` left out)."""
         out: dict[str, Any] = {}
-        for k in ("period", "grain", "chart", "hide_partial", "trim_empty"):
+        for k in ("period", "grain", "chart", *FLAGS):
             v = getattr(self, k)
             if k == "period" and v == settings.CUSTOM and not self.dates and not typed:
                 continue  # a range being picked: no period of its own yet
@@ -103,7 +107,7 @@ def read_settings(raw: Any) -> Settings:
         return Settings()
     if not isinstance(raw, dict):
         raise DashboardError(f"settings {raw!r} is not a mapping")
-    unknown = set(raw) - {"period", "start", "end", "grain", "chart", "hide_partial", "trim_empty"}
+    unknown = set(raw) - {"period", "start", "end", "grain", "chart", *FLAGS}
     if unknown:
         raise DashboardError(f"unknown settings: {', '.join(sorted(unknown))}")
     period, dates = raw.get("period"), None
@@ -130,8 +134,7 @@ def read_settings(raw: Any) -> Settings:
             raise DashboardError(f"{name} must be true or false, not {v!r}")
         return v
 
-    return Settings(period, dates, enum("grain", Grain), enum("chart", ChartType), flag("hide_partial"),
-                    flag("trim_empty"))
+    return Settings(period, dates, enum("grain", Grain), enum("chart", ChartType), *map(flag, FLAGS))
 
 
 @dataclass(frozen=True)
@@ -420,7 +423,7 @@ class Plan:
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
     period_filter: q.Filter | None = None  # the dashboard's period, on a report without a range: one of ``filters``
-    mode: str = "Chart"  # "Map", "Gantt": the cell shows the report's map or schedule, as its view was saved on it
+    mode: str = "Chart"  # "Map", "Gantt", "Graph": the cell shows the report's own, as its view was saved on it
 
     @property
     def shown(self) -> list[q.Measure]:
@@ -541,10 +544,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     unapplied: list[str] = []
     if over.chart is not None:
         keys[f"{rid}:chart"] = over.chart
-    if over.hide_partial is not None:
-        keys[f"{rid}:hide_partial"] = over.hide_partial
-    if over.trim_empty is not None:
-        keys[f"{rid}:trim_empty"] = over.trim_empty
+    keys |= {f"{rid}:{flag}": mine for flag in FLAGS if (mine := getattr(over, flag)) is not None}
     picked = _variable_filters(keys, report, variables, unapplied)
     mine = keys.get(f"{rid}:colors", {})
     shared = {f: c for f, c in (colors or {}).items() if f in report.field_map or f == charts.MEASURE}
@@ -624,12 +624,21 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
 def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
     """What a cell draws: ``"Gantt"`` or ``"Map"`` when the report has one and the view was saved on it (without the
     Chart), or was never given rows, as the Reports page opens it; else ``"Chart"``. A view saved on several draws
-    one, the chart first: a cell is one picture."""
+    one, the chart first: a cell is one picture. ``"Graph"`` only when the view says so: before 1.11 a cell drew none, and
+    a dashboard keeps what it shows."""
     offered = [m for m, section in (("Gantt", report.gantt), ("Map", report.map)) if section]
     saved = keys.get(f"{report.id}:mode:advanced") or keys.get(f"{report.id}:mode:basic")
     if saved:
-        return "Chart" if "Chart" in saved else next((m for m in offered if m in saved), "Chart")
-    return "Chart" if keys.get(f"{report.id}:chart", report.view.chart).cards or report.view.rows or not offered else offered[0]
+        drawn = [*offered, *(["Graph"] if report.graph else [])]
+        return "Chart" if "Chart" in saved else next((m for m in drawn if m in saved), "Chart")
+    cards = keys.get(f"{report.id}:chart", report.view.chart).cards  # they need no row group to open on
+    return "Chart" if cards or report.view.rows or not offered else offered[0]
+
+
+def new_cell(report: Report) -> dict[str, Any]:
+    """A report as the editor puts it on a dashboard. One whose page opens on the Graph says so in its view."""
+    opens_on_graph = report.graph and not report.view.charted and not report.gantt
+    return {"report": report.id} | ({"view": {"views": {m: ["Graph"] for m in settings.MODES}}} if opens_on_graph else {})
 
 
 def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
@@ -676,6 +685,8 @@ def chart_title(p: Plan, report: Report) -> str:
     if p.mode == "Map":
         label = charts.measure_label(report, p.measures[0]) if p.measures else "Rows"
         return f"{label} by place"
+    if p.mode == "Graph":
+        return f"{charts.measure_label(report, p.measures[0]) if p.measures else 'Row count'} by link"
     return charts.title(report, p.shown, p.row, p.grains.get(p.row), p.column, p.grains.get(p.column))
 
 

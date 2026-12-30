@@ -747,6 +747,8 @@ class View(_Model):
     empty: Empty = F(Empty.GAPS, description="How the chart shows an empty cell")
     trim_empty: bool = F(False, description="The time axis runs from the first period with data to the last, not "
                                             "over the whole range")
+    sort_by_value: bool = F(False, description="A bar or column chart on a field that is no date: its bars from the "
+                                               "highest first measure to the lowest, not in the field's order")
     axes: dict[AxisSide, AxisDef] = F({}, description="The format of each value axis, by side")
     share: ShareDef | None = F(None, description="A line over the columns: the share of some values of the split field")
     kpi: KpiDef = F(KpiDef(), description="How KPI cards compare (`chart: kpi`)")
@@ -792,7 +794,7 @@ class View(_Model):
 
         share = Share(self.columns[0], self.share.values, self.share.label) if self.share and self.columns else None
         return ChartFormat(self.empty, {Measure(m.field, m.aggregation).alias: Series(m.chart, m.axis)
-                                        for m in self.measures}, dict(self.axes), self.trim_empty, share)
+                                        for m in self.measures}, dict(self.axes), self.trim_empty, share, self.sort_by_value)
 
 
 class MapMode(str, Enum):
@@ -902,14 +904,15 @@ class ChartFormat:
     """A chart's format (Excel's *Format* pane): how it shows ``empty`` cells; in a chart of several measures, each
     one's ``series`` (by measure alias); each value axis's ``axes`` format; ``trim_empty``: the time axis runs over
     the data's periods only, without the empty ones before the first and after the last; ``share``: the share line over
-    its columns. What is not given is the default: gaps, the chart's own mark, the primary axis, axes from the data, the
-    whole range, no line."""
+    its columns; ``sort_by_value``: bars by their first measure, highest first. What is not given is the default: gaps,
+    the chart's own mark, the primary axis, axes from the data, the whole range, no line, the field's order."""
 
     empty: Empty = Empty.GAPS
     series: Mapping[str, Series] = dc_field(default_factory=dict)
     axes: Mapping[AxisSide, AxisDef] = dc_field(default_factory=dict)
     trim_empty: bool = False
     share: Share | None = None
+    sort_by_value: bool = False
 
     def chart_of(self, alias: str) -> ChartType | None:
         s = self.series.get(alias)

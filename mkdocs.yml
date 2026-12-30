@@ -93,6 +93,7 @@ nav:
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md
+      - "Storage (being built)": how-to/storage.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md

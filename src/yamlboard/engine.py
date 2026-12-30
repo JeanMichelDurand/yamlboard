@@ -117,6 +117,12 @@ _WANTED = threading.local()
 _BOOKS: dict[tuple[str, int, int], xlsx.Workbook | xlsx.XlsxError] = {}
 _BOOK_LOCKS: dict[str, threading.Lock] = {}  # one a file: reading one workbook does not hold up another's datasource
 EXCEL_SCHEME = "excel"
+# Servers whose connections wait open in the pool, where a restart, a firewall or an idle timeout cuts them: each is
+# checked before a statement, and opened again if need be. Otherwise the next statement of each one failed ("terminating
+# connection"). It costs a round trip: 0.21 to 0.28 ms a ``SELECT 1`` on a local PostgreSQL 16, 32 to 43 ms on one 10 ms
+# away (2026-12-30). A statement cut while it runs still fails: nothing runs it again. Not the warehouses reached by HTTP
+# (Snowflake, Databricks, BigQuery), where a check is a query of its own.
+_PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql")
 
 
 class Abandoned(Exception):
@@ -321,7 +327,7 @@ def _engine(full: str, limit: int | None = None) -> Engine:
     # An Excel file's sheets are views on a connection's own memory database: one a statement (no pool), so that a
     # file saved again shows at once, its views made in about 10 ms (``_workbook`` keeps what took a pass over the cells).
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
-            if duck else {})
+            if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
     engine = create_engine("duckdb:///:memory:" if excel else full, **pool)
     if excel:
         _excel_sheets(engine, parsed.database)

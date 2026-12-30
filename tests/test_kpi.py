@@ -109,6 +109,17 @@ def test_no_period_or_several(params, filters):
     assert kpi.before(r, params, filters, AT) is None
 
 
+def test_several_dates_are_not_compared():
+    """Only one of them would move: March's orders closed last week, against February's closed last week."""
+    r = report(DAYS, [{"start": "a", "end": "b", "field": "ts"}])
+    march = {"a": d("2026-03-01"), "b": d("2026-03-31")}
+    assert kpi.before(r, march, [q.Filter("day", "period", ("last_7_days",))], AT) is None
+    four = [*DAYS, {"name": "c", "type": "date"}, {"name": "e", "type": "date"}]
+    r = report(four, [{"start": "a", "end": "b", "field": "ts"}, {"start": "c", "end": "e", "field": "day"}])
+    assert kpi.before(r, {**march, "c": d("2026-03-01"), "e": d("2026-03-31")}, [], AT) is None
+    assert kpi.before(r, {**march, "c": None, "e": None}, [], AT) is not None  # the other one is not used
+
+
 # --- the numbers --------------------------------------------------------------
 
 

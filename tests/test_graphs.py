@@ -167,3 +167,46 @@ def test_a_kind_in_the_legend_reads_as_text():
 
 def test_edges_without_a_measure_value_come_last():
     assert "DESC NULLS LAST" in q.graph_edges(parse_report(GRAPH_YAML + GRAPH), DUCK, {}).sql
+
+
+# --- in a dashboard's cell, as large as one can read ---------------------------------------------------------------
+
+HALF = (430 / 96, 268 / 96)   # a half-width cell, in inches
+
+
+def links(pairs):
+    """Edges as ``graph_edges`` gives them, the heaviest first."""
+    return pd.DataFrame([{"yb_source": s, "yb_target": t, "yb_n": 1, "yb_m": float(len(pairs) - i)} for i, (s, t) in enumerate(pairs)])
+
+
+def graph_of(section=GRAPH):
+    return parse_report(GRAPH_YAML + section).graph
+
+
+def test_a_chain_of_four_blocked_sessions_is_whole_in_half_a_dashboard():
+    edges = links([("pid 41201 app", "pid 40988 batch"), ("pid 41377 app", "pid 41201 app"), ("pid 41402 web", "pid 41377 app")])
+    texts = ["relation orders", "tuple orders", "transactionid"]
+    assert graphs.scale(graphs._steps(edges), "LR", None, HALF, 15) < graphs.READABLE   # on one line: too small
+    shown, graph = graphs.readable(edges, graph_of(), HALF, texts)
+    assert len(shown) == 3 and graph.wrap == 2
+    assert graphs.scale(graphs._steps(edges), "LR", 2, HALF, 15) >= graphs.READABLE
+
+
+def test_a_graph_that_fits_keeps_the_report_s_lines():
+    edges = links([("a", "b"), ("b", "c")])
+    assert graphs.readable(edges, graph_of(), HALF)[1].wrap is None
+    assert graphs.readable(edges, graph_of(GRAPH[:-1] + ", wrap: 2}"), HALF)[1].wrap == 2
+
+
+def test_too_many_links_leave_the_heaviest_large_enough_to_read():
+    edges = links([(f"host {i}", f"service {i * 7 % 11}") for i in range(200)])
+    shown, graph = graphs.readable(edges, graph_of(), HALF)
+    assert 1 < len(shown) < 20 and shown.equals(edges.head(len(shown)))
+    assert graphs.scale(graphs._steps(shown), "LR", graph.wrap, HALF) >= graphs.READABLE
+    assert len(graphs.readable(edges, graph_of(), (0.1, 0.1))[0]) == 1   # one at least
+
+
+def test_a_link_reads_its_only_row_s_label_else_its_measure():
+    edges = pd.DataFrame({"yb_source": list("abc"), "yb_target": list("bcd"), "yb_n": [1, 2, 1], "yb_m": [5.0, 6.0, 7.0],
+                          "yb_label": ["lock", "lock", None]})
+    assert graphs.link_texts(edges, True) == ["lock", "6", "7"] and graphs.link_texts(edges, False) == ["lock", "", ""]

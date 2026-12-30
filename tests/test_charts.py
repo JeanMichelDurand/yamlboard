@@ -275,3 +275,80 @@ def test_a_legend_wraps_to_fit_its_width():
     assert many["columns"] == 2                                            # 17 characters: 110 px and a symbol each
     narrow = charts.fit_legend(["A very long value " * 6], 200).to_dict()
     assert narrow["columns"] == 1 and narrow["labelLimit"] <= 80          # one entry a row, its label cut at a third
+
+
+# --- bars by value (view.sort_by_value) ----------------------------------------------------------------------------
+
+SORTED = ChartFormat(sort_by_value=True)
+SUM, AVG = q.Measure("amount", Aggregation.SUM), q.Measure("amount", Aggregation.AVG)
+
+
+def regions(**columns):
+    """Rows by region in the field's order: B and D are equal, C has no value, one region is empty."""
+    return pd.DataFrame({"region": ["A", "B", "C", "D", None], **columns})
+
+
+def domain(spec, channel):
+    return spec["encoding"][channel]["scale"]["domain"]
+
+
+@pytest.mark.parametrize(("kind", "channel"), [(ChartType.BAR, "y"), (ChartType.COLUMN, "x")])
+def test_bars_by_value_are_highest_first_and_ties_keep_the_fields_order(sales, kind, channel):
+    df = regions(sum_amount=[1.0, 5.0, None, 5.0, 3.0])
+    spec = charts.build(df, kind, sales, "region", SUM, fmt=SORTED).to_dict()
+    assert domain(spec, channel) == ["B", "D", "(empty)", "A", "C"]
+    assert {r["region"] for r in spec["datasets"][spec["data"]["name"]]} == set(domain(spec, channel))
+    assert "scale" not in charts.build(df, kind, sales, "region", SUM).to_dict()["encoding"][channel]   # off by default
+
+
+def test_a_split_bar_counts_for_its_sum_or_for_its_highest_part(sales):
+    df = pd.DataFrame({"region": ["A", "A", "B"], "channel": ["Web", "Shop", "Web"], "sum_amount": [3.0, 3.0, 5.0],
+                       "avg_amount": [3.0, 3.0, 5.0]})
+    for kind in (ChartType.BAR_STACKED, ChartType.BAR, ChartType.BAR_PERCENT):
+        assert domain(charts.build(df, kind, sales, "region", SUM, "channel", fmt=SORTED).to_dict(), "y") == ["A", "B"]
+    assert domain(charts.build(df, ChartType.BAR, sales, "region", AVG, "channel", fmt=SORTED).to_dict(), "y") == ["B", "A"]
+
+
+def test_several_measures_go_by_the_first(sales):
+    df = regions(sum_amount=[1.0, 2.0, 3.0, 4.0, 5.0], avg_amount=[9.0, 8.0, 7.0, 6.0, 5.0])
+    spec = charts.build(df, ChartType.COLUMN, sales, "region", [SUM, AVG], fmt=SORTED).to_dict()
+    assert domain(spec["layer"][0], "x") == ["(empty)", "D", "C", "B", "A"]
+
+
+def test_dates_lines_and_pies_keep_their_order(sales, df):
+    for kind, x in ((ChartType.COLUMN, "order_date"), (ChartType.LINE, "region"), (ChartType.PIE, "region")):
+        assert charts.by_value(df, kind, sales, x, SUM, SORTED) is None
+        grain = Grain.MONTH if x == "order_date" else None
+        assert charts.build(df, kind, sales, x, SUM, x_grain=grain, fmt=SORTED).to_dict() == \
+            charts.build(df, kind, sales, x, SUM, x_grain=grain).to_dict()
+
+
+def test_a_click_on_a_bar_by_value_picks_the_value_itself(sales):
+    df = regions(sum_amount=[1.0, 5.0, None, 5.0, 3.0])
+    assert charts.picked(df, sales, {"click": [{"region": "(empty)"}, {"region": "B"}]}, "region") == [
+        ("region", None, None), ("region", "B", None)]
+
+
+# --- a label for every bar -----------------------------------------------------------------------------------------
+
+def test_bars_that_run_across_ask_for_the_height_of_their_labels(sales):
+    df = pd.DataFrame({"region": [f"r{i}" for i in range(20)], "channel": "Web", "sum_amount": 1.0})
+    assert charts.bars_height(df, ChartType.BAR, sales, "region", [SUM]) == 20 * charts.BAR_PX + charts.AXIS_PX
+    split = charts.bars_height(df, ChartType.BAR_STACKED, sales, "region", [SUM], "channel")
+    assert split == 20 * charts.BAR_PX + charts.AXIS_PX + charts.LEGEND_ROW_PX
+    assert charts.bars_height(df, ChartType.COLUMN, sales, "region", [SUM]) is None
+    many = pd.DataFrame({"region": [f"r{i}" for i in range(charts.MAX_LABELS + 1)], "sum_amount": 1.0})
+    assert charts.bars_height(many, ChartType.BAR, sales, "region", [SUM]) is None
+
+
+@pytest.mark.parametrize(("height", "bars", "drawn", "every"), [
+    (300, 12, 300, True), (150, 12, 253, True), ("content", 12, "content", True), ("content", 30, 505, True),
+    (300, 500, 300, False)])
+def test_a_chart_too_short_for_its_labels_is_made_taller(sales, monkeypatch, height, bars, drawn, every):
+    from yamlboard import chart_engine
+
+    seen = []
+    monkeypatch.setattr(chart_engine, "_draw", lambda args, key, pick, h, width, labels, kw: seen.append((h, labels)))
+    df = pd.DataFrame({"region": [f"r{i}" for i in range(bars)], "sum_amount": 1.0})
+    chart_engine.show(df, ChartType.BAR, sales, "region", SUM, height=height)
+    assert seen == [(drawn, every)]

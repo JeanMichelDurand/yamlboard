@@ -6,6 +6,15 @@
 - **KPI cards.** `chart: kpi` shows each measure as one number over the whole period, and its change since the period
   before, on a report and in a dashboard cell. A measure's `good: up` or `good: down` colours its change. See
   `docs/concepts/views.md`.
+- **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
+  lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
+  `docs/concepts/views.md`.
+- **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
+  editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
+- **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
+  tables that will keep each person's report settings and dashboards, and `yamlboard store
+  upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
+  on PostgreSQL 16 and 17 on one machine only. See `docs/how-to/storage.md`.
 - **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
   foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
   wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
@@ -34,6 +43,13 @@
   replicas behind a proxy that a reader who reconnects keeps their session.
 - A page says how many readers one replica holds, as measured: response times, CPU and memory from 1 to 60 readers. See
   `docs/reference/load.md`; `tests/load/load.py` measures it on your machine.
+
+### Fixed
+- A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is
+  made taller when they do not fit, scrolling in its place. Past 200 bars it keeps its height and leaves labels out.
+- After the database server closed idle connections (a restart, a timeout, a firewall), the next queries failed with
+  "terminating connection" or "Can't reconnect". A connection is now checked before it is used again, on PostgreSQL, MySQL,
+  MariaDB, Oracle and SQL Server: one more round trip a query. A query cut while it runs still fails, and is not run twice.
 
 ### Security
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.

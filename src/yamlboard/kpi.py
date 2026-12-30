@@ -71,18 +71,21 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
            at: datetime | None = None) -> Before | None:
     """The period before the one shown; None when the report shows none, or more than one.
 
-    The period shown is the report's first range, narrowed by a filter on its date; without a range, the one date
+    The period shown is the report's range, narrowed by a filter on its date; without a range, the one date
     field filtered on a period or between two dates."""
     at = at or times.now()
     fields = report.field_map
     ends = [(r, params.get(r.start), params.get(r.end)) for r in report.ranges]
     if any((lo is None) is not (hi is None) for _, lo, hi in ends):
         return None  # open on one side: the period before would fall out of it
-    range_, *bounds = next((e for e in ends if e[1] is not None), (None, None, None))
+    ends = [e for e in ends if e[1] is not None]
+    if len(ends) > 1:
+        return None
+    range_, *bounds = ends[0] if ends else (None, None, None)
     dated = list(dict.fromkeys(f.field for f in filters if f.op in _INCLUSIONS and fields[f.field].type.temporal))
     name = range_.field if range_ and range_.field else dated[0] if len(dated) == 1 else None
-    if name is None and (range_ is None or dated):
-        return None
+    if len(dated) > 1 or (dated and dated != [name]) or (name is None and range_ is None):
+        return None  # moving one date and not the other would compare two different things
     own = [q.dated(fields[name], f) for f in filters if f.field == name and f.op in _INCLUSIONS]
     if len(own) > 1 or (own and own[0].op != "between"):
         return None
