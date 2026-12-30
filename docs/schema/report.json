@@ -2730,6 +2730,17 @@
           "title": "Timestamps",
           "type": "string"
         },
+        "dates": {
+          "additionalProperties": {
+            "pattern": "^today([+-][0-9]{1,4}d)?( 00:00)?$",
+            "patternErrorMessage": "Write today, today-180d or today-180d 00:00",
+            "type": "string"
+          },
+          "default": {},
+          "description": "Days counted from today, in UTC, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, `today-180d 00:00`, the timestamp of its first instant, written as `timestamps` says",
+          "title": "Dates",
+          "type": "object"
+        },
         "records": {
           "default": "",
           "description": "Path in the answer to its rows: `result`, `data.issues.nodes`. Without it, the answer itself",
@@ -3142,12 +3153,26 @@
               "good": null
             }
           ],
-          "description": "The measures shown; several: not split",
+          "description": "The measures shown; several: not split, unless `split_first`",
           "items": {
             "$ref": "#/$defs/MeasureDef"
           },
           "title": "Measures",
           "type": "array"
+        },
+        "split_first": {
+          "default": false,
+          "description": "With several measures and a field in `columns`: the first measure is split by it, and each other one is a line over it, of the row group's own value",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Split First",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
         "chart": {
           "$ref": "#/$defs/ChartType",
@@ -3281,6 +3306,20 @@
             "compare": "previous"
           },
           "description": "How KPI cards compare (`chart: kpi`)"
+        },
+        "parts_add_up": {
+          "default": false,
+          "description": "The parts of this view's chart do add up, for a measure that does not in general (`count_distinct` of things that are in one part each): keep its pie, its stack or its share line, over any period a reader picks. Divided by a date: at its grain in `grains` and coarser ones. Never for `median`, `p90` or `p95`",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Parts Add Up",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
         }
       },
       "title": "View",
@@ -3966,6 +4005,7 @@
             "good": null
           }
         ],
+        "split_first": false,
         "chart": "column",
         "grains": {},
         "color": null,
@@ -3978,7 +4018,8 @@
         "share": null,
         "kpi": {
           "compare": "previous"
-        }
+        },
+        "parts_add_up": false
       },
       "description": "What the report opens on"
     },

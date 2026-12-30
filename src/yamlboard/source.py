@@ -53,5 +53,7 @@ class Source:
             if self.refused:
                 self.refused(e)
             st.error(str(e), icon=":material/block:")
+        except q.ColumnMismatch as e:
+            st.error(str(e), icon=":material/error:")
         except self.errors as e:
             self.error(e)

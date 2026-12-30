@@ -8,6 +8,7 @@ import pytest
 
 from tests.conftest import EXAMPLES, db_url
 from tests.store_contract import MemoryStore
+from yamlboard import ui
 from yamlboard.schema import ChartType
 
 APP = EXAMPLES.parents[1] / "src" / "yamlboard" / "app.py"
@@ -165,7 +166,7 @@ def test_back_to_the_reports_own_view(session):
     at = session(store)
     at.button(key="yb:defaults:sales").click().run()
     assert at.selectbox(key="sales:chart").value == own and store.states == {}
-    assert "own view" not in at.button(key="yb:defaults:sales").label
+    assert at.button(key="yb:defaults:sales").label == ui.icon("restart_alt", "Report's own view")  # its name, out of sight
     assert session(store).selectbox(key="sales:chart").value == own
     at.selectbox(key="sales:chart").set_value(ChartType.PIE).run()  # and from there, kept again
     assert left(store)["chart"] == "pie"

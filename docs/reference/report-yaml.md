@@ -72,6 +72,7 @@ What a source asks of an API datasource. `:name` in `path`, `query`, `body`, `va
 | `optional` | list of text | none | Parameters whose value is left out of the request when the reader gives none. Any other parameter without a value stops the request: left out, it would bring every row |
 | `allow_in_text` | text | none | A text parameter written inside a longer text, as in `state=:state`, may hold letters, digits and `_-.@` only, so that it cannot add a condition. These characters are allowed too, a space for example: only those that mean nothing in the API's query language |
 | `timestamps` | `iso` or `space` or `epoch` or `epoch_ms` | `iso` | How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, `epoch` seconds, `epoch_ms` milliseconds |
+| `dates` | mapping of text to text | none | Days counted from today, in UTC, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, `today-180d 00:00`, the timestamp of its first instant, written as `timestamps` says |
 | `records` | text | none | Path in the answer to its rows: `result`, `data.issues.nodes`. Without it, the answer itself |
 | `error` | text | none | Path in the answer to an error an API reports with a 200: a value there stops the request |
 | `fields` | mapping of text to [sources.NAME.request.fields.NAME](#requestfields) | none | The columns to keep: a list of names, or `column: path`, or `column: {path: ..., type: ...}`. Without it, every value, an object's as `object_key`, a list as JSON text |
@@ -313,7 +314,8 @@ The view a report opens on.
 |---|---|---|---|
 | `rows` | list of text | none | The fields rows are grouped by (`groupable_rows`); the board opens on the first |
 | `columns` | list of text | none | The fields columns are split by (`groupable_columns`); the board opens on the first |
-| `measures` | list of [view.measures[]](#viewmeasures) | the row count | The measures shown; several: not split |
+| `measures` | list of [view.measures[]](#viewmeasures) | the row count | The measures shown; several: not split, unless `split_first` |
+| `split_first` | boolean | `false` | With several measures and a field in `columns`: the first measure is split by it, and each other one is a line over it, of the row group's own value |
 | `chart` | one of [charts](#charts) | `column` | The chart type |
 | `grains` | mapping of text to one of [grains](#grains) | none | A grain per date field, by field name; none: picked from the period shown |
 | `color` | text | none | The colour of a chart with one series (no split), `#rrggbb` or `#rgb` |
@@ -325,6 +327,7 @@ The view a report opens on.
 | `axes` | mapping of one of [axis sides](#axis-sides) to [view.axes.primary, view.axes.secondary](#viewaxes) | none | The format of each value axis, by side |
 | `share` | [view.share](#viewshare) | none | A line over the columns: the share of some values of the split field |
 | `kpi` | [view.kpi](#viewkpi) | its keys' defaults | How KPI cards compare (`chart: kpi`) |
+| `parts_add_up` | boolean | `false` | The parts of this view's chart do add up, for a measure that does not in general (`count_distinct` of things that are in one part each): keep its pie, its stack or its share line, over any period a reader picks. Divided by a date: at its grain in `grains` and coarser ones. Never for `median`, `p90` or `p95` |
 
 ## view.measures[] {#viewmeasures}
 

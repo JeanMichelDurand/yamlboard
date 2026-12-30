@@ -19,6 +19,14 @@ Each entry of `result_columns` names a column of the SQL result and what a reade
 Types: `string`, `integer`, `number`, `boolean`, `date`, `timestamp`. A number named as an identifier (`id`,
 `customer_id`, `uuid`, …) is best left to `count_distinct`: summing it means nothing.
 
+The type is what the report says of the column; the database may hold something else, as a text in a column declared
+`number`. A chart, a pivot or a card that needs those numbers then names the field in its place, never the value, and
+the rest of the page and the other charts of a dashboard are drawn; an export stops, an alert fails, and
+[`yamlboard check`](../how-to/ci.md) reports it. Turn the column into a number in the report's SQL (a cast, or NULL where
+it is not one), or declare the field `type: string`. In an emailed dashboard, that chart says that it cannot be shown, and
+the log names the field. Grouping by such a field needs no number, so `yamlboard check` only warns: Vega-Lite draws the
+texts among the numbers on an axis and refuses them as a split or in a pie; Plotly refuses the chart in each case.
+
 ## Measures
 
 A field that lists no `measures` offers every aggregation its type allows, but `p90` and `p95`. To offer fewer, or these

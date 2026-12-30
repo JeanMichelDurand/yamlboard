@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:                            # oldest supported Python (requires-python) and newest, on DuckDB 1.x;
           - {python: "3.10", duckdb: "<2"}  # DuckDB 2 needs Python 3.11+ (its PyPI requires_python, 2.0.1)
-          - {python: "3.13", duckdb: "<2"}
+          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
           - {python: "3.13", duckdb: ">=2,<3"}
           - {python: "3.14", duckdb: "<2"}
     name: test (Python ${{ matrix.python }}, duckdb${{ matrix.duckdb }})
@@ -33,9 +33,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install ".[auth,plotly]" "pytest>=9.1" "duckdb${{ matrix.duckdb }}"   # auth: the sign-in tests need st.login's packages
+      - run: python -m pip install ".[auth,plotly${{ matrix.more }}]" "pytest>=9.1" "duckdb${{ matrix.duckdb }}" ${{ matrix.parser && format('"{0}"', matrix.parser) }}   # auth: the sign-in tests need st.login's packages
       - run: python -c "import duckdb; print('duckdb', duckdb.__version__)"
-      - run: python -m pytest              # no server: the tests marked db skip without their URL
+      - run: python -m pytest -rs          # no server: the tests marked db skip without their URL
       - name: package installs and runs
         run: |
           yamlboard validate examples/reports
@@ -190,7 +190,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install --upgrade pip    # --group needs pip 25.1
-      - run: python -m pip install . "pytest>=9.1" --group browser
+      - run: python -m pip install ".[plotly]" "pytest>=9.1" --group browser
       - run: python -m playwright install --with-deps --only-shell chromium
       - run: python -m pytest -m browser -rs
 

@@ -85,13 +85,47 @@ chart:
 | Stacked columns or bars of several measures, when it is one of the bars | Column or bar, or give it a line |
 | The share line, the map | |
 
-`p90` and `p95` never add up: the same charts are refused for them. The other standard aggregations are treated
-otherwise. The board draws `avg`, `min`, `max`, `median` and `count_distinct` on a pie or a stack when a reader asks for
-it, and the total and the shares it then shows are sums of averages, which mean nothing. Everyone knows that an average
-does not add up; nobody can tell from its name what a function of your own does, so yamlboard asks. Of these, the share
-line refuses all (it draws `count` and `sum`), and the map `median` and `count_distinct`.
+`p90` and `p95` never add up: the same charts are refused for them.
 
-A report whose `view` opens on one of these charts does not load. Nor does a report with
+`avg`, `min`, `max`, `median` and `count_distinct` do not add up either. Reports have asked for a pie or a stack of them since
+1.0, so these get another chart in place of a refusal, and a line under it says so:
+
+| Asked for | Drawn |
+|---|---|
+| Pie, donut | Columns by date, else bars |
+| Percent columns or bars | Columns or bars, of the numbers |
+| Stacked columns or bars, with a split | Side by side. A stack where no bar has two parts has no total: it stays |
+| Area with a split | Lines. With one split value only, it stays an area |
+| Several measures in one stack | Those that do not add up become lines over the others' stack; side by side when fewer than two are left to stack, or when the bars run across |
+
+The report loads as before, and `yamlboard validate` warns. The share line refuses them all, the map `median` and
+`count_distinct`.
+
+### When the parts do add up
+
+A distinct count adds up when nothing is in two parts: tables by schema, but not customers by region. If you know that of
+your view, say so:
+
+```yaml
+view:
+  rows: [table_schema]
+  columns: [table_type]
+  measures: [{field: table_name, aggregation: count_distinct}]
+  chart: bar-stacked
+  parts_add_up: true    # a table has one type
+```
+
+It keeps the chart, its total and its share line, on the report's page, in a dashboard, a saved view or a link, for the
+measures of the view divided by the field the view divides them by. A reader who splits by another field gets the other
+chart: you said nothing of that one.
+
+Say it of parts that add up over any period: a reader can widen it, or group by a longer one. That is true of tables by
+schema, not of people by team if some change team. Divided by a date, it holds at the grain written in `view.grains` and
+at the coarser ones: a customer of one month only is of one quarter only, but may come on two days. Weeks fit in no
+month, quarter or year, and without a grain in the view it does nothing. It also lifts the refusal of a function of your
+own for this view alone, where `additive` does for every chart. It does nothing for `median`, `p90` and `p95`.
+
+A report whose `view` opens on a refused chart does not load. Nor does a report with
 [`sources`](join-datasources.md) that declares `aggregations`: it is computed in DuckDB, in memory, which has none of your
 databases' functions. Call the function in a source's `sql` instead.
 

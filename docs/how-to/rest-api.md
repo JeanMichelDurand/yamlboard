@@ -93,6 +93,22 @@ add a segment to the path, a name to the query or a header.
   (`2026-12-29 08:00:00`), `epoch` or `epoch_ms`.
 - `\:` is a colon: `"at 8\:30"`.
 
+### Days counted from today
+
+A request that keeps to the last 180 days, whatever the reader picks:
+
+```yaml
+request:
+  path: /tickets
+  query: {changed_from: ":since"}
+  dates: {since: today-180d}      # 2026-07-03, on 2026-12-30
+```
+
+`today`, `today-180d` or `today+7d` is a day in UTC. With ` 00:00`, as `today-180d 00:00`, it is a timestamp, written as `timestamps`
+says: `2026-07-03T00:00:00Z`. The name is then used as a parameter is, and is not one of the report's: a report
+with a parameter of the same name is refused. The rows are asked for again
+when the day changes.
+
 ### Columns
 
 `fields` chooses the columns: a list of names, or `column: path`. A path goes into objects and lists: `customer.name`,

@@ -20,11 +20,15 @@ from yamlboard.schema import Report
 from yamlboard.store import Entry, Person, Profile, Stored
 
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]()<>#+\-.!|~:$&])")
+# Streamlit makes a link of a bare web address whatever is escaped in it (1.64.0): a word joiner, which does not show, after
+# what it looks for breaks it.
+_ADDRESS = re.compile(r"https?://|www(?=\.)", re.IGNORECASE)
 
 
 def as_text(text: str) -> str:
     """``text`` where Streamlit reads Markdown: shown as it is, on one line, with no link, image or formula."""
-    return _MARKDOWN.sub(r"\\\1", " ".join(text.split()))
+    text = _ADDRESS.sub(lambda m: m[0] + "\u2060", " ".join(text.split()))
+    return _MARKDOWN.sub(r"\\\1", text)
 
 
 def hidden_in(reports: Iterable[str | None], entry: Entry | None, who: Person | None, hidden: Collection[str],
@@ -81,6 +85,12 @@ def without(d: Dashboard, hidden: Collection[str], reports: Mapping[str, Report]
         colors[charts.MEASURE] = shown
     return (replace(d, cells=cells, variables=[v for v in d.variables if v.field not in fields], colors=colors),
             fields | {_of(m) for m in measures if m not in known})
+
+
+def open_to_all(d: Dashboard, reports: Mapping[str, Report]) -> bool:
+    """Whether everyone who may open the board finds a shared ``d`` in their list: a report of it names no right. Only then
+    is its name posted where many people read (``yamlboard send``)."""
+    return any((r := reports.get(c.report or "")) is not None and r.active and not r.rights for c in d.cells)
 
 
 def _of(measure: str) -> str:

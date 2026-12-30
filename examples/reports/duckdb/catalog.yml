@@ -33,6 +33,7 @@ view:
   columns: [table_type]
   measures: [{field: table_name, aggregation: count_distinct}]
   chart: bar-stacked
+  parts_add_up: true  # a table has one type
 readme: |
   <p>One row per column. Counted by table, it lists the tables and views of each schema; split by data type,
   it shows how the columns are typed.</p>

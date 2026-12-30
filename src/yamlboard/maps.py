@@ -296,6 +296,9 @@ export default function (component) {
 
 ADDITIVE = (Aggregation.COUNT, Aggregation.SUM)
 RAMP = ("#c6dbef", "#08306b")  # a colour scale's low and high ends
+# The columns of a map's places, as its table titles them.
+TABLE = {"yb_lat": "Latitude", "yb_lon": "Longitude", "yb_label": "Label", "yb_n": "Rows", "yb_s": "Sum", "yb_c": "Count",
+         "yb_min": "Min", "yb_max": "Max"}
 # A point's sum below zero, named in the caption: the first far enough from the circles' own colour.
 NEGATIVES = (("#e8590c", "orange"), ("#6a3d9a", "purple"))
 POINTS_RAMP = ("#fd8d3c", "#7f0000")  # for points, a few pixels wide: the blues' low end is lost on the tiles' water
@@ -318,6 +321,9 @@ def map_measure(field: str, aggregation: Aggregation, label: str) -> MapMeasure:
     if not isinstance(aggregation, Aggregation):  # a report's own, additive: the cells' values add up
         return MapMeasure("sum", label)
     return MapMeasure("count_field" if aggregation is Aggregation.COUNT else aggregation.value, label)
+
+
+MEASURED = ("yb_s", "yb_min", "yb_max")  # the columns of ``q.map_cells`` that hold the measure
 
 
 def _column(cells: pd.DataFrame, name: str) -> list[Any] | None:

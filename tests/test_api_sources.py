@@ -499,6 +499,45 @@ def test_sql_of_a_request_that_would_be_refused(folder, capsys):
     assert "source 't': parameter 'who' holds a character" in capsys.readouterr().err
 
 
+def test_a_day_counted_from_today(folder, server, monkeypatch, capsys):
+    """``dates``: a day, or its first instant, in a text or alone; asked for again when the day changes."""
+    monkeypatch.setenv("YAMLBOARD_TODAY", "2026-12-30")
+    write(folder, parameters=[], sql="select * from t", request={
+        **REQUEST, "query": {"since": ":since", "q": "updated>=:day^next=:next", "at": ":at"},
+        "dates": {"since": "today-180d", "day": "today-1d", "next": "today+2d", "at": "today-180d 00:00"}})
+    assert not Workspace.open(folder).errors
+    for _ in range(2):
+        owner_of(folder)
+    asked = server.calls[0].query
+    assert (asked["since"], asked["q"], asked["at"]) == ("2026-07-03", "updated>=2026-12-29^next=2027-01-01", "2026-07-03T00:00:00Z")
+    assert len(server.calls) == 1
+    monkeypatch.setenv("YAMLBOARD_TODAY", "2026-12-31")
+    owner_of(folder)
+    assert len(server.calls) == 2 and server.calls[1].query["since"] == "2026-07-04"
+    assert cli.main(["sql", str(folder / "tickets.yml")]) == 0
+    assert "since=2026-07-04" in capsys.readouterr().out
+
+
+def owner_of(folder: Path) -> None:
+    ws = Workspace.open(folder)
+    sources.engine_at(q.place(ws.reports["tickets"], ws.url(ws.reports["tickets"]), {}))
+
+
+@pytest.mark.parametrize("dates, message", [
+    ({"since": "yesterday"}, "is `today`, `today-180d`"), ({"since": "today - 180d"}, "is `today`, `today-180d`"),
+    ({"since": "today-180d", "other": "today"}, "'other' is not used"), ({"reader_x": "today"}, "is not a name")])
+def test_a_wrong_day_says_what_is_wrong(folder, dates, message):
+    write(folder, request={**REQUEST, "dates": dates}, parameters=[])
+    assert message in Workspace.open(folder).errors[str(folder / "tickets.yml")]
+
+
+def test_a_day_has_not_the_name_of_a_parameter(folder):
+    """The request would get today, and the SQL the reader's value."""
+    write(folder, sql="select * from t where opened >= :since", parameters=[{"name": "since", "type": "date"}],
+          request={**REQUEST, "query": {"since": ":since"}, "dates": {"since": "today"}})
+    assert "sources.t.request.dates: 'since' is a parameter of the report too" in Workspace.open(folder).errors[str(folder / "tickets.yml")]
+
+
 def test_check_of_a_report_of_reader_values_asks_nothing(folder, server):
     write(folder, request=OWN)
     assert cli.main(["check", str(folder)]) == 0

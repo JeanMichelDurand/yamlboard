@@ -1,6 +1,7 @@
 """Chart specs: periods on a band axis for bars, one tick per period on a time axis, the palette."""
 
-from datetime import datetime
+import json
+from datetime import date, datetime
 
 import pandas as pd
 import pytest
@@ -362,3 +363,40 @@ def test_a_chart_too_short_for_its_labels_is_made_taller(sales, monkeypatch, hei
     df = pd.DataFrame({"region": [f"r{i}" for i in range(bars)], "sum_amount": 1.0})
     chart_engine.show(df, ChartType.BAR, sales, "region", SUM, height=height)
     assert seen == [(drawn, every)]
+
+
+# --- dates in UTC -------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("measures", [[AMOUNT], [AMOUNT, COUNT]])
+@pytest.mark.parametrize("split", [None, "region"])
+def test_a_tooltip_on_a_time_axis_writes_the_date_in_utc(sales, measures, split):
+    """Vega-Lite wrote it in the browser's zone: a day in UTC was the one before in America."""
+    df = pd.DataFrame({"order_date": pd.to_datetime(["2026-03-02", "2026-03-03"], utc=True), "region": ["North", "South"],
+                       AMOUNT.alias: [1, 2], COUNT.alias: [1, 1]})
+    drawn = df if split else df.drop(columns="region")
+    spec = charts.build(drawn, ChartType.LINE, sales, "order_date", measures, split, Grain.DAY).to_dict()
+    text = json.dumps(spec)
+    assert '"type": "temporal"' not in "".join(json.dumps(t) for t in tooltips(spec)) and tooltips(spec)
+    assert "utcFormat(toDate(datum[" in text
+
+
+def tooltips(spec):
+    own = [spec["encoding"]["tooltip"]] if "tooltip" in spec.get("encoding", {}) else []
+    return own + [t for layer in spec.get("layer", ()) for t in tooltips(layer)]
+
+
+def test_a_day_without_a_zone_is_midnight_in_utc():
+    days = charts._instants(pd.Series([date(2026, 3, 2), None], dtype=object))
+    assert days[0] == pd.Timestamp("2026-03-02", tz="UTC") and pd.isna(days[1])
+    far = pd.Series([date(9999, 12, 31), date(2026, 3, 2)], dtype=object)
+    assert len(charts._instants(far)) == 2  # whatever pandas makes of the year 9999
+
+
+@pytest.mark.parametrize("measures", [[AMOUNT], [AMOUNT, COUNT]])
+def test_a_band_per_date_is_named_by_the_date(sales, measures):
+    df = pd.DataFrame({"order_date": pd.Series([date(2026, 3, 3), None, date(2026, 3, 2)], dtype=object), AMOUNT.alias: [1, 2, 3],
+                       COUNT.alias: [1, 1, 1]})
+    spec = charts.build(df, ChartType.COLUMN, sales, "order_date", measures).to_dict()
+    x = (spec.get("layer") or [spec])[0]["encoding"]["x"]
+    assert x["scale"]["domain"] == ["2026-03-02", "2026-03-03", "(empty)"]
+    assert charts.picked(df, sales, {"click": [{"order_date": "2026-03-03"}]}, "order_date") == [("order_date", date(2026, 3, 3), None)]

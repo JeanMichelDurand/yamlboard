@@ -10,12 +10,14 @@ from pathlib import Path
 
 import streamlit as st
 
-from yamlboard import audit, board, logs, ui
+from yamlboard import audit, board, logs, theme, ui
 
 ASSETS = Path(__file__).with_name("assets")
 PAGES = Path(__file__).with_name("board_pages")
-st.set_page_config(page_title="yamlboard", page_icon=str(ASSETS / "yamlboard.png"), layout="wide")
-ui.logo(str(ASSETS / "yamlboard.svg"))
+look = theme.current()
+st.set_page_config(page_title=look.title, page_icon=look.icon or str(ASSETS / "yamlboard.png"), layout="wide")
+ui.logo(look.logo_of(theme.mode()) or str(ASSETS / "yamlboard.svg"))
+ui.follow_theme(look)
 st.set_option("logger.enableRich", False)  # on where rich is installed: prints an error's text past ``logs.without_data``
 try:
     logs.setup("yamlboard.log")

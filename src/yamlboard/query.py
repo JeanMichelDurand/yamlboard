@@ -19,7 +19,7 @@ kept everywhere, and becomes two bounds when the SQL is written.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import datetime, time, timedelta
@@ -60,7 +60,7 @@ class NotAllowed(ValueError):
 
 
 class ColumnMismatch(ValueError):
-    """The report's fields and its SQL's columns do not match."""
+    """The report's fields and its SQL's columns do not match: a name, or what a column holds."""
 
 
 class InvalidParameters(ValueError):
@@ -425,8 +425,9 @@ def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapp
         used, types = source.binds, tuple(source.types.items())
         if source.request is not None:
             api = url[name] if isinstance(url[name], ApiSource) else None
+            given = {k: values[k] for k in used} | source.request.days(times.today())
             out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
-                                tuple((k, values[k]) for k in sorted(used)), types, source.max_rows))
+                                tuple(sorted(given.items(), key=lambda v: v[0])), types, source.max_rows))
             continue
         binds = {k: v for k, v in values.items() if k in used and not k.startswith(READER_PREFIX)}
         sql = _expand_reader(source.sql.strip().rstrip(";").rstrip(), values, binds)
@@ -465,6 +466,45 @@ def resolve_columns(report: Report, actual: Sequence[str]) -> dict[str, str]:
     if problems:
         raise ColumnMismatch(f"report {report.id!r}: " + "; ".join(problems))
     return resolved
+
+
+def numbers(report: Report, df: pd.DataFrame, measures: Sequence[Measure], columns: Sequence[str] = ()) -> pd.DataFrame:
+    """``df``, a result, with each measure's column as numbers: PostgreSQL returns the sum and avg of integers as
+    NUMERIC, which pandas keeps as Decimal objects. ``columns``: those of its first measure, where they do not have its
+    alias (a map's, a graph's); one the result lacks is left out. A database may hold a text in a column that the report
+    declares a number (SQLite in any column, the others in a text column): a ColumnMismatch, which names the field and
+    never the value."""
+    named = [(measures[0], c) for c in columns] if columns else [(m, m.alias) for m in measures]
+    out = {}
+    for m, column in named:
+        if column not in df:
+            continue
+        try:
+            out[column] = pd.to_numeric(df[column])
+        except (TypeError, ValueError):
+            raise ColumnMismatch(f"report {report.id!r}: {_not_numbers(report, m)}") from None
+    return df.assign(**out)
+
+
+def ordered(report: Report, df: pd.DataFrame, field: str) -> pd.DataFrame:
+    """``df`` in the order of ``field``'s values, the empty one last. Numbers and texts in one column have no order: a
+    ColumnMismatch as ``numbers``'s, when the report declares the field a number."""
+    try:
+        return df.sort_values(field, na_position="last", kind="stable")
+    except TypeError:
+        if not report.field_map[field].type.numeric:
+            raise
+        raise ColumnMismatch(f"report {report.id!r}: {_not_numbers(report, Measure(field))}") from None
+
+
+def _not_numbers(report: Report, m: Measure) -> str:
+    if m.aggregation in report.aggregations:
+        declared = report.aggregations[m.aggregation]
+        return (f"`aggregations.{m.aggregation.value}` ({declared.function}) returned a value that is not a number on "
+                f"{m.field!r}: use a function that returns one, or leave it out of the field's `measures`")
+    return (f"the field {m.field!r} is declared `type: {report.field_map[m.field].type.value}`, but its column holds a "
+            "value that is not a number. In the report's SQL, turn the column into a number (a cast, or NULL where it is "
+            "not one), or declare the field `type: string`, without the measures that need a number")
 
 
 # --- permission checks ------------------------------------------------------
@@ -1116,6 +1156,8 @@ def view_measures(report: Report) -> list[Measure]:
 
 
 PERCENT_CHARTS = (ChartType.COLUMN_PERCENT, ChartType.BAR_PERCENT)
+COLUMN_CHARTS = (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
+BAR_CHARTS = (ChartType.BAR, ChartType.BAR_STACKED, ChartType.BAR_PERCENT)
 
 
 def additive(report: Report, aggregation: Aggregation | CustomAggregation) -> bool:
@@ -1123,25 +1165,123 @@ def additive(report: Report, aggregation: Aggregation | CustomAggregation) -> bo
     return aggregation in report.aggregations and report.aggregations[aggregation].additive
 
 
+def summed(report: Report, m: Measure) -> bool:
+    """Whether its results over the parts add up to the whole's: a count, a sum, or an ``additive`` aggregation."""
+    return m.aggregation in (Aggregation.COUNT, Aggregation.SUM) or additive(report, m.aggregation)
+
+
+def _divided(kind: ChartType, measures: Sequence[Measure], x: str | None,
+             color: str | None) -> tuple[str | None, Sequence[Measure]]:
+    """What a chart's parts are the values of, and the measures they are of: the slices' or the split's field, of the first
+    measure; None, of several unsplit ones, which are the parts themselves."""
+    if kind.one_dimension:
+        return x, measures[:1]
+    if color is not None:
+        return color, measures[:1]
+    return (x if len(measures) == 1 else None), measures
+
+
+def _view_divided(report: Report) -> tuple[str | None, Sequence[Measure]]:
+    view, measures = report.view, view_measures(report)
+    x, color = next(iter(view.rows), None), next(iter(view.columns), None)
+    return _divided(view.chart, measures, x, color if color != x and (len(measures) == 1 or view.split_first) else None)
+
+
+def _said_grain(report: Report, name: str) -> Grain | None:
+    """The grain the author of the view had a date's parts in; None: unknown, as the page then picks one from the period."""
+    offered = report.field_map[name].grains
+    return report.view.grains.get(name) or (offered[0] if len(offered) == 1 else None)
+
+
+def _same_field(report: Report, field: str | None, grain: Grain | None) -> bool:
+    """Whether a chart divided by ``field``, a date by ``grain``, has the view's own parts, or whole groups of them: what is
+    in one month only is in one quarter only, and may be in two days. A week is in no month, quarter or year."""
+    if field != _view_divided(report)[0]:
+        return False
+    if field is None or not report.field_map[field].grains:
+        return True
+    said, order = _said_grain(report, field), list(Grain)
+    if said is None or grain is None:
+        return False
+    return grain == said or (said != Grain.WEEK and order.index(grain) > order.index(said))
+
+
+def same_parts(report: Report, kind: ChartType, measures: Sequence[Measure], x: str | None, color: str | None,
+               x_grain: Grain | None = None, color_grain: Grain | None = None) -> bool:
+    """Whether what the view says of its parts holds for a chart's: the same measures, divided by the same field."""
+    field, of = _divided(kind, measures, x, color)
+    return (_same_field(report, field, x_grain if field == x else color_grain)
+            and set(of) <= set(_view_divided(report)[1]))
+
+
+def vouched(report: Report, kind: ChartType, measures: Sequence[Measure], x: str | None,
+            color: str | None, x_grain: Grain | None = None, color_grain: Grain | None = None) -> frozenset[Measure]:
+    """The measures whose parts ``view.parts_add_up`` says add up in this chart: the view's, divided by the field the view
+    divides them by. Divided by another one, or by a finer grain of a date, a customer may be in two parts: the author said
+    nothing of that. Never a median or a percentile: no parts make them add up."""
+    if not report.view.parts_add_up:
+        return frozenset()
+    field, of = _divided(kind, measures, x, color)
+    if not _same_field(report, field, x_grain if field == x else color_grain):
+        return frozenset()
+    known = _view_divided(report)[1]
+    return frozenset(m for m in of if m in known and m.aggregation not in QUANTILES)
+
+
+def _view_vouched(report: Report, measures: Sequence[Measure], split: bool) -> frozenset[Measure]:
+    """``vouched`` of the view as it is written."""
+    x, color = report.view.rows[0], report.view.columns[0] if split else None
+    return vouched(report, report.view.chart, measures, x, color, _said_grain(report, x), color and _said_grain(report, color))
+
+
+def _grain_missing(report: Report) -> str | None:
+    """The date that divides the view and has no grain there: ``parts_add_up`` then says nothing."""
+    field = _view_divided(report)[0]
+    return field if field and report.field_map[field].grains and _said_grain(report, field) is None else None
+
+
+def split_kind(kind: ChartType, first: ChartType | None) -> ChartType:
+    """The chart of the measure that `view.split_first` splits: ``kind``, unless that measure has a chart of its own of
+    another family (``first``). A bar chart, a pie and KPI cards take none."""
+    if first is None or not (kind in COLUMN_CHARTS or kind in (ChartType.LINE, ChartType.AREA)):
+        return kind
+    return kind if first is ChartType.COLUMN and kind in COLUMN_CHARTS else first
+
+
 def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split: bool,
-            fmt: ChartFormat | None = None) -> Measure | None:
+            fmt: ChartFormat | None = None, known: Collection[Measure] = ()) -> Measure | None:
     """The first measure that a ``kind`` chart would add up with others, as the slices of a whole or the parts of a
     stack, when its results do not add up: a percentile, or one of the report's own ``aggregations`` that its author does
-    not say is ``additive``. None: none."""
+    not say is ``additive``. None: none. ``known``: those its author says add up here (``vouched``)."""
+    return next((m for m in added(kind, measures, split, fmt) if _unsummable(report, m) and m not in known), None)
+
+
+def added(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: ChartFormat | None = None) -> Sequence[Measure]:
+    """The measures a ``kind`` chart adds up, as the slices of a whole or the parts of a stack."""
     if kind.one_dimension:
         parts = measures[:1]
+    elif split and len(measures) > 1:  # `view.split_first`: the first alone has parts, drawn as `split_kind` says
+        shape = split_kind(kind, fmt.chart_of(measures[0].alias) if fmt else None)
+        parts = measures[:1] if shape.stacked or shape is ChartType.AREA else []
     elif len(measures) > 1:  # each a series: the bars of a stacked chart are its parts, not its lines and areas
         upright = kind in (ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
         own = {m: fmt.chart_of(m.alias) if fmt and upright else None for m in measures}
         bars = [m for m in measures if own[m] in (None, ChartType.COLUMN)] if kind.stacked else []
-        parts = bars if kind in PERCENT_CHARTS or len(bars) > 1 else []
+        sides = [fmt.axis_of(m.alias) if fmt else None for m in bars]  # each axis has a stack of its own
+        parts = bars if kind in PERCENT_CHARTS else [m for m, s in zip(bars, sides, strict=True) if sides.count(s) > 1]
     else:
         parts = measures if kind in PERCENT_CHARTS or (split and (kind.stacked or kind is ChartType.AREA)) else []
-    return next((m for m in parts if _unsummable(report, m)), None)
+    return parts
+
+
+def own_area(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: ChartFormat | None) -> bool:
+    """Whether the split first measure is an area by its own ``chart``, in a chart that is none."""
+    return (split and len(measures) > 1 and fmt is not None and kind is not ChartType.AREA
+            and split_kind(kind, fmt.chart_of(measures[0].alias)) is ChartType.AREA)
 
 
 def _unsummable(report: Report, m: Measure) -> bool:
-    """Not ``avg``, ``median`` and the like: they were drawn before, and still are."""
+    """Not ``avg``, ``median`` and the like, drawn before: they have another chart (``charts.instead``), not a refusal."""
     if isinstance(m.aggregation, Aggregation):
         return m.aggregation in LISTED_ONLY
     return not additive(report, m.aggregation)
@@ -1157,15 +1297,48 @@ def view_problem(report: Report) -> str | None:
     if not view.rows:  # no row group: numbers, not a chart
         return None
     measures = view_measures(report)
-    split = bool(view.columns) and view.columns[0] != view.rows[0] and len(measures) == 1
-    if m := adds_up(report, view.chart, measures, split, view.chart_format()):
+    split = bool(view.columns) and view.columns[0] != view.rows[0] and (len(measures) == 1 or view.split_first)
+    known = _view_vouched(report, measures, split)
+    if m := adds_up(report, view.chart, measures, split, view.chart_format(), known):
         own = "" if isinstance(m.aggregation, Aggregation) else (
             f", or set aggregations.{m.aggregation.value}.additive if its results add up")
-        return (f"view.chart: a {view.chart.value} chart{' with a split' if split else ''} adds up its parts, and "
+        if own and view.parts_add_up and (dated := _grain_missing(report)):
+            own += f" (view.parts_add_up needs the grain they add up at: view.grains.{dated})"
+        if own_area(view.chart, measures, split, view.chart_format()):  # not the fault of the view's chart
+            return (f"view.measures: {m.aggregation.value} of {m.field!r} has chart: area, which with a split adds up its "
+                    f"parts, and it {_not_additive(m)}: use {'' if view.chart.stacked else 'column or '}line there{own}")
+        return (f"view.chart: {_a(view.chart)} chart{' with a split' if split else ''} adds up its parts, and "
                 f"{m.aggregation.value} of {m.field!r} {_not_additive(m)}: use column, bar or line{own}")
-    if view.share and split and _unsummable(report, measures[0]):
+    if view.share and split and len(measures) == 1 and _unsummable(report, measures[0]) and measures[0] not in known:
         return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} {_not_additive(measures[0])}"
     return None
+
+
+def _a(kind: ChartType) -> str:
+    return f"{'an' if kind is ChartType.AREA else 'a'} {kind.value}"
+
+
+def view_note(report: Report) -> str | None:
+    """What ``validate`` says of a view that loads and whose chart is not drawn as asked, for its total would be false
+    (``charts.instead``)."""
+    view = report.view
+    if not view.rows:
+        return None
+    measures = view_measures(report)
+    split = bool(view.columns) and view.columns[0] != view.rows[0] and (len(measures) == 1 or view.split_first)
+    known = _view_vouched(report, measures, split)
+    wrong = [m for m in added(view.chart, measures, split, view.chart_format()) if not summed(report, m) and m not in known]
+    if not wrong:
+        return None
+    names = ", ".join(f"{m.aggregation.value} of {m.field!r}" for m in wrong)
+    when = " where a bar has several parts" if split and view.chart in (ChartType.COLUMN_STACKED, ChartType.BAR_STACKED) else ""
+    way_out = ""
+    if any(m.aggregation is Aggregation.COUNT_DISTINCT or not isinstance(m.aggregation, Aggregation) for m in wrong):
+        dated = _grain_missing(report)
+        sets = ([] if view.parts_add_up else ["view.parts_add_up: true"]) + ([f"view.grains.{dated}"] if dated else [])
+        way_out = f"; if these parts do add up, set {' and '.join(sets)}" if sets else ""
+    return (f"view.chart: the parts of {_a(view.chart)} chart are added up, and those of {names} do not add up: "
+            f"it is drawn as another chart{when}{way_out}")
 
 
 def _instant(value: Any, end: bool) -> datetime | None:

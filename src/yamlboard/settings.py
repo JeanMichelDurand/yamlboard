@@ -22,7 +22,16 @@ from typing import Any
 from yamlboard import times
 from yamlboard.graphs import ONE_LINE
 from yamlboard.query import OPS as QUERY_OPS
-from yamlboard.query import Filter, Measure, _check_filter, check_rules, coerce_value, same_as, view_measures
+from yamlboard.query import (
+    Filter,
+    Measure,
+    _check_filter,
+    check_rules,
+    coerce_value,
+    same_as,
+    same_parts,
+    view_measures,
+)
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -34,6 +43,7 @@ from yamlboard.schema import (
     Empty,
     FieldDef,
     FieldType,
+    Grain,
     Parameter,
     ParamRange,
     Report,
@@ -122,7 +132,7 @@ def export(state: Mapping[str, Any], reports: Mapping[str, Report], current: str
                           ("graph_decimals", "graph_decimals"), ("graph_number_style", "graph_number_style"),
                           ("graph_wrap", "graph_wrap"),
                           ("hide_partial", "hide_partial"), ("empty", "empty"), ("trim_empty", "trim_empty"),
-                          ("sort_by_value", "sort_by_value")):
+                          ("sort_by_value", "sort_by_value"), ("split_first", "split_first")):
             if f"{rid}:{key}" in state:
                 v = state[f"{rid}:{key}"]
                 s[name] = v.value if isinstance(v, Enum) else list(v) if isinstance(v, list | tuple) else v
@@ -329,7 +339,8 @@ def view_keys(report: Report) -> dict[str, Any]:
     return {f"{rid}:chart": v.chart, f"{rid}:row": v.rows[0] if v.rows else None,
             f"{rid}:col": v.columns[0] if v.columns else None,
             f"{rid}:measures": default_measures(report),
-            f"{rid}:filters": view_filters(report), f"{rid}:hide_partial": v.hide_partial} | format_keys(report)
+            f"{rid}:filters": view_filters(report), f"{rid}:hide_partial": v.hide_partial,
+            f"{rid}:split_first": v.split_first} | format_keys(report)
 
 
 def default_measures(report: Report) -> list[str]:
@@ -388,6 +399,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
                           | ({"values": [x if f.op == "period" else _yaml_value(fields[f.field], x) for x in f.values]}
                              if f.values else {})
                           for f in filters]
+    if s.get("split_first", v.split_first):
+        out["split_first"] = True
     if s.get("hide_partial", v.hide_partial):
         out["hide_partial"] = True
     if fmt.empty is not Empty.GAPS:
@@ -401,6 +414,12 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
         out["axes"] = axes
     if v.kpi.compare is not Compare.PREVIOUS:
         out["kpi"] = {"compare": v.kpi.compare.value}
+    if v.parts_add_up:  # said of the view's own parts: not of others the board shows now
+        kind = ChartType(out["chart"])
+        alone = "columns" not in out or (len(ms) > 1 and not out.get("split_first"))
+        by = {f: Grain(g) for f, g in grains.items()}
+        if same_parts(report, kind, ms, row, None if alone else col, by.get(row), by.get(col)):
+            out["parts_add_up"] = True
     if fmt.share and "columns" in out:
         split = fields[col]
         out["share"] = ({"values": [_share_value(split, x) for x in fmt.share.values]}
@@ -584,7 +603,7 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
             skipped.append(f"{rid}: grain {g!r} on {f!r} is not allowed")
     if "hide_partial" in s:
         keep("hide_partial", "hide_partial", isinstance(s["hide_partial"], bool), s["hide_partial"])
-    for flag in ("trim_empty", "sort_by_value"):
+    for flag in ("trim_empty", "sort_by_value", "split_first"):
         if flag in s:
             keep(flag, flag, isinstance(s[flag], bool), s[flag])
     if "page_size" in s:

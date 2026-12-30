@@ -25,6 +25,26 @@ def test_a_file_in_place_of_the_folder_is_said(command, tmp_path, capsys):
     assert "bad.yml is a file, not a folder of reports: nothing was checked" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["validate", "check", "test"])
+def test_a_folder_that_is_not_there_is_an_error(command, tmp_path, capsys):
+    """It holds no report, so nothing was wrong with one: a CI job on a mistyped path was green."""
+    assert main([command, str(tmp_path / "nothere")]) == 1
+    assert capsys.readouterr().err == f"error  {tmp_path / 'nothere'} is not there: nothing was checked\n"
+    assert main([command, str(tmp_path / "nothere"), "--format", "github"]) == 1
+    assert "::error" in "".join(capsys.readouterr())
+
+
+def test_the_board_says_that_its_folder_is_not_there(tmp_path, capsys, monkeypatch):
+    """And starts: a mounted folder may come after it."""
+    from yamlboard import cli
+
+    monkeypatch.setattr(cli, "_streamlit", lambda *a: 0)
+    assert main(["run", str(tmp_path / "nothere")]) == 0
+    assert "nothere is not a folder" in capsys.readouterr().err
+    assert main(["run", str(tmp_path)]) == 0
+    assert "not a folder" not in capsys.readouterr().err
+
+
 def test_sql(capsys):
     assert main(["sql", str(EXAMPLES / "sales.yml"), "-p", "start=2026-01-01", "-p", "end=2026-06-30",
                  "--dialect", "postgresql"]) == 0

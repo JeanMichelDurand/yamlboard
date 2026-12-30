@@ -5,12 +5,12 @@ sources: shared
 sql: |
   with t as (
     select w.*, g.first_answer_hours, g.resolution_hours,
-           count(w.first_answered) over (partition by w.project) > 0 as has_answers
+           count(*) filter (w.first_answered is not null or w.first_answer = 'Answered') over (partition by w.project) > 0 as has_answers
     from ({{ snippet('work') }}) w join ({{ snippet('targets') }}) g on g.priority = w.priority
   ),
   measured as (
     select 'First answer' as target, first_answer_hours as target_hours, first_answered as done_at, * from t
-    where has_answers and (first_answered is not null or is_open)
+    where has_answers and (first_answered is not null or (is_open and first_answer is null))
     union all
     select 'Resolution', resolution_hours, resolved, * from t
   )
@@ -42,4 +42,5 @@ readme: |
   <p>The targets are in <code>snippets/targets.sql</code>, and nowhere else. A ticket still waiting counts as late once its target
   is past, and is not counted before. A priority with no target is not here. Hours are calendar hours, so set targets that
   allow for nights and weekends.</p>
-  <p>The first answer needs <code>first_answered</code>: a project where no ticket has one is left out of it.</p>
+  <p>The first answer needs <code>first_answered</code>: a project where no ticket has one is left out of it, and so is a
+  ticket whose first answer has no known date.</p>

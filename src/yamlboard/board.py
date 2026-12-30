@@ -20,10 +20,23 @@ import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import access, audit, logs, store, uploads
+from yamlboard import (
+    access,
+    audit,
+    channels,
+    kept_dashboards,
+    logs,
+    mailings,
+    metrics,
+    reader_alerts,
+    store,
+    theme,
+    ui,
+    uploads,
+)
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
-from yamlboard.schema import CACHE_TTL, Report
+from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
 
@@ -51,7 +64,9 @@ def dashboards_dir() -> Path | None:
 
 @st.cache_resource(ttl=60)
 def _workspace(reports: str, datasources: str | None) -> Workspace:
-    return Workspace.open(reports, datasources)
+    ws = Workspace.open(reports, datasources)
+    metrics.declare({k: metrics.JOINED if r.sources else r.datasource for k, r in ws.reports.items()})
+    return ws
 
 
 def _every(folder: Path) -> Workspace:
@@ -182,7 +197,27 @@ def changed(action: store.Action | None, do: Callable[[], T], entry: store.Entry
     if not audit.active():
         return do()
     event = f"dashboard_{_CHANGES[action]}" if action else "data_delete"
-    known = {"own": True, **(_about(entry) if entry else {}), "session": _audit_session()}
+
+    def ended(done: T, known: dict[str, Any]) -> None:
+        for gone in also:
+            _note("dashboard_delete", **{**known, **_about(gone)})
+        _note(event, **{**known, **(_about(done.entry) if isinstance(done, store.Stored) else {})})
+
+    return _around(event, _about(entry) if entry else {}, do, ended,
+                   lambda: action is None or store.may(person(), action, entry))
+
+
+def asked(event: str, do: Callable[[], T], **about: Any) -> T:
+    """As ``changed``, for what a person asks to be sent: a mailing, an alert."""
+    if not audit.active():
+        return do()
+    return _around(event, about, do, lambda _done, known: _note(event, **known), lambda: True)
+
+
+def _around(event: str, about: Mapping[str, Any], do: Callable[[], T], ended: Callable[[T, dict[str, Any]], None],
+            allowed: Callable[[], bool]) -> T:
+    """``do()`` between its two records. ``allowed``: a refusal is the request's, not a right's."""
+    known = {"own": True, **about, "session": _audit_session()}
     with logged_reader():
         known = {**{k: v for k, v in audit.fields().items() if k in ("sub", "tid", "email")}, **known}
         try:
@@ -193,16 +228,13 @@ def changed(action: store.Action | None, do: Callable[[], T], entry: store.Entry
         try:
             done = do()
         except store.Refused:
-            allowed = action is None or store.may(person(), action, entry)
-            _note(event, "refused", reason="request" if allowed else "rights", **known)
+            _note(event, "refused", reason="request" if allowed() else "rights", **known)
             raise
         except store.StoreError as e:
             reason = "conflict" if isinstance(e, (store.Conflict, store.Missing)) else "storage"
             _note(event, "failed", reason=reason, **known)
             raise
-        for gone in also:
-            _note("dashboard_delete", **{**known, **_about(gone)})
-        _note(event, **{**known, **(_about(done.entry) if isinstance(done, store.Stored) else {})})
+        ended(done, known)
     return done
 
 
@@ -338,12 +370,50 @@ def storage() -> store.Store | None:
     return store_pg.from_env()
 
 
-def _visit() -> None:
-    """Once a session: the storage keeps the date, to forget who no longer comes."""
+def sends_dashboards() -> channels.People | None:
+    """Who may be written to, a dashboard or an alert of theirs (``people`` in channels.yml); None: nobody."""
+    folder = reports_dir()
+    return _channels(str(folder)).sends_dashboards() if folder is not None and storage() is not None else None
+
+
+@st.cache_resource(ttl=60)
+def _channels(folder: str) -> channels.Channels:
+    try:
+        found = channels.load(Path(folder) / CHANNELS_FILE)
+        found.sends_dashboards()
+        return found
+    except (OSError, ValueError):  # `yamlboard validate` says why
+        return channels.Channels()
+
+
+def posts_to() -> tuple[str, ...]:
+    """The Slack and Teams channels a shared dashboard may be posted to (``dashboards`` in channels.yml)."""
+    folder = reports_dir()
+    return _channels(str(folder)).posts_to() if folder is not None and storage() is not None else ()
+
+
+def asked_mailings(kept: store.Store) -> mailings.Mailings:
+    from yamlboard.mailings_pg import PostgresMailings
+
+    return PostgresMailings(kept)
+
+
+def asked_alerts(kept: store.Store) -> reader_alerts.ReaderAlerts:
+    from yamlboard.reader_alerts_pg import PostgresAlerts
+
+    return PostgresAlerts(kept)
+
+
+def _visit(signed: Mapping[str, Any], who: access.Reader) -> None:
+    """Once a session: the storage keeps the date, to forget who no longer comes. On a board that writes to people, also
+    what ``yamlboard send`` and ``alert`` find their rights by."""
     if st.session_state.get(VISITED) == person() or (kept := storage()) is None:
         return
     try:
-        kept.visit(person())
+        at = mailings.signed_in_at(signed)
+        kept.visit(person(), at)
+        if (sends_dashboards() is not None or posts_to()) and at is not None:
+            asked_mailings(kept).signed_in(person(), who, at)
     except store.StoreError:
         return  # the next run tries again; the page says what is not kept
     st.session_state[VISITED] = person()
@@ -416,7 +486,7 @@ def _gate() -> None:
     st.session_state[READER] = rules.reader_values(who)
     st.session_state[PERSON] = store.Person(str(signed.get("iss") or ""), str(signed.get("sub") or ""), who.email, who.name,
                                                rules.profile_of(who))
-    _visit()
+    _visit(signed, who)
     with st.sidebar:
         row = st.container(horizontal=True, vertical_alignment="center")
         row.caption(who.name)
@@ -427,9 +497,10 @@ def _gate() -> None:
 
 def _own_data(slot: DeltaGenerator) -> None:
     """*Your data*, in ``slot``: what the storage keeps of this person, and the button that deletes it."""
-    with slot.popover(":material/manage_accounts:", type="tertiary", help="Your data on this board"):
+    with slot.popover(ui.icon("manage_accounts", "Your data"), type="tertiary", help="Your data on this board"):
         st.markdown("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
-                    "last visit.")
+                    "last visit." + (" To send dashboards and alerts, also those you ask for, to whom, and the domain, "
+                                     "organisation, groups and roles of your last sign-in." if sends_dashboards() is not None or posts_to() else ""))
         st.checkbox("Also delete the dashboards I shared", key="yb:forget_shared",
                     help="Otherwise they stay for the others, without your name.")
         st.button("Delete my data and sign out", key="yb:forget", on_click=_forget)
@@ -474,10 +545,15 @@ def recheck(report: Report) -> None:
         st.rerun(scope="app")
 
 
+def title() -> str:
+    """The board's title where Streamlit reads Markdown: as plain text, whatever it holds."""
+    return kept_dashboards.as_text(theme.current().title)
+
+
 def _sign_in(rules: access.Access) -> None:
     _, middle, _ = st.columns([1, 2, 1])
     with middle.container(border=True):
-        st.subheader("Sign in to yamlboard", anchor=False)
+        st.subheader(f"Sign in to {title()}", anchor=False)
         st.caption("This board shows each reader the reports their account allows.")
         for name, label in rules.providers.items():
             st.button(f"Sign in with {label}", key=f"yb:login:{name}", on_click=st.login, args=(name,),
@@ -606,8 +682,10 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
             audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
             raise
         run_id = df.attrs.get("run_id")
-        logs.served(run_id, fresh)
+        from_cache = logs.served(run_id, fresh)
         audited("read", rows=len(df), cached=run_id not in fresh, run_id=run_id)
+        if from_cache:  # after the record: what it refuses was not served
+            metrics.hit()
     return df
 
 

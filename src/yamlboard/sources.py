@@ -35,7 +35,7 @@ from duckdb_engine import ConnectionWrapper
 from sqlalchemy import Connection, Engine, TextClause, create_engine
 from sqlalchemy.pool import QueuePool
 
-from yamlboard import rest
+from yamlboard import metrics, rest
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.engine import (
     SourceError,
@@ -310,7 +310,8 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
     try:
         # One row past the limit tells a source at its limit from one that goes past it.
         limit = dialect_of(engine).limit(s.max_rows + 1)
-        return execute(engine, Statement(f"SELECT * FROM (\n{s.sql}\n) yb_src {limit}", dict(s.binds)), read)
+        with metrics.source(s.datasource):
+            return execute(engine, Statement(f"SELECT * FROM (\n{s.sql}\n) yb_src {limit}", dict(s.binds)), read)
     except Exception as e:  # noqa: BLE001 — a driver raises its own: all reach the reader as this source's error
         text = str(e) if isinstance(e, BadRows) else error_text(e)
         raise fail(text, e) from None
@@ -348,7 +349,8 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
     readers = rest.reader_values(binds)
     secrets = {value: label for value, (label, _) in s.source.secrets.items()}  # the short and the common ones too
     long = {v: label for v, label in secrets.items() if len(v) >= rest.SHORT}
-    out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
+    with metrics.source(s.datasource):
+        out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
     notes += [f"source {s.name!r}: {redact(n)}" for n in said]
     return out
 

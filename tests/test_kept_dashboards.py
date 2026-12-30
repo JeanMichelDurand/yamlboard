@@ -317,6 +317,9 @@ def test_text_from_the_storage_is_no_markdown(page):
     shown = [m.value for m in [*at.title, *at.caption, *at.markdown] if "evil" in m.value]
     assert len(shown) == 3 and not any("](" in s or "https:" in s for s in shown)
     assert kept_dashboards.as_text("a\n# b") == "a \\# b"
+    for address in ("https://example.com", "HTTP://example.com/a", "www.example.com"):  # a link when whole
+        shown = kept_dashboards.as_text(address).replace("\\", "")
+        assert address not in shown and shown.replace("\u2060", "") == address
 
     shared(store, SALES, name="Colours", colors={evil: {"a": "#ff0000"}})
     at = click(page(store, BEN, show="Colours (shared)"), "dashboard:edit")

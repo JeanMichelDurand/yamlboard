@@ -23,7 +23,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, refs, snippets, times, xlsx
+from yamlboard import logs, metrics, refs, snippets, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
@@ -600,6 +600,21 @@ def deadline(engine: Engine) -> Callable[[], None]:
     return check
 
 
+def _failed(run_id: str, start: float, e: Exception, said: str) -> None:
+    """Log and count a run that raised ``e``, which carries from now on its id and ``said``: its text without the reader's data."""
+    seconds = time.perf_counter() - start
+    log.warning("run %s failed after %.3f s: %s", run_id, seconds, said)
+    metrics.ran(seconds, metrics.TIMEOUT if isinstance(e, TimeLimit) else metrics.ERROR)
+    e.for_log = said  # type: ignore[attr-defined] — for `yamlboard test` as a reader
+    e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
+
+
+def _done(run_id: str, start: float, rows: int) -> None:
+    seconds = time.perf_counter() - start
+    log.info("run %s: %d rows in %.3f s", run_id, rows, seconds)
+    metrics.ran(seconds)
+
+
 def describe(engine: Engine, text_: str, holds_reader: bool = False) -> None:
     """What the run log calls ``engine``, in place of its URL. ``holds_reader``: reader values chose its rows."""
     _SHOWN[engine] = text_
@@ -621,10 +636,9 @@ def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]
         said = redact(getattr(e, "for_log", None) or str(e))
         if any(k.startswith(READER_PREFIX) and v for k, v in binds.items()) and not isinstance(e, SetupError):  # that one sent nothing
             said = said if hasattr(e, "for_log") else f"{type(e).__name__}. {LEFT_OUT.format('Its text is', 'it')}"
-        log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, said)
-        e.for_log, e.run_id = said, run_id  # type: ignore[attr-defined]
+        _failed(run_id, start, e, said)
         raise
-    log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]
+    _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
 
 
@@ -685,11 +699,9 @@ def execute(engine: Engine, statement: Statement,
                 finally:
                     con.rollback()
         except Exception as e:
-            e.for_log = said = _for_log(e, engine, sent)  # type: ignore[attr-defined] — for `yamlboard test` as a reader
-            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, said)
-            e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
+            _failed(run_id, start, e, _for_log(e, engine, sent))
             raise
-    log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]
+    _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
 
 
@@ -768,8 +780,8 @@ def _cache_of(report: Report, caches: dict[str, int]) -> int | None:
     return min(given, default=None)
 
 
-def _shared_sources(reports_dir: str | Path) -> dict[str, SourceDef]:
-    """What ``sources: shared`` stands for in this folder; nothing when its file does not load, which is said already."""
+def shared_sources_of(reports_dir: str | Path) -> dict[str, SourceDef]:
+    """What ``sources: shared`` stands for in this folder; nothing when there is none, or when it does not load, which is said already."""
     try:
         return shared_sources(snippets.shared(Path(reports_dir)))
     except ReportError:
@@ -797,7 +809,7 @@ class Workspace:
             if not (problem := refusal(report, datasources)):
                 continue
             refused.add(report.id)
-            shared = _shared_sources(reports_dir) if shared is None else shared
+            shared = shared_sources_of(reports_dir) if shared is None else shared
             if report.sources and report.sources == shared:  # the same for each of them: said once, of their file
                 file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
                 errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"

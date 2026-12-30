@@ -28,6 +28,7 @@ their own engines.
 | [KPI cards](../concepts/views.md#kpi-cards) | Yes, drawn by neither | Yes, the same |
 | Gantt charts, with the plan and now | Yes | Yes |
 | Several measures, each a column, a line or an area, on two axes | Yes | Yes |
+| The first measure split, the others over it | Yes, their names in a second legend | Yes, in one legend |
 | A share line over columns | Yes | Yes |
 | Axis bounds, log scale, units, decimals, text before and after | Yes | Yes |
 | Empty cells: gap, zero, connected | Yes | Yes; in a stacked area, a gap is drawn as zero |
