@@ -2,7 +2,6 @@
 double. What the store itself refuses is in tests/store_contract.py."""
 
 import json
-import logging
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -150,13 +149,11 @@ def test_a_personal_copy_of_a_file(page, told, folder):
 
 # --- shared ones --------------------------------------------------------------------------------------------------
 
-def test_an_editor_shares_and_stops(page, caplog):
+def test_an_editor_shares_and_stops(page):
     store = MemoryStore()
     store.save_dashboard(ANA, doc())
     at = page(store, ANA, show="Team (personal)")
-    with caplog.at_level(logging.INFO, "yamlboard"):
-        click(at, "dashboard:share")
-    assert any(r.getMessage().endswith(": share") for r in caplog.records)
+    click(at, "dashboard:share")
     assert at.selectbox(key="dashboard").value == "Team (shared)" and "shared with everyone" in text(at)
     seen = page(store, BEN, show="Team (shared)")
     assert "Shared by ana@example.com" in text(seen) and not {"dashboard:share", "dashboard:delete"} & keys(seen)

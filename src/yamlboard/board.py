@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import importlib.util
-import logging
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -284,8 +283,6 @@ def _forget() -> None:
     except store.StoreError as e:
         st.session_state["yb:forget_failed"] = f"Not deleted: {e}"
         return
-    with logged_reader():
-        logging.getLogger(logs.LOGGER).info("a person deleted their data")
     st.logout()  # a session that went on would be a visit again
 
 

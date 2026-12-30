@@ -16,7 +16,6 @@ comes. Drawn cell after cell, the page grew one chart at a time, each waiting fo
 
 from __future__ import annotations
 
-import logging
 import threading
 import uuid
 from collections.abc import Sequence
@@ -55,7 +54,6 @@ from yamlboard.board import (
     db_error,
     fetch,
     hidden_reports,
-    logged_reader,
     person,
     reader_values,
     resolved_columns,
@@ -391,7 +389,7 @@ def keep(name: str, copy: bool) -> None:
 
 
 def change(action: Action) -> None:
-    """Share the dashboard on screen, stop sharing it, or delete it: logged, as others see it come and go."""
+    """Share the dashboard on screen, stop sharing it, or delete it. The storage logs who did."""
     entry = stored.entry
     try:
         if action is Action.DELETE:
@@ -401,8 +399,6 @@ def change(action: Action) -> None:
     except StoreError as e:
         state["dashboard_msg"] = str(e)
         return
-    with logged_reader(), logs.context(dashboard=entry.name):
-        logging.getLogger(logs.LOGGER).info("dashboard %s: %s", entry.id, action.value)
     show(entry)
     state["dashboard_saved"] = {Action.SHARE: "Shared with everyone", Action.UNSHARE: "No longer shared",
                                 Action.DELETE: "Deleted"}[action]
@@ -471,7 +467,7 @@ if dashboard and not draft:
         entry = stored.entry
         if may(person(), Action.UNSHARE if entry.shared else Action.SHARE, entry):
             with tools.popover(":material/group:", type="tertiary", help="Who sees this dashboard"):
-                st.markdown("Everyone who may open this board has it in their list. Each sees only the reports and the "
+                st.markdown("Once shared, it is in the list of everyone who may open this board. Each sees only the reports and the "
                             "rows they may see; the values picked in its filters and colours show to all." if not entry.shared
                             else "Only its owner will see it.")
                 st.button("Stop sharing" if entry.shared else "Share with everyone", key="dashboard:share", type="primary",
