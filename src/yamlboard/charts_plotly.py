@@ -112,7 +112,7 @@ def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
             else:
                 axis["tickformat"] = charts.AXIS_FORMATS[x_grain]
         return rows, positions, axis
-    rows = df.sort_values(x, na_position="last", kind="stable")
+    rows = q.ordered(report, df, x)
     labels = charts._text(rows[x], field.type.temporal, x_grain)
     if order is not None:
         if joined:
@@ -163,7 +163,7 @@ def _pie(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
          color_grain: Grain | None, colors: Mapping[str, str] | None) -> go.Figure:
     dim, values = charts.legend(df, kind, report, x, None, x_grain, color_grain)
     hues = charts.palette(report, dim, values, colors)
-    rows = df.sort_values(x, na_position="last", kind="stable")
+    rows = q.ordered(report, df, x)
     labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain).tolist()
     y = rows[measure.alias]
     custom = _custom([None] * len(labels), [None] * len(labels), [[_escape(v) for v in labels], _with_share(y, _shares(y, None))])

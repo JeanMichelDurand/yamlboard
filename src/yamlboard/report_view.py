@@ -792,11 +792,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             df = fetch(place, stmt.sql, stmt.binds)
             if over_stmt:
                 totals = fetch(place, over_stmt.sql, over_stmt.binds)
-                totals = totals.assign(**{m.alias: pd.to_numeric(totals[m.alias]) for m in chosen[1:]})
+                totals = q.numbers(report, totals, chosen[1:])
         truncated = len(df) > q.MAX_GROUPS
         df = df.head(q.MAX_GROUPS)
-        # PostgreSQL returns sum and avg of integers as NUMERIC, which pandas keeps as Decimal objects.
-        df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in split_by})
+        df = q.numbers(report, df, split_by)
         if "Chart" in modes and kind.cards:
             was = kpi.compare(report, dialect, url, params, filters, chosen, cmap,
                               lambda at, s: fetch(at, s.sql, s.binds), source.errors)
@@ -851,7 +850,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             report, shown[1:], charts.palette(report, dim, values, st.session_state.get(f"{rid}:colors", {}).get(dim)).values(),
             st.session_state.get(f"{rid}:colors", {}).get(charts.MEASURE)) if kept and charted else {}
         groups = len(df)
-        table = charts.split_table(df, totals, rows[0].field, columns[0].field, chosen) if kept else df
+        table = charts.split_table(df, totals, report, rows[0].field, columns[0].field, chosen) if kept else df
 
         def chart_tools(slot: Any) -> pd.DataFrame:
             with slot.popover(ui.icon("palette", "Colours"), help="Colours", type="tertiary", key=f"{rid}:colors_open"):
@@ -975,6 +974,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             cells = fetch(place, stmt.sql, stmt.binds)
         truncated = len(cells) > q.MAX_CELLS
         cells = cells.head(q.MAX_CELLS)
+        if not points:  # a point with no number is drawn grey
+            cells = q.numbers(report, cells, [m], maps.MEASURED)
         total = int(pd.to_numeric(cells["yb_n"]).sum()) if len(cells) else 0
         subtitle = (f"{total:,} rows, each a point" if points
                     else f"{total:,} rows in {len(cells):,} cells of {size:g}°" if size != q.GRID[0]
@@ -1025,7 +1026,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         with st.spinner("Running query…"):
             edges = fetch(place, stmt.sql, stmt.binds)
         truncated = len(edges) > q.MAX_EDGES
-        edges = edges.head(q.MAX_EDGES)
+        edges = q.numbers(report, edges.head(q.MAX_EDGES), [m], ["yb_m"])
         nodes = len(set(edges["yb_source"].astype(str)) | set(edges["yb_target"].astype(str))) if len(edges) else 0
         subtitle = f"{nodes:,} nodes, {len(edges):,} links" + (f" · {len(filters)} filters" if filters else "")
         shown = edges.rename(columns={"yb_source": fields[g.source].title, "yb_target": fields[g.target].title,

@@ -931,8 +931,8 @@ class View(_Model):
     kpi: KpiDef = F(KpiDef(), description="How KPI cards compare (`chart: kpi`)")
     parts_add_up: bool = F(False, description="The parts of this view's chart do add up, for a measure that does not in "
                                               "general (`count_distinct` of things that are in one part each): keep its pie, "
-                                              "its stack or its share line. Divided by a date: at its grain in `grains` and "
-                                              "coarser ones. Never for `median`, `p90` or `p95`")
+                                              "its stack or its share line, over any period a reader picks. Divided by a date: at its "
+                                              "grain in `grains` and coarser ones. Never for `median`, `p90` or `p95`")
 
     @property
     def charted(self) -> bool:

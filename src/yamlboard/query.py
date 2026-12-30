@@ -60,7 +60,7 @@ class NotAllowed(ValueError):
 
 
 class ColumnMismatch(ValueError):
-    """The report's fields and its SQL's columns do not match."""
+    """The report's fields and its SQL's columns do not match: a name, or what a column holds."""
 
 
 class InvalidParameters(ValueError):
@@ -466,6 +466,45 @@ def resolve_columns(report: Report, actual: Sequence[str]) -> dict[str, str]:
     if problems:
         raise ColumnMismatch(f"report {report.id!r}: " + "; ".join(problems))
     return resolved
+
+
+def numbers(report: Report, df: pd.DataFrame, measures: Sequence[Measure], columns: Sequence[str] = ()) -> pd.DataFrame:
+    """``df``, a result, with each measure's column as numbers: PostgreSQL returns the sum and avg of integers as
+    NUMERIC, which pandas keeps as Decimal objects. ``columns``: those of its first measure, where they do not have its
+    alias (a map's, a graph's); one the result lacks is left out. A database may hold a text in a column that the report
+    declares a number (SQLite in any column, the others in a text column): a ColumnMismatch, which names the field and
+    never the value."""
+    named = [(measures[0], c) for c in columns] if columns else [(m, m.alias) for m in measures]
+    out = {}
+    for m, column in named:
+        if column not in df:
+            continue
+        try:
+            out[column] = pd.to_numeric(df[column])
+        except (TypeError, ValueError):
+            raise ColumnMismatch(f"report {report.id!r}: {_not_numbers(report, m)}") from None
+    return df.assign(**out)
+
+
+def ordered(report: Report, df: pd.DataFrame, field: str) -> pd.DataFrame:
+    """``df`` in the order of ``field``'s values, the empty one last. Numbers and texts in one column have no order: a
+    ColumnMismatch as ``numbers``'s, when the report declares the field a number."""
+    try:
+        return df.sort_values(field, na_position="last", kind="stable")
+    except TypeError:
+        if not report.field_map[field].type.numeric:
+            raise
+        raise ColumnMismatch(f"report {report.id!r}: {_not_numbers(report, Measure(field))}") from None
+
+
+def _not_numbers(report: Report, m: Measure) -> str:
+    if m.aggregation in report.aggregations:
+        declared = report.aggregations[m.aggregation]
+        return (f"`aggregations.{m.aggregation.value}` ({declared.function}) returned a value that is not a number on "
+                f"{m.field!r}: use a function that returns one, or leave it out of the field's `measures`")
+    return (f"the field {m.field!r} is declared `type: {report.field_map[m.field].type.value}`, but its column holds a "
+            "value that is not a number. In the report's SQL, turn the column into a number (a cast, or NULL where it is "
+            "not one), or declare the field `type: string`, without the measures that need a number")
 
 
 # --- permission checks ------------------------------------------------------

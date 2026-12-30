@@ -111,7 +111,7 @@ def test_an_empty_row_group_keeps_its_value():
 
 
 def test_the_table():
-    out = charts.split_table(SPLIT, TOTALS, "day", "cat", MEASURES)
+    out = charts.split_table(SPLIT, TOTALS, REPORT, "day", "cat", MEASURES)
     assert list(out.columns) == ["day", "a", "b", "(empty)", AVG.alias, PEOPLE.alias]
     assert out[AVG.alias].tolist() == [20, 6] and out["a"].tolist() == [3, 1] and pd.isna(out["b"][1])
 

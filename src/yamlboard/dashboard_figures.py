@@ -140,6 +140,7 @@ def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str,
 def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str, Any], place: q.Place, url: Any,
            dialect: Dialect, cmap: dict[str, str], df: pd.DataFrame, read: _Noted) -> Panel:
     rows, columns = plan.groups()
+    df = q.numbers(report, df, plan.shown)  # or refused, naming the field
     if plan.kind.cards or not rows + columns:
         was = kpi.compare(report, dialect, url, params, plan.filters, plan.shown, cmap, read,
                           DB_ERRORS) if plan.kind.cards else kpi.Compared()
@@ -150,7 +151,7 @@ def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str,
         totals = read(place, q.aggregate(report, dialect, params, plan.filters, rows, (), plan.shown[1:],
                                          limit=q.MAX_GROUPS + 1, columns_map=cmap))
         df = df.merge(totals[[rows[0].field, *(m.alias for m in plan.shown[1:])]], on=rows[0].field, how="left")
-    df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown})
+        df = q.numbers(report, df, plan.shown)
     said = None
     if rows:  # as the board: no chart whose total would be false, and why (``charts.instead``)
         (x,), split = rows, columns[0] if columns else None

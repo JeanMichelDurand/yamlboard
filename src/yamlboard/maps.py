@@ -323,6 +323,9 @@ def map_measure(field: str, aggregation: Aggregation, label: str) -> MapMeasure:
     return MapMeasure("count_field" if aggregation is Aggregation.COUNT else aggregation.value, label)
 
 
+MEASURED = ("yb_s", "yb_min", "yb_max")  # the columns of ``q.map_cells`` that hold the measure
+
+
 def _column(cells: pd.DataFrame, name: str) -> list[Any] | None:
     """A column as JSON-ready values (None for an empty one), or None if the result lacks it."""
     if name not in cells.columns:

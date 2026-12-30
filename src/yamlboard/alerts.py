@@ -330,6 +330,7 @@ def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: 
         df = run(engine, _statement(report, alert, dialect_of(engine), at, columns_map))
         if runs is not None:
             runs.append((df.attrs.get("run_id"), len(df)))
+        q.numbers(report, df, [q.Measure(alert.measure.field, alert.measure.aggregation)])  # or refused, naming the field
         results.append(_groups(alert, df))
     now, before = results[0], results[1] if len(results) > 1 else {}
     groups = {k: v[0] for k, v in {**before, **now}.items()} if alert.by else {_key(None): None}
