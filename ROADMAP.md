@@ -40,7 +40,9 @@ are merged.
 | 5. Approved by security | 1.12 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
 | 6. Easy to adopt | 1.13 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
 
-Then the target. 1.14 puts your brand on every page and file, and opens yamlboard to sources beyond SQL; what follows is planned from what those companies ask for.
+Then the target. 1.14 puts your brand on every page and file, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
+assistant, and 1.16 brings changes made in the browser into the Git review, and
+deploys what is approved; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
@@ -180,6 +182,8 @@ report pack is built first, because it is part of the proof:
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
+| Instructions for AI assistants: install yamlboard, write a report, build a dashboard, move from another tool. For Claude, Kiro, GitHub Copilot, Codex, Genie Code (Databricks) and CoCo (Snowflake) | Many people now ask their assistant first. Without instructions it invents keys and commands | P1 | M |
+| `yamlboard init` puts these instructions in the new project, and a command adds them to an existing one | Most assistants find them in the project. For the others, such as Genie Code, the guide says where to put them | P1 | S |
 | Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
 | Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
@@ -190,6 +194,14 @@ report pack is built first, because it is part of the proof:
 | Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
+
+- The instructions for assistants are one text, in the open `SKILL.md` format, which yamlboard copies to where each tool looks
+  for it: nobody maintains six versions. The guides for people stay the reference, and the instructions link to them.
+- They are for people who use yamlboard. `AGENTS.md`, at the root of this repository, is for those who change its code.
+- CI runs every command and loads every report the instructions show. An assistant that cannot run commands
+  writes the files, and the project's CI checks them if it runs `yamlboard validate`, as a project made by `init` does.
+- They tell the assistant never to write a password in a file, never to widen who sees which rows, and to leave the change
+  to a person's review.
 
 ## 1.14: your brand, files to send, and beyond SQL
 
@@ -208,12 +220,54 @@ report pack is built first, because it is part of the proof:
 - The graph databases reuse the route the REST API opens in 1.9. One graph database first, to prove it on graphs.
 - A source is added only if a reader can still do no more than the report allows, with every value bound.
 
+## 1.15: work with an AI assistant
+
+| Feature | Why | Priority | Size |
+|---|---|---|---|
+| `validate`, `check` and `test` can answer in JSON: file, line, what is wrong, what is allowed there | An assistant corrects its own draft instead of guessing from a sentence | P1 | S |
+| Compare a migrated report with the one it replaces: same totals, same rows, or the list of differences | Nobody turns off the old tool on trust, whoever wrote the new report | P1 | M |
+| MCP server for authors, `yamlboard mcp`: list the reports, read the schema of a file, check a draft | Assistants use yamlboard as a tool, with no command line | P1 | L |
+| Migration instructions for Power BI, Tableau, Superset and in-house Dash or Streamlit apps | The importer of 1.13 covers Metabase and Redash only | P2 | M |
+| The same tasks given to several assistants before a release: install, report, dashboard, migration | Shows whether the instructions work, not only whether they are correct | P2 | M |
+| Draft a report from a question with an AI model and your own key, in the dev app | For people without an assistant in their editor | P2 | L |
+| Questions about the data through MCP, with the rights of the person who asks | An assistant answers from reviewed reports instead of writing its own SQL | P3 | L |
+
+- yamlboard works without AI, and calls no model unless you set one up with your own key.
+- The MCP server for authors returns no rows. Reading data through it is a separate feature, which is built only if it keeps each
+  person's rights and row-level security.
+- An assistant drafts, a person reviews: its reports go through the same Git review and the same checks.
+
+## 1.16: from the browser to Git, from Git to the board
+
+| Feature | Why | Priority | Size |
+|---|---|---|---|
+| Propose a change from the board: the editor opens a pull request on GitHub or GitLab | People who do not use Git can contribute, and the review stays | P1 | L |
+| The board follows a Git branch: a merged change appears with no deployment at all | The simplest route, where the server can reach Git | P2 | M |
+| Deploy reports and dashboards with the GitHub Action: once a change is merged, they are checked, then copied to object storage (S3, Azure, Google Cloud) or to a database you already have | Reports as code, deployed like code, with nothing to do by hand | P1 | L |
+| The board reads its reports from that object storage or database, and takes a new version without a restart | Many servers can reach neither Git nor a shared folder | P1 | L |
+| Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection its page uses; from the board, the file is still written by hand | P1 | M |
+| First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What can stop a newcomer | P1 | M |
+| On a pull request, a comment with what changes: SQL, fields, and figures before and after | The reviewer sees the effect, not only the text | P2 | M |
+| History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S |
+| Run as a service on Linux and Windows, documented | A small team has a server, not a cluster | P2 | S |
+
+- Reports are code: Git is their source, and a folder of files still works as today. A change proposed as a pull request never goes to the main branch
+  directly: the repository's own review rules apply. `yamlboard run --edit` keeps writing to its folder, as today.
+- Object storage and the database hold a deployed copy, never the source. The board only reads it, nobody edits it there, and to
+  go back is to deploy an earlier commit.
+- The copy is the whole reports folder, `access.yml` included, so reports and rights always change together. It carries each
+  report's history, for a board that cannot reach Git.
+- A deployment is whole or does not happen: if one report does not pass `yamlboard validate`, the board keeps the version it has.
+- Whoever can write to that place can change what the board runs: only the job that runs after the merge has that account, never
+  the one that checks a pull request. Passwords stay in variables, as in the files today.
+- The Action runs a yamlboard command, so GitLab CI or any other tool can do the same.
+- Figures in a pull request's comment can be read by everyone who can read the repository, so they are off by default.
+
 ## Later, on demand
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
 | Snowflake Native App | One install from Snowflake, after Streamlit in Snowflake. Custom components are not supported there, so with fewer features | P3 | L |
-| Draft a report from a question with an AI model and your own key, in the dev app | Optional helper | P3 | L |
 | macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
 | PDF export made by yamlboard | The HTML export prints to PDF from the browser; a browser on the server is heavy | P3 | L |
