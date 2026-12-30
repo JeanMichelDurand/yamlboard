@@ -30,6 +30,7 @@ EVENTS = ("sign_in", "sign_out", "read", "export")
 OUTCOMES = ("ok", "refused", "failed")
 REASONS = ("tenant", "account", "no_identity",  # sign_in: access.REFUSALS
            "rights", "request", "reader_values",  # refused: the report is not theirs, or does not allow the request
+           "unknown_report",  # refused: an address names none; what it says is the reader's text, never written
            "database", "write", "configuration", "error")  # failed
 MODE = 0o640  # the owner writes, a collector's group reads
 

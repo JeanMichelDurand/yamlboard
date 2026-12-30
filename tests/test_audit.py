@@ -16,6 +16,9 @@ APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
 BOB = {"sub": "bob-1", "tid": TENANT, "preferred_username": "bob@example.com", "name": "Bob"}
 
 
+full_disk = pytest.mark.skipif(not os.path.exists("/dev/full"), reason="Linux's /dev/full: every write fails")
+
+
 @pytest.fixture(autouse=True)
 def off(monkeypatch):
     monkeypatch.delenv(audit.VAR, raising=False)
@@ -92,6 +95,23 @@ def test_a_half_written_line_is_refused_then_ended(trail, monkeypatch):
     assert len(half) == 20 and json.loads(whole)["event"] == "sign_out"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="a mode is POSIX's")
+def test_a_file_already_there_keeps_its_mode(trail):
+    trail.touch()
+    trail.chmod(0o604)
+    audit.start(str(trail))
+    audit.write("sign_in")
+    assert stat.S_IMODE(trail.stat().st_mode) == 0o604
+
+
+@full_disk
+def test_a_full_disk_is_seen_at_the_write_not_at_the_start():
+    audit.start("/dev/full")
+    assert audit.active()
+    with pytest.raises(audit.AuditError, match="No space left"):
+        audit.write("read")
+
+
 def test_standard_output(capfd):
     audit.start("-")
     audit.write("sign_in", sub="a")
@@ -141,6 +161,12 @@ def test_export_writes_no_file_it_cannot_record(tmp_path, trail, monkeypatch, ca
 
     monkeypatch.setattr(audit, "write", full)
     code, out = _export(tmp_path, "--audit", str(trail))
+    assert code == 5 and not out.exists() and "nothing was written" in capsys.readouterr().err
+
+
+@full_disk
+def test_export_on_a_full_disk(tmp_path, capsys):
+    code, out = _export(tmp_path, "--audit", "/dev/full")
     assert code == 5 and not out.exists() and "nothing was written" in capsys.readouterr().err
 
 
@@ -211,6 +237,38 @@ def test_an_address_naming_a_hidden_report_is_a_refusal(board, trail):
     refused = [e for e in events(trail) if e["outcome"] == "refused"]
     assert [(e["event"], e["report"], e["reason"], e["sub"]) for e in refused] == [
         ("read", "ash-activity", "rights", "bob-1")]
+
+
+def test_an_address_naming_no_report_is_a_refusal_without_its_text(board, trail):
+    at = board(BOB, report="no-such-" + "x" * 5000)
+    at.run()
+    refused = [e for e in events(trail) if e["outcome"] == "refused"]
+    assert [(e["event"], e["report"], e["reason"], e["sub"]) for e in refused] == [
+        ("read", None, "unknown_report", "bob-1")]
+    assert "no-such" not in trail.read_text()
+
+
+@pytest.mark.parametrize("name", ["Sales", "sales"])
+def test_an_address_naming_a_report_they_may_see_is_no_refusal(board, trail, name):
+    board(BOB, report=name)
+    assert events(trail) and all(e["outcome"] == "ok" for e in events(trail))
+
+
+@full_disk
+def test_a_disk_that_fills_while_the_board_runs_stops_it_until_there_is_room(board, trail):
+    at = board(BOB, report="Sales")
+    assert not at.error
+    kept = trail.rename(trail.with_suffix(".kept"))
+    trail.symlink_to("/dev/full")
+    box = at.selectbox(key="report")
+    other = next(name for name in box.options if name != "Sales")
+    box.select(other).run()
+    assert not at.exception and not at.dataframe and "record cannot be written" in at.error[0].value
+    trail.unlink()
+    kept.rename(trail)
+    at.run()
+    assert not at.exception and not at.error
+    assert len({e["report"] for e in events(trail) if e["event"] == "read"}) == 2
 
 
 def test_a_dashboard_s_reads_name_it(board, trail):

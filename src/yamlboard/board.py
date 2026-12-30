@@ -178,8 +178,8 @@ def _recorded(view: str, fmt: str, df: pd.DataFrame, build: Callable[[], Any]) -
 
 
 def _audit_gate(folder: Path | None) -> None:
-    """Record the reader ``gate`` let in, and an address naming a report of the folder they may not see: the page
-    opens another one."""
+    """Record the reader ``gate`` let in, and an address naming a report they may not see, or none: the page opens
+    another one."""
     if not audit.active():
         return
     _audit_session()  # both made here: a dashboard's cells, each in its thread, would make their own
@@ -190,11 +190,12 @@ def _audit_gate(folder: Path | None) -> None:
         asked = st.query_params.get("report")
         if folder is None or not asked:
             return
-        reports = _every(folder).reports
-        for rid in hidden_reports():
-            if asked in (rid, reports[rid].name):
-                audited("read", "refused", report=rid,
-                        reason="rights" if RIGHTS in st.session_state else "reader_values")
+        named = [rid for rid, r in _every(folder).reports.items() if asked in (rid, r.name)]
+        if not named:
+            audited("read", "refused", reason="unknown_report")
+        for rid in hidden_reports().intersection(named):
+            audited("read", "refused", report=rid,
+                    reason="rights" if RIGHTS in st.session_state else "reader_values")
 
 
 def _sign_out() -> None:

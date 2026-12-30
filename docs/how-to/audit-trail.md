@@ -54,10 +54,13 @@ the reader saw, which can quote what they typed.
 | `sign_in` `refused` | `access.yml` keeps out a reader the provider signed in: `tenant` (another organisation), `account` (not in `allow`), `no_identity` (no address the provider vouches for) |
 | `sign_out` | The reader presses *Sign out* |
 | `read` `ok` | A result is about to be shown. Once a tab for the same result: a click that shows it again adds nothing, new rows do. A view that asks the database several things (its rows, their count, the dates they span) adds a line for each |
-| `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in); or asks for something the report does not allow (`request`) |
+| `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in), or no report at all (`unknown_report`, with `report` at `null`: the address is the reader's text, and is not copied); or asks for something the report does not allow (`request`) |
 | `read` `failed` | The `database` failed |
 | `export` `ok` | A file is built, just before the browser gets it or `yamlboard export` writes it |
 | `export` `refused`, `failed` | `yamlboard export` only: `rights`, `reader_values`; `configuration`, `database`, `write`, `error` |
+
+A refusal is written once a tab: a click adds nothing, but reloading the page opens a new tab's worth of lines, as does
+a sign-in. Watch the file's size, as you would a web server's access log.
 
 An `export` `ok` followed by an `export` `failed` with `write` is a file that could not be put in its place.
 
@@ -75,16 +78,28 @@ mistyped path would hold a trail that nobody collects.
 
 Once the board runs, it refuses: a result that cannot be recorded is not shown, and a file is not given. The page says
 that the record cannot be written; a download just fails. The run log has the reason. `yamlboard export` writes no
-file and exits with 5. Readers lose the board while the disk is full, and that is the choice: the trail is off unless
+file and exits with 5. **A full disk stops the board from showing results**, until there is room again; no restart is
+needed. That is the choice: the trail is off unless
 someone needs it, and one with silent gaps proves nothing. Signing out always works.
 
 ## Files, rotation and replicas
 
-- Lines are only ever added. A new file is readable by its owner and group (mode 640, less your `umask`).
+- Lines are only ever added. A new file belongs to the board's account, and is readable by its owner and group (mode
+  640, less your `umask`). A file that already exists keeps its mode.
 - yamlboard does not rotate it. It opens the file for each line, so `logrotate` can rename it, with no signal and no
   `copytruncate`.
 - Each line is plain ASCII: a line break in a name is written `\n` inside its string, and cannot start a line.
 - With several replicas, give each its own file, or use standard output and let the platform collect it. `instance` tells
   them apart. A reader's tab stays on one replica, so `session` does not cross them.
-- Standard output also has Streamlit's few lines at start: keep the lines that start with `{"v":`.
+- Standard output also has Streamlit's few lines at start, and the [run log](run-log.md) if you send it there too
+  (`--log-dir -`). Keep the lines that start with `{"v":`:
+
+    ```bash
+    docker logs yamlboard 2>/dev/null | grep '^{"v":' > audit.jsonl
+    ```
+
+    The run log holds the reports' SQL, so a report's author could write a line that looks like an event. If the trail
+    must stand against them, give it a file of its own.
+- On Windows, the mode does not apply: the file has the rights of its folder, so set them there. Nor are lines from
+  several processes sure to stay whole: give each process its own file.
 - Anyone who can write the file can change it. Send the lines to another machine as they come if that matters.
