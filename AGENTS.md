@@ -99,6 +99,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 
 ## Gotchas found the hard way
 
+- A fragment reruns without the page, so without `board.gate`: one that shows rows calls `source.recheck` first. AppTest
+  always reruns the page: the `rerun_fragment` fixture reruns a fragment alone.
 - A `download_button` data callable runs with no script context: `st.session_state` is empty there.
 - A URL-bound selectbox puts its label in the address, not its value. AppTest clears a selectbox only with
   `select_index(0)` on a None option.

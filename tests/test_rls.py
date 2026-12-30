@@ -396,3 +396,103 @@ def test_a_cell_s_share_opened_in_reports_names_no_hidden_value(tmp_path, board_
     assert settings.export(state, {r.id: r})["reports"][r.id]["share"] == {"region": ["North"]}
     assert settings.share_choices(state, r, "region", ["East", "North"]) == ["East", "North"]
     assert set(state[SHARE_KEY]) == {"North", "East"}                          # rows of a wider period hold it
+
+
+# --- a page left open: the detail's pager and sort rerun its fragment alone, which skips `board.gate` ---------------
+
+@pytest.fixture
+def open_detail(tmp_path, monkeypatch, board_on, rerun_fragment):
+    """Ana's page on the detail of the example, then her pager after ``change(folder)``: the page, and the regions each
+    query bound."""
+    from yamlboard import board
+
+    real, seen = board._query, []
+    monkeypatch.setattr(board, "_query", lambda place, sql, binds: seen.append(
+        [v for k, v in binds.items() if k.startswith("yb_r_")]) or real(place, sql, binds))
+    monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "0")
+    folder = tmp_path / "rls"
+    shutil.copytree(RLS, folder)
+
+    def clicked(change, first=lambda folder: None):
+        first(folder)
+        board._workspace.clear()
+        at = board_on(folder, ANA)
+        at.session_state["regional_sales:mode:basic"] = ["Detail"]
+        at.run()
+        assert not at.exception and seen
+        change(folder)
+        board._access.clear()   # a minute later
+        board._workspace.clear()
+        seen.clear()
+        at.session_state["regional_sales:page"] = 2
+        return rerun_fragment(at), seen
+
+    return clicked
+
+
+def edit(name, old, new):
+    def change(folder):
+        text = (folder / name).read_text(encoding="utf-8")
+        assert old in text
+        (folder / name).write_text(text.replace(old, new), encoding="utf-8")
+    return change
+
+
+def test_the_pager_alone_runs_the_detail_alone(open_detail, monkeypatch):
+    from yamlboard import board
+
+    gates, real = [], board.gate
+    monkeypatch.setattr(board, "gate", lambda: gates.append(1) or real())
+    at, seen = open_detail(lambda folder: None)
+    assert len(gates) == 1   # the page's first run: without this, the tests below prove nothing
+    assert not at.exception and len(seen) == 2 and at.session_state["regional_sales:page"] == 2   # the count, the page
+
+
+@pytest.mark.parametrize("change", [
+    edit("access.yml", "domains: [example.com, hq.example.com]", "domains: [hq.example.com]"),
+    edit("regional_sales.yml", "title: Regional sales", "title: Regional sales\nrights: [finance]"),
+    edit("access.yml", "providers:", "oops:"),
+], ids=["not allowed any more", "a right they lack", "a broken access.yml"])
+def test_a_reader_shut_out_gets_no_other_page_of_rows(open_detail, change):
+    _, seen = open_detail(change)
+    assert not seen
+
+
+def test_a_reader_whose_values_changed_gets_the_new_ones(open_detail):
+    _, seen = open_detail(edit("access.yml", "values: [North]", "values: [West]"))
+    assert seen and all(v == ["West"] for v in seen)
+
+
+def test_the_report_s_new_sql_holds_from_the_next_click(open_detail):
+    at, _ = open_detail(edit("regional_sales.yml", "in (:reader_regions)", "in (:reader_regions) and 1 = 0"))
+    assert not at.exception and at.session_state["regional_sales:page"] == 1   # the whole page ran, on no rows
+
+
+def test_a_page_opened_before_the_folder_had_access_rules_asks_to_sign_in(open_detail, monkeypatch):
+    from yamlboard import board
+
+    rules = (RLS / "access.yml").read_text(encoding="utf-8")
+
+    def open_to_all(folder):
+        (folder / "access.yml").unlink()
+        edit("regional_sales.yml", "where region in (:reader_regions)", "")(folder)
+
+    def closed(folder):
+        (folder / "access.yml").write_text(rules, encoding="utf-8")
+        monkeypatch.setattr(board, "claims", lambda: None)
+
+    at, seen = open_detail(closed, first=open_to_all)
+    assert not seen and [b.label for b in at.button] == ["Sign in with Google"]
+
+
+def test_a_click_in_the_detail_reads_no_file(open_detail, monkeypatch):
+    """The check reads what the board keeps for a minute, as every query of the page does for the log."""
+    from yamlboard import board
+
+    loads = []
+    for name in ("_access", "_workspace"):
+        monkeypatch.setattr(getattr(board, name), "clear", lambda: None)
+    real = access.load
+    monkeypatch.setattr(access, "load", lambda folder: loads.append(folder) or real(folder))
+    at, seen = open_detail(lambda folder: None)
+    assert not at.exception and len(seen) == 2 and len(loads) <= 1

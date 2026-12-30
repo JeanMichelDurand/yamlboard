@@ -98,7 +98,10 @@ def dialog(ws: Workspace, report: Report | None) -> None:
 
 
 def _guarded(form: Callable[..., None], *args: Any) -> None:
-    """``form``; should it raise, what happened and the way out: the dialog closes by its own buttons only."""
+    """``form``; should it raise, what happened and the way out: the dialog closes by its own buttons only. The dialog
+    reruns alone, and runs SQL: once the folder has access rules, the page closes it (``dialog``)."""
+    if not editing.enabled():
+        st.rerun(scope="app")
     try:
         form(*args)
     except Exception as e:

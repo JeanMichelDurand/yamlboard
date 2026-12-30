@@ -31,6 +31,9 @@
   now written `./-`. The log file stays the default.
 
 ### Security
+- A reader shut out by a change to `access.yml` or to a report's `rights`, or given other rows by it, could go on paging
+  and sorting the *Detail* they had open, with their former access, until something else reran the page. Each click there
+  now checks their access again, as the page does.
 - **A text from the database could run as a formula in a downloaded file.** A value such as `=HYPERLINK(…)` was a live
   formula in an Excel download or export; it is now a text, unchanged. In a CSV file, a text that starts with `=`, `+`,
   `-`, `@`, a tab or a line break gets an apostrophe in front, column names and `yamlboard log --format csv` included;
