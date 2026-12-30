@@ -141,7 +141,8 @@ yamlboard import redash queries.json --out reports
 ```
 
 - `--datasource NAME` names the connection of the drafts, `--database ID=NAME` the one for a database of the old tool (repeat it).
-- `--run` runs each query on the database to name and type its columns. A `select *` needs it. Use a read-only account.
+- `--run` runs each query on the database to name and type its columns. A `select *` needs it. Use a read-only
+  account. Without it, and if the file has no types, every column is text: set the types.
 - How to export the files: [Import from Metabase or Redash](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/import/).
 
 **A draft is the old question, not the report you want.** `{{variable}}` is already a bound `:variable`; a default that is a whole number

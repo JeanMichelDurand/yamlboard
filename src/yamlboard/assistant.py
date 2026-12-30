@@ -18,7 +18,7 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 NAME = "yamlboard"
@@ -60,8 +60,13 @@ def _targets(root: Path, tools: Sequence[str]) -> list[Path]:
 def blocked(root: Path, tools: Sequence[str]) -> list[str]:
     """Why nothing can be written, one line each: a file in the place of a folder, or a link that leads out of the project,
     where this would write without saying so."""
+    return blocked_folders(root, [target / name for target in _targets(root, tools) for name in files()])
+
+
+def blocked_folders(root: Path, paths: Iterable[Path]) -> list[str]:
+    """The same for the files ``paths`` of the project ``root``."""
     said, inside = [], root.resolve()
-    for p in sorted({p for target in _targets(root, tools) for name in files() for p in (target / name).parents}):
+    for p in sorted({p for path in paths for p in path.parents}):
         if not os.path.lexists(p):
             continue
         if not p.is_dir():

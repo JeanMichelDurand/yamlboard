@@ -280,16 +280,15 @@ def init(folder: str, tools: Sequence[str] = ()) -> int:
     names = [name for name in FILES if name not in kept]
     taken = [name for name in names if os.path.lexists(root / name)]
     # A file where a folder goes: found before anything is written.
-    blocked = sorted({str(p) for name in names for p in (root / name).parents if os.path.lexists(p) and not p.is_dir()})
-    assistants = assistant.blocked(root, tools)
-    if taken or blocked or assistants:
+    blocked = assistant.blocked_folders(root, [root / name for name in names])
+    blocked += [said for said in assistant.blocked(root, tools) if said not in blocked]
+    if taken or blocked:
         for name in taken:
             _say(f"exists  {root / name}", sys.stderr)
-        for path in blocked:
-            _say(f"not a folder  {path}", sys.stderr)
-        for said in assistants:
+        for said in blocked:
             _say(said, sys.stderr)
-        _say("yamlboard init: nothing written: it never overwrites a file. Name an empty folder.", sys.stderr)
+        _say("yamlboard init: nothing written: it never overwrites a file, nor writes out of the folder. Name an empty folder.",
+             sys.stderr)
         return 1
     try:
         _write(root, names)

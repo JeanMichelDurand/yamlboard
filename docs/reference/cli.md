@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: init, assistant, validate, check, sql, dbt, schema, run, dev, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: init, assistant, import, validate, check, sql, dbt, schema, run, dev, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line

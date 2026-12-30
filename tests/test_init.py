@@ -196,3 +196,13 @@ def test_a_gitignore_that_brings_files_back_is_shown_every_line(tmp_path, capsys
     assert cli.main(["init", str(tmp_path)]) == 0
     added = capsys.readouterr().out.split("Add at the end of your .gitignore")[1].split("Next:")[0].split()
     assert set(init_cmd.GITIGNORE.split()) <= set(added)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
+def test_a_folder_linked_out_of_the_project_is_refused(tmp_path, capsys):
+    project, other = tmp_path / "proj", tmp_path / "else"
+    project.mkdir(), other.mkdir()
+    (project / ".github").symlink_to(other)
+    assert cli.main(["init", str(project)]) == 1
+    assert "leads out of the project" in capsys.readouterr().err
+    assert not list(other.iterdir()) and [p.name for p in project.iterdir()] == [".github"]

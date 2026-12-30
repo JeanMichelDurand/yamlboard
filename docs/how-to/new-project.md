@@ -24,7 +24,7 @@ yamlboard run reports
 | `.docker/compose.yaml` | Runs that image on port 8501 of this machine only |
 | `.gitignore`, `README.md` | |
 
-It never overwrites a file: when one of these exists, it names it, writes nothing and exits 1. There is no `--force`.
+It never overwrites a file, nor writes through a link that leads out of the folder: it names what is in the way, writes nothing and exits 1. There is no `--force`.
 What a new repository already holds (`README.md`, `.gitignore`, `LICENSE`, `.git`) is kept as it is and listed, with
 the lines to add to your `.gitignore`. If writing fails partway, what `init` had made is removed.
 It writes no password or key.
