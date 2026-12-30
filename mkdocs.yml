@@ -80,6 +80,7 @@ nav:
       - ServiceNow: how-to/servicenow.md
       - Reports from a dbt project: how-to/dbt.md
       - Run in Docker: how-to/docker.md
+      - Run on Kubernetes: how-to/kubernetes.md
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
@@ -88,6 +89,7 @@ nav:
       - Draw charts with Plotly: how-to/plotly.md
       - Join several datasources: how-to/join-datasources.md
       - Project activity report pack: how-to/project-activity.md
+      - Reports for a DBA: how-to/dba.md
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md
@@ -104,6 +106,7 @@ nav:
       - Command line: reference/cli.md
       - Python library: reference/library.md
       - Compatibility: reference/compatibility.md
+      - Load of one replica: reference/load.md
   - Compared with:
       - Overview: compare/index.md
       - Metabase: compare/metabase.md

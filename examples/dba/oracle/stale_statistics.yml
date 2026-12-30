@@ -1,0 +1,56 @@
+# Oracle's own mark of stale statistics (DBA_TAB_STATISTICS), with the changes counted since. No table is read.
+id: ora_stale_statistics
+title: Statistics out of date
+description: Tables Oracle marks as changed too much since their last statistics, or without any
+rights: [dba]
+sql: |
+  with app as (select /*+ materialize */ u.username from dba_users u where u.oracle_maintained = 'N'),
+  -- each list of the dictionary is read once: joined as they are, 1,500 tables took 10 s
+  stats as (
+    select /*+ materialize */ s.owner, s.table_name, s.last_analyzed, s.stale_stats, s.stattype_locked, s.num_rows
+    from dba_tab_statistics s
+    where s.object_type = 'TABLE' and s.owner in (select username from app) and s.table_name not like 'BIN$%'
+  ),
+  mods as (
+    select /*+ materialize */ m.table_owner, m.table_name, m.inserts, m.updates, m.deletes from dba_tab_modifications m
+    where m.partition_name is null and m.table_owner in (select username from app)
+  ),
+  temps as (
+    select /*+ materialize */ g.owner, g.table_name from dba_tables g
+    where g.temporary = 'Y' and g.owner in (select username from app)
+  )
+  select t.*, row_number() over (order by t.changed_rows desc nulls last, t.table_name) as change_rank
+  from (
+    select s.owner || '.' || s.table_name as table_name,
+      case when s.last_analyzed is null then 'No statistics' when s.stale_stats = 'YES' then 'Out of date'
+           else 'Nothing found' end as finding,
+      case when s.stattype_locked is null then 'No' else 'Yes' end as is_locked,
+      s.num_rows as table_rows,
+      nvl(m.inserts + m.updates + m.deletes, 0) as changed_rows,
+      round(100 * (m.inserts + m.updates + m.deletes) / nullif(s.num_rows, 0), 1) as changed_percent,
+      cast(sys_extract_utc(systimestamp) as date) - (sysdate - s.last_analyzed) as last_analyzed_at,
+      round(sysdate - s.last_analyzed, 1) as days_since_statistics
+    from stats s
+    left join mods m on m.table_owner = s.owner and m.table_name = s.table_name
+    left join temps g on g.owner = s.owner and g.table_name = s.table_name
+    where g.table_name is null
+  ) t
+result_columns:
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: finding, label: Finding, filterable: true, groupable: true,
+     colors: {No statistics: "#c02800", Out of date: "#eb6834", Nothing found: "#b8c0c8"}}
+  - {name: changed_rows, label: Rows changed since, type: integer, filterable: true, measures: [sum]}
+  - {name: changed_percent, label: Rows changed (%), type: number, filterable: true, measures: [max]}
+  - {name: table_rows, label: Rows at the last statistics, type: integer, filterable: true, measures: [sum]}
+  - {name: last_analyzed_at, label: Last statistics, type: timestamp, filterable: true}
+  - {name: days_since_statistics, label: Days since the last statistics, type: number, filterable: true, measures: [max]}
+  - {name: is_locked, label: Statistics locked, filterable: true, groupable: true}
+  - {name: change_rank, label: Rank by rows changed, type: integer, filterable: true, measures: []}
+view:
+  rows: [finding]
+  chart: column
+  measures: [{field: "*", aggregation: count}]
+readme: |
+  <p>Oracle marks a table past 10 % of changed rows, or the limit set for it (<code>STALE_PERCENT</code>). It writes the counts of
+  changes from memory from time to time, so the last minutes, and in some versions the last hours, may be missing. Its nightly task
+  gathers these statistics: a table that stays here for days is locked, or the task does not run.</p>

@@ -1,0 +1,17 @@
+id: sales
+title: Sales
+description: Made-up orders of the last year, to see the board run. Replace it with your reports.
+sql: |
+  select current_date - cast(i % 365 as integer) as order_date,
+         ['North', 'South', 'East', 'West'][1 + cast(hash(i, 'r') % 4 as integer)] as region,
+         cast(5 + hash(i, 'a') % 200 as integer) as amount
+  from range(0, 5000) t(i)
+result_columns:
+  - {name: order_date, type: date, label: Order date, filterable: true, groupable_rows: true, grains: all}
+  - {name: region, label: Region, filterable: true, groupable: true}
+  - {name: amount, type: integer, label: Amount, measures: [sum, avg]}
+view:
+  rows: [order_date]
+  grains: {order_date: month}
+  columns: [region]
+  measures: [{field: amount, aggregation: sum}]

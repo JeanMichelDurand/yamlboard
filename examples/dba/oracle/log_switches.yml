@@ -1,0 +1,23 @@
+# A real history: the control file keeps the log switches, for as long as its size allows.
+id: ora_log_switches
+title: Redo log switches
+description: How often the redo log changed file, hour by hour. Many in an hour means heavy writes or small log files
+rights: [dba]
+sql: |
+  select cast(sys_extract_utc(systimestamp) as date) - (sysdate - h.first_time) as switched_at,
+    h.thread# as thread_no, h.sequence# as sequence_no
+  from v$log_history h
+result_columns:
+  - {name: switched_at, label: Time, type: timestamp, filterable: true, groupable: true, grains: [hour, day, week]}
+  - {name: thread_no, label: Instance (thread), type: integer, filterable: true, groupable: true, measures: []}
+  - {name: sequence_no, label: Sequence, type: integer, measures: [max]}
+view:
+  rows: [switched_at]
+  grains: {switched_at: hour}
+  chart: column
+  empty: zero
+  filters:
+    - {field: switched_at, op: period, values: [last_7_days]}
+readme: |
+  <p>Each row is a log file at the time it was opened. More than a few an hour, all day long: the log files may be too small. Hours
+  before a change of the server's clock (summer time) are one hour off.</p>

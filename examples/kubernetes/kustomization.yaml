@@ -1,0 +1,12 @@
+# kubectl apply -k examples/kubernetes        docs/how-to/kubernetes.md explains each choice
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - board.yaml
+# The reports as a ConfigMap. Its name ends with a hash of the files: a changed report starts new pods, one by one.
+# A ConfigMap holds 1 MiB and no subfolder: past that, put the reports in an image of your own (the page says how).
+configMapGenerator:
+  - name: yamlboard-reports
+    files:
+      - reports/datasources.yml
+      - reports/sales.yml

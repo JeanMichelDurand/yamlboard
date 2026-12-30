@@ -436,7 +436,9 @@ class Oracle(Dialect):
     """Oracle 12c and later (``FETCH NEXT``, ``oracle_maintained``). Unquoted names fold to upper case."""
 
     name = "oracle"
-    timeout_codes = ("DPY-4024", "DPI-1067")  # python-oracledb's thin and thick modes
+    # python-oracledb's thin and thick modes; the last when the server did not answer the request to stop in time (seen on
+    # 18c): the driver then drops the connection, as DPY-4011, which alone can be any network cut.
+    timeout_codes = ("DPY-4024", "DPI-1067", "recovering from previous socket timeout")
     timed_dates = True
 
     def zoned(self, driver_type: Any) -> bool:

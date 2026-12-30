@@ -1,0 +1,29 @@
+# NEEDS THE ORACLE DIAGNOSTICS PACK: the DBA_HIST_ views belong to it.
+# As SYS: grant read on sys.dba_hist_tbspc_space_usage, sys.dba_hist_snapshot, sys.dba_hist_tablespace to yamlboard_dba;
+# (one grant statement for each).
+id: ora_tablespace_growth
+title: Tablespace growth (needs the Diagnostics Pack)
+description: "Needs the Oracle Diagnostics Pack licence. The space used in each tablespace, for as long as AWR keeps it"
+rights: [dba]
+cache: 1h
+sql: |
+  select s.taken_at, n.tsname as tablespace_name,
+    round(u.tablespace_usedsize * n.block_size / 1048576, 1) as used_mb,
+    round(u.tablespace_size * n.block_size / 1048576, 1) as files_mb
+  from dba_hist_tbspc_space_usage u
+  join (select x.dbid, x.snap_id, max(sys_extract_utc(from_tz(x.end_interval_time, to_char(systimestamp, 'TZR')))) as taken_at
+        from dba_hist_snapshot x group by x.dbid, x.snap_id) s on s.dbid = u.dbid and s.snap_id = u.snap_id
+  join (select z.dbid, z.ts#, max(z.tsname) as tsname, max(z.block_size) as block_size
+        from dba_hist_tablespace z group by z.dbid, z.ts#) n on n.dbid = u.dbid and n.ts# = u.tablespace_id
+result_columns:
+  - {name: taken_at, label: Time, type: timestamp, filterable: true, groupable: true, grains: [day, hour, week]}
+  - {name: tablespace_name, label: Tablespace, filterable: true, groupable: true}
+  - {name: used_mb, label: Used (MB), type: number, filterable: true, measures: [max]}
+  - {name: files_mb, label: Files (MB), type: number, filterable: true, measures: [max]}
+view:
+  rows: [taken_at]
+  columns: [tablespace_name]
+  measures: [{field: used_mb, aggregation: max}]
+  chart: line
+readme: |
+  <p>AWR keeps 8 days unless its retention was changed.</p>

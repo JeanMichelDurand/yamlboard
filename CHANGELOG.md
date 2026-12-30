@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
+  foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
+  wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
+  `setup.sql` creates the account they need, which reads no table. The Oracle reports that need the Diagnostics Pack are in
+  a folder apart. Tested on PostgreSQL 14, 17 and 18, and on Oracle 18c, 21c and 23; written for 19c, **not run on a 19c
+  server yet**. See `docs/how-to/dba.md`.
 - **Row-level security can be tested.** A data test takes a `reader`, an account that `access.yml` resolves or the values
   themselves, and the new kind `sees` says exactly which values a column shows them. `yamlboard test` and the GitHub Action
   fail when the SQL or `access.yml` shows a reader too much or too little. See `docs/how-to/data-tests.md`.
@@ -20,6 +26,11 @@
   when it is of another type (`tags: finance` in place of `tags: [finance]`).
 - A page says what an upgrade within 1.x never breaks, what it may change, and what past versions did break: see
   `docs/reference/compatibility.md`. Tests hold each version to it, on the example reports of the released ones.
+- An example runs several replicas on Kubernetes, `examples/kubernetes`: sticky sessions, health checks, read-only file
+  system, secrets. See `docs/how-to/kubernetes.md`, which says what a reader sees when a replica stops. CI proves on two
+  replicas behind a proxy that a reader who reconnects keeps their session.
+- A page says how many readers one replica holds, as measured: response times, CPU and memory from 1 to 60 readers. See
+  `docs/reference/load.md`; `tests/load/load.py` measures it on your machine.
 
 ### Security
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
