@@ -16,7 +16,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 from tests.conftest import db_url
-from yamlboard import alerts, chart_engine, charts, discover, maps, report_schema, settings
+from yamlboard import alerts, chart_engine, charts, discover, maps, page_parts, report_forms, report_schema, settings
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.dialects import for_name
@@ -404,6 +404,21 @@ def test_a_field_edited_in_the_dev_app_keeps_following_its_default():
     assert "measures" not in same.field_map["amount"].model_fields_set and GEO in same.field_map["amount"].measures
     fewer = parse_report(discover.with_fields(text, {"amount": {**edit, "measures": ["sum", "geo_mean"]}}))
     assert fewer.field_map["amount"].measures == (Aggregation.SUM, GEO)
+
+
+def test_a_field_edited_on_the_reports_page_keeps_following_its_default():
+    r, items = report(), doc()["fields"]
+    declared = discover.declared_aggregations(doc())
+    before = page_parts.field_edits(page_parts.field_frame(r))
+
+    def written(**edit):
+        return report_forms.with_fields(items, before, before | {"amount": before["amount"] | edit}, declared)
+
+    same = parse_report(yaml.safe_dump(doc(fields=written(label="Total")))).field_map["amount"]
+    assert same.label == "Total" and "measures" not in same.model_fields_set and GEO in same.measures
+    built_in = [m for m in before["amount"]["measures"] if m not in declared]
+    for measures in (["sum", "geo_mean"], built_in):  # its own function taken off is a choice, not the default
+        assert next(f for f in written(measures=measures) if f["name"] == "amount")["measures"] == measures
 
 
 @pytest.fixture
