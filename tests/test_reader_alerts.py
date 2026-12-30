@@ -282,6 +282,50 @@ def test_two_runs_at_once_and_a_deleted_one(mine, world, smtp):  # noqa: F811
 
 
 @pg
+@pytest.mark.parametrize("period", [{"period": "last_month", "date": "day"}, {}])
+def test_a_region_they_lost_is_not_told_of_again(mine, world, smtp, monkeypatch, period):  # noqa: F811
+    monkeypatch.setenv(times.TODAY_VAR, "2026-02-01")
+    ben = world.sign_in(person("ben", "g-all"))
+    mine.kept.add(ben, "mine", "Low", doc(when={"below": 10**6}, by="region", remind="1d", **period))
+    assert mine.run() == 0 and "South" in body(smtp.sent[0])
+    world.now += timedelta(hours=1)
+    world.sign_in(person("ben"))  # North only
+    monkeypatch.setenv(times.TODAY_VAR, "2026-03-01")
+    world.now += timedelta(days=2)
+    assert mine.run() == 0 and len(smtp.sent) == 2
+    assert "North" in body(smtp.sent[1]) and "South" not in body(smtp.sent[1])
+
+
+@pg
+def test_a_test_sends_what_was_told_already(mine, world, smtp):  # noqa: F811
+    ana = world.sign_in(person("ana", "g-all"))
+    mine.kept.add(ana, "sales", "On", doc())
+    mine.kept.add(ana, "gone", "Stopped", doc())
+    assert mine.run() == 0 and len(smtp.sent) == 2
+    before = mine.kept.mine(ana)
+    assert mine.run("--send-people-to", "me@test.example.org") == 0
+    assert sorted(m["Subject"] for m in smtp.sent[2:]) == [
+        "[test for ana@example.com] Not checked any more: Stopped", "[test for ana@example.com] On"]
+    assert mine.kept.mine(ana) == before and mine.run() == 0 and len(smtp.sent) == 4
+
+
+@pg
+def test_a_report_that_is_gone_beside_one_that_does_not_load(mine, world, smtp, capsys):  # noqa: F811
+    ana = world.sign_in(person("ana", "g-all"))
+    mine.kept.add(ana, "gone", "Gone", doc())
+    (world.folder / "other.yml").write_text("id: broken\ntitle: 3\n")
+    mine.run()
+    assert "skip   gone / Gone" in capsys.readouterr().out and mine.kept.mine(ana)[0].unchecked.kind == "gone"
+    mine.kept.add(ana, "broken", "Broken", doc())
+    mine.run()
+    assert "broken / Broken (ana@example.com): its report does not load" in capsys.readouterr().err
+    mine.kept.add(ana, "elsewhere", "E", doc())
+    (world.folder / "other.yml").write_text("id: [")  # nothing says whose file it is
+    mine.run()
+    assert "elsewhere / E (ana@example.com): its report does not load" in capsys.readouterr().err
+
+
+@pg
 def test_trying_it_and_the_limits(mine, world, smtp, monkeypatch, capsys):  # noqa: F811
     ana, ben = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
     mine.kept.add(ana, "sales", "A", doc())

@@ -8,9 +8,12 @@ import sys
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from yamlboard import access, alerts, mailings, reader_alerts, times
+import yaml
+
+from yamlboard import access, alerts, mailings, reader_alerts, snippets, times
 from yamlboard import query as q
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
 from yamlboard.engine import TimeLimit, Workspace, error_text, redact
@@ -67,7 +70,7 @@ class Run:
 
     def stop(self, a: Kept, kind: str, why: str, at: datetime, to: str = "") -> _Due | None:
         """Keep why ``a`` is not checked; the message its person gets the first time, at ``to``, when it will not pass."""
-        old = a.unchecked
+        old = None if self.test_to else a.unchecked  # a test sends what was said already
         new = Unchecked(kind, why, old.since if old else times.iso(at), bool(old and old.mailed), bool(old and old.operations))
         self.stopped[a.id] = new
         if kind not in LASTING or new.mailed or not to:
@@ -130,7 +133,7 @@ class Run:
         except ValueError as e:
             print(f"skip   {self._name(a)}: their address: {e}")
             return self.stop(a, ABSENT, "this board cannot write to your address", at)
-        if report is None and self.ws.errors:
+        if report is None and _may_be(a.report, self.ws):
             print(f"FAIL   {self._name(a)}: its report does not load", file=sys.stderr)
             self.check_failed = True
             self.unloaded.add(a.report)
@@ -146,10 +149,12 @@ class Run:
             return self.stop(a, CHANGED, str(e) if isinstance(e, reader_alerts.NotAllowed) else
                              "the report does not allow what it watches", at, to)
         try:
-            readings = alerts.evaluate(report, alert, self.ws.url(report), {k: v.get("group") for k, v in a.told.items()}, asker)
+            told = {} if self.test_to else dict(a.told)  # a test sends what was told already
+            # Not the groups told before, as for a channel: one that neither period returns may be one they lost the right to.
+            readings = alerts.evaluate(report, alert, self.ws.url(report), {}, asker)
             window = alerts.windows(alert.period)[0] if alert.period else None
             period = window.text() if window else ""
-            events, over = alerts.people_changes({k: r.on for k, r in readings.items()}, a.told, alert, period, at)
+            events, over = alerts.people_changes({k: r.on for k, r in readings.items()}, told, alert, period, at)
             url = self.channels.url
             lines = tuple(Line(e, alerts._Run._label(report, alert, readings[k].group), readings[k].value, "")
                           for k, e in events.items())
@@ -163,7 +168,7 @@ class Run:
             self.check_failed = True
             return self.stop(a, UNREAD, "its figures could not be read", at)
         print(f"ok     {self._name(a)}: {sum(bool(r.on) for r in readings.values())} of {len(readings)} on")
-        told = {k: v for k, v in a.told.items() if k not in over}
+        told = {k: v for k, v in told.items() if k not in over}
         if not events:
             if over and self.notes:
                 self.kept.tell(a, told)
@@ -213,6 +218,26 @@ class Run:
                 self.kept.mailed(d.alert, replace(self.stopped[d.alert.id], mailed=True))
             elif self.notes:
                 self.kept.tell(d.alert, d.told)
+
+
+def _may_be(id: str, ws: Workspace) -> bool:
+    """Whether the report ``id``, which is not among those loaded, is one that did not load. When a file cannot be read
+    well enough to tell, it may be."""
+    for key in ws.errors:
+        path = Path(key)
+        if path.suffix not in (".yml", ".yaml"):
+            found = key  # a report refused once read
+        elif path.name == Path(snippets.SOURCES).name:
+            return True  # it hides the reports that share it
+        else:
+            try:
+                raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+                found = raw.get("id", path.stem) if isinstance(raw, dict) else path.stem
+            except (OSError, ValueError, yaml.YAMLError):
+                return True
+        if str(found) == id:
+            return True
+    return False
 
 
 def _reason(e: Exception, report: Report) -> str:

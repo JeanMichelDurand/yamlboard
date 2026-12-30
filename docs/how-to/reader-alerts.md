@@ -28,7 +28,8 @@ checked as before.
 - **What to watch**: the row count, or a number the report lets readers measure; above or below a limit, or up or down by
   more than a percentage since the period before.
 - **Period**: the last complete hour, day, week, month, quarter or year, in UTC, or the whole report on the dates it opens on.
-- **For each**: one alert per value of a field, such as a region.
+- **For each**: one alert per value of a field, such as a region. A value with no row left, in the period and in the one before, is not
+  told of any more: it may be one that the person may no longer see.
 - **On which rows**: the filters on the page when the alert is created. The report's other parameters keep their defaults.
 - **A reminder** every day or every week while it lasts, 3 at most in a period.
 
@@ -58,7 +59,7 @@ Once it is checked again, the note goes; if it stops later, there is a new email
 people set cannot be checked, and how many, then that it works again: not whose they are, nor what they watch.
 
 The [exit codes](alerts.md#run-it) are those of `yamlboard alert`, for both kinds of alerts. `--dry-run`, `--select` and
-`--send-people-to` apply to both too. More people than the channel's `max_people` in one run: nobody is written to, exit code 3.
+`--send-people-to` apply to both too; the second sends every alert that is on, told already or not, and notes nothing. More people than the channel's `max_people` in one run: nobody is written to, exit code 3.
 
 **What it costs**: the queries of one run are the number of alerts, times 1, or times 2 for those that compare periods or have
 *For each* with a period, plus as many short ones that look up the report's columns. 200 alerts checked every 15 minutes are 800
