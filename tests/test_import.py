@@ -418,3 +418,9 @@ def test_a_variable_where_no_value_can_be_is_refused(sql, variable, why):
 ])
 def test_the_places_of_a_value_are_still_converted(sql):
     assert "{{" not in convert_sql(sql, {"x": NUMBER})[0]
+
+
+def test_a_yaml_value_that_yaml_cannot_build_is_an_error_not_a_traceback(tmp_path):
+    from yamlboard.import_cmd import ImportFileError, _document
+    with pytest.raises(ImportFileError, match=r"not JSON or YAML \(AttributeError\)"):
+        _document(tmp_path / "cards.yaml", "a: !!timestamp abc\n")

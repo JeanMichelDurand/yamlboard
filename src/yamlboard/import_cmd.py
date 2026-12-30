@@ -111,7 +111,7 @@ def _document(path: Path, text: str) -> Any:
         where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark else ""
         problem = re.sub(r"'[^'<]{2,}'|\"[^\"]{2,}\"", "'...'", e.problem or "")  # an alias's name, say
         raise ImportFileError(f"{path}: not JSON or YAML: {where}{problem}") from None
-    except (yaml.YAMLError, ValueError, RecursionError) as e:
+    except (yaml.YAMLError, ValueError, RecursionError, AttributeError, TypeError, LookupError) as e:  # `!!timestamp abc`, say
         raise ImportFileError(f"{path}: not JSON or YAML ({type(e).__name__})") from None
 
 
