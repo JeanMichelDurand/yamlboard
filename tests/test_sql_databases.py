@@ -321,6 +321,27 @@ def test_mysql_sorts_a_grain_by_what_it_can_tell_is_grouped():
     assert d.asc_group(key) == f"min({key}) IS NULL, {key}" and "min(" not in d.asc(key)
 
 
+def test_sees_counts_other_values_and_values_without_a_row(db):
+    from yamlboard import data_tests
+    engine, d, _, _ = db
+    # Named as the SQL names them, unquoted: a data test's columns are not matched by case as fields are.
+    base = {**_report_yaml(d.name), "sql": "select order_date, kind, qty from yb_orders where order_date >= :since",
+            "fields": [{"name": "order_date", "type": "date"}, {"name": "kind"}, {"name": "qty", "type": "integer"}]}
+
+    def numbers(sees):
+        report = Report.model_validate({**base, "tests": [{"sees": sees}]})
+        return [(int(run(engine, c.statement).iloc[0, 0]), c.listed) for c in data_tests.build(report, d, P)]
+
+    # 30 rows each of a, b and NULL
+    assert numbers({"kind": ["a", "b", None]}) == [(0, None), (3, 3)]
+    assert numbers({"kind": ["a", "b"]}) == [(30, None), (2, 2)]
+    assert numbers({"kind": ["a", "c", None]}) == [(30, None), (2, 3)]
+    assert numbers({"kind": [None]}) == [(60, None), (1, 1)]
+    assert numbers({"qty": list(range(1, 91))}) == [(0, None), (90, 90)]
+    if d.name != "sqlite":  # which has no date type
+        assert numbers({"order_date": [START + timedelta(days=i) for i in range(1, 91)]}) == [(0, None), (90, 90)]
+
+
 @pytest.mark.db("mariadb")
 def test_mariadb_data_tests_on_reserved_names(tmp_path):
     """MySQL reserves rank and groups, MariaDB does not; both reserve key."""

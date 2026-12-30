@@ -35,6 +35,7 @@ def closed_port():
     ("a:s3cr3t@db", "not a database address"),
     ("postgresql://a:s3cr3t@db:port/x", "not a database address"),
     ("postgresql://a:s3@cr3t@db/x", "%40"),
+    ("postgresql://a/b:s3cr3t@db/x", "%2F"),
     ("postgresql://a:${NOT_SET}@db/x", "NOT_SET is not set"),
 ])
 def test_a_mistake_in_the_address_stops_the_start(url, says, ran, tmp_path, monkeypatch, capsys):
@@ -87,6 +88,17 @@ def test_the_board_starts_when_the_server_is_down(ran, tmp_path, closed_port, ca
     assert ran["YAMLBOARD_STORE"] == url and "starts without its storage" in err and "s3cr3t" not in err
     assert main(["store", "status", "--store", url]) == 1
     assert main(["store", "status"]) == 2
+
+
+def test_the_board_starts_whatever_goes_wrong_with_the_storage(ran, tmp_path, monkeypatch, capsys):
+    def broken(self):
+        raise RuntimeError("s3cr3t")
+
+    (tmp_path / "access.yml").write_text("providers:\n  - name: idp\n")
+    monkeypatch.setattr(PostgresStore, "prepare", broken)
+    assert main(["run", str(tmp_path), "--log-dir", str(tmp_path), "--store", "postgresql://db/x"]) == 0 and ran
+    err = capsys.readouterr().err
+    assert "starts without its storage: RuntimeError" in err and "s3cr3t" not in err
 
 
 def test_a_failure_is_not_tried_again_at_once(closed_port, monkeypatch):

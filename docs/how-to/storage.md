@@ -5,13 +5,12 @@ description: "yamlboard run --store: the PostgreSQL tables yamlboard makes, thei
 
 # Storage
 
-!!! warning "Being built: the board does not use it yet"
-    `--store` makes the tables and `yamlboard store` manages them. **Nothing on the board reads or writes them in this
-    version**: reports still reopen as the browser remembers them, and dashboards are still files. This page says what
-    is in place, and what the tables are for.
+With a PostgreSQL database, the board keeps how each person left each report, the same on any machine and for every
+replica. Without one, nothing changes: a report reopens as the browser remembers it.
 
-With a PostgreSQL database, the board will keep each person's report settings, dashboards and preferences, the same
-on any machine and for every replica. Without one, nothing changes.
+!!! note "Dashboards are not in it yet"
+    The tables for personal and shared dashboards are made, but the board of this version does not use them:
+    dashboards are still files.
 
 ## Turn it on
 
@@ -22,7 +21,7 @@ yamlboard run reports
 ```
 
 `--store URL` does the same as the variable. `${STORE_PASSWORD}` is read from the environment, so that no password shows
-in the list of processes. In a password, write `@` as `%40`, and `%` as `%25`.
+in the list of processes. In a password, write `@` as `%40`, `/` as `%2F`, and `%` as `%25`.
 
 It needs:
 
@@ -32,6 +31,21 @@ It needs:
 - **a database or a schema of its own for each board**: the tables, all named `yamlboard_…`, go in the connection's
   default schema (the first of its `search_path` that exists). Tables further on that path are another board's, and are
   never read or changed.
+
+## What a person finds again
+
+- **Each report as they left it**: views, chart, grouping, measures, colours, filters, period and sort. A toast says
+  so, and *Report's own view* goes back to the report as its file sets it.
+- **The last report they opened**, and the advanced mode.
+
+What wins, in order: the page address (a link opens what its sender saw), a chart opened from a dashboard or a saved
+view, what the person had left, the report's file. A setting that the report no longer offers is left out.
+
+- Only a change writes: opening a report or a link does not. In two tabs, the last change wins.
+- Custom dates are not kept, as in a saved view: they are about the day. Nor are parameters other than a period.
+- What a browser had kept before you turned the storage on is not copied: two people may share a browser.
+- When the storage does not answer, the report opens as its file sets it, and a line says that changes are not kept. A
+  view that could not be read is never written over.
 
 ## Upgrades
 
@@ -52,9 +66,10 @@ yamlboard store downgrade --to N          # says what it would delete; --yes doe
     grant select, insert, update, delete on all tables in schema public to board;
     ```
 
+    The storage says so when a right is missing.
+
 - **Going back to an older yamlboard**: stop the board, run `yamlboard store downgrade --to N` with the newer version,
   then install the older one. `--to 0` deletes every table.
-    The storage says so when a right is missing.
 
 - `yamlboard store` exits with 0 when done, 1 when the database does not answer or refuses, 2 for a mistake in the
   command, or when `--yes` is missing.
@@ -92,10 +107,10 @@ Never stored: a report's SQL or its results, a password or a token, a person's r
 
 - **How long**: someone who has not opened the board, or changed anything on it, for 365 days is deleted, with
   everything above. Dashboards they shared stay, without an owner. `--store-keep DAYS` (or `YAMLBOARD_STORE_KEEP`) changes the time. One replica does it,
-  once a day; `yamlboard store purge` does it now, and takes the same option. **As the board does not record visits
-  yet, nothing starts the daily purge in this version.**
+  once a day; `yamlboard store purge` does it now, and takes the same option.
 - **After a long stop**: when nobody opened the board for longer than this time, the days count again from the first
-  visit. Nobody is deleted before they had as long to come back, by `yamlboard store purge` either, which says so.
+  visit. Nobody is deleted before they had as long to come back, by `yamlboard store purge` either, which says so. This happens once in twice that time at most: on a board opened less
+  often than that, people are deleted all the same.
 - **On request**: `yamlboard store forget --email ADDRESS` lists who was last seen with this address, and deletes them
   with `--yes`. `--shared-too` deletes the dashboards they shared as well.
 - Not covered: your database's backups, and the [run log](run-log.md), which names who ran what.

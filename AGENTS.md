@@ -36,6 +36,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads |
 | `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
 | `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
+| `src/yamlboard/refs.py` | `${VAR}` and `${file:/path}`: the one place that reads them; a new use goes through it, or the value is not redacted |
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/sources.py` | Reports with `sources:`: loads each one's rows, typed and limited, into the DuckDB that joins them; `engine_at(query.place(…))` is how a page or a command gets its engine (`docs/design/sources.md`); server-only |
 | `src/yamlboard/rest.py` | The HTTP client of API datasources (`api:` in `datasources.yml`, a source's `request:`): sign-in, values encoded in the request, paging, limits, secrets kept out of errors. Knows nothing of reports; standard library only |
@@ -47,7 +48,9 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/editing.py` | `yamlboard run --edit`: reads and writes a file of the reports folder, atomic, over the version read only. Every write of the board goes through `save` |
+| `src/yamlboard/report_editor.py`, `report_forms.py`, `yaml_edit.py` | *Edit* and *New report* of `run --edit`: the dialog; what its forms write and the tab a mistake belongs to; a YAML text changed in place, its comments kept. The last two know no Streamlit |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
+| `src/yamlboard/init_cmd.py` | `yamlboard init`: the files of a new project, as texts in the module |
 | `src/yamlboard/dbt.py` | `yamlboard dbt`: draft reports from a dbt `manifest.json` |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
@@ -55,6 +58,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
 | `examples/reports/` | Example reports, datasources and dashboards; CI validates them (and `examples/rls/`, row-level security; `examples/sources/`, several datasources joined; `examples/api/`, REST and GraphQL, placeholders that are only validated) |
 | `examples/project-activity/` | The report pack of a project leader (four reports, a dashboard, alerts) on made-up data in `snippets/`; `tests/test_project_activity.py` checks its figures and runs `docs/how-to/project-activity.md`'s joined report |
+| `examples/dba/` | The DBA report pack, a folder per database with its `setup.sql` (the account and its grants); `tests/test_dba_pack.py` runs each report with that account on made-up situations. A report must not wait for a table's lock, nor read a user table |
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
@@ -97,6 +101,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 
 ## Gotchas found the hard way
 
+- A fragment reruns without the page, so without `board.gate`: one that shows rows calls `source.recheck` first. AppTest
+  always reruns the page: the `rerun_fragment` fixture reruns a fragment alone.
 - A `download_button` data callable runs with no script context: `st.session_state` is empty there.
 - A URL-bound selectbox puts its label in the address, not its value. AppTest clears a selectbox only with
   `select_index(0)` on a None option.

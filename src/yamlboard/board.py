@@ -18,7 +18,7 @@ import streamlit as st
 
 from yamlboard import access, logs, store, uploads
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, error_text, run
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
 from yamlboard.schema import CACHE_TTL, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
@@ -86,6 +86,7 @@ def hidden_reports() -> set[str]:
 RIGHTS = "yb:rights"  # the signed-in reader's rights; absent: the board has no access control
 PERSON = "yb:person"  # who signed in, for the storage (store.Person); absent: nobody
 VISITED = "yb:visited"  # the storage knows that this session's reader came
+GATED = "yb:gated"  # in the session of a page that ``gate`` guards: ``recheck`` checks it
 READER = "yb:reader"  # the signed-in reader's values (access.yml `reader`), name -> tuple; absent: nobody signed in
 
 
@@ -208,6 +209,7 @@ def gate() -> None:
     Without the file, nothing: every report shows, as before 1.3. A broken file or a provider missing from
     ``secrets.toml`` stops the board: it never falls back to showing every report."""
     folder = reports_dir()
+    st.session_state[GATED] = True
     try:
         rules = _access(str(folder)) if folder is not None else None
     except access.AccessError as e:
@@ -257,6 +259,32 @@ def gate() -> None:
         row = st.container(horizontal=True, vertical_alignment="center")
         row.caption(who.name)
         row.button("Sign out", on_click=st.logout, icon=":material/logout:", type="tertiary", key="yb:sign_out")
+
+
+def recheck(report: Report) -> None:
+    """For a fragment, which reruns without ``gate``: rerun the whole page, so that ``gate`` decides, when it would no
+    longer give this reader what the page was drawn with (their rights, their values), or when ``report``, as the page
+    was given it, was changed or taken from them. It reads what ``gate`` and ``workspace`` keep for a minute, no file
+    more. Nothing on a page ``gate`` does not guard (the dev app)."""
+    if not st.session_state.get(GATED):
+        return
+    held, given = st.session_state.get(RIGHTS), st.session_state.get(READER)
+    folder = reports_dir()
+    try:
+        rules = _access(str(folder)) if folder is not None else None
+    except access.AccessError:
+        st.rerun(scope="app")
+    # Nobody was signed in: the page decides. Without `[auth]` in secrets.toml, which it checks first, `claims` raises.
+    signed = claims() if rules and held is not None else None
+    if rules is None:
+        same = held is None
+    elif signed is None:
+        same = False
+    else:
+        who = rules.reader(signed)
+        same = not rules.refusal(who) and held == rules.rights_of(who) and given == rules.reader_values(who)
+    if not same or workspace().reports.get(report.id) != report:
+        st.rerun(scope="app")
 
 
 def _sign_in(rules: access.Access) -> None:
@@ -431,12 +459,12 @@ def auto_refresh(key: str, every: float | None) -> None:
 def db_error(e: Exception) -> None:
     """The driver's message and the run in the log, not a traceback quoting the SQL to the report's readers."""
     run_id = getattr(e, "run_id", None)
-    st.error(f"The database could not run this report: {error_text(e)}"
+    st.error(f"The database could not run this report: {reader_text(e)}"
              + (f"\n\nRun `{run_id}` in the log." if run_id else ""), icon=":material/error:")
 
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
-                reader=reader_values)
+                reader=reader_values, recheck=recheck)
 
 
 def shown_errors() -> AbstractContextManager[None]:

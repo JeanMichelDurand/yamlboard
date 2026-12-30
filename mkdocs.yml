@@ -60,9 +60,11 @@ nav:
       - Datasources: concepts/datasources.md
       - Sign-in and rights: concepts/sign-in.md
       - Row-level security: concepts/row-level-security.md
+      - Security guide: concepts/security.md
       - The dev app: concepts/dev-app.md
       - yamlboard lite: concepts/lite.md
   - How-to guides:
+      - Start a project: how-to/new-project.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md
@@ -78,6 +80,7 @@ nav:
       - ServiceNow: how-to/servicenow.md
       - Reports from a dbt project: how-to/dbt.md
       - Run in Docker: how-to/docker.md
+      - Run on Kubernetes: how-to/kubernetes.md
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
@@ -86,12 +89,15 @@ nav:
       - Draw charts with Plotly: how-to/plotly.md
       - Join several datasources: how-to/join-datasources.md
       - Project activity report pack: how-to/project-activity.md
+      - Reports for a DBA: how-to/dba.md
       - Cache query results: how-to/cache.md
+      - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md
       - "Storage (being built)": how-to/storage.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md
+      - Edit reports on the board: how-to/edit-reports.md
       - Edit with completion: how-to/editor.md
       - Data tests: how-to/data-tests.md
       - Alerts: how-to/alerts.md
@@ -100,6 +106,8 @@ nav:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md
       - Python library: reference/library.md
+      - Compatibility: reference/compatibility.md
+      - Load of one replica: reference/load.md
   - Compared with:
       - Overview: compare/index.md
       - Metabase: compare/metabase.md

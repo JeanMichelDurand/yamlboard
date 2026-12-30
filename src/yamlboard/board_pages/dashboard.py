@@ -36,6 +36,7 @@ from yamlboard import (
     drafts,
     editing,
     gantt,
+    graphs,
     logs,
     maps,
     report_state,
@@ -60,6 +61,7 @@ from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings
 from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when
 from yamlboard.schema import ChartType, Grain, Report
+from yamlboard.sort_table import NumberFormat
 from yamlboard.sources import dialect_at
 
 UPLOADED = "\0opened"  # the option of a dashboard opened from the reader's disk; no file is named so
@@ -198,7 +200,7 @@ def title_of(c: Cell) -> str:
 
 
 def view_flag(c: Cell, report: Report, name: str) -> bool:
-    """A cell's hide_partial or trim_empty before its own settings: the dashboard's, else its view's."""
+    """One of a cell's ``dashboards.FLAGS`` before its own settings: the dashboard's, else its view's."""
     shared = getattr(dashboard.settings, name)
     if shared is not None:
         return shared
@@ -248,7 +250,7 @@ def init() -> None:
         state.setdefault(k + "grain", own.grain or UNSET)
         state.setdefault(k + "chart", own.chart or UNSET)
         if (report := cell_report(c)) is not None:
-            for flag in ("hide_partial", "trim_empty"):
+            for flag in dashboards.FLAGS:
                 mine = getattr(own, flag)
                 state.setdefault(k + flag, view_flag(c, report, flag) if mine is None else mine)
 
@@ -262,7 +264,7 @@ def shared() -> Settings:
     """The dashboard's settings as the page shows them."""
     period = unset(state[P + "period"])
     return Settings(period, dates_of(P + "dates") if period == CUSTOM else None, unset(state[P + "grain"]),
-                    *(getattr(dashboard.settings, k) for k in ("chart", "hide_partial", "trim_empty")))
+                    *(getattr(dashboard.settings, k) for k in ("chart", *dashboards.FLAGS)))
 
 
 def own(c: Cell) -> Settings:
@@ -272,12 +274,12 @@ def own(c: Cell) -> Settings:
         return c.settings
     k = P + f"c{c.key}:"
     period = unset(state.get(k + "period", UNSET))
-    flags = {f: getattr(c.settings, f) for f in ("hide_partial", "trim_empty")}
+    flags = {f: getattr(c.settings, f) for f in dashboards.FLAGS}
     for f, mine in flags.items():
         if (v := state.get(k + f)) is not None and v != mine:
             flags[f] = None if v == view_flag(c, report, f) else v
     return Settings(period, dates_of(k + "dates") if period == CUSTOM else None, unset(state.get(k + "grain", UNSET)),
-                    unset(state.get(k + "chart", UNSET)), flags.get("hide_partial"), flags.get("trim_empty"))
+                    unset(state.get(k + "chart", UNSET)), **flags)
 
 
 def variables() -> list[Variable]:
@@ -321,7 +323,10 @@ def forget() -> None:
 
 def save(copy: bool = False) -> None:
     """Write the dashboard as the page shows it, and show it from its file; what went wrong is said, nothing is lost."""
-    name = (state.get(P + "name") or "").strip() or dashboard.name
+    name = (state.get(P + "name") or "").strip()
+    if not name:
+        state["dashboard_msg"] = "Not saved: give the dashboard a name."
+        return
     if copy:
         name += " (copy)"  # not in the page's state: a write that fails is tried again
     try:
@@ -473,7 +478,7 @@ def arrange() -> None:
     cards = [dashboard_editor.Card(str(c.key), title_of(c), kind_of(c, r) if (r := cell_report(c)) else "", c.width,
                                    c.height, note=twin(r) if r else "") for c in layout()]
     offered = [dashboard_editor.Card(f"report:{r.id}", r.title, r.view.chart.value if r.view.rows else "", note=twin(r))
-               for r in sorted(ws.reports.values(), key=lambda r: r.title.casefold()) if r.active]
+               for r in sorted(ws.reports.values(), key=lambda r: (bool(r.deprecated), r.title.casefold())) if r.active]
     picked = state.get(P + "selected")
     given = dashboard_editor.Layout(state[P + "columns"], tuple(cards), state[P + "height"],
                                     None if picked is None else str(picked))
@@ -481,7 +486,7 @@ def arrange() -> None:
     if changed is None:
         return
     keys = {str(k): k for k in by_key}
-    added = {c.key: {"report": c.source.removeprefix("report:")} for c in changed.cards if c.key not in keys}
+    added = {c.key: dashboards.new_cell(ws.reports[c.source.removeprefix("report:")]) for c in changed.cards if c.key not in keys}
     state[P + "added"] = {**state.get(P + "added", {}), **added}
     state[P + "layout"] = [[keys.get(c.key, c.key), c.width, c.height or state[P + "height"]] for c in changed.cards]
     state[P + "selected"] = keys.get(changed.selected, changed.selected)
@@ -504,7 +509,7 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
             st.date_input("From – to (UTC)", key=k + "dates", **KEEP)
     offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
     grains = sorted(offered_grains, key=list(Grain).index)
-    if grains and plan.mode != "Gantt":  # its bars run from day to day
+    if grains and plan.mode not in ("Gantt", "Graph"):  # its bars run from day to day; links have no date
         if (now := state.get(k + "grain")) not in (UNSET, *grains):
             if now == cell.settings.grain:
                 grains = [*grains, now]
@@ -517,11 +522,13 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
                   help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
         st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
                   help="The time axis runs from the first period with data to the last.")
+        if charts.can_sort(report, plan.kind, plan.row):
+            st.toggle("Sort by value", key=k + "sort_by_value", **KEEP, help="The highest first, by the first measure.")
 
     def clear() -> None:  # not popped: the page would put the file's own settings back
         for name in ("period", "grain", "chart"):
             state[k + name] = UNSET
-        for flag in ("hide_partial", "trim_empty"):
+        for flag in dashboards.FLAGS:
             state[k + flag] = view_flag(cell, report, flag)
 
     st.button("Back to the dashboard's", icon=":material/restart_alt:", key=k + "clear", type="tertiary", on_click=clear)
@@ -556,7 +563,8 @@ def chart_settings(cell: Cell) -> None:
         state[k + "e:title"] = cell.title or ""
         st.text_input("Title", key=k + "e:title", on_change=change_title, args=(cell, k + "e:title"),
                       placeholder=report.title)
-        modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else [])]
+        modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else []),
+                 *(["Graph"] if report.graph else [])]
         if len(modes) > 1:
             state[k + "e:views"] = plan.mode
             st.segmented_control("Show", modes, key=k + "e:views", on_change=change_view, args=(cell, "views", k + "e:views"))
@@ -610,6 +618,16 @@ if draft:
     by_key = cells_now()
     init()
     ready = bool(state[P + "layout"])
+    # Save comes last: at the right edge, it stays under a click that leaves a text box, whatever the other button is
+    untouched = as_shown() == settings.dumps(dashboards.dump(
+        dashboard, dashboard.cells, dashboard.columns, dashboard.height, dashboard.settings, dashboard.variables,
+        dashboard.colors))
+    if untouched:
+        save_slot.button("Close", key="dashboard:discard", on_click=forget)
+    else:
+        with save_slot.popover("Discard changes"):
+            st.markdown("Your changes are not saved. The dashboard goes back to what it was.")
+            st.button("Yes, discard them", key="dashboard:discard", on_click=forget, type="primary")
     if editing.enabled():
         save_slot.button("Save", icon=":material/save:", type="primary", key="dashboard:write", on_click=save,
                          disabled=not ready, help="Writes the dashboard's file, in the reports folder" if ready else
@@ -621,15 +639,6 @@ if draft:
                                   help=f"This board does not write files: put this one in `{dashboards_dir().name}/`, in "
                                   "the reports folder, to list it here (or start it with `yamlboard run REPORTS --edit`)."
                                   + LEFT_OUT)
-    untouched = as_shown() == settings.dumps(dashboards.dump(
-        dashboard, dashboard.cells, dashboard.columns, dashboard.height, dashboard.settings, dashboard.variables,
-        dashboard.colors))
-    if untouched:
-        save_slot.button("Close", key="dashboard:discard", on_click=forget)
-    else:
-        with save_slot.popover("Discard changes"):
-            st.markdown("Your changes are not saved. The dashboard goes back to what it was.")
-            st.button("Yes, discard them", key="dashboard:discard", on_click=forget, type="primary")
     if why := state.get("dashboard_conflict"):
         with conflict.container(border=True):
             st.warning(f"Not saved: {why}. Your changes are still here.", icon=":material/sync_problem:")
@@ -744,6 +753,8 @@ def frame(cell: Cell) -> Pending | None:
     filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
     text.caption(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x))
     icons = header.container(horizontal=True, width="content", gap="small")
+    if report.deprecated:
+        icons.badge("deprecated", icon=":material/warning:", color="orange", help=report.deprecation)
     if plan.skipped:
         icons.badge(f"{len(plan.skipped)} skipped", icon=":material/warning:", color="orange",
                     help="Skipped, the report no longer allows it:\n" + "\n".join(f"- {s}" for s in plan.skipped))
@@ -776,6 +787,9 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         dialect = dialect_at(p.place)
         if p.plan.mode == "Map":
             return map_result(p, dialect, cmap)
+        if p.plan.mode == "Graph":
+            stmt = q.graph_edges(p.report, dialect, p.params, p.plan.filters, next(iter(p.plan.measures), None), columns_map=cmap)
+            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
         if p.plan.mode == "Gantt":
             stmt = q.gantt_rows(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
             return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
@@ -841,6 +855,27 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
         st.caption(said)
 
 
+def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
+    """The links, as many as the cell shows large enough to read."""
+    if not len(edges):  # nobody waits for nobody: no fault, and nothing to frame
+        st.markdown(":material/check_circle: No links to show.")
+        return
+    m, rid = next(iter(p.plan.measures), q.Measure()), p.report.id
+    kept = {k: p.plan.keys.get(f"{rid}:graph_{k}") for k in ("wrap", "decimals", "number_style")}  # the saved view's
+    number = NumberFormat(NumberFormat.decimals if kept["decimals"] is None else kept["decimals"],
+                          kept["number_style"] or NumberFormat.style)
+    graph = p.report.graph if kept["wrap"] is None else p.report.graph.model_copy(update={"wrap": kept["wrap"] or None})
+    weighted = graphs.weighted(edges, m)
+    shown, graph = graphs.readable(edges.head(q.MAX_EDGES), graph, (p.width / 96, (p.height - graphs.CAPTION) / 96),
+                                   graphs.link_texts(edges.head(q.MAX_EDGES), weighted, number))
+    kinds = graphs.report_kinds(shown, p.report, p.plan.colors)
+    st.graphviz_chart(graphs.dot(shown, graph, kinds, weighted, number), width="stretch", height=p.height - graphs.CAPTION)
+    found = f"more than {q.MAX_EDGES:,}" if len(edges) > q.MAX_EDGES else f"{len(edges):,}"
+    left = f"The {len(shown):,} heaviest of {found} links: open the report for the rest." if len(shown) < len(edges) else ""
+    if said := " · ".join(x for x in (graphs.legend_html(kinds), left) if x):
+        st.caption(said, unsafe_allow_html=True)
+
+
 def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     """The cell's chart in its slot, or the error its query met; the field it colours by and its values, when
     the dashboard can colour them (not a single series)."""
@@ -855,6 +890,9 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         return None
     if plan.mode == "Map":
         draw_map(p, df, spans)
+        return None
+    if plan.mode == "Graph":
+        draw_graph(p, df)
         return None
     if plan.mode == "Gantt":
         draw_gantt(p, df)

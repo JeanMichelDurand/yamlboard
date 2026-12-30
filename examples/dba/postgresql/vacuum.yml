@@ -1,0 +1,66 @@
+# Dead rows and vacuum per table, from the counters. No table is read.
+id: pg_vacuum
+title: Dead rows and vacuum
+description: Tables whose dead rows are past the point where autovacuum should clean them, and when it last did
+rights: [dba]
+sql: |
+  select t.table_name, t.dead_rows, t.live_rows,
+    round(100.0 * t.dead_rows / nullif(t.dead_rows + t.live_rows, 0), 1) as dead_percent,
+    round(cast(t.vacuum_at as numeric)) as autovacuum_from,
+    case when not t.enabled and t.dead_rows > t.vacuum_at then 'Due, autovacuum is off'
+         when t.dead_rows > t.vacuum_at then 'Due' when not t.enabled then 'Autovacuum is off' else 'Nothing found' end
+      as finding,
+    t.last_vacuum_at,
+    round(cast(extract(epoch from now() - t.last_vacuum_tz) / 3600 as numeric), 1) as hours_since_vacuum,
+    t.vacuums, t.table_mb,
+    row_number() over (order by t.dead_rows desc, t.table_name) as dead_rank
+  from (
+    select quote_ident(s.schemaname) || '.' || quote_ident(s.relname) as table_name,
+      s.n_dead_tup as dead_rows, s.n_live_tup as live_rows,
+      least(
+        coalesce(o.threshold, cast(current_setting('autovacuum_vacuum_threshold') as float8))
+          + coalesce(o.scale, cast(current_setting('autovacuum_vacuum_scale_factor') as float8)) * greatest(c.reltuples, 0),
+        -- PostgreSQL 18 caps it; NULL (no cap) before, and when the setting is -1
+        nullif(coalesce(o.cap, cast(current_setting('autovacuum_vacuum_max_threshold', true) as float8)), -1)) as vacuum_at,
+      coalesce(o.enabled, true) and cast(current_setting('autovacuum') as boolean) as enabled,
+      greatest(s.last_vacuum, s.last_autovacuum) as last_vacuum_tz,
+      greatest(s.last_vacuum, s.last_autovacuum) at time zone 'UTC' as last_vacuum_at,
+      s.vacuum_count + s.autovacuum_count as vacuums,
+      round(cast(c.relpages as numeric) * cast(current_setting('block_size') as int) / 1048576, 1) as table_mb
+    from pg_stat_user_tables s
+    join pg_class c on c.oid = s.relid and c.relkind in ('r', 'm')
+    cross join lateral (
+      select max(case when x.option_name = 'autovacuum_vacuum_threshold' then cast(x.option_value as float8) end) as threshold,
+        max(case when x.option_name = 'autovacuum_vacuum_scale_factor' then cast(x.option_value as float8) end) as scale,
+        max(case when x.option_name = 'autovacuum_vacuum_max_threshold' then cast(x.option_value as float8) end) as cap,
+        bool_and(case when x.option_name = 'autovacuum_enabled' then cast(x.option_value as boolean) end) as enabled
+      from pg_options_to_table(c.reloptions) x) o
+  ) t
+result_columns:
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: finding, label: Finding, filterable: true, groupable: true,
+     colors: {"Due, autovacuum is off": "#c02800", Due: "#eb6834", Autovacuum is off: "#eda100", Nothing found: "#b8c0c8"}}
+  - {name: dead_rows, label: Dead rows (estimate), type: integer, filterable: true, measures: [sum]}
+  - {name: live_rows, label: Live rows (estimate), type: integer, filterable: true, measures: [sum]}
+  - {name: dead_percent, label: Dead rows (%), type: number, filterable: true, measures: [max]}
+  - {name: autovacuum_from, label: Autovacuum starts at (dead rows), type: number}
+  - {name: last_vacuum_at, label: Last vacuum, type: timestamp, filterable: true}
+  - {name: hours_since_vacuum, label: Hours since the last vacuum, type: number, filterable: true, measures: [max]}
+  - {name: vacuums, label: Vacuums since the counters started, type: integer, measures: [sum]}
+  - {name: table_mb, label: Table size (MB), type: number, filterable: true, measures: [sum]}
+  - {name: dead_rank, label: Rank by dead rows, type: integer, filterable: true, measures: []}
+view:
+  rows: [table_name]
+  columns: [finding]
+  measures: [{field: dead_rows, aggregation: sum}]
+  chart: bar-stacked
+  filters:
+    - {field: dead_rank, op: between, values: [1, 25]}   # the 25 with the most dead rows
+readme: |
+  <p>Updates and deletes leave dead rows. Vacuum frees their space for new rows of the same table; it rarely gives it back
+  to the disk. <b>Due</b>: more dead rows than the limit where autovacuum starts, each table's own settings included. Due for a
+  few minutes is normal. Due for hours: autovacuum is too slow, or something keeps the dead rows alive
+  (see <i>Long transactions</i>).</p>
+  <p>The table's size is the one at its last vacuum or analyze.</p>
+  <p>The counts are PostgreSQL's own estimates. They restart from zero after a crash or a reset, with the date of the last
+  vacuum.</p>

@@ -3,18 +3,41 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import streamlit as st
 
-from yamlboard import board, report_state, report_view
+from yamlboard import board, drafts, editing, report_editor, report_state, report_view
 from yamlboard.board import reports_dir, workspace
 from yamlboard.schema import Report
 
 ws = workspace()
-reports = sorted((r for r in ws.reports.values() if r.active), key=lambda r: (r.folder.lower(), r.title.lower()))
+reports = sorted((r for r in ws.reports.values() if r.active),
+                 key=lambda r: (bool(r.deprecated), r.folder.lower(), r.title.lower()))
+
+TAGS = "yb:tags"  # the tags picked above the list, in lower case
+
+
+def _tagged(offered: list[Report]) -> list[Report]:
+    """The reports with any of the tags picked above the list, and the one open now; no picker when none has tags."""
+    known: dict[str, str] = {}  # as first written, by the tag in lower case
+    for tag in (t for r in offered for t in r.tags):
+        known.setdefault(tag.casefold(), tag)
+    if not known:
+        st.session_state.pop(TAGS, None)
+        return offered
+    if gone := [t for t in st.session_state.get(TAGS, []) if t not in known]:  # a tag whose last report went
+        st.session_state[TAGS] = [t for t in st.session_state[TAGS] if t not in gone]
+    picked = set(st.multiselect("Tags", sorted(known), format_func=lambda t: known.get(t, t), key=TAGS,
+                                placeholder="All", **report_view.KEEP))
+    now = st.session_state.get("report")
+    return [r for r in offered if not picked or r.id == now or picked & {t.casefold() for t in r.tags}]
+
 
 # Each report as its reader left it, in the board's storage or in this browser: read before anything is drawn.
 report_state.start(ws.reports, str(reports_dir()))
+
+report_editor.after_save(ws.reports)
 
 with st.sidebar:
     st.header("yamlboard", anchor=False)
@@ -23,13 +46,17 @@ with st.sidebar:
             for err in ws.errors.values():
                 st.caption(err)
     folder = reports_dir()
+    if editing.enabled():
+        report_editor.new_button(st.container())
     if not reports:
+        report_editor.dialog(ws, None)
         st.info(f"No report to show in `{folder}`." if folder is not None
                 else "Import a folder of reports to start." if board.can_import()
                 else "No folder of reports: start with `yamlboard run FOLDER`.")
         board.import_folder()
         st.stop()
-    by_id = {r.id: r for r in reports}
+    # Its label is in the page address: a "(deprecated)" in it would break the links to the report.
+    by_id = {r.id: r for r in _tagged(reports)}
     rid = st.selectbox(
         "Report", list(by_id), format_func=lambda i: by_id[i].name, key="report", bind="query-params",
     )
@@ -41,6 +68,14 @@ with st.sidebar:
             board.import_folder()
     report_state.follow(ws.reports, rid, advanced, str(folder))
 
+
+def _buttons(slot: Any) -> None:
+    if editing.enabled():
+        report_editor.edit_button(slot, report)
+    drafts.send_to_dashboard(slot, report)
+
+
+report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown
 with report_state.kept(report):
     report_view.show(report, ws.url(report), ws.reports, advanced,
-                     replace(board.SOURCE, drawn=report_state.drawn, forget=report_state.forget))
+                     replace(board.SOURCE, drawn=report_state.drawn, forget=report_state.forget), actions=_buttons)

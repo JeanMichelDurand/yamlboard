@@ -1,0 +1,23 @@
+# The schedule: each task's dates, planned against done. The data is in snippets/tasks.sql. No person appears.
+id: schedule
+title: Schedule
+description: Each task, what was planned against what was done
+sql: |
+  select project, team, task, status, planned_start, planned_end, start_date, end_date
+  from ({{ snippet('tasks') }}) k
+result_columns:
+  - {name: task, label: Task, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: status, label: Status, filterable: true, groupable: true, colors: {Done: "#1BAF7A", In progress: "#2A78D6", To do: "#EDA100"}}
+  - {name: planned_start, label: Planned start, type: date, filterable: true}
+  - {name: planned_end, label: Planned end, type: date, filterable: true}
+  - {name: start_date, label: Start, type: date, filterable: true}
+  - {name: end_date, label: End, type: date, filterable: true}
+gantt:
+  start: start_date
+  end: end_date
+  label: task
+  color: status
+  planned_start: planned_start
+  planned_end: planned_end

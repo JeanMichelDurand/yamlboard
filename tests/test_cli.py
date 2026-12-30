@@ -296,6 +296,48 @@ def test_report_cache_and_datasource_default(tmp_path):
         Workspace.open(tmp_path)
 
 
+def test_a_board_that_edits_listens_on_this_machine_and_refuses_access_rules(monkeypatch, tmp_path, capsys):
+    from yamlboard import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    monkeypatch.setenv("YAMLBOARD_EDIT", "1")  # a shell's: not the run's
+    monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS", raising=False)
+    folder, logs_to = tmp_path / "r", ["--log-dir", str(tmp_path)]
+    folder.mkdir()
+    assert main(["run", str(folder), *logs_to]) == 0
+    assert "YAMLBOARD_EDIT" not in seen["env"] and "STREAMLIT_SERVER_ADDRESS" not in seen["env"]
+    assert main(["run", str(folder), "--edit", *logs_to]) == 0
+    assert seen["env"]["YAMLBOARD_EDIT"] == "1" and seen["env"]["STREAMLIT_SERVER_ADDRESS"] == "localhost"
+    here = ["run", str(folder), "--edit", *logs_to]
+    for options in (["--server.address=127.0.0.1"], ["--server.address", "0.0.0.0", "--server.address=::1"]):
+        assert main([*here, *options]) == 0
+    seen.clear()
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / ".streamlit" / "config.toml"
+    config.parent.mkdir()
+
+    def refused(*options):
+        return main([*here, *options]) == 2 and not seen and "Editing is for this machine only" in capsys.readouterr().err
+    assert refused("--server.address=0.0.0.0") and refused("--server.address", "192.0.2.1") and refused("--server.address=")
+    assert refused("--server.address=localhost", "--server.address=0.0.0.0")  # the last one is Streamlit's
+    config.write_text('[server]\naddress = "0.0.0.0"\n')
+    assert refused()
+    assert main([*here, "--server.address=localhost"]) == 0  # an option wins over the file
+    config.write_text('[server]\naddress = "127.0.0.1"\n')
+    assert main(here) == 0 and seen["env"]["STREAMLIT_SERVER_ADDRESS"] == "127.0.0.1"
+    seen.clear()
+    monkeypatch.setenv("STREAMLIT_SERVER_ADDRESS", "0.0.0.0")
+    assert refused()
+
+    seen.clear()
+    (folder / "access.yml").write_text("providers: [google]\n")
+    for argv, why in ((["run", str(folder), "--edit"], "access rules"), (["run", "--edit"], "name the folder"),
+                      (["run", str(tmp_path / "none"), "--edit"], "not a folder")):
+        assert main([*argv, *logs_to]) == 2
+        assert why in capsys.readouterr().err and not seen
+
+
 def test_version(capsys):
     from yamlboard import __version__
 
@@ -329,27 +371,3 @@ tests: [{row_count: {min: 0}}]
     capsys.readouterr()
     assert main([command, str(tmp_path), *options[:6]]) == 1
     assert capsys.readouterr().err.strip().endswith("site is required; add, with your values: -p site=VALUE")
-
-
-def test_a_board_that_edits_listens_on_this_machine_and_refuses_access_rules(monkeypatch, tmp_path, capsys):
-    from yamlboard import cli
-
-    seen = {}
-    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
-    monkeypatch.setenv("YAMLBOARD_EDIT", "1")  # a shell's: not the run's
-    monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS", raising=False)
-    folder, logs_to = tmp_path / "r", ["--log-dir", str(tmp_path)]
-    folder.mkdir()
-    assert main(["run", str(folder), *logs_to]) == 0
-    assert "YAMLBOARD_EDIT" not in seen["env"] and "STREAMLIT_SERVER_ADDRESS" not in seen["env"]
-    assert main(["run", str(folder), "--edit", *logs_to]) == 0
-    assert seen["env"]["YAMLBOARD_EDIT"] == "1" and seen["env"]["STREAMLIT_SERVER_ADDRESS"] == "localhost"
-    assert main(["run", str(folder), "--edit", *logs_to, "--server.address=0.0.0.0"]) == 0
-    assert "warning: the board started with --edit" in capsys.readouterr().err
-
-    seen.clear()
-    (folder / "access.yml").write_text("providers: [google]\n")
-    for argv, why in ((["run", str(folder), "--edit"], "access rules"), (["run", "--edit"], "name the folder"),
-                      (["run", str(tmp_path / "none"), "--edit"], "not a folder")):
-        assert main([*argv, *logs_to]) == 2
-        assert why in capsys.readouterr().err and not seen

@@ -22,6 +22,7 @@ from pydantic import (
     ConfigDict,
     StrictFloat,
     ValidationError,
+    ValidationInfo,
     field_serializer,
     field_validator,
     model_validator,
@@ -227,16 +228,26 @@ _CACHE_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 def cache_seconds(value: Any) -> int | None:
     """A ``cache`` setting in seconds: ``10m``, ``90s``, ``2h``, ``1d`` or a bare number of seconds; ``0``, ``off``
     or ``false``: never from the cache. None: not set."""
+    return _duration("cache", value, "the longest a result is reused")
+
+
+def timeout_seconds(value: Any) -> int | None:
+    """A database datasource's ``timeout``, the time one statement may take, written as a ``cache`` is; None: no limit
+    (not set, ``0``, ``off``)."""
+    return _duration("timeout", value, "the longest limit a statement can have") or None
+
+
+def _duration(key: str, value: Any, longest: str) -> int | None:
     if value is None:
         return None
     if value is False or (isinstance(value, str) and value.strip().lower() in ("off", "false", "no")):
         return 0
     m = None if isinstance(value, bool) else _CACHE.match(str(value))
     if not m:
-        raise ValueError(f"cache: not a duration: {value!r} (write 90s, 10m, 2h or off)")
+        raise ValueError(f"{key}: not a duration: {value!r} (write 90s, 10m, 2h or off)")
     seconds = int(m.group(1)) * _CACHE_UNITS[m.group(2)]
     if seconds > MAX_CACHE:
-        raise ValueError(f"cache: {value!r} is over a day, the longest a result is reused")
+        raise ValueError(f"{key}: {value!r} is over a day, {longest}")
     return seconds
 
 
@@ -402,7 +413,59 @@ class RowCount(_Model):
         return self
 
 
-DATA_TEST_KINDS = ("not_null", "unique", "accepted_values", "row_count", "expression")
+READER_EMAIL = r"\s*[^\s@]+@[^\s@]+\s*"
+READER_DOMAIN = r"\s*@?[^\s@]+\s*"
+
+
+class AsReader(_Model):
+    """The signed-in reader a data test runs as: an account, whose rights and values `access.yml` gives, or the values
+    themselves (`values`), as `yamlboard sql -r` takes them. What is written of an account is taken as vouched for by
+    its provider."""
+
+    model_config = ConfigDict(extra="forbid")  # a misspelt key would test another reader than the one meant
+
+    email: str | None = F(None, description="The account's email address, any case")
+    domain: str | None = F(None, description="The account's domain; default: the email's")
+    groups: tuple[str, ...] = F((), description="The group object ids of the account")
+    roles: tuple[str, ...] = F((), description="The Entra ID app roles of the account")
+    values: dict[str, tuple[str | int | float, ...]] | None = F(
+        None, description="In place of an account: each reader value the report binds, by name without `reader_`; "
+                          "`[]` for none. `access.yml` is not read")
+
+    @field_validator("email", "domain")
+    @classmethod
+    def _case(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is not None and not re.fullmatch(READER_EMAIL if info.field_name == "email" else READER_DOMAIN, v):
+            raise ValueError(f"reader: {v!r} is not {'an email address' if info.field_name == 'email' else 'a domain'}")
+        return v.strip().lower().removeprefix("@") if v else None
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def _scalars(cls, v: Any) -> Any:
+        given = v.values() if isinstance(v, dict) else ()
+        if any(isinstance(x, (bool, dict, list)) or x is None for xs in given if isinstance(xs, (list, tuple)) for x in xs):
+            raise ValueError("a reader's values are texts or numbers")
+        return v
+
+    @model_validator(mode="after")
+    def _someone(self) -> AsReader:
+        account = bool(self.email or self.domain or self.groups or self.roles)
+        if account == bool(self.values):
+            raise ValueError("reader: name an account (email, domain, groups, roles) or give its `values`, not both"
+                             if account else "reader: name an account (email, domain, groups, roles) or give its `values`")
+        return self
+
+    @property
+    def label(self) -> str:
+        """How the test's output names the reader: as the file does, and never the values of ``values``."""
+        if self.values:
+            return f"a reader with {', '.join(self.values)}"
+        return ", ".join(p for p in (self.email, f"domain {self.domain}" if self.domain else "",
+                                     f"groups {' '.join(self.groups)}" if self.groups else "",
+                                     f"roles {' '.join(self.roles)}" if self.roles else "") if p)
+
+
+DATA_TEST_KINDS = ("not_null", "unique", "accepted_values", "sees", "row_count", "expression")
 
 
 class DataTest(_Model):
@@ -415,9 +478,14 @@ class DataTest(_Model):
     accepted_values: dict[str, tuple[Any, ...]] = F(
         {}, description="Per column, the values it may hold: fails on any other value. A NULL is not checked "
                         "here, use `not_null`")
+    sees: dict[str, tuple[Any, ...]] = F(
+        {}, description="Per column, exactly the values it holds: fails on any other value, and on a value listed "
+                        "that no row has. A NULL is another value, unless the list has `null`")
     row_count: RowCount | None = F(None, description="The least and the most rows the result has")
     expression: str | None = F(None, description="A SQL condition true for every row, written on the report's "
                                                  "columns (it may use `:parameters`): a NULL or false row fails")
+    reader: AsReader | None = F(None, description="Run the test as this signed-in reader; without it, a report binding "
+                                                  "`:reader_` values skips the test")
 
     @model_validator(mode="after")
     def _one_kind(self) -> DataTest:
@@ -429,6 +497,9 @@ class DataTest(_Model):
             raise ValueError("accepted_values: every column needs at least one value")
         if any(v is None for values in self.accepted_values.values() for v in values):
             raise ValueError("accepted_values: a NULL is not a value to accept, use not_null to refuse it")
+        if self.sees and not all(self.sees.values()):
+            raise ValueError("sees: every column needs at least one value; for a reader who sees nothing, write "
+                             "row_count: {max: 0}")
         if self.expression is not None and not self.expression.strip():
             raise ValueError("expression is empty")
         return self
@@ -637,6 +708,8 @@ class View(_Model):
     empty: Empty = F(Empty.GAPS, description="How the chart shows an empty cell")
     trim_empty: bool = F(False, description="The time axis runs from the first period with data to the last, not "
                                             "over the whole range")
+    sort_by_value: bool = F(False, description="A bar or column chart on a field that is no date: its bars from the "
+                                               "highest first measure to the lowest, not in the field's order")
     axes: dict[AxisSide, AxisDef] = F({}, description="The format of each value axis, by side")
     share: ShareDef | None = F(None, description="A line over the columns: the share of some values of the split field")
 
@@ -676,7 +749,7 @@ class View(_Model):
 
         share = Share(self.columns[0], self.share.values, self.share.label) if self.share and self.columns else None
         return ChartFormat(self.empty, {Measure(m.field, m.aggregation).alias: Series(m.chart, m.axis)
-                                        for m in self.measures}, dict(self.axes), self.trim_empty, share)
+                                        for m in self.measures}, dict(self.axes), self.trim_empty, share, self.sort_by_value)
 
 
 class MapMode(str, Enum):
@@ -786,14 +859,15 @@ class ChartFormat:
     """A chart's format (Excel's *Format* pane): how it shows ``empty`` cells; in a chart of several measures, each
     one's ``series`` (by measure alias); each value axis's ``axes`` format; ``trim_empty``: the time axis runs over
     the data's periods only, without the empty ones before the first and after the last; ``share``: the share line over
-    its columns. What is not given is the default: gaps, the chart's own mark, the primary axis, axes from the data, the
-    whole range, no line."""
+    its columns; ``sort_by_value``: bars by their first measure, highest first. What is not given is the default: gaps,
+    the chart's own mark, the primary axis, axes from the data, the whole range, no line, the field's order."""
 
     empty: Empty = Empty.GAPS
     series: Mapping[str, Series] = dc_field(default_factory=dict)
     axes: Mapping[AxisSide, AxisDef] = dc_field(default_factory=dict)
     trim_empty: bool = False
     share: Share | None = None
+    sort_by_value: bool = False
 
     def chart_of(self, alias: str) -> ChartType | None:
         s = self.series.get(alias)
@@ -898,6 +972,10 @@ class Report(_Model):
     id: str = F(description="The report's identifier: dashboards and saved views name it")
     title: str = F(description="Its name in the sidebar and on its page")
     description: str = F("", description="A line under the title")
+    owner: str = F("", description="Who answers for the report, shown under its title to every reader who sees it")
+    tags: tuple[str, ...] = F((), description="Words to find it by: the sidebar filters the reports on them, any case")
+    deprecated: bool | str = F(False, description="`true`, or a text saying what to use instead: the report shows a "
+                                                  "warning and goes last in the list. It still opens")
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
     path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
@@ -933,6 +1011,21 @@ class Report(_Model):
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """Trimmed, each once whatever its case."""
+        if not all(tags := [t.strip() for t in value]):
+            raise ValueError("a tag is empty")
+        return tuple({t.casefold(): t for t in reversed(tags)}[k] for k in dict.fromkeys(t.casefold() for t in tags))
+
+    @field_validator("deprecated", mode="before")
+    @classmethod
+    def _deprecated(cls, value: Any) -> bool | str:
+        if not isinstance(value, bool | str):
+            raise ValueError("true, false, or a text saying what to use instead")  # noqa: TRY004 — pydantic's
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("cache", mode="before")
     @classmethod
@@ -1088,6 +1181,13 @@ class Report(_Model):
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+    @property
+    def deprecation(self) -> str:
+        """What a deprecated report says of itself; empty when it is not."""
+        if not self.deprecated:
+            return ""
+        return "This report is deprecated." + (f" {self.deprecated}" if isinstance(self.deprecated, str) else "")
 
     @property
     def name(self) -> str:

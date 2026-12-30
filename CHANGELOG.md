@@ -3,24 +3,103 @@
 ## Unreleased
 
 ### Added
+- **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
+  lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
+  `docs/concepts/views.md`.
+- **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
+  editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
+- **Each person's reports reopen as they left them, on any machine.** `yamlboard run DIR --store URL` keeps it in
+  PostgreSQL, for a board with sign-in: chart, grouping, filters, colours, period, the last report and the mode.
+  `yamlboard store upgrade|status|downgrade|purge|forget` manages the tables, which will also hold personal and shared
+  dashboards. Without `--store`, nothing changes. Tried on PostgreSQL 16 and 17 on one machine only. See
+  `docs/how-to/storage.md`.
+- **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
+  foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
+  wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
+  `setup.sql` creates the account they need, which reads no table. The Oracle reports that need the Diagnostics Pack are in
+  a folder apart. Tested on PostgreSQL 14, 17 and 18, and on Oracle 18c, 21c and 23; written for 19c, **not run on a 19c
+  server yet**. See `docs/how-to/dba.md`.
+- **Row-level security can be tested.** A data test takes a `reader`, an account that `access.yml` resolves or the values
+  themselves, and the new kind `sees` says exactly which values a column shows them. `yamlboard test` and the GitHub Action
+  fail when the SQL or `access.yml` shows a reader too much or too little. See `docs/how-to/data-tests.md`.
+- **A time limit on queries, per datasource.** `timeout: 30s` on a database's entry of `datasources.yml` stops a query
+  past it, by the database itself where it can, and says so to the reader: on the board, and in `export`, `alert`,
+  `check` and `test`. Without it nothing changes. Tried on DuckDB, SQLite, PostgreSQL, MariaDB, MySQL and Oracle; not
+  on Snowflake, Databricks, BigQuery and SQL Server. See `docs/how-to/query-timeout.md`.
+- **A security guide**, `docs/concepts/security.md`: what the board protects and what it leaves to you, the steps to harden a
+  deployment, and answers to a security review's usual questions.
+- **Secrets from files.** `${file:/run/secrets/name}` reads a mounted file wherever `${VAR}` reads a variable: databases,
+  APIs and alert channels. A changed file applies from the next query. See `docs/concepts/datasources.md`.
+- **`owner`, `tags` and `deprecated` on a report.** The page shows the first two under the title, the sidebar filters the
+  reports by tag, and a deprecated report shows a warning, with what to use instead, and goes last in the list. See
+  `docs/concepts/reports.md`. A file that already had one of these keys for another tool now shows it, and does not load
+  when it is of another type (`tags: finance` in place of `tags: [finance]`).
+- A page says what an upgrade within 1.x never breaks, what it may change, and what past versions did break: see
+  `docs/reference/compatibility.md`. Tests hold each version to it, on the example reports of the released ones.
+- An example runs several replicas on Kubernetes, `examples/kubernetes`: sticky sessions, health checks, read-only file
+  system, secrets. See `docs/how-to/kubernetes.md`, which says what a reader sees when a replica stops. CI proves on two
+  replicas behind a proxy that a reader who reconnects keeps their session.
+- A page says how many readers one replica holds, as measured: response times, CPU and memory from 1 to 60 readers. See
+  `docs/reference/load.md`; `tests/load/load.py` measures it on your machine.
+
+### Fixed
+- A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is
+  made taller when they do not fit, scrolling in its place. Past 200 bars it keeps its height and leaves labels out.
+- After the database server closed idle connections (a restart, a timeout, a firewall), the next queries failed with
+  "terminating connection" or "Can't reconnect". A connection is now checked before it is used again, on PostgreSQL, MySQL,
+  MariaDB, Oracle and SQL Server: one more round trip a query. A query cut while it runs still fails, and is not run twice.
+
+### Security
+- The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
+
+## 1.10.0 (2026-12-30)
+
+### Added
 - **`yamlboard run REPORTS --edit`: the board, with editing.** Whoever opens it writes the folder's files and runs SQL,
-  so it listens on this machine only, and does not start on a folder with access rules. Without `--edit`, nothing
-  changes.
+  so it does not start on another address than this machine's, nor on a folder with access rules. Without `--edit`,
+  nothing changes.
+- **Edit a report from its own page.** With `--edit`, *Edit* opens the report's file in a dialog: its fields, the chart
+  it opens on (what the page shows, in one click), its title, parameters and periods, its SQL with a test run, and the
+  whole YAML. Only the lines that change are written, comments and unknown keys stay, and a report that does not load or
+  whose query does not run is not saved. *New report*, in the sidebar, drafts one from a table or a query. See
+  `docs/how-to/edit-reports.md`.
+- The dev app's fields table edits labels, and names its columns in plain words.
 - **Build a dashboard by dragging reports onto it.** *New dashboard* and *Edit*, on the Dashboards page, open an editor:
   drag a report from the list, move and resize the charts with the mouse, a finger or the keyboard, and set what the
   selected one shows (title, chart, values, grouping, period), with the real charts below. With `--edit`, *Save* writes
   the file, and never over someone else's change; without it, the dashboard is downloaded. It replaces *Edit layout*.
+- **Send to dashboard.** A button on a report's page puts the chart as shown on a new dashboard, or on one that exists,
+  and opens the editor to place it.
 - Two dashboards with the same name are both listed, with their files' names; one hid the other.
 - What yamlboard does not know in a dashboard's file is kept when it is saved.
-- **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
-  tables that will keep each person's report settings and dashboards, and `yamlboard store
-  upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
-  on PostgreSQL 16 and 17 on one machine only. See `docs/how-to/storage.md`.
+- **`yamlboard init [FOLDER]`** writes a ready project: a report on sample data, `datasources.yml`, sign-in examples
+  (off until filled in), a CI workflow that validates, checks and tests, a Dockerfile and a compose file. It overwrites
+  nothing, and keeps a repository's README.md, .gitignore, LICENSE and .git. See `docs/how-to/new-project.md`.
 - `yamlboard --version`.
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.
+- `--log-dir -` (or `YAMLBOARD_LOG_DIR=-`) for `run`, `dev` and `export`: the run log on standard output only, no file,
+  for containers and replicas. `yamlboard log --log-dir -` reads such a log from standard input. A folder named `-` is
+  now written `./-`. The log file stays the default.
+
+### Security
+- A reader shut out by a change to `access.yml` or to a report's `rights`, or given other rows by it, could go on paging
+  and sorting the *Detail* they had open, with their former access, until something else reran the page. Each click there
+  now checks their access again, as the page does.
+- **A text from the database could run as a formula in a downloaded file.** A value such as `=HYPERLINK(…)` was a live
+  formula in an Excel download or export; it is now a text, unchanged. In a CSV file, a text that starts with `=`, `+`,
+  `-`, `@`, a tab or a line break gets an apostrophe in front, column names and `yamlboard log --format csv` included;
+  numbers and phone numbers do not. The same goes for a formula after a `;`, a tab or a line break inside a text,
+  where some spreadsheets start another cell. JSON is unchanged. The table of the *Pivot* view no longer has a CSV
+  button of its own, which wrote the file without this: use *Download*. If a program reads your CSV files, check that it
+  accepts the apostrophe.
 
 ### Fixed
+- On Python 3.10, a text holding a carriage return alone cut its row in two in a CSV file; it is written as a line
+  break.
+- With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
+- `yamlboard log` could list a run that never happened, under any reader's name, when a database error quoted a value
+  holding a carriage return. Logs already written are read safely too.
 - A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error,
   in the run log and in the dev app's caption, as the host's name; so did a login with a `/`. The error now says to
   encode it, and shows no part of it; *Save* in the dev app refuses to write such a URL.
@@ -30,7 +109,6 @@
   preview but NULL is written `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`: it gets date steps and periods.
 - *Save* in the dev app took a DuckDB file or a workbook reached through a symbolic link and `..` for another file than
   the one it opens, and could add a second entry for it to `datasources.yml` or name an entry that is another file.
-- With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
 
 ## 1.9.0 (2026-12-29)
 

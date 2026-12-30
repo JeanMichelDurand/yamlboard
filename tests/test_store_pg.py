@@ -227,7 +227,7 @@ def test_forgetting_someone_while_they_write_ends_well(opened):
                 e = s.save_dashboard(ANA, dashboard()).entry
                 s.share(ANA, e.id, True, 1)
                 s.save_dashboard(ANA, dashboard(), e.id, 2)
-            except (Conflict, st.Missing, Refused):  # forgotten in between: the dashboard is not theirs any more
+            except (Conflict, st.Missing, Refused, Busy):  # forgotten in between, or each time their row was made again
                 pass
             except Exception as x:  # noqa: BLE001 — a deadlock, a foreign key: any other is the failure
                 wrong.append(x)
@@ -375,6 +375,56 @@ def test_a_board_back_after_a_long_time_off_forgets_nobody_at_once(opened, addre
     assert s.report_state(ANA, "sales") == "{}"
     _sql(address, "UPDATE yamlboard_schema SET back_at = now() - interval '31 days'")  # used again for 31 days
     assert s.purge() == 2 and s.not_counted() == ""
+
+
+def test_a_board_opened_seldom_still_forgets_people(opened, address):
+    s = opened(keep_days=30)
+    s.keep_report_state(ANA, "sales", "{}")
+
+    def days_go_by(n):
+        _sql(address, f"UPDATE yamlboard_people SET last_seen = last_seen - interval '{n} days'",
+             f"UPDATE yamlboard_schema SET used_at = used_at - interval '{n} days', back_at = back_at - interval '{n} days', "
+             f"purged_at = purged_at - interval '{n} days'")
+
+    s._purge_if_due()
+    days_go_by(31)
+    assert s._purge_if_due() == 0  # back after a gap: she has 30 days to come back
+    days_go_by(31)
+    assert s._purge_if_due() == 1
+
+
+def test_a_date_in_the_future_does_not_stop_the_purge(opened, address):
+    s = opened(keep_days=30)
+    s.keep_report_state(ANA, "sales", "{}")
+    _sql(address, "UPDATE yamlboard_schema SET back_at = now() + interval '9 years', used_at = now() + interval '9 years'")
+    s._purge_if_due()
+    assert _sql(address, "SELECT back_at <= now() AND used_at <= now() FROM yamlboard_schema") == [(True,)]
+
+
+def test_the_state_just_kept_stays_whatever_the_clock_says(opened, address, monkeypatch):
+    monkeypatch.setattr(st, "MAX_STATES", 1)
+    s = opened()
+    s.keep_report_state(ANA, "old", "{}")
+    _sql(address, "UPDATE yamlboard_report_states SET updated_at = now() + interval '1 hour'")
+    s.keep_report_state(ANA, "new", "{}")
+    assert (s.report_state(ANA, "old"), s.report_state(ANA, "new")) == (None, "{}")
+
+
+def test_any_name_is_kept_whatever_the_address_says_of_its_encoding(opened, address):
+    s = opened(make_url(address).update_query_dict({"client_encoding": "latin1"}).render_as_string(hide_password=False))
+    s.save_dashboard(ANA, dashboard("Ventes 東京 €"))
+    assert [d.name for d in s.dashboards(ANA)] == ["Ventes 東京 €"]
+
+
+def test_a_reader_does_not_wait_for_a_replica_s_upgrade(opened, address, monkeypatch):
+    s = opened()
+    with s._engine.connect() as other:
+        other.execute(text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": store_schema.LOCK})
+        start = time.monotonic()
+        with pytest.raises(Busy):
+            s.dashboards(ANA)
+        assert time.monotonic() - start < 2 * store_pg.STATEMENT
+    assert s.dashboards(ANA) == []  # no pause
 
 
 def test_a_purge_too_long_for_one_transaction_goes_on_in_smaller_ones(opened, address, monkeypatch):

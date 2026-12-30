@@ -20,7 +20,7 @@ import pandas as pd
 import yaml
 from sqlalchemy import Engine, make_url
 
-from yamlboard import times
+from yamlboard import refs, times
 from yamlboard.charts import PALETTE
 from yamlboard.dialects import Dialect
 from yamlboard.engine import dialect_of, run
@@ -114,7 +114,8 @@ def _jdbc_postgres(conn: str) -> str:
     options = dict(parse_qsl(query, keep_blank_values=True))
     user, password = options.pop("user", ""), options.pop("password", "")
     safe = "${}"                                       # keep ${VAR} readable for expand_env
-    auth = quote(user, safe=safe) + (":" + quote(password, safe=safe) if password else "")
+    (user, a), (password, b) = refs.mask(user), refs.mask(password)
+    auth = refs.restore(quote(user, safe=safe), a) + (":" + refs.restore(quote(password, safe=safe), b) if password else "")
     url = f"postgresql+psycopg://{auth + '@' if auth else ''}{location}"
     return url + ("?" + urlencode(options) if options else "")
 
@@ -411,6 +412,9 @@ def _field_entry(item: Mapping[str, Any], edit: Mapping[str, Any]) -> dict[str, 
     """
     replaced = set(_FIELD_KEYS) | {k for alias in _FIELD_KEYS.values() for k in alias}
     out = {k: v for k, v in item.items() if k in ("name", "mapping", "label")}
+    if "label" in edit:
+        out.pop("label", None)
+        out |= {"label": edit["label"]} if edit["label"] else {}
     if edit["type"] != FieldType.STRING.value:
         out["type"] = edit["type"]
     if not edit["visible"]:
@@ -425,7 +429,7 @@ def _field_entry(item: Mapping[str, Any], edit: Mapping[str, Any]) -> dict[str, 
         out["grains"] = list(edit["grains"])
     if "measures" in item or not _follows_default(item, edit):
         out["measures"] = list(edit["measures"])
-    return out | {k: v for k, v in item.items() if k not in out and k not in replaced}
+    return out | {k: v for k, v in item.items() if k not in out and k not in replaced and k != "label"}
 
 
 def _follows_default(item: Mapping[str, Any], edit: Mapping[str, Any]) -> bool:

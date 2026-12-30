@@ -247,3 +247,13 @@ def test_an_at_sign_elsewhere_in_a_url_is_no_password():
     for url in ("postgresql://u:S3cr%40t@h/db", "postgresql://ann@example.com:pw@h/db", "duckdb:///a@b/c@d.duckdb",
                 "postgresql://u@h/db@x", "sqlite:///file:a@b@c.db?mode=ro&uri=true"):
         assert not tail(url), url
+
+
+@pytest.mark.parametrize(("url", "driver", "pinged"), [
+    ("postgresql+psycopg://u@h/d", "psycopg", True), ("mysql+pymysql://u@h/d", "pymysql", True),
+    ("mariadb+pymysql://u@h/d", "pymysql", True), ("oracle+oracledb://u@h/?service_name=s", "oracledb", True),
+    ("mssql+pyodbc://u@h/d?driver=x", "pyodbc", True), ("snowflake://u:p@a/d", "snowflake.sqlalchemy", False),
+    ("sqlite://", "sqlite3", False), ("duckdb:///:memory:", "duckdb", False)])
+def test_a_server_s_pooled_connection_is_checked_before_use(url, driver, pinged):
+    pytest.importorskip(driver, exc_type=ImportError)
+    assert engine_for(url).pool._pre_ping is pinged

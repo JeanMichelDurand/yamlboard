@@ -38,6 +38,7 @@ class _Kept:
     report: Report
     given: bool = False  # the session held a view of it when it opened: a dashboard's chart, a saved view
     seen: str | None = None  # its settings when last looked at
+    advanced: bool = False  # the mode it was drawn in: each has controls of its own
     whole: bool = False  # drawn to its end: a setting that appears from now on is the reader's, not a default
     drawing: bool = False
     read: bool = False  # what the store holds of it is known
@@ -111,14 +112,15 @@ def kept(report: Report) -> Iterator[None]:
             _opened("in this browser")
         yield
         return
-    entry = _all().get(_key(rid))
+    entry, advanced = _all().get(_key(rid)), bool(st.session_state.get("advanced"))
     if entry is None:
         given = any(str(k).startswith(f"{rid}:") for k in st.session_state)
-        entry = _all()[_key(rid)] = _Kept(report, given)
+        entry = _all()[_key(rid)] = _Kept(report, given, advanced=advanced)
         _read(storage, entry)
     else:
-        if entry.report != report:  # its file changed: what it no longer offers goes, and nobody chose that
-            entry.report, entry.seen, entry.whole = report, None, False
+        if entry.report != report or entry.advanced != advanced:
+            # Its file changed, or the other mode's controls come with their defaults: nobody chose what differs.
+            entry.report, entry.advanced, entry.seen, entry.whole = report, advanced, None, False
         _look(entry)
         if not entry.read and not entry.older:
             _read(storage, entry)
@@ -155,7 +157,7 @@ def forget(rid: str) -> None:
     local_settings.forget(rid)
     entry, storage = _all().get(_key(rid)), board.storage()
     if entry is not None and storage is not None:
-        _all()[_key(rid)] = entry = _Kept(entry.report, read=True, due=True)
+        _all()[_key(rid)] = entry = _Kept(entry.report, advanced=entry.advanced, read=True, due=True)
         _write(storage, entry)
 
 

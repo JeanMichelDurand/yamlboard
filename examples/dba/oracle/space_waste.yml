@@ -1,0 +1,64 @@
+# HEAVY on a database with hundreds of thousands of segments (DBA_SEGMENTS). Never reads a table. The space used is ESTIMATED
+# from the statistics: rows x average length. A compressed table has no estimate: its average length is before compression.
+id: ora_space_waste
+title: Space allocated against space used
+description: An estimate of the empty space in each table, as fresh as its last statistics. For deciding whether to shrink one
+rights: [dba]
+sql: |
+  with app as (select /*+ materialize */ u.username from dba_users u where u.oracle_maintained = 'N'),
+  sizes as (
+    select /*+ materialize */ s.owner, s.segment_name, sum(s.bytes) as bytes, sum(s.extents) as extents
+    from dba_segments s
+    where s.owner in (select username from app) and s.segment_type like 'TABLE%'
+    group by s.owner, s.segment_name
+  )
+  select e.*,
+    greatest(e.allocated_mb - e.needed_mb, 0) as wasted_mb,
+    round(100 * greatest(e.allocated_mb - e.needed_mb, 0) / nullif(e.allocated_mb, 0), 1) as wasted_percent,
+    row_number() over (order by e.allocated_mb - e.needed_mb desc nulls last, e.table_name) as waste_rank
+  from (
+    select t.owner || '.' || t.table_name as table_name,
+      round(s.bytes / 1048576, 1) as allocated_mb,
+      case when nvl(t.compression, 'DISABLED') <> 'ENABLED' and t.num_rows is not null then
+        round(t.num_rows * (t.avg_row_len + 2) / (1 - nvl(t.pct_free, 10) / 100) / 0.98 / 1048576, 1) end as needed_mb,
+      s.extents,
+      t.num_rows as table_rows,
+      case when t.chain_cnt > 0 then t.chain_cnt end as chained_rows,
+      cast(sys_extract_utc(systimestamp) as date) - (sysdate - t.last_analyzed) as last_analyzed_at,
+      round(sysdate - t.last_analyzed, 1) as days_since_statistics,
+      round(100 * (m.inserts + m.updates + m.deletes) / nullif(t.num_rows, 0), 1) as changed_percent,
+      case when t.compression = 'ENABLED' then 'Yes' when t.partitioned = 'YES' then 'Per partition' else 'No' end as compressed
+    from dba_tables t
+    join sizes s on s.owner = t.owner and s.segment_name = t.table_name
+    left join dba_tab_modifications m on m.table_owner = t.owner and m.table_name = t.table_name and m.partition_name is null
+    where t.owner in (select username from app) and t.table_name not like 'BIN$%'
+  ) e
+result_columns:
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: allocated_mb, label: Allocated (MB), type: number, filterable: true, measures: [sum]}
+  - {name: needed_mb, label: "Needed by its rows (estimate, MB)", type: number, filterable: true, measures: [sum]}
+  - {name: wasted_mb, label: "Empty space (estimate, MB)", type: number, filterable: true, measures: [sum]}
+  - {name: wasted_percent, label: "Empty space (estimate, %)", type: number, filterable: true, measures: [max]}
+  - {name: table_rows, label: Rows at the last statistics, type: integer, filterable: true, measures: [sum]}
+  - {name: last_analyzed_at, label: Last statistics, type: timestamp, filterable: true}
+  - {name: days_since_statistics, label: Days since the last statistics, type: number, filterable: true, measures: [max]}
+  - {name: changed_percent, label: Rows changed since then (%), type: number, filterable: true, measures: [max]}
+  - {name: chained_rows, label: Chained rows (only after ANALYZE), type: integer, filterable: true, measures: [sum]}
+  - {name: extents, label: Extents, type: integer, measures: [sum]}
+  - {name: compressed, label: Compressed, filterable: true, groupable: true}
+  - {name: waste_rank, label: Rank by empty space, type: integer, filterable: true, measures: []}
+view:
+  rows: [table_name]
+  measures: [{field: wasted_mb, aggregation: sum}]
+  chart: bar
+  filters:
+    - {field: waste_rank, op: between, values: [1, 25]}   # the 25 with the most empty space
+readme: |
+  <p><b>An estimate.</b> It compares the space allocated with the space the rows should take, from their number and average length
+  at the last statistics. Look at that date, and at the rows changed since. Long values stored apart (LOB) are not in it. A small
+  table always looks half empty: Oracle allocates space in pieces of 64 KB and more.</p>
+  <p>Empty space costs only when the table is read in full, or when another object needs the space: new rows of the same table use it
+  again. The number of extents does not slow a table down. Before <code>alter table ... shrink space</code> or
+  <code>move</code>, ask whether the table will grow back.</p>
+  <p><b>Chained rows</b>: <code>DBMS_STATS</code> does not count them, only <code>ANALYZE TABLE</code> does, so this is empty most of the
+  time. <i>Instance ratios</i> says whether chained rows cost anything on the whole database.</p>

@@ -27,6 +27,7 @@ from yamlboard import (
     maps,
     settings,
     times,
+    ui,
     url_state,
 )
 from yamlboard import query as q
@@ -140,7 +141,7 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
 def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
           defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None,
           actions: Callable[[Any], None] | None) -> None:
-    rid = report.id
+    rid, given = report.id, report
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
     def data(build: Callable[[], Any]) -> Any:
@@ -284,6 +285,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     focus_key = f"{rid}:focus"  # the view shown full screen, if any
     if report.description and not st.session_state.get(focus_key):
         st.caption(report.description)
+    about = [f"Owner: {report.owner}" if report.owner else "", f"Tags: {', '.join(report.tags)}" if report.tags else ""]
+    if any(about) and not st.session_state.get(focus_key):
+        st.caption(" · ".join(a for a in about if a))
+    if report.deprecated:
+        st.warning(report.deprecation, icon=":material/warning:")
     if msg := st.session_state.pop("settings_msg", None):
         getattr(st, msg[0])(msg[1], icon=":material/bookmark:")
 
@@ -464,8 +470,6 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     col_fields = [f.name for f in fields.values() if f.groupable_columns]
     measures = settings.measures(report)
     view = report.view
-    CHART_NAMES = {ChartType.COLUMN_STACKED: "Stacked column", ChartType.BAR_STACKED: "Stacked bar",
-                   ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar"}
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
     top = st.container(horizontal=True, vertical_alignment="bottom", key=f"{rid}:controls")
@@ -482,7 +486,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if "Chart" in modes:
         kind = top.selectbox(
             "Chart", list(ChartType), index=list(ChartType).index(view.chart), key=f"{rid}:chart", width=170, **URL,
-            format_func=lambda c: CHART_NAMES.get(c, c.value.capitalize()),  # a selectbox shows no icon markup
+            format_func=charts.chart_name,  # a selectbox shows no icon markup
         )
     aggregated = "Chart" in modes or "Pivot" in modes
     mapped = "Map" in modes or "Graph" in modes
@@ -695,6 +699,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                  "a year asked for, 90 days of data, the chart shows the 90 days. Empty periods between keep their "
                  "format above.",
         )
+        if charts.can_sort(report, kind, rows[0].field):
+            st.checkbox("Sort by value", key=f"{rid}:sort_by_value", **KEEP,
+                        help="The highest first, by the first measure; with a split, by the whole bar.")
         sides = [AxisSide.PRIMARY]
         if drawn:
             st.markdown(":material/functions: **Measures**")
@@ -851,6 +858,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     for note in said:
                         st.caption(note)
             if "Pivot" in modes:
+                st.html(ui.NO_CSV_BUTTON)  # the card has its Download
                 index = [g.field for g in rows]
                 if columns and index:  # one measure: several are never split
                     # One row per group already; pivot_table would drop the NULL groups the chart shows.
@@ -974,11 +982,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             if not len(edges):
                 st.info("No link in the result.", icon=":material/hub:")
                 return
-            colors = {**(fields[g.target_kind].colors if g.target_kind else {}),
-                      **(fields[g.source_kind].colors if g.source_kind else {})}
-            kinds = graphs.kind_colors(edges, colors, charts.PALETTE)
-            weighted = not (m.field == "*" and (pd.to_numeric(edges["yb_n"]) == 1).all())
-            st.graphviz_chart(graphs.dot(edges, g, kinds, weighted, number), width="stretch",
+            kinds = graphs.report_kinds(edges, report)
+            st.graphviz_chart(graphs.dot(edges, g, kinds, graphs.weighted(edges, m), number), width="stretch",
                               height=FOCUS_CHART_HEIGHT if focus else graphs.HEIGHT)
             legend = graphs.legend_html(kinds)
             st.caption((legend + " · " if legend else "") + f"Each link reads its {label[:1].lower() + label[1:]}; "
@@ -1027,6 +1032,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     @st.fragment  # the pager, the page size, the sort and the columns rerun this card only, not the chart above
     def detail_view() -> None:
+        if source.recheck:
+            source.recheck(given)
         with logs.context(report=rid, view="Detail"):  # a fragment rerun calls this alone, outside show's context
             detail_rows()
         if source.drawn:

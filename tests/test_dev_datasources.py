@@ -185,10 +185,16 @@ def test_a_file_is_found_from_any_directory(tmp_path, monkeypatch, folder, typed
     engine.dispose()
 
 
-@pytest.mark.parametrize("kind, opened, other", [("duckdb", "real", "here"), ("sqlite", "here", "real")])
-def test_a_path_through_a_link_is_the_file_it_opens(tmp_path, kind, opened, other):
-    """``lnk/..`` is the parent of the folder the link leads to for DuckDB; SQLite's plain form drops it as text."""
+@pytest.mark.parametrize("kind", ["duckdb", "sqlite"])
+def test_a_path_through_a_link_is_the_file_it_opens(tmp_path, kind):
+    """``lnk/..`` is the parent of the folder the link leads to for DuckDB 1; DuckDB 2 and SQLite's plain form drop it
+    as text."""
+    import duckdb
+
     from yamlboard.engine import engine_for
+
+    follows = kind == "duckdb" and duckdb.__version__.startswith(("0.", "1."))
+    opened, other = ("real", "here") if follows else ("here", "real")
 
     (tmp_path / "real" / "deep").mkdir(parents=True)
     (tmp_path / "here").mkdir()

@@ -1,0 +1,5 @@
+# Two databases, faked with DuckDB so that the example runs anywhere. For real, for instance:
+#   timelog: "mariadb+pymysql://reporting:${TIMELOG_PASSWORD}@timelog.internal/timelog"
+#   business: "postgresql+psycopg://reporting:${BUSINESS_PASSWORD}@erp.internal/business"
+timelog: "duckdb:///:memory:"
+business: "duckdb:///:memory:"

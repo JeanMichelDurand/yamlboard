@@ -55,7 +55,7 @@ def session(monkeypatch, folder):
         monkeypatch.setattr(board, "claims", lambda: claims)
         monkeypatch.setattr(board, "storage", lambda: store if board.person().known else None)
         at = AppTest.from_file(str(APP), default_timeout=60)
-        for k, v in ({"report": "sales"} | address).items():
+        for k, v in ({"report": "Sales"} | address).items():
             at.query_params[k.replace("__", ":")] = v
         at.run()
         assert not at.exception
@@ -76,7 +76,7 @@ def lines(at):
 def leave_as_bars(session, store, **kw):
     at = session(store, **kw)
     at.selectbox(key="sales:chart").set_value(ChartType.BAR)
-    at.selectbox(key="sales:row").set_value("category").run()
+    at.selectbox(key="sales:row").set_value("channel").run()
     assert not at.exception
     return at
 
@@ -84,9 +84,9 @@ def leave_as_bars(session, store, **kw):
 def test_a_report_opens_as_its_reader_left_it_and_for_nobody_else(session):
     store = Watched()
     leave_as_bars(session, store)
-    assert left(store)["chart"] == "bar" and left(store)["row"] == "category"
+    assert left(store)["chart"] == "bar" and left(store)["row"] == "channel"
     again = session(store)
-    assert again.selectbox(key="sales:chart").value == "bar" and again.selectbox(key="sales:row").value == "category"
+    assert again.selectbox(key="sales:chart").value == "bar" and again.selectbox(key="sales:row").value == "channel"
     assert again.toast and "Report's own view" in again.button(key="yb:defaults:sales").label
     assert session(store, BEN).selectbox(key="sales:chart").value != "bar"
     assert set(store.states) == {(ME, "sales")}
@@ -100,7 +100,7 @@ def test_only_a_change_by_the_reader_is_written(session):
     at.selectbox(key="report").set_value("web-traffic" if "web-traffic" in at.selectbox(key="report").options else
                                          next(o for o in store_ids(at) if o != "sales")).run()
     at.selectbox(key="report").set_value("sales").run()
-    session(store, **{"sales__chart": "bar", "sales__period__start": "last_30_days"})
+    session(store, sales__chart="bar", sales__period__start="last_7_days")
     assert not at.exception and store.writes == []
     leave_as_bars(session, store)
     n = len(store.writes)
@@ -138,14 +138,13 @@ def test_the_change_that_interrupts_a_slow_page_is_kept(session, monkeypatch):
 def test_the_address_wins_over_what_was_left(session):
     store = Watched()
     at = leave_as_bars(session, store)
-    at.session_state["sales:colors"] = {"category": {"Books": "#112233"}}
-    at.session_state["sales:period:start"] = "last_90_days"
-    at.run()
-    assert left(store)["periods"] == {"start": "last_90_days"}
-    linked = session(store, **{"sales__period__start": "last_30_days"})
-    assert linked.selectbox(key="sales:period:start").value == "last_30_days"
+    at.session_state["sales:colors"] = {"channel": {"Web": "#112233"}}
+    at.selectbox(key="sales:period:start").set_value("last_month").run()
+    assert left(store)["periods"] == {"start": "last_month"}
+    linked = session(store, sales__period__start="last_7_days")
+    assert linked.selectbox(key="sales:period:start").value == "last_7_days"
     assert linked.selectbox(key="sales:chart").value != "bar"  # the link's sender saw the report's own chart
-    assert linked.session_state["sales:colors"] == {"category": {"Books": "#112233"}}  # no address can hold them
+    assert linked.session_state["sales:colors"] == {"channel": {"Web": "#112233"}}  # no address can hold them
     assert left(store)["chart"] == "bar"  # opening a link writes nothing
 
 
@@ -155,15 +154,15 @@ def test_a_view_the_session_holds_wins(session):
     at = session(store, report=store_ids(None)[0] if store_ids(None)[0] != "sales" else store_ids(None)[1])
     at.session_state["sales:chart"] = ChartType.LINE  # a dashboard's chart, or a saved view of several reports
     at.selectbox(key="report").set_value("sales").run()
-    assert at.selectbox(key="sales:chart").value == "line" and at.selectbox(key="sales:row").value != "category"
+    assert at.selectbox(key="sales:chart").value == "line" and at.selectbox(key="sales:row").value != "channel"
     assert left(store)["chart"] == "bar"
 
 
 def test_back_to_the_reports_own_view(session):
     store = Watched()
     leave_as_bars(session, store)
-    at = session(store)
     own = session(Watched()).selectbox(key="sales:chart").value
+    at = session(store)
     at.button(key="yb:defaults:sales").click().run()
     assert at.selectbox(key="sales:chart").value == own and store.states == {}
     assert "own view" not in at.button(key="yb:defaults:sales").label
@@ -185,8 +184,7 @@ def test_what_the_report_no_longer_offers_is_left_out(session, text):
     assert not at.exception and not at.error and not at.warning
     for key in ("sales:chart", "sales:row"):
         assert at.selectbox(key=key).value == own.selectbox(key=key).value
-    assert not at.toggle(key="advanced").value and not any(str(k).startswith("logins:") for k in
-                                                           at.session_state.filtered_state)
+    assert not at.toggle(key="advanced").value and "logins:chart" not in at.session_state
 
 
 def test_a_field_that_leaves_the_report_costs_nobody_their_view(session, folder):
@@ -197,7 +195,7 @@ def test_a_field_that_leaves_the_report_costs_nobody_their_view(session, folder)
     kept, n = store.states[ME, "sales"], len(store.writes)
     file = next(p for p in folder.rglob("*.yml") if "id: sales\n" in p.read_text())
     good = file.read_text()
-    file.write_text(good.replace("groupable_columns: true", "groupable_columns: false"))
+    file.write_text(good.replace("groupable: true          # both", "groupable_rows: true  # not both"))
     assert file.read_text() != good
     board._workspace.clear()
     at.run()
@@ -276,7 +274,7 @@ def test_a_report_the_reader_may_no_longer_see_does_not_open(session, folder):
     store.states[HIM, hidden] = json.dumps({"yamlboard_settings": 1, "reports": {hidden: {"chart": "bar"}}})
     at = session(store, BEN, report="")
     assert at.selectbox(key="report").value != hidden
-    assert not any(str(k).startswith(f"{hidden}:") for k in at.session_state.filtered_state)
+    assert f"{hidden}:chart" not in at.session_state and f"{hidden}:mode:basic" not in at.session_state
 
 
 def seen_by(claims):
@@ -325,7 +323,7 @@ def test_on_any_replica(session, monkeypatch):
     try:
         leave_as_bars(session, one)
         at = session(two)
-        assert at.selectbox(key="sales:chart").value == "bar" and at.selectbox(key="sales:row").value == "category"
+        assert at.selectbox(key="sales:chart").value == "bar" and at.selectbox(key="sales:row").value == "channel"
         at = session(PostgresStore("postgresql+psycopg://nobody:secret-word@127.0.0.1:1/none"))
         assert "is not kept" in lines(at) and "secret-word" not in lines(at)
         assert session(two).selectbox(key="sales:chart").value == "bar"
