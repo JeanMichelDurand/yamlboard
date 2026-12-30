@@ -14,6 +14,7 @@ from tests.test_send import (  # noqa: F401 — fixtures
     address,
     dashboard,
     folder,
+    own_log,
     page,
     person,
     pg,

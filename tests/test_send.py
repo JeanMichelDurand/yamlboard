@@ -225,7 +225,7 @@ def test_a_name_with_line_breaks_adds_no_header(smtp):
 
 # --- channels.yml ------------------------------------------------------------------------------------------------
 
-def test_people_names_a_channel_with_domains(folder, capsys):
+def test_people_names_a_channel_with_domains(folder, capsys, own_log):
     assert channels.load(folder / "channels.yml").sends_dashboards().domains == ["example.com"]
     assert Channels({}).sends_dashboards() is None
     text_ = (folder / "channels.yml").read_text()
@@ -237,7 +237,7 @@ def test_people_names_a_channel_with_domains(folder, capsys):
         assert "people:" in capsys.readouterr().err
 
 
-def test_an_empty_option_sends_nothing(folder, capsys):
+def test_an_empty_option_sends_nothing(folder, capsys, own_log):
     assert main(["send", str(folder), "--send-people-to", ""]) == 1
     assert "is empty" in capsys.readouterr().err
 
@@ -317,7 +317,7 @@ class World:
 
 
 @pytest.fixture
-def world(folder, address, monkeypatch, smtp):
+def world(folder, address, monkeypatch, smtp, own_log):
     w = World(folder, address, monkeypatch)
     yield w
     w.store.close()
@@ -520,7 +520,9 @@ def test_a_database_that_is_down_is_tried_again(world, smtp):
 
 @pytest.fixture
 def own_log(monkeypatch):
-    """The logger as a command of its own finds it: ``logs.setup`` works once a process."""
+    """The logger as a command of its own finds it: ``logs.setup`` works once a process, and ``--log-dir`` stays in its
+    environment."""
+    monkeypatch.setenv("YAMLBOARD_LOG_DIR", os.environ.get("YAMLBOARD_LOG_DIR", ""))
     log = logging.getLogger(logs.LOGGER)
     monkeypatch.setattr(log, "handlers", [])
     monkeypatch.setattr(log, "propagate", False)  # without a handler, a warning then goes to stderr
