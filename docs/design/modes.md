@@ -22,7 +22,8 @@ storage on.
 
 1. **Storage is never required.** Lite and light keep working with no database, and no existing feature moves to full.
 2. **Reports stay files in Git, in every mode.** The store holds what people do with them: state, dashboards,
-   subscriptions. It never holds a report's SQL, credentials or results.
+   subscriptions. It never holds a report's SQL, credentials or results. From 1.16, the board can read a copy of the files
+   that CI deployed to object storage or a database: that copy is not the store, and Git stays the source.
 3. **One code base.** The pages ask a store for a reader's state; lite and light answer from the browser or the files.
    No fork, no paid edition.
 4. **A stored view gives no right.** It is checked against the report and the reader's rights each time it opens, as a
