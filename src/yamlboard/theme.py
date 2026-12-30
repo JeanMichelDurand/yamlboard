@@ -20,7 +20,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote_to_bytes, urlsplit
 from xml.parsers import expat
 
 import yaml
@@ -399,6 +399,7 @@ _CSS = re.compile(r"""(?P<skip>\s+|/\*.*?\*/)|(?P<string>"[^"\n\r\f]*"|'[^'\n\r\
 _ADDRESS = re.compile(r"""\s*("[^"\n\r\f]*"|'[^'\n\r\f]*'|[^"'()\s]*)\s*(\)?)""")
 SVG_BYTES = 2_000_000  # of a logo: every page loads it
 SVG_SHAPES = 100_000  # that it draws, each copy of a <use> or of a pattern counted: ten of ten, nine times over, never end
+_BLANK = " \t\n\r\f"  # what a browser drops around an address: not every blank Python knows, a no-break space is of the name
 _OUTSIDE = "it points outside the file: embed what it uses"
 
 
@@ -453,10 +454,10 @@ def _drawn(element: ET.Element) -> None:
         if not space and name.lower().startswith("on"):
             raise ValueError(f"it runs a script ({name}): export it again as a plain, still SVG")
         if name == "href" and space in ("", f"{{{_XLINK}"):
-            picture = element.tag.endswith(("}image", "}feImage")) and _PICTURE.fullmatch(value.strip())
-            if not value.strip():
+            picture = element.tag.endswith(("}image", "}feImage")) and _PICTURE.fullmatch(value.strip(_BLANK))
+            if not value.strip(_BLANK):
                 del element.attrib[key]
-            elif not (value.strip().startswith("#") or picture):
+            elif not (value.strip(_BLANK).startswith("#") or picture):
                 raise ValueError(_OUTSIDE)
         elif space or name not in _ATTRIBUTES:
             if key != "{http://www.w3.org/XML/1998/namespace}space":
@@ -493,14 +494,28 @@ def _css(text: str) -> list[str]:
             raise ValueError(f"its styles use {said}(…), which a logo here cannot have")
         elif kind == "url":
             inside = _ADDRESS.match(text, at)
-            at, address = inside.end(), inside[1].strip("\"'").strip()
+            at, address = inside.end(), inside[1]
+            address = (address[1:-1] if address[:1] in ("'", '"') else address).lstrip(_BLANK)
             if not inside[2]:
                 raise ValueError("its styles have a broken url(…)")
             if address.startswith("#"):
                 ids.append(address[1:])
-            elif not (_PICTURE.fullmatch(address) or (font and _FONT.fullmatch(address))):
+            elif not (_PICTURE.fullmatch(address.rstrip(_BLANK)) or (font and _FONT.fullmatch(address.rstrip(_BLANK)))):
                 raise ValueError(_OUTSIDE)
     return ids
+
+
+def _readings(name: str) -> set[str]:
+    """The ids that a browser may look for when a reference is written ``#name``: without its line breaks, its percent escapes
+    read as UTF-8, else as Latin-1 (Chromium 159)."""
+    out = set()
+    for text in (name, re.sub(r"[\t\n\r]", "", name), name.strip(_BLANK)):
+        raw = unquote_to_bytes(text)
+        try:
+            out |= {text, raw.decode()}
+        except UnicodeDecodeError:
+            out |= {text, raw.decode("latin-1")}
+    return out
 
 
 def _count(root: ET.Element) -> None:
@@ -519,10 +534,12 @@ def _count(root: ET.Element) -> None:
             return known[element]
         known[element] = None
         ids = [i for k, v in element.attrib.items() if k not in ("id", "class", "d", "points") for i in (
-            [v.strip()[1:]] if k.endswith("href") and v.strip().startswith("#") else _css(v))]
-        ids = [i if i in named else unquote(i) for i in ids]  # a browser reads `#%61` as `#a`
-        total = 1 + sum(map(shapes, element)) + sum(
-            1 if named[i].tag.endswith("Gradient") else shapes(named[i]) for i in ids if i in named)  # a gradient is computed once
+            [v.lstrip(_BLANK)[1:]] if k.endswith("href") and v.lstrip(_BLANK).startswith("#") else _css(v))]
+        total = 1 + sum(map(shapes, element))
+        for used in (named[i] for name in ids for i in _readings(name) if i in named):
+            # A shape costs little per stop of its gradient, a gradient all of the one it takes its stops from.
+            light = used.tag.endswith("Gradient") and not element.tag.endswith("Gradient")
+            total += 1 + shapes(used) // 100 if light else shapes(used)
         if total > SVG_SHAPES:
             raise ValueError(f"it draws more than {SVG_SHAPES:,} shapes, copies of copies counted")
         known[element] = total

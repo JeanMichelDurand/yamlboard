@@ -210,10 +210,26 @@ def test_a_logo_never_keeps_the_board_or_a_browser_busy(write, tmp_path):
         f'<pattern id="a{n}">' + f'<rect style="fill:url(#a{n - 1})"/>' * 10 + "</pattern>" for n in range(1, 10))
     assert "more than 100,000 shapes" in refused(inner(patterns))
     assert "more than 100,000 shapes" in refused(inner(copies.replace("#a", "#%61")))  # as a browser reads it: #a
-    assert "drawn with itself" in refused(inner('<g id="é"><use href="#%C3%A9"/></g>'))
-    gradient = '<linearGradient id="g">' + "<stop/>" * 5 + "</linearGradient>"
+    decoys = "".join(f'<g id="%61{n}"/>' for n in range(10))
+    assert "more than 100,000 shapes" in refused(inner(decoys + copies.replace("#a", "#%61")))
+    for name, written in (("é", "%C3%A9"), ("é", "%E9"), ("a5", "a&#10;5"), ("a5", "%61&#9;5&#13;"), ("a\u00a0", "a\u00a0"), ("a", "a ")):
+        assert "drawn with itself" in refused(inner(f'<g id="{name}"><use href="#{written}"/></g>')), written
+        if "&" not in written:
+            assert "drawn with itself" in refused(inner(f"""<g id="{name}"><g style="fill:url('#{written}')"/></g>""")), written
+    assert "outside the file" in refused(inner('<use href="\u00a0#a"/>'))  # an address, to a browser
+
+    def gradient(stops, more="", name="g"):
+        return f'<linearGradient id="{name}"{more}>' + "<stop/>" * stops + "</linearGradient>"
+
+    def chain(length):
+        return gradient(5, name="g0") + "".join(gradient(0, f' href="#g{n - 1}"', f"g{n}") for n in range(1, length))
+
+    assert "more than 100,000 shapes" in refused(inner(gradient(10_000) + '<path fill="url(#g)"/>' * 15_000))
+    assert refused(inner(chain(16_000) + '<path fill="url(#g15999)"/>'))
+    assert "more than 100,000 shapes" in refused(inner(chain(200) + '<path fill="url(#g199)"/>' * 40_000))
     for drawn in ('<g id="a"><rect/><rect/></g>' + '<use href="#a"/>' * 1_000, '<use href="#"/><use href="#none"/>',
-                  '<g id="100%25"><rect/></g><use href="#100%25"/>', gradient + '<path fill="url(#g)"/>' * 20_000):
+                  '<g id="100%25"><rect/></g><use href="#100%25"/>', gradient(5) + '<path fill="url(#g)"/>' * 20_000,
+                  chain(6) + '<path fill="url(#g5)"/>' * 20_000):
         (tmp_path / "logo.svg").write_bytes(inner(drawn))
         assert theme.load(path), drawn[:40]
 
