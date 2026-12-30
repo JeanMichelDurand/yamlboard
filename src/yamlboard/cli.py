@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import importlib.util
+import ipaddress
 import os
 import re
 import shlex
@@ -16,7 +17,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from yamlboard import __version__, access, cases, chart_engine, data_tests, discover, logs, rest, times
+from yamlboard import __version__, access, cases, chart_engine, data_tests, discover, editing, logs, rest, times
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run
@@ -425,12 +426,32 @@ def _chart_engine(env: dict[str, str], args: argparse.Namespace) -> None:
     env[chart_engine.VAR] = name
 
 
+def _no_edit(reports: str | None) -> str | None:
+    """Why the board cannot edit ``reports``; None: it can."""
+    if not reports:
+        return "name the folder of reports to edit"
+    if not Path(reports).is_dir():
+        return f"{reports} is not a folder"
+    if editing.has_access_rules(Path(reports)):
+        return (f"{reports} has access rules ({access.ACCESS_FILE}), which do not say who may edit. Edit a copy of the "
+                "folder without them, or the files themselves")
+    return None
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
+    if args.edit and (why := _no_edit(args.reports)):
+        print(f"yamlboard run --edit: {why}", file=sys.stderr)
+        return 2
     env = dict(os.environ)
-    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR):  # set from the arguments only, whatever the shell says
+    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.reports:
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
+        if args.edit:
+            env[editing.EDIT_VAR] = "1"
+            if why := _loopback_only(env, extra):
+                print(f"yamlboard run --edit: {why}", file=sys.stderr)
+                return 2
     else:
         # No folder named: the board starts empty and imports one. An imported folder's reports run their SQL here
         # and its datasources.yml reads this machine's files and ${VAR}: on this machine only, as `dev`.
@@ -458,26 +479,49 @@ def _seconds(text: str) -> int:
     return value
 
 
-LOOPBACK = ("localhost", "127.0.0.1", "::1")
 IMPORT_VAR = "YAMLBOARD_IMPORT"  # set: the board offers to import a folder (board.import_folder)
 
 
-def _address(env: dict[str, str], extra: list[str]) -> str | None:
-    """The address Streamlit is told to listen on: a ``--server.address`` option, else its variable, else none."""
-    for i, arg in enumerate(extra):
-        if arg.startswith("--server.address="):
-            return arg.split("=", 1)[1]
-        if arg == "--server.address" and i + 1 < len(extra):
-            return extra[i + 1]
-    return env.get("STREAMLIT_SERVER_ADDRESS")
+def _address(extra: list[str]) -> str | None:
+    """The address Streamlit is told to listen on, as its own command line reads it: the last ``--server.address``
+    option, else its variable, else none."""
+    import click
+    from streamlit.web import cli as stcli
+
+    top = click.Context(stcli.main, info_name="streamlit", **stcli.main.context_settings)
+    # resilient: a mistake in the other options is Streamlit's to tell, when it starts
+    run = stcli.main_run.make_context("run", ["app.py", *extra], parent=top, resilient_parsing=True)
+    return run.params.get("server_address")
+
+
+def _is_loopback(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return address.lower() == "localhost"
+
+
+def _loopback_only(env: dict[str, str], extra: list[str]) -> str | None:
+    """Listen on this machine only; else why it cannot: an option, a variable or Streamlit's config file says so."""
+    from streamlit import config
+
+    address = _address(extra)
+    if address is None:
+        address = config.get_config_options(force_reparse=True)["server.address"].value or "localhost"
+        env["STREAMLIT_SERVER_ADDRESS"] = str(address)
+    if _is_loopback(str(address)):
+        return None
+    return (f"the board would listen on {address or 'every address'}, and whoever reaches it could write the reports and "
+            "run SQL. Editing is for this machine only: take out server.address (the --server.address option, "
+            "STREAMLIT_SERVER_ADDRESS or Streamlit's config.toml), or set it to localhost")
 
 
 def _loopback_or_warn(env: dict[str, str], extra: list[str], what: str) -> None:
     """Listen on this machine only, unless told otherwise; then warn: whoever reaches it runs SQL."""
-    address = _address(env, extra)
+    address = _address(extra)
     if address is None:
         env["STREAMLIT_SERVER_ADDRESS"] = "localhost"
-    elif address not in LOOPBACK:
+    elif not _is_loopback(address):
         print(f"yamlboard: warning: {what} listens on {address}. Whoever reaches it runs SQL, reads this "
               "machine's files and its environment variables (${VAR}): keep it on localhost.", file=sys.stderr)
 
@@ -699,9 +743,11 @@ def _log(args: argparse.Namespace) -> int:
               "" if r.rows is None else str(r.rows), "" if r.seconds is None else f"{r.seconds:.3f}", r.run_id]
              for r in rows]
     if args.format == "csv":
+        from yamlboard import export
+
         out = csv.writer(sys.stdout, lineterminator="\n")
         out.writerow(LOG_COLUMNS)
-        out.writerows(table)
+        out.writerows([[export.csv_text(v) for v in line] for line in table])
         return 0
     widths = [max([len(c)] + [len(t[i]) for t in table]) for i, c in enumerate(LOG_COLUMNS)]
     for line in [list(LOG_COLUMNS), *table]:
@@ -811,6 +857,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="set the clock to DAY (YYYY-MM-DD): every period ends on it, for data that stops then (an export)")
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
                    "$YAMLBOARD_CHARTS, else vega)")
+    p.add_argument("--edit", action="store_true", help="edit the reports and dashboards from their pages. Whoever "
+                   "opens the board then writes these files and runs SQL: it listens on this machine only")
 
     p = sub.add_parser("dev", help="open the dev app: browse a database or a file, test a query, draft a report YAML")
     source = p.add_mutually_exclusive_group()
