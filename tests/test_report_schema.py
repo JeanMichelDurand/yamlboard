@@ -185,6 +185,16 @@ def _tolerated(key, value) -> bool:
     return key in nothing and empty or key in ("min", "max", "decimals") and isinstance(value, bool)
 
 
+@pytest.mark.parametrize(("params", "influx", "others"), [
+    ({"a__b": ":a"}, False, True), ({"1a": ":a"}, False, True), ({"a": [1]}, False, True), ({"a": ":a"}, True, True)])
+def test_the_values_of_a_query(params, influx, others):
+    """InfluxDB's names and values are narrower than Neo4j's and ArangoDB's: an editor says so."""
+    for key, reads in (("influx_sql", influx), ("flux", influx), ("cypher", others), ("aql", others)):
+        doc = {"id": "a", "title": "A", "sql": "select * from s", "result_columns": [{"name": "a"}],
+               "sources": {"s": {"datasource": "d", "request": {key: "x", "params": params}}}}
+        assert jsonschema.Draft202012Validator(SCHEMA).is_valid(doc) == reads, key
+
+
 def test_every_definition_has_a_place():
     assert set(PLACES) == set(OBJECTS)
 

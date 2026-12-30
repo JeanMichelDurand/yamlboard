@@ -76,7 +76,9 @@ more parameter, and its data, to load with `arangoimport`.
 apart from the query, so what a reader types is never read as AQL. `validate` refuses a name in `params` that the query does
 not use, and an `@name` without a value.
 
-- **A collection is not a value.** `@@name` is refused: write the collection in the query. For the same reason, write
+- **A collection is not a value.** `@@name`, `GRAPH @name` and `OUTBOUND start @name` are refused: write the name of the
+  collection or of the graph in the query. A function also takes a name as a value, which `validate` does not see:
+  `COLLECTION_COUNT(@a)`, `FULLTEXT(@a, ...)` and `CALL(@a, ...)`, which runs the function that `@a` names, let the reader choose. Write
   `DOCUMENT('service', @key)` or `CONCAT('service/', @key)`, not `DOCUMENT(@id)`, with which a reader reads any collection
   the account can. `s[@name]` and `s.@name` let them choose any attribute.
 - AQL has no date. A `date` goes as the text `2026-12-01`, a `timestamp` as `2026-12-01T08:00:00Z`, in UTC; `timestamps:
@@ -85,6 +87,7 @@ not use, and an `@name` without a value.
 - **`null` comes before everything in AQL, then numbers, then texts.** So `s.since <= @day` keeps the documents without a
   `since`: add `s.since != null` where some have none. A date compared with a number keeps all or nothing.
 - A [reader's values](../concepts/row-level-security.md) are a list: `FILTER s.team IN @teams`.
+- A whole number past 64 bits is refused: ArangoDB would round it.
 
 A parameter without a value stops the request. List it in `optional` to send null in its place, and say in the query what
 null means: `FILTER @team == null OR s.team == @team`. Without that, `s.day >= null` keeps every row.

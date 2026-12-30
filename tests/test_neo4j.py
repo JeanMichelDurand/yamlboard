@@ -118,9 +118,24 @@ def test_a_parameter_the_query_does_not_use_is_refused(cypher):
         Request(cypher=cypher, params=params)
 
 
-@pytest.mark.parametrize("cypher", [
-    "LOAD CSV FROM $a AS l RETURN l", "load csv\n WITH HEADERS FROM 'https://example.com/' + $a AS l RETURN l",
-    "CALL apoc.load.json($a) YIELD value RETURN value", "CALL apoc.load.json('https://example.com/' + $a, '$.b') YIELD value RETURN value"])
+# Neo4j 5.26 and 2026.11 went to the address in $a for each one (test_real_fetches).
+FETCHES = [
+    "LOAD CSV FROM $a AS l RETURN l", "load csv\n WITH HEADERS FROM '' + $a AS l RETURN l", "LOAD/**/CSV FROM ('' + $a) AS l RETURN l",
+    "UNWIND $a AS u LOAD CSV FROM u AS l RETURN l", "WITH $a AS u LOAD CSV FROM u AS l RETURN l", "LOAD CSV FROM $ a AS l RETURN l",
+    "LOAD CSV FROM $`a` AS l RETURN l", "LO\\u0041D CSV FROM $a AS l RETURN l", "LOAD CSV FROM '\\u0027 + $a + '\\u0027 AS l RETURN l, $a AS b"]
+APOC_FETCHES = [
+    "CALL apoc.load.json($a) YIELD value RETURN value", "CALL apoc.load.json('' + $a, '$.b') YIELD value RETURN value",
+    "CALL `apoc`.`load`.`json`($a) YIELD value RETURN value", "CALL apoc.`load`.json($a) YIELD value RETURN value",
+    "CALL apoc . load /* */ . json ($a) YIELD value RETURN value", "CALL apoc.load.json(coalesce(null, $a)) YIELD value RETURN value",
+    "CALL apoc.load.json(left('x', 0) + $a) YIELD value RETURN value", "WITH $a AS u CALL apoc.load.json(u) YIELD value RETURN value",
+    "CALL \\u0061poc.load.json($a) YIELD value RETURN value",
+    "CALL apoc.cypher.run('LOAD CSV FROM $u AS l RETURN l', {u: $a}) YIELD value RETURN value",
+    "CALL apoc.cypher.run('LOAD CSV FROM u AS l RETURN l', {u: $a}) YIELD value RETURN value",
+    "CALL apoc.cypher.run('LOAD\\nCSV\\tFROM u AS l RETURN l', {u: $a}) YIELD value RETURN value",
+    "CALL apoc.when(true, 'LOAD CSV FROM $u AS l RETURN l', '', {u: $a}) YIELD value RETURN value"]
+
+
+@pytest.mark.parametrize("cypher", [*FETCHES, *APOC_FETCHES, "CALL apoc.load.json YIELD value RETURN value, $a AS a"])
 def test_a_value_does_not_choose_what_the_server_fetches(cypher):
     with pytest.raises(ValidationError, match="must not choose what the server fetches"):
         Request(cypher=cypher, params={"a": ":a"})
@@ -128,9 +143,26 @@ def test_a_value_does_not_choose_what_the_server_fetches(cypher):
 
 @pytest.mark.parametrize("cypher", [
     "LOAD CSV FROM 'file:///a.csv' AS l WITH l WHERE l[0] = $a RETURN l",
-    "CALL apoc.load.jsonParams('https://example.com/', {}, $a) YIELD value RETURN value"])
+    "CALL apoc.load.jsonParams('https://example.com/', {}, $a) YIELD value RETURN value",
+    'CALL `apoc`.load.json("https://example.com/\\"x\\"") YIELD value WHERE value.a = $a RETURN value',
+    "CALL apoc.cypher.run('MATCH (s) WHERE s.a = $b RETURN s', {b: $a}) YIELD value RETURN value",
+    "MATCH (s) WHERE s.name IN ['LOAD CSV FROM u', 'apoc.load.json(u)', $a] RETURN s.load AS csv // LOAD CSV FROM $a"])
 def test_a_value_beside_a_fixed_address(cypher):
     assert Request(cypher=cypher, params={"a": ":a"}).parameters == {"a"}
+
+
+def test_without_a_parameter_the_author_writes_what_they_want():
+    for cypher in ("UNWIND ['a', 'b'] AS u LOAD CSV FROM 'file:///' + u AS l RETURN l", "WITH 'RETURN 1' AS q CALL apoc.cypher.run(q, {}) YIELD value RETURN value"):
+        assert Request(cypher=cypher).parameters == set()
+
+
+@pytest.mark.parametrize("cypher", [
+    "CALL apoc.cypher.run($a, {}) YIELD value RETURN value", "CALL `apoc`.cypher.`run`('RETURN ' + $a, {}) YIELD value RETURN value",
+    "WITH $a AS q CALL apoc.cypher.run(q, {}) YIELD value RETURN value", "RETURN apoc.cypher.runFirstColumnSingle($a, {}) AS n",
+    "CALL apoc.cypher.run('CALL apoc.cypher.run(q, {}) YIELD value RETURN value', {q: $a}) YIELD value RETURN value"])
+def test_a_value_is_not_a_query(cypher):
+    with pytest.raises(ValidationError, match="must not be read as Cypher"):
+        Request(cypher=cypher, params={"a": ":a"})
 
 
 @pytest.mark.parametrize(("over", "message"), [
@@ -433,6 +465,19 @@ def test_real_write_is_refused(real, cypher):
     with pytest.raises(RestError, match="Writing in read access mode not allowed"):
         real_ask(real, cypher)
     assert real_ask(real, "MATCH (n) RETURN count(n) AS n, count(n.team) AS teams, collect(DISTINCT n.team) AS all") == before
+
+
+@pytest.mark.db("neo4j")
+def test_real_fetches(real):
+    """What ``validate`` refuses does reach the network: nothing listens there, and the server says that it tried."""
+    def said(cypher):
+        client = rest._Client(ApiSource(**real), Request(cypher="RETURN 1 AS n"))
+        return client.call("POST", client.api + neo4j.path(None), json.dumps(neo4j.body(cypher, {"a": "http://127.0.0.1:1/x"}, 9)).encode(),
+                           1_000_000, 1, (400,)).body.decode()
+
+    has_apoc = "errors" not in json.loads(said("RETURN apoc.version() AS n"))
+    for cypher in FETCHES + APOC_FETCHES * has_apoc:
+        assert re.search("load the external resource|Connection refused", said(cypher)), cypher
 
 
 @pytest.mark.db("neo4j")

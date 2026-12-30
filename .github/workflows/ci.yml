@@ -310,7 +310,7 @@ jobs:
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test, floor, databases, oracle, trino, browser, replicas, docs]
+    needs: [lint, test, floor, databases, oracle, trino, neo4j, arangodb, browser, replicas, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

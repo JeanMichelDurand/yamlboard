@@ -20,9 +20,16 @@ DATABASE = "_system"
 BATCH = 10_000  # rows an answer holds at most: each batch is a request
 READ_ONLY = {"collections": {"read": []}, "allowImplicit": True}  # implicit is for reading alone
 IN_TRANSACTION = "x-arango-trx-id"
-_NOT_CODE = re.compile(r"""'(?:[^'\\]|\\.)*' | "(?:[^"\\]|\\.)*" | `(?:[^`\\]|\\.)*` | ´(?:[^´\\]|\\.)*´
-                           | //[^\n\r]* | /\*.*?\*/""", re.DOTALL | re.VERBOSE)
-_PARAMETER = re.compile(r"@(@?\w+)", re.ASCII)
+_TOKEN = re.compile(r"""(?P<space>\s+ | //[^\n\r]* | /\*.*?\*/) | (?P<text>'(?:[^'\\]|\\.)*' | "(?:[^"\\]|\\.)*")
+                        | (?P<quoted>`(?:[^`\\]|\\.)*` | ´(?:[^´\\]|\\.)*´) | (?P<value>@@?\w+)
+                        | (?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?) | (?P<word>\w+) | (?P<sign>\.\.|.)""", re.DOTALL | re.VERBOSE | re.ASCII)
+_DIRECTIONS = {"OUTBOUND", "INBOUND", "ANY"}
+_BETWEEN = {"SHORTEST_PATH", "K_SHORTEST_PATHS", "ALL_SHORTEST_PATHS", "K_PATHS", "TO"}  # inside the start of a traversal
+_KEYWORDS = _DIRECTIONS | _BETWEEN | {
+    "AGGREGATE", "ALL", "AND", "ASC", "COLLECT", "DESC", "DISTINCT", "FILTER", "FOR", "GRAPH", "IN", "INSERT", "INTO", "KEEP", "LET",
+    "LIKE", "LIMIT", "NONE", "NOT", "OPTIONS", "OR", "PRUNE", "REMOVE", "REPLACE", "RETURN", "SEARCH", "SORT", "UPDATE", "UPSERT",
+    "WINDOW", "WITH"}
+_INTEGERS = range(-(2**63), 2**63)  # past them the server reads a JSON number as a float, and rounds it (3.11, 3.12)
 _ID = re.compile(r"[0-9]{1,30}")
 
 
@@ -36,17 +43,53 @@ def transaction(database: str | None, which: str = "begin") -> str:
 
 def parameters(aql: str) -> set[str]:
     """The names of the parameters the query uses, ``@name``: not those in its texts, quoted names and comments.
-    ``ValueError`` for an ``@@name``, a value that chooses the collection to read."""
-    found = set(_PARAMETER.findall(_NOT_CODE.sub(" ", aql)))
-    if collections := sorted(n for n in found if n.startswith("@")):
-        raise ValueError(f"aql: write the collection's name in the query, not @{collections[0]}: a value must not choose "
-                         "what is read")
+    ``ValueError`` for one in the place of a collection or a graph: ``@@name``, ``GRAPH @name``, ``OUTBOUND start @name``."""
+    found: set[str] = set()
+    # Where the token is: "start", the start of a traversal; "edge", where one of its collections is due; "edges", after one.
+    where, ended, graph = "", False, False  # `ended`: the token before ends a value, so another one now is a collection
+    outer: list[str] = []
+    for m in _TOKEN.finditer(aql):
+        kind, token = m.lastgroup, m[0]
+        if kind == "space":
+            continue
+        word = token.upper() if kind == "word" and aql[:m.start()].rstrip()[-1:] != "." else ""
+        if kind == "value":
+            if token.startswith("@@") or graph or where == "edge" or (where == "start" and ended):
+                raise ValueError(f"aql: write the name of the collection or of the graph in the query, not {token}: a value must not "
+                                 "choose what is read")
+            found.add(token[1:])
+        graph = word == "GRAPH"
+        if word in _DIRECTIONS:
+            where, ended = "start" if not where or (where == "start" and not ended) else "edge", False
+        elif word in _KEYWORDS:
+            where, ended = where if word in _BETWEEN else "", False
+        elif kind != "sign":
+            if where == "edge" or (where == "start" and ended):
+                where = "edges"
+            ended = True
+        elif token in "([{":
+            outer.append(where)
+            where, ended = "", False
+        elif token in ")]}":
+            where, ended = outer.pop() if outer else "", True
+        else:
+            where, ended = "edge" if token == "," and where == "edges" else where, False
     return found
 
 
 def body(aql: str, params: Mapping[str, Any], seconds: float) -> dict[str, Any]:
     """The request's JSON. ``maxRuntime`` has the server stop by itself: it goes on with the query of a client that left."""
+    for name, value in params.items():
+        _check(name, value)
     return {"query": aql, PARAMS: dict(params), "count": True, "batchSize": BATCH, "options": {"maxRuntime": seconds}}
+
+
+def _check(name: str, value: Any) -> None:
+    if isinstance(value, Mapping | list | tuple):
+        for one in value.values() if isinstance(value, Mapping) else value:
+            _check(name, one)
+    elif isinstance(value, int) and value not in _INTEGERS:
+        raise ValueError(f"params: {name!r} is past the 64 bits of an ArangoDB integer")
 
 
 def begun(content: Any) -> str:

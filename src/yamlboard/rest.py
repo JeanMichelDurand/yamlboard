@@ -2003,11 +2003,11 @@ class _Pages:
             if self.count != got.total:
                 raise RestError(f"{self.count} rows where the server counts {got.total}")
         finally:
-            client.deadline = time.monotonic() + _FAREWELL
             # The cursor first: the server waits seconds for it before it says that the transaction is in use.
             for path in (f"{self.path}/{cursor}" if cursor else None, arangodb.transaction(database, transaction)):
                 with suppress(RestError):  # the server lets go of both by itself, within a minute
                     if path is not None:
+                        client.deadline = time.monotonic() + _FAREWELL  # each its own: a slow one must not cost the other
                         client.call("DELETE", client.api + path, None, _ERROR_BYTES, 1)
 
     def _exchange(self, method: str, path: str, body: Any = None) -> Any:

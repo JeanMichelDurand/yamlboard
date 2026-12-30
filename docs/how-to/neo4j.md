@@ -98,6 +98,8 @@ Sign in with an account that can only read all the same. On Enterprise and Aura,
 can do everything there: the access mode is then what protects the data. For a server that only serves reports,
 `server.databases.read_only=neo4j` in its configuration refuses every write, whoever asks (tried on 5.26).
 
+This refusal was tried on the Community edition only, like everything on this page.
+
 Read access protects the graph, not the rest of the server. Tried on 5.26 and 2026.11, it lets these through:
 
 | Query | What it does | How to stop it |
@@ -110,9 +112,29 @@ Read access protects the graph, not the rest of the server. Tried on 5.26 and 20
 The first two still reach addresses on the network: a firewall around the server is what stops that.
 APOC's ways to write to the graph (`apoc.create.node`, `apoc.cypher.runWrite`, `apoc.periodic.iterate`...) are refused.
 
-Only the author of a report writes its query: review reports as you review code. A reader's value must not become an address:
-`validate` refuses a parameter in the address of a `LOAD CSV` or an `apoc.load`. It does not see one that goes through a
-variable first (`WITH $x AS address LOAD CSV FROM address`), nor one given to another procedure.
+Only the author of a report writes its query: review reports as you review code.
+
+### What a value may choose
+
+A reader's value must become neither an address nor a query. So, in a query that has parameters, `validate` accepts these only
+when what follows is **one text between quotes**, not a variable, a function or a sum of texts:
+
+- the address of `LOAD CSV FROM '...'` and of `apoc.load.json('...')`, or of any other `apoc.load`;
+- the query of `apoc.cypher.run('...', {})`, or of any other `apoc.cypher`. The rule holds inside that text too, and inside the
+  texts of a query that calls any part of APOC.
+
+An address that changes with a parameter needs a report for each address. A query without parameters may write what it wants.
+
+Elsewhere a value stays a value, but it can still name something. If you write one of these, the reader chooses:
+
+| In the query | The value chooses |
+|---|---|
+| `USE graph.byName($a)` | The database that is read, where there are several (Enterprise) |
+| `MATCH (n:$($a))`, `-[r:$($a)]->` | The label or the type |
+| `n[$a]`, `properties(n)[$a]` | The property, one your report does not show included |
+| An argument of another procedure, `apoc.when($a, ...)` or a plugin's own | What that procedure does with it. `validate` does not know it |
+
+Compare the value with a list first: `WHERE $a IN ['name', 'team']`.
 
 ## Columns
 

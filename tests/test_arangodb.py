@@ -167,9 +167,46 @@ def test_a_parameter_the_query_does_not_use_is_refused(aql):
         Request(aql=aql, params=params)
 
 
+# ArangoDB 3.11 and 3.12 take the name of a graph or of an edge collection from @a for each one (test_real_named_by_a_value).
+NAMED = [
+    ("FOR v IN 1 OUTBOUND 'service/shop' GRAPH @a RETURN v", "g"), ("FOR v IN 1 OUTBOUND 'service/shop' graph/* */@a RETURN v", "g"),
+    ("FOR v IN 1 OUTBOUND 'service/shop' @a RETURN v", "calls"), ("FOR v IN 1..2 ANY @s calls, @a RETURN v", "calls"),
+    ("FOR v IN 1..1 OUTBOUND CONCAT('service/', 'shop') @a RETURN v", "calls"),
+    ("FOR s IN service FOR v IN 1 OUTBOUND s._id @a RETURN v", "calls"),
+    ("FOR v IN OUTBOUND SHORTEST_PATH @s TO 'service/orders' @a RETURN v", "calls"),
+    ("FOR v IN 1 OUTBOUND ('service/shop') @a RETURN v", "calls"), ("FOR v IN OUTBOUND SHORTEST_PATH @s TO @t GRAPH @a RETURN v", "g")]
+
+
+@pytest.mark.parametrize("aql", [*(aql for aql, _ in NAMED), "FOR v IN 1 OUTBOUND @s OUTBOUND calls, INBOUND @a RETURN v",
+                                 "FOR v IN 1 OUTBOUND @s OUTBOUND @a RETURN v"])  # these two servers find no collection for the last two
+def test_a_value_does_not_choose_what_is_read(aql):
+    with pytest.raises(ValidationError, match="not @a: a value must not choose what is read"):
+        Request(aql=aql, params={"a": ":a", "s": ":s", "t": ":t"})
+
+
+@pytest.mark.parametrize("aql", [
+    "FOR v IN 1..@a OUTBOUND @a calls, INBOUND other FILTER v.x == @a RETURN {v, a: @a}", "FOR v IN 1 ANY @a GRAPH 'g' PRUNE v.x == @a RETURN v",
+    "FOR v IN 1 OUTBOUND CONCAT('service/', @a) calls OPTIONS {order: @a} LIMIT @a, @a RETURN DISTINCT @a",
+    "FOR v IN OUTBOUND SHORTEST_PATH @a TO @a calls RETURN v", "FOR v IN 1 OUTBOUND (FOR s IN service FILTER s.x == @a RETURN s)[0] calls RETURN v",
+    "FOR s IN service FILTER s.tags ANY == @a && s.graph != @a RETURN [s.outbound, @a, s.`GRAPH`, @a]",
+    "FOR s IN service FILTER s.x IN @a OR s.y LIKE @a SORT s.any DESC, @a RETURN s[@a]",
+    "FOR v IN 1 OUTBOUND @a `calls`, 'other' /* , @b */ LET n = @a RETURN n"])
+def test_a_value_beside_the_names(aql):
+    assert Request(aql=aql, params={"a": ":a"}).parameters == {"a"}
+
+
+def test_an_integer_past_64_bits_is_refused(server):
+    for value in (2**63, -(2**63) - 1):
+        assert "64 bits" in refused(server, "RETURN @n", {"n": ":n"}, {"n": value})
+        assert "64 bits" in refused(server, "RETURN @n", {"n": [1, {"a": value}]})
+    assert server.said == []
+    ask(server, "RETURN @n", {"n": ":n"}, {"n": 2**63 - 1})
+    assert json.loads(server.calls[1].raw)["bindVars"] == {"n": 2**63 - 1}
+
+
 @pytest.mark.parametrize(("over", "message"), [
     ({"aql": "RETURN @a + @b", "params": {"a": 1}}, "no value for @b"),
-    ({"aql": "FOR s IN @@c RETURN s", "params": {"@c": ":c"}}, "write the collection's name in the query"),
+    ({"aql": "FOR s IN @@c RETURN s", "params": {"@c": ":c"}}, "write the name of the collection or of the graph in the query, not @@c"),
     ({"aql": "RETURN 1", "cypher": "RETURN 1 AS n"}, "`aql` does not go with `cypher`"),
     ({"aql": "RETURN 1", "path": "/x"}, "`path` does not go with `aql`: yamlboard knows how to ask ArangoDB"),
     ({"aql": "RETURN 1", "body": {"a": 1}}, "`body` does not go"),
@@ -221,6 +258,20 @@ def test_a_batch_answered_late_is_not_skipped(server):
 
     server.answer = reply
     assert "expecting allowRetry" in refused(server)
+
+
+def test_a_slow_cursor_does_not_keep_the_transaction(server, monkeypatch):
+    monkeypatch.setattr(rest, "_FAREWELL", 0.3)
+    server.rows, server.size = [{"a": n} for n in range(7)], 3
+
+    def reply(call):
+        if call.method == "DELETE" and call.path.startswith(CURSOR):
+            time.sleep(0.6)
+        return server.reply(call)
+
+    server.answer = reply
+    assert "more than 5 rows" in refused(server, max_rows=5)
+    assert server.said[-2:] == [f"DELETE {CURSOR}/88", END]
 
 
 def test_the_limits_hold(server):
@@ -393,6 +444,26 @@ def test_real_read_only_account(real):
     assert len(real_ask(reader, "FOR s IN service RETURN {name: s.name}")) == 8
     with pytest.raises(RestError, match=r"answered 40[03]"):
         real_ask(reader, "INSERT {a: 1} INTO service")
+
+
+@pytest.mark.db("arangodb")
+def test_real_named_by_a_value(real):
+    """What ``validate`` refuses does read what the value names."""
+    call(real, "DELETE", "/_api/gharial/g", ends=(404,))
+    call(real, "POST", "/_api/gharial", {"name": "g", "edgeDefinitions": [{"collection": "calls", "from": ["service"], "to": ["service"]}]})
+    try:
+        for aql, name in NAMED:
+            params = {"a": name} | {k: f"service/{v}" for k, v in (("s", "shop"), ("t", "orders")) if f"@{k}" in aql}
+            assert json.loads(call(real, "POST", "/_api/cursor", {"query": aql, "bindVars": params}))["result"], aql
+    finally:
+        call(real, "DELETE", "/_api/gharial/g")
+
+
+@pytest.mark.db("arangodb")
+def test_real_integers_are_exact(real):
+    for n, beside in ((2**63 - 1, 2**63 - 2), (-(2**63), -(2**63) + 1), (2**53 + 1, 2**53)):
+        assert real_ask(real, "RETURN {n: @n, same: @n == @n, other: @n == @m}", {"n": ":n", "m": ":m"}, {"n": n, "m": beside}) == [
+            {"n": n, "same": True, "other": False}]
 
 
 @pytest.mark.db("arangodb")
