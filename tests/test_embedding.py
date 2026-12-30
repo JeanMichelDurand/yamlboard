@@ -169,6 +169,9 @@ def test_a_file_of_keys_that_should_not_be_there(tmp_path):
             ({"keys": [OKPKey.generate_key("Ed25519", {"kid": "a"}).as_dict(private=False)]}, "P-256"),
             ({"keys": [small]}, "2048"), ({"keys": [{"kty": "RSA", "kid": "a"}]}, "base64url"),
             ({"keys": [{**good, "use": "enc"}]}, "another use"), ({"keys": [{**good, "alg": "ES384"}]}, "another use"),
+            ({"keys": [{**good, "kty": ["EC"]}]}, "P-256"), ({"keys": [{**good, "x": 5}]}, "cannot be used"),
+            ({"keys": [{**good, "x": good["y"]}]}, "cannot be used"), ({"keys": [{k: v for k, v in good.items() if k != "x"}]}, "cannot be used"),
+            ({"keys": [{k: v for k, v in RSA.as_dict(private=False).items() if k != "e"}]}, "cannot be used"),
             ([good], "JWK Set"), ({}, "JWK Set"), ({"keys": ["x"]}, "1 to 20")]:
         (tmp_path / "keys.json").write_text(json.dumps(content))
         with pytest.raises(KeysError, match=reason):
@@ -680,12 +683,14 @@ def test_only_embed_changes_how_the_board_starts(folder, monkeypatch, tmp_path_f
     if access_yml:
         (folder / "access.yml").write_text(access_yml)
     monkeypatch.setenv("YAMLBOARD_EMBED", "1")  # the shell's says nothing
+    monkeypatch.setenv("YAMLBOARD_RULED", "1")
     monkeypatch.delenv("YAMLBOARD_STORE")
     seen = {}
     monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
     assert cli.main(["run", str(folder), "--log-dir", str(tmp_path_factory.mktemp("l"))]) == 0
     assert Path(seen["cmd"][-1]).name == script
     assert seen["env"].get("YAMLBOARD_EMBED") == ("1" if script == "serve.py" else None)
+    assert seen["env"].get("YAMLBOARD_RULED") == ("1" if access_yml else None)
 
 
 def test_a_download_is_its_readers_and_ends_with_them(frame, monkeypatch):

@@ -28,6 +28,7 @@ from yamlboard.names import (
     DIALECT_NAMES,
     EMBED_VAR,
     OWN_THEME,
+    RULED_VAR,
     THEME_FILES,
     THEME_VAR,
 )
@@ -720,11 +721,14 @@ def _no_edit(reports: str | None) -> str | None:
 
 def _embeds(env: dict[str, str]) -> bool:
     """Whether other applications may show the board: ``access.yml`` has ``embed``. The board then starts another way
-    (``serve.py``), so turning it on takes a restart. A file that does not load is said on the board, as before."""
+    (``serve.py``), so turning it on takes a restart. A file that does not load is said on the board, as before.
+    It also tells the board that there are rules, should they go away before the first visit."""
     env.pop(EMBED_VAR, None)
+    env.pop(RULED_VAR, None)
     folder = env.get("YAMLBOARD_REPORTS")
     if not folder or not any(os.path.lexists(Path(folder) / name) for name in ACCESS_FILES):
         return False
+    env[RULED_VAR] = "1"  # broken ones too
     from yamlboard import access
 
     try:

@@ -90,14 +90,28 @@ def public_keys(path: Path) -> dict[str, dict[str, Any]]:
         kid = k.get("kid")
         if not isinstance(kid, str) or not kid or kid in out:
             raise KeysError("each key needs a `kid` of its own")
-        if k.get("kty") not in _ALGORITHMS or (k["kty"] == "EC" and k.get("crv") != "P-256"):
+        if not isinstance(k.get("kty"), str) or k["kty"] not in _ALGORITHMS or (k["kty"] == "EC" and k.get("crv") != "P-256"):
             raise KeysError("a key is neither an EC key on P-256 nor an RSA key")
         if k["kty"] == "RSA" and int.from_bytes(_bytes(k.get("n"), KeysError), "big").bit_length() < _RSA_BITS:
             raise KeysError(f"an RSA key has fewer than {_RSA_BITS} bits")
         if k.get("use", "sig") != "sig" or k.get("alg", _ALGORITHMS[k["kty"]]) != _ALGORITHMS[k["kty"]]:
             raise KeysError("a key is for another use or algorithm than signing with ES256 or RS256")
+        try:
+            _imported(k)
+        except ImportError:  # `validate` without the `auth` extra: the board itself has it
+            pass
+        except Exception as e:  # noqa: BLE001 — a member that is missing or no number, a point off the curve
+            raise KeysError(f"the key {kid!r} cannot be used ({type(e).__name__})") from None
         out[kid] = k
     return out
+
+
+def _imported(key: dict[str, Any]) -> Any:
+    from joserfc.jwk import ECKey, RSAKey  # the `auth` extra
+
+    found = {"EC": ECKey, "RSA": RSAKey}[key["kty"]].import_key(key)
+    _ = found.public_key  # some versions read the numbers only now
+    return found
 
 
 def verify(token: Any, hosts: Iterable[Embed], folder: Path, nonce: str, now: float | None = None) -> Identity:
@@ -128,11 +142,9 @@ def verify(token: Any, hosts: Iterable[Embed], folder: Path, nonce: str, now: fl
 def _signed(token: str, key: dict[str, Any]) -> dict[str, Any]:
     """The claims of ``token``, once its signature by ``key`` is checked."""
     from joserfc import jwt  # the `auth` extra
-    from joserfc.jwk import ECKey, RSAKey
 
-    kind = {"EC": ECKey, "RSA": RSAKey}[key["kty"]]
     try:
-        return jwt.decode(token, kind.import_key(key), algorithms=[_ALGORITHMS[key["kty"]]]).claims
+        return jwt.decode(token, _imported(key), algorithms=[_ALGORITHMS[key["kty"]]]).claims
     except Exception as e:  # noqa: BLE001 — whatever it is, the token is not good; its message may quote it
         raise Refused(f"signature ({type(e).__name__})") from None
 

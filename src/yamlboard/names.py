@@ -10,6 +10,7 @@ CHANNELS_FILE = "channels.yml"  # where alerts go (channels.py): not a report ei
 THEME_FILE = "theme.yml"  # the logo and the colours (theme.py): not a report, unless it is one (schema.is_theme)
 THEME_FILES = (THEME_FILE, "theme.yaml")
 THEME_VAR = "YAMLBOARD_THEME"
+RULED_VAR = "YAMLBOARD_RULED"  # set by `yamlboard run` when the folder has access rules as it starts: they must not go away
 EMBED_VAR = "YAMLBOARD_EMBED"  # set by `yamlboard run` when `access.yml` has `embed`: only then are there pages for a frame
 # Streamlit's options for a board without a theme: what theme.variables gives then (tests/test_theme.py compares them).
 OWN_THEME = {

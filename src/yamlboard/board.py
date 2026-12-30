@@ -40,6 +40,7 @@ from yamlboard import (
 )
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
+from yamlboard.names import RULED_VAR
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
@@ -198,7 +199,7 @@ def _access(folder: str) -> access.Access | None:
         raise
     if rules is not None:
         _RULED.add(folder)
-    elif folder in _RULED:
+    elif folder in _RULED or (os.environ.get(RULED_VAR) and folder == os.environ.get("YAMLBOARD_REPORTS")):
         raise access.AccessError(f"{folder}: `{access.ACCESS_FILE}` was there and is gone. Put it back, or restart the board to "
                                  "open it to everyone")
     return rules
@@ -518,10 +519,12 @@ def _visit(signed: Mapping[str, Any], who: access.Reader) -> None:
 
 def _signed_out(rules: access.Access | None) -> None:
     """Nobody is signed in: with ``rules``, nothing is theirs to see until someone is."""
-    for key in (RIGHTS, RIGHTS_OF, READER, PERSON):
-        st.session_state.pop(key, None)
-    if rules is not None or embedding.framed():
+    if rules is not None or embedding.framed():  # first, and never absent in between: a thread would take the board for open
         st.session_state[RIGHTS] = access.REFUSED
+    else:
+        st.session_state.pop(RIGHTS, None)
+    for key in (RIGHTS_OF, READER, PERSON):
+        st.session_state.pop(key, None)
 
 
 def _refusal(rules: access.Access, who: access.Reader) -> str | None:
