@@ -100,7 +100,7 @@ def test_the_values_types():
 @pytest.mark.parametrize("request_, message", [
     ({"influx_sql": "select 1"}, "needs a `database`"),
     ({"database": "d"}, "`database` goes with `influx_sql`"),
-    ({"params": {"a": 1}}, "`params` goes with `influx_sql` or `flux`"),
+    ({"params": {"a": 1}}, "`params` goes with `influx_sql`, `flux`"),
     ({"influx_sql": " ", "database": "d"}, "a query"),
     ({**SQL, "path": "/x"}, "`path` does not go with `influx_sql`"),
     ({**SQL, "body": {"a": 1}}, "`body` does not go with"),

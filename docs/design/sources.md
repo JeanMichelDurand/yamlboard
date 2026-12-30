@@ -135,6 +135,21 @@ A source has `sql` or a `request`, never both. `rest.py` is the client: it knows
   list, boolean or time. InfluxDB 3's JSON names no type: only `time`, its own column, is taken for an instant without `fields`.
 - **The run log** has one run per source: the request as the author wrote it, its binds as for SQL.
 
+## Neo4j
+
+A `cypher` request goes the same way: `neo4j.py` makes its body and reads its answer, `rest.py` does the rest.
+
+- **HTTP, not the driver.** The Query API needs no dependency, and `rest.py` already has its sign-in, limits, timeouts and the
+  removal of secrets from errors. The driver would stream rows; a source is loaded whole anyway.
+- **Typed JSON both ways.** In plain JSON a date is a text: in Cypher, `n.day >= "2026-01-01"` is null for a `DATE`, so the
+  report would be empty without a word.
+- **Names are checked when the report loads.** The server ignores a parameter the query does not use: a condition that was
+  deleted, or commented out, would show every row to a reader whose values it held.
+- **Read access is not a setting.** `accessMode: READ` is in every request. `tests/test_neo4j.py` tries nine ways to write on
+  a real server.
+- **An answer is whole or an error.** The status is sent before the rows: `errors` beside `data` in a 202 is a failure in the
+  middle.
+
 ## What differs from the first contract
 
 - `types:` is new. JSON has no date, SQLite no column type, and an empty source would otherwise make `sum()` fail.

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Neo4j as a datasource.** A source's `request` takes a `cypher` query and its `params`: the values travel apart from the
+  query, with their type, and Neo4j is always asked for read access. Nodes, relationships, paths, dates and points have
+  columns, and the Graph view draws the result. No driver to install. Tested on Neo4j Community 5.26 and 2026.11; not on Aura,
+  Enterprise or a cluster. See `docs/how-to/neo4j.md`.
+
 ## 1.13.0 (2026-12-30)
 
 ### Security

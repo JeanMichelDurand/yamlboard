@@ -2647,19 +2647,6 @@
           "description": "A query in InfluxDB 3's SQL. Parameters go in `params`, never in its text, which names them `$name`; the address, the rows' path and the paging are yamlboard's to set",
           "title": "Influx Sql"
         },
-        "database": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The InfluxDB 3 database `influx_sql` reads",
-          "title": "Database"
-        },
         "flux": {
           "anyOf": [
             {
@@ -2686,20 +2673,37 @@
           "description": "The InfluxDB 2 organization `flux` runs in",
           "title": "Org"
         },
+        "cypher": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A Cypher query, sent to Neo4j's Query API, read-only. Parameters go in `params`, never in its text",
+          "title": "Cypher"
+        },
+        "database": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The database read: `influx_sql` needs it; `cypher` reads `neo4j` without it",
+          "title": "Database"
+        },
         "params": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
+          "additionalProperties": true,
           "default": {},
-          "description": "The values an InfluxDB query names, each used in it: `site: \":site\"` for `$site` in `influx_sql`, for `params.site` in `flux`. A list goes in `in ($site)`, or is an array in Flux. A parameter in `optional` is sent as NULL to `influx_sql` when the reader gives none; `flux` takes none",
-          "propertyNames": {
-            "pattern": "^(?!.*__)[A-Za-z_][A-Za-z0-9_]*$"
-          },
+          "description": "The values the query names, each used in it, and no other: `site: \":site\"` for `$site` in `influx_sql` and `cypher`, for `params.site` in `flux`. A list goes in `in ($site)` in `influx_sql`, and is a list in the others. A parameter in `optional` is sent as NULL when the reader gives none; `flux` takes none",
           "title": "Params",
           "type": "object"
         },
@@ -3011,7 +3015,7 @@
             }
           ],
           "default": null,
-          "description": "What to ask of a REST or GraphQL API, or of InfluxDB, in place of `sql`"
+          "description": "What to ask of a REST or GraphQL API, of InfluxDB or of Neo4j, in place of `sql`"
         },
         "types": {
           "anyOf": [
