@@ -1,4 +1,5 @@
-"""Email, over SMTP, in plain text: nothing from the database or the report is read as markup."""
+"""Email, over SMTP. An alert is plain text: nothing from the database or the report is read as markup. A dashboard has an
+HTML version too, which escapes every text (``dashboard_mail``)."""
 
 from __future__ import annotations
 
@@ -82,6 +83,8 @@ class Email(Channel):
         if message.to:
             mail["Auto-Submitted"] = "auto-generated"  # RFC 3834: no out-of-office answer
         mail.set_content(message.text() + "\n")
+        if html := message.html():
+            mail.add_alternative(html, subtype="html")
         # The envelope is given, not left to smtplib, which reads it back from the header.
         envelope = [x.addr_spec for x in mail["To"].addresses]
         if message.to and envelope != recipients:

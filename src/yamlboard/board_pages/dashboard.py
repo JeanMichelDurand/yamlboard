@@ -41,6 +41,8 @@ from yamlboard import (
     kept_dashboards,
     kpi,
     logs,
+    mailing_form,
+    mailings,
     maps,
     report_state,
     settings,
@@ -50,6 +52,7 @@ from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
     RIGHTS,
+    asked_mailings,
     dashboards_dir,
     db_error,
     fetch,
@@ -57,6 +60,7 @@ from yamlboard.board import (
     person,
     reader_values,
     resolved_columns,
+    sends_dashboards,
     shown_errors,
     storage,
     workspace,
@@ -487,6 +491,9 @@ if dashboard and not draft:
                 st.markdown("It is deleted for everyone, and cannot be brought back: download it first to keep it."
                             if entry.shared else "It cannot be brought back: download it first to keep it.")
                 st.button("Yes, delete it", key="dashboard:delete", type="primary", on_click=change, args=(Action.DELETE,))
+    if (stored or dashboard.file) and (people := sends_dashboards()) is not None:
+        mailing_form.show(tools, asked_mailings(kept), person(), stored.entry.id if stored else mailings.FILE + dashboard.file,
+                          dashboard.name, stored is None or stored.entry.shared, people)
     tools.download_button(":material/download:", as_shown(), f"{dashboard.name}.json", "application/json",
                           on_click="ignore", type="tertiary", key="dashboard:save",
                           help="Download this dashboard as it is shown: its settings, variables and layout. Put the file "

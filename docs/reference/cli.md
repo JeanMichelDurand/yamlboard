@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: init, validate, check, sql, dbt, schema, run, dev, lite, log, export, store, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: init, validate, check, sql, dbt, schema, run, dev, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -35,6 +35,9 @@ yamlboard store upgrade|status [--store URL]
 yamlboard store downgrade --to N [--yes] [--store URL]
 yamlboard store purge [--store-keep DAYS] [--store URL]
 yamlboard store forget --email ADDRESS [--shared-too] [--yes] [--store URL]
+# the dashboards people asked for by email
+yamlboard send DIR [--store URL] [--datasources FILE] [--channels FILE] [--log-dir DIR]
+               [--dry-run] [--send-people-to ADDRESS]
 ```
 
 `--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
@@ -58,6 +61,7 @@ to Streamlit.
 | `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
 | `export` | Runs a report headless and writes a CSV or Excel file: [scheduled exports](../how-to/export.md); exit codes there |
 | `store` | Makes, upgrades and empties the tables of the [storage](../how-to/storage.md); exit codes there |
+| `send` | [Sends the dashboards](../how-to/send-dashboards.md) that people asked for on the board, by email; exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
 
 ## Options and environment
@@ -69,7 +73,7 @@ to Streamlit.
 | `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
 | `--charts ENGINE` | `YAMLBOARD_CHARTS` | What draws the charts: `vega` (default) or [`plotly`](../how-to/plotly.md), on `run` and `dev`; `lite` takes the option only |
-| `--store URL` | `YAMLBOARD_STORE` | The PostgreSQL [storage](../how-to/storage.md), on `run` and `store`: each person's reports reopen as they left them |
+| `--store URL` | `YAMLBOARD_STORE` | The PostgreSQL [storage](../how-to/storage.md), on `run`, `store` and `send`: each person's reports reopen as they left them |
 | `--store-keep DAYS` | `YAMLBOARD_STORE_KEEP` | How long the storage keeps someone who no longer opens the board (default 365) |
 | `--metrics [HOST:]PORT` | `YAMLBOARD_METRICS` | Serves [Prometheus metrics](../how-to/metrics.md) on this port, on `run`: without sign-in, on this machine only unless HOST says otherwise (default: none) |
 | `--datasources FILE` | | Default: `datasources.yml` in the reports folder |

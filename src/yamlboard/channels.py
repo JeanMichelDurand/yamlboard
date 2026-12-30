@@ -26,7 +26,7 @@ from pydantic import Field as F
 
 from yamlboard.engine import _ENV, expand_env
 
-_KEYS = ("operations", "url", "channels")
+_KEYS = ("operations", "url", "people", "channels")
 
 
 class ChannelError(ValueError):
@@ -110,6 +110,10 @@ class Message:
     to: str = ""  # the person written to, for an alert with `send_to`; "" for a channel's own recipients
     test_for: str = ""  # in a test, the person `to` stands for
 
+    def html(self) -> str | None:
+        """The message as an HTML email shows it beside ``text()``; None: its text is all there is."""
+        return None
+
     def subject(self) -> str:
         name = self.alert or self.title
         if self.to:
@@ -180,6 +184,7 @@ class Channels:
     entries: dict[str, dict[str, Any]] = field(default_factory=dict)
     operations: str | None = None  # the channel told when a check fails
     url: str | None = None  # the board's address, for links
+    send_with: str | None = None  # `people`: the channel that sends dashboards to the people of the board (`yamlboard send`)
 
     def problems(self) -> list[str]:
         """What ``validate`` refuses, read without the environment's secrets."""
@@ -214,6 +219,8 @@ class Channels:
             out.append(f"operations: unknown channel {self.operations!r}")
         elif self.operations is not None and "domains" in self.entries[self.operations]:
             out.append(f"operations: channel {self.operations!r} has `domains`: it writes only to the people of an alert")
+        if self.send_with is not None and "domains" not in self.entries.get(self.send_with, {}):
+            out.append(f"people: {self.send_with!r} is not an email channel with `domains`")
         return out
 
     def people(self, name: str) -> People | None:
@@ -222,6 +229,10 @@ class Channels:
         if "domains" not in entry:
             return None
         return People.model_validate({k: entry[k] for k in People.model_fields if k in entry})
+
+    def sends_dashboards(self) -> People | None:
+        """Who a dashboard may be sent to; None: this board sends none."""
+        return None if self.send_with is None else self.people(self.send_with)
 
     def deliver(self, name: str, message: Message) -> None:
         """Send ``message`` to channel ``name``, its ``${VAR}`` replaced from the environment; DeliveryError if it
@@ -293,5 +304,6 @@ def load(path: str | Path) -> Channels:
     if (not isinstance(entries, dict) or set(data) - set(_KEYS)
             or not all(isinstance(v, dict) for v in entries.values())):
         raise ChannelError(f"{path}: expected the keys {', '.join(_KEYS)}, each of `channels` a mapping with a `type`")
-    return Channels({str(k): v for k, v in entries.items()}, data.get("operations"), data.get("url"))
+    return Channels({str(k): v for k, v in entries.items()}, data.get("operations"), data.get("url"),
+                    data.get("people"))
 

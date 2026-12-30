@@ -11,6 +11,7 @@ folder (or the file `--channels` names):
 ```yaml
 url: https://board.example.com   # optional: the board's address, for the links in messages
 operations: ops                  # optional: the channel told when a check fails
+people: mail                     # optional: the email channel that sends dashboards to people, see below
 channels:
   sales-team:                    # the name `notify` gives
     type: email
@@ -30,6 +31,9 @@ channels:
 `${VAR}` is replaced from the environment when a message is sent, so the file can be committed;
 `${file:/run/secrets/slack}` reads a [mounted file](../concepts/datasources.md#secrets-from-files). A webhook address is
 a secret, as a password is: whoever has it can post.
+
+`people` lets the people of the board [send dashboards by email](send-dashboards.md), through an email channel with
+`domains`. Leave it out, with its channel, if you only want alerts.
 
 ## What a message holds
 

@@ -6,6 +6,10 @@
 - **Prometheus metrics**, which Datadog's Agent also reads: `yamlboard run DIR --metrics 9464` serves the queries, their
   durations, errors and cache hits per report and datasource, and the active sessions. Off by default, on a port of their
   own, this machine only unless you name an address; no label names a reader. See `docs/how-to/metrics.md`.
+- **Dashboards by email.** With the storage and `people` in `channels.yml`, *Send by email* on a dashboard sends it once, or
+  every day, week or month. `yamlboard send`, which your cron starts, computes each message with the rights and the
+  row-level security of who receives it, or does not send it. The storage's tables move to version 2; an older version of
+  the board can still use them. See `docs/how-to/send-dashboards.md`.
 
 ## 1.11.0 (2026-12-30)
 

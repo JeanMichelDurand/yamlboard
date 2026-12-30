@@ -99,6 +99,7 @@ nav:
       - Read the run log: how-to/run-log.md
       - Prometheus and Datadog: how-to/metrics.md
       - "Storage (being built)": how-to/storage.md
+      - Send dashboards by email: how-to/send-dashboards.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md

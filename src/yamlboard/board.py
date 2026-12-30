@@ -17,10 +17,10 @@ import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import access, logs, metrics, store, uploads
+from yamlboard import access, channels, logs, mailings, metrics, store, uploads
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
-from yamlboard.schema import CACHE_TTL, Report
+from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
 
@@ -191,12 +191,35 @@ def storage() -> store.Store | None:
     return store_pg.from_env()
 
 
-def _visit() -> None:
-    """Once a session: the storage keeps the date, to forget who no longer comes."""
+def sends_dashboards() -> channels.People | None:
+    """Who a dashboard may be emailed to (``people`` in channels.yml); None: this board sends none."""
+    folder = reports_dir()
+    return _people(str(folder)) if folder is not None and storage() is not None else None
+
+
+@st.cache_resource(ttl=60)
+def _people(folder: str) -> channels.People | None:
+    try:
+        return channels.load(Path(folder) / CHANNELS_FILE).sends_dashboards()
+    except (OSError, ValueError):  # `yamlboard validate` says why
+        return None
+
+
+def asked_mailings(kept: store.Store) -> mailings.Mailings:
+    from yamlboard.mailings_pg import PostgresMailings
+
+    return PostgresMailings(kept)
+
+
+def _visit(signed: Mapping[str, Any], who: access.Reader) -> None:
+    """Once a session: the storage keeps the date, to forget who no longer comes. On a board that emails dashboards, also
+    what ``yamlboard send`` finds their rights by."""
     if st.session_state.get(VISITED) == person() or (kept := storage()) is None:
         return
     try:
         kept.visit(person())
+        if sends_dashboards() is not None and (at := mailings.signed_in_at(signed)) is not None:
+            asked_mailings(kept).signed_in(person(), who, at)
     except store.StoreError:
         return  # the next run tries again; the page says what is not kept
     st.session_state[VISITED] = person()
@@ -258,7 +281,7 @@ def gate() -> None:
     st.session_state[READER] = rules.reader_values(who)
     st.session_state[PERSON] = store.Person(str(signed.get("iss") or ""), str(signed.get("sub") or ""), who.email, who.name,
                                                rules.profile_of(who))
-    _visit()
+    _visit(signed, who)
     with st.sidebar:
         row = st.container(horizontal=True, vertical_alignment="center")
         row.caption(who.name)
@@ -271,7 +294,8 @@ def _own_data(slot: DeltaGenerator) -> None:
     """*Your data*, in ``slot``: what the storage keeps of this person, and the button that deletes it."""
     with slot.popover(":material/manage_accounts:", type="tertiary", help="Your data on this board"):
         st.markdown("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
-                    "last visit.")
+                    "last visit." + (" To send dashboards by email, also who they go to, and the groups and roles of your "
+                                     "last sign-in." if sends_dashboards() is not None else ""))
         st.checkbox("Also delete the dashboards I shared", key="yb:forget_shared",
                     help="Otherwise they stay for the others, without your name.")
         st.button("Delete my data and sign out", key="yb:forget", on_click=_forget)

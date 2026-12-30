@@ -1,0 +1,97 @@
+---
+title: "Send dashboards by email, once or on a schedule"
+description: "Let people email a dashboard from the board, once, daily, weekly or monthly. Each recipient gets the figures that their own rights and row-level security let them see; a cron job runs yamlboard send."
+---
+
+# Send dashboards by email
+
+People ask for it on the board; a command that you schedule sends it. Each recipient gets the figures that **their own**
+[rights](../concepts/sign-in.md) and [row-level security](../concepts/row-level-security.md) let them see, as tables, with
+a link to the dashboard.
+
+## Turn it on
+
+It needs [sign-in](../concepts/sign-in.md) and the [storage](storage.md).
+
+1. In `channels.yml`, in the reports folder, name under `people` an [email channel](alert-channels.md#email) with
+   `domains`: the only mail domains that are written to.
+
+    ```yaml
+    url: https://board.example.com
+    people: mail
+    operations: ops                  # optional: told how many people were left out
+    channels:
+      mail:
+        type: email
+        host: smtp.example.com
+        sender: board@example.com
+        user: board@example.com
+        password: ${SMTP_PASSWORD}
+        domains: [example.com]
+        max_people: 100              # more in one run, and nobody is written to
+      ops:
+        type: slack
+        webhook: ${SLACK_WEBHOOK}
+    ```
+
+2. Schedule the command, with the board's storage and `SMTP_PASSWORD` in its environment. Its frequency is the longest that a
+   message waits:
+
+    ```text
+    */10 * * * * yamlboard send /srv/reports --store "$YAMLBOARD_STORE"
+    ```
+
+The board never needs `SMTP_PASSWORD`: it sends nothing itself.
+
+## On the board
+
+*Send by email* (the envelope), beside a dashboard's name: once, every day, Monday to Friday, every week or every
+month, at an hour in UTC. The same place lists what you send and what others send you, each with a *Stop* button.
+
+| Who | To themselves | To others |
+|---|---|---|
+| Anyone signed in with an email | Any dashboard they can open | No |
+| An [editor or an admin](storage.md#personal-and-shared-dashboards) | Any dashboard they can open | A shared dashboard, or one of the folder's files |
+
+- The dashboard is sent as it is saved, not with the filters changed on the page.
+- A table has 20 lines at most: the last ones for dates, the highest for the rest. A map, a schedule or a graph is only named.
+- A person sends 20 dashboards at most, each to 50 people.
+
+## Who receives nothing
+
+Rights are computed at each sending, from `access.yml` as it is then. When that cannot be done, nothing is sent:
+
+- to someone who has **not signed in to the board for 30 days**, or never since you turned this on. The groups and roles
+  of a person come from their sign-in, and a sign-in lasts 30 days on the board;
+- to someone whom `access.yml` refuses, or an address outside `domains`;
+- to someone who would see no chart of the dashboard, or for whom it is no longer shared;
+- to anyone, when the person who sends it could not send it today: they left, are no longer an editor, or have not signed
+  in for 30 days.
+
+The command prints who and why. The sender is not told, as that would say who uses the board.
+
+## The command
+
+```bash
+yamlboard send reports --dry-run                          # what is due, printed; nothing is sent
+yamlboard send reports --send-people-to me@example.com    # every message, due or not, to one address
+```
+
+- **Exit codes**: 0; 1 when a query failed or nothing could be checked; 3 when someone was not written to; 4 for both.
+- **After a failure**, the next run writes to those who were not written to, for 24 hours. A message goes without a chart
+  that could not be read, and says so.
+- **Several runs at once** do not send twice. A run killed at the wrong moment may send one message again, and what it was
+  sending waits for an hour.
+- After a stop of the cron, a schedule sends once, not once for each time missed.
+- Its [run log](run-log.md) is `yamlboard-send.log`, with whom each query was run for.
+
+## Personal data
+
+The storage then keeps, for each person, what their last sign-in said: email, domain, tenant, groups and roles, and its
+date; and the addresses each dashboard is sent to. [Deleting a person](storage.md#personal-data) deletes them, and takes
+their address out of what others send. A message, once sent, is out of the board's reach.
+
+## Not tried
+
+A company's mail server: it was sent through a test server on the same machine, and read in Chromium, not in Outlook or
+Gmail.

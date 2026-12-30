@@ -75,6 +75,26 @@ STEPS = (
         "CREATE INDEX yamlboard_worklist_person ON yamlboard_worklist (person_id)",
     ), down=tuple(f"DROP TABLE {t}" for t in reversed(TABLES)),
          deletes="everything: people, their report states, their worklists and all the dashboards made on the board"),
+    # What `yamlboard send` needs. `identity` and `signed_in_at` stay empty unless channels.yml has `people`.
+    Step(2, 1, up=(
+        "ALTER TABLE yamlboard_people ADD COLUMN identity json, ADD COLUMN signed_in_at timestamptz",
+        """CREATE TABLE yamlboard_mailings (
+             id uuid PRIMARY KEY,
+             owner_id bigint NOT NULL REFERENCES yamlboard_people ON DELETE CASCADE,
+             dashboard text NOT NULL,
+             name text NOT NULL,
+             recipients text[] NOT NULL,
+             every text NOT NULL,
+             at_hour integer NOT NULL,
+             on_day integer NOT NULL,
+             due_at timestamptz NOT NULL,
+             done text[] NOT NULL DEFAULT '{}',
+             claimed_by uuid,
+             claimed_at timestamptz,
+             created_at timestamptz NOT NULL DEFAULT now())""",
+        "CREATE INDEX yamlboard_mailings_owner ON yamlboard_mailings (owner_id)",
+    ), down=("DROP TABLE yamlboard_mailings", "ALTER TABLE yamlboard_people DROP COLUMN identity, DROP COLUMN signed_in_at"),
+         deletes="the dashboards to send by email, and what each person's last sign-in said of them"),
 )
 LATEST = STEPS[-1].version
 

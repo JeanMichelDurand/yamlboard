@@ -23,7 +23,8 @@ PACKAGE = Path(__file__).resolve().parent.parent
 SERVER_ONLY = {"__main__.py", "access.py", "app.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py",
                "export_cmd.py", "init_cmd.py", "reference.py", "channels.py",  # reference.py: the docs' page
                "alerts.py", "drafts.py", "kept_dashboards.py", "sources.py", "editing.py", "report_editor.py", "data_tests.py", "report_state.py",
-               "store_cmd.py", "store_pg.py", "store_schema.py"}
+               "store_cmd.py", "store_pg.py", "store_schema.py", "mailings.py", "mailings_pg.py", "mailing_form.py",
+               "dashboard_figures.py", "dashboard_mail.py", "send_cmd.py"}
 
 
 def streamlit_config() -> dict[str, str]:

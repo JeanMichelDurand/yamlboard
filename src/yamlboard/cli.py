@@ -1,4 +1,4 @@
-"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log | store``."""
+"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log | store | send``."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from yamlboard import (
     logs,
     metrics,
     rest,
+    send_cmd,
     store_cmd,
     times,
 )
@@ -1015,6 +1016,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--report", help="a report's id")
     p.add_argument("--format", choices=["table", "csv"], default="table", help="output format (default: table)")
     store_cmd.add_parser(sub)
+    send_cmd.add_parser(sub)
 
     args, extra = parser.parse_known_args(argv)
     for name in cases.purge():
@@ -1054,6 +1056,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cases(args)
     if args.command == "log":
         return _log(args)
+    if args.command == "send":
+        return send_cmd.main(args)
     if args.command == "store":
         return store_cmd.main(args)
     if args.command == "check":

@@ -476,12 +476,25 @@ class PostgresStore:
 
     @staticmethod
     def _delete(conn: Connection, ids: Sequence[int], shared_too: bool = False) -> None:
-        """The people ``ids``, whose rows this transaction locked, and what goes with them."""
+        """The people ``ids``, whose rows this transaction locked, and what goes with them. Their address leaves the
+        mailings of others, and one left with nobody goes."""
+        conn.execute(text(
+            "WITH gone AS (SELECT array_agg(lower(email)) AS emails FROM yamlboard_people WHERE id = ANY(:ids) AND email <> '') "
+            "UPDATE yamlboard_mailings SET recipients = ARRAY(SELECT r FROM unnest(recipients) r WHERE r <> ALL(gone.emails)) "
+            "FROM gone WHERE recipients && gone.emails"), {"ids": list(ids)})
+        conn.execute(text("DELETE FROM yamlboard_mailings WHERE recipients = '{}'"))
         conn.execute(text("DELETE FROM yamlboard_dashboards WHERE owner_id = ANY(:ids) AND (:all OR NOT shared)"),
                      {"ids": list(ids), "all": shared_too})
         conn.execute(text("DELETE FROM yamlboard_people WHERE id = ANY(:ids)"), {"ids": list(ids)})
         # Those someone stopped sharing between these two statements: the second took their owner, nobody can open them.
         conn.execute(text("DELETE FROM yamlboard_dashboards WHERE owner_id IS NULL AND NOT shared"))
+        PostgresStore._unsendable(conn)
+
+    @staticmethod
+    def _unsendable(conn: Connection) -> None:
+        """The mailings of a dashboard that is no longer kept go with it."""
+        conn.execute(text("DELETE FROM yamlboard_mailings m WHERE m.dashboard NOT LIKE 'file:%' AND NOT EXISTS (SELECT 1 "
+                          "FROM yamlboard_dashboards d WHERE d.id::text = m.dashboard)"))
 
     def people(self, email: str) -> list[tuple[Person, int]]:
         """Those last seen with ``email``, case ignored, and how many dashboards each shares."""
@@ -517,7 +530,7 @@ class PostgresStore:
         while True:
             ids: Sequence[int] = ()
             try:
-                with self._failures(), self._transaction(limit, 5 * limit) as conn:  # it runs 4 statements
+                with self._failures(), self._transaction(limit, 8 * limit) as conn:  # it runs 7 statements
                     ids = conn.execute(text(
                         f"SELECT id FROM yamlboard_people WHERE last_seen < {_CUT} AND id > :after AND EXISTS (SELECT 1 "
                         f"FROM yamlboard_schema WHERE (used_at IS NULL OR used_at >= {_CUT}) AND (back_at IS NULL OR "
@@ -670,6 +683,7 @@ class PostgresStore:
             self._person(conn, who)
             id = self._changing(conn, who, Action.DELETE, id, seen).id
             conn.execute(text("DELETE FROM yamlboard_dashboards WHERE id = :id"), {"id": id})
+            self._unsendable(conn)
         self._log(who, f"dashboard {id} is deleted")
 
     @staticmethod
