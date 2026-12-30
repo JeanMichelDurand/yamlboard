@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **A time limit on queries, per datasource.** `timeout: 30s` on a database's entry of `datasources.yml` stops a query
+  past it, by the database itself where it can, and says so to the reader: on the board, and in `export`, `alert`,
+  `check` and `test`. Without it nothing changes. Tried on DuckDB, SQLite, PostgreSQL, MariaDB, MySQL and Oracle; not
+  on Snowflake, Databricks, BigQuery and SQL Server. See `docs/how-to/query-timeout.md`.
+
 ## 1.10.0 (2026-12-30)
 
 ### Added

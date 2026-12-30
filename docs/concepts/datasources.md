@@ -9,7 +9,8 @@ description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Databrick
 its datasource with `datasource:` (default `default`). `${VAR}` is read from the environment, so no password is
 written in the file. Quote the URLs. A password is percent-encoded in a URL, in the variable too: `S3cr@t/9` is
 `S3cr%40t%2F9`. An entry can also be `name: {url: ..., cache: 10m}`: how long its reports
-reuse a result ([Cache query results](../how-to/cache.md)).
+reuse a result ([Cache query results](../how-to/cache.md)). `timeout: 30s` there stops a slow query
+([Limit the time of a query](../how-to/query-timeout.md)).
 
 ```yaml
 default: "duckdb:///data/warehouse.duckdb"
