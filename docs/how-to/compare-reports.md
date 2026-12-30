@@ -75,10 +75,14 @@ reader's values is refused.
 - **Columns** are paired by name, or by label, whatever their capitals, spaces and punctuation. Pair the others with
   `--column "Net revenue=sum_amount"`: first the old name, then the report's. A column that stays alone is said, and the result is *not proved*
   until you pair it or leave it out with `--ignore COLUMN`.
+- **A row whose values are all empty** is a row. A line with nothing at all is none, nor are the empty rows at the end of an Excel sheet.
 - **Rows** are paired by the groups of the report. With `--view detail`, by `--key COLUMN` (repeat it) or, without one, by all that is not a number.
   Two equal rows on one side need two on the other. Their order does not count.
-- **Whole numbers** must be equal. **Decimals** must be equal to 12 significant digits, since databases add decimals with tiny errors.
-  When the old tool rounds, give `--tolerance`: `0.005` for two decimals. The result then says *same within the tolerance*, with how many values needed it.
+- **Whole numbers and decimals** (`integer`, `numeric`, `decimal`) must be equal to the last digit. **Floating-point numbers** (`double`, `float`, `real`, the numbers of an
+  Excel file) hold 15 digits, and their sums change a little with the order of the rows: they are the same to 12 digits, and the result says
+  *but for the last digits of floating-point numbers*, with how many and by how much, when a digit you can see differs. So does a decimal that
+  passed through one in the old tool.
+- When the old tool rounds, give `--tolerance`: `0.005` for two decimals. The result then says *same within the tolerance*, with how many values needed it.
 - **No value is not 0.** In a file, no value and an empty text are written the same, so they count as the same. `--empty N/A` reads a
   text as no value.
 - When the file has no fraction of a second, neither has the comparison.
@@ -106,20 +110,22 @@ board's are named.
 Many tools stop at a number of rows without saying so in the file. The result is *not proved* when:
 
 - the old file has a round number of rows (100, 1,000, 1,500, 10,000...) or fills an Excel sheet. If it is whole, say `--old-complete`;
+- the SQL of a side has a row limit (`limit`, `top`, `fetch first`, `rownum`, a sample): an old `.sql` file, or the report. Take the limit out. When
+  it belongs to the question, a top 10 for example, say so with `--old-complete` for the old side and `--report-complete` for the report;
 - the report has more than 10,000 groups, or 200,000 rows in detail. A file and a query are read up to 200,000 rows too. Compare a shorter period, or groups.
-  Two sides of 200,000 rows and 6 columns took 9 seconds with a CSV file and 11 with an Excel one, and 570 MB of memory;
+  Two sides of 200,000 rows and 6 columns took 10 seconds with a CSV file and 13 with an Excel one, and 580 MB of memory;
 - there are no rows on either side.
 
-A `limit` in the report's own SQL is said too, among what was not compared.
+`compare` cannot see everything: an old file cut at 1,234 rows, or a limit inside a view of the database, looks whole.
 
 ## Exit codes
 
 | Exit | Meaning |
 |---|---|
 | 0 | the same: every row and every column |
-| 1 | different |
+| 1 | different, whatever a cut side leaves out |
 | 2 | not compared: a wrong option, a file that cannot be read, a refused report, a database that failed, an audit trail that cannot be written |
-| 3 | not proved: no difference found, but a side is cut, a column has no match, or there are no rows |
+| 3 | not proved: a side is cut or has a row limit, a column has no match, or there are no rows. There is no difference, or only missing rows that the cut may explain |
 
 ## Differences are data
 

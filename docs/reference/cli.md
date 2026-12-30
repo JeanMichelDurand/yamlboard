@@ -39,7 +39,8 @@ yamlboard export REPORT --reports DIR --format csv|xlsx|html -o PATH
 # a report beside the one it replaces: a CSV or Excel export, a SQL query, another report
 yamlboard compare REPORT OLD --reports DIR [-p NAME=VALUE]... [--rights NAME[,NAME]] [--datasources FILE]
                   [--view aggregate|detail] [--by FIELD[:GRAIN]]... [--measure FIELD:AGG]... [--filter FIELD=VALUE]...
-                  [--key COLUMN]... [--column OLD=NEW]... [--ignore COLUMN]... [--tolerance N] [--old-complete]
+                  [--key COLUMN]... [--column OLD=NEW]... [--ignore COLUMN]... [--tolerance N]
+                  [--old-complete] [--report-complete]
                   [--decimal .|,] [--date-format FORMAT] [--timezone ZONE] [--empty TEXT]... [--sheet NAME] [--show N] [--audit FILE]
 # the storage's tables
 yamlboard store upgrade|status [--store URL]

@@ -7,10 +7,11 @@ data, so they go to standard output and nowhere else: this command opens no log.
 Exit codes, as ``diff``'s:
 
   0  the same: every row and every column, on both sides
-  1  different
+  1  different, whatever a side that is cut leaves out
   2  not compared: a wrong option, a file that cannot be read, a refused report, a database that failed, an audit trail
-     (``--audit``) that cannot be written
-  3  no difference found, but not proved: a side is cut, a column has no match, or there are no rows
+     (``--audit``) that cannot be written, an error nobody expected
+  3  not proved: no difference found, or only rows missing that a cut side may explain; and a side is cut or has a row limit in its
+     SQL, a column has no match, or there are no rows
 """
 
 from __future__ import annotations
@@ -46,13 +47,19 @@ from yamlboard.schema import (
 from yamlboard.sources import engine_at
 
 SAME, DIFFERENT, NOT_COMPARED, NOT_PROVED = 0, 1, 2, 3
-# In detail, on each side; the help of `compare` (cli.py) says it too. 200,000 rows of 6 columns on each side: 9 s with a CSV
-# file, 11 s with an Excel one, 570 MB at most (DuckDB 1.5.6, Python 3.13, 4 cores, 2026-12-30).
+# In detail, on each side; the help of `compare` (cli.py) says it too. 200,000 rows of 6 columns on each side: 10 s with a CSV
+# file, 13 s with an Excel one, 580 MB at most (DuckDB 1.5.6, Python 3.13, 4 cores, 2026-12-30).
 MAX_ROWS = 200_000
 
 _KINDS = {FieldType.INTEGER: Kind.NUMBER, FieldType.NUMBER: Kind.NUMBER, FieldType.DATE: Kind.DAY,
           FieldType.TIMESTAMP: Kind.INSTANT, FieldType.BOOLEAN: Kind.BOOLEAN, FieldType.STRING: Kind.TEXT}
-_OWN_LIMIT = re.compile(r"\b(limit\s+\d|top\s*\(?\s*\d|fetch\s+(first|next)\s+\d|rownum\b)", re.IGNORECASE)
+# A row limit in a SQL, its texts, comments and quoted names aside. One inside a view it reads is not seen.
+_LIMIT = re.compile(r"\b(?:limit\b|top\s*\(?\s*[\d:]|fetch\s+(?:first|next)\b|rownum\b|tablesample\b|using\s+sample\b)", re.IGNORECASE)
+_QUOTED = re.compile(r'"[^"]*"|`[^`]*`|\[[^\]]*\]')
+
+
+def has_limit(sql: str) -> bool:
+    return _LIMIT.search(_QUOTED.sub(" ", _LITERALS.sub(" ", sql))) is not None
 
 
 def _pairs(option: str, items: Sequence[str]) -> list[tuple[str, str]]:
@@ -185,8 +192,7 @@ class Seen:
         keep = [names.index(c.name) for c in self.columns]
         self.side = Side([c.name for c in self.columns], [tuple(r[i] for i in keep) for r in rows_],
                          cut=f"only {most:,} {'groups' if view == 'aggregate' else 'rows'} were read" if cut else None)
-        if _OWN_LIMIT.search(_LITERALS.sub(" ", report.sql)):
-            self.left_out.append(f"what the SQL of {report.id} leaves out itself: it has a row limit")
+        self.limited = has_limit(report.sql) or any(has_limit(s.sql) for s in report.sources.values() if s.sql)
         typed = {p.partition("=")[0] for p in given}
         said = [f"{k}={show(on_board(v, report.time_zone) if report.param_map[k].zone else v)}{'' if k in typed else ' (not given: its default)'}" for k, v in self.params.items()]
         filtered = [f"{f.field} {f.op} {', '.join(map(show, f.values))}".strip() for f in asked]
@@ -212,9 +218,11 @@ class Seen:
 
 # --- the old side ---------------------------------------------------------------------------------------------------------
 
-def _query(path: Path, seen: Seen, trail: Trail) -> tuple[Side, list[str]]:
-    """The rows of a SQL file, on the report's datasource, with the report's parameters, and those it does not use. It runs as a
-    report's SQL does, inside a SELECT: a statement that writes is no table there, on databases that cannot roll it back too."""
+def _query(path: Path, seen: Seen, trail: Trail) -> tuple[Side, list[str], bool]:
+    """The rows of a SQL file, on the report's datasource, with the report's parameters, those it does not use, and whether it
+    has a row limit. It runs as a
+    report's SQL does, inside a SELECT, where a statement that writes is a syntax error, also on a database that cannot roll it back.
+    That stops a mistake, not an author who closes the parenthesis: what protects the data is a read-only account."""
     try:
         sql = path.read_text(encoding="utf-8-sig").strip().rstrip(";").rstrip()
     except (OSError, UnicodeDecodeError) as e:
@@ -228,7 +236,7 @@ def _query(path: Path, seen: Seen, trail: Trail) -> tuple[Side, list[str]]:
     trail.read(len(rows), run_id)
     if len(set(names)) < len(names):
         raise CompareError(f"{path}: two columns of its result have one name")
-    return Side(names, rows, cut=f"only its first {MAX_ROWS:,} rows were read" if cut else None), sorted(set(seen.params) - binds)
+    return Side(names, rows, cut=f"only its first {MAX_ROWS:,} rows were read" if cut else None), sorted(set(seen.params) - binds), has_limit(sql)
 
 
 # --- what is printed ------------------------------------------------------------------------------------------------------
@@ -289,7 +297,8 @@ def verdict(r: Result) -> tuple[int, str]:
         return NOT_PROVED, "NOT PROVED: they differ, but rows are missing on a side that is cut, which may be why"
     if r.reasons():
         return NOT_PROVED, "NOT PROVED: no difference in what was compared, but not everything was"
-    return SAME, f"SAME{' within the tolerance' if r.tolerated else ''}: {r.new_rows:,} {'row' if r.new_rows == 1 else 'rows'}, {len(r.columns)} {'column' if len(r.columns) == 1 else 'columns'}"
+    but = [t for t, n in (("within the tolerance", r.tolerated), ("but for the last digits of floating-point numbers", r.rounded)) if n]
+    return SAME, f"SAME{' ' if but else ''}{' and '.join(but)}: {r.new_rows:,} {'row' if r.new_rows == 1 else 'rows'}, {len(r.columns)} {'column' if len(r.columns) == 1 else 'columns'}"
 
 
 # --- the command ----------------------------------------------------------------------------------------------------------
@@ -308,7 +317,7 @@ def _run(args: argparse.Namespace, trail: Trail) -> int:
         raise CompareError(f"{path}: a .csv, .tsv, .xlsx, .sql or .yml file is expected{hint}")
     file = suffix not in (".sql", ".yml", ".yaml")
     if not file and (wrong := [o for o, v in (("--decimal", args.decimal), ("--date-format", args.date_format), ("--timezone", args.timezone),
-                                              ("--empty", args.empty), ("--sheet", args.sheet), ("--old-complete", args.old_complete)) if v]):
+                                              ("--empty", args.empty), ("--sheet", args.sheet)) if v]):
         raise CompareError(f"{wrong[0]} is for a CSV or Excel file")
     how = Reading(args.decimal, args.date_format, _zone(args.timezone), frozenset(t.strip() for t in args.empty))
     renamed = dict(_pairs("--column", args.column))
@@ -328,21 +337,30 @@ def _run(args: argparse.Namespace, trail: Trail) -> int:
 
     seen = Seen(ws, report, of(report), trail, view=args.view, by=args.by, measures=args.measure, filters=args.filter)
     left_out = list(seen.left_out)
+    limited = False
     if before:
         trail.what["report"] = before.id
         was = Seen(ws, before, of(before), trail, view=args.view)
-        old, name, said = was.side, before.id, "; ".join(was.said)
+        old, name, said, limited = was.side, before.id, "; ".join(was.said), was.limited
         left_out += [t for t in was.left_out if t not in left_out]
     elif old is None:
-        (old, unused), name = _query(path, seen, trail), path.name
+        (old, unused, limited), name = _query(path, seen, trail), path.name
         if unused:
             left_out.insert(0, f"parameters that {path.name} does not use, and so does not apply: {', '.join(unused)}")
         said = f"{path.name}, on the report's datasource"
     else:
         name, said = path.name, "; ".join([path.name, *old.notes])
-        if old.cut is None and not args.old_complete and compare.looks_cut(len(old.rows)):
-            old.cut = f"exactly {len(old.rows):,} rows looks like a limit of the old tool. If the file is whole, say --old-complete"
         left_out.insert(0, "the filters and the period of the old file, which it does not say: check that they are those above")
+
+    if old.cut is None and not args.old_complete:
+        if limited:
+            old.cut = ("its SQL has a row limit, and what it leaves out was not compared. Take the limit out, or say --old-complete when the "
+                       "question itself is a top 10, say")
+        elif not before and compare.looks_cut(len(old.rows)):
+            old.cut = f"exactly {len(old.rows):,} rows looks like a limit of the old tool. If they are all there, say --old-complete"
+    if seen.side.cut is None and seen.limited and not args.report_complete:
+        seen.side.cut = ("its SQL has a row limit, and what it leaves out was not compared. Take the limit out, or say --report-complete when "
+                         "the report itself is a top 10, say")
 
     result = compare.compare(old, seen.side, seen.columns, renamed=renamed, ignored=args.ignore, key=args.key, whole=args.view == "detail",
                              tolerance=args.tolerance, how=how, old_name=name, first_day=report.first_day)
@@ -387,6 +405,11 @@ def main(args: argparse.Namespace) -> int:
         except (ArgumentError, NoSuchModuleError, ImportError, ValueError, OSError):
             trail.stopped("failed", "configuration")
             raise
+        except audit.AuditError:
+            raise
+        except Exception:
+            trail.stopped("failed", "error")
+            raise
     except audit.AuditError as e:
         said = f"{e}: nothing is shown"
     except CompareError as e:
@@ -396,7 +419,10 @@ def main(args: argparse.Namespace) -> int:
     except DB_ERRORS as e:
         said = f"the database failed: {error_text(e)}" if args.show else f"the database failed ({type(e).__name__}); --show 1 prints its message"
     except (ArgumentError, NoSuchModuleError, ImportError, ValueError, OSError) as e:  # a bad URL, a missing driver or ${VAR}, a field not allowed
-        said = str(e)
+        # Once rows are read, the text of an error may hold one of their values
+        said = str(e) if args.show or not trail.wrote else f"stopped by {type(e).__name__}; --show 1 prints its message"
+    except Exception as e:  # noqa: BLE001 — Python would exit with 1, which means "different" here
+        said = f"unexpected {type(e).__name__}" + (f": {e}" if args.show else "; --show 1 prints its message")
     finally:
         log.removeHandler(quiet)
     _say(show_line(f"yamlboard compare: {said}"), sys.stderr)

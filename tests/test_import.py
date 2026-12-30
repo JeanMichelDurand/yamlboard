@@ -320,6 +320,18 @@ def test_saved_dates_are_those_the_report_opens_on(shop, capsys):
     assert plan.raw_params == {"p_start": date(2026, 12, 3), "p_end": date(2026, 12, 4)}
 
 
+def test_a_range_with_hours_and_one_that_ends_before_it_starts_are_said():
+    def notes(kind, start, end):
+        drafted = only(redash("q", "select a from t where d between '{{p.start}}' and '{{p.end}}'",
+                              {"name": "p", "type": kind, "value": {"start": start, "end": end}}))
+        return "ranges" in drafted.reports["q"], " ".join(drafted.notes["q"])
+
+    ranges, said = notes("datetime-range", "2026-12-01", "2026-12-10")  # hours, saved as plain days
+    assert ranges and "p: opens on a period ending now, not on its saved times" in said
+    ranges, said = notes("date-range", "2026-12-10", "2026-12-01")
+    assert not ranges and "its saved end, 2026-12-01, is before its start, 2026-12-10" in said
+
+
 @pytest.mark.parametrize("kind, value, ranges, said", [
     ("date-range", {"start": "2026-12-01", "end": "2026-12-10"}, False, "opens on its saved dates"),
     ("date-range", "d_last_month", True, "no default"), ("date-range", {"start": "2026-12-01"}, True, "no default"),

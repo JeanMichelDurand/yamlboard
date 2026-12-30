@@ -24,15 +24,15 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 from yamlboard import region, times
 
-# Two numbers that are not both whole are equal to this share of the larger: a sum of floats changes in its last digits with
-# the order of the rows. Whole numbers are compared exactly.
+# Two numbers of which one is a floating-point one are the same to this share of the larger, and the result says so: their sum
+# changes in its last digits with the order of the rows (``same_number``).
 NOISE = 1e-12
 _TRIES = 200  # rows of one key looked through for one within the tolerance: past that, it is said to differ
 
@@ -119,7 +119,9 @@ class Result:
     totals: list[Total] = field(default_factory=list)
     repeated: tuple[int, int] = (0, 0)  # keys with several rows, on each side
     tolerated: int = 0
-    widest: float = 0.0
+    widest: Any = 0
+    rounded: int = 0  # the same but for the last digits of a floating-point number
+    rounding: Any = 0
     notes: list[str] = field(default_factory=list)
     unproved: list[str] = field(default_factory=list)
     alone_old: list[tuple[int, str]] = field(default_factory=list)  # the old side's columns without a match, by position
@@ -273,9 +275,11 @@ def _side(path: Path, rows: Iterator[tuple[int, list[Any]]], most: int, notes: l
     if twice := sorted(n for n, k in Counter(names).items() if k > 1):
         raise CompareError(f"{path}: two columns have the same name", twice[0], "Rename one in the file")
     out = Side(names, [], file=True, notes=notes)
-    blank = 0
-    for line, row in rows:
-        if not any(c not in (None, "") for c in row) and (len(names) > 1 or excel):
+    blank, waiting = 0, []
+    # Only a line with nothing at all is no row: `,` is one, whose values are all empty. In a file of one column, an empty line may be
+    # an empty value: it counts. In a sheet, so does an empty row with others below; those at the end are what a sheet has under it.
+    for line, row in _with_gaps(rows, waiting) if excel else rows:
+        if not row and not excel and len(names) > 1:
             blank += 1
             continue
         if len(row) < len(names) and (excel or not row):
@@ -293,7 +297,20 @@ def _side(path: Path, rows: Iterator[tuple[int, list[Any]]], most: int, notes: l
         out.rows = [tuple(v for i, v in enumerate(r) if i not in nothing) for r in out.rows]
     if blank:
         notes.append(f"empty lines left out: {blank}")
+    if waiting and not out.cut:
+        notes.append(f"empty rows at the end left out: {len(waiting)}")
     return out
+
+
+def _with_gaps(rows: Iterator[tuple[int, list[Any]]], waiting: list[tuple[int, list[Any]]]) -> Iterator[tuple[int, list[Any]]]:
+    """A sheet's rows, the empty ones once another follows; ``waiting`` ends with those at the end."""
+    for line, row in rows:
+        if row:
+            yield from waiting
+            waiting.clear()
+            yield line, row
+        else:
+            waiting.append((line, row))
 
 
 # --- values ---------------------------------------------------------------------------------------------------------------
@@ -336,7 +353,7 @@ def decimal_mark(text: str) -> str | None:
     return "?"
 
 
-def number(text: str, decimal: str) -> int | float | str | None:
+def number(text: str, decimal: str) -> int | float | Decimal | str | None:
     """A number's text with this decimal mark; None when it is not one."""
     if (special := _NOT_FINITE.get(text.strip().lower())) is not None:
         return special
@@ -352,11 +369,15 @@ def number(text: str, decimal: str) -> int | float | str | None:
         if not re.fullmatch(rf"\d{{1,3}}(?:\{group}\d{{2,3}})*\{group}\d{{3}}", whole):
             return None
         whole = whole.replace(group, "")
-    return _plain_number(Decimal(f"{sign}{whole or '0'}.{rest or '0'}{exponent}"))
+    try:
+        return _plain_number(Decimal(f"{sign}{whole or '0'}.{rest or '0'}{exponent}"))
+    except ArithmeticError:  # an exponent past what a decimal holds
+        return None
 
 
-def _plain_number(v: Any) -> int | float | str:
-    """An int when it is whole, whatever type the driver gave: 3.0 and 3 are one value. ``NaN`` is a text, equal to itself."""
+def _plain_number(v: Any) -> int | float | Decimal | str:
+    """An int when it is whole, whatever type the driver gave: 3.0 and 3 are one value. A decimal stays one, exact. ``NaN`` is a
+    text, equal to itself."""
     if isinstance(v, int):
         return int(v)
     if isinstance(v, Decimal):
@@ -364,7 +385,7 @@ def _plain_number(v: Any) -> int | float | str:
             return "NaN"
         if v.is_infinite():
             return float(v)
-        return int(v) if v.adjusted() < 400 and v == v.to_integral_value() else float(v)
+        return int(v) if v.adjusted() < 400 and v == v.to_integral_value() else v
     v = float(v)
     if math.isnan(v):
         return "NaN"
@@ -594,43 +615,91 @@ def _typed(side: Side, name: str, places: Sequence[int], columns: Sequence[Colum
     return out
 
 
-def _noise(a: Any, b: Any) -> float:
-    return 0.0 if isinstance(a, int) and isinstance(b, int) else NOISE * max(abs(a), abs(b))
+def _exact(v: Any) -> Decimal:
+    """A number as it is written: 0.1 is 0.1, not the binary fraction nearest to it."""
+    return Decimal(repr(v)) if isinstance(v, float) else Decimal(v)
 
 
-def gap(a: Any, b: Any) -> float | None:
-    """How far apart two numbers are; None when one is empty or not finite."""
+def gap(a: Any, b: Any) -> Decimal | None:
+    """How far apart two numbers are, as people subtract; None when one is empty or not finite."""
     if any(v is None or isinstance(v, str) or (isinstance(v, float) and math.isinf(v)) for v in (a, b)):
         return None
     try:
-        return abs(a - b)
-    except OverflowError:
+        with localcontext(Context(prec=100)):
+            return abs(_exact(a) - _exact(b))
+    except ArithmeticError:  # 1e5000000
         return None
 
 
-def difference(old: Any, new: Any) -> int | float | None:
-    """``new - old`` as people subtract, 10.1 - 10 = 0.1; None as ``gap``'s."""
-    return None if gap(old, new) is None else _plain_number(Decimal(repr(new)) - Decimal(repr(old)))  # type: ignore[return-value]
+def difference(old: Any, new: Any) -> Any:
+    """``new - old``, 10.1 - 10 = 0.1; None as ``gap``'s."""
+    apart = gap(old, new)
+    return None if apart is None else _plain_number(apart if new >= old else -apart)
+
+
+def _figures(v: Any) -> int:
+    """How many significant digits a number is written with."""
+    return len(_exact(v).normalize(Context(prec=1000)).as_tuple().digits)
+
+
+def _to_15(v: Any) -> Decimal:
+    return _exact(v).normalize(Context(prec=15))
+
+
+def same_number(a: Any, b: Any, tolerance: float = 0.0) -> str | None:
+    """How two numbers are the same: ``""``, as they are written; ``rounded``, but for the last digits of a floating-point number;
+    ``tolerance``. None: they are not.
+
+    A floating-point number holds 15 digits, and a sum of them is a little off. So two of them, or one beside a decimal, are the same
+    to 15 digits, and to ``NOISE`` with a word on it. Two decimals or whole numbers are compared digit by digit, but for one that
+    passed through a floating-point number on its way to the file: 3426.0284248424843 for 3426.0284248424842484."""
+    if a == b:
+        return ""
+    if (apart := gap(a, b)) is None:
+        return None
+    if isinstance(a, float) or isinstance(b, float):
+        if _to_15(a) == _to_15(b):
+            return "" if all(isinstance(v, float) or _figures(v) <= 15 for v in (a, b)) else "rounded"
+        noise = Decimal(repr(NOISE)) * max(abs(_exact(a)), abs(_exact(b)))
+        if apart <= noise:
+            return "rounded"
+    else:
+        noise = Decimal(0)
+        if not (isinstance(a, int) and isinstance(b, int)) and _exact(a).as_tuple().exponent != _exact(b).as_tuple().exponent:
+            digits = sorted((_figures(a), _figures(b)))
+            if digits[0] <= 17 and digits[1] >= 16 and _to_15(a) == _to_15(b):
+                return "rounded"
+    return "tolerance" if tolerance and apart <= Decimal(repr(tolerance)) + noise else None
 
 
 def _equal(kind: Kind | None, a: Any, b: Any, tolerance: float) -> bool:
     if a == b:
         return type(a) is type(b) or kind is Kind.NUMBER
-    if kind is not Kind.NUMBER or (apart := gap(a, b)) is None:
-        return False
-    try:
-        return apart <= tolerance + _noise(a, b)
-    except OverflowError:
-        return False
+    return kind is Kind.NUMBER and same_number(a, b, tolerance) is not None
+
+
+def _as_floats(columns: Sequence[Column], a: list[tuple], b: list[tuple]) -> None:
+    """In a column where either side has floating-point numbers, a decimal that one of them can write is that one."""
+    def of(v: Any) -> Any:
+        if not isinstance(v, Decimal) or _figures(v) > 17:
+            return v
+        near = float(v)
+        return v if math.isinf(near) or not near else near
+
+    for i, c in enumerate(columns):
+        if c.kind is Kind.NUMBER and any(isinstance(r[i], float) for rows in (a, b) for r in rows):
+            for rows in (a, b):
+                rows[:] = [(*r[:i], of(r[i]), *r[i + 1:]) for r in rows]
 
 
 def _key_value(v: Any) -> Any:
-    return float(f"{v:.12g}") if isinstance(v, float) else v
+    """What rows are put together by: near enough, since ``_Pairs`` then compares the key's columns too."""
+    return float(f"{float(v):.12g}") if isinstance(v, float | Decimal) else v
 
 
 def _order(row: tuple) -> tuple:
     """Rows of any types, the empty values last."""
-    return tuple((v is None, isinstance(v, str), type(v).__name__ if not isinstance(v, int | float) else "", v if v is not None else 0)
+    return tuple((v is None, isinstance(v, str), type(v).__name__ if not isinstance(v, int | float | Decimal) else "", v if v is not None else 0)
                  for v in row)
 
 
@@ -641,7 +710,7 @@ class _Pairs:
         self.kinds = [c.kind for c in columns]
         self.numbers = [i for i, k in enumerate(self.kinds) if k is Kind.NUMBER]
         self.tolerance = tolerance
-        self.tolerated, self.widest = 0, 0.0
+        self.seen = {"rounded": [0, 0], "tolerance": [0, 0]}  # how many numbers, and by how much at most
 
     def differ(self, a: tuple, b: tuple) -> list[tuple[int, Any, Any]]:
         return [(i, x, y) for i, (k, x, y) in enumerate(zip(self.kinds, a, b, strict=True))
@@ -649,9 +718,8 @@ class _Pairs:
 
     def note(self, a: tuple, b: tuple) -> None:
         for i in self.numbers:
-            apart = gap(a[i], b[i])
-            if apart and self.tolerance and _noise(a[i], b[i]) < apart <= self.tolerance + _noise(a[i], b[i]):
-                self.tolerated, self.widest = self.tolerated + 1, max(self.widest, abs(difference(a[i], b[i])))
+            if a[i] != b[i] and (how := same_number(a[i], b[i], self.tolerance)):
+                self.seen[how] = [self.seen[how][0] + 1, max(self.seen[how][1], gap(a[i], b[i]))]  # type: ignore[type-var]
 
     def left(self, old: list[tuple], new: list[tuple]) -> tuple[list[tuple], list[tuple]]:
         """What finds no equal on the other side: the identical ones go first, then those within the tolerance."""
@@ -733,6 +801,7 @@ def compare(old: Side, new: Side, columns: Sequence[Column], *, renamed: Mapping
     out = Result(paired, [old.columns[at] for at in at_old], keys, by_key, len(a), len(b))
     _clocks(paired, a, b, old.file, how.zone, out)
     _precision(paired, a, b, out)
+    _as_floats(paired, a, b)
     grouped: dict[tuple, tuple[list[tuple], list[tuple]]] = {}
     for side, rows in enumerate((a, b)):
         for r in rows:
@@ -750,7 +819,8 @@ def compare(old: Side, new: Side, columns: Sequence[Column], *, renamed: Mapping
         else:
             out.only_old += before
             out.only_new += after
-    out.tolerated, out.widest = match_.tolerated, match_.widest
+    out.tolerated, out.widest = match_.seen["tolerance"]
+    out.rounded, out.rounding = match_.seen["rounded"]
     order = [*keys, *(i for i in range(len(paired)) if i not in keys)]
     out.changed.sort(key=lambda c: _order(tuple(c[0][i] for i in order)))
     for rows in (out.only_old, out.only_new):
@@ -774,8 +844,11 @@ def _total(rows: list[tuple], at: int) -> Any:
     if all(isinstance(v, int) for v in found):
         return sum(found)
     try:
-        return _plain_number(math.fsum(found))
-    except (OverflowError, ValueError):
+        if any(isinstance(v, float) for v in found):
+            return _plain_number(math.fsum(found))
+        with localcontext(Context(prec=100)):
+            return _plain_number(sum(map(Decimal, found), Decimal(0)))
+    except (ArithmeticError, ValueError):
         return math.nan
 
 
@@ -817,5 +890,8 @@ def _notes(out: Result, a: list[tuple], old: Side, new: Side, how: Reading, at_o
                          f"{out.repeated[1]:,} in the report. Those rows were compared as a set")
     if out.tolerated:
         out.notes.append(f"values that differ within the tolerance: {out.tolerated:,}, by {_plain_number(out.widest)} at most")
+    if out.rounded:
+        out.notes.append(f"numbers that differ in the last digits of a floating-point number, taken as the same: {out.rounded:,}, by "
+                         f"{_plain_number(out.rounding)} at most")
     if old.file and any(r[at] == "" for c, at in zip(out.columns, at_new, strict=True) if c.kind is Kind.TEXT for r in new.rows):
         out.notes.append("an empty text and no value count as the same: the file does not tell them apart")

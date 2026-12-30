@@ -65,7 +65,7 @@ SQL's text. Its type, label and fixed default are kept.
   [dashboard](../concepts/dashboards.md): without `ranges`, the dashboard's period does not move the saved dates. It only filters the rows between them
   on the report's date column, so a chart can be empty; with no date column it does nothing, and the dashboard says so.
 - With a moving value (*Last month*) or none, and for a range with hours, the two are entered as one period: the report opens on the last 7 days. Saved
-  hours name no time zone, so they are not kept, and the import says so.
+  hours name no time zone, so they are not used, and the import says so.
 
 **Numbers.** A variable whose default is a whole number is an `integer`: it divides and compares as it did, a long id
 keeps every digit, and a decimal typed by a reader is refused. With no default, or a decimal one, it is a `number`:

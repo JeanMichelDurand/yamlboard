@@ -1,7 +1,10 @@
 """``yamlboard compare``: what counts as the same, what does not, and what it refuses to say."""
 
+import csv
 import json
 import logging
+import random
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -34,8 +37,8 @@ def test_the_decimal_mark_is_found_or_asked(text, mark):
 
 
 @pytest.mark.parametrize("text, decimal, value", [
-    ("1.234,5", ",", 1234.5), ("1.234", ",", 1234), ("1.234", ".", 1.234), ("1\u202f234,50", ",", 1234.5), ("1'234.50", ".", 1234.5),
-    ("(1,234.50)", ".", -1234.5), ("\u22125", ".", -5), ("€ 12.50", ".", 12.5), ("12.5 %", ".", 12.5), ("1,23,456.7", ".", 123456.7),
+    ("1.234,5", ",", 1234.5), ("1.234", ",", 1234), ("1.234", ".", Decimal("1.234")), ("1\u202f234,50", ",", 1234.5), ("1'234.50", ".", 1234.5),
+    ("(1,234.50)", ".", -1234.5), ("\u22125", ".", -5), ("€ 12.50", ".", 12.5), ("12.5 %", ".", 12.5), ("1,23,456.7", ".", Decimal("123456.7")),
     ("1.5e3", ".", 1500), ("9007199254740993", ".", 9007199254740993), ("1.2.3", ".", None), ("1,5", ".", None), ("12 34", ".", None),
     ("n/a", ".", None), ("", ".", None), ("1,234", ".", 1234), ("(-5)", ".", None)])
 def test_numbers_as_people_write_them(text, decimal, value):
@@ -116,6 +119,31 @@ def test_whole_numbers_are_exact_and_float_noise_is_not_a_difference():
     assert sides([("a", "1000000001")], [("a", 1000000000)]).changed
     assert not sides([("a", "0.3")], [("a", 0.1 + 0.2)]).differs
     assert sides([("a", "1234567890.12")], [("a", 1234567890.13)]).changed
+
+
+@pytest.mark.parametrize("old, new", [
+    ("12345678901.51", Decimal("12345678901.50")), ("1234567890123.51", Decimal("1234567890122.51")),
+    ("12345678901234567890.52", Decimal("12345678901234567890.51")), ("12345678901234.51", Decimal("12345678901234.52")),
+    ("1000000000001", Decimal("1000000000000.9")), ("0.1", Decimal("0.1000001"))])
+def test_decimals_are_compared_to_the_last_digit(old, new):
+    for whole in (False, True):
+        assert cc.verdict(sides([("a", old)], [("a", new)], whole=whole))[0] == cc.DIFFERENT
+        assert cc.verdict(sides([("a", str(new))], [("a", new)], whole=whole)) == (cc.SAME, "SAME: 1 row, 2 columns")
+    totals = sides([("a", old)], [("a", new)]).totals[0]
+    assert totals.old != totals.new
+
+
+@pytest.mark.parametrize("old, new", [("1234567890123.51", 1234567890122.51), ("3426.0284248424843", Decimal("3426.0284248424842484")),
+                                      ("0.30000000000001", 0.3)])
+def test_a_rounding_that_shows_is_said(old, new):
+    r = sides([("a", old)], [("a", new)])
+    assert cc.verdict(r) == (cc.SAME, "SAME but for the last digits of floating-point numbers: 1 row, 2 columns")
+    assert any("last digits of a floating-point number, taken as the same: 1, by" in n for n in r.notes)
+
+
+def test_a_rounding_that_does_not_show_is_not():
+    assert cc.verdict(sides([("a", "0.3"), ("b", "0.1")], [("a", 0.1 + 0.2), ("b", 0.1)]))[1] == "SAME: 2 rows, 2 columns"
+    assert cc.verdict(sides([("a", 0.1 + 0.2)], [("a", Decimal("0.3"))]))[1] == "SAME: 1 row, 2 columns"  # an Excel file's number
 
 
 def test_the_tolerance_is_said():
@@ -273,6 +301,70 @@ def test_a_file_that_is_not_a_table_is_refused(tmp_path, data, why):
 
 def test_lines_are_numbered_as_an_editor_does(tmp_path):
     assert read(tmp_path, b'a,b\n"x\ny",1\n\nz,2\n').lines == [2, 5]
+
+
+def test_a_row_whose_values_are_all_empty_is_a_row(tmp_path):
+    side = read(tmp_path, b"region,sum_amount\nN,10\n,\n\n")
+    assert side.rows == [("N", "10"), ("", "")] and side.lines == [2, 3] and "empty lines left out: 1" in side.notes
+    both = [("N", 10), (None, None)]
+    for whole in (False, True):
+        lone, pair = (c.compare(side, Side(["region", "sum_amount"], new), [REGION, AMOUNT], whole=whole) for new in (both[:1], both))
+        assert cc.verdict(lone)[0] == cc.DIFFERENT and lone.only_old == [(None, None)]
+        assert cc.verdict(pair)[0] == cc.SAME
+    assert read(tmp_path, b"a\n1\n\n2\n").rows == [("1",), (None,), ("2",)]  # of one column: an empty line may be its empty value
+
+
+def test_an_empty_row_in_a_sheet(tmp_path):
+    """In the middle it is a row; under the last one, it is only the rest of the sheet."""
+    book = openpyxl.Workbook()
+    for row in (["region", "sum_amount"], ["N", 10], [None, None], ["S", 5], [None, None], ["", None]):
+        book.active.append(row)
+    book.active["A9"].number_format = "0.00"
+    book.save(tmp_path / "old.xlsx")
+    side = c.read_file(tmp_path / "old.xlsx", 100)
+    assert side.rows == [("N", 10), (None, None), ("S", 5)] and any("empty rows at the end left out" in n for n in side.notes)
+    new = Side(["region", "sum_amount"], [("N", 10), ("S", 5)])
+    assert cc.verdict(c.compare(side, new, [REGION, AMOUNT], whole=True))[0] == cc.DIFFERENT
+
+
+def test_small_tables_against_a_plain_count_of_their_rows(tmp_path):
+    """Any table, written and read back: the same when, and only when, the two have the same rows as many times each."""
+    pick = random.Random(7)
+    values = {"region": [None, "", "a", "b", " a", "07"], "day": [None, date(2026, 3, 1), date(2026, 3, 2)],
+              "x": [None, 0, 1, Decimal("2.50"), Decimal("-0.01")], "y": [None, 0.5, 3.0]}
+    kinds = {"region": Kind.TEXT, "day": Kind.DAY, "x": Kind.NUMBER, "y": Kind.NUMBER}
+    seen = Counter()
+    for _ in range(4_000):
+        names = pick.sample(list(values), pick.randint(1, 4))
+        row = lambda names=names: tuple(pick.choice(values[n]) if pick.random() > .3 else None for n in names)
+        new = [row() for _ in range(pick.randint(0, 5))]
+        old = pick.sample(new, len(new))
+        change = pick.choice(["none", "none", "add", "empty", "drop", "one"])
+        if change in ("add", "empty"):
+            old.insert(pick.randint(0, len(old)), row() if change == "add" else (None,) * len(names))
+        elif change == "drop" and old:
+            old.pop()
+        elif change == "one" and old:
+            old[0] = row()
+        excel = pick.random() < .05
+        path = tmp_path / ("t.xlsx" if excel else "t.csv")
+        if excel:
+            book = openpyxl.Workbook()
+            for r in (names, *old):
+                book.active.append(r)
+            book.save(path)
+            while old and all(v in (None, "") for v in old[-1]):  # nothing tells them from the rest of the sheet
+                old.pop()
+        else:
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                csv.writer(f, delimiter=pick.choice(",;\t"), lineterminator=pick.choice(["\n", "\r\n"])).writerows([names, *old])
+        columns = [Column(n, (), kinds[n]) for n in names]
+        r = c.compare(c.read_file(path, 100), Side(names, new), columns, whole=True, how=Reading("."))
+        plain = [Counter(tuple(None if v == "" else v for v in t) for t in rows) for rows in (old, new)]
+        want = cc.DIFFERENT if plain[0] != plain[1] else cc.SAME if old else cc.NOT_PROVED
+        assert cc.verdict(r)[0] == want, (path.read_bytes() if not excel else old, new)
+        seen[want] += 1
+    assert min(seen.values()) > 100
 
 
 def test_a_file_past_the_limit_is_cut(tmp_path):
@@ -506,9 +598,64 @@ def test_nothing_is_shown_that_cannot_be_recorded(folder, warehouse_url, capsys,
     assert code == 2 and "nothing is shown" in said and "SAME" not in said and "total" not in said
 
 
-def test_the_report_s_own_limit_is_said(folder, warehouse_url, capsys):
+def test_the_report_s_own_limit_is_not_proved_until_it_is_meant(folder, warehouse_url, capsys):
     (folder / "orders.yml").write_text(REPORT.format(id="orders", extra="").replace(":skip", ":skip limit 1000"))
-    assert "it has a row limit" in run(capsys, folder, old_csv(folder, warehouse_url))[1]
+    old = old_csv(folder, warehouse_url)
+    code, said = run(capsys, folder, old)
+    assert code == 3 and "the report: its SQL has a row limit" in said and "--report-complete" in said
+    assert run(capsys, folder, old, "--report-complete")[0] == 0
+
+
+def test_the_limit_of_an_old_query_or_report_is_not_proved(folder, capsys):
+    """The first rows of the two match: what the limit left out was never seen."""
+    (folder / "old.sql").write_text(GROUPS + " order by 1, 2 limit 12")
+    code, said = run(capsys, folder, folder / "old.sql")
+    assert code == 3 and "old.sql: its SQL has a row limit" in said and "--old-complete" in said
+    assert run(capsys, folder, folder / "old.sql", "--old-complete")[0] == 0
+    (folder / "before.yml").write_text(REPORT.format(id="before", extra="").replace(":skip", ":skip limit 1000"))
+    assert run(capsys, folder, folder / "before.yml")[0] == 3
+    assert run(capsys, folder, folder / "before.yml", "--old-complete")[0] == 0
+    rows = "select region, order_date, amount, \"CreatedAt\" as at from (select *, row_number() over (order by order_id) i from sales.orders where region <> 'West')"
+    (folder / "old.sql").write_text(rows + " where i <= 100")  # a limit it does not see, but a count that looks like one
+    (folder / "orders.yml").write_text(REPORT.format(id="orders", extra="").replace(
+        "from sales.orders where region <> :skip", "from (select *, row_number() over (order by order_id) i from sales.orders where region <> :skip) where i <= 100"))
+    code, said = run(capsys, folder, folder / "old.sql", "--view", "detail")
+    assert code == 3 and "exactly 100 rows" in said
+
+
+def test_a_cut_that_was_read_is_not_settled_by_an_option(folder, warehouse_url, capsys, monkeypatch):
+    monkeypatch.setattr(cc.q, "MAX_GROUPS", 5)
+    old = old_csv(folder, warehouse_url, GROUPS + " order by 1, 2 limit 5")
+    assert run(capsys, folder, old, "--old-complete", "--report-complete")[0] == 3
+
+
+@pytest.mark.parametrize("sql, limited", [
+    ("select 1 limit 10", True), ("select 1\nLIMIT :n", True), ("select top 10 a from t", True), ("select top (:n) a from t", True),
+    ("select 1 fetch first 5 rows only", True), ("select 1 where rownum <= 5", True), ("select a from t tablesample bernoulli (1)", True),
+    ("select 'limit 10' as a -- limit 5", False), ('select "limit", stop, topic from t', False), ("select unlimited from t", False)])
+def test_row_limits_are_seen_in_sql(sql, limited):
+    assert cc.has_limit(sql) is limited
+
+
+def test_an_error_nobody_expected_is_not_a_difference(folder, warehouse_url, capsys, monkeypatch):
+    """Python would exit with 1."""
+    monkeypatch.setattr(cc.compare, "compare", lambda *a, **k: 1 / 0)
+    old, trail = old_csv(folder, warehouse_url), folder / "audit.jsonl"
+    code, said = run(capsys, folder, old, "--audit", str(trail))
+    assert code == 2 and "unexpected ZeroDivisionError: division by zero" in said
+    code, said = run(capsys, folder, old, "--show", "0")
+    assert code == 2 and "ZeroDivisionError" in said and "division" not in said
+    monkeypatch.setattr(cc.compare, "compare", lambda *a, **k: int("zorro"))
+    code, said = run(capsys, folder, old, "--show", "0")
+    assert code == 2 and "ValueError" in said and "zorro" not in said
+
+
+def test_a_number_past_all_numbers(folder, warehouse_url, capsys):
+    old = folder / "old.csv"
+    old.write_text("order_date,region,sum_amount\n2026-01-01,North,1e99999999999999999999\n")
+    code, said = run(capsys, folder, old)
+    assert code == 2 and "line 2, column sum_amount: not a number" in said
+    assert sides([("a", "1e5000")], [("a", Decimal("1e6000"))]).changed and sides([("a", "1e-5000")], [("a", 0)]).changed
 
 
 # --- a board with its own days ---

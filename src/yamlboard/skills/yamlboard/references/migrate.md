@@ -134,7 +134,7 @@ For each report, on the same closed period (last month, not today), with the sam
     - `--column "Net revenue=sum_amount"` pairs a renamed column, `--ignore COLUMN` leaves one out: say in `migration.md` which, and why.
     - `--by order_date:month --measure amount:sum --filter region=North` asks the report for the old question's grouping.
     - `--tolerance 0.005` is for an old tool that rounds to two decimals. Never raise it to hide a difference.
-    - `--old-complete` says that the file is not cut. Only when you know it.
+    - `--old-complete` says that the old side is not cut. Only when you know it. `--report-complete` says that the `limit` in the report's SQL is meant.
     - It prints values of the data. `--show 0` prints counts only.
    When the old question's SQL runs on the same database, put it in a `.sql` file in place of the export, its variables written `:start`.
 3. It counts the report's days and weeks as `board.yml` says, and prints which. `--timezone America/New_York` is the zone of the old file's times that name

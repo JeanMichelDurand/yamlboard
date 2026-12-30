@@ -73,7 +73,8 @@ Superset runs Jinja in the SQL only when `ENABLE_TEMPLATE_PROCESSING` is on. In 
 
 - **Watch the row limit.** In Superset 6.1 a chart without one of its own stops at 50,000 rows (`ROW_LIMIT`), and no query returns more than 100,000 (`SQL_MAX_ROW`), unless
   your administrator changed them. A file with a round number of rows is cut.
-- Or put the SQL of *View query* in a `.sql` file and compare with that, on the same database: take its `LIMIT` out.
+- Or put the SQL of *View query* in a `.sql` file and compare with that, on the same database. **Take its `LIMIT` out first**: Superset adds one to every query, and with it
+  the result is *not proved*.
 - A chart can show a cached result: refresh it first.
 
 ## Where this comes from

@@ -1367,7 +1367,9 @@ def _main(argv: list[str]) -> int:
     g.add_argument("--ignore", action="append", default=[], metavar="COLUMN", help="leave out a column of either side")
     g.add_argument("--tolerance", type=_tolerance, default=0.0, metavar="N", help="numbers this far apart are the same: 0.005 for "
                    "figures the old tool rounds to two decimals")
-    g.add_argument("--old-complete", action="store_true", help="the old file is whole, though its number of rows looks like a limit")
+    g.add_argument("--old-complete", action="store_true", help="the old side is whole, though its number of rows "
+                   "looks like a limit, or the limit of its SQL is meant")
+    g.add_argument("--report-complete", action="store_true", help="the row limit of the report's SQL is meant: a top 10, say")
     g = p.add_argument_group("how the old file is written")
     g.add_argument("--decimal", choices=[".", ","], help="its decimal mark (default: found from its numbers, or asked)")
     g.add_argument("--date-format", metavar="FORMAT", help="its dates, as Python writes them: '%%d/%%m/%%Y' (default: ISO, 2026-03-31)")
