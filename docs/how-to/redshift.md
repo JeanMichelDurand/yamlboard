@@ -1,5 +1,5 @@
 ---
-title: "Use Amazon Redshift with yamlboard"
+title: "Amazon Redshift with yamlboard"
 description: "Connect yamlboard to Amazon Redshift: the redshift extra, the URL, a read-only account, what differs from PostgreSQL, and what is not yet tested."
 ---
 

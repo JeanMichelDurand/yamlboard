@@ -1,5 +1,5 @@
 ---
-title: "Run several replicas on Kubernetes"
+title: "Kubernetes: run several replicas of the board"
 description: "Run two or more yamlboard replicas behind a load balancer: a Kubernetes example with sticky sessions, health checks, a read-only file system and secrets, and what a reader sees when a replica stops."
 ---
 

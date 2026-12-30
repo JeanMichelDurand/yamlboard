@@ -1,5 +1,5 @@
 ---
-title: "Show a report in your own web application"
+title: "Embed a report in your own web application"
 description: "Embed a yamlboard report or dashboard in another web application, Angular for example: its readers do not sign in again, and see the rows their rights and row-level security allow."
 ---
 

@@ -1,5 +1,5 @@
 ---
-title: "Chart the answer of a GraphQL API"
+title: "GraphQL API data in a report"
 description: "Call a GraphQL API from a yamlboard report: the query, its variables filled by the report's parameters, cursor paging with pageInfo, and errors in a 200 answer."
 ---
 

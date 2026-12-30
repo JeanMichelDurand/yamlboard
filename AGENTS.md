@@ -143,7 +143,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 
 ## Releases
 
-Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, merge to `main`, push a
+Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, date its section in
+`CHANGELOG.md` and bring the pins of README, `docs/` and `examples/` to it (`tests/test_docs.py` names those left behind), merge to `main`, push a
 tag `v<version>`. `release.yml` checks the tag, builds the wheel, the sdist and the executables, makes the GitHub
 release and uploads to PyPI (trusted publishing); once the repository variable `DOCKER_PUBLISH` is `true`, it also
 pushes the image to ghcr.io. Agents prepare the commit; a maintainer pushes and tags.

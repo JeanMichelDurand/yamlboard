@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from yamlboard import dialects
+from yamlboard.names import DIALECT_NAMES
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = sorted(p for p in (ROOT / "docs").rglob("*.md") if "design" not in p.relative_to(ROOT / "docs").parts)   # mkdocs.yml leaves design/ out
@@ -41,3 +42,42 @@ def test_the_social_preview_card_lists_every_database():
     card = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(card)
     assert len(card.DATABASES) == len(dialects.Dialect.__subclasses__())
+
+
+# How the README and the docs' home page name each dialect: a new one fails here until both pages have it.
+DATABASES = {
+    "bigquery": "BigQuery", "clickhousedb": "ClickHouse", "databricks": "Databricks SQL", "duckdb": "DuckDB", "mariadb": "MariaDB",
+    "mssql": "SQL Server", "mysql": "MySQL", "oracle": "Oracle", "postgresql": "PostgreSQL", "redshift": "Amazon Redshift",
+    "snowflake": "Snowflake", "sqlite": "SQLite", "trino": "Trino",
+}
+
+
+def test_the_readme_and_the_home_page_list_every_database():
+    assert set(DATABASES) == set(DIALECT_NAMES)
+    lists = []
+    for name, start in (("README.md", "**Databases:** "), ("docs/index.md", "- **Your database and your files.** ")):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert start in text, f"{name}: no list of databases ({start!r})"
+        lists.append(" ".join(text.split(start, 1)[1].split("[what was tested", 1)[0].split()))
+        listed = lists[-1].split(". ", 1)[0]     # the list, not the sentence on what was not run on a real service
+        assert not [d for d in DATABASES.values() if d not in listed], f"{name}: {listed}"
+    assert lists[0] == lists[1], "the README and docs/index.md do not say the same"
+
+
+PIN = re.compile(r"ghcr\.io/jeanmicheldurand/yamlboard:v?(\d[\w.]*)|JeanMichelDurand/yamlboard@v(\d[\w.]*)"
+                 r"|yamlboard(?:\[[\w,]+\])?==(\d[\w.]*)")
+
+
+def test_the_pinned_versions_are_the_last_release():
+    """What a reader copies installs the last version with a date in CHANGELOG.md: the release's pull request dates that
+    section, and updates the pins with it."""
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    released = re.findall(r"^## (\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)$", changelog, re.MULTILINE)
+    latest = max(released, key=lambda v: tuple(map(int, v.split("."))))
+    files = [ROOT / "README.md", *PAGES, *(p for p in sorted((ROOT / "examples").rglob("*"))
+                                            if p.is_file() and (p.suffix in {".md", ".yml", ".yaml", ".txt", ".toml"} or p.name == "Dockerfile"))]
+    pins = [(f"{path.relative_to(ROOT)}:{n}", "".join(m.groups(default="")).rstrip("."))
+            for path in files for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) for m in PIN.finditer(line)]
+    assert len(pins) >= 5, f"the pins are no longer found: {pins}"
+    old = [f"{where} ({version})" for where, version in pins if version != latest]
+    assert not old, f"pins that are not {latest}: {', '.join(old)}"

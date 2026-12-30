@@ -8,8 +8,15 @@
 
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
 what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
-fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, Amazon Redshift (not yet run on a real service), ClickHouse, Trino and SQLite: CSV,
-Parquet, JSON and log files included.
+fields the report allows, and nothing else. Open-source (MIT), Python.
+
+**Databases:** DuckDB (CSV, Parquet, JSON and log files included), PostgreSQL, Snowflake, Databricks SQL, BigQuery,
+SQL Server/Azure SQL, Oracle, MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino and SQLite. Snowflake, Databricks SQL, BigQuery,
+SQL Server and Redshift have not been run on a real service yet:
+[what was tested on each](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/datasources/).
+
+**For AI agents:** `yamlboard assistant --for claude` (or `codex`, `copilot`, `kiro`, `coco`, `genie`) writes the instructions into your project.
+The documentation's index for them is [llms.txt](https://jeanmicheldurand.github.io/yamlboard/llms.txt).
 
 ![A YAML report goes in, a dashboard comes out: the dev app edits a report, the board draws it, a JSON file lays out a dashboard](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/demo.gif)
 
@@ -51,11 +58,12 @@ temporary folder and takes a few seconds.
 
 ### Docker
 
-An image of the board, for amd64 and arm64, with every extra, runs as a user that is not root:
+An image of the board, for amd64 and arm64, runs as a user that is not root. The drivers of Databricks, BigQuery, Redshift and SQL Server
+are left out ([how to add them](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/)):
 
 ```bash
 docker run -d -p 8501:8501 -v "$PWD/reports:/reports:ro" -v yamlboard-logs:/app/logs \
-  ghcr.io/jeanmicheldurand/yamlboard:1.6.0
+  ghcr.io/jeanmicheldurand/yamlboard:1.13.0
 ```
 
 Mounts, Compose, sign-in secrets and the health check: [Run in Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/).
@@ -89,7 +97,7 @@ annotates each error on its file.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: JeanMichelDurand/yamlboard@v1.6.0
+- uses: JeanMichelDurand/yamlboard@v1.13.0
   with:
     reports: reports
     extras: postgres,auth            # your database's driver; auth reads access.yml
@@ -182,6 +190,7 @@ The other databases' tests, the containers they use and the release steps are in
 
 [CONTRIBUTING.md](CONTRIBUTING.md) (setup, tests, commits), [ROADMAP.md](ROADMAP.md) (what comes next),
 [SECURITY.md](SECURITY.md) (report a vulnerability privately), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+You use yamlboard? Add yourself to [ADOPTERS.md](ADOPTERS.md).
 The repository's social preview card is built by `docs/images/social_preview.py`.
 
 ## License

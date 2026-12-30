@@ -1,5 +1,5 @@
 ---
-title: "Reuse SQL with snippets"
+title: "SQL snippets shared by several reports"
 description: "Write a piece of SQL once and insert it in several yamlboard reports: snippets in the report file or in snippets/*.sql, with arguments."
 ---
 

@@ -1,5 +1,5 @@
 ---
-title: "Import from Metabase or Redash"
+title: "Metabase and Redash: import their SQL questions"
 description: "yamlboard import turns the saved SQL questions of Metabase and Redash into draft reports, with their variables as bound parameters, and lists what it cannot convert."
 ---
 

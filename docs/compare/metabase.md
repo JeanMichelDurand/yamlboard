@@ -1,5 +1,5 @@
 ---
-title: "yamlboard and Metabase"
+title: "Metabase and yamlboard compared"
 description: "Metabase is a business intelligence server with a graphical query builder; yamlboard serves SQL reports declared in YAML. How they differ and when to choose which."
 ---
 

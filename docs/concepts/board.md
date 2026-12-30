@@ -1,5 +1,5 @@
 ---
-title: "The board"
+title: "The board: what readers see and can do"
 description: "What readers see on the yamlboard board: parameters and periods, chart, pivot and detail views, filters by click, saved views, downloads, caching and the page address."
 ---
 

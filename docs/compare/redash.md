@@ -1,5 +1,5 @@
 ---
-title: "yamlboard and Redash"
+title: "Redash and yamlboard compared"
 description: "Redash is a SQL query editor with visualisations and dashboards; yamlboard serves SQL reports declared in YAML, with permissions per column. How they differ and when to choose which."
 ---
 
@@ -23,7 +23,7 @@ migrates one of its reports to Redash: two queries, a chart and a dashboard, cre
 
 ## Choose Redash when
 
-- Your sources go beyond yamlboard's six databases and files.
+- Your sources go beyond the databases and files listed above.
 - Analysts write SQL and share the result as a query with a chart, without a file and a pull request in between.
 
 ## Choose yamlboard when

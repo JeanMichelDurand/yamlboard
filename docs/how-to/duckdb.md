@@ -1,5 +1,5 @@
 ---
-title: "Use DuckDB and data files with yamlboard"
+title: "DuckDB and data files with yamlboard"
 description: "Report on a DuckDB database file, or on CSV, Parquet and JSON files, with yamlboard: the datasource, read-only files and a report that reads a file."
 ---
 

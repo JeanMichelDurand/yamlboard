@@ -1,5 +1,5 @@
 ---
-title: "Run yamlboard in Docker"
+title: "Docker: run the board from an image"
 description: "Run the yamlboard board from a container image for amd64 and arm64: mounts for reports, sign-in secrets and logs, a Compose file, health check and building the image."
 ---
 
@@ -19,7 +19,7 @@ docker run -d --name yamlboard -p 8501:8501 \
   -v "$PWD/.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro" \
   -v yamlboard-logs:/app/logs \
   -e PGPASSWORD \
-  ghcr.io/jeanmicheldurand/yamlboard:1.6.0
+  ghcr.io/jeanmicheldurand/yamlboard:1.13.0
 ```
 
 | In the container | What goes there |
@@ -33,7 +33,7 @@ docker run -d --name yamlboard -p 8501:8501 \
 ```yaml
 services:
   yamlboard:
-    image: ghcr.io/jeanmicheldurand/yamlboard:1.6.0
+    image: ghcr.io/jeanmicheldurand/yamlboard:1.13.0
     ports: ["8501:8501"]
     environment:
       PGPASSWORD: ${PGPASSWORD}

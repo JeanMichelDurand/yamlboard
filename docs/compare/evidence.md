@@ -1,5 +1,5 @@
 ---
-title: "yamlboard and Evidence"
+title: "Evidence and yamlboard compared"
 description: "Evidence builds a static site from Markdown pages with SQL; yamlboard serves interactive SQL reports declared in YAML. How they differ and when to choose which."
 ---
 

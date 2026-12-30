@@ -1,5 +1,5 @@
 ---
-title: "Use Oracle Database with yamlboard"
+title: "Oracle Database with yamlboard"
 description: "Connect yamlboard to Oracle Database 12c or later without an Oracle client: the oracle extra, the service-name URL and upper-case name folding."
 ---
 
