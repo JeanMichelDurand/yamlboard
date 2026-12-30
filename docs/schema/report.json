@@ -3378,6 +3378,34 @@
       "title": "Description",
       "type": "string"
     },
+    "owner": {
+      "default": "",
+      "description": "Who answers for the report, shown under its title to every reader who sees it",
+      "title": "Owner",
+      "type": "string"
+    },
+    "tags": {
+      "default": [],
+      "description": "Words to find it by: the sidebar filters the reports on them, any case",
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "deprecated": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "default": false,
+      "description": "`true`, or a text saying what to use instead: the report shows a warning and goes last in the list. It still opens",
+      "title": "Deprecated"
+    },
     "active": {
       "default": true,
       "description": "`false` hides the report",

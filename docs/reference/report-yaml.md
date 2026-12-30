@@ -16,6 +16,9 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `id` | text | required | The report's identifier: dashboards and saved views name it |
 | `title` | text | required | Its name in the sidebar and on its page |
 | `description` | text | none | A line under the title |
+| `owner` | text | none | Who answers for the report, shown under its title to every reader who sees it |
+| `tags` | list of text | none | Words to find it by: the sidebar filters the reports on them, any case |
+| `deprecated` | boolean or text | `false` | `true`, or a text saying what to use instead: the report shows a warning and goes last in the list. It still opens |
 | `active` | boolean | `true` | `false` hides the report (also read as `actif`) |
 | `datasource` | text | `default` | A connection's name in `datasources.yml`; not with `sources` |
 | `sources` | mapping of text to [sources.NAME](#sources) | none | Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table |

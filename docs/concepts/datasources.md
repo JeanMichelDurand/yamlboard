@@ -25,6 +25,40 @@ maria: "mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/warehouse"   # m
 lite: "sqlite:///data/app.sqlite"
 ```
 
+## Secrets from files
+
+`${file:/run/secrets/pgpassword}` reads a file in place of a variable. Docker and Kubernetes mount secrets that way:
+
+```yaml
+pg: "postgresql+psycopg://reporting:${file:/run/secrets/pgpassword}@db:5432/warehouse"
+```
+
+It works wherever `${VAR}` does: `datasources.yml`, an [API](../how-to/rest-api.md)'s settings and
+[`channels.yml`](../how-to/alert-channels.md).
+
+- Write the whole path. The file holds the value alone, in UTF-8 and 64 KB at most; one line end is dropped.
+- In a URL's login or options, the file holds the password **as it is**, not percent-encoded: yamlboard encodes it. A
+  file can also hold a whole URL, written as in `datasources.yml` (`pg: "${file:/run/secrets/pg_url}"`).
+- The file is read each time its value is used, so a changed secret applies from the next query, without a restart. A
+  database query that is running keeps its connection.
+- The run log and error messages show `${file:/run/secrets/pgpassword}` in place of the value. `yamlboard validate` does
+  not read it.
+
+### From a cloud vault
+
+yamlboard calls no vault itself. On Kubernetes, these tools write a vault's secrets as files, which `${file:}` reads. The
+table comes from their documentation: yamlboard was not tried with them.
+
+| Tool | Where the file is |
+|---|---|
+| [External Secrets Operator](https://external-secrets.io/latest/api/externalsecret/) | It keeps a Kubernetes Secret up to date: mount that Secret as a volume, each key is a file |
+| [Secrets Store CSI Driver](https://secrets-store-csi-driver.sigs.k8s.io/topics/secret-auto-rotation) | In the volume you mount, `/mnt/secrets-store` in its examples. It updates a file only when its rotation is turned on |
+| [Vault Agent Injector](https://developer.hashicorp.com/vault/docs/deploy/kubernetes/injector/annotations) | `/vault/secrets/<name>`. Set the `agent-inject-template-<name>` annotation so that the file holds the value alone |
+
+Mount the whole volume, not one file with `subPath`: such a file is not updated when the secret changes.
+
+## APIs
+
 An API has an address and a sign-in in place of a URL:
 
 ```yaml
@@ -32,6 +66,8 @@ crm:
   api: https://crm.example.com/v2
   auth: {type: bearer, token: "${CRM_TOKEN}"}
 ```
+
+## Databases
 
 Each database but DuckDB and SQLite needs its driver, an extra of the package. Connect with a **read-only
 account**: yamlboard rolls back every transaction, but the report SQL runs as written.

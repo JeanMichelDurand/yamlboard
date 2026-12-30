@@ -110,6 +110,7 @@ Inputs, secrets and a complete workflow:
   [datasources](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/datasources/),
   [sign-in and rights](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/),
   [row-level security](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/row-level-security/),
+  [the security guide](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/security/),
   [the dev app](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/dev-app/).
 - How-to guides: DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle,
   MariaDB/MySQL and SQLite,

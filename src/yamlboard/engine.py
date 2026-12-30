@@ -23,7 +23,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, times, xlsx
+from yamlboard import logs, refs, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import ApiSource, held, hide
@@ -82,7 +82,7 @@ class LimitedUrl(str):
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement, a source.
 DB_ERRORS = (SQLAlchemyError, pd.errors.DatabaseError, SourceError)
 T = TypeVar("T")
-_ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ENV, _placeholders, _restore = refs.REF, refs.mask, refs.restore
 # A URL's password (``scheme://user:PW@``) and query string (``?Q``): where its secrets go.
 _SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
 # A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
@@ -108,7 +108,7 @@ _FILE_LOCKS: dict[str, threading.Lock] = {}
 _SHOWN: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
 # The seconds a statement may take on an engine (``timeout``), of those that have a limit.
 _LIMITS: weakref.WeakKeyDictionary[Engine, int] = weakref.WeakKeyDictionary()
-# Every value a ``${VAR}`` expanded to, and its name: ``redact`` takes them out of a message.
+# Every value a ``${VAR}`` or a ``${file:}`` expanded to, and its name: ``redact`` takes them out of a message.
 _SECRETS: dict[str, str] = {}
 _WANTED = threading.local()
 # An Excel datasource's sheets as ``xlsx.open_steps`` found them, for the file as it was (path, mtime, size): checking
@@ -154,16 +154,10 @@ def sql_text(sql: str) -> TextClause:
     return text("".join([*out, code(sql[last:])]))
 
 
-def expand_env(url: str) -> str:
-    """Replace ``${VAR}`` with the environment variable, so credentials stay out of the file."""
-
-    def sub(m: re.Match[str]) -> str:
-        try:
-            return os.environ[m.group(1)]
-        except KeyError:
-            raise ValueError(f"environment variable {m.group(1)} is not set") from None
-
-    return _ENV.sub(sub, url)
+def expand_env(url: str, seen: dict[str, str] | None = None) -> str:
+    """Replace ``${VAR}`` and ``${file:/path}`` with their values (``refs``), so credentials stay out of the file.
+    ``seen`` gets each value."""
+    return refs.expand(url, seen)
 
 
 def redact(message: str) -> str:
@@ -180,23 +174,6 @@ def redact(message: str) -> str:
         if value in api:
             message = hide(message, {value: api[value]})
     return message
-
-
-def _placeholders(url: str) -> tuple[str, dict[str, str]]:
-    """``url`` with each ``${VAR}`` as a plain token that URL parsing and encoding leave as is, and the way back."""
-    back: dict[str, str] = {}
-
-    def token(m: re.Match[str]) -> str:
-        back[f"ybvar{len(back)}x{m.group(1)}"] = m.group(0)
-        return f"ybvar{len(back) - 1}x{m.group(1)}"
-
-    return _ENV.sub(token, url), back
-
-
-def _restore(text_: str, back: dict[str, str]) -> str:
-    for tok in sorted(back, key=len, reverse=True):
-        text_ = text_.replace(tok, back[tok])
-    return text_
 
 
 def _misread_password(url: str) -> bool:
@@ -276,18 +253,27 @@ def _secret_names(url: str) -> set[str]:
     """The ``${VAR}`` names in the URL's password or query string: a host, a port or a path is no secret, and
     redacting those would rewrite unrelated text (a port 1 in "LINE 1"). Read from the text, as a ``${VAR}``
     port would not parse."""
-    m = _SECRET_PARTS.match(url)
-    return set(_ENV.findall((m.group("pw") or "") + "?" + (m.group("q") or ""))) if m else set(_ENV.findall(url))
+    masked, back = _placeholders(url)  # a file's path has a / and a : of its own
+    m = _SECRET_PARTS.match(masked)
+    parts = (m.group("pw") or "") + "?" + (m.group("q") or "") if m else masked
+    return {ref[2:-1] for token, ref in back.items() if token in parts}
 
 
-def _remember_secrets(url: str | ApiSource) -> None:
-    """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded."""
+def _remember_secrets(url: str | ApiSource, values: Mapping[str, str] | None = None) -> None:
+    """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded. One that is
+    a whole URL: its password too. ``values``: what the URL was expanded with; none, they are read."""
     if isinstance(url, ApiSource):
         url.remember()
         return
     for name in _secret_names(url):
-        if value := os.environ.get(name):
-            for form in {value, unquote(value), unquote_plus(value), quote(value, safe=""), quote_plus(value)}:
+        if not (value := refs.get(name) if values is None else values.get(name)):
+            continue
+        found = {value}
+        if "://" in value:
+            with suppress(Exception):  # not a URL after all
+                found.add(str(make_url(value).password or value))
+        for text_ in found:
+            for form in {text_, unquote(text_), unquote_plus(text_), quote(text_, safe=""), quote_plus(text_)}:
                 _SECRETS[form] = name
 
 
@@ -295,12 +281,13 @@ def engine_for(url: str) -> Engine:
     """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded, and per ``timeout``
     (``LimitedUrl``).
 
-    Cached on the expanded URL: a variable changed since the last call builds a new engine. An error while
+    Cached on the expanded URL: a variable or a file changed since the last call builds a new engine. An error while
     building it quotes no secret (``redact``) and chains no exception that did; its type stays. Nor does an error
     while connecting quote a part of a password that is not percent-encoded (``_misread_password``).
     """
-    _remember_secrets(url)
-    full = expand_env(url)
+    values: dict[str, str] = {}
+    full = expand_env(url, values)
+    _remember_secrets(url, values)  # the values used: a file may change before it is read again
     try:
         engine = _engine(full, limit) if (limit := getattr(url, "timeout", None)) else _engine(full)
     except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
