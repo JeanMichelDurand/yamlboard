@@ -47,6 +47,8 @@ jobs:
           yamlboard test examples/sources $period
           yamlboard validate examples/api       # REST and GraphQL sources: placeholders, no request is sent
           yamlboard sql examples/api/ticket_time.yml
+          yamlboard validate examples/neo4j
+          yamlboard validate examples/arangodb
           yamlboard validate examples/project-activity   # the report pack, then its data tests and its alerts
           yamlboard test examples/project-activity $period
           yamlboard alert examples/project-activity --dry-run
@@ -165,6 +167,57 @@ jobs:
           YAMLBOARD_TEST_MARIADB_URL: mysql+pymysql://yb:yb@127.0.0.1:3307/yb
         run: python -m pytest -m db -k mariadb -rs
 
+  neo4j:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["neo4j:5.26-community", "neo4j:2026.11-community"]
+    services:
+      neo4j:
+        image: ${{ matrix.image }}
+        env:
+          NEO4J_AUTH: neo4j/yamlboard
+        ports: ["7474:7474"]
+        options: >-
+          --health-cmd "wget -q -O - http://127.0.0.1:7474" --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      YAMLBOARD_TEST_NEO4J_URL: http://neo4j:yamlboard@127.0.0.1:7474
+      YAMLBOARD_TEST_REQUIRE: neo4j
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install . pytest
+      - run: python -m pytest -m db -k neo4j -rs
+
+  arangodb:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["arangodb:3.11", "arangodb:3.12"]
+    services:
+      arangodb:
+        image: ${{ matrix.image }}
+        env:
+          ARANGO_ROOT_PASSWORD: yamlboard
+        ports: ["8529:8529"]
+        options: >-
+          --health-cmd "wget -q -O - http://root:yamlboard@127.0.0.1:8529/_api/version" --health-interval 5s
+          --health-timeout 5s --health-retries 30
+    env:
+      YAMLBOARD_TEST_ARANGODB_URL: http://root:yamlboard@127.0.0.1:8529
+      YAMLBOARD_TEST_REQUIRE: arangodb
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install . pytest
+      - run: python -m pytest -m db -k arangodb -rs
+
   # Oracle Free in its own job: its image is the largest (6.5 GB unpacked, README, measured 2026-12-23) and the
   # slowest to start, so it runs beside the others rather than holding them up.
   oracle:
@@ -257,7 +310,7 @@ jobs:
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test, floor, databases, oracle, trino, browser, replicas, docs]
+    needs: [lint, test, floor, databases, oracle, trino, neo4j, arangodb, browser, replicas, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

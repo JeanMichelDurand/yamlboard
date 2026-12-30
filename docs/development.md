@@ -14,7 +14,8 @@ uv run yamlboard validate examples/reports
 
 A test that needs a database server is marked `@pytest.mark.db("postgres")` (or `timescale`, `mariadb`, `oracle`, `clickhouse`, `trino`, `snowflake`) and
 skips unless that server's URL is set: `YAMLBOARD_TEST_PG_URL`, `YAMLBOARD_TEST_TIMESCALE_URL`, `YAMLBOARD_TEST_MARIADB_URL`,
-`YAMLBOARD_TEST_ORACLE_URL`, `YAMLBOARD_TEST_CLICKHOUSE_URL`, `YAMLBOARD_TEST_TRINO_URL`, `YAMLBOARD_TEST_SNOWFLAKE_URL`. `tests/test_sql_databases.py` runs the same report on
+`YAMLBOARD_TEST_ORACLE_URL`, `YAMLBOARD_TEST_CLICKHOUSE_URL`, `YAMLBOARD_TEST_TRINO_URL`, `YAMLBOARD_TEST_SNOWFLAKE_URL`,
+`YAMLBOARD_TEST_NEO4J_URL`, `YAMLBOARD_TEST_ARANGODB_URL`. `tests/test_sql_databases.py` runs the same report on
 SQLite and on each of them; `-m db` selects the marked tests only. `YAMLBOARD_TEST_REQUIRE=postgres,mariadb` makes a
 missing URL a failure instead of a skip, as CI does. PostgreSQL, MariaDB, Oracle, ClickHouse and Trino run in
 containers (images measured 2026-12-23: MariaDB 0.5 GB, Oracle Free 6.5 GB; 2026-12-30: ClickHouse 1.2 GB):
@@ -30,13 +31,17 @@ docker run -d --name yb-oracle -p 127.0.0.1:51521:1521 -e ORACLE_PASSWORD=yb -e 
 docker run -d --name yb-clickhouse -p 127.0.0.1:58123:8123 -e CLICKHOUSE_DB=yb -e CLICKHOUSE_USER=yb \
   -e CLICKHOUSE_PASSWORD=yb -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 clickhouse/clickhouse-server:26.8
 docker run -d --name yb-trino -p 127.0.0.1:58080:8080 trinodb/trino:484
+docker run -d --name yb-neo4j -p 127.0.0.1:57474:7474 -e NEO4J_AUTH=neo4j/yamlboard neo4j:2026-community
+docker run -d --name yb-arangodb -p 127.0.0.1:58529:8529 -e ARANGO_ROOT_PASSWORD=yamlboard arangodb:3.12
 YAMLBOARD_TEST_PG_URL=postgresql+psycopg://postgres:yb@127.0.0.1:55432/postgres \
 YAMLBOARD_TEST_TIMESCALE_URL=postgresql+psycopg://postgres:yb@127.0.0.1:55433/postgres \
 YAMLBOARD_TEST_MARIADB_URL=mariadb+pymysql://yb:yb@127.0.0.1:53306/yb \
 YAMLBOARD_TEST_ORACLE_URL='oracle+oracledb://yb:yb@127.0.0.1:51521/?service_name=FREEPDB1' \
 YAMLBOARD_TEST_CLICKHOUSE_URL=clickhousedb://yb:yb@127.0.0.1:58123/yb \
 YAMLBOARD_TEST_TRINO_URL=trino://yb@127.0.0.1:58080/memory/default \
-YAMLBOARD_TEST_REQUIRE=postgres,timescale,mariadb,oracle,clickhouse,trino \
+YAMLBOARD_TEST_NEO4J_URL=http://neo4j:yamlboard@127.0.0.1:57474 \
+YAMLBOARD_TEST_ARANGODB_URL=http://root:yamlboard@127.0.0.1:58529 \
+YAMLBOARD_TEST_REQUIRE=postgres,timescale,mariadb,oracle,clickhouse,trino,neo4j,arangodb \
   uv run pytest -m db
 ```
 
@@ -48,7 +53,9 @@ YAMLBOARD_TEST_REQUIRE=postgres,timescale,mariadb,oracle,clickhouse,trino \
 CI (`tests`) runs on every push and pull request: the lint; the tests on Python 3.10, 3.13 and 3.14 with DuckDB 1.x, and on
 Python 3.13 with DuckDB 2.x; the tests on Python 3.10 with every dependency at the lowest version `pyproject.toml`
 allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreSQL 17, TimescaleDB 2.32, MariaDB 11.4 and ClickHouse 26.8 as service
-containers, MariaDB's again on MySQL 8.4, and on Oracle Free 23 and Trino 484 in a job each; and `mkdocs build --strict` on these docs. Snowflake has no
+containers, MariaDB's again on MySQL 8.4, on Oracle Free 23 and Trino 484 in a job each, on Neo4j 5.26 and 2026.11 in another (its tests delete
+the whole graph first), and on ArangoDB 3.11 and 3.12 (they replace the collections `service` and `calls`, and the user
+`yb_reporting`); and `mkdocs build --strict` on these docs. Snowflake has no
 container: the `nightly` workflow runs its tests once a day on the account in the repository secret
 `YAMLBOARD_TEST_SNOWFLAKE_URL`; while that secret is not set, its job is skipped and the run says "Snowflake: NOT TESTED". The tests drop and
 create a table `yb_orders` in the URL's schema: give them a scratch schema. Those of the DBA pack (`tests/test_dba_pack.py`) go

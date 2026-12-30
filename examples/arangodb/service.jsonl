@@ -1,0 +1,8 @@
+{"_key": "shop", "name": "shop", "kind": "site", "team": "web"}
+{"_key": "back-office", "name": "back-office", "kind": "site", "team": "web"}
+{"_key": "orders", "name": "orders", "kind": "service", "team": "sales"}
+{"_key": "prices", "name": "prices", "kind": "service", "team": "sales"}
+{"_key": "payments", "name": "payments", "kind": "service", "team": "finance"}
+{"_key": "invoices", "name": "invoices", "kind": "service", "team": "finance"}
+{"_key": "orders-db", "name": "orders-db", "kind": "database", "team": "sales"}
+{"_key": "ledger-db", "name": "ledger-db", "kind": "database", "team": "finance"}

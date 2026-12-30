@@ -1,0 +1,45 @@
+# A graph read from ArangoDB (docs/how-to/arangodb.md), drawn as one: a row per relationship.
+id: service_calls
+title: What a service depends on
+description: The services reached from one of them, call after call, and how often each is called
+parameters:
+  - {name: start, label: From, required: true, default: shop}
+  - {name: day, label: Calls that exist on, type: date, required: true, default: "2026-12-01"}
+  - {name: team, label: Only services of the team}
+sources:
+  calls:
+    datasource: graph
+    request:
+      aql: |
+        WITH service
+        FOR first IN service
+          FILTER first.name == @start
+          FOR called, c, path IN 1..7 OUTBOUND first calls
+            FILTER c.since <= @day AND (@team == null OR called.team == @team)
+            LET caller = path.vertices[-2]
+            RETURN DISTINCT {source: caller.name, source_kind: caller.kind, target: called.name,
+                             target_kind: called.kind, team: called.team, per_minute: c.per_minute, since: c.since}
+      params: {start: ":start", day: ":day", team: ":team"}
+      optional: [team]
+      fields:
+        source: {path: source, type: string}
+        source_kind: {path: source_kind, type: string}
+        target: {path: target, type: string}
+        target_kind: {path: target_kind, type: string}
+        team: {path: team, type: string}
+        per_minute: {path: per_minute, type: integer}
+        since: {path: since, type: date}
+sql: select * from calls
+result_columns:
+  - {name: source, label: From, filterable: true, groupable: true}
+  - {name: source_kind, label: Kind, filterable: true, groupable: true, colors: {site: "#4e79a7", service: "#f28e2b", database: "#59a14f"}}
+  - {name: target, label: To, filterable: true, groupable: true}
+  - {name: target_kind, label: Kind called, filterable: true, groupable: true, colors: {site: "#4e79a7", service: "#f28e2b", database: "#59a14f"}}
+  - {name: team, label: Team called, filterable: true, groupable: true}
+  - {name: per_minute, label: Calls per minute, type: integer, measures: [sum]}
+  - {name: since, label: Since, type: date}
+graph: {source: source, target: target, source_kind: source_kind, target_kind: target_kind}
+view:
+  rows: [target]
+  measures: [{field: per_minute, aggregation: sum}]
+  chart: bar
