@@ -18,11 +18,11 @@ MONTHS = pd.to_datetime(["2026-03-01", "2026-04-01", "2026-03-01", "2026-04-01"]
     (Grain.DAY, "2026-03-01"), (Grain.HOUR, "2026-03-01 00:00"),
 ])
 def test_period_label(grain, expected):
-    assert times.period_label(pd.Series(MONTHS[:1]), grain).tolist() == [expected]
+    assert times.period_label(pd.Series(MONTHS[:1]), grain, 0, None).tolist() == [expected]
 
 
 def test_period_label_of_an_empty_value():
-    assert times.period_label(pd.Series([MONTHS[0], pd.NaT]), "month").tolist() == ["2026-03", "(empty)"]
+    assert times.period_label(pd.Series([MONTHS[0], pd.NaT]), "month", 0, None).tolist() == ["2026-03", "(empty)"]
 
 
 @pytest.fixture

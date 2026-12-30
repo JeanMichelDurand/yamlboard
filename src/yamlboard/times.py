@@ -263,14 +263,14 @@ _PERIOD_FORMATS = {"minute": "%Y-%m-%d %H:%M", "hour": "%Y-%m-%d %H:00", "day": 
                    "year": "%Y"}
 
 
-def period_label(values: pd.Series, grain: Any, first_day: int = 0, zone: str | None = None) -> pd.Series:
+def period_label(values: pd.Series, grain: Any, first_day: int, zone: str | None) -> pd.Series:
     """Each value as the period of ``grain`` it starts (UTC): ``2026-03``, ``2026-W10`` (ISO), ``2026-Q1``… A week that
     starts on another day than Monday (``first_day``: 0) has no such name: its first day, ``2026-03-01``.
 
     The labels sort in time order as text, so a chart can put the periods on a band axis, one per bar.
     An empty value is ``(empty)``. ``zone``: an hour or a minute is written as the clock there shows it, the second of two
     with its offset, ``2026-10-25 02:00 +01:00``: it still comes after the first, and before 03:00. A day or longer is
-    already named there (``period_start``).
+    already named there (``period_start``). No default: a call that forgets it would write an hour of UTC, with no error.
     """
     import pandas as pd
 

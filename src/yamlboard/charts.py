@@ -472,12 +472,14 @@ def _numeric(unit: alt.Chart, chart: Any, field: str) -> bool:
     return pd.api.types.is_numeric_dtype(data[field]) and not pd.api.types.is_bool_dtype(data[field])
 
 
-def _text(values: pd.Series, temporal: bool, grain: Grain | None, first_day: int | None = None, zone: str | None = None) -> pd.Series:
+def _text(values: pd.Series, temporal: bool, grain: Grain | None, first_day: int | None = None, zone: Any = ...) -> pd.Series:
     """Values as a legend shows them, the keys of their colours: a period of a grouped date, else the value. ``zone``: the
-    field's (``FieldDef.zone``)."""
+    field's (``FieldDef.zone``), which a date cannot leave out: it would be written in UTC, with no error."""
+    if temporal and grain and first_day is None:
+        raise TypeError("a period's name needs the first day of the board's week (`report.first_day`)")
+    if temporal and zone is ...:
+        raise TypeError("a date's text needs the time zone of its field (`FieldDef.zone`, None for UTC)")
     if temporal and grain:
-        if first_day is None:
-            raise TypeError("a period's name needs the first day of the board's week (`report.first_day`)")
         return times.period_label(values, grain, first_day, zone)
     if temporal and zone:
         values = times.on_clock(values, zone)

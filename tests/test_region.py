@@ -176,14 +176,25 @@ def test_python_s_weeks(first):
 
 def test_a_week_is_named_by_its_first_day_unless_that_is_monday():
     values = pd.Series([datetime(2026, 3, 1, 8), datetime(2026, 3, 2), pd.NaT])
-    assert times.period_label(values, "week").tolist() == ["2026-W09", "2026-W10", "(empty)"]
-    assert times.period_label(values, "week", SUNDAY).tolist() == ["2026-03-01", "2026-03-01", "(empty)"]
-    assert times.period_label(values, "month", SUNDAY).tolist() == ["2026-03", "2026-03", "(empty)"]
+    assert times.period_label(values, "week", 0, None).tolist() == ["2026-W09", "2026-W10", "(empty)"]
+    assert times.period_label(values, "week", SUNDAY, None).tolist() == ["2026-03-01", "2026-03-01", "(empty)"]
+    assert times.period_label(values, "month", SUNDAY, None).tolist() == ["2026-03", "2026-03", "(empty)"]
 
 
 def test_a_name_without_the_board_s_week_is_refused():
     with pytest.raises(TypeError, match="first_day"):
         charts._text(pd.Series([datetime(2026, 3, 1)]), True, Grain.WEEK)
+
+
+def test_a_date_s_text_without_its_zone_is_refused():
+    """Forgotten, it would write an hour of UTC on a board of another zone."""
+    day = pd.Series([datetime(2026, 3, 1)])
+    for grain in (None, Grain.HOUR):
+        with pytest.raises(TypeError, match="zone"):
+            charts._text(day, True, grain, 0)
+    with pytest.raises(TypeError, match="zone"):
+        times.period_label(day, "hour", 0)
+    assert charts._text(pd.Series(["a"]), False, None).tolist() == ["a"]
 
 
 # --- the weeks, in SQL ------------------------------------------------------------------------------------------------

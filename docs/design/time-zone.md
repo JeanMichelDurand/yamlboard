@@ -1,6 +1,6 @@
 # The time zone of a board
 
-Status: accepted, 2026-12-30, for yamlboard 1.14. Built: steps 1 and 2 of the [order of work](#order-of-work) ([guide](../how-to/time-zone.md)). "Tried" means run that day in one Linux container
+Status: accepted, 2026-12-30, for yamlboard 1.14. Built, the three steps of the [order of work](#order-of-work) ([guide](../how-to/time-zone.md)). "Tried" means run that day in one Linux container
 (4 cores; DuckDB 1.5.6, PostgreSQL 16, MariaDB 10.11, SQLite 3.55).
 
 Today a day is a UTC day: in New York, a sale at 8 pm in winter counts for the next day. A `time_zone` in [`board.yml`](region.md) makes
@@ -61,7 +61,7 @@ SQL cuts nothing, as it may be on another column.
 | Detail, tooltips, *as of 14:32* | The zone's time, with its offset in the detail. An axis by hour is placed by instants, and yamlboard writes its labels |
 | Excel files | The zone's time, as on the page, with the zone in the header: *Created (New York)*. CSV and JSON stay in UTC, with their `Z` |
 | `alert`, readers' alerts, `check`, `test`, `sql`, `export` | The same periods as the page |
-| Emails on a schedule | *Every day at 07:00* is 07:00 there, summer and winter. A missing hour leaves at the next one; a double one, once |
+| Emails on a schedule | *Every day at 07:00* is 07:00 there, summer and winter. A skipped hour leaves as the clock jumps; a double one, once, at the first |
 
 ## What does not, and the guide must say
 
@@ -100,7 +100,7 @@ Chromium, with both engines, in a browser of another zone.
 
 ## Decided, unless the owner says otherwise
 
-1. **Emails already scheduled**, in UTC, when a board gets a zone: each keeps its UTC hour until its person saves it again, and its form says so.
+1. **Emails already scheduled**, in UTC, when a board gets a zone: each keeps its UTC hour until its person asks for it again, and the list says so.
    The other way moves everyone's email by a few hours without a word.
 2. **Excel files** take the zone the page shows, as someone who opens one compares it with the page. The header changes only on a board with a zone.
 3. **The same method on every database**, although PostgreSQL pays 356 ms where its own zones take 265: one behaviour to test.
@@ -110,7 +110,7 @@ Chromium, with both engines, in a browser of another zone.
 1. The setting, `local_time`, periods, filters, "today" and the periods of alerts, with the test above: all that changes totals. *Built.*
 2. What is shown: detail, tooltips, the hour axis, *(UTC)* in the labels, Excel files, the day in the files of a grouped result, the hours of an
    alert's text. *Built.*
-3. The hours of scheduled emails.
+3. The hours of scheduled emails: each request keeps its zone (`yamlboard_mailings.zone`, NULL for UTC, version 4 of the storage's tables). *Built.*
 
 It adds one dependency, `tzdata`, 0.35 MB to download: Windows and small container images have no list of their own. yamlboard lite does not
 install it, as it has no `board.yml`; the standalone executables hold it.

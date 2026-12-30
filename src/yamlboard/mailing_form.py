@@ -8,7 +8,7 @@ import re
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import board, kept_dashboards, mailings, ui
+from yamlboard import board, kept_dashboards, mailings, times, ui
 from yamlboard.channels import People
 from yamlboard.i18n import known, mark, tr, trn
 from yamlboard.mailings import DAYS, Every, Mailing, Mailings, When
@@ -45,14 +45,16 @@ def _ask(kept: Mailings, who: Person, dashboard: str, name: str, shared: bool, a
             _said(why, True)
             return
         day = state.get(K + "weekday", 0) if every is Every.WEEK else state.get(K + "day", 1) if every is Every.MONTH else 0
-        when = When(every, 0 if every is Every.ONCE else state.get(K + "hour", 0), day)
+        when = When(every, 0 if every is Every.ONCE else state.get(K + "hour", 0), day, None if every is Every.ONCE else board.zone())
         asked = board.asked("mailing_create", lambda: kept.ask(who, dashboard, name, to, when), dashboard=name,
                             dashboard_id=None if dashboard.startswith(mailings.FILE) else dashboard)
     except StoreError as e:
         _said(str(e), True)
         return
+    leaves = times.wall(asked.due, asked.when.zone)
     _said(tr("It leaves with the next sending.") if asked.when.every is Every.ONCE else
-          tr("The first one leaves on {day}, at {time} UTC or soon after.", day=f"{asked.due:%Y-%m-%d}", time=f"{asked.due:%H:%M}"))
+          tr("The first one leaves on {day}, at {time} {zone} or soon after.", day=f"{leaves:%Y-%m-%d}", time=f"{leaves:%H:%M}",
+             zone=times.place(asked.when.zone)))
 
 
 def _stop(kept: Mailings, who: Person, m: Mailing) -> None:
@@ -103,7 +105,7 @@ def show(tools: DeltaGenerator, kept: Mailings, who: Person, dashboard: str, nam
         if every is Every.MONTH:
             row.number_input(tr("Day of the month"), 1, 28, key=K + "day", width=140)
         if every is not Every.ONCE:
-            row.selectbox(tr("Hour (UTC)"), range(24), 7, key=K + "hour", format_func=lambda h: f"{h:02d}:00", width=120)
+            row.selectbox(tr("Hour ({zone})", zone=times.place(board.zone())), range(24), 7, key=K + "hour", format_func=lambda h: f"{h:02d}:00", width=120)
         st.caption(tr("It is sent as it is saved, without the filters changed on this page. In an email, figures come as tables."))
         st.button(tr("Send") if every is Every.ONCE else tr("Schedule"), key=K + "ask", type="primary", on_click=_ask,
                   args=(kept, who, dashboard, name, shared, allowed, not others))

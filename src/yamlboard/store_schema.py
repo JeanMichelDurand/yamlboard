@@ -113,6 +113,10 @@ STEPS = (
              created_at timestamptz NOT NULL DEFAULT now())""",
         "CREATE INDEX yamlboard_alerts_person ON yamlboard_alerts (person_id)",
     ), down=("DROP TABLE yamlboard_alerts",), deletes="the alerts that people set on the board"),
+    # NULL: UTC, as every hour was before. An older `yamlboard send` still works on it, and takes every hour for UTC's.
+    Step(4, 1, up=("ALTER TABLE yamlboard_mailings ADD COLUMN zone text",),
+         down=("ALTER TABLE yamlboard_mailings DROP COLUMN zone",),
+         deletes="the time zone of each dashboard sent by email: its hour is then UTC's"),
 )
 LATEST = STEPS[-1].version
 

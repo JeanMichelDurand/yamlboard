@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Protocol
 
-from yamlboard import access
+from yamlboard import access, times
 from yamlboard.i18n import known, mark, tr
 from yamlboard.store import SHARERS, Person, Refused
 
@@ -40,11 +40,14 @@ DAYS = (mark("Monday"), mark("Tuesday"), mark("Wednesday"), mark("Thursday"), ma
 
 @dataclass(frozen=True)
 class When:
-    """``hour`` in UTC. ``day``: 0 (Monday) to 6 for a week, 1 to 28 for a month, which every month has."""
+    """``hour`` on the clock of ``zone``, None for UTC: the board's when it was asked for. It is kept with it, so that a board
+    that takes a time zone later moves nobody's message. ``day``: 0 (Monday) to 6 for a week, 1 to 28 for a month, which every
+    month has."""
 
     every: Every = Every.ONCE
     hour: int = 0
     day: int = 0
+    zone: str | None = None
 
     def __post_init__(self) -> None:
         days = {Every.WEEK: range(7), Every.MONTH: range(1, 29)}.get(self.every, range(1))
@@ -52,20 +55,21 @@ class When:
             raise Refused(tr("This is not a time to send at."))
 
     def text(self) -> str:
-        at = {"time": f"{self.hour:02d}:00"}
-        return {Every.ONCE: tr("once"), Every.DAY: tr("every day at {time} UTC", **at),
-                Every.WEEKDAY: tr("Monday to Friday at {time} UTC", **at),
-                Every.WEEK: tr("every {day} at {time} UTC", day=known(DAYS[self.day % 7]), **at),
-                Every.MONTH: tr("on day 1 of each month at {time} UTC", **at) if self.day == 1 else
-                tr("on day {day} of each month at {time} UTC", day=self.day, **at)}[self.every]
+        at = {"time": f"{self.hour:02d}:00", "zone": times.place(self.zone)}
+        return {Every.ONCE: tr("once"), Every.DAY: tr("every day at {time} {zone}", **at),
+                Every.WEEKDAY: tr("Monday to Friday at {time} {zone}", **at),
+                Every.WEEK: tr("every {day} at {time} {zone}", day=known(DAYS[self.day % 7]), **at),
+                Every.MONTH: tr("on day 1 of each month at {time} {zone}", **at) if self.day == 1 else
+                tr("on day {day} of each month at {time} {zone}", day=self.day, **at)}[self.every]
 
     def next(self, after: datetime) -> datetime | None:
-        """The first time later than ``after`` (naive UTC); None: it was for once."""
+        """The first time later than ``after``, both naive UTC; None: it was for once. Once a day of the zone's clock: at the
+        first of two in the hour that comes twice, and as the clock jumps when it skips that hour."""
         if self.every is Every.ONCE:
             return None
-        at = after.replace(hour=self.hour, minute=0, second=0, microsecond=0)
-        while at <= after or not self._on(at):
-            at += timedelta(days=1)
+        there = times.wall(after, self.zone).replace(hour=self.hour, minute=0, second=0, microsecond=0)
+        while (at := times.utc(there, self.zone)) <= after or not self._on(there):
+            there += timedelta(days=1)
         return at
 
     def _on(self, at: datetime) -> bool:

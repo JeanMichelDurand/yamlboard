@@ -7,6 +7,7 @@ import os
 import smtplib
 import uuid
 from datetime import datetime, timedelta
+from itertools import pairwise
 
 import duckdb
 import pytest
@@ -14,7 +15,7 @@ import yaml
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from yamlboard import access, board, channels, dashboard_figures, logs, mailings, send_cmd
+from yamlboard import access, board, channels, dashboard_figures, logs, mailings, send_cmd, times
 from yamlboard.channels import Channels
 from yamlboard.cli import main
 from yamlboard.dashboard_figures import Panel, Reads, panels, seen_by
@@ -57,6 +58,40 @@ def test_the_next_time(when, expected):
 
 def test_no_sending_at_the_weekend():
     assert When(Every.WEEKDAY, 7).next(datetime(2027, 1, 1, 8)) == datetime(2027, 1, 4, 7)  # a Friday
+
+
+PARIS = "Europe/Paris"
+
+
+@pytest.mark.parametrize("when, after, expected", [
+    (When(Every.DAY, 7, zone=PARIS), "2026-12-30 05:59", "2026-12-30 06:00"),  # 7 in Paris, in winter
+    (When(Every.DAY, 7, zone=PARIS), "2026-07-01 05:00", "2026-07-02 05:00"),  # and in summer
+    (When(Every.DAY, 2, zone=PARIS), "2026-03-28 12:00", "2026-03-29 01:00"),  # 02:00 is skipped: as the clock jumps, 03:00
+    (When(Every.DAY, 2, zone=PARIS), "2026-03-29 01:00", "2026-03-30 00:00"),
+    (When(Every.DAY, 2, zone=PARIS), "2026-10-24 12:00", "2026-10-25 00:00"),  # 02:00 comes twice: the first
+    (When(Every.DAY, 2, zone=PARIS), "2026-10-25 00:00", "2026-10-26 01:00"),  # and not the second
+    (When(Every.DAY, 0, zone="America/Sao_Paulo"), "2018-11-03 12:00", "2018-11-04 03:00"),  # a midnight that does not exist
+    (When(Every.WEEK, 23, 0, zone="America/New_York"), "2026-12-28 12:00", "2026-12-29 04:00"),  # a Monday there, a Tuesday in UTC
+    (When(Every.WEEKDAY, 22, zone="America/New_York"), "2026-12-26 03:30", "2026-12-29 03:00"),  # after a Friday evening
+    (When(Every.MONTH, 1, 1, zone="Asia/Tokyo"), "2026-12-15 00:00", "2026-12-31 16:00"),
+    (When(Every.DAY, 7, zone="Asia/Kolkata"), "2026-12-30 00:00", "2026-12-30 01:30")])
+def test_the_next_time_on_the_clock_of_a_zone(when, after, expected):
+    assert when.next(datetime.fromisoformat(after)) == datetime.fromisoformat(expected)
+
+
+@pytest.mark.parametrize("zone", [None, PARIS, "America/New_York", "Australia/Lord_Howe", "Asia/Beirut", "America/Havana"])
+@pytest.mark.parametrize("hour", range(4))
+def test_once_a_day_all_year(zone, hour):
+    when, at, days = When(Every.DAY, hour, zone=zone), datetime(2026, 1, 1), []
+    while at < datetime(2027, 1, 1):
+        at = when.next(at)
+        days.append(times.wall(at, zone).date())
+    assert all((b - a).days == 1 for a, b in pairwise(days))
+
+
+def test_the_words_of_a_time():
+    assert When(Every.DAY, 7).text() == "every day at 07:00 UTC"
+    assert When(Every.WEEK, 7, 2, "America/New_York").text() == "every Wednesday at 07:00 New York"
 
 
 @pytest.mark.parametrize("every, hour, day", [(Every.DAY, 24, 0), (Every.WEEK, 1, 7), (Every.MONTH, 1, 29),
@@ -400,6 +435,40 @@ def test_a_weekly_one_goes_each_week(world, smtp):
     world.now = datetime(2027, 1, 13, 7, 5)  # the cron was down: once, not once a week missed
     assert world.send() == 0 and world.send() == 0 and len(smtp.sent) == 2
     assert world.kept.sent_by(ana)[0].due == datetime(2027, 1, 18, 7)
+
+
+@pg
+@pytest.mark.parametrize("day, sent", [("2026-03-28", ["2026-03-28 01:00", "2026-03-29 01:00", "2026-03-30 00:00"]),
+                                       ("2026-10-24", ["2026-10-24 00:00", "2026-10-25 00:00", "2026-10-26 01:00"])])
+def test_one_message_a_day_when_the_clocks_change(world, smtp, day, sent):
+    """02:00 in Paris, with a run each half hour: skipped in March, there twice in October."""
+    world.now = datetime.fromisoformat(day) - timedelta(hours=1)
+    ana = world.sign_in(person("ana", "g-all"))
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When(Every.DAY, 2, zone=PARIS))
+    found = []
+    while world.now < datetime.fromisoformat(day) + timedelta(days=2, hours=12):
+        before = len(smtp.sent)
+        assert world.send() == 0
+        found += [f"{world.now:%Y-%m-%d %H:%M}"] * (len(smtp.sent) - before)
+        world.now += timedelta(minutes=30)
+    assert found == sent and "every day at 02:00 Paris" in body(smtp.sent[0])
+
+
+@pg
+def test_a_board_that_takes_a_time_zone_moves_no_message(world, smtp):
+    """Asked for before, in UTC, by a yamlboard that knew no zone: it leaves at the same time, and says which."""
+    world.now = datetime(2026, 6, 1, 6, 30)
+    ana = world.sign_in(person("ana", "g-all"))
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When(Every.DAY, 7))
+    world.store.downgrade(3)  # the tables of 1.13, and its row
+    world.store.upgrade()
+    with world.store._work() as conn:
+        assert conn.execute(text("SELECT zone FROM yamlboard_mailings")).scalar() is None
+    (world.folder / "board.yml").write_text(f"time_zone: {PARIS}\n")
+    assert world.send() == 0 and not smtp.sent
+    world.now = datetime(2026, 6, 1, 7, 1)
+    assert world.send() == 0 and len(smtp.sent) == 1 and "every day at 07:00 UTC" in body(smtp.sent[0])
+    assert world.kept.sent_by(ana)[0].due == datetime(2026, 6, 2, 7)
 
 
 @pg
@@ -848,6 +917,25 @@ def test_the_page_asks_and_stops(page, world, smtp):
     assert "dashboard:mail:to" not in [t.key for t in at.text_area]
     at.button(key=f"dashboard:mail:stop:{m.id}").click().run()
     assert not at.exception and world.kept.sent_to(Person(ISSUER, "ben", "ben@example.com")) == []
+
+
+@pg
+def test_the_page_asks_on_the_clock_of_the_board(page, world, smtp):
+    ana, iat = Person(ISSUER, "ana", "ana@example.com"), int((NOW - datetime(1970, 1, 1)).total_seconds())
+    at = page(person("ana", "g-all", iat=iat))
+    at.selectbox(key="dashboard:mail:every").set_value(Every.DAY).run()
+    assert at.selectbox(key="dashboard:mail:hour").label == "Hour (UTC)"
+    at.button(key="dashboard:mail:ask").click().run()
+    assert "at 07:00 UTC or soon after" in at.success[0].value
+    (world.folder / "board.yml").write_text("time_zone: America/New_York\n")
+    at = page(person("ana", "g-all", iat=iat))
+    at.selectbox(key="dashboard:mail:every").set_value(Every.DAY).run()
+    assert at.selectbox(key="dashboard:mail:hour").label == "Hour (New York)"
+    at.button(key="dashboard:mail:ask").click().run()
+    assert not at.exception and "at 07:00 New York or soon after" in at.success[0].value
+    assert {(m.when.zone, m.due.hour) for m in world.kept.sent_by(ana)} == {(None, 7), ("America/New_York", 12)}
+    listed = " ".join(m.value for m in at.markdown).replace("\\", "")
+    assert "every day at 07:00 UTC" in listed and "every day at 07:00 New York" in listed
 
 
 @pg

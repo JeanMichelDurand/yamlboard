@@ -29,5 +29,5 @@ Status: built, 2026-12-30, for 1.12: [how to use it](../how-to/send-dashboards.m
 
 ## Not in scope
 
-Attachments, chart images, the filters changed on the page, an hour in a local time zone, people who never open the
+Attachments, chart images, the filters changed on the page, people who never open the
 board, bounces.

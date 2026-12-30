@@ -96,7 +96,8 @@ and *Last hour* is an hour of that clock, not the last 60 minutes.
 - **SQL you wrote**: `current_date`, `now()` and `date_trunc('day', …)` are in UTC, as every session is. Oracle's `sysdate` is the
   server's own clock.
 - **Addresses and logs**: instants stay in UTC.
-- **The hours of [dashboards sent by email](send-dashboards.md)**, for now: UTC.
+- **[Dashboards sent by email](send-dashboards.md) that were asked for before**: they keep their hour in UTC, and say so. New ones are at an hour of
+  the zone. Upgrade `yamlboard send` together with the board: an older one would take the new hours for UTC's.
 - One zone per board: no zone per reader or per report, as two people would read two totals.
 - Rows before 1970 or after 2037 can be an hour or so off.
 - [yamlboard lite](../concepts/lite.md) counts in UTC.

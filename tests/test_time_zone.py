@@ -656,7 +656,7 @@ def test_the_name_of_an_hour():
     assert sorted(said[:4]) == said[:4]
     west = pd.Series(pd.to_datetime(["2026-11-01T05:30Z", "2026-11-01T06:30Z"], utc=True))
     assert times.period_label(west, "minute", 0, NY).tolist() == ["2026-11-01 01:30", "2026-11-01 01:30 -05:00"]
-    assert times.period_label(west, "hour").tolist() == ["2026-11-01 05:00", "2026-11-01 06:00"]
+    assert times.period_label(west, "hour", 0, None).tolist() == ["2026-11-01 05:00", "2026-11-01 06:00"]
     assert times.period_label(west, "day", 0, NY).tolist() == ["2026-11-01", "2026-11-01"]  # named by the query already
 
 
