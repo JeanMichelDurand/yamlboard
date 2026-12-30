@@ -15,7 +15,7 @@ from streamlit.testing.v1 import AppTest
 from yamlboard import charts, dashboards, settings
 from yamlboard import query as q
 from yamlboard.cli import main
-from yamlboard.schema import AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series
+from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series
 
 APP = Path(__file__).parent.parent / "src" / "yamlboard" / "app.py"
 STACKED = ChartType.COLUMN_STACKED
@@ -217,6 +217,28 @@ def test_plotly_draws_the_others_over_a_split_on_the_second_axis(kind):
     assert (main.title.text, main.ticksuffix, second.title.text, second.ticksuffix) == ("Average of Hours", " h", "Row count", " t")
     assert second.side == ("top" if letter == "x" else "right")
     assert {t.name for t in figure.data if t[f"{letter}axis"] == f"{letter}2"} == {"a", "b", "(empty)"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("own", [None, ChartType.COLUMN, ChartType.LINE, ChartType.AREA])
+def test_parts_that_do_not_add_up_are_refused_as_the_chart_would_draw_them(kind, own):
+    p90 = q.Measure("hours", Aggregation.P90)
+    fmt = ChartFormat(series={p90.alias: Series(own)})
+    shape = charts.split_kind(kind, own)
+    adds = shape.stacked or shape is ChartType.AREA
+    assert bool(charts.adds_up(REPORT, kind, [p90, PEOPLE], "cat", fmt)) is adds
+    assert charts.adds_up(REPORT, kind, [ROWS, p90], "cat", fmt) is None  # a line over the stack: its own value
+
+
+def test_a_report_that_opens_on_parts_that_do_not_add_up_is_refused():
+    hours = {**YAML["fields"][2], "measures": ["p90"]}
+    raw = {**YAML, "fields": [*YAML["fields"][:2], hours, YAML["fields"][3]]}
+    first, other = {"field": "hours", "aggregation": "p90"}, {"field": "*"}
+    view = lambda **v: Report.model_validate({**raw, "view": {**YAML["view"], **v}})
+    with pytest.raises(ValueError, match="p90 of 'hours' cannot be added up"):
+        view(measures=[first, other])
+    for fine in ({"measures": [other, first]}, {"measures": [first, other], "chart": "column"}):
+        view(**fine)
 
 
 def test_what_a_plotly_click_picks():
