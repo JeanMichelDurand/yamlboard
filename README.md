@@ -75,6 +75,10 @@ yamlboard validate reports               # checks every file
 yamlboard run reports                    # the board, on http://localhost:8501
 ```
 
+**With an AI assistant** (Claude Code, Codex, GitHub Copilot, Kiro, Snowflake CoCo, Databricks Genie Code): `yamlboard assistant --for
+claude` writes into your project the instructions to install yamlboard, write reports and dashboards, and move them from another BI tool.
+See [Write reports with an AI assistant](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/ai-assistants/).
+
 From a clone, `uv sync` then `uv run yamlboard run examples/reports` shows the examples. The
 [quickstart](https://jeanmicheldurand.github.io/yamlboard/docs/quickstart/) walks through it.
 

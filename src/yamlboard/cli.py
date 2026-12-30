@@ -23,6 +23,7 @@ from sqlalchemy.engine import Engine
 from yamlboard import (
     __version__,
     access,
+    assistant,
     audit,
     cases,
     chart_engine,
@@ -132,6 +133,15 @@ def _validate(args: argparse.Namespace) -> int:
             errors.append((report.path, msg))
     errors += [(r.path, f"report {r.id!r}: {p}") for r in ws.reports.values() for p in links.problems(r, ws.reports)]
     _validate_alerts(ws, args, errors, warnings)
+    if args.strict:
+        from yamlboard import strict
+
+        unloaded = [f for f in map(ws.file_of, ws.errors) if f and f not in {r.path for r in ws.reports.values()}]
+        errors += strict.report_problems(dict.fromkeys([*(r.path for r in ws.reports.values()), *unloaded]))
+        wrong, notes, fine = strict.dashboard_problems(args.reports, ws.reports, unloaded)
+        errors, warnings = errors + wrong, warnings + notes
+        for name in fine:
+            print(f"ok     {name}")
     if look := Path(args.theme) if args.theme else theme.find(args.reports):
         try:
             warnings += [(str(look), f"{look.name}: {w}") for w in theme.warnings(theme.load(look))]
@@ -1011,6 +1021,15 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("init", help="write a ready project: a report on sample data, datasources, sign-in example, "
                        "CI and Docker files")
     p.add_argument("folder", nargs="?", default=".", help="where to write it (default: here); no file is overwritten")
+    p.add_argument("--for", dest="tools", action="append", default=[], choices=list(assistant.TOOLS), metavar="TOOL",
+                   help=f"also write the instructions of an AI assistant, as `yamlboard assistant` does: {', '.join(assistant.TOOLS)}; "
+                   "repeat it")
+
+    p = sub.add_parser("assistant", help="write the instructions that teach an AI assistant to install yamlboard, write reports "
+                       "and dashboards, and move them from another tool")
+    p.add_argument("folder", nargs="?", default=".", help="the project's folder, where the assistant is started (default: here)")
+    p.add_argument("--for", dest="tools", action="append", required=True, choices=list(assistant.TOOLS), metavar="TOOL",
+                   help=f"the assistant: {', '.join(assistant.TOOLS)}; repeat it. A file you changed is kept")
 
     p = sub.add_parser("validate", help="load every report of a directory and report errors")
     p.add_argument("reports", help="directory of report YAML files")
@@ -1019,6 +1038,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
     p.add_argument("--channels", help="channels file of the alerts (default: <reports>/channels.yml)")
     p.add_argument("--theme", metavar="FILE", help="the board's theme file (default: <reports>/theme.yml, if any)")
+    p.add_argument("--strict", action="store_true", help="also refuse the report keys yamlboard does not know, which it "
+                   "otherwise ignores, and the dashboards whose charts would leave something out")
 
     p = sub.add_parser("alert", help="check the reports' alerts and tell their channels what started or ended; exit "
                        "1 if a check failed, 3 if a delivery failed, 4 if both")
@@ -1069,6 +1090,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("out", help="directory to write the report files into; none is overwritten")
     p.add_argument("--datasource", default="default", help="the datasources.yml name the reports read (default: default)")
     p.add_argument("--select", action="append", default=[], metavar="MODEL", help="only this model; repeat it")
+
+    from yamlboard import import_cmd
+
+    import_cmd.add_arguments(sub.add_parser("import", help="draft report files from Metabase's or Redash's saved "
+                                                           "SQL questions"))
 
     p = sub.add_parser("sql", help="print the SQL of a report's default view")
     p.add_argument("report", help="report YAML file")
@@ -1200,7 +1226,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "init":
         from yamlboard import init_cmd
 
-        return init_cmd.init(args.folder)
+        return init_cmd.init(args.folder, args.tools)
+    if args.command == "assistant":
+        return assistant.main(args.folder, args.tools)
     if args.command == "lite":
         return _lite(args)
     if args.command == "alert":
@@ -1215,6 +1243,8 @@ def main(argv: list[str] | None = None) -> int:
         return _schema(args)
     if args.command == "dbt":
         return _dbt(args)
+    if args.command == "import":
+        return import_cmd.command(args)
     if args.command == "export":
         return _export(args)
     if args.command == "fetch":

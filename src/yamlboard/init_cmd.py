@@ -14,9 +14,10 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
-from yamlboard import __version__
+from yamlboard import __version__, assistant
 
 SAMPLE = """\
 # A report: a SQL query and, per column of its result, what a reader may do with it. This one makes its rows up, so
@@ -114,7 +115,7 @@ jobs:
           python-version: "3.13"
       # The version that wrote this file. A development version is not on PyPI: name a released one.
       - run: python -m pip install "yamlboard[auth]==__VERSION__"
-      - run: yamlboard validate . --format github
+      - run: yamlboard validate . --strict --format github
       - run: yamlboard check . --format github
       - run: yamlboard test . --format github
 """
@@ -271,21 +272,23 @@ def _write(root: Path, names: list[str]) -> None:
         raise
 
 
-def init(folder: str) -> int:
-    """Write the project into ``folder``, made if need be. Nothing is written when one of its files exists, a
-    ``KEPT`` one aside."""
+def init(folder: str, tools: Sequence[str] = ()) -> int:
+    """Write the project into ``folder``, made if need be, then the instructions of the AI assistants ``tools``
+    (``assistant.py``). Nothing is written when one of its files exists, a ``KEPT`` one aside."""
     root = Path(folder)
     kept = [name for name in KEPT if os.path.lexists(root / name)]
     names = [name for name in FILES if name not in kept]
     taken = [name for name in names if os.path.lexists(root / name)]
     # A file where a folder goes: found before anything is written.
-    blocked = sorted({str(p) for name in names for p in (root / name).parents if os.path.lexists(p) and not p.is_dir()})
+    blocked = assistant.blocked_folders(root, [root / name for name in names])
+    blocked += [said for said in assistant.blocked(root, tools) if said not in blocked]
     if taken or blocked:
         for name in taken:
             _say(f"exists  {root / name}", sys.stderr)
-        for path in blocked:
-            _say(f"not a folder  {path}", sys.stderr)
-        _say("yamlboard init: nothing written: it never overwrites a file. Name an empty folder.", sys.stderr)
+        for said in blocked:
+            _say(said, sys.stderr)
+        _say("yamlboard init: nothing written: it never overwrites a file, nor writes out of the folder. Name an empty folder.",
+             sys.stderr)
         return 1
     try:
         _write(root, names)
@@ -301,7 +304,17 @@ def init(folder: str) -> int:
             have = (root / ".gitignore").read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             have = []
-        if missing := [line for line in GITIGNORE.splitlines() if line not in have]:
-            _say("\nAdd to your .gitignore, so that no secret is committed:\n" + "\n".join(f"  {m}" for m in missing))
+        lines = GITIGNORE.splitlines()
+        if not any(line.startswith("!") for line in have):  # a `!` line can bring back a file a line above ignores
+            lines = [line for line in lines if line not in have]
+        if lines:
+            _say("\nAdd at the end of your .gitignore, so that no secret is committed:\n"
+                 + "\n".join(f"  {line}" for line in lines))
+    if tools and assistant.write(root, tools):
+        _say("\nyamlboard init: the project is written, the assistant's instructions are not all. Then run:\n"
+             f"  yamlboard assistant {_quoted(folder)} {' '.join(f'--for {t}' for t in dict.fromkeys(tools))}", sys.stderr)
+        return 1
+    _say("\nTo write reports with an AI assistant, start it in this folder"
+         + ("." if tools else f", after:\n  yamlboard assistant {_quoted(folder)} --for claude   # or another: --help"))
     _say(f"\nNext:\n  yamlboard check {_quoted(folder)}\n  yamlboard run {_quoted(folder)}")
     return 0
