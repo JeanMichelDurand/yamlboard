@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from tests.conftest import db_url
 from tests.test_rest import Server
-from yamlboard import cli, neo4j, rest, sources
+from yamlboard import cli, neo4j, rest, sources, times
 from yamlboard import engine as eng
 from yamlboard import query as q
 from yamlboard.dialects import for_name
@@ -351,6 +351,24 @@ def test_days_counted_from_today(server):
         dates={"since": "today-180d", "at": "today-180d 00:00"})
     assert json.loads(server.calls[0].raw)["parameters"] == {
         "since": typed("Date", "2026-06-03"), "at": typed("OffsetDateTime", "2026-06-03T00:00:00Z")}
+
+
+@pytest.mark.parametrize(("zone", "day", "at"), [(None, "2026-03-05", "2026-03-05T00:00:00Z"),
+                                                 ("America/New_York", "2026-03-04", "2026-03-04T05:00:00Z")])
+def test_days_counted_from_the_boards_today(server, tmp_path, monkeypatch, zone, day, at):
+    """At 02:00 UTC, New York is still the day before: its day goes as a DATE, its first instant as a ZONED DATETIME."""
+    monkeypatch.setattr(times, "today", lambda zone=None: times.wall(datetime(2026, 3, 12, 2), zone).date())
+    server.answer = answers(["n"], [typed("Integer", "1")])
+    query = {"cypher": "RETURN 1 AS n, $since AS s, $at AS a", "params": {"since": ":since", "at": ":at"},
+             "dates": {"since": "today-7d", "at": "today-7d 00:00"}}
+    folder = folder_at(tmp_path, server.address)
+    (folder / "days.yml").write_text(yaml.safe_dump({
+        "id": "days", "title": "Days", "sql": "select n from g", "fields": [{"name": "n"}],
+        "sources": {"g": {"datasource": "graph", "request": query}}}))
+    if zone:
+        (folder / "board.yml").write_text(f"time_zone: {zone}\n")
+    rows_of(folder, "days", {})
+    assert json.loads(server.calls[0].raw)["parameters"] == {"since": typed("Date", day), "at": typed("OffsetDateTime", at)}
 
 
 def test_the_limits_hold(server):

@@ -86,6 +86,8 @@ view:
 | `filterable: true` | A filter |
 | `groupable: true` | Grouping by it, in rows and as the split. `groupable_rows` and `groupable_columns` give one of them |
 | `grains` | For a date or a timestamp that is grouped: `day`, `week`, `month`, `quarter`, `year`, and for a timestamp `minute`, `hour` |
+| `currency` | On an amount: `EUR`, `USD`. Its sign shows on the amounts, their sums and averages. Nothing is converted |
+| `local_time` | On a timestamp, when the board has a `time_zone`: `true` if the column holds that zone's time and no zone, `false` if it is UTC |
 | `measures` | What may be computed: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median`, `p90`, `p95` on `integer` and `number` only. `[]`: nothing. **Left out: all that the type allows**, but `p90` and `p95` |
 | `visible: false` | Not shown in the table. It is **not** a protection: a reader can still add it. `exclude: true` leaves it out |
 | `colors` | `{North: "#2a78d6"}`, in quotes |

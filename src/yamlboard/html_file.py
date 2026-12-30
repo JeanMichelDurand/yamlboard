@@ -14,10 +14,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import mimetypes
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from html import escape
 from pathlib import Path
@@ -74,93 +73,23 @@ class Page:
 # --- the look -----------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class File:
-    data: bytes = field(repr=False)
-    type: str  # MIME
-
-    @property
-    def address(self) -> str:
-        return f"data:{self.type};base64,{base64.b64encode(self.data).decode('ascii')}"
+def look(of: theme.Theme | None = None, mode: str | None = None) -> theme.Look:
+    """The look of the board's theme: the one place an HTML export takes its colours, logo and fonts from, which it carries.
+    ``mode``: the light side when there is one, as a page is printed; the charts take the same (``theme.mode``, where there is
+    no session)."""
+    to = theme.look(of or theme.current(), mode)
+    return to if to.logo else replace(to, logo=theme.File((PACKAGE / "assets" / "yamlboard.svg").read_bytes(), "image/svg+xml"))
 
 
-@dataclass(frozen=True)
-class FontFile:
-    data: bytes = field(repr=False)
-    type: str  # MIME
-    family: str = ""
-    weight: str = "400"
-    style: str = "normal"
-
-
-@dataclass(frozen=True)
-class Fonts:
-    """CSS lists of fonts."""
-
-    text: str = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
-    headings: str = text
-    code: str = "ui-monospace, Consolas, monospace"
-
-
-@dataclass(frozen=True)
-class States:
-    good: str = "#0a7a3b"
-    warning: str = "#8a5a00"
-    bad: str = "#b3261e"
-
-
-@dataclass(frozen=True)
-class Look:
-    """What the file is drawn with; its colours are ``#rrggbb``. It has the names of the board's theme, which takes this
-    class's place."""
-
-    primary: str = "#174D98"
-    on_primary: str = "#FFFFFF"
-    background: str = "#FFFFFF"
-    panels: str = "#EEF3F8"
-    text: str = "#0B0B0B"
-    soft: str = "#4A5563"  # a text that matters less
-    borders: str = "#D5DBE3"
-    link: str = "#174D98"
-    states: States = States()
-    series: tuple[str, ...] = ()  # the colours of series, when a chart names none; empty: the chart library's
-    scale: tuple[str, str] | None = None  # from the least to the most, the same way
-    title: str = "yamlboard"
-    mode: str = "light"  # or dark
-    radius: int = 8
-    logo: File | None = None
-    fonts: Fonts = Fonts()
-    font_css: str = ""  # the @font-face rules, their files inside
-    font_files: tuple[FontFile, ...] = ()  # the same files, for what is no web page
-    footer: str | None = None
-    help: tuple[str, str] | None = None  # (text, address)
-
-
-def look(of: theme.Theme | None = None, mode: str | None = None) -> Look:
-    """The look of the board's theme: the one place an HTML export takes its colours and logo from. ``mode``: the light side
-    when there is one, as a page is printed; the charts take the same (``theme.mode``, where there is no session)."""
-    of = of or theme.current()
-    mode = mode or (theme.LIGHT if theme.LIGHT in of.sides else theme.DARK)
-    page, light = of.page(mode), mode == theme.LIGHT
-    logo = of.logo_of(mode)
-    if logo is None or logo.lstrip().startswith("<"):  # the theme's logos are the text of an SVG, or a path
-        file = File(logo.encode() if logo else (PACKAGE / "assets" / "yamlboard.svg").read_bytes(), "image/svg+xml")
-    else:
-        file = File(Path(logo).read_bytes(), mimetypes.guess_type(logo)[0] or "image/png")
-    return Look(**page, on_primary=theme.on_primary(page["primary"]), soft=theme.SOFT[mode], link=theme.LINKS[mode],
-                borders="#D5DBE3" if light else "#3A4352", states=States() if light else States("#5FD38D", "#F2C14E", "#FF9A9A"),
-                series=tuple(of.series(mode)), title=of.title, mode=mode, logo=file)
-
-
-def _css(to: Look) -> str:
+def _css(to: theme.Look) -> str:
     colors = {n: getattr(to, n) for n in ("primary", "background", "panels", "text", "soft", "borders", "link")}
-    colors |= {n: getattr(to.states, n) for n in ("good", "bad")}
+    colors |= {n: to.states[n] for n in ("good", "bad")}
     if to.mode not in ("light", "dark"):
         raise ValueError(f"not a mode: {to.mode!r}")
     for color in (*colors.values(), *to.series, *(to.scale or ())):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
             raise ValueError(f"not a colour: {color!r}")
-    for font in (to.fonts.text, to.fonts.headings):
+    for font in (to.fonts["text"], to.fonts["headings"]):
         if re.search(r"[<>{};\\@]|/\*", font):
             raise ValueError(f"not a list of fonts: {font!r}")
     if "<" in to.font_css:
@@ -170,8 +99,8 @@ def _css(to: Look) -> str:
 :root {{ color-scheme: {to.mode}; {names} --radius: {int(to.radius)}px; }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0 auto; padding: 24px; max-width: 1000px; background: var(--background); color: var(--text);
-  font: 14px/1.45 {to.fonts.text}; }}
-h1, h2 {{ font-family: {to.fonts.headings}; }}
+  font: 14px/1.45 {to.fonts["text"]}; }}
+h1, h2 {{ font-family: {to.fonts["headings"]}; }}
 a {{ color: var(--link); }}
 header {{ display: flex; gap: 14px; align-items: flex-start; border-bottom: 3px solid var(--primary); padding-bottom: 12px; }}
 header img {{ height: 40px; max-width: 160px; }}
@@ -216,12 +145,12 @@ td.n, .short {{ white-space: nowrap; }}
 """
 
 
-def _config(to: Look) -> dict[str, Any]:
+def _config(to: theme.Look) -> dict[str, Any]:
     """What a chart takes from the look."""
     ranges = {"category": list(to.series)} if to.series else {}
     if to.scale:
         ranges |= {"ramp": list(to.scale), "heatmap": list(to.scale)}
-    return {**({"range": ranges} if ranges else {}), "background": to.background, "font": to.fonts.text, "view": {"stroke": None},
+    return {**({"range": ranges} if ranges else {}), "background": to.background, "font": to.fonts["text"], "view": {"stroke": None},
             "axis": {"labelColor": to.soft, "titleColor": to.soft, "labelFontSize": 12, "titleFontSize": 12,
                      "titleFontWeight": "normal", "gridColor": to.borders, "gridOpacity": 0.6, "domainColor": to.borders,
                      "tickColor": to.borders, "titlePadding": 10},
@@ -253,6 +182,7 @@ function hover(handler, event, item, value) {
 charts.forEach(async (spec, i) => {
   const at = document.getElementById("chart-" + i), drawn = document.createElement("div");
   try {
+    await document.fonts.ready;  // a text is measured in its font
     const quiet = { level: () => quiet, warn: () => quiet, info: () => quiet, debug: () => quiet, error: () => quiet };
     const compiled = vegaLite.compile(spec, { config, logger: quiet }).spec;
     const view = new vega.View(vega.parse(compiled, null, { ast: true }),
@@ -321,7 +251,7 @@ def _table(t: Table) -> str:
     return f'{cut}<div class="wide"><table>\n<thead><tr>{head}</tr></thead>\n<tbody>\n{body}\n</tbody></table></div>\n'
 
 
-def render(page: Page, to: Look | None = None) -> str:
+def render(page: Page, to: theme.Look | None = None) -> str:
     """The file's text."""
     to = to or look()
     style, charts, body = _css(to), [], []

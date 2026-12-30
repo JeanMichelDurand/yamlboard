@@ -1,0 +1,1693 @@
+-- bigquery: by minute
+SELECT TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MINUTE) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MINUTE)
+ORDER BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MINUTE) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- bigquery: by hour
+SELECT TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), HOUR) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), HOUR)
+ORDER BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), HOUR) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- bigquery: by day
+SELECT TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), DAY) AS `ts`, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), DAY) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), DAY), TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), DAY)
+ORDER BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), DAY) NULLS LAST, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), DAY) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- bigquery: by week
+SELECT TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), ISOWEEK) AS `ts`, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), ISOWEEK) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), ISOWEEK), TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), ISOWEEK)
+ORDER BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), ISOWEEK) NULLS LAST, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), ISOWEEK) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- bigquery: by month
+SELECT TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MONTH) AS `ts`, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), MONTH) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MONTH), TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), MONTH)
+ORDER BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MONTH) NULLS LAST, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), MONTH) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- bigquery: by quarter
+SELECT TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), QUARTER) AS `ts`, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), QUARTER) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), QUARTER), TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), QUARTER)
+ORDER BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), QUARTER) NULLS LAST, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), QUARTER) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- bigquery: by year
+SELECT TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), YEAR) AS `ts`, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), YEAR) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), YEAR), TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), YEAR)
+ORDER BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), YEAR) NULLS LAST, TIMESTAMP_TRUNC(CAST(d AS TIMESTAMP), YEAR) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- bigquery: days
+SELECT ts AS `ts`, d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- bigquery: instants
+SELECT ts AS `ts`, d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- bigquery: period
+SELECT ts AS `ts`, d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- bigquery: extents
+SELECT TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MONTH) AS `yb_start`, min(ts) AS `yb_lo`, max(ts) AS `yb_hi`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MONTH)
+ORDER BY TIMESTAMP_TRUNC(CAST(ts AS TIMESTAMP), MONTH) NULLS LAST
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- clickhousedb: by minute
+SELECT date_trunc('minute', toDateTime64(yb_base.ts, 6, 'UTC')) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+GROUP BY date_trunc('minute', toDateTime64(yb_base.ts, 6, 'UTC'))
+ORDER BY date_trunc('minute', toDateTime64(yb_base.ts, 6, 'UTC'))
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- clickhousedb: by hour
+SELECT date_trunc('hour', toDateTime64(yb_base.ts, 6, 'UTC')) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+GROUP BY date_trunc('hour', toDateTime64(yb_base.ts, 6, 'UTC'))
+ORDER BY date_trunc('hour', toDateTime64(yb_base.ts, 6, 'UTC'))
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- clickhousedb: by day
+SELECT date_trunc('day', toDateTime64(yb_base.ts, 6, 'UTC')) AS `ts`, date_trunc('day', toDateTime64(yb_base.d, 6, 'UTC')) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+GROUP BY date_trunc('day', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('day', toDateTime64(yb_base.d, 6, 'UTC'))
+ORDER BY date_trunc('day', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('day', toDateTime64(yb_base.d, 6, 'UTC'))
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- clickhousedb: by week
+SELECT date_trunc('week', toDateTime64(yb_base.ts, 6, 'UTC')) AS `ts`, date_trunc('week', toDateTime64(yb_base.d, 6, 'UTC')) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+GROUP BY date_trunc('week', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('week', toDateTime64(yb_base.d, 6, 'UTC'))
+ORDER BY date_trunc('week', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('week', toDateTime64(yb_base.d, 6, 'UTC'))
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- clickhousedb: by month
+SELECT date_trunc('month', toDateTime64(yb_base.ts, 6, 'UTC')) AS `ts`, date_trunc('month', toDateTime64(yb_base.d, 6, 'UTC')) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+GROUP BY date_trunc('month', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('month', toDateTime64(yb_base.d, 6, 'UTC'))
+ORDER BY date_trunc('month', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('month', toDateTime64(yb_base.d, 6, 'UTC'))
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- clickhousedb: by quarter
+SELECT date_trunc('quarter', toDateTime64(yb_base.ts, 6, 'UTC')) AS `ts`, date_trunc('quarter', toDateTime64(yb_base.d, 6, 'UTC')) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+GROUP BY date_trunc('quarter', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('quarter', toDateTime64(yb_base.d, 6, 'UTC'))
+ORDER BY date_trunc('quarter', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('quarter', toDateTime64(yb_base.d, 6, 'UTC'))
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- clickhousedb: by year
+SELECT date_trunc('year', toDateTime64(yb_base.ts, 6, 'UTC')) AS `ts`, date_trunc('year', toDateTime64(yb_base.d, 6, 'UTC')) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+GROUP BY date_trunc('year', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('year', toDateTime64(yb_base.d, 6, 'UTC'))
+ORDER BY date_trunc('year', toDateTime64(yb_base.ts, 6, 'UTC')), date_trunc('year', toDateTime64(yb_base.d, 6, 'UTC'))
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- clickhousedb: days
+SELECT yb_base.ts AS `ts`, yb_base.d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+  AND (yb_base.ts >= :yb_2 AND yb_base.ts < :yb_3)
+  AND yb_base.d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- clickhousedb: instants
+SELECT yb_base.ts AS `ts`, yb_base.d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+  AND yb_base.ts BETWEEN :yb_2 AND :yb_3
+  AND (yb_base.ts IS NULL OR yb_base.ts NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- clickhousedb: period
+SELECT yb_base.ts AS `ts`, yb_base.d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+  AND yb_base.ts BETWEEN :yb_2 AND :yb_3
+  AND yb_base.d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- clickhousedb: extents
+SELECT date_trunc('month', toDateTime64(yb_base.ts, 6, 'UTC')) AS `yb_start`, min(yb_base.ts) AS `yb_lo`, max(yb_base.ts) AS `yb_hi`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (yb_base.ts >= :yb_0 AND yb_base.ts < :yb_1)
+GROUP BY date_trunc('month', toDateTime64(yb_base.ts, 6, 'UTC'))
+ORDER BY date_trunc('month', toDateTime64(yb_base.ts, 6, 'UTC'))
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- databricks: by minute
+SELECT date_trunc('minute', ts) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('minute', ts)
+ORDER BY date_trunc('minute', ts) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- databricks: by hour
+SELECT date_trunc('hour', ts) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('hour', ts)
+ORDER BY date_trunc('hour', ts) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- databricks: by day
+SELECT date_trunc('day', ts) AS `ts`, date_trunc('day', d) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('day', ts), date_trunc('day', d)
+ORDER BY date_trunc('day', ts) NULLS LAST, date_trunc('day', d) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- databricks: by week
+SELECT date_trunc('week', ts) AS `ts`, date_trunc('week', d) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('week', ts), date_trunc('week', d)
+ORDER BY date_trunc('week', ts) NULLS LAST, date_trunc('week', d) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- databricks: by month
+SELECT date_trunc('month', ts) AS `ts`, date_trunc('month', d) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('month', ts), date_trunc('month', d)
+ORDER BY date_trunc('month', ts) NULLS LAST, date_trunc('month', d) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- databricks: by quarter
+SELECT date_trunc('quarter', ts) AS `ts`, date_trunc('quarter', d) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('quarter', ts), date_trunc('quarter', d)
+ORDER BY date_trunc('quarter', ts) NULLS LAST, date_trunc('quarter', d) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- databricks: by year
+SELECT date_trunc('year', ts) AS `ts`, date_trunc('year', d) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('year', ts), date_trunc('year', d)
+ORDER BY date_trunc('year', ts) NULLS LAST, date_trunc('year', d) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- databricks: days
+SELECT ts AS `ts`, d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- databricks: instants
+SELECT ts AS `ts`, d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- databricks: period
+SELECT ts AS `ts`, d AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- databricks: extents
+SELECT date_trunc('month', ts) AS `yb_start`, min(ts) AS `yb_lo`, max(ts) AS `yb_hi`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('month', ts)
+ORDER BY date_trunc('month', ts) NULLS LAST
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- duckdb: by minute
+SELECT date_trunc('minute', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('minute', ts)
+ORDER BY date_trunc('minute', ts)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- duckdb: by hour
+SELECT date_trunc('hour', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('hour', ts)
+ORDER BY date_trunc('hour', ts)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- duckdb: by day
+SELECT date_trunc('day', ts) AS "ts", date_trunc('day', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('day', ts), date_trunc('day', d)
+ORDER BY date_trunc('day', ts), date_trunc('day', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- duckdb: by week
+SELECT date_trunc('week', ts) AS "ts", date_trunc('week', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('week', ts), date_trunc('week', d)
+ORDER BY date_trunc('week', ts), date_trunc('week', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- duckdb: by month
+SELECT date_trunc('month', ts) AS "ts", date_trunc('month', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('month', ts), date_trunc('month', d)
+ORDER BY date_trunc('month', ts), date_trunc('month', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- duckdb: by quarter
+SELECT date_trunc('quarter', ts) AS "ts", date_trunc('quarter', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('quarter', ts), date_trunc('quarter', d)
+ORDER BY date_trunc('quarter', ts), date_trunc('quarter', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- duckdb: by year
+SELECT date_trunc('year', ts) AS "ts", date_trunc('year', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('year', ts), date_trunc('year', d)
+ORDER BY date_trunc('year', ts), date_trunc('year', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- duckdb: days
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- duckdb: instants
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- duckdb: period
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- duckdb: extents
+SELECT date_trunc('month', ts) AS "yb_start", min(ts) AS "yb_lo", max(ts) AS "yb_hi"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('month', ts)
+ORDER BY date_trunc('month', ts)
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mariadb: by minute
+SELECT CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:%i:00') AS DATETIME) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:%i:00') AS DATETIME)
+ORDER BY min(CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:%i:00') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:%i:00') AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mariadb: by hour
+SELECT CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:00:00') AS DATETIME) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:00:00') AS DATETIME)
+ORDER BY min(CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:00:00') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:00:00') AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mariadb: by day
+SELECT CAST(DATE(`ts`) AS DATETIME) AS `ts`, CAST(DATE(`d`) AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE(`ts`) AS DATETIME), CAST(DATE(`d`) AS DATETIME)
+ORDER BY min(CAST(DATE(`ts`) AS DATETIME)) IS NULL, CAST(DATE(`ts`) AS DATETIME), min(CAST(DATE(`d`) AS DATETIME)) IS NULL, CAST(DATE(`d`) AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mariadb: by week
+SELECT CAST(DATE(`ts`) - INTERVAL WEEKDAY(`ts`) DAY AS DATETIME) AS `ts`, CAST(DATE(`d`) - INTERVAL WEEKDAY(`d`) DAY AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE(`ts`) - INTERVAL WEEKDAY(`ts`) DAY AS DATETIME), CAST(DATE(`d`) - INTERVAL WEEKDAY(`d`) DAY AS DATETIME)
+ORDER BY min(CAST(DATE(`ts`) - INTERVAL WEEKDAY(`ts`) DAY AS DATETIME)) IS NULL, CAST(DATE(`ts`) - INTERVAL WEEKDAY(`ts`) DAY AS DATETIME), min(CAST(DATE(`d`) - INTERVAL WEEKDAY(`d`) DAY AS DATETIME)) IS NULL, CAST(DATE(`d`) - INTERVAL WEEKDAY(`d`) DAY AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mariadb: by month
+SELECT CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME) AS `ts`, CAST(DATE_FORMAT(`d`, '%Y-%m-01') AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME), CAST(DATE_FORMAT(`d`, '%Y-%m-01') AS DATETIME)
+ORDER BY min(CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME), min(CAST(DATE_FORMAT(`d`, '%Y-%m-01') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`d`, '%Y-%m-01') AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mariadb: by quarter
+SELECT CAST(MAKEDATE(YEAR(`ts`), 1) + INTERVAL QUARTER(`ts`) - 1 QUARTER AS DATETIME) AS `ts`, CAST(MAKEDATE(YEAR(`d`), 1) + INTERVAL QUARTER(`d`) - 1 QUARTER AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(MAKEDATE(YEAR(`ts`), 1) + INTERVAL QUARTER(`ts`) - 1 QUARTER AS DATETIME), CAST(MAKEDATE(YEAR(`d`), 1) + INTERVAL QUARTER(`d`) - 1 QUARTER AS DATETIME)
+ORDER BY min(CAST(MAKEDATE(YEAR(`ts`), 1) + INTERVAL QUARTER(`ts`) - 1 QUARTER AS DATETIME)) IS NULL, CAST(MAKEDATE(YEAR(`ts`), 1) + INTERVAL QUARTER(`ts`) - 1 QUARTER AS DATETIME), min(CAST(MAKEDATE(YEAR(`d`), 1) + INTERVAL QUARTER(`d`) - 1 QUARTER AS DATETIME)) IS NULL, CAST(MAKEDATE(YEAR(`d`), 1) + INTERVAL QUARTER(`d`) - 1 QUARTER AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mariadb: by year
+SELECT CAST(MAKEDATE(YEAR(`ts`), 1) AS DATETIME) AS `ts`, CAST(MAKEDATE(YEAR(`d`), 1) AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(MAKEDATE(YEAR(`ts`), 1) AS DATETIME), CAST(MAKEDATE(YEAR(`d`), 1) AS DATETIME)
+ORDER BY min(CAST(MAKEDATE(YEAR(`ts`), 1) AS DATETIME)) IS NULL, CAST(MAKEDATE(YEAR(`ts`), 1) AS DATETIME), min(CAST(MAKEDATE(YEAR(`d`), 1) AS DATETIME)) IS NULL, CAST(MAKEDATE(YEAR(`d`), 1) AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mariadb: days
+SELECT `ts` AS `ts`, `d` AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+  AND (`ts` >= :yb_2 AND `ts` < :yb_3)
+  AND `d` BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- mariadb: instants
+SELECT `ts` AS `ts`, `d` AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+  AND `ts` BETWEEN :yb_2 AND :yb_3
+  AND (`ts` IS NULL OR `ts` NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- mariadb: period
+SELECT `ts` AS `ts`, `d` AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+  AND `ts` BETWEEN :yb_2 AND :yb_3
+  AND `d` BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- mariadb: extents
+SELECT CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME) AS `yb_start`, min(`ts`) AS `yb_lo`, max(`ts`) AS `yb_hi`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME)
+ORDER BY min(CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME)
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mssql: by minute
+SELECT DATETRUNC(minute, ts) AS [ts], count_big(*) AS [count]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY DATETRUNC(minute, ts)
+ORDER BY CASE WHEN DATETRUNC(minute, ts) IS NULL THEN 1 ELSE 0 END, DATETRUNC(minute, ts)
+OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mssql: by hour
+SELECT DATETRUNC(hour, ts) AS [ts], count_big(*) AS [count]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY DATETRUNC(hour, ts)
+ORDER BY CASE WHEN DATETRUNC(hour, ts) IS NULL THEN 1 ELSE 0 END, DATETRUNC(hour, ts)
+OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mssql: by day
+SELECT DATETRUNC(day, ts) AS [ts], DATETRUNC(day, d) AS [d], count_big(*) AS [count]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY DATETRUNC(day, ts), DATETRUNC(day, d)
+ORDER BY CASE WHEN DATETRUNC(day, ts) IS NULL THEN 1 ELSE 0 END, DATETRUNC(day, ts), CASE WHEN DATETRUNC(day, d) IS NULL THEN 1 ELSE 0 END, DATETRUNC(day, d)
+OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mssql: by week
+SELECT DATETRUNC(iso_week, ts) AS [ts], DATETRUNC(iso_week, d) AS [d], count_big(*) AS [count]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY DATETRUNC(iso_week, ts), DATETRUNC(iso_week, d)
+ORDER BY CASE WHEN DATETRUNC(iso_week, ts) IS NULL THEN 1 ELSE 0 END, DATETRUNC(iso_week, ts), CASE WHEN DATETRUNC(iso_week, d) IS NULL THEN 1 ELSE 0 END, DATETRUNC(iso_week, d)
+OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mssql: by month
+SELECT DATETRUNC(month, ts) AS [ts], DATETRUNC(month, d) AS [d], count_big(*) AS [count]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY DATETRUNC(month, ts), DATETRUNC(month, d)
+ORDER BY CASE WHEN DATETRUNC(month, ts) IS NULL THEN 1 ELSE 0 END, DATETRUNC(month, ts), CASE WHEN DATETRUNC(month, d) IS NULL THEN 1 ELSE 0 END, DATETRUNC(month, d)
+OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mssql: by quarter
+SELECT DATETRUNC(quarter, ts) AS [ts], DATETRUNC(quarter, d) AS [d], count_big(*) AS [count]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY DATETRUNC(quarter, ts), DATETRUNC(quarter, d)
+ORDER BY CASE WHEN DATETRUNC(quarter, ts) IS NULL THEN 1 ELSE 0 END, DATETRUNC(quarter, ts), CASE WHEN DATETRUNC(quarter, d) IS NULL THEN 1 ELSE 0 END, DATETRUNC(quarter, d)
+OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mssql: by year
+SELECT DATETRUNC(year, ts) AS [ts], DATETRUNC(year, d) AS [d], count_big(*) AS [count]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY DATETRUNC(year, ts), DATETRUNC(year, d)
+ORDER BY CASE WHEN DATETRUNC(year, ts) IS NULL THEN 1 ELSE 0 END, DATETRUNC(year, ts), CASE WHEN DATETRUNC(year, d) IS NULL THEN 1 ELSE 0 END, DATETRUNC(year, d)
+OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mssql: days
+SELECT ts AS [ts], d AS [d]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND d BETWEEN :yb_4 AND :yb_5
+ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- mssql: instants
+SELECT ts AS [ts], d AS [d]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- mssql: period
+SELECT ts AS [ts], d AS [d]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND d BETWEEN :yb_4 AND :yb_5
+ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- mssql: extents
+SELECT DATETRUNC(month, ts) AS [yb_start], min(ts) AS [yb_lo], max(ts) AS [yb_hi]
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY DATETRUNC(month, ts)
+ORDER BY CASE WHEN DATETRUNC(month, ts) IS NULL THEN 1 ELSE 0 END, DATETRUNC(month, ts)
+OFFSET 0 ROWS FETCH NEXT 10001 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mysql: by minute
+SELECT CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:%i:00') AS DATETIME) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:%i:00') AS DATETIME)
+ORDER BY min(CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:%i:00') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:%i:00') AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mysql: by hour
+SELECT CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:00:00') AS DATETIME) AS `ts`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:00:00') AS DATETIME)
+ORDER BY min(CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:00:00') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`ts`, '%Y-%m-%d %H:00:00') AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mysql: by day
+SELECT CAST(DATE(`ts`) AS DATETIME) AS `ts`, CAST(DATE(`d`) AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE(`ts`) AS DATETIME), CAST(DATE(`d`) AS DATETIME)
+ORDER BY min(CAST(DATE(`ts`) AS DATETIME)) IS NULL, CAST(DATE(`ts`) AS DATETIME), min(CAST(DATE(`d`) AS DATETIME)) IS NULL, CAST(DATE(`d`) AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mysql: by week
+SELECT CAST(DATE(`ts`) - INTERVAL WEEKDAY(`ts`) DAY AS DATETIME) AS `ts`, CAST(DATE(`d`) - INTERVAL WEEKDAY(`d`) DAY AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE(`ts`) - INTERVAL WEEKDAY(`ts`) DAY AS DATETIME), CAST(DATE(`d`) - INTERVAL WEEKDAY(`d`) DAY AS DATETIME)
+ORDER BY min(CAST(DATE(`ts`) - INTERVAL WEEKDAY(`ts`) DAY AS DATETIME)) IS NULL, CAST(DATE(`ts`) - INTERVAL WEEKDAY(`ts`) DAY AS DATETIME), min(CAST(DATE(`d`) - INTERVAL WEEKDAY(`d`) DAY AS DATETIME)) IS NULL, CAST(DATE(`d`) - INTERVAL WEEKDAY(`d`) DAY AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mysql: by month
+SELECT CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME) AS `ts`, CAST(DATE_FORMAT(`d`, '%Y-%m-01') AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME), CAST(DATE_FORMAT(`d`, '%Y-%m-01') AS DATETIME)
+ORDER BY min(CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME), min(CAST(DATE_FORMAT(`d`, '%Y-%m-01') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`d`, '%Y-%m-01') AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mysql: by quarter
+SELECT CAST(MAKEDATE(YEAR(`ts`), 1) + INTERVAL QUARTER(`ts`) - 1 QUARTER AS DATETIME) AS `ts`, CAST(MAKEDATE(YEAR(`d`), 1) + INTERVAL QUARTER(`d`) - 1 QUARTER AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(MAKEDATE(YEAR(`ts`), 1) + INTERVAL QUARTER(`ts`) - 1 QUARTER AS DATETIME), CAST(MAKEDATE(YEAR(`d`), 1) + INTERVAL QUARTER(`d`) - 1 QUARTER AS DATETIME)
+ORDER BY min(CAST(MAKEDATE(YEAR(`ts`), 1) + INTERVAL QUARTER(`ts`) - 1 QUARTER AS DATETIME)) IS NULL, CAST(MAKEDATE(YEAR(`ts`), 1) + INTERVAL QUARTER(`ts`) - 1 QUARTER AS DATETIME), min(CAST(MAKEDATE(YEAR(`d`), 1) + INTERVAL QUARTER(`d`) - 1 QUARTER AS DATETIME)) IS NULL, CAST(MAKEDATE(YEAR(`d`), 1) + INTERVAL QUARTER(`d`) - 1 QUARTER AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mysql: by year
+SELECT CAST(MAKEDATE(YEAR(`ts`), 1) AS DATETIME) AS `ts`, CAST(MAKEDATE(YEAR(`d`), 1) AS DATETIME) AS `d`, count(*) AS `count`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(MAKEDATE(YEAR(`ts`), 1) AS DATETIME), CAST(MAKEDATE(YEAR(`d`), 1) AS DATETIME)
+ORDER BY min(CAST(MAKEDATE(YEAR(`ts`), 1) AS DATETIME)) IS NULL, CAST(MAKEDATE(YEAR(`ts`), 1) AS DATETIME), min(CAST(MAKEDATE(YEAR(`d`), 1) AS DATETIME)) IS NULL, CAST(MAKEDATE(YEAR(`d`), 1) AS DATETIME)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- mysql: days
+SELECT `ts` AS `ts`, `d` AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+  AND (`ts` >= :yb_2 AND `ts` < :yb_3)
+  AND `d` BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- mysql: instants
+SELECT `ts` AS `ts`, `d` AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+  AND `ts` BETWEEN :yb_2 AND :yb_3
+  AND (`ts` IS NULL OR `ts` NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- mysql: period
+SELECT `ts` AS `ts`, `d` AS `d`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+  AND `ts` BETWEEN :yb_2 AND :yb_3
+  AND `d` BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- mysql: extents
+SELECT CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME) AS `yb_start`, min(`ts`) AS `yb_lo`, max(`ts`) AS `yb_hi`
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (`ts` >= :yb_0 AND `ts` < :yb_1)
+GROUP BY CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME)
+ORDER BY min(CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME)) IS NULL, CAST(DATE_FORMAT(`ts`, '%Y-%m-01') AS DATETIME)
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- oracle: by minute
+SELECT TRUNC(ts, 'MI') AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TRUNC(ts, 'MI')
+ORDER BY TRUNC(ts, 'MI')
+FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- oracle: by hour
+SELECT TRUNC(ts, 'HH24') AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TRUNC(ts, 'HH24')
+ORDER BY TRUNC(ts, 'HH24')
+FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- oracle: by day
+SELECT TRUNC(ts, 'DD') AS "ts", TRUNC(d, 'DD') AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TRUNC(ts, 'DD'), TRUNC(d, 'DD')
+ORDER BY TRUNC(ts, 'DD'), TRUNC(d, 'DD')
+FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- oracle: by week
+SELECT GREATEST(TRUNC(ts, 'IW'), DATE '0001-01-01') AS "ts", GREATEST(TRUNC(d, 'IW'), DATE '0001-01-01') AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY GREATEST(TRUNC(ts, 'IW'), DATE '0001-01-01'), GREATEST(TRUNC(d, 'IW'), DATE '0001-01-01')
+ORDER BY GREATEST(TRUNC(ts, 'IW'), DATE '0001-01-01'), GREATEST(TRUNC(d, 'IW'), DATE '0001-01-01')
+FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- oracle: by month
+SELECT TRUNC(ts, 'MM') AS "ts", TRUNC(d, 'MM') AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TRUNC(ts, 'MM'), TRUNC(d, 'MM')
+ORDER BY TRUNC(ts, 'MM'), TRUNC(d, 'MM')
+FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- oracle: by quarter
+SELECT TRUNC(ts, 'Q') AS "ts", TRUNC(d, 'Q') AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TRUNC(ts, 'Q'), TRUNC(d, 'Q')
+ORDER BY TRUNC(ts, 'Q'), TRUNC(d, 'Q')
+FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- oracle: by year
+SELECT TRUNC(ts, 'YYYY') AS "ts", TRUNC(d, 'YYYY') AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TRUNC(ts, 'YYYY'), TRUNC(d, 'YYYY')
+ORDER BY TRUNC(ts, 'YYYY'), TRUNC(d, 'YYYY')
+FETCH NEXT 10000 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- oracle: days
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND (d >= :yb_4 AND d < :yb_5)
+FETCH NEXT 100 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 6))]
+
+-- oracle: instants
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+FETCH NEXT 100 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- oracle: period
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (d >= :yb_4 AND d < :yb_5)
+FETCH NEXT 100 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 11))]
+
+-- oracle: extents
+SELECT TRUNC(ts, 'MM') AS "yb_start", min(ts) AS "yb_lo", max(ts) AS "yb_hi"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY TRUNC(ts, 'MM')
+ORDER BY TRUNC(ts, 'MM')
+FETCH NEXT 10001 ROWS ONLY
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- postgresql: by minute
+SELECT date_trunc('minute', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('minute', ts)
+ORDER BY date_trunc('minute', ts)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- postgresql: by hour
+SELECT date_trunc('hour', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('hour', ts)
+ORDER BY date_trunc('hour', ts)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- postgresql: by day
+SELECT date_trunc('day', ts) AS "ts", date_trunc('day', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('day', ts), date_trunc('day', d)
+ORDER BY date_trunc('day', ts), date_trunc('day', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- postgresql: by week
+SELECT date_trunc('week', ts) AS "ts", date_trunc('week', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('week', ts), date_trunc('week', d)
+ORDER BY date_trunc('week', ts), date_trunc('week', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- postgresql: by month
+SELECT date_trunc('month', ts) AS "ts", date_trunc('month', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('month', ts), date_trunc('month', d)
+ORDER BY date_trunc('month', ts), date_trunc('month', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- postgresql: by quarter
+SELECT date_trunc('quarter', ts) AS "ts", date_trunc('quarter', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('quarter', ts), date_trunc('quarter', d)
+ORDER BY date_trunc('quarter', ts), date_trunc('quarter', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- postgresql: by year
+SELECT date_trunc('year', ts) AS "ts", date_trunc('year', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('year', ts), date_trunc('year', d)
+ORDER BY date_trunc('year', ts), date_trunc('year', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- postgresql: days
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- postgresql: instants
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- postgresql: period
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- postgresql: extents
+SELECT date_trunc('month', ts) AS "yb_start", min(ts) AS "yb_lo", max(ts) AS "yb_hi"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('month', ts)
+ORDER BY date_trunc('month', ts)
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- redshift: by minute
+SELECT date_trunc('minute', "ts") AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('minute', "ts")
+ORDER BY date_trunc('minute', "ts")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- redshift: by hour
+SELECT date_trunc('hour', "ts") AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('hour', "ts")
+ORDER BY date_trunc('hour', "ts")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- redshift: by day
+SELECT date_trunc('day', "ts") AS "ts", date_trunc('day', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('day', "ts"), date_trunc('day', "d")
+ORDER BY date_trunc('day', "ts"), date_trunc('day', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- redshift: by week
+SELECT date_trunc('week', "ts") AS "ts", date_trunc('week', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('week', "ts"), date_trunc('week', "d")
+ORDER BY date_trunc('week', "ts"), date_trunc('week', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- redshift: by month
+SELECT date_trunc('month', "ts") AS "ts", date_trunc('month', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('month', "ts"), date_trunc('month', "d")
+ORDER BY date_trunc('month', "ts"), date_trunc('month', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- redshift: by quarter
+SELECT date_trunc('quarter', "ts") AS "ts", date_trunc('quarter', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('quarter', "ts"), date_trunc('quarter', "d")
+ORDER BY date_trunc('quarter', "ts"), date_trunc('quarter', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- redshift: by year
+SELECT date_trunc('year', "ts") AS "ts", date_trunc('year', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('year', "ts"), date_trunc('year', "d")
+ORDER BY date_trunc('year', "ts"), date_trunc('year', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- redshift: days
+SELECT "ts" AS "ts", "d" AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+  AND ("ts" >= :yb_2 AND "ts" < :yb_3)
+  AND "d" BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- redshift: instants
+SELECT "ts" AS "ts", "d" AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+  AND "ts" BETWEEN :yb_2 AND :yb_3
+  AND ("ts" IS NULL OR "ts" NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- redshift: period
+SELECT "ts" AS "ts", "d" AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+  AND "ts" BETWEEN :yb_2 AND :yb_3
+  AND "d" BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- redshift: extents
+SELECT date_trunc('month', "ts") AS "yb_start", min("ts") AS "yb_lo", max("ts") AS "yb_hi"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('month', "ts")
+ORDER BY date_trunc('month', "ts")
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- snowflake: by minute
+SELECT date_trunc('minute', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('minute', ts)
+ORDER BY date_trunc('minute', ts)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- snowflake: by hour
+SELECT date_trunc('hour', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('hour', ts)
+ORDER BY date_trunc('hour', ts)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- snowflake: by day
+SELECT date_trunc('day', ts) AS "ts", date_trunc('day', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('day', ts), date_trunc('day', d)
+ORDER BY date_trunc('day', ts), date_trunc('day', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- snowflake: by week
+SELECT date_trunc('week', ts) AS "ts", date_trunc('week', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('week', ts), date_trunc('week', d)
+ORDER BY date_trunc('week', ts), date_trunc('week', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- snowflake: by month
+SELECT date_trunc('month', ts) AS "ts", date_trunc('month', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('month', ts), date_trunc('month', d)
+ORDER BY date_trunc('month', ts), date_trunc('month', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- snowflake: by quarter
+SELECT date_trunc('quarter', ts) AS "ts", date_trunc('quarter', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('quarter', ts), date_trunc('quarter', d)
+ORDER BY date_trunc('quarter', ts), date_trunc('quarter', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- snowflake: by year
+SELECT date_trunc('year', ts) AS "ts", date_trunc('year', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('year', ts), date_trunc('year', d)
+ORDER BY date_trunc('year', ts), date_trunc('year', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- snowflake: days
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- snowflake: instants
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- snowflake: period
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- snowflake: extents
+SELECT date_trunc('month', ts) AS "yb_start", min(ts) AS "yb_lo", max(ts) AS "yb_hi"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date_trunc('month', ts)
+ORDER BY date_trunc('month', ts)
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- sqlite: by minute
+SELECT strftime('%Y-%m-%d %H:%M:00', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY strftime('%Y-%m-%d %H:%M:00', ts)
+ORDER BY strftime('%Y-%m-%d %H:%M:00', ts) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- sqlite: by hour
+SELECT strftime('%Y-%m-%d %H:00:00', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY strftime('%Y-%m-%d %H:00:00', ts)
+ORDER BY strftime('%Y-%m-%d %H:00:00', ts) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- sqlite: by day
+SELECT date(ts) AS "ts", date(d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date(ts), date(d)
+ORDER BY date(ts) NULLS LAST, date(d) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- sqlite: by week
+SELECT date(ts, 'weekday 0', '-6 days') AS "ts", date(d, 'weekday 0', '-6 days') AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date(ts, 'weekday 0', '-6 days'), date(d, 'weekday 0', '-6 days')
+ORDER BY date(ts, 'weekday 0', '-6 days') NULLS LAST, date(d, 'weekday 0', '-6 days') NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- sqlite: by month
+SELECT date(ts, 'start of month') AS "ts", date(d, 'start of month') AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date(ts, 'start of month'), date(d, 'start of month')
+ORDER BY date(ts, 'start of month') NULLS LAST, date(d, 'start of month') NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- sqlite: by quarter
+SELECT date(ts, 'start of month', printf('-%d months', (CAST(strftime('%m', ts) AS INTEGER) - 1) % 3)) AS "ts", date(d, 'start of month', printf('-%d months', (CAST(strftime('%m', d) AS INTEGER) - 1) % 3)) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date(ts, 'start of month', printf('-%d months', (CAST(strftime('%m', ts) AS INTEGER) - 1) % 3)), date(d, 'start of month', printf('-%d months', (CAST(strftime('%m', d) AS INTEGER) - 1) % 3))
+ORDER BY date(ts, 'start of month', printf('-%d months', (CAST(strftime('%m', ts) AS INTEGER) - 1) % 3)) NULLS LAST, date(d, 'start of month', printf('-%d months', (CAST(strftime('%m', d) AS INTEGER) - 1) % 3)) NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- sqlite: by year
+SELECT date(ts, 'start of year') AS "ts", date(d, 'start of year') AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date(ts, 'start of year'), date(d, 'start of year')
+ORDER BY date(ts, 'start of year') NULLS LAST, date(d, 'start of year') NULLS LAST
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- sqlite: days
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- sqlite: instants
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- sqlite: period
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- sqlite: extents
+SELECT date(ts, 'start of month') AS "yb_start", min(ts) AS "yb_lo", max(ts) AS "yb_hi"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY date(ts, 'start of month')
+ORDER BY date(ts, 'start of month') NULLS LAST
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- trino: by minute
+SELECT date_trunc('minute', "ts") AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('minute', "ts")
+ORDER BY date_trunc('minute', "ts")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- trino: by hour
+SELECT date_trunc('hour', "ts") AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('hour', "ts")
+ORDER BY date_trunc('hour', "ts")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- trino: by day
+SELECT date_trunc('day', "ts") AS "ts", date_trunc('day', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('day', "ts"), date_trunc('day', "d")
+ORDER BY date_trunc('day', "ts"), date_trunc('day', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- trino: by week
+SELECT date_trunc('week', "ts") AS "ts", date_trunc('week', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('week', "ts"), date_trunc('week', "d")
+ORDER BY date_trunc('week', "ts"), date_trunc('week', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- trino: by month
+SELECT date_trunc('month', "ts") AS "ts", date_trunc('month', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('month', "ts"), date_trunc('month', "d")
+ORDER BY date_trunc('month', "ts"), date_trunc('month', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- trino: by quarter
+SELECT date_trunc('quarter', "ts") AS "ts", date_trunc('quarter', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('quarter', "ts"), date_trunc('quarter', "d")
+ORDER BY date_trunc('quarter', "ts"), date_trunc('quarter', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- trino: by year
+SELECT date_trunc('year', "ts") AS "ts", date_trunc('year', "d") AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('year', "ts"), date_trunc('year', "d")
+ORDER BY date_trunc('year', "ts"), date_trunc('year', "d")
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- trino: days
+SELECT "ts" AS "ts", "d" AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+  AND ("ts" >= :yb_2 AND "ts" < :yb_3)
+  AND "d" BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- trino: instants
+SELECT "ts" AS "ts", "d" AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+  AND "ts" BETWEEN :yb_2 AND :yb_3
+  AND ("ts" IS NULL OR "ts" NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- trino: period
+SELECT "ts" AS "ts", "d" AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+  AND "ts" BETWEEN :yb_2 AND :yb_3
+  AND "d" BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- trino: extents
+SELECT date_trunc('month', "ts") AS "yb_start", min("ts") AS "yb_lo", max("ts") AS "yb_hi"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE ("ts" >= :yb_0 AND "ts" < :yb_1)
+GROUP BY date_trunc('month', "ts")
+ORDER BY date_trunc('month', "ts")
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- timescale: by minute
+SELECT "public".time_bucket(INTERVAL '1 minute', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY "public".time_bucket(INTERVAL '1 minute', ts)
+ORDER BY "public".time_bucket(INTERVAL '1 minute', ts)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- timescale: by hour
+SELECT "public".time_bucket(INTERVAL '1 hour', ts) AS "ts", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY "public".time_bucket(INTERVAL '1 hour', ts)
+ORDER BY "public".time_bucket(INTERVAL '1 hour', ts)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- timescale: by day
+SELECT "public".time_bucket(INTERVAL '1 day', ts) AS "ts", date_trunc('day', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY "public".time_bucket(INTERVAL '1 day', ts), date_trunc('day', d)
+ORDER BY "public".time_bucket(INTERVAL '1 day', ts), date_trunc('day', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- timescale: by week
+SELECT "public".time_bucket(INTERVAL '1 week', ts) AS "ts", date_trunc('week', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY "public".time_bucket(INTERVAL '1 week', ts), date_trunc('week', d)
+ORDER BY "public".time_bucket(INTERVAL '1 week', ts), date_trunc('week', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- timescale: by month
+SELECT "public".time_bucket(INTERVAL '1 month', ts) AS "ts", date_trunc('month', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY "public".time_bucket(INTERVAL '1 month', ts), date_trunc('month', d)
+ORDER BY "public".time_bucket(INTERVAL '1 month', ts), date_trunc('month', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- timescale: by quarter
+SELECT "public".time_bucket(INTERVAL '3 months', ts) AS "ts", date_trunc('quarter', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY "public".time_bucket(INTERVAL '3 months', ts), date_trunc('quarter', d)
+ORDER BY "public".time_bucket(INTERVAL '3 months', ts), date_trunc('quarter', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- timescale: by year
+SELECT "public".time_bucket(INTERVAL '1 year', ts) AS "ts", date_trunc('year', d) AS "d", count(*) AS "count"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY "public".time_bucket(INTERVAL '1 year', ts), date_trunc('year', d)
+ORDER BY "public".time_bucket(INTERVAL '1 year', ts), date_trunc('year', d)
+LIMIT 10000
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
+
+-- timescale: days
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND (ts >= :yb_2 AND ts < :yb_3)
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 0, 0)), ('yb_3', datetime.datetime(2026, 3, 6, 0, 0)), ('yb_4', datetime.date(2026, 3, 4)), ('yb_5', datetime.date(2026, 3, 5))]
+
+-- timescale: instants
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND (ts IS NULL OR ts NOT IN (:yb_4))
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 4, 5, 0)), ('yb_3', datetime.datetime(2026, 3, 4, 6, 0)), ('yb_4', datetime.datetime(2026, 3, 4, 0, 0))]
+
+-- timescale: period
+SELECT ts AS "ts", d AS "d"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+  AND ts BETWEEN :yb_2 AND :yb_3
+  AND d BETWEEN :yb_4 AND :yb_5
+LIMIT 100
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0)), ('yb_2', datetime.datetime(2026, 3, 3, 23, 59)), ('yb_3', datetime.datetime(2026, 3, 10, 23, 59)), ('yb_4', datetime.date(2026, 2, 10)), ('yb_5', datetime.date(2026, 3, 10))]
+
+-- timescale: extents
+SELECT "public".time_bucket(INTERVAL '1 month', ts) AS "yb_start", min(ts) AS "yb_lo", max(ts) AS "yb_hi"
+FROM (
+select * from t where at >= :since and d >= :day
+) yb_base
+WHERE (ts >= :yb_0 AND ts < :yb_1)
+GROUP BY "public".time_bucket(INTERVAL '1 month', ts)
+ORDER BY "public".time_bucket(INTERVAL '1 month', ts)
+LIMIT 10001
+[('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]

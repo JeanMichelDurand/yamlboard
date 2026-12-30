@@ -5,13 +5,14 @@ from __future__ import annotations
 import io
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 
 import pandas as pd
 
 from yamlboard import times
 from yamlboard.i18n import mark
+from yamlboard.schema import FieldDef, FieldType, Grain
 
 FORMATS = ("CSV", "JSON", "XLSX", "HTML")
 _ALIASES = {"EXCEL": "XLSX", "XLS": "XLSX"}
@@ -77,8 +78,37 @@ def to_xlsx(df: pd.DataFrame, sheet: str = "data") -> bytes:
     return buf.getvalue()
 
 
-def render(df: pd.DataFrame, fmt: str, sheet: str = "data") -> str | bytes:
-    """The file content of ``df`` in ``fmt`` (one of ``FORMATS`` but HTML)."""
+Columns = Mapping[str, tuple[FieldDef, Grain | None]]  # a result's dates: each one's field, and the grain it is grouped by
+
+
+def on_clock(df: pd.DataFrame, columns: Columns, zone: str | None, fmt: str) -> pd.DataFrame:
+    """``df`` as a file of a board in ``zone`` holds it; without one, ``df``.
+
+    A period of a day or longer is a day there, not an instant: CSV and JSON have ``2026-03-01``. A column that holds the
+    time of the board already (``local_time``) has no ``Z``. Any other instant stays in UTC, with it. An Excel cell has no
+    zone: it holds the time the page shows, and the header says whose, ``created (New York)``."""
+    if not zone:
+        return df
+    out, names = {}, {}
+    for name, (field, grain) in columns.items():
+        if name not in df or not field.type.temporal:
+            continue
+        day = grain not in (None, Grain.MINUTE, Grain.HOUR)
+        stamped = field.type is FieldType.TIMESTAMP
+        if fmt == "XLSX":
+            if stamped:
+                out[name] = times.walls(df[name], None if day else field.zone)
+                names[name] = f"{name} ({times.place(zone)})"
+        elif day:
+            out[name] = pd.to_datetime(df[name], utc=True).dt.date.astype(object).where(df[name].notna(), None)
+        elif stamped and not field.zone:
+            out[name] = df[name].map(lambda v: None if pd.isna(v) else times.iso(v).removesuffix("Z")).astype(object)
+    return df.assign(**out).rename(columns=names)
+
+
+def render(df: pd.DataFrame, fmt: str, sheet: str = "data", columns: Columns | None = None, zone: str | None = None) -> str | bytes:
+    """The file content of ``df`` in ``fmt`` (one of ``FORMATS`` but HTML). ``columns`` and ``zone``: see ``on_clock``."""
+    df = on_clock(df, columns or {}, zone, fmt)
     if fmt == "XLSX":
         return to_xlsx(df, sheet)
     df = times.for_export(df)

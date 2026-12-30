@@ -52,4 +52,8 @@ board.gate()  # access.yml in the reports' folder: sign the reader in, or stop h
 with st.sidebar:  # out of the page's own flow
     ui.speak()
 
-st.navigation([REPORTS, DASHBOARDS], position="top").run()
+pages = st.navigation([REPORTS, DASHBOARDS], position="top")
+try:
+    pages.run()
+finally:  # a page that stops early too: under what it wrote in the sidebar
+    board.foot()

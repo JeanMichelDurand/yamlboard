@@ -29,7 +29,7 @@ Give that login the `db_datareader` role, or `SELECT` on the reporting schema on
 What differs:
 
 - **SQL Server 2022 or later**, Azure SQL Database or Azure SQL Managed Instance: date grains use `DATETRUNC`
-  (weeks from Monday, `iso_week`).
+  (weeks from Monday, `iso_week`; another [first day](region.md) is refused).
 - **No median.** SQL Server has no median aggregate (`PERCENTILE_CONT` is a window function): a report that offers
   `median` (or shows it in its view or an alert) is refused, with the reason in `yamlboard validate`; a field that
   lists no `measures` offers none. `p90` and `p95` are refused too.

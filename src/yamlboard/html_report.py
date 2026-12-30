@@ -9,20 +9,21 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import altair as alt
 import numpy as np
 import pandas as pd
 
-from yamlboard import charts, dashboards, kpi, times
+from yamlboard import charts, dashboards, formats, kpi, times
 from yamlboard import query as q
 from yamlboard.dashboards import Plan
 from yamlboard.dialects import Dialect
+from yamlboard.formats import Formats
 from yamlboard.html_file import Card, Number, Page, Table, render
 from yamlboard.i18n import known, mark, number, tr, trn
-from yamlboard.schema import AxisDef, ChartFormat, ChartType, FieldType, Grain, Report
+from yamlboard.schema import AxisDef, ChartFormat, ChartType, FieldDef, FieldType, Grain, Report
 
 MAX_ROWS = 2_000  # of the table
 # Of all the charts of a file. Two of 10,000 columns: 1.4 MB, drawn in 2.4 s; four: 3.7 s; one: 1.2 s (headless Chromium,
@@ -32,43 +33,46 @@ MAX_ACROSS = 12  # split values with a column each; past it, a line each: a prin
 WIDTH, HEIGHT = 900, 340  # of a chart, in pixels, before it is fitted to the page
 
 
-def read_at(when: float | None) -> str:
-    """When the figures were read, whole: a file is opened another day."""
+def read_at(report: Report, when: float | None) -> str:
+    """When the figures were read, whole, by the board's clock: a file is opened another day."""
     if not when:
         return ""
-    at = datetime.fromtimestamp(when, timezone.utc)
-    return tr("Figures read on {day} at {time} UTC", day=f"{at:%Y-%m-%d}", time=f"{at:%H:%M}")
+    zone = report.time_zone
+    at = times.wall(datetime(1970, 1, 1) + timedelta(seconds=when), zone)
+    return tr("Figures read on {day} at {time} {zone}", day=formats.of(report).day(at.date()), time=f"{at:%H:%M}", zone=times.place(zone))
 
 
-def _shown(v: Any) -> str:
+def _shown(v: Any, fm: Formats, zone: str | None) -> str:
+    """A parameter's value, or an end of a period, as the board writes it. ``zone``: the one its instants are shown in."""
     if isinstance(v, bool):
         return tr("yes") if v else tr("no")
     if isinstance(v, datetime):
-        return f"{v:%Y-%m-%d %H:%M}"
-    return str(v)
+        return fm.day(times.wall(v, zone))
+    return fm.day(v) if isinstance(v, date) else fm.number(v, str(v))
 
 
-def _span(lo: Any, hi: Any) -> str:
-    return tr("{start} to {end}", start="…" if lo is None else _shown(lo), end="…" if hi is None else _shown(hi))
+def _span(lo: Any, hi: Any, fm: Formats, zone: str | None) -> str:
+    return tr("{start} to {end}", start="…" if lo is None else _shown(lo, fm, zone), end="…" if hi is None else _shown(hi, fm, zone))
 
 
 def context(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter]) -> list[tuple[str, str]]:
     """The parameters a reader sets, a range as one, and the filters. A named period has its dates too: the file is read
     later. Never the reader's own values (row-level security), which no parameter of the report names."""
-    out = []
+    out, fm = [], formats.of(report)
     ends = {}
     for rg in report.ranges:
         start, end = report.param_map[rg.start], report.param_map[rg.end]
         ends |= {rg.start: rg, rg.end: rg}
         lo, hi = (params.get(p.name) for p in (start, end))
-        out.append((f"{start.title} – {end.title}", _span(lo, hi)))
-    out += [(p.title, _shown(params[p.name])) for p in report.parameters
+        out.append((f"{start.title} – {end.title}", _span(lo, hi, fm, start.zone)))
+    out += [(p.title, _shown(params[p.name], fm, p.zone)) for p in report.parameters
             if p.name not in ends and params.get(p.name) not in (None, "")]
     for f in filters:
         words = dashboards.filter_text(f, report, len(f.values))
         if f.op == "period":
-            lo, hi = times.period_bounds(f.values[0], report.field_map[f.field].type is FieldType.DATE)
-            words += f" ({_span(lo, hi)})"
+            of = report.field_map[f.field]
+            lo, hi = of.period(f.values[0], of.type is FieldType.DATE)
+            words += f" ({_span(lo, hi, fm, of.zone)})"
         out.append((tr("Filter"), words))
     return out
 
@@ -76,13 +80,17 @@ def context(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filte
 # --- the chart ----------------------------------------------------------------
 
 
-def _when(values: pd.Series, grain: Grain | None) -> pd.Series:
-    """Dates as text, in UTC: a grain's period, else the day, with its time where one has any."""
+def _when(values: pd.Series, report: Report, field: FieldDef, grain: Grain | None) -> pd.Series:
+    """Dates as text, by the clock of their field: a grain's period, else the day, with its time where one has any."""
+    if not grain:
+        at = times.walls(values, field.zone)
+        if (at.dropna() != at.dropna().dt.normalize()).any():
+            grain = Grain.MINUTE  # it tells the hour that comes twice
     if grain:
-        return times.period_label(values, grain)
-    at = pd.to_datetime(values, utc=True)
-    timed = (at.dropna() != at.dropna().dt.normalize()).any()
-    return at.dt.strftime("%Y-%m-%d %H:%M" if timed else "%Y-%m-%d").where(at.notna(), charts.EMPTY)
+        text = times.period_label(values, grain, report.first_day, field.zone)
+    else:
+        text = at.dt.strftime("%Y-%m-%d").where(at.notna(), charts.EMPTY)
+    return text.map(formats.of(report).say)
 
 
 def _typed(chart: alt.Chart, df: pd.DataFrame) -> None:
@@ -122,17 +130,18 @@ def specification(df: pd.DataFrame, kind: ChartType, report: Report, x: q.Group,
                          legend_width=WIDTH - 80, measure_colors=measure_colors)
     height = max(HEIGHT, charts.bars_height(df, kind, report, x.field, measures, split, WIDTH - 80) or 0)
     spec = _inlined(charts.drawable(chart.copy(deep=True))).to_dict()
-    for ours in ("$schema", "config"):
-        spec.pop(ours, None)
-    return spec | {"width": WIDTH, "height": height, "autosize": {"type": "fit-x", "contains": "padding"}}
+    spec.pop("$schema", None)
+    locale = {k: v for k, v in spec.pop("config", {}).items() if k == "locale"}  # the rest is the page's (``html_file``)
+    return spec | ({"config": locale} if locale else {}) | {"width": WIDTH, "height": height, "autosize": {"type": "fit-x", "contains": "padding"}}
 
 
 # --- the numbers --------------------------------------------------------------
 
 
-def _numbers(values: pd.Series) -> list[str]:
-    """A measure's numbers: without decimals when they are all whole, else two, and as many as three significant digits take
+def _numbers(report: Report, m: q.Measure, values: pd.Series) -> list[str]:
+    """A measure's numbers, as the board writes them and with their currency: without decimals when they are all whole, else two, and as many as three significant digits take
     below 1. Without a value: empty."""
+    fm, sign = formats.of(report), charts.sign(report, m)
     whole = all(float(v).is_integer() for v in values if not pd.isna(v))
 
     def said(v: float) -> str:
@@ -140,17 +149,18 @@ def _numbers(values: pd.Series) -> list[str]:
             return ""
         v += 0.0  # -0.0 is 0
         two = f"{v:,.0f}" if whole else f"{v:,.2f}"
-        return max(two, f"{v:.3g}", key=len) if 0 < abs(v) < 1 else two
+        return formats.signed(fm.restyle(max(two, f"{v:.3g}", key=len) if 0 < abs(v) < 1 else two), sign)
 
     return [said(v) for v in values.astype(float)]
 
 
-def _cell(v: float) -> str:
-    return kpi.number(float(v), AxisDef())
+def _cell(report: Report, m: q.Measure, v: float) -> str:
+    return kpi.number(float(v), charts.money(report, [m], AxisDef()), formats.of(report))
 
 
 def _labels(report: Report, df: pd.DataFrame, g: q.Group) -> pd.Series:
-    return _when(df[g.field], g.grain) if report.field_map[g.field].type.temporal else charts._text(df[g.field], False, None)
+    field = report.field_map[g.field]
+    return _when(df[g.field], report, field, g.grain) if field.type.temporal else charts._text(df[g.field], False, None)
 
 
 def table(report: Report, df: pd.DataFrame, totals: pd.DataFrame | None, rows: Sequence[q.Group], columns: Sequence[q.Group],
@@ -169,15 +179,15 @@ def table(report: Report, df: pd.DataFrame, totals: pd.DataFrame | None, rows: S
         if totals is not None:
             df = df.merge(totals, on=rows[0].field, how="left")
         head = df.head(limit)
-        cells = [_labels(report, head, g) for g in groups] + [_numbers(df[m.alias])[:limit] for m in measures]
+        cells = [_labels(report, head, g) for g in groups] + [_numbers(report, m, df[m.alias])[:limit] for m in measures]
         return Table([*((title(g), False) for g in groups), *((label[m], True) for m in measures)],
                      list(zip(*cells, strict=True)), len(df))
     x, by, m = rows[0], columns[0], split[0]
     at, found = pd.factorize(df[x.field], use_na_sentinel=False)
     across, values = pd.factorize(df[by.field], use_na_sentinel=False, sort=True)  # the empty one last
-    of = dict(zip(zip(at, across, strict=True), _numbers(df[m.alias]), strict=True))
+    of = dict(zip(zip(at, across, strict=True), _numbers(report, m, df[m.alias]), strict=True))
     firsts = _labels(report, pd.DataFrame({x.field: found[:limit]}), x)
-    over = [] if totals is None else [_numbers(pd.DataFrame({x.field: found}).merge(totals, on=x.field, how="left")[o.alias])
+    over = [] if totals is None else [_numbers(report, o, pd.DataFrame({x.field: found}).merge(totals, on=x.field, how="left")[o.alias])
                                       for o in measures[1:]]
     lines = [[first, *(of.get((i, j), "") for j in range(len(values))), *(column[i] for column in over)]
              for i, first in enumerate(firsts)]
@@ -205,8 +215,8 @@ def alternative(report: Report, kind: ChartType, df: pd.DataFrame, totals: pd.Da
 
         low, high = y.idxmin(), y.idxmax()
         words.append(tr("{measure}: {low} at the lowest ({low_at}), {high} at the highest ({high_at}).", measure=called[m.alias],
-                        low=_cell(y[low]), low_at=place(low), high=_cell(y[high]), high_at=place(high))
-                     if y[low] != y[high] else f"{called[m.alias]}: {_cell(y[low])}.")
+                        low=_cell(report, m, y[low]), low_at=place(low), high=_cell(report, m, y[high]), high_at=place(high))
+                     if y[low] != y[high] else f"{called[m.alias]}: {_cell(report, m, y[low])}.")
     return " ".join([*words, tr("The table below has the figures.")])
 
 
@@ -326,7 +336,7 @@ def planned(report: Report, plan: Plan, params: Mapping[str, Any], got: Read, li
 def about(report: Report, plan: Plan, params: Mapping[str, Any], read: float | None) -> str:
     """A dashboard's chart: what it shows, its parameters and filters, and when it was read."""
     said = [value if what == tr("Filter") else f"{what}: {value}" for what, value in context(report, params, plan.filters)]
-    return " · ".join(x for x in (dashboards.chart_title(plan, report), *said, read_at(read)) if x)
+    return " · ".join(x for x in (dashboards.chart_title(plan, report), *said, read_at(report, read)) if x)
 
 
 # --- the page -----------------------------------------------------------------
@@ -368,7 +378,7 @@ def is_cut(c: Card) -> bool:
 
 
 def page(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter], read: float | None, *cards: Card) -> Page:
-    return Page(report.title, fitted(cards), read=read_at(read), context=context(report, params, filters))
+    return Page(report.title, fitted(cards), read=read_at(report, read), context=context(report, params, filters))
 
 
 def write(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter], kind: ChartType, df: pd.DataFrame,

@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field as dc_field
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any
@@ -20,6 +21,7 @@ from pydantic import (
     AliasChoices,
     BaseModel,
     ConfigDict,
+    PrivateAttr,
     StrictFloat,
     ValidationError,
     ValidationInfo,
@@ -30,8 +32,9 @@ from pydantic import (
 from pydantic import Field as F
 from pydantic_core import CoreSchema, core_schema
 
-from yamlboard import rest, times
+from yamlboard import region, rest, times
 from yamlboard import snippets as sn
+from yamlboard.formats import DateStyle, MoneyStyle, NumberStyle
 from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 
@@ -339,7 +342,36 @@ class LinkDef(BaseModel):
         return self
 
 
-class FieldDef(_Model):
+class _Clocked(_Model):
+    """A field or a parameter, whose timestamps are instants, or times of the board's clock (``local_time``)."""
+
+    _board: str | None = PrivateAttr(None)  # the board's zone (``region``): set by the report, never written in a file
+
+    @property
+    def zone(self) -> str | None:
+        """The zone its instants are cut into days in. None: nothing to convert, its values are days, or times of the board's
+        clock already, or the board counts in UTC."""
+        return None if self.type is not FieldType.TIMESTAMP or self.local_time else self._board  # type: ignore[attr-defined]
+
+    def now(self) -> datetime:
+        """Now, as its values are written."""
+        now = times.now(self._board)
+        return now if self.zone else times.wall(now, self._board)
+
+    def period(self, name: str, days: bool) -> tuple[Any, Any]:
+        """The two ends of a period ending now (``times.period_bounds``), as its values are written."""
+        return times.period_bounds(name, days, zone=self._board, local=not self.zone)
+
+    def typed(self, instant: Any) -> Any:
+        """An instant (naive UTC) as its values are written; a day, or nothing, stays."""
+        return instant if self.zone or not isinstance(instant, datetime) else times.wall(instant, self._board)
+
+    def instant(self, value: Any) -> Any:
+        """``typed`` backwards."""
+        return value if self.zone or not isinstance(value, datetime) else times.utc(value, self._board)
+
+
+class FieldDef(_Clocked):
     """A column of the report's SQL result, and what users may do with it."""
 
     name: str = F(validation_alias=AliasChoices("name", "mapping"),
@@ -366,7 +398,18 @@ class FieldDef(_Model):
     exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
     colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
                                                '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
+    currency: str | None = F(None, pattern=r"^[A-Za-z]{3}$", description=(
+        "The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, "
+        "maximum, median, p90 and p95. An integer or number field only; the board converts nothing"))
+    local_time: bool = F(False, description=(
+        "A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by "
+        "a server on local time. It is then read as it is. Without a `time_zone`, no effect"))
     link: LinkDef | None = F(None, description="Makes its values links to another report, filtered on them")
+
+    @field_validator("currency")
+    @classmethod
+    def _code(cls, v: str | None) -> str | None:
+        return v and v.upper()
 
     @model_validator(mode="before")
     @classmethod
@@ -426,6 +469,10 @@ class FieldDef(_Model):
         if numeric_only and not self.type.numeric:
             names = ", ".join(sorted(a.value for a in numeric_only))
             raise ValueError(f"field {self.name!r}: {names} need a numeric field, not {self.type.value}")
+        if self.currency and not self.type.numeric:
+            raise ValueError(f"field {self.name!r}: `currency` needs an integer or number field, not {self.type.value}")
+        if self.local_time and self.type is not FieldType.TIMESTAMP:
+            raise ValueError(f"field {self.name!r}: `local_time` needs a timestamp field, not {self.type.value}")
         if "measures" not in self.model_fields_set and self.visible:  # not marked as set: ``dialects.as_offered``
             self.__dict__["measures"] = default_measures(self.type)
         return self
@@ -435,7 +482,7 @@ class FieldDef(_Model):
         return self.label or self.name
 
 
-class Parameter(_Model):
+class Parameter(_Clocked):
     """A value bound into the report's SQL as ``:name``."""
 
     name: str = F(validation_alias=AliasChoices("name", "mapping"), description="Bound in the SQL as `:name`")
@@ -443,11 +490,20 @@ class Parameter(_Model):
     label: str | None = F(None, description="What the board shows; default: the name")
     required: bool = F(False, description="The report does not run without a value")
     default: Any = F(None, description="The value the board opens with")
+    local_time: bool = F(False, description=(
+        "A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. "
+        "Without a `time_zone`, no effect"))
 
     @field_validator("type", mode="before")
     @classmethod
     def _type(cls, v: Any) -> Any:
         return _normalise(v, _TYPE_ALIASES)
+
+    @model_validator(mode="after")
+    def _timed(self) -> Parameter:
+        if self.local_time and self.type is not FieldType.TIMESTAMP:
+            raise ValueError(f"parameter {self.name!r}: `local_time` needs a timestamp, not {self.type.value}")
+        return self
 
     @property
     def title(self) -> str:
@@ -1207,6 +1263,8 @@ class Report(_Model):
                                                   "warning and goes last in the list. It still opens")
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
     path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
+    first_day: int = 0  # of its board's week, 0 (Monday) to 6: board.yml's (region.py), set by parse_report, never the report's
+    time_zone: str | None = None  # where its board counts days, None for UTC: the same
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
     datasource: str = F("default", description="A connection's name in `datasources.yml`; not with `sources`")
     sources: dict[str, SourceDef] = F({}, description="Queries on several datasources, or requests to APIs, by table "
@@ -1240,11 +1298,20 @@ class Report(_Model):
                                 description="The rights of `access.yml` a reader needs to see it, any one of them")
     formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel), HTML (one file with the chart "
                                                  "and its numbers); none: all")
+    numbers: NumberStyle | None = F(None, description="How its numbers are written, by example. Default: `board.yml`'s, else the language's")
+    dates: DateStyle | None = F(None, description="How its days are written, by example. Default: `board.yml`'s, else the language's")
+    money: MoneyStyle | None = F(None, description="Where the sign of its currencies goes, by example, whatever the currency. "
+                                                   "Default: `board.yml`'s, else the language's")
     readme: str = F("", description="HTML shown under *About this report*")
     cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
+
+    @field_validator("numbers", "dates", "money", mode="before")
+    @classmethod
+    def _by_example(cls, value: Any, info: ValidationInfo) -> str | None:
+        return region.example(value, info.field_name)
 
     @field_validator("sources", mode="before")
     @classmethod
@@ -1455,7 +1522,22 @@ class Report(_Model):
 
         if problems:
             raise ValueError("; ".join(problems))
+        self._on_the_board_s_clock()
         return self
+
+    def _on_the_board_s_clock(self) -> None:
+        """Each field and parameter knows the board's zone, for the functions that see it alone."""
+        for key in ("fields", "parameters"):
+            mine = tuple(x.model_copy() for x in getattr(self, key))
+            for x in mine:
+                x._board = self.time_zone
+            self.__dict__[key] = mine
+
+    def placed(self, board: region.Board) -> Report:
+        """This report as one of ``board``: its weeks and its zone."""
+        out = self.model_copy(update={"first_day": board.week, "time_zone": board.zone})
+        out._on_the_board_s_clock()
+        return out
 
     def _offer_custom(self) -> None:
         """Each field that lists no ``measures`` offers the declared aggregations that apply to it. The list stays
@@ -1673,6 +1755,11 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
         except ReportError as e:
             raise ReportError(f"{source}: {e}") from e
     data = _expand_snippets(data, text, source, shared or {})
+    if isinstance(shared, sn.Shared):  # its board's; a report's own `numbers` and `dates` win
+        data = {**shared.formats, **{k: v for k, v in data.items() if v is not None or k not in shared.formats}, "first_day": shared.first_day,
+                "time_zone": shared.time_zone}
+    else:
+        data = {**data, "first_day": region.MONDAY, "time_zone": None}
     try:
         return Report.model_validate(data)
     except ValidationError as e:
@@ -1694,10 +1781,10 @@ def read_report(path: Path) -> str:
 
 def load_report(path: str | Path, root: str | Path | None = None) -> Report:
     """The report of a file. ``root``: the reports folder, whose ``snippets/`` it may call; by default the nearest
-    folder above the file with a ``datasources.yml``, else the file's own."""
+    folder above the file with a ``datasources.yml``, else with a ``board.yml``, else the file's own."""
     path = Path(path)
     if root is None:
-        root = next((d for d in path.resolve().parents if (d / DATASOURCES_FILE).is_file()), path.parent)
+        root = next((d for d in path.resolve().parents if (d / DATASOURCES_FILE).is_file()), None) or region.above(path) or path.parent
     return _load(path, sn.shared(Path(root)))
 
 
@@ -1711,13 +1798,14 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
     root = Path(directory)
     reports: dict[str, Report] = {}
     errors: dict[str, str] = {}
-    shared = sn.shared(root)
+    shared, board = sn.shared(root), region.find(root)
     wrong, without = _wrong_sources(shared), []  # the mistake of the shared sources, the files that need them
     for path in sorted(root.rglob("*.y*ml")):
         rel = path.relative_to(root)
         top = rel.parent == Path()
         if (path.suffix not in (".yml", ".yaml") or (top and path.stem in {Path(f).stem for f in (DATASOURCES_FILE, ACCESS_FILE, CHANNELS_FILE)})
-                or any(part.startswith(".") for part in rel.parts) or (top and path.name in THEME_FILES and is_theme(path))):
+                or any(part.startswith(".") for part in rel.parts) or (top and path.name in THEME_FILES and is_theme(path))
+                or (top and path == board)):
             continue
         if path == shared.sources and (wrong or shared.read is not None):
             continue  # not a report

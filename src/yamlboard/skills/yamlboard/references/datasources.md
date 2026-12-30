@@ -86,7 +86,8 @@ Propose this text; do not create accounts or grant rights yourself.
 - SQL Server does not accept a `with` at the start of a report's SQL: write sub-queries.
 - SQLite has no date type: keep dates as text `YYYY-MM-DD` and declare the field `type: date`.
 - Unquoted names are in upper case on Snowflake and Oracle. A field's `name` finds its column in any case.
-- Every session is in UTC, and so are the days yamlboard counts.
+- Every session is in UTC, and so are the days yamlboard counts, unless a `board.yml` says `time_zone`
+  ([time zones](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/time-zone/)).
 
 One page per database: <https://jeanmicheldurand.github.io/yamlboard/docs/concepts/datasources/>. A report can also read a REST
 API or join several databases:

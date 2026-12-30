@@ -32,7 +32,7 @@ from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.engine import Workspace
 from yamlboard.html_file import Card, Number, Page, Table
-from yamlboard.schema import ChartFormat, ChartType, Grain, Report
+from yamlboard.schema import Aggregation, ChartFormat, ChartType, Grain, Report
 
 NASTY = ["</script><script>window.pwned=1</script>", '<img src=x onerror="window.pwned=2">', '=HYPERLINK("http://evil.example")',
          "a\u2028b \"quoted\" & 'single'", "<!-- <script>", None]
@@ -203,7 +203,7 @@ def test_a_long_table_is_cut_and_says_so():
                                               ([0.00529, -0.00543, 0.00557, 0.5, 0.9996], ["0.00529", "-0.00543", "0.00557", "0.50", "1.00"]),
                                               ([-0.0, 1.5], ["0.00", "1.50"]), ([-0.0, 1.0], ["0", "1"])])
 def test_a_measures_numbers_in_the_table(values, said):
-    assert html_report._numbers(pd.Series(values)) == said
+    assert html_report._numbers(REPORT, ROWS, pd.Series(values)) == said
 
 
 def test_the_chart_in_words():
@@ -613,6 +613,18 @@ def test_a_report_downloaded_has_its_readers_rows(downloads, email, sees, other)
     assert [(x["event"], x["report"], x["email"], x["format"]) for x in lines] == [("export", "r", email, "html")]
 
 
+def test_the_pages_downloads_are_written_as_the_board_does(downloads, folder):
+    (folder / "board.yml").write_text("{region: de-DE, time_zone: America/New_York}")
+    report = yaml.safe_load((folder / "r.yml").read_text())
+    report["fields"][2]["currency"] = "EUR"
+    report["view"]["measures"] = [{"field": "n", "aggregation": "avg"}]
+    (folder / "r.yml").write_text(yaml.safe_dump(report))
+    for page, address in ((None, {"report": YAML["title"]}), ("board_pages/dashboard.py", {})):
+        (text,), _ = downloads("ana@example.com", page, **address)
+        assert ["plain", "12,50\u00a0€"] in cells(text)
+        assert re.search(r"Figures read on \d\d\.\d\d\.20\d\d at \d\d:\d\d New York", own(text))
+
+
 @pytest.mark.parametrize("email, sees, other, drawn", [("ana@example.com", "plain", "HYPERLINK", ["r", "s"]),
                                                        ("bob@example.com", "HYPERLINK", "plain", ["r"])])
 def test_a_dashboard_downloaded_has_its_readers_reports_and_rows(downloads, email, sees, other, drawn):
@@ -648,13 +660,113 @@ def test_a_page_clicked_as_the_dashboard_reruns_is_the_one_shown(week, monkeypat
     assert "Day (year)" in dict(given)["Week.html"]() and own(shown()) == own(before)
 
 
+# --- as the board writes ----------------------------------------------------------------------------------------------
+
+EUR, USD = q.Measure("a", Aggregation.SUM), q.Measure("b", Aggregation.SUM)
+SALES = {
+    "id": "r", "title": "Sales", "datasource": "secret_source", "sql": "select * from sales where moment < :until and a > :least - 1234.5",
+    "parameters": [{"name": "until", "type": "timestamp", "label": "Until", "default": "2026-04-01T04:00:00Z"},
+                   {"name": "least", "type": "number", "label": "At least", "default": 1234.5}],
+    "fields": [{"name": "moment", "type": "timestamp", "label": "At", "filterable": True, "groupable": True, "grains": "all"},
+               {"name": "a", "type": "number", "label": "Amount", "currency": "EUR", "measures": ["sum"]},
+               {"name": "b", "type": "number", "label": "Amount", "currency": "USD", "measures": ["sum"]}],
+    "view": {"rows": ["moment"], "grains": {"moment": "week"}, "chart": "column",
+             "measures": [{"field": "a", "aggregation": "sum"}, {"field": "b", "aggregation": "sum"}]}}
+
+
+@pytest.fixture
+def sales(folder, monkeypatch):
+    """``sales(view, board)``: the file of a report on two instants that are the evening before in New York."""
+    with duckdb.connect(str(folder / "w.duckdb")) as con:
+        con.execute("create table sales(moment timestamp, a double, b double)")
+        con.execute("insert into sales values ('2026-03-02 02:30', 1234.5, -5), ('2026-03-08 04:59', 10, 2000), "
+                    "('2026-03-08 05:00', 1, 1)")
+
+    def make(board="{region: de-DE, first_day: sunday, time_zone: America/New_York}", **view):
+        (folder / "board.yml").write_text(board)
+        (folder / "r.yml").write_text(yaml.safe_dump({**SALES, "view": {**SALES["view"], **view}}))
+        monkeypatch.setattr("tests.test_html_export.PARAMS", [])
+        return exported(folder)
+
+    return make
+
+
+def cells(text):
+    return [re.findall(r"<td[^>]*>(.*?)</td>", row) for row in re.findall(r"<tr>(.*?)</tr>", own(text).partition("<tbody>")[2])]
+
+
+def test_the_file_is_written_as_the_board_does(sales):
+    text = sales()
+    # Weeks from Sunday, of New York's days; each amount in the currency of its own field, though the labels are the same.
+    assert cells(text) == [["01.03.2026", "1.244,50\u00a0€", "1.995\u00a0$"], ["08.03.2026", "1,00\u00a0€", "1\u00a0$"]]
+    page = Parsed(text)
+    assert [t for t in page.texts if re.fullmatch(r"Figures read on \d\d\.\d\d\.20\d\d at \d\d:\d\d New York", t)]
+    assert {"01.04.2026 00:00", "1.234,5", "Sum of Amount (a)", "Sum of Amount (b)"} <= set(page.texts)
+    words = next(t for t in page.texts if t.startswith("Column chart"))
+    assert "from 01.03.2026 to 08.03.2026" in words
+    assert "Sum of Amount (a): 1\u00a0€ at the lowest (08.03.2026), 1.244,50\u00a0€ at the highest (01.03.2026)" in words
+    assert "Sum of Amount (b): 1\u00a0$ at the lowest" in words
+    assert first_chart(text)["config"] == {"locale": {"number": {"decimal": ",", "thousands": ".", "grouping": [3], "currency": ["", ""]}}}
+
+
+def test_without_a_setting_the_file_is_as_yamlboard_writes(sales):
+    text = sales("{}")
+    assert cells(text) == [["2026-W10", "€1,245.50", "$1,996"]]
+    assert "2026-04-01 04:00" in Parsed(text).texts and "config" not in first_chart(text)
+    assert any(t.startswith("Figures read on 20") and t.endswith(" UTC") for t in Parsed(text).texts)
+
+
+@pytest.mark.parametrize(("grain", "said"), [
+    ("day", ["01.03.2026", "07.03.2026", "08.03.2026"]),
+    ("hour", ["01.03.2026 21:00", "07.03.2026 23:00", "08.03.2026 00:00"]),
+    (None, ["01.03.2026 21:30", "07.03.2026 23:59", "08.03.2026 00:00"])])
+def test_a_time_is_the_boards_clock(sales, grain, said):
+    text = sales(grains={"moment": grain} if grain else {})
+    assert [row[0] for row in cells(text)] == said
+
+
+def test_the_hour_that_comes_twice_is_two_lines():
+    report = Report.model_validate({**SALES, "time_zone": "Europe/Paris"})
+    at = pd.to_datetime(pd.Series(["2026-10-25 00:30", "2026-10-25 01:30", None]))
+    assert html_report._when(at, report, report.field_map["moment"], None).tolist() == [
+        "2026-10-25 02:30", "2026-10-25 02:30 +01:00", "(empty)"]
+
+
+def test_the_cards_have_the_boards_figures(sales):
+    page = Parsed(sales(rows=[], grains={}, chart="kpi"))
+    assert {"Sum of Amount (a)", "1.245,50\u00a0€", "Sum of Amount (b)", "1.996\u00a0$"} <= set(page.texts)
+
+
+def test_a_dashboards_file_is_written_as_the_board_does(sales, folder):
+    sales()
+    dashboard(folder, {"report": "r", "title": "One"})
+    text = exported_dashboard(folder)
+    assert cells(text)[0] == ["01.03.2026", "1.244,50\u00a0€", "1.995\u00a0$"]
+    assert any("Until: 01.04.2026 00:00" in t and t.endswith("New York") for t in Parsed(text).texts)
+
+
+def test_a_named_period_has_the_boards_days(monkeypatch):
+    """At 02:00 UTC, New York is still the day before."""
+    from datetime import datetime
+
+    from yamlboard import times
+
+    monkeypatch.setattr(times, "now", lambda zone=None: datetime(2026, 3, 2, 2))
+    fields = [{"name": "moment", "type": "timestamp", "filterable": True}, {"name": "d", "type": "date", "filterable": True},
+              {"name": "local", "type": "timestamp", "local_time": True, "filterable": True}]
+    report = Report.model_validate({**SALES, "fields": fields, "view": {}, "time_zone": "America/New_York", "dates": "31/12/2026"})
+    said = [html_report.context(report, {}, [q.Filter(f, "period", ("last_7_days",))])[0][1] for f in ("moment", "d", "local")]
+    assert "(22/02/2026 21:00 to 01/03/2026 21:00)" in said[0] and said[2].endswith(said[0].partition(":")[2])
+    assert "(22/02/2026 to 01/03/2026)" in said[1]
+
+
 # --- in the reader's language ----------------------------------------------------------------------------------------
 
 def test_the_command_writes_in_the_boards_language_and_speaks_english(week, monkeypatch, capsys):
     monkeypatch.setenv(i18n.VAR, "fr")
     monkeypatch.setattr(html_dashboard, "MAX_ROWS", 1)
     page = Parsed(exported_dashboard(week, code=3))
-    assert page.all("html") == [{"lang": "fr"}] and any("Chiffres lus le 20" in t for t in page.texts)
+    assert page.all("html") == [{"lang": "fr"}] and any(re.search(r"Chiffres lus le ../../20.. à ..:.. UTC", t) for t in page.texts)
     assert any(t.startswith("Ce tableau est coupé") for t in page.texts)
     assert "cut: the file says where" in capsys.readouterr().err
     exported_dashboard(week, name="nope", code=2)
@@ -813,8 +925,8 @@ def test_the_lists_of_components_have_it(tmp_path):
 
 def test_a_look_cannot_add_rules():
     to = html_file.look()
-    for bad in ({"primary": "red;} body{display:none"}, {"fonts": html_file.Fonts("x</style><script>")},
-                {"fonts": html_file.Fonts(headings="x; background: url(//h)")}, {"font_css": "</style><script>"},
+    for bad in ({"primary": "red;} body{display:none"}, {"fonts": {**to.fonts, "text": "x</style><script>"}},
+                {"fonts": {**to.fonts, "headings": "x; background: url(//h)"}}, {"font_css": "</style><script>"},
                 {"series": ("red",)}, {"mode": "x;}"}):
         with pytest.raises(ValueError, match="not "):
             html_file.render(Page("T", []), replace(to, **bad))
@@ -829,6 +941,19 @@ def test_the_look_is_the_boards_theme(folder):
     assert "YAMLBOARD_THEME" not in os.environ
 
 
+def test_the_look_has_the_themes_fonts(folder):
+    (folder / "sans.woff2").write_bytes(b"wOF2" + b"\0" * 60)
+    (folder / "theme.yml").write_text("fonts: {text: sans.woff2}\ncorners: none\nlight: {borders: '#ABCDEF'}\n"
+                                      "footer: Internal\nhelp: {text: Ask us, link: 'https://help.example/'}\n")
+    text = exported(folder)
+    face = b64encode(b"wOF2" + b"\0" * 60).decode()
+    assert '@font-face { font-family: "yb-text"' in text and f"src: url(data:font/woff2;base64,{face})" in text
+    assert 'font: 14px/1.45 "yb-text", system-ui' in text and '"font":"\\"yb-text\\", system-ui' in text
+    assert "--borders: #abcdef;" in text and "--radius: 0px;" in text and any("Internal" in t for t in Parsed(text).texts)
+    assert Parsed(text).all("a") == [{"href": "https://help.example/", "rel": "noopener noreferrer"}]
+    assert not re.search(r"url\((?!data:)|@import", html_file._css(html_file.look()) + own(text).partition("</style>")[0])
+
+
 def test_a_theme_that_does_not_load_is_refused(folder, capsys):
     (folder / "theme.yml").write_text("logo: gone.svg\n")
     exported(folder, code=2)
@@ -839,11 +964,12 @@ def test_a_dark_theme_makes_a_dark_page():
     from yamlboard import theme
 
     to = html_file.look(theme.Theme.model_validate({"dark": {}}))
-    assert to.mode == "dark" and to.background == theme.PAGE["dark"]["background"] and list(to.series) == theme.SERIES["dark"]
+    assert to.mode == "dark" and to.background == theme.PAGE["dark"]["background"].lower()
+    assert list(to.series) == [c.lower() for c in theme.SERIES["dark"]]
     both = theme.Theme.model_validate({"dark": {}, "light": {}})
     assert html_file.look(both).mode == "light" and html_file.look(both, "dark").mode == "dark"
     for one in (to, html_file.look(both)):
-        assert all(theme.contrast(c, one.background) >= 4.5 for c in (one.text, one.soft, one.link, one.states.good, one.states.bad))
+        assert all(theme.contrast(c, one.background) >= 4.5 for c in (one.text, one.soft, one.link, one.states["good"], one.states["bad"]))
 
 
 def test_a_look_is_escaped_and_its_link_is_safe():
@@ -910,4 +1036,26 @@ def test_it_opens_with_no_network(folder):
         page.locator(".chart path[aria-roledescription=bar]").first.hover(force=True)
         assert page.locator("#tip").inner_text().startswith("Day: 2026-W")
         assert page.evaluate("window.pwned") is None and len(asked) == 1 and not said
+        browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(("grain", "axis", "tip"), [
+    ("week", "01.03.2026", "1.244,5\u00a0€"), ("hour", "01.03.2026 21:00", "1.234,5\u00a0€")])
+def test_the_chart_drawn_has_the_boards_formats(sales, folder, grain, axis, tip):
+    """In a browser of another language and zone, with no network."""
+    from playwright.sync_api import sync_playwright
+
+    sales(grains={"moment": grain}, measures=[{"field": "a", "aggregation": "sum"}])
+    with sync_playwright() as p:
+        browser = getattr(p, os.environ["YAMLBOARD_TEST_BROWSER"]).launch()
+        page, said = browser.new_context(offline=True, timezone_id="Asia/Tokyo", locale="en-US").new_page(), []
+        page.on("console", lambda m: said.append(m.text))
+        page.goto((folder / "out.html").as_uri())
+        page.locator("[role=img] svg").wait_for(timeout=30_000)
+        texts = page.evaluate("[...document.querySelectorAll('.chart svg text')].map(t => t.textContent)")
+        assert any(axis in t for t in texts) and any(re.fullmatch(r"1\.\d00\u00a0€", t) for t in texts), texts
+        page.locator(".chart path[aria-roledescription=bar]").first.hover(force=True)
+        assert page.locator("#tip").inner_text().startswith(f"At: {axis}\n") and tip in page.locator("#tip").inner_text()
+        assert not said
         browser.close()

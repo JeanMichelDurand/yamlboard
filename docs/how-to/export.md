@@ -52,8 +52,11 @@ set there.
 - It is the view the report opens on, as the board draws it: with `split_first`, the first measure is split, where the
   CSV and Excel files keep one row per group and split. Vega-Lite draws the
   chart, also for a board on [Plotly](plotly.md): its look can differ a little from the page's.
-- It has the title, the logo and the colours of the board's [theme](theme.md), on its light side when it has one. The command reads
-  the theme of `--reports`, or the one `YAMLBOARD_THEME` names.
+- It has the title, the logo, the colours, the fonts and the footer of the board's [theme](theme.md), on its light side when it has one. The
+  command reads the theme of `--reports`, or the one `YAMLBOARD_THEME` names. The logo and the font files are inside the file: whoever gets it gets
+  them, so check that a font's licence allows it. A font adds a third more than its own size.
+- Numbers, days, the signs of currencies, the first day of the week and the clock are the board's: [Regional settings](region.md) and
+  [Time zone](time-zone.md). Each amount has the sign of its own field.
 - As on the board, numbers that do not add up are not stacked, and the page says so.
 - The board writes the file in the language of its reader, the command in the one `YAMLBOARD_LANGUAGE` names, or else in English:
   [Language](language.md).

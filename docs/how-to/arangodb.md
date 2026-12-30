@@ -84,6 +84,8 @@ not use, and an `@name` without a value.
 - AQL has no date. A `date` goes as the text `2026-12-01`, a `timestamp` as `2026-12-01T08:00:00Z`, in UTC; `timestamps:
   epoch_ms` sends the number that `DATE_NOW()` gives. For timestamps kept as `DATE_ISO8601()` writes them, with
   milliseconds, compare with `DATE_ISO8601(@at)`: texts are compared character by character.
+- `today-7d` ([days counted from today](rest-api.md#days-counted-from-today)) is a day of the board's [time zone](time-zone.md), `today-7d 00:00` its first
+  instant there, sent in UTC.
 - **`null` comes before everything in AQL, then numbers, then texts.** So `s.since <= @day` keeps the documents without a
   `since`: add `s.since != null` where some have none. A date compared with a number keeps all or nothing.
 - A [reader's values](../concepts/row-level-security.md) are a list: `FILTER s.team IN @teams`.

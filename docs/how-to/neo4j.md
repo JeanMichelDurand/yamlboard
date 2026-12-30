@@ -85,6 +85,9 @@ does not use, as the filter it stands for would be missing, and a `$name` withou
 Cypher gives no error when it compares two types that do not go together: the result is null, so **no row**. For a property
 that holds a `LOCAL DATETIME`, write `localdatetime($at)`; for a day kept as text, `toString($day)`.
 
+A `date` or `today-7d` ([days counted from today](rest-api.md#days-counted-from-today)) is a day of the board's [time zone](time-zone.md), `today-7d 00:00`
+the `ZONED DATETIME` of its first instant there. A `LOCAL DATETIME` that holds the time of that zone needs `local_time: true` on its field.
+
 A parameter without a value stops the request. List it in `optional` to send null in its place, and say in the query what
 null means: `WHERE $team IS NULL OR b.team = $team`.
 

@@ -40,7 +40,6 @@ from yamlboard import (
     logs,
     settings,
     theme,
-    times,
 )
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, run
@@ -123,7 +122,7 @@ def parameters(report: Report, given: Sequence[str]) -> dict:
         offered = settings.periods(report, rg)
         period = settings.default_period(report, rg, offered)
         if period != settings.CUSTOM:
-            raw[rg.start], raw[rg.end] = times.period_bounds(period, settings.day_range(report, rg))
+            raw[rg.start], raw[rg.end] = settings.period_ends(report, rg, period)
     try:
         return q.coerce_parameters(report, raw)
     except q.InvalidParameters as e:
@@ -174,11 +173,12 @@ def _detail(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFr
     return df[shown or list(df.columns)], total > q.MAX_PAGE
 
 
-def write(df: pd.DataFrame | None, fmt: str, path: Path, sheet: str, page: html_file.Page | None = None) -> None:
+def write(df: pd.DataFrame | None, fmt: str, path: Path, sheet: str, page: html_file.Page | None = None,
+          columns: export.Columns | None = None, zone: str | None = None) -> None:
     """``df`` in ``fmt``, or ``page``, at ``path``, atomically: a reader of the file never sees half of one."""
     try:
         with spoken(mailed()) if page else contextlib.nullcontext():
-            content = html_file.render(page) if page else export.render(df, fmt, sheet=sheet)
+            content = html_file.render(page) if page else export.render(df, fmt, sheet=sheet, columns=columns, zone=zone)
     except Exception as e:
         raise Failed(WRITE_FAILED, f"cannot write {path}: {type(e).__name__}: {e}") from e
     data = content.encode("utf-8") if isinstance(content, str) else content
@@ -233,7 +233,10 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
         else:
             df, truncated = (_aggregate if view == "aggregate" else _detail)(report, engine, values, cmap)
         _audit(rows=len(df), run_id=df.attrs.get("run_id"), **what)  # first: no file without its record
-        write(df, FORMATS[fmt.lower()], Path(out), sheet=view, page=page)
+        plan = q.default_plan(report, values) if view == "aggregate" else None
+        grains = {g.field: g.grain for g in [*plan.rows, *plan.columns]} if plan else {}
+        write(df, FORMATS[fmt.lower()], Path(out), sheet=view, page=page, zone=report.time_zone,
+              columns={name: (f, grains.get(name)) for name, f in report.field_map.items()})
     except audit.AuditError:
         raise
     except Failed as e:

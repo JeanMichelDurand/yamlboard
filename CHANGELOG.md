@@ -5,14 +5,37 @@
 ### Added
 - **HTML files.** `yamlboard export REPORT --format html`, and *HTML page* in a chart's *Download*, write one page with the
   chart, its tooltips and its numbers, that opens without the board or a network and prints to PDF. `--dashboard NAME`, and a
-  button on a dashboard, write all its charts in one page. A report that lists its `formats` offers it once `HTML` is in the
-  list. See `docs/how-to/export.md`.
+  button on a dashboard, write all its charts in one page. It has the board's theme, fonts included, its numbers, dates, currencies
+  and time zone. A report that lists its `formats` offers it once `HTML` is in the list. See `docs/how-to/export.md`.
 - **Neo4j as a datasource.** A source's `request` takes a `cypher` query and its `params`: the values travel apart from the
   query, with their type, and Neo4j is always asked for read access. Nodes, relationships, paths, dates and points have
   columns, and the Graph view draws the result. No driver to install. Tested on Neo4j Community 5.26 and 2026.11; not on Aura,
   Enterprise or a cluster. See `docs/how-to/neo4j.md`.
 - **ArangoDB as a datasource.** The same with an `aql` query, which runs in a transaction that can only read: ArangoDB refuses
   what writes. Tested on ArangoDB 3.11 and 3.12; not on a cluster. See `docs/how-to/arangodb.md`.
+- **More of your look.** `theme.yml` also takes your fonts, from files beside it (texts, headings, code, and the charts), how
+  round the corners are, the colour of the borders, the maps' colour scale, the colours of good, warning and bad, and a text
+  and a help link at the foot of the sidebar. Without these keys nothing changes. See `docs/how-to/theme.md`.
+- **A page to check a theme.** `yamlboard theme FOLDER` shows every control, message, table and chart in the folder's theme, on
+  made-up data, with the list of its contrasts. See `docs/how-to/theme.md`.
+- **Numbers and dates written your way.** `numbers` and `dates` in `board.yml`, or its `region` (`fr-FR`, `de-DE`, `en-US`…), or in one
+  report: charts, tables, cards, filters and dashboards sent by email. Downloads and addresses keep plain numbers and ISO dates. See
+  `docs/how-to/region.md`.
+- **The currency of an amount.** `currency: EUR` on a field puts its sign on its amounts, their sums and averages: `€1,234.50`, or
+  `1 234,50 €` where the board writes it so (`region`, or `money` in `board.yml`). Nothing is converted. See `docs/how-to/region.md`.
+- **The first day of the week.** A `board.yml` in the reports folder starts the weeks on Sunday or Saturday, by `region` (`en-US`) or
+  by `first_day`: charts, exports, alerts and emails count them the same way. **It changes totals by week, `region` alone too.** Not
+  yet on Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino, which refuse it. Without the file nothing changes. See `docs/how-to/region.md`.
+- **The time zone of a board.** `time_zone: America/New_York` in `board.yml` counts days, weeks, months and "today" there, in
+  charts, filters, periods and alerts, also on the days the clocks change, and shows every time there, in Excel files too. Dashboards sent by email leave at
+  an hour of the zone; those asked for before keep theirs in UTC. The storage's tables move to version 4, which an older version can still use. **It changes totals**, and a column that already holds
+  local time must say so, `local_time: true`: read `docs/how-to/time-zone.md` first. `validate` and `check` name what to look at.
+  Not yet on Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino, which refuse it. Without the key nothing changes.
+- Guide: a board for each client, each with its theme, its sign-in and its storage. See `docs/how-to/theme.md`.
+
+### Changed
+- A board in French writes its figures `1 234,56` and its days `31/12/2026`, where `board.yml` says nothing.
+- The *Separators* list has two more looks, `1.234,56` and `1'234.56`.
 
 ### Fixed
 - A dashboard's chart, on the board and in an email, left partial periods out (`hide_partial`) without saying so: it now says
@@ -22,6 +45,10 @@
 - With Vega-Lite, the tooltip of a line by hour or by minute has the time, and so has a timestamp without a grain, whose
   labels under columns are no longer cut before the seconds.
 - With Vega-Lite, a chart whose field label has a backslash before a quote or at its end, or a line break, was not drawn.
+- A click on the week, the month, the quarter or the year of 9999-12-31, a usual *no end*, was an error.
+- On Oracle, a click on an hour or a minute left out the rows of its last second when they had fractions of a second: the table had
+  fewer rows than the bar.
+- On Oracle, a chart by week of a column with a 0001-01-01, a usual *no start*, was an error.
 
 ## 1.13.0 (2026-12-30)
 

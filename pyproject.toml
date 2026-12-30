@@ -42,6 +42,7 @@ dependencies = [
     "pytz>=2023",
     "pyyaml>=6",
     "sqlalchemy>=2",
+    "tzdata",            # the time zones of a board (`time_zone`): Windows and small container images have none of their own
     "streamlit>=1.61",    # the oldest the tests pass on: 1.58 has no persist_state, the dev app fails on 1.60 (2026-12-23)
 ]
 

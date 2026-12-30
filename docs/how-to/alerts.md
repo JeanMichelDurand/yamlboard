@@ -31,7 +31,7 @@ the reader (`:reader_` values) cannot have alerts. Every key: [alerts](../refere
 
 ### Periods
 
-`last_hour`, `yesterday`, `last_7_days`, `last_week` (Monday to Sunday), `last_month`, `last_quarter`, `last_year`:
+`last_hour`, `yesterday`, `last_7_days`, `last_week` (Monday to Sunday, or from the board's [first day](region.md)), `last_month`, `last_quarter`, `last_year`:
 each is complete, so a day still filling up raises nothing. Days are UTC. Without `period`, the whole result is
 checked.
 

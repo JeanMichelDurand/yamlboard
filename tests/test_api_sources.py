@@ -6,7 +6,7 @@ import logging
 import re
 import shutil
 import threading
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -530,6 +530,25 @@ def test_a_day_counted_from_today(folder, server, monkeypatch, capsys):
     assert len(server.calls) == 2 and server.calls[1].query["since"] == "2026-07-04"
     assert cli.main(["sql", str(folder / "tickets.yml")]) == 0
     assert "since=2026-07-04" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("zone, today, since, end", [
+    ("Europe/Paris", "2026-03-08", "2026-02-28T23:00:00Z", "2026-03-08T23:00:00Z"),  # its 1 March starts the evening before, in UTC
+    ("America/New_York", "2026-03-08", "2026-03-01T05:00:00Z", "2026-03-09T04:00:00Z"),  # the clock changes on the 8th
+    ("Asia/Beirut", "2026-03-28", "2026-03-20T22:00:00Z", "2026-03-28T22:00:00Z"),  # the 29th starts at 01:00: midnight is skipped
+    ("America/Havana", "2026-10-31", "2026-10-24T04:00:00Z", "2026-11-01T04:00:00Z"),  # its 1 November has midnight twice
+    ("UTC", "2026-03-08", "2026-03-01T00:00:00Z", "2026-03-09T00:00:00Z")])
+def test_the_first_instant_of_a_day_is_the_board_s(folder, server, monkeypatch, zone, today, since, end):
+    monkeypatch.setenv("YAMLBOARD_TODAY", today)
+    (folder / "board.yml").write_text(f"time_zone: {zone}")
+    write(folder, parameters=[], sql="select * from t", request={
+        **REQUEST, "query": {"since": ":since", "end": ":end", "day": ":day"},
+        "dates": {"since": "today-7d 00:00", "end": "today+1d 00:00", "day": "today-7d"}})
+    assert not Workspace.open(folder).errors
+    owner_of(folder)
+    asked = server.calls[0].query
+    assert (asked["since"], asked["end"]) == (since, end)
+    assert asked["day"] == str(date.fromisoformat(today) - timedelta(days=7))  # a plain day stays one
 
 
 def owner_of(folder: Path) -> None:

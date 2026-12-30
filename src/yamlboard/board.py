@@ -28,12 +28,15 @@ from yamlboard import (
     channels,
     embed_token,
     embedding,
+    formats,
     html_report,
+    i18n,
     kept_dashboards,
     logs,
     mailings,
     metrics,
     reader_alerts,
+    region,
     store,
     theme,
     ui,
@@ -70,7 +73,9 @@ def dashboards_dir() -> Path | None:
 
 
 @st.cache_resource(ttl=60)
-def _workspace(reports: str, datasources: str | None) -> Workspace:
+def _workspace(reports: str, datasources: str | None, board: str = "") -> Workspace:
+    """``board``: what ``board.yml`` holds. Its change loads the reports again at once: a page that asks ``zone`` reads the file
+    itself, and would else name a figure by another zone than the one it was counted in, for a minute."""
     ws = Workspace.open(reports, datasources)
     metrics.declare({k: metrics.JOINED if r.sources else r.datasource for k, r in ws.reports.items()})
     return ws
@@ -79,7 +84,12 @@ def _workspace(reports: str, datasources: str | None) -> Workspace:
 def _every(folder: Path) -> Workspace:
     """Every report of ``folder``, whatever the reader may see."""
     # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
-    return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"))
+    try:
+        return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"),
+                          region.load(folder).model_dump_json())
+    except region.RegionError as e:  # its weeks would start on the wrong day: no report, rather than wrong totals
+        st.error(tr("The board's regional settings do not load, so it shows nothing. {why}", why=e), icon=":material/public_off:")
+        st.stop()
 
 
 def workspace() -> Workspace:
@@ -784,6 +794,30 @@ def _as_drawn() -> bool:
         return rules is None and held is None
     who = rules.reader(signed)
     return not _refusal(rules, who) and held == rules.rights_of(who) and given == rules.reader_values(who)
+
+
+def formats_of_board() -> formats.Formats:
+    """How the board writes a number and a day where no report says: ``board.yml``, else the language."""
+    folder, mine = reports_dir(), i18n.formats()
+    return formats.Formats(**mine | (region.load(folder).formats if folder else {}))
+
+
+def zone() -> str | None:
+    """The board's time zone (``board.yml``); None: UTC."""
+    folder = reports_dir()
+    return region.load(folder).zone if folder else None
+
+
+def foot() -> None:
+    """The theme's own text and help link, at the foot of the sidebar."""
+    look = theme.current()
+    if look.help or look.footer:
+        with st.sidebar:
+            st.divider()
+            if look.help:
+                st.link_button(kept_dashboards.as_text(look.help.text), look.help.link, icon=":material/help:", type="tertiary")
+            if look.footer:
+                st.caption(kept_dashboards.as_text(look.footer))
 
 
 def title() -> str:

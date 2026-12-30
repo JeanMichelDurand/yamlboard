@@ -18,11 +18,11 @@ MONTHS = pd.to_datetime(["2026-03-01", "2026-04-01", "2026-03-01", "2026-04-01"]
     (Grain.DAY, "2026-03-01"), (Grain.HOUR, "2026-03-01 00:00"),
 ])
 def test_period_label(grain, expected):
-    assert times.period_label(pd.Series(MONTHS[:1]), grain).tolist() == [expected]
+    assert times.period_label(pd.Series(MONTHS[:1]), grain, 0, None).tolist() == [expected]
 
 
 def test_period_label_of_an_empty_value():
-    assert times.period_label(pd.Series([MONTHS[0], pd.NaT]), "month").tolist() == ["2026-03", "(empty)"]
+    assert times.period_label(pd.Series([MONTHS[0], pd.NaT]), "month", 0, None).tolist() == ["2026-03", "(empty)"]
 
 
 @pytest.fixture
@@ -415,5 +415,11 @@ def test_a_dates_tooltip_has_its_time(grain, stamps, said):
     df = pd.DataFrame({"at": pd.to_datetime(stamps), count.alias: range(1, len(stamps) + 1)})
     written = json.dumps(charts.build(df, ChartType.LINE, r, "at", count, x_grain=grain).to_dict())
     assert f"'%b %d, %Y{said}')" in written
+    written = json.dumps(charts.build(df, ChartType.LINE, r.model_copy(update={"dates": "31/12/2026"}), "at", count, x_grain=grain).to_dict())
+    assert f"'%d/%m/%Y{said}')" in written
+    there = Report.model_validate({**r.model_dump(), "time_zone": "America/New_York", "dates": "31/12/2026"})
+    written = json.dumps(charts.build(df, ChartType.LINE, there, "at", count, x_grain=grain).to_dict())
+    clock = said or (" %H:%M" if grain is None else "")  # midnight in UTC is an hour there
+    assert f"'%d/%m/%Y{clock}')" in written and ("-18000000" in written) == (grain is not Grain.DAY)
     columns = charts.build(df, ChartType.COLUMN, r, "at", count, x_grain=grain).to_dict()["encoding"]["x"]
     assert (columns.get("axis") == {"labelLimit": 0}) == (grain is None), "a label cut before the seconds"

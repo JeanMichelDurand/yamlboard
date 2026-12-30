@@ -7,7 +7,7 @@ description: "Every key of a yamlboard report file and of access.yml, with its t
 
 # Report YAML and access.yml reference
 
-Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
+Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml`, in `board.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
 
 ## Report {#report}
 
@@ -37,6 +37,9 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `gantt` | [gantt](#gantt) | none | The fields that start, end and name a bar: offers the Gantt view |
 | `rights` | list of text | none | The rights of `access.yml` a reader needs to see it, any one of them (also read as `right`) |
 | `formats` | list of text | none | The downloads offered: CSV, JSON, XLSX (or Excel), HTML (one file with the chart and its numbers); none: all |
+| `numbers` | `1 234.56` or `1,234.56` or `1 234,56` or `1234.56` or `1.234,56` or `1'234.56` | none | How its numbers are written, by example. Default: `board.yml`'s, else the language's |
+| `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How its days are written, by example. Default: `board.yml`'s, else the language's |
+| `money` | `€1` or `€ 1` or `1 €` | none | Where the sign of its currencies goes, by example, whatever the currency. Default: `board.yml`'s, else the language's |
 | `readme` | text | none | HTML shown under *About this report* |
 | `cache` | integer | none | How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes) |
 
@@ -74,7 +77,7 @@ What a source asks of an API datasource. `:name` in `path`, `query`, `body`, `va
 | `optional` | list of text | none | Parameters whose value is left out of the request when the reader gives none. Any other parameter without a value stops the request: left out, it would bring every row |
 | `allow_in_text` | text | none | A text parameter written inside a longer text, as in `state=:state`, may hold letters, digits and `_-.@` only, so that it cannot add a condition. These characters are allowed too, a space for example: only those that mean nothing in the API's query language |
 | `timestamps` | `iso` or `space` or `epoch` or `epoch_ms` | `iso` | How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, `epoch` seconds, `epoch_ms` milliseconds |
-| `dates` | mapping of text to text | none | Days counted from today, in UTC, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, `today-180d 00:00`, the timestamp of its first instant, written as `timestamps` says |
+| `dates` | mapping of text to text | none | Days counted from today, in UTC or in the board's `time_zone`, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, `today-180d 00:00`, the timestamp of its first instant there, written as `timestamps` says |
 | `records` | text | none | Path in the answer to its rows: `result`, `data.issues.nodes`. Without it, the answer itself |
 | `error` | text | none | Path in the answer to an error an API reports with a 200: a value there stops the request |
 | `fields` | mapping of text to [sources.NAME.request.fields.NAME](#requestfields) | none | The columns to keep: a list of names, or `column: path`, or `column: {path: ..., type: ...}`. Without it, every value, an object's as `object_key`, a list as JSON text |
@@ -167,6 +170,7 @@ A value bound into the report's SQL as `:name`.
 | `label` | text | none | What the board shows; default: the name |
 | `required` | boolean | `false` | The report does not run without a value |
 | `default` | any | none | The value the board opens with |
+| `local_time` | boolean | `false` | A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. Without a `time_zone`, no effect |
 
 ## ranges[] {#ranges}
 
@@ -242,6 +246,8 @@ A column of the report's SQL result, and what users may do with it.
 | `measures` | list of one of [aggregations](#aggregations) or a name of [`aggregations`](#aggregation-functions) | none | The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max, median, p90 and p95 need an integer or number field. Not given: all the type allows but p90 and p95, except on a `visible: false` field, which gets none. `[]`: none |
 | `exclude` | boolean | `false` | Left out of the report: the board neither shows nor uses it |
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
+| `currency` | text | none | The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, maximum, median, p90 and p95. An integer or number field only; the board converts nothing |
+| `local_time` | boolean | `false` | A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by a server on local time. It is then read as it is. Without a `time_zone`, no effect |
 | `link` | [result_columns[].link](#link) | none | Makes its values links to another report, filtered on them |
 
 ## result_columns[].link {#link}
@@ -478,6 +484,19 @@ OAuth 2.0 client credentials: a token for the application, asked for again when 
 | `client_secret` | text | required | The application's secret; `${VAR}` reads it from the environment |
 | `scope` | text | none | The scopes asked for, separated by spaces |
 | `credentials` | `body` or `header` | `body` | Where the id and the secret go in the token request: its `body`, or a Basic `header` |
+
+## board.yml {#boardyml}
+
+What `board.yml` holds.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `region` | text | none | A language and a country, such as `fr-FR` or `en-US`: sets the keys below that are not written. **It can move the first day of the week, so weekly totals** |
+| `first_day` | `monday` or `saturday` or `sunday` | none | The first day of the week: `monday`, `saturday` or `sunday`. Default: the region's, else `monday` |
+| `numbers` | `1 234.56` or `1,234.56` or `1 234,56` or `1234.56` or `1.234,56` or `1'234.56` | none | How numbers are written, by example. Default: the region's, else the language's |
+| `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How a day is written, by example. Default: the region's, else the language's |
+| `money` | `€1` or `€ 1` or `1 €` | none | Where the sign of a currency goes, by example, whatever the currency (a field's `currency`). Default: the region's, else the language's |
+| `time_zone` | text | none | Where the board counts its days, hours and "today", by its name in the IANA list: `Europe/Paris`, `America/New_York`. Default: UTC |
 
 ## access.yml {#accessyml}
 

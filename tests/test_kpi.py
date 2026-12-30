@@ -80,7 +80,7 @@ def test_instants():
 
 
 def test_a_period_filter_without_a_range(monkeypatch):
-    monkeypatch.setattr(times, "now", lambda: AT)
+    monkeypatch.setattr(times, "now", lambda zone=None: AT)
     region = q.Filter("region", "in", ("North",))
     b = kpi.before(report(), {}, [region, q.Filter("ts", "period", ("last_day",))])
     assert b.filters == [region, q.Filter("ts", "between", (t("2026-05-13T10:30"), t("2026-05-14T10:29:59.999999")))]

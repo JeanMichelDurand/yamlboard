@@ -1,4 +1,4 @@
-"""The docs' reference pages, written from the schema: every key of a report file and of ``access.yml``, its type,
+"""The docs' reference pages, written from the schema: every key of a report file, of ``board.yml`` and of ``access.yml``, its type,
 default and meaning, as the pydantic models declare them (``Field(description=...)``).
 
 Pure: no Streamlit. ``python -m yamlboard.reference docs/reference/report-yaml.md`` rewrites the page;
@@ -17,9 +17,9 @@ from typing import Any
 from pydantic import AliasChoices, BaseModel, SecretStr
 from pydantic_core import PydanticUndefined
 
-from yamlboard import access, query, rest, schema
+from yamlboard import access, query, region, rest, schema
 
-# The models, in the order of the page: a report, its parts, an API of datasources.yml, then access.yml. Title and anchor of each section.
+# The models, in the order of the page: a report, its parts, an API of datasources.yml, then board.yml and access.yml. Title and anchor of each section.
 MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.Report, "Report", "report"),
     (schema.SourceDef, "sources.NAME", "sources"),
@@ -56,13 +56,15 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (rest.ApiKey, "NAME.auth, type: api_key", "auth-api-key"),
     (rest.Basic, "NAME.auth, type: basic", "auth-basic"),
     (rest.OAuth2, "NAME.auth, type: oauth2", "auth-oauth2"),
+    (region.Board, "board.yml", "boardyml"),
     (access.Access, "access.yml", "accessyml"),
     (access.Embed, "embed[]", "embed"),
     (access.Who, "Who: allow and each right", "who"),
     (access.ReaderRule, "reader rules (reader.NAME[])", "reader-rules"),
 )
 # Set by the loader, never read from the file.
-INTERNAL = {(schema.Report, "folder"), (schema.Report, "path"), (schema.Report, "filename")}
+INTERNAL = {(schema.Report, "folder"), (schema.Report, "path"), (schema.Report, "filename"),
+            (schema.Report, "first_day"), (schema.Report, "time_zone")}
 
 # The value lists, with their anchors (explicit, attr_list: a slug of `parameters[]` is not obvious).
 ENUMS: tuple[tuple[type[Enum], str, str], ...] = (
@@ -173,8 +175,8 @@ def render() -> str:
         "",
         "# Report YAML and access.yml reference",
         "",
-        ("Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in "
-         "its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key."),
+        ("Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed are ignored in a report, and refused in "
+         "its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml`, in `board.yml` and in `access.yml`. The older French key names a report may use are listed with each key."),
         "",
     ]
     for model, title, anchor in MODELS:

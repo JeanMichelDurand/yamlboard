@@ -21,7 +21,7 @@ from yamlboard.store_pg import PostgresStore
 CLAIM = "1 hour"  # a run that died lets go of what it was sending after as long; one that goes on renews its claim
 ADDRESS = 0x79616D6C  # the first number of the advisory locks on an address: "yaml"
 _OTHERS = "id <> :id AND lower(identity->>'email') = :email"
-_FIELDS = """m.id, m.dashboard, m.name, m.recipients, m.every, m.at_hour, m.on_day, m.done,
+_FIELDS = """m.id, m.dashboard, m.name, m.recipients, m.every, m.at_hour, m.on_day, m.zone, m.done,
   m.due_at AT TIME ZONE 'UTC' AS due, m.tried_at AT TIME ZONE 'UTC' AS tried,
   m.last_tried_at AT TIME ZONE 'UTC' AS last_tried, p.issuer, p.subject, p.email, p.name AS person"""
 _FROM = "FROM yamlboard_mailings m JOIN yamlboard_people p ON p.id = m.owner_id"
@@ -29,7 +29,7 @@ _FROM = "FROM yamlboard_mailings m JOIN yamlboard_people p ON p.id = m.owner_id"
 
 def _mailing(r: Row) -> Mailing:
     return Mailing(str(r.id), Person(r.issuer, r.subject, r.email or None, r.person), r.dashboard, r.name,
-                   tuple(r.recipients), When(Every(r.every), r.at_hour, r.on_day), r.due, tuple(r.done), r.tried, r.last_tried)
+                   tuple(r.recipients), When(Every(r.every), r.at_hour, r.on_day, r.zone), r.due, tuple(r.done), r.tried, r.last_tried)
 
 
 def _known(r: Row) -> Known:
@@ -93,11 +93,11 @@ class PostgresMailings:
             me = self._store._person(conn, who, alone=True)
             self._store._room(conn, "yamlboard_mailings WHERE owner_id", me, mailings.MAX_MAILINGS, "dashboards to send")
             conn.execute(text(
-                "INSERT INTO yamlboard_mailings (id, owner_id, dashboard, name, recipients, every, at_hour, on_day, due_at) "
-                "VALUES (:id, :me, :dashboard, :name, CAST(:to AS text[]), :every, :hour, :day, "
+                "INSERT INTO yamlboard_mailings (id, owner_id, dashboard, name, recipients, every, at_hour, on_day, zone, due_at) "
+                "VALUES (:id, :me, :dashboard, :name, CAST(:to AS text[]), :every, :hour, :day, :zone, "
                 "CAST(:due AS timestamp) AT TIME ZONE 'UTC')"),
                 {"id": id, "me": me, "dashboard": dashboard, "name": store.label(name, "Dashboard"), "to": list(found),
-                 "every": when.every.value, "hour": when.hour, "day": when.day, "due": mailings.first(when)})
+                 "every": when.every.value, "hour": when.hour, "day": when.day, "zone": when.zone, "due": mailings.first(when)})
             row = conn.execute(text(f"SELECT {_FIELDS} {_FROM} WHERE m.id = :id"), {"id": id}).one()
         self._store._log(who, f"mailing {id} of the dashboard {dashboard} to {len(found)} people is asked for")
         return _mailing(row)

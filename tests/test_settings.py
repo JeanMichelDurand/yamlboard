@@ -127,7 +127,7 @@ def test_the_number_format_round_trips_and_a_bad_one_is_skipped(reports):
     assert doc["reports"]["sales"] == {"decimals": 0, "number_style": "1 234,56"}
     keys, skipped = settings.restore(settings.dumps(doc), reports)
     assert keys == {"sales:decimals": 0, "sales:number_style": "1 234,56"} and not skipped
-    bad = {"yamlboard_settings": 1, "reports": {"sales": {"decimals": 9, "number_style": "1.234,56"}}}
+    bad = {"yamlboard_settings": 1, "reports": {"sales": {"decimals": 9, "number_style": "1 234;56"}}}
     keys, skipped = settings.restore(json.dumps(bad), reports)
     assert not keys and len(skipped) == 2
 

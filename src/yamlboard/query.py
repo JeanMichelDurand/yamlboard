@@ -22,13 +22,14 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
 
-from yamlboard import times
+from yamlboard import region, times
 from yamlboard.dialects import Dialect
+from yamlboard.formats import PLAIN, Formats
 from yamlboard.i18n import known, mark, tr
 from yamlboard.rest import ApiSource, Request
 from yamlboard.schema import (
@@ -45,8 +46,10 @@ from yamlboard.schema import (
     FieldType,
     Grain,
     MapMode,
+    Parameter,
     Report,
     Rule,
+    sql_binds,
     value_key,
 )
 
@@ -149,6 +152,13 @@ def coerce(ftype: FieldType, value: Any) -> Any:
     return str(value)
 
 
+def typed(of: FieldDef | Parameter, value: Any) -> Any:
+    """``coerce`` for a value of a field or a parameter: a day given to an instant is its first instant on the board's clock
+    (``time_zone``)."""
+    out = coerce(of.type, value)
+    return times.utc(out, of.zone) if of.zone and out is not None and times.is_day(value) else out
+
+
 def coerce_value(ftype: FieldType, value: Any, field: str) -> Any:
     """``coerce`` for a filter value: one that does not fit its field is refused (a forged request, a stale
     settings file), not a crash."""
@@ -179,10 +189,11 @@ def same_as(ftype: FieldType, value: Any) -> Any:
     return value_key(int(v) if isinstance(v, float) and v.is_integer() else v)
 
 
-def search_filter(field: FieldDef, text: str) -> Filter:
+def search_filter(field: FieldDef, text: str, fm: Formats = PLAIN) -> Filter:
     """The filter a search typed on ``field`` means: a text field's values containing it; on a number or a date,
     the value (a date: that whole day), or a range: ``a..b``, ``>=a``, ``<=b``, bounds included. A number may
-    hold spaces between its thousands and a decimal comma (``1 234,5``). Refused if it does not fit the field."""
+    hold spaces between its thousands and a decimal comma (``1 234,5``), and is read as ``fm`` writes it. Refused if it does
+    not fit the field."""
     text = text.strip()
     if field.type is FieldType.STRING:
         return Filter(field.name, "contains", (text,))
@@ -190,8 +201,7 @@ def search_filter(field: FieldDef, text: str) -> Filter:
     def value(t: str) -> Any:
         t = t.strip()
         if field.type.numeric:
-            t = re.sub(r"[\s\u202f\u00a0]", "", t)
-            t = t.replace(",", ".") if "." not in t else t
+            t = fm.typed(t)
         if field.type is FieldType.TIMESTAMP:  # a day, the whole of it: see _between
             return coerce_value(FieldType.DATE, t, field.name)
         return coerce_value(field.type, t, field.name)
@@ -214,6 +224,18 @@ PERIODS = {Grain.MINUTE: pd.Timedelta(minutes=1), Grain.HOUR: pd.Timedelta(hours
            Grain.QUARTER: pd.DateOffset(months=3), Grain.YEAR: pd.DateOffset(years=1)}
 
 
+def _after(start: datetime, grain: Grain) -> datetime | None:
+    """The first instant after the period that starts at ``start``; None for that of 9999-12-31, the last day there is."""
+    step = PERIODS[grain]
+    try:
+        # Not pandas' for a duration: pandas 2 cannot add one to a date of the year 1.
+        return start + step.to_pytimedelta() if isinstance(step, pd.Timedelta) else (pd.Timestamp(start) + step).to_pydatetime()
+    except (ValueError, OverflowError):
+        if start.year < date.max.year:
+            raise
+        return None
+
+
 def pick_filter(field: FieldDef, value: Any, grain: Grain | None = None) -> Filter:
     """The filter a click on a chart means: its value, empty values for None, or the whole period that starts at
     ``value`` when the date field is grouped by ``grain`` (a month: its first to its last day)."""
@@ -225,12 +247,12 @@ def pick_filter(field: FieldDef, value: Any, grain: Grain | None = None) -> Filt
     start = start.tz_convert("UTC").tz_localize(None) if start.tzinfo else start  # naive UTC, as the queries bind
     if grain is None:
         return Filter(field.name, "in", (start.to_pydatetime(),))
-    end = start + PERIODS[grain]
+    first, after = start.to_pydatetime(), _after(start.to_pydatetime(), grain)
+    last = after - timedelta(microseconds=1) if after else times.day_end(date.max, None)
     if grain in (Grain.MINUTE, Grain.HOUR):  # a timestamp's own bounds, the last microsecond of the period
-        last = end - pd.Timedelta(microseconds=1)
-        return Filter(field.name, "between", (start.to_pydatetime(), last.to_pydatetime()))
+        return Filter(field.name, "between", (first, last))
     # Whole days: a timestamp field keeps the whole of its last one (see _between).
-    return Filter(field.name, "between", (start.date(), (end - pd.Timedelta(days=1)).date()))
+    return Filter(field.name, "between", (first.date(), last.date()))
 
 
 def period_names(ftype: FieldType) -> tuple[str, ...]:
@@ -242,7 +264,7 @@ def dated(field: FieldDef, f: Filter) -> Filter:
     """``f`` with a period's two bounds, as of now, in place of its name."""
     if f.op != "period":
         return f
-    return Filter(f.field, "between", times.period_bounds(f.values[0], field.type is FieldType.DATE))
+    return Filter(f.field, "between", field.period(f.values[0], field.type is FieldType.DATE))
 
 
 def within_period(field: FieldDef, pick: Filter, filters: Sequence[Filter]) -> Filter:
@@ -253,7 +275,7 @@ def within_period(field: FieldDef, pick: Filter, filters: Sequence[Filter]) -> F
         return pick
     (lo, hi), (first, last) = pick.values, period.values
     if field.type is FieldType.TIMESTAMP and times.is_day(lo):  # whole days, against instants
-        start, end = datetime.combine(lo, time()), datetime.combine(hi + timedelta(days=1), time())
+        start, end = times.day_start(lo, field.zone), times.day_end(hi, field.zone)
     else:
         start, end = lo, hi
     lo, hi = first if start < first else lo, last if end > last else hi
@@ -276,11 +298,11 @@ def coerce_parameters(report: Report, raw: Mapping[str, Any],
     problems: list[str] = []
     for p in report.parameters:
         try:
-            values[p.name] = coerce(p.type, raw.get(p.name, p.default))
+            values[p.name] = typed(p, raw.get(p.name, p.default))
         except (TypeError, ValueError):
             problems.append(tr("{parameter}: {value} is not a valid {type}", parameter=p.title,
                                value=repr(raw.get(p.name, p.default)), type=type_name(p.type))
-                            + (" (ISO-8601, UTC)" if p.type.temporal else ""))
+                            + (" (ISO-8601)" if p.type.temporal and p._board else " (ISO-8601, UTC)" if p.type.temporal else ""))
             values[p.name] = None
             continue
         if p.required and values[p.name] is None:
@@ -331,9 +353,9 @@ def _expand_reader(sql: str, binds: Mapping[str, Any], out: dict[str, Any]) -> s
     return "".join([*pieces, code(sql[last:])])
 
 
-def _bound(ftype: FieldType, value: Any) -> Any:
+def _bound(p: Parameter, value: Any) -> Any:
     """A min or max as its parameter compares: a date or timestamp parsed, a number as written (2.5 stays 2.5)."""
-    return coerce(ftype, value) if ftype.temporal else value
+    return typed(p, value) if p.type.temporal else value
 
 
 def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
@@ -350,6 +372,9 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
                 continue
             if isinstance(v, datetime) is not isinstance(other, datetime):  # the schema refuses mixed ends
                 v, other = times.parse_timestamp(v), times.parse_timestamp(other)
+            p = params[r.param]
+            if r.rule is Rule.MAX_DAYS and p.zone:  # days of the board's clock: one has 23 or 25 hours
+                v, other = times.wall(v, p.zone), times.wall(other, p.zone)
             if other < v:
                 problems.append(tr("{parameter} must not be after {other}", parameter=name, other=params[r.other].title))
             limit = timedelta(days=r.value) if r.rule is Rule.MAX_DAYS else timedelta(hours=r.value)
@@ -357,9 +382,9 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
                 about = {"parameter": name, "other": params[r.other].title, "n": r.value}
                 problems.append(tr("{parameter} to {other} spans more than {n} day(s)", **about) if r.rule is Rule.MAX_DAYS else
                                 tr("{parameter} to {other} spans more than {n} hour(s)", **about))
-        elif r.rule is Rule.MIN and v < _bound(params[r.param].type, r.value):
+        elif r.rule is Rule.MIN and v < _bound(params[r.param], r.value):
             problems.append(tr("{parameter} must be at least {value}", parameter=name, value=r.value))
-        elif r.rule is Rule.MAX and v > _bound(params[r.param].type, r.value):
+        elif r.rule is Rule.MAX and v > _bound(params[r.param], r.value):
             problems.append(tr("{parameter} must be at most {value}", parameter=name, value=r.value))
         elif r.rule is Rule.MIN_LENGTH and len(str(v)) < r.value:
             problems.append(tr("{parameter} must be at least {n} characters", parameter=name, n=r.value))
@@ -437,7 +462,10 @@ def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapp
         used, types = source.binds, tuple(source.types.items())
         if source.request is not None:
             api = url[name] if isinstance(url[name], ApiSource) else None
-            given = {k: values[k] for k in used} | source.request.days(times.today())
+            given = {k: values[k] for k in used} | source.request.days(times.today(report.time_zone), report.time_zone)
+            if source.request.flux is not None and report.time_zone:  # Flux has no day: its first instant, the board's
+                given = {k: times.day_start(v, report.time_zone) if isinstance(v, date) and not isinstance(v, datetime) else v
+                         for k, v in given.items()}
             out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
                                 tuple(sorted(given.items(), key=lambda v: v[0])), types, source.max_rows))
             continue
@@ -640,9 +668,10 @@ class _Builder:
         for r in self.report.ranges:
             if r.field is None:
                 continue
-            lo, hi = self.binds.get(r.start), self.binds.get(r.end)
+            field, params = self.report.field_map[r.field], self.report.param_map
+            lo, hi = (_across(params[p], field, self.binds.get(p)) for p in (r.start, r.end))
             if lo is not None or hi is not None:
-                clauses.append(self._between(self.report.field_map[r.field], lo, hi, negate=False))
+                clauses.append(self._between(field, lo, hi, negate=False))
         return clauses
 
     def _field_clauses(self, field: FieldDef, filters: list[Filter]) -> list[str]:
@@ -675,10 +704,16 @@ class _Builder:
         match = self.d.contains(self.col(field.name), self.bind(pattern))
         return f"({self.col(field.name)} IS NULL OR NOT {match})" if negate else match
 
+    @staticmethod
+    def _value(field: FieldDef, value: Any) -> Any:
+        """A filter's value as its column holds it."""
+        out = coerce_value(field.type, value, field.name)
+        return times.utc(out, field.zone) if field.zone and out is not None and times.is_day(value) else out
+
     def _in(self, field: FieldDef, raw: Sequence[Any], negate: bool) -> str:
         col = self.raw(field.name)
         # '' is a value of a text column, picked from its values: only a typed field reads it as empty.
-        values = _union(v if v == "" and field.type is FieldType.STRING else coerce_value(field.type, v, field.name)
+        values = _union(v if v == "" and field.type is FieldType.STRING else self._value(field, v)
                         for v in raw)
         present = [v for v in values if v is not None]
         has_null = len(present) < len(values)
@@ -704,26 +739,63 @@ class _Builder:
         date_type = field.type is FieldType.DATE
         whole_day = hi is not None and hi != "" if date_type and self.d.timed_dates else (
             field.type is FieldType.TIMESTAMP and times.is_day(hi))
-        lo = coerce_value(field.type, lo, field.name)
-        hi = coerce_value(FieldType.DATE if whole_day else field.type, hi, field.name)
-        if lo is not None and hi is not None and lo > (datetime.combine(hi, time()) if whole_day and not date_type else hi):
+        lo = self._value(field, lo)
+        hi = coerce_value(FieldType.DATE, hi, field.name) if whole_day else self._value(field, hi)
+        if lo is not None and hi is not None and lo > (times.day_start(hi, field.zone) if whole_day and not date_type else hi):
             raise NotAllowed(f"between on {field.name!r}: {lo} is after {hi}")
+        before = "<" if whole_day and hi < date.max else "<="  # 9999-12-31 has no day after: up to its last instant
+        # A period's last microsecond, where it would lose its fractions: before the next period, and not `<=` its last second.
+        up_to_next = (self.d.binds_seconds and isinstance(hi, datetime) and hi.microsecond == 999999
+                      and hi < times.day_end(date.max, None))
+        if up_to_next:
+            before, hi = "<", hi + timedelta(microseconds=1)
         if whole_day:
-            hi += timedelta(days=1)
-            hi = hi if date_type else datetime.combine(hi, time())
-        if lo is not None and hi is not None and not whole_day:
+            hi = hi + timedelta(days=1) if date_type and hi < date.max else times.day_end(hi, field.zone)
+        if lo is not None and hi is not None and not whole_day and not up_to_next:
             expr = f"{col} BETWEEN {self.bind(lo)} AND {self.bind(hi)}"
         else:
             parts = ([f"{col} >= {self.bind(lo)}"] if lo is not None else []) + (
-                [f"{col} {'<' if whole_day else '<='} {self.bind(hi)}"] if hi is not None else [])
+                [f"{col} {before} {self.bind(hi)}"] if hi is not None else [])
             expr = " AND ".join(parts)
         if negate:
             return f"({col} IS NULL OR NOT ({expr}))"
         return f"({expr})" if " AND " in expr and "BETWEEN" not in expr else expr
 
-    def group_expr(self, g: Group) -> str:
+    def _span(self, field: FieldDef, filters: Sequence[Filter]) -> tuple[datetime | None, datetime | None]:
+        """Between which instants the statement's own WHERE keeps ``field``, with a day to spare on both sides: "now" may
+        pass a minute between here and there. None: open. Only what is written on that field: a range in the report's SQL
+        may be on another one. An empty value is in no period, whatever the clock."""
+        params = self.report.param_map
+        spans = [tuple(_instant(_across(params[p], field, self.binds.get(p)), end, field.zone) for p, end in ((r.start, False), (r.end, True)))
+                 for r in self.report.ranges if r.field == field.name]
+        kept = []  # alternatives: together, from the first start to the last end
+        for f in filters:
+            if f.field != field.name or f.op not in ("in", "between", "period"):
+                continue
+            f = dated(field, f)
+            values = [f.values] if f.op == "between" else [(v, v) for v in f.values if v not in (None, "")]
+            kept += [tuple(_instant(None if v == "" else v, end, field.zone) for v, end in zip(pair, (False, True), strict=True))
+                     for pair in values]
+        if kept:
+            spans.append((None if any(lo is None for lo, _ in kept) else min(lo for lo, _ in kept),
+                          None if any(hi is None for _, hi in kept) else max(hi for _, hi in kept)))
+        day = timedelta(days=1)
+        lo, hi = max((lo for lo, _ in spans if lo), default=None), min((hi for _, hi in spans if hi), default=None)
+        first, end = times.ENDS  # a day before or after is not always a date there, and no clock is
+        return (lo - day if lo and lo >= first else None), (hi + day if hi and hi < end else None)
+
+    def group_expr(self, g: Group, filters: Sequence[Filter] = ()) -> str:
+        """The period of ``g``. ``filters``: those of the statement, which say what clock changes its SQL needs to hold."""
         col = self.col(g.field)
-        return self.d.bucket(g.grain, col, _field(self.report, g.field).type) if g.grain else col
+        if not g.grain:
+            return col
+        if g.grain is Grain.WEEK and (why := no_weeks(self.report, self.d)):
+            raise NotAllowed(why)
+        field = _field(self.report, g.field)
+        if why := no_zone(field, self.d, g.grain):
+            raise NotAllowed(why)
+        return self.d.bucket(g.grain, col, field.type, self.report.first_day,
+                             times.shifts(field.zone, g.grain, *self._span(field, filters)) if field.zone else ())
 
     def measure_expr(self, m: Measure) -> str:
         if m.aggregation in QUANTILES and not self.d.has_median:
@@ -764,7 +836,7 @@ def aggregate(
         raise NotAllowed(f"limit must be between 1 and {MAX_GROUPS + 1}")
 
     b = _Builder(report, dialect, params, columns_map)
-    keys = [b.group_expr(g) for g, _ in groups]
+    keys = [b.group_expr(g, filters) for g, _ in groups]
     select = [f"{k} AS {dialect.quote(g.field)}" for k, (g, _) in zip(keys, groups, strict=True)]
     select += [f"{b.measure_expr(m)} AS {dialect.quote(m.alias)}" for m in measures]
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
@@ -829,7 +901,7 @@ def extents(
     if not field.type.temporal or group.grain is None:
         raise NotAllowed(f"{group.field!r} by a grain is not a date period")
     b = _Builder(report, dialect, params, columns_map)
-    key, col = b.group_expr(group), b.col(field.name)
+    key, col = b.group_expr(group, filters), b.col(field.name)
     q = b.d.quote
     sql = [f"SELECT {key} AS {q('yb_start')}, min({col}) AS {q('yb_lo')}, max({col}) AS {q('yb_hi')}", b.source(),
            b.where(filters),
@@ -1353,12 +1425,23 @@ def view_note(report: Report) -> str | None:
             f"it is drawn as another chart{when}{way_out}")
 
 
-def _instant(value: Any, end: bool) -> datetime | None:
-    """A bound as a naive UTC instant; a day as an end bound is its last instant, as ``_between`` keeps it."""
+def _instant(value: Any, end: bool, zone: str | None = None) -> datetime | None:
+    """A bound as a naive UTC instant; a day as an end bound is its last instant, as ``_between`` keeps it. ``zone``: whose
+    days (``FieldDef.zone``)."""
     if value is None:
         return None
-    t = times.parse_timestamp(value)
-    return t + timedelta(days=1, microseconds=-1) if end and times.is_day(value) else t
+    if not times.is_day(value):
+        return times.parse_timestamp(value)
+    day = times.parse_date(value)
+    return times.day_end(day, zone) - timedelta(microseconds=1) if end else times.day_start(day, zone)
+
+
+def _across(p: Parameter, field: FieldDef, value: Any) -> Any:
+    """A parameter's value as ``field`` holds its own: one may be an instant and the other a time of the board's clock. A day
+    is a day in both."""
+    if value is None or p.type is not FieldType.TIMESTAMP or times.is_day(value):
+        return value
+    return field.typed(p.instant(times.parse_timestamp(value)))
 
 
 def timeframe(report: Report, name: str, params: Mapping[str, Any],
@@ -1379,11 +1462,14 @@ def _ends(report: Report, name: str, params: Mapping[str, Any],
     ranges = [r for r in report.ranges if r.field == name] or [r for r in report.ranges if r.field is None]
     lo = hi = None
     if ranges:
-        lo, hi = _instant(params.get(ranges[0].start), False), _instant(params.get(ranges[0].end), True)
+        field, of = report.field_map[name], report.param_map
+        lo, hi = (_instant(_across(of[p], field, params.get(p)), end, field.zone)
+                  for p, end in ((ranges[0].start, False), (ranges[0].end, True)))
     inclusions = [dated(report.field_map[name], f) for f in filters
                   if f.field == name and f.op in ("in", "between", "period", "is_null")]
     if len(inclusions) == 1 and inclusions[0].op == "between":
-        f_lo, f_hi = _instant(inclusions[0].values[0], False), _instant(inclusions[0].values[1], True)
+        zone = report.field_map[name].zone
+        f_lo, f_hi = _instant(inclusions[0].values[0], False, zone), _instant(inclusions[0].values[1], True, zone)
         lo = max((x for x in (lo, f_lo) if x is not None), default=None)
         hi = min((x for x in (hi, f_hi) if x is not None), default=None)
     return lo, hi
@@ -1394,7 +1480,18 @@ def _naive(values: Any) -> pd.Series:
     return pd.to_datetime(pd.Series(values), utc=True).dt.tz_localize(None)
 
 
-def _cut_by_data(spans: pd.DataFrame, grain: Grain) -> set[pd.Timestamp]:
+def _ends_of(starts: pd.Series, grain: Grain, zone: str | None) -> tuple[pd.Series, pd.Series]:
+    """The first instants of periods and of those after them. In a ``zone``, a period of a day or longer is named by its day
+    there (``times.period_start``)."""
+    ends = starts + PERIODS[grain]
+    if not zone or grain in (Grain.MINUTE, Grain.HOUR):
+        return starts, ends
+    last = pd.Timestamp(times.ENDS[1])  # from there on, the same on every clock, and no ``datetime`` in the year 10000
+    at = {t: t if t >= last else pd.Timestamp(times.utc(t.to_pydatetime(), zone)) for t in {*starts.dropna(), *ends.dropna()}}
+    return tuple(pd.to_datetime(s.map(at)) for s in (starts, ends))  # type: ignore[return-value]
+
+
+def _cut_by_data(spans: pd.DataFrame, grain: Grain, zone: str | None = None) -> set[pd.Timestamp]:
     """The first and the last period when the data covers less of it than of any other period.
 
     ``spans``: ``extents``'s rows. The first period is cut when its first value comes later after its start than
@@ -1406,7 +1503,8 @@ def _cut_by_data(spans: pd.DataFrame, grain: Grain) -> set[pd.Timestamp]:
         return set()
     starts = _naive(spans["yb_start"]).reset_index(drop=True)
     lo, hi = _naive(spans["yb_lo"]).reset_index(drop=True), _naive(spans["yb_hi"]).reset_index(drop=True)
-    head, tail = lo - starts, starts + PERIODS[grain] - hi  # the room left before the first value, after the last
+    begin, end = _ends_of(starts, grain, zone)
+    head, tail = lo - begin, end - hi  # the room left before the first value, after the last
     cut = set()
     if head.iloc[0] > head.iloc[1:].max():
         cut.add(starts.iloc[0])
@@ -1425,18 +1523,54 @@ def complete_periods(values: pd.Series, report: Report, name: str, grain: Grain,
     data tells too, for a timeframe with an open end: see ``_cut_by_data``. An empty value is kept.
     """
     lo, hi = _ends(report, name, params, filters)
-    now = at or times.now()
+    field = report.field_map[name]
+    now = at or field.now()
     if at is None and (day := times.frozen()):  # a set clock's day is whole: the data stops at its end
-        now = datetime(day.year, day.month, day.day) + timedelta(days=1)
+        now = times.day_end(day, field.zone)
     last = now if hi is None else min(hi + timedelta(microseconds=1), now)  # the first instant not in the result
     starts = _naive(values).set_axis(values.index)
-    ends = starts + PERIODS[grain]
+    begin, ends = _ends_of(starts, grain, field.zone)
     whole = ends <= last
     if lo is not None:
-        whole &= starts >= lo
+        whole &= begin >= lo
     if spans is not None:
-        whole &= ~starts.isin(_cut_by_data(spans, grain))
+        whole &= ~starts.isin(_cut_by_data(spans, grain, field.zone))
     return whole | starts.isna()
+
+
+def no_weeks(report: Report, dialect: Dialect) -> str | None:
+    """Why this database cannot cut the board's weeks; None: it can."""
+    if not report.first_day or dialect.first_days:
+        return None
+    return (f"grain week: weeks that start on {region.day_name(report.first_day)}, as {region.BOARD_FILE} asks, are not available on "
+            f"{dialect.name}: take `week` out of the field's `grains`, or write `first_day: monday` in {region.BOARD_FILE}")
+
+
+def no_zone(field: FieldDef, dialect: Dialect, grain: Grain) -> str | None:
+    """Why this database cannot cut the field into periods of the board's zone; None: it can."""
+    if dialect.zones or not times.shifts(field.zone, grain):
+        return None
+    return (f"grain {grain.value}: periods in the time zone {field.zone}, as {region.BOARD_FILE} asks, are not available on {dialect.name}: "
+            f"take `grains` out of {field.name!r}, or `time_zone` out of {region.BOARD_FILE}")
+
+
+def clock_notes(report: Report) -> list[str]:
+    """What ``validate`` says of the parameters a board with a time zone may compare wrongly: yamlboard does not read the
+    SQL, so it names those that could be."""
+    if not report.time_zone:
+        return []
+    used = {b for s in report.sources.values() for b in s.binds} | sql_binds(report.sql)
+    stamps = [f for f in report.field_map.values() if f.type is FieldType.TIMESTAMP]
+    out = []
+    days = [p.name for p in report.parameters if p.name in used and p.type is FieldType.DATE]
+    if days and any(f.zone for f in stamps):
+        out.append(f"parameter {', '.join(days)}: a `date` compared with a timestamp in the SQL starts at midnight UTC, not at that "
+                   f"of {report.time_zone}. Declare it `type: timestamp`, unless it is compared with dates only")
+    instants = [p.name for p in report.parameters if p.name in used and p.zone]
+    if instants and stamps and not any(f.zone for f in stamps):
+        out.append(f"parameter {', '.join(instants)}: an instant in UTC, while every timestamp of the report is `local_time`. Write "
+                   "`local_time: true` on it too, if the SQL compares it with one of them")
+    return out
 
 
 def default_grain(report: Report, name: str, params: Mapping[str, Any],
@@ -1445,7 +1579,7 @@ def default_grain(report: Report, name: str, params: Mapping[str, Any],
     else the report's (``Report.default_grain``)."""
     field = report.field_map.get(name)
     span = timeframe(report, name, params, filters) if field and field.grains else None
-    return times.auto_grain(*span, field.grains) if span else report.default_grain(name)
+    return times.auto_grain(*span, field.grains, report.first_day, field.zone) if span else report.default_grain(name)
 
 
 def probe(report: Report, dialect: Dialect, params: Mapping[str, Any]) -> Statement:

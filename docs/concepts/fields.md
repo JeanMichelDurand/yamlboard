@@ -13,6 +13,8 @@ Each entry of `result_columns` names a column of the SQL result and what a reade
 | `groupable_rows`, `groupable_columns` | Grouping rows by it, splitting columns by it. `groupable: true` sets both |
 | `grains` | The time buckets of a date or timestamp field (see [Dates, times and grains](time.md)) |
 | `measures` | The aggregations a reader may pick: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median`, `p90`, `p95` on `integer` and `number` fields only. Not listed: all of these the type allows, but `p90` and `p95` (see [Measures](#measures)). A row count (`*`) is always available |
+| `currency` | The currency of its amounts, by its code (`EUR`): its sign goes with them. An `integer` or `number` field only (see [Currencies](../how-to/region.md#currencies)) |
+| `local_time` | On a `timestamp` whose column holds the time of the board's [time zone](../how-to/time-zone.md), not UTC |
 | `visible`, `label`, `exclude` | Shown in the detail table, its name, left out altogether |
 | `colors` | A value's colour in a chart, keyed by the value as text (`CPU: "#00cc00"`, `"(empty)"` for NULL) |
 
@@ -68,6 +70,8 @@ How they combine:
 - A `period` is kept by its name, in the file, a saved view, a link: its two bounds are computed on every run, so it
   never goes stale. Days are UTC days, and on a `date` field both ends are whole days: `last_7_days` is today and the
   7 days before. In the board a period and other dates of the same field replace each other.
+- A number typed in a column's search box of the detail takes a comma as the decimal mark: `1,234` is read as 1.234. Type
+  `1234`, or set the board's [`numbers`](../how-to/region.md#numbers-and-dates): it is then read as the board writes it.
 
 ```yaml
 view:
