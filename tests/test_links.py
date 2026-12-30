@@ -260,6 +260,39 @@ def test_a_target_the_reader_may_not_open_leaves_no_trace(folder, monkeypatch):
     assert shown(monkeypatch) == {}
 
 
+def in_a_frame():
+    """The report's page as ``board_pages/embed.py`` draws it, without its session: that is ``test_embedding.py``."""
+    from dataclasses import replace
+
+    import streamlit as st
+
+    from yamlboard import board, report_view
+
+    ws = board.workspace()
+    report_view.show(ws.reports["s"], ws.url(ws.reports["s"]), ws.reports, False, replace(board.SOURCE, framed=True), linked=True)
+    st.session_state.address = st.query_params.to_dict()
+
+
+def test_a_frame_names_the_target_by_its_id_and_leaves_its_address_alone(folder, monkeypatch):
+    from yamlboard import report_view
+
+    s = folder / "s.yml"
+    s.write_text(s.read_text().replace("name: id\n", "name: id\n  measures: [count]\n", 1))
+    given = []
+    monkeypatch.setattr(report_view, "sort_table", lambda *a, **k: given.append(k["links"]))
+    at = AppTest.from_function(in_a_frame, default_timeout=60)
+    asked = {"report": "s", "s:row": "who", "t:filters": "[]"}  # the last: what the Reports page would remove
+    for k, v in asked.items():
+        at.query_params[k] = v
+    at.session_state["s:mode:basic"] = ["Chart", "Detail"]
+    at.run()
+    assert not at.exception and not at.error
+    assert given[-1]["who"][1][0].startswith("?report=t&t%3Afilters=")
+    assert at.selectbox(key="s:row").value is None  # nor does the address choose the view, only filters, periods, parameters
+    at.selectbox(key="s:row").select("who").run()
+    assert not at.exception and at.session_state.address == asked
+
+
 def test_an_imported_folder_has_no_links(folder, monkeypatch):
     monkeypatch.setattr(board, "can_import", lambda: True)
     monkeypatch.setattr(board, "import_folder", lambda: None)

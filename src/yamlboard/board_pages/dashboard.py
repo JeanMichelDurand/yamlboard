@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any
@@ -38,6 +39,7 @@ from yamlboard import (
     dashboards,
     drafts,
     editing,
+    embedding,
     gantt,
     graphs,
     kept_dashboards,
@@ -55,13 +57,15 @@ from yamlboard import (
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
-    RIGHTS,
     asked_mailings,
     changed,
     dashboards_dir,
     db_error,
     fetch,
+    for_cells,
+    held_rights,
     hidden_reports,
+    not_here,
     person,
     posts_to,
     reader_values,
@@ -111,13 +115,14 @@ def grain_name(g: Grain | str, unset_label: str) -> str:
 def chart_name(c: ChartType | str) -> str:
     return "As the view" if c == UNSET else CHART_NAMES.get(c, c.value.capitalize())
 
+FRAMED = embedding.framed()  # alone in another application's page: the dashboard its address names, to read
 ws = workspace()
 if dashboards_dir() is None:
     st.info("No folder of reports yet: import one on the Reports page.", icon=":material/folder_open:")
     st.stop()
 found, errors = dashboards.load_dir(dashboards_dir())
 hidden = hidden_reports()  # access.yml: the reports this reader may not see
-if editing.enabled():  # whoever edits the files reads them: a chart left out here would be lost by saving
+if editing.enabled() and not FRAMED:  # whoever edits the files reads them: a chart left out here would be lost by saving
     hidden = set()
 # A dashboard drawing only such reports is not listed: it would show its name and an empty grid.
 by_label = {d.label: d for d in found if not d.cells or any(c.report not in hidden for c in d.cells)}
@@ -179,10 +184,12 @@ def start(d: Dashboard | None, kept: Stored | None = None) -> None:
 
 
 opened: Dashboard | None = state.get("dashboard_opened")
-draft = drafts.current()
-with st.sidebar:
+draft = None if FRAMED else drafts.current()
+if FRAMED and (named := st.query_params.get("dashboard")) not in by_label:
+    not_here("dashboard")
+with st.sidebar:  # not shown in a frame
     st.header(board.title(), anchor=False)
-    if errors:
+    if errors and not FRAMED:
         with st.expander(f"{len(errors)} dashboard(s) not loaded", icon=":material/error:"):
             for err in errors.values():
                 st.caption(err)
@@ -191,7 +198,7 @@ with st.sidebar:
     options = [*by_label, *kept_by_name] + ([UPLOADED] if opened else [])
     if draft:
         st.caption("Editing a dashboard: save it or close it to open another one.")
-    choice = None if draft else st.selectbox("Dashboard", options, key="dashboard", bind="query-params",
+    choice = named if FRAMED else None if draft else st.selectbox("Dashboard", options, key="dashboard", bind="query-params",
                           format_func=lambda o: f"{opened.name} (not saved)" if o == UPLOADED and opened else o,
                           placeholder="No dashboard yet") if options else None
 stored = draft.kept if draft else None  # the storage's dashboard on screen, as it was read
@@ -489,8 +496,8 @@ if saved := state.pop("dashboard_saved", None):
     st.toast(saved, icon=":material/check:")
 if msg := state.pop("dashboard_msg", None):
     st.error(msg, icon=":material/error:")
-LEFT_OUT = " Charts of reports you may not open are not in the file." if RIGHTS in state else ""
-if dashboard and not draft:
+LEFT_OUT = " Charts of reports you may not open are not in the file." if held_rights() is not None else ""
+if dashboard and not draft and not FRAMED:
     changes = stored is None or may(person(), Action.CHANGE, stored.entry)
     tools.button("Edit" if changes else "Edit a copy", icon=":material/edit:", key="dashboard:edit", on_click=start,
                  args=(dashboard, stored), help="Add, move, size and remove its charts, and change what each one shows" if changes
@@ -518,7 +525,7 @@ if dashboard and not draft:
                           help="Download this dashboard as it is shown: its settings, variables and layout. Put the file "
                           f"in `{dashboards_dir().name}/`, in the reports' directory, to list it here for everyone "
                           "(in place of its old file, to change that one)." + LEFT_OUT)
-if not draft:
+if not draft and not FRAMED:
     tools.button("New dashboard", icon=":material/add:", key="dashboard:new", on_click=start, args=(None,),
                  type="secondary" if dashboard else "primary")
     with tools.popover(ui.icon("folder_open", "Open a dashboard"), help="Open a dashboard file, or make one from saved views",
@@ -940,7 +947,7 @@ def frame(cell: Cell) -> Pending | None:
                            help="This chart's settings" + (f" ({len(mine)} of its own)" if mine else "")):
             tune(cell, report, plan)
     table = icons.container(width="content")
-    if icons.button(ui.icon("open_in_new", "Open on the Reports page"), key=f"dashboard:{cell.key}:open", type="tertiary",
+    if not FRAMED and icons.button(ui.icon("open_in_new", "Open on the Reports page"), key=f"dashboard:{cell.key}:open", type="tertiary",
                     help="Open this view on the Reports page"):
         open_in_board(report, plan.keys)
     slot = st.empty()
@@ -950,12 +957,13 @@ def frame(cell: Cell) -> Pending | None:
                    cell_px, cell.key, table, line, said, stored.entry.id if stored else None)
 
 
-def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
+def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event,
+           asker: Callable[[], AbstractContextManager[None]]) -> tuple[pd.DataFrame, dict]:
     """The cell's rows, and the data's extent in each date period when partial periods are hidden: its columns
     probed, then its queries. Runs in a worker thread, given the page's context so that the cache and the
-    session's refresh count are the page's; dropped before it starts once ``gone``."""
+    session's refresh count are the page's; dropped before it starts once ``gone``. ``asker``: ``board.for_cells``."""
     add_script_run_ctx(threading.current_thread(), ctx)
-    with abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
+    with asker(), abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
                                            dashboard_id=p.dashboard_id):
         cmap = resolved_columns(p.place, p.report.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
@@ -1215,7 +1223,8 @@ pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="yamlboard-cel
 gone = threading.Event()
 try:
     ctx = get_script_run_ctx()
-    futures = {pool.submit(result, p, ctx, gone): p for p in pending}
+    asker = for_cells()
+    futures = {pool.submit(result, p, ctx, gone, asker): p for p in pending}
     legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
     for future in as_completed(futures):
         p = futures[future]

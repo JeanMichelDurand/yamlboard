@@ -483,12 +483,25 @@ OAuth 2.0 client credentials: a token for the application, asked for again when 
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `providers` | mapping of text to text | required | Each `[auth.<name>]` of `secrets.toml`, with its button's label; a list: each name, capitalised |
+| `providers` | mapping of text to text | none | Each `[auth.<name>]` of `secrets.toml`, with its button's label; a list: each name, capitalised. Required without `embed` |
+| `embed` | list of [embed[]](#embed) | none | The applications that show the board's reports in a frame and say who the reader is |
 | `tenants` | list of text | none | The Entra ID tenants whose accounts may sign in; required with an Entra ID provider or any `roles` |
 | `allow` | [Who: allow and each right](#who) | none | Who may open the board; none: anyone the providers sign in |
 | `rights` | mapping of text to [Who: allow and each right](#who) | none | Who holds each right a report's `rights` names, by right |
 | `profiles` | mapping of Profile to [Who: allow and each right](#who) | none | Who may do what with the dashboards the board keeps (`yamlboard run --store`): `editor` shares their own with everyone, `admin` also changes, stops sharing and deletes the shared ones of others. Anyone else is a reader, who keeps personal ones. A profile shows no report more |
 | `reader` | mapping of text to list of [reader rules (reader.NAME[])](#reader-rules) | none | Row-level security: named lists of values a report binds as `:reader_<name>`, each the `values` of every rule matching the reader; lower-case names, `email` is built in |
+
+## embed[] {#embed}
+
+An application that shows the board's reports in a frame, and says who the reader is with a token it signs.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `issuer` | text | required | The application's name in its tokens, their `iss`, such as `https://portal.example.com` |
+| `audience` | text | required | This board's name in the tokens, their `aud`: a token for another board does not open this one |
+| `origins` | list of text | required | The sites that may show the board in a frame and hand it a token: `https://portal.example.com`, without a path or a `*`; `http://` for localhost only |
+| `keys` | text | required | The file of the application's public keys, a JWK Set, from the reports' folder |
+| `domains` | list of text | required | The domains of the emails this application may vouch for: whoever has its private key can read as any of them |
 
 ## Who: allow and each right {#who}
 

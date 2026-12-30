@@ -441,6 +441,23 @@ def test_rules_that_go_away_while_the_board_runs_do_not_open_it(monkeypatch, fol
     assert b._access(str(folder)) is not None
 
 
+@pytest.mark.parametrize("started_with_rules", [True, False])
+def test_rules_that_go_away_before_the_first_visit_do_not_open_the_board(monkeypatch, folder, started_with_rules):
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board as b
+
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    monkeypatch.setattr(b, "_RULED", set())
+    if started_with_rules:   # `yamlboard run` says so (test_only_embed_changes_how_the_board_starts)
+        monkeypatch.setenv("YAMLBOARD_RULED", "1")
+    (folder / "access.yml").unlink()
+    for cached in (b._access, b._workspace):
+        cached.clear()
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception and bool(at.error) is started_with_rules and bool(at.selectbox) is not started_with_rules
+
+
 @pytest.mark.parametrize("command", ["validate", "check", "test"])
 @pytest.mark.parametrize("content", [b"db: caf\xe9", b"db: [", None])
 def test_a_datasources_file_that_cannot_be_read_is_said_in_one_line(folder, capsys, command, content):

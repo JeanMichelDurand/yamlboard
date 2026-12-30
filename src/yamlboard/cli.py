@@ -22,10 +22,13 @@ from typing import TYPE_CHECKING
 from yamlboard import __version__, assistant, audit, cases, chart_engine, editing, logs, metrics, store_cmd, times
 from yamlboard.names import (
     ACCESS_FILE,
+    ACCESS_FILES,
     CHANNELS_FILE,
     DATASOURCES_FILE,
     DIALECT_NAMES,
+    EMBED_VAR,
     OWN_THEME,
+    RULED_VAR,
     THEME_FILES,
     THEME_VAR,
 )
@@ -138,7 +141,16 @@ def _validate(args: argparse.Namespace) -> int:
         except theme.ThemeError as e:
             errors.append((str(look), str(e)))
     if rules:
-        print(f"ok     {ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
+        from yamlboard import embed_token
+
+        for host in rules.embed:
+            try:
+                embed_token.public_keys(Path(args.reports) / host.keys)
+            except embed_token.KeysError as e:
+                errors.append((access_file, f"embed {host.issuer!r}, keys: {e}"))
+        ways = [f"sign-in with {', '.join(rules.providers)}"] if rules.providers else []
+        ways += [f"embedded in {', '.join(h.issuer for h in rules.embed)}"] if rules.embed else []
+        print(f"ok     {ACCESS_FILE}: {'; '.join(ways)}")
     return _problems(errors, warnings, args.format)
 
 
@@ -707,6 +719,28 @@ def _no_edit(reports: str | None) -> str | None:
     return None
 
 
+def _embeds(env: dict[str, str]) -> bool:
+    """Whether other applications may show the board: ``access.yml`` has ``embed``. The board then starts another way
+    (``serve.py``), so turning it on takes a restart. A file that does not load is said on the board, as before.
+    It also tells the board that there are rules, should they go away before the first visit."""
+    env.pop(EMBED_VAR, None)
+    env.pop(RULED_VAR, None)
+    folder = env.get("YAMLBOARD_REPORTS")
+    if not folder or not any(os.path.lexists(Path(folder) / name) for name in ACCESS_FILES):
+        return False
+    env[RULED_VAR] = "1"  # broken ones too
+    from yamlboard import access
+
+    try:
+        rules = access.load(folder)
+    except access.AccessError:
+        return False
+    if not (rules and rules.embed):
+        return False
+    env[EMBED_VAR] = "1"
+    return True
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
     if args.edit and (why := _no_edit(args.reports)):
         print(f"yamlboard run --edit: {why}", file=sys.stderr)
@@ -750,7 +784,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         env["YAMLBOARD_DATASOURCES"] = str(Path(args.datasources).resolve())
     # The board is for readers: no Deploy button, no developer menu. A variable or a --client.toolbarMode wins.
     env.setdefault("STREAMLIT_CLIENT_TOOLBAR_MODE", "viewer")
-    return _streamlit("app.py", env, extra, args.log_dir, "yamlboard.log")
+    return _streamlit("serve.py" if _embeds(env) else "app.py", env, extra, args.log_dir, "yamlboard.log")
 
 
 def _day(text: str) -> str:

@@ -215,7 +215,7 @@ jobs:
       - run: python -m pip install ".[trino]" pytest
       - run: python -m pytest -m db -rs
 
-  # The dashboard editor's drag and drop, which AppTest cannot run: it runs no JavaScript.
+  # The dashboard editor's drag and drop, the board in another site's frame: AppTest runs no JavaScript.
   browser:
     runs-on: ubuntu-latest
     env:
@@ -227,7 +227,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install --upgrade pip    # --group needs pip 25.1
-      - run: python -m pip install ".[plotly]" "pytest>=9.1" --group browser
+      - run: python -m pip install ".[auth,plotly]" "pytest>=9.1" --group browser
       - run: python -m playwright install --with-deps --only-shell chromium
       - run: python -m pytest -m browser -rs
 

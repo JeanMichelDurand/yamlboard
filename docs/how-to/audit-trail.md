@@ -56,8 +56,8 @@ the reader saw, which can quote what they typed.
 
 | Event | When |
 |---|---|
-| `sign_in` `ok` | Once for each browser tab a signed-in reader opens |
-| `sign_in` `refused` | `access.yml` keeps out a reader the provider signed in: `tenant` (another organisation), `account` (not in `allow`), `no_identity` (no address the provider vouches for) |
+| `sign_in` `ok` | Once for each browser tab a signed-in reader opens, and for each reader of [a frame in your application](embed.md), whose `session` is then another |
+| `sign_in` `refused` | `access.yml` keeps out a reader the provider signed in: `tenant` (another organisation), `account` (not in `allow`), `no_identity` (no address the provider vouches for). An application's token that is not valid is a `no_identity` without a name |
 | `sign_out` | The reader presses *Sign out* |
 | `read` `ok` | A result is about to be shown. Once a tab for the same result: a click that shows it again adds nothing, new rows do. A view that asks the database several things (its rows, their count, the dates they span) adds a line for each |
 | `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in), a dashboard that draws only such reports (the same codes, with its name in `dashboard`), or no report at all (`unknown_report`, with `report` at `null`: the address is the reader's text, and is not copied); or asks for something the report does not allow (`request`) |

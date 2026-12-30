@@ -40,6 +40,7 @@ Identity rules, so that a claim the reader controls never grants anything:
 - a domain is the email's, or Google Workspace's ``hd`` claim;
 - reader values (``reader``) match through the same rules; the built-in ``email`` is the trusted email, or none. A
   reader no rule matches has no values, and a report binding them returns no rows (``query``): never all rows;
+- an application of ``embed`` vouches for an email of its own ``domains`` and for nothing else (``embed_token``);
 - with ``tenants``, a Microsoft sign-in from another tenant is refused before anything else. ``tenants`` binds Entra
   ID only: Google and other providers send no ``tid``, ``allow`` is what restricts them (``warnings``).
 """
@@ -49,6 +50,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable, Mapping
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +62,8 @@ from yamlboard.store import Profile
 
 BUILTIN_VALUES = ("email",)  # reader values every signed-in reader has, from the identity alone
 _VALUE_NAME = re.compile(r"[a-z][a-z0-9_]*")
+_WORD = re.compile(r"[!-~]{1,255}")
+_ORIGIN = re.compile(r"(?P<scheme>https?)://(?P<host>[a-z0-9]([a-z0-9.-]*[a-z0-9])?)(:[1-9][0-9]{0,4})?")
 
 
 class AccessError(ValueError):
@@ -165,13 +169,57 @@ def reader(claims: Mapping[str, Any], tenants: Iterable[str] = ()) -> Reader:
                   name=str(claims.get("name") or email or ""))
 
 
+class Embed(BaseModel):
+    """An application that shows the board's reports in a frame, and says who the reader is with a token it signs."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    issuer: str = Field(description="The application's name in its tokens, their `iss`, such as `https://portal.example.com`")
+    audience: str = Field(description="This board's name in the tokens, their `aud`: a token for another board does not "
+                                      "open this one")
+    origins: tuple[str, ...] = Field(min_length=1, description=(
+        "The sites that may show the board in a frame and hand it a token: `https://portal.example.com`, without a path "
+        "or a `*`; `http://` for localhost only"))
+    keys: str = Field(min_length=1, description="The file of the application's public keys, a JWK Set, from the reports' folder")
+    domains: tuple[str, ...] = Field(min_length=1, description=(
+        "The domains of the emails this application may vouch for: whoever has its private key can read as any of them"))
+
+    @field_validator("issuer", "audience")
+    @classmethod
+    def _one_word(cls, v: str) -> str:
+        if not _WORD.fullmatch(v):
+            raise ValueError("a text without spaces, 255 characters at most")
+        return v
+
+    @field_validator("origins")
+    @classmethod
+    def _origins(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in v:
+            m = _ORIGIN.fullmatch(origin)
+            if not m or (m["scheme"] == "http" and m["host"] not in ("localhost", "127.0.0.1")):
+                raise ValueError(f"{origin!r}: a site such as https://portal.example.com, in lower case, without a path or a "
+                                 "`*` (http:// for localhost only)")
+        return v
+
+    @field_validator("domains", mode="before")
+    @classmethod
+    def _domains(cls, v: Any) -> Any:
+        return tuple(d.removeprefix("@") for d in _lower(v)) if isinstance(v, (list, tuple)) else v
+
+    def vouches(self, email: str) -> bool:
+        return email.rpartition("@")[2] in self.domains
+
+
 class Access(BaseModel):
     """``access.yml``: the sign-in providers, who may open the board, and who holds each right."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    providers: dict[str, str] = Field(min_length=1, description="Each `[auth.<name>]` of `secrets.toml`, with its "
-                                                                "button's label; a list: each name, capitalised")
+    providers: dict[str, str] = Field({}, min_length=1, description=(
+        "Each `[auth.<name>]` of `secrets.toml`, with its button's label; a list: each name, capitalised. Required "
+        "without `embed`"))
+    embed: tuple[Embed, ...] = Field((), description=(
+        "The applications that show the board's reports in a frame and say who the reader is"))
     tenants: tuple[str, ...] = Field((), description="The Entra ID tenants whose accounts may sign in; required with "
                                                      "an Entra ID provider or any `roles`")
     allow: Who | None = Field(None, description="Who may open the board; none: anyone the providers sign in")
@@ -217,6 +265,14 @@ class Access(BaseModel):
         return _lower(v) if isinstance(v, (list, tuple)) else v
 
     @model_validator(mode="after")
+    def _someone_says_who(self) -> Access:
+        if not self.providers and not self.embed:
+            raise ValueError("providers: name at least one, or an application in `embed`")
+        if len({e.issuer for e in self.embed}) < len(self.embed):
+            raise ValueError("embed: two applications with the same `issuer`")
+        return self
+
+    @model_validator(mode="after")
     def _roles_need_tenants(self) -> Access:
         """App roles from any tenant would grant anything: ``roles`` counts only with the tenants to trust."""
         everyone = [("allow", self.allow), *(("rights." + k, w) for k, w in self.rights.items()),
@@ -259,6 +315,10 @@ class Access(BaseModel):
             return "no_identity"
         return None
 
+    def vouched(self, issuer: str, email: str) -> bool:
+        """Whether the application ``issuer`` may still say that ``email`` is its reader."""
+        return any(e.issuer == issuer and e.vouches(email) for e in self.embed)
+
     def rights_of(self, who: Reader) -> frozenset[str]:
         return frozenset(name for name, holders in self.rights.items() if holders.matches(who))
 
@@ -283,9 +343,22 @@ class Access(BaseModel):
         return sorted(set(rights) - set(self.rights))
 
 
-def can_see(report_rights: Iterable[str], held: frozenset[str] | None) -> bool:
+class Refusal(Enum):
+    """What a reader holds whom the board does not let in, or no longer. Not None, which is a board without access control,
+    nor an empty set, which is a reader without any right: that one sees the reports that name none."""
+
+    REFUSED = "refused"
+
+
+REFUSED = Refusal.REFUSED
+Held = frozenset[str] | Refusal | None
+
+
+def can_see(report_rights: Iterable[str], held: Held) -> bool:
     """A report naming no right is for every reader; one naming rights, for holders of any of them. ``held`` None:
-    the board has no access control, every report shows."""
+    the board has no access control, every report shows. ``REFUSED``: none does."""
+    if held is REFUSED:
+        return False
     names = set(report_rights)
     return held is None or not names or bool(names & held)
 

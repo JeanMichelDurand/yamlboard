@@ -15,6 +15,10 @@
   `${VAR}` was not concerned. If yours was typed there, change it, and clear the old logs.
 
 ### Added
+- **A report or a dashboard inside your own web application.** Its readers do not sign in again: the application's
+  server says who they are with a signed token of 5 minutes at most, and `access.yml` decides what they see, row-level
+  security included. A link to another report stays in the frame. Off unless `access.yml` has `embed`. Tested in
+  Chromium only, behind an HTTPS proxy and on two replicas too. See `docs/how-to/embed.md`.
 - **ClickHouse datasource.** `pip install "yamlboard[clickhouse]"` and a `clickhousedb://` URL: filters, periods in UTC,
   exact medians, row-level security, `timeout` and joined sources, as on the other databases. ClickHouse has no
   transactions, so give it a read-only account. Tested on ClickHouse 26.8 and 25.8, not on ClickHouse Cloud nor on a cluster.
@@ -50,7 +54,7 @@
 
 ### Changed
 - `yamlboard run` and `dev` start the app 0.9 s sooner, and the command that waits for it takes about 15 MB in place of 215:
-  30 with a `theme.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
+  30 with a `theme.yml` or an `access.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
 - `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
 
 ### Fixed
