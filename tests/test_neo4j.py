@@ -492,7 +492,8 @@ def test_real_fetches(real):
         return client.call("POST", client.api + neo4j.path(None), json.dumps(neo4j.body(cypher, {"a": "http://127.0.0.1:1/x"}, 9)).encode(),
                            1_000_000, 1, (400,)).body.decode()
 
-    has_apoc = "errors" not in json.loads(said("RETURN apoc.version() AS n"))
+    answer = said("RETURN apoc.version() AS n")  # empty: a 400, which is how Neo4j refuses a function it does not know
+    has_apoc = answer != "" and "errors" not in json.loads(answer)
     for cypher in FETCHES + APOC_FETCHES * has_apoc:
         assert re.search("load the external resource|Connection refused", said(cypher)), cypher
 
