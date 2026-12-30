@@ -48,6 +48,9 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/links.py` | A field's `link`: the address of another report filtered on the row's values, or none when it would not filter on exactly them; what `validate` refuses |
 | `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build` and `gantt.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/alerts.py`, `channels.py`, `senders/` | `yamlboard alert`: conditions, state, `channels.yml` and the sender interface (`docs/design/alerts-delivery.md`); server-only |
+| `src/yamlboard/metrics.py` | `run --metrics`: counters per report and datasource, in Prometheus' text, on a port of their own. A label is a name of the reports folder, never a reader's name or value |
+| `src/yamlboard/mailings.py`, `mailings_pg.py`, `mailing_form.py`, `send_cmd.py`, `dashboard_figures.py`, `dashboard_mail.py` | Dashboards sent by email: when, to whom and with whose rights (pure); their table; the board's form; `yamlboard send`; a dashboard's figures with no browser; the message (`docs/design/send-dashboards.md`) |
+| `src/yamlboard/reader_alerts.py`, `reader_alerts_pg.py`, `reader_alerts_form.py`, `reader_alerts_run.py` | Alerts a reader sets for themselves: the document and its message (pure), its table, the board's form, their part of `yamlboard alert` (`docs/design/reader-alerts.md`) |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |

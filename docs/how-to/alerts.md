@@ -8,6 +8,8 @@ description: "Say when a number of a report crosses a limit: alerts in the repor
 An alert says that a number of a report crossed a limit, without anyone opening the board. It is written in the
 report's YAML, reviewed like the rest of it, and checked by `yamlboard alert DIR`, which you run on a schedule.
 
+Readers can also [set their own on the board](reader-alerts.md), for themselves.
+
 ## In a report
 
 ```yaml

@@ -99,7 +99,9 @@ nav:
       - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md
       - Audit trail: how-to/audit-trail.md
+      - Prometheus and Datadog: how-to/metrics.md
       - "Storage (being built)": how-to/storage.md
+      - Send dashboards: how-to/send-dashboards.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md
@@ -108,6 +110,7 @@ nav:
       - Your database's own aggregates: how-to/aggregations.md
       - Data tests: how-to/data-tests.md
       - Alerts: how-to/alerts.md
+      - Alerts readers set: how-to/reader-alerts.md
       - Alert channels: how-to/alert-channels.md
   - Reference:
       - Report YAML: reference/report-yaml.md

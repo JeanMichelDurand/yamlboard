@@ -71,6 +71,7 @@ profiles:
 - **Two people changing one dashboard**: the second *Save* writes nothing, and offers to save a copy or to open the latest.
 - An admin who changes a dashboard with charts they may not see is told how many, and saving keeps them.
 - With `yamlboard run --edit` as well, *New dashboard* writes a file, as without storage.
+- To send a dashboard by email, or its link to Slack or Teams, once or on a schedule: [Send dashboards](send-dashboards.md).
 - Sharing, stopping and deleting are in the [run log](run-log.md) file, with who did it. The
   [audit trail](audit-trail.md), when it is on, records these and each save.
 
@@ -93,7 +94,9 @@ yamlboard store downgrade --to N          # says what it would delete; --yes doe
     grant select, insert, update, delete on all tables in schema public to board;
     ```
 
-    The storage says so when a right is missing.
+    Run the two `grant` lines again after each `store upgrade` that makes tables: they give rights on the tables that exist then.
+    Without it, the new features fail and so does *Delete my data*, and the storage pauses, for the old tables too. It says which
+    right is missing.
 
 - **Going back to an older yamlboard**: stop the board, run `yamlboard store downgrade --to N` with the newer version,
   then install the older one. `--to 0` deletes every table.
@@ -127,11 +130,17 @@ The tables hold personal data. Say so in your records, and to the people who use
 | Who: the sign-in provider's address, the person's id there, email and name | `yamlboard_people` |
 | When they last opened the board, and the last report they opened | `yamlboard_people` |
 | The settings of each report they changed, **with the values they filtered on or coloured, which come from your data**: a customer's name, for example | `yamlboard_report_states` |
+| On a board that [writes to people](send-dashboards.md) (`people` or `dashboards` in `channels.yml`) only: the email, domain, tenant, groups and roles of their last sign-in, and its date | `yamlboard_people` |
+| What they send: which dashboard, to which addresses and channels, when | `yamlboard_mailings` |
+| The [alerts they set](reader-alerts.md), with the values they filter on, what they were last told, and why one is not checked | `yamlboard_alerts` |
 | Their dashboards and the charts they set aside, with the same kind of values, and who last changed a dashboard | `yamlboard_dashboards`, `yamlboard_worklist` |
 
-Never stored: a report's SQL or its results, a password or a token, a person's rights, groups or
-[row-level security](../concepts/row-level-security.md) values.
+Never stored: a report's SQL or its results, a password or a token, a person's rights or
+[row-level security](../concepts/row-level-security.md) values; nor their groups, unless the board writes to people.
 
+- **On a board that writes to people, or posts dashboards to Slack or Teams for them**, the groups and roles are those of the last sign-in: each one replaces them, and they stay as long as the
+  person does, though nothing is computed with them after 30 days (or `sign_in_days`). *Delete my data* and `yamlboard store
+  forget` remove them with the rest.
 - **How long**: someone who has not opened the board, or changed anything on it, for 365 days is deleted, with
   everything above. Dashboards they shared stay, without an owner. `--store-keep DAYS` (or `YAMLBOARD_STORE_KEEP`) changes the time. One replica does it,
   once a day; `yamlboard store purge` does it now, and takes the same option.

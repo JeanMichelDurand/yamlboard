@@ -18,7 +18,7 @@
 - **Audit trail.** `yamlboard run --audit FILE` (`-` for standard output, or `YAMLBOARD_AUDIT`) records sign-ins, refusals,
   reports read, files exported, and dashboards of the storage saved, shared, changed or deleted, as JSON lines, with who,
   which report and the run id, for a security team's own tools;
-  `yamlboard export` too. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
+  `yamlboard export` too, and what `yamlboard send` and the alerts that readers set send to whom. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
   be recorded. See `docs/how-to/audit-trail.md`.
 - **90th and 95th percentiles.** `p90` and `p95` in a field's `measures`, exact, on the databases that have a median. A field
   offers them only when it lists them, and a chart that would add them up (pie, donut, percent, stacked or area with a
@@ -26,8 +26,25 @@
 - **Several measures with a split.** `view.split_first` splits the first measure and draws the others over it, each a line
   of the row group's own value, on either axis; also on the page and in a dashboard chart's settings. Off by default:
   existing reports are drawn as before, unsplit. See `docs/concepts/views.md`.
+- **Prometheus metrics**, which Datadog's Agent also reads: `yamlboard run DIR --metrics 9464` serves the queries, their
+  durations, errors and cache hits per report and datasource, and the active sessions. Off by default, on a port of their
+  own, this machine only unless you name an address; no label names a reader. See `docs/how-to/metrics.md`.
+- **Dashboards by email.** With the storage and `people` in `channels.yml`, *Send this dashboard* sends it once, or
+  every day, week or month. `yamlboard send`, which your cron starts, computes each message with the rights and the
+  row-level security of who receives it, or does not send it. The storage's tables move to version 3; an older version of
+  the board can still use them. **If another database user than the board's runs `yamlboard store upgrade`, run the `grant` lines
+  of `docs/how-to/storage.md` again after it**, or *Delete my data* fails and the storage pauses. See `docs/how-to/send-dashboards.md`.
+- **Alerts that readers set.** *Alert me* on a report asks for an email when one of its numbers crosses a limit, on the rows
+  filtered on the page. `yamlboard alert`, given the storage, checks it with the rights and the row-level security of whoever set
+  it. An alert that can no longer be checked says so on the board, and to its person by email once. Off without `people` in
+  `channels.yml`. See `docs/how-to/reader-alerts.md`.
+- **Shared dashboards in Slack and Teams.** The channels that `dashboards` lists in `channels.yml` can be picked in the same form,
+  once or on a schedule. A channel gets the dashboard's name and link, without figures: whoever opens it sees their own. See
+  `docs/how-to/send-dashboards.md`.
 
 ### Fixed
+- An alert sent to people: a message that the mail server refuses, as too large, no longer counts as a server that is down, which
+  stopped the messages to the others.
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
 - Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
   crossed back over itself.

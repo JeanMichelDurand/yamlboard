@@ -98,10 +98,12 @@ def watch_runs() -> Iterator[list[str]]:
         _RUNS.reset(token)
 
 
-def served(run_id: str | None, fresh: list[str]) -> None:
-    """Log a result of run ``run_id`` that the cache served, not the database: the reader is logged too."""
-    if run_id and run_id not in fresh:
-        logging.getLogger(LOGGER).info("run %s served from the cache", run_id)
+def served(run_id: str | None, fresh: list[str]) -> bool:
+    """Whether the cache served the result of run ``run_id``, not the database: logged then, with the reader."""
+    if not run_id or run_id in fresh:
+        return False
+    logging.getLogger(LOGGER).info("run %s served from the cache", run_id)
+    return True
 
 
 def _encode(fields: Mapping[str, str]) -> str:

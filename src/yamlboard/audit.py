@@ -1,7 +1,7 @@
-"""The audit trail: who signed in, who was refused, who read and exported which report, who changed
-which dashboard of the storage, as JSON lines.
+"""The audit trail: who signed in, who was refused, who read and exported which report, who was sent
+what, who changed which dashboard of the storage, as JSON lines.
 
-Off unless ``yamlboard run|export --audit FILE|-`` or ``YAMLBOARD_AUDIT`` names a file, or ``-`` for standard output.
+Off unless ``yamlboard run|export|send|alert --audit FILE|-`` or ``YAMLBOARD_AUDIT`` names a file, or ``-`` for standard output.
 One object a line with every key of ``KEYS``, null where it does not apply: they are a contract, documented in
 ``docs/how-to/audit-trail.md``, and ``v`` moves on when one changes. It never holds SQL, bound values, rows, a password or
 a token, nor a message that could quote one: a refusal is a code of ``REASONS``.
@@ -31,13 +31,16 @@ KEYS = ("v", "time", "event", "outcome", "reason", "channel", "instance", "sessi
         "view", "dashboard", "dashboard_id", "own", "format", "rows", "cached", "run_id")
 EVENTS = ("sign_in", "sign_out", "read", "export",
           "dashboard_create", "dashboard_change", "dashboard_share", "dashboard_unshare", "dashboard_delete",
-          "data_delete")
+          "data_delete",
+          "mailing_create", "mailing_delete", "alert_create", "alert_delete",  # what a person asks to be sent
+          "send")  # figures, or a link to them, that `yamlboard send` and `alert` send
 OUTCOMES = ("started", "ok", "refused", "failed")  # started: a change to what the storage keeps, about to be made
 REASONS = ("tenant", "account", "no_identity",  # sign_in: access.REFUSALS
            "rights", "request", "reader_values",  # refused: the report is not theirs, or does not allow the request
            "unknown_report",  # refused: an address names none; what it says is the reader's text, never written
            "conflict", "storage",  # failed: someone else changed or deleted it meanwhile; the storage did not answer
-           "database", "write", "configuration", "error")  # failed
+           "database", "write", "configuration", "error",  # failed
+           "delivery")  # failed: the mail server or the channel did not take it
 MODE = 0o640  # the owner writes, a collector's group reads
 
 

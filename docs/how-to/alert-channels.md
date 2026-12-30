@@ -11,6 +11,8 @@ folder (or the file `--channels` names):
 ```yaml
 url: https://board.example.com   # optional: the board's address, for the links in messages
 operations: ops                  # optional: the channel told when a check fails
+people: mail                     # optional: the email channel that writes to the people of the board, see below
+dashboards: [shops]              # optional: the Slack and Teams channels that shared dashboards may be posted to
 channels:
   sales-team:                    # the name `notify` gives
     type: email
@@ -30,6 +32,12 @@ channels:
 `${VAR}` is replaced from the environment when a message is sent, so the file can be committed;
 `${file:/run/secrets/slack}` reads a [mounted file](../concepts/datasources.md#secrets-from-files). A webhook address is
 a secret, as a password is: whoever has it can post.
+
+`people` lets the people of the board [send dashboards by email](send-dashboards.md) and [set their own alerts](reader-alerts.md), through an email channel with
+`domains`. Leave it out, with its channel, if you only want alerts.
+
+`dashboards` lists the Slack and Teams channels where people may post [the link of a shared
+dashboard](send-dashboards.md#to-slack-or-teams). It needs `url`.
 
 ## What a message holds
 
@@ -54,7 +62,8 @@ A delivery that fails is not retried at once: the next check sends the message a
 | `sender` | the `From` address |
 | `to` | a list of addresses, or one text with commas between them (`${ALERT_TO}`) |
 | `domains` | in place of `to`: the mail domains of the people an alert's [`send_to`](alerts.md#write-to-the-person-a-row-is-about) may write to, each written whole: `example.com` does not allow `mail.example.com` |
-| `max_people` | with `domains`: when one run would write to more people than this (default 100), it writes to nobody and tells `operations` |
+| `max_people` | with `domains`: when one run would write to more people than this (default 100), an alert with `send_to` writes to nobody and tells `operations`. [Dashboards](send-dashboards.md#the-command) and [readers' alerts](reader-alerts.md) are asked for one by one: they write to this many, and the others wait for the next run |
+| `sign_in_days` | with `domains`, on the channel that `people` names: how many days a person's last sign-in to the board stands for their rights, 1 to 30 (default 30). See [Rights can be out of date](send-dashboards.md#rights-can-be-out-of-date) |
 | `reply_to` | the address that gets the answers |
 | `security` | `starttls` (default, port 587), `ssl` (TLS from the start, 465) or `none` (25) |
 | `port` | when the server does not use the usual one |
@@ -64,10 +73,10 @@ Messages are plain text. The server's certificate is verified. When the server r
 delivery fails although the others received the message, and they receive it again at each check until the address
 is corrected.
 
-A channel with `domains` sends one message per person. An address the server refuses does not stop the others: only that
+A channel with `domains` sends one message per person. An address the server refuses, or a message it finds too large, does not stop the others: only that
 one is tried again at the next check. An address holding `%`, `!` or `=?` is never written to, as a mail server or a
-header can read another domain in it. After 3 other failures in a row, the rest waits for the next check. `domains` and
-`max_people` are written in the file, not taken from the environment.
+header can read another domain in it. After 3 other failures in a row, the rest waits for the next check. `domains`, `max_people`
+and `sign_in_days` are written in the file, not taken from the environment.
 
 ## Slack
 
