@@ -9,6 +9,7 @@ The file is read once, as the board starts: Streamlit takes its colours only the
 
 from __future__ import annotations
 
+import base64
 import colorsys
 import functools
 import math
@@ -16,19 +17,25 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, NamedTuple
+from urllib.parse import urlsplit
 from xml.parsers import expat
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from yamlboard.i18n import mark
 from yamlboard.names import THEME_FILE, THEME_FILES
 from yamlboard.names import THEME_VAR as VAR
 from yamlboard.schema import color_hex, is_theme
 
 LIGHT, DARK = "light", "dark"
 IMAGES = (".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif")
+FONTS = {".woff2": (b"wOF2",), ".woff": (b"wOFF",), ".ttf": (b"\0\1\0\0", b"true"), ".otf": (b"OTTO",)}  # how each starts
+FONT_BYTES = 1_000_000  # of one file: every reader's browser loads it, before sign-in too
+FONTS_BYTES = 2_000_000  # of them all
 # Navy for the selected controls and the main button, instead of Streamlit's red (red means an error here), a blue-grey
 # for the sidebar and the inputs. The same colours as the icon (assets/yamlboard.svg).
 PAGE = {LIGHT: {"primary": "#174D98", "background": "#FFFFFF", "panels": "#EEF3F8", "text": "#0B0B0B"},
@@ -46,6 +53,8 @@ LINKS = {LIGHT: "#0054A3", DARK: "#8CC8FF"}
 # (1.64.0) are under it on the panels but for blue on light, yellow, green and orange on dark.
 MESSAGES = {LIGHT: {"GREEN": "#0E6B2B", "RED": "#A8323A", "YELLOW": "#7A5A04", "ORANGE": "#A84A00"},
             DARK: {"RED": "#FF9A9A", "BLUE": "#8CC8FF"}}
+STATES = {LIGHT: {"good": "#0E6B2B", "warning": "#7A5A04", "bad": "#A8323A"},
+          DARK: {"good": "#5CE488", "warning": "#FFE06B", "bad": "#FF9A9A"}}
 CLOSE = 90  # of 441, black to white in RGB: a series colour nearer than this to one the theme lists is not added to them
 APART = 70  # the same measure, for a line over columns: the nearest two of the light series are 77 apart, of the dark, 55
 
@@ -70,6 +79,50 @@ def _said(value: Any) -> Any:
     return value
 
 
+class Face(_Strict):
+    """One file of a font: a weight or a style of it."""
+
+    file: str = Field(description="A font file beside the theme: .woff2, .woff, .ttf or .otf")
+    weight: str = Field("400", description="Its weight, 1 to 1000 (400 is regular, 700 bold), or a variable font's two ends: `100 900`")
+    style: Literal["normal", "italic"] = Field("normal", description="`normal` or `italic`")
+
+    @field_validator("weight", mode="before")
+    @classmethod
+    def _weight(cls, v: Any) -> str:
+        ends = str(v).split()
+        if isinstance(v, bool) or not 1 <= len(ends) <= 2 or not all(re.fullmatch("[0-9]{1,4}", e) and 1 <= int(e) <= 1000 for e in ends):
+            raise ValueError("a weight from 1 to 1000, or a variable font's two ends (100 900)")
+        return " ".join(str(int(e)) for e in ends)
+
+
+class Fonts(_Strict):
+    """The fonts, each one file or a list of them, one for each weight or style. None: yamlboard's."""
+
+    text: tuple[Face, ...] = Field((), description="The page's texts, the headings without their own, and the charts")
+    headings: tuple[Face, ...] = Field((), description="The titles")
+    code: tuple[Face, ...] = Field((), description="SQL and other code")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _files(cls, v: Any) -> Any:
+        if not v:
+            raise ValueError("empty: name a font file, or leave the key out")
+        return tuple({"file": f} if isinstance(f, str) else f for f in (v if isinstance(v, (list, tuple)) else [v]))
+
+
+class States(_Strict):
+    """What tells good from bad: a KPI's change, the messages and the badges."""
+
+    good: str | None = Field(None, description="A change for the better, a success")
+    warning: str | None = Field(None, description="A warning")
+    bad: str | None = Field(None, description="A change for the worse, an error")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _one(cls, v: Any) -> str:
+        return _color(v)
+
+
 class Side(_Strict):
     """The light or the dark side: a colour left out is yamlboard's."""
 
@@ -78,32 +131,64 @@ class Side(_Strict):
     background: str | None = Field(None, description="The page, and the charts on it")
     panels: str | None = Field(None, description="The sidebar, the inputs and the table headers")
     text: str | None = Field(None, description="The text")
+    borders: str | None = Field(None, description="The lines around cards, inputs and tables; inputs have one only with this key")
     charts: tuple[str, ...] = Field((), description="The charts' series, in order")
+
+    scale: tuple[str, str] | None = Field(None, description="The low and the high end of a colour scale, on the maps")
+    states: States = Field(States(), description="Good, warning and bad")
 
     @field_validator("logo", mode="before")
     @classmethod
     def _named(cls, v: Any) -> Any:
         return _said(v)
 
-    @field_validator("primary", "background", "panels", "text", mode="before")
+    @field_validator("primary", "background", "panels", "text", "borders", mode="before")
     @classmethod
     def _one(cls, v: Any) -> str:
         return _color(v)
 
-    @field_validator("charts", mode="before")
+    @field_validator("charts", "scale", mode="before")
     @classmethod
     def _each(cls, v: Any) -> Any:
         return tuple(_color(c) for c in v) if isinstance(v, (list, tuple)) else v
+
+
+class Help(_Strict):
+    text: str = Field("Help", max_length=40, description="What the link says")
+    link: str = Field(description="Its address: https://, http:// or mailto:")
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _named(cls, v: Any) -> Any:
+        return _said(v)
+
+    @field_validator("link")
+    @classmethod
+    def _safe(cls, v: str) -> str:
+        """Nothing that runs in the page (``javascript:``, ``data:``), nor that hides where it goes."""
+        try:
+            at = urlsplit(v)
+            whole = at.hostname if at.scheme in ("https", "http") else "@" in at.path and not at.netloc
+        except ValueError:
+            whole = False
+        if not whole or at.scheme not in ("https", "http", "mailto") or at.username is not None or re.search(r"[\s\\\x00-\x1f\x7f]", v):
+            raise ValueError("an https:// or http:// address, or a mailto: one, with no space nor user name")
+        return v
 
 
 class Theme(_Strict):
     title: str = Field("yamlboard", description="The browser tab's title, and the sidebar's")
     logo: str | None = Field(None, description="An image beside the file: at the top of the sidebar")
     icon: str | None = Field(None, description="An image beside the file: the browser tab's icon")
+    fonts: Fonts = Field(Fonts(), description="The fonts, from files beside the theme")
+    corners: Literal["none", "small", "medium", "large", "full"] | None = Field(
+        None, description="How round the corners are: `none`, `small`, `medium`, `large` or `full`")
+    footer: str | None = Field(None, max_length=300, description="A text at the foot of the sidebar, as it is written: no Markdown")
+    help: Help | None = Field(None, description="A link at the foot of the sidebar")
     light: Side | None = Field(None, description="The light side")
     dark: Side | None = Field(None, description="The dark side")
 
-    @field_validator("title", "logo", "icon", mode="before")
+    @field_validator("title", "logo", "icon", "footer", mode="before")
     @classmethod
     def _named(cls, v: Any) -> Any:
         return _said(v)
@@ -159,24 +244,92 @@ def load(path: str | Path) -> Theme:
     images = {k: _image(path, k, v) for k in ("logo", "icon") if (v := getattr(theme, k))}
     sides = {m: side.model_copy(update={"logo": _image(path, f"{m}.logo", side.logo)})
              for m in (LIGHT, DARK) if (side := getattr(theme, m)) and side.logo}
-    return theme.model_copy(update=images | sides)
+    fonts = Fonts.model_construct(**{use: tuple(f.model_copy(update={"file": _font(path, f"fonts.{use}", f.file)})
+                                                for f in getattr(theme.fonts, use)) for use in FAMILIES})
+    if (size := sum(len(f.data) for f in _font_files(fonts))) > FONTS_BYTES:
+        raise ThemeError(f"{path}: fonts: {size:,} bytes together, over {FONTS_BYTES:,}: every reader loads them")
+    return theme.model_copy(update=images | sides | {"fonts": fonts})
 
+
+# --- fonts ------------------------------------------------------------------------------------------------------
+
+
+FAMILIES = {"text": "yb-text", "headings": "yb-headings", "code": "yb-code"}
+
+
+def _font(path: Path, key: str, name: str) -> str:
+    """The font file ``name`` beside the theme, as a ``data:`` address: Streamlit serves files only from a folder beside
+    the app's own script, and an address elsewhere would tell its host of each reader."""
+    where, suffix = f"{path}: {key}", Path(name).suffix.lower()
+    if suffix not in FONTS:
+        raise ThemeError(f"{where}: {name!r} is not a font file ({', '.join(FONTS)})")
+    try:
+        data = _beside(path, where, name).read_bytes()
+    except OSError as e:
+        raise ThemeError(f"{where}: {name!r} cannot be used: {e}") from e
+    if not data.startswith(FONTS[suffix]):
+        raise ThemeError(f"{where}: {name!r} is no {suffix[1:]} font")
+    if len(data) > FONT_BYTES:
+        raise ThemeError(f"{where}: {name!r} has {len(data):,} bytes, over {FONT_BYTES:,}: every reader loads it. Take a "
+                         ".woff2, or keep only the letters you need")
+    return f"data:font/{suffix[1:]};base64,{base64.b64encode(data).decode()}"
+
+
+class File(NamedTuple):
+    """A file of the theme, for a page or a message that carries it."""
+
+    data: bytes
+    type: str  # ``image/png``, ``font/woff2``
+
+    @property
+    def address(self) -> str:
+        return f"data:{self.type};base64,{base64.b64encode(self.data).decode()}"
+
+
+class FontFile(NamedTuple):
+    data: bytes
+    type: str
+    family: str  # as ``Look.fonts`` names it
+    weight: str
+    style: str
+
+
+def _font_files(fonts: Fonts) -> tuple[FontFile, ...]:
+    """The files of a loaded theme's fonts."""
+    def of(family: str, face: Face) -> FontFile:
+        head, _, data = face.file.partition(",")
+        return FontFile(base64.b64decode(data), head[len("data:"):].partition(";")[0], family, face.weight, face.style)
+
+    return tuple(of(family, f) for use, family in FAMILIES.items() for f in getattr(fonts, use))
+
+
+def font_css(theme: Theme) -> str:
+    """The ``@font-face`` rules of a loaded theme's fonts, each file within them; "" without any."""
+    return "\n".join(f'@font-face {{ font-family: "{family}"; font-weight: {f.weight}; font-style: {f.style}; '
+                     f'font-display: swap; src: url({f.file}); }}'
+                     for use, family in FAMILIES.items() for f in getattr(theme.fonts, use))
 
 # --- images -----------------------------------------------------------------------------------------------------
+
+
+def _beside(path: Path, where: str, name: str) -> Path:
+    """The file ``name`` in the theme's folder or under it, links followed."""
+    folder, file = path.parent.resolve(), (path.parent / name).resolve()
+    if not file.is_relative_to(folder):
+        raise ThemeError(f"{where}: {name!r} is outside the theme's folder: put the file beside the theme")
+    if not file.is_file():
+        raise ThemeError(f"{where}: no file {name!r} beside the theme")
+    return file
 
 
 def _image(path: Path, key: str, name: str) -> str:
     """The image ``name`` beside the theme, checked: Streamlit fails every page on one it cannot read. A file only: an
     address would have each reader's browser call another host. Under the theme's folder, links followed: the logo shows
     before sign-in."""
-    folder, file = path.parent.resolve(), (path.parent / name).resolve()
     where = f"{path}: {key}"
     if Path(name).suffix.lower() not in IMAGES:
         raise ThemeError(f"{where}: {name!r} is not an image file ({', '.join(IMAGES)})")
-    if not file.is_relative_to(folder):
-        raise ThemeError(f"{where}: {name!r} is outside the theme's folder: put the image beside the theme")
-    if not file.is_file():
-        raise ThemeError(f"{where}: no file {name!r} beside the theme")
+    file = _beside(path, where, name)
     try:
         return _svg(file.read_bytes()) if Path(name).suffix.lower() == ".svg" else _bitmap(file)
     except (OSError, ValueError) as e:
@@ -434,10 +587,16 @@ def warnings(theme: Theme) -> list[str]:
             # A choice selected is written in the primary colour on a tenth of it (Streamlit 1.64.0).
             low(f"primary {page['primary']}, which a selected choice is written in,", page["primary"], name,
                 _over(page["primary"], 0.1, behind), 4.5)
+            for state, c in side.states:  # each is written on a tint of itself (Streamlit 1.64.0, in Chromium)
+                if c:
+                    low(f"{state} {c}, which a message is written in,", c, name, _over(c, 0.1 if mode == LIGHT else 0.2, behind), 4.5)
             low(f"the links' {LINKS[mode]}", LINKS[mode], name, behind, 4.5)
         for c in theme.series(mode):
             if c in side.charts or contrast(c, PAGE[mode]["background"]) >= 3:
                 low(f"chart colour {c}", c, f"background {page['background']}", page["background"], 3)
+        if side.scale and contrast(*side.scale) < 3:
+            out.append(f"{mode}: the scale's ends {side.scale[0]} and {side.scale[1]} have a contrast of "
+                       f"{math.floor(contrast(*side.scale) * 100) / 100:.2f}, under 3: a low value looks like a high one")
     return out
 
 
@@ -453,14 +612,25 @@ def variables(theme: Theme, given: Collection[str] = ()) -> dict[str, str]:
 
     def options(mode: str, prefix: str = "STREAMLIT_THEME_") -> dict[str, str]:
         out = {names[k]: v for k, v in theme.page(mode).items()}
+        if borders := theme.sides[mode].borders:
+            out |= {"BORDER_COLOR": borders, "SHOW_WIDGET_BORDER": "true"}
         if not {"STREAMLIT_THEME_BASE", f"{prefix}BACKGROUND_COLOR"} & set(given):
             out |= {"LINK_COLOR": LINKS[mode]} | {f"{hue}_TEXT_COLOR": v for hue, v in MESSAGES[mode].items()}
+        for state, hues in (("good", ("GREEN",)), ("warning", ("YELLOW", "ORANGE")), ("bad", ("RED",))):
+            if c := getattr(theme.sides[mode].states, state):
+                out |= {f"{hue}_{part}": c for hue in hues for part in ("COLOR", "TEXT_COLOR")}
         return {f"{prefix}{k}": v for k, v in out.items() if f"{prefix}{k}" not in given}
 
+    both = {f"STREAMLIT_THEME_{k}": f'"{FAMILIES[use]}", {rest}' for use, k, rest in (
+        ("text", "FONT", "sans-serif"), ("headings", "HEADING_FONT", "sans-serif"), ("code", "CODE_FONT", "monospace"))
+        if getattr(theme.fonts, use)}
+    if theme.corners:
+        both["STREAMLIT_THEME_BASE_RADIUS"] = theme.corners
+    both = {k: v for k, v in both.items() if k not in given}
     modes = list(theme.sides)
     if len(modes) == 1:
-        return ({} if "STREAMLIT_THEME_BASE" in given else {"STREAMLIT_THEME_BASE": modes[0]}) | options(modes[0])
-    return {k: v for m in modes for k, v in options(m, f"STREAMLIT_THEME_{m.upper()}_").items()}
+        return both | ({} if "STREAMLIT_THEME_BASE" in given else {"STREAMLIT_THEME_BASE": modes[0]}) | options(modes[0])
+    return both | {k: v for m in modes for k, v in options(m, f"STREAMLIT_THEME_{m.upper()}_").items()}
 
 
 @functools.lru_cache(maxsize=8)
@@ -526,6 +696,17 @@ def _on_page(colors: Mapping[str, str]) -> str:
     return colors[base if base in colors else mode()]
 
 
+def scale_said() -> str:
+    """How a map's colours read, for its caption: a text of ``i18n.known``."""
+    own = scale()
+    return mark("dark: low, light: high") if own and _luminance(own[0]) < _luminance(own[1]) else mark("light: low, dark: high")
+
+
+def scale() -> tuple[str, str] | None:
+    """The two ends of the theme's colour scale, for this reader; None: the maps' own."""
+    return current().sides[mode()].scale
+
+
 def apart(used: Iterable[str], candidates: Sequence[str]) -> str:
     """The first of ``candidates`` that looks like none of ``used``, else the one furthest from them."""
     taken = [_rgb(h) for u in used if (h := _hex(u))]
@@ -536,6 +717,65 @@ def apart(used: Iterable[str], candidates: Sequence[str]) -> str:
 def line() -> str:
     """A line over the columns of a chart, where theirs are not close to it."""
     return _on_page(LINE)
+
+
+# --- outside the board ------------------------------------------------------------------------------------------
+
+
+RADIUS = {"none": 0, "small": 6, "medium": 8, "large": 16, "full": 24}  # px, near Streamlit's
+
+
+@dataclass(frozen=True)
+class Look:
+    """One side of a theme as plain values, for what is not a page of the board: an email, an exported page, a board
+    embedded. Every colour is a ``#rrggbb``, yamlboard's where the theme has none."""
+
+    title: str
+    mode: str
+    logo: File | None  # many mail programs show neither an SVG nor a ``data:`` address
+    primary: str
+    on_primary: str  # a text over it
+    background: str
+    panels: str
+    text: str
+    soft: str  # axes, legends, notes
+    borders: str
+    link: str
+    series: tuple[str, ...]
+    scale: tuple[str, str] | None
+    states: Mapping[str, str]  # good, warning, bad: with a sign or a word beside, never by the colour alone
+    fonts: Mapping[str, str]  # text, headings, code: the value of a CSS font-family
+    font_css: str  # the rules those names need, "" without a font of the theme's
+    font_files: tuple[FontFile, ...]  # the same fonts, for what writes its own rules
+    radius: int  # of the corners, in px
+    footer: str | None  # text to escape
+    help: tuple[str, str] | None  # text to escape, and an address
+
+
+def look(theme: Theme, mode: str | None = None) -> Look:
+    """``theme`` on one side; none named: light, else the only one it has."""
+    mode = mode or (LIGHT if LIGHT in theme.sides else DARK)
+    side, page = theme.sides[mode], theme.page(mode)
+    own = {use: f'"{FAMILIES[use]}", ' if getattr(theme.fonts, use) else "" for use in FAMILIES}
+    own["headings"] = own["headings"] or own["text"]
+    rest = {"text": "system-ui, sans-serif", "headings": "system-ui, sans-serif", "code": "ui-monospace, monospace"}
+    return Look(
+        title=theme.title, mode=mode, logo=_image_file(theme.logo_of(mode)), **{k: v.lower() for k, v in page.items()},
+        on_primary=on_primary(page["primary"]), soft=SOFT[mode].lower(),
+        borders=(side.borders or _over(page["text"], 0.2, page["background"])).lower(), link=LINKS[mode].lower(),
+        series=tuple(c.lower() for c in theme.series(mode)), scale=side.scale,
+        states={k: (getattr(side.states, k) or v).lower() for k, v in STATES[mode].items()},
+        fonts={use: own[use] + rest[use] for use in FAMILIES}, font_css=font_css(theme), font_files=_font_files(theme.fonts),
+        radius=RADIUS[theme.corners or "medium"], footer=theme.footer, help=(theme.help.text, theme.help.link) if theme.help else None)
+
+
+def _image_file(image: str | None) -> File | None:
+    """A loaded theme's image."""
+    if image is None:
+        return None
+    if image.startswith("<"):
+        return File(image.encode(), "image/svg+xml")
+    return File(Path(image).read_bytes(), f"image/{Path(image).suffix.lower()[1:].replace('jpg', 'jpeg')}")
 
 
 def ink() -> str:
@@ -553,5 +793,38 @@ def series() -> list[str]:
     return current().series(mode())
 
 
-__all__ = ["DARK", "INK", "LIGHT", "LINE", "SERIES", "SOFT", "THEME_FILE", "VAR", "Side", "Theme", "ThemeError", "apart",
-           "contrast", "current", "find", "ink", "line", "load", "mode", "on_primary", "primary", "series", "soft", "variables", "warnings"]
+__all__ = [
+    "DARK",
+    "FAMILIES",
+    "INK",
+    "LIGHT",
+    "LINE",
+    "SERIES",
+    "SOFT",
+    "THEME_FILE",
+    "VAR",
+    "File",
+    "FontFile",
+    "Look",
+    "Side",
+    "Theme",
+    "ThemeError",
+    "apart",
+    "contrast",
+    "current",
+    "find",
+    "font_css",
+    "ink",
+    "line",
+    "load",
+    "look",
+    "mode",
+    "on_primary",
+    "primary",
+    "scale",
+    "scale_said",
+    "series",
+    "soft",
+    "variables",
+    "warnings",
+]

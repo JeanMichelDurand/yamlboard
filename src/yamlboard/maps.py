@@ -21,6 +21,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from yamlboard import theme
 from yamlboard.i18n import SPEAK_JS, mark, tr, words
 from yamlboard.schema import Aggregation, MapDef
 
@@ -361,7 +362,7 @@ def payload(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, rows_label: 
                   [float(placed["yb_lon"].max()), float(placed["yb_lat"].max())]]
     values = value_range(cells, measure)
     return {"cells": data, "kind": measure.kind, "additive": measure.additive, "measure_label": measure.label,
-            "rows_label": rows_label, "color": color, "ramp": list(POINTS_RAMP if points else RAMP), "range": values, "bounds": bounds,
+            "rows_label": rows_label, "color": color, "ramp": list(theme.scale() or (POINTS_RAMP if points else RAMP)), "range": values, "bounds": bounds,
             "tiles": spec.tiles, "attribution": spec.attribution, "maplibre": MAPLIBRE, "integrity": INTEGRITY, "signature": signature,
             "points": points, "negative": negative(color)[0], "value_label": value_label or measure.label}
 

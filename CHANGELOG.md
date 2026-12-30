@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **More of your look.** `theme.yml` also takes your fonts, from files beside it (texts, headings, code, and the charts), how
+  round the corners are, the colour of the borders, the maps' colour scale, the colours of good, warning and bad, and a text
+  and a help link at the foot of the sidebar. Without these keys nothing changes. See `docs/how-to/theme.md`.
+
 ## 1.13.0 (2026-12-30)
 
 ### Security

@@ -766,6 +766,18 @@ def _as_drawn() -> bool:
     return not _refusal(rules, who) and held == rules.rights_of(who) and given == rules.reader_values(who)
 
 
+def foot() -> None:
+    """The theme's own text and help link, at the foot of the sidebar."""
+    look = theme.current()
+    if look.help or look.footer:
+        with st.sidebar:
+            st.divider()
+            if look.help:
+                st.link_button(kept_dashboards.as_text(look.help.text), look.help.link, icon=":material/help:", type="tertiary")
+            if look.footer:
+                st.caption(kept_dashboards.as_text(look.footer))
+
+
 def title() -> str:
     """The board's title where Streamlit reads Markdown: as plain text, whatever it holds."""
     return kept_dashboards.as_text(theme.current().title)

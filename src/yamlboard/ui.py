@@ -80,6 +80,8 @@ def speak() -> None:
 
 def follow_theme(look: theme.Theme) -> None:
     """Keep the page readable in the theme's colours, and drawn in those of the side the reader picks."""
+    if css := theme.font_css(look):  # Streamlit keeps so large a message in the browser: a rerun does not send it again
+        st.html(f"<style>{css}</style>")
     ink = theme.on_primary(theme.primary())
     if ink != "#ffffff":
         st.html(INK_CSS.format(ink=ink))

@@ -559,3 +559,149 @@ def test_a_theme_has_eight_colours_that_can_be_told_apart(mode):
             nearest = min(math.dist(theme._rgb(c), theme._rgb(o)) for o in series[:i])
             assert nearest >= theme.CLOSE and theme.contrast(c, background) >= 3, (own, series, c, nearest)
     assert theme.Theme(**{mode: {}}).series(mode) == theme.SERIES[mode]  # without colours of its own, as before
+
+
+# --- fonts, corners, scales, states, the sidebar's foot, and the look given to what is not a page --------------------
+
+
+FULL = """title: Northwind reports
+logo: logo.svg
+fonts:
+  text: [sans.woff2, {file: sans-bold.woff2, weight: 700}]
+  code: {file: mono.ttf, weight: 100 900, style: italic}
+corners: none
+footer: "Data team, *internal* [use](https://example.com) $x$"
+help: {text: Ask us, link: "https://help.example.com/bi?q=1"}
+light:
+  borders: "#94A3B8"
+  scale: ["#E0F2FE", "#0C4A6E"]
+  states: {good: "#166534", warning: "#854D0E", bad: "#9F1239"}
+dark: {scale: ["#082F49", "#E0F2FE"]}
+"""
+
+
+@pytest.fixture
+def full(write, tmp_path):
+    for name, start in (("sans.woff2", b"wOF2"), ("sans-bold.woff2", b"wOF2"), ("mono.ttf", b"\0\1\0\0"), ("fake.woff2", b"<svg")):
+        (tmp_path / name).write_bytes(start + b"\0" * 40)
+    (tmp_path / "big.woff2").write_bytes(b"wOF2" + b"\0" * theme.FONT_BYTES)
+    return write
+
+
+def test_the_new_keys_reach_streamlit(full):
+    env = theme.variables(theme.load(full(FULL)))
+    assert env["STREAMLIT_THEME_FONT"] == '"yb-text", sans-serif' and env["STREAMLIT_THEME_CODE_FONT"] == '"yb-code", monospace'
+    assert "STREAMLIT_THEME_HEADING_FONT" not in env and env["STREAMLIT_THEME_BASE_RADIUS"] == "none"
+    assert env["STREAMLIT_THEME_LIGHT_BORDER_COLOR"] == "#94a3b8" and "STREAMLIT_THEME_DARK_BORDER_COLOR" not in env
+    assert env["STREAMLIT_THEME_LIGHT_GREEN_TEXT_COLOR"] == env["STREAMLIT_THEME_LIGHT_GREEN_COLOR"] == "#166534"
+    assert env["STREAMLIT_THEME_LIGHT_ORANGE_TEXT_COLOR"] == env["STREAMLIT_THEME_LIGHT_YELLOW_TEXT_COLOR"] == "#854d0e"
+    assert "STREAMLIT_THEME_DARK_GREEN_COLOR" not in env
+    assert max(map(len, env.values())) < 100  # an environment variable holds 128 KiB at most: no font in one
+    mine = theme.variables(theme.load(full(FULL)), {"STREAMLIT_THEME_FONT", "STREAMLIT_THEME_LIGHT_RED_TEXT_COLOR"})
+    assert "STREAMLIT_THEME_FONT" not in mine and "STREAMLIT_THEME_LIGHT_RED_TEXT_COLOR" not in mine  # the operator's
+
+
+def test_a_theme_without_the_new_keys_sets_nothing_more(write):
+    names = {k.removeprefix("STREAMLIT_THEME_LIGHT_") for k in theme.variables(theme.load(write(BOTH))) if "_LIGHT_" in k}
+    assert names == {"PRIMARY_COLOR", "BACKGROUND_COLOR", "SECONDARY_BACKGROUND_COLOR", "TEXT_COLOR", "LINK_COLOR",
+                     "GREEN_TEXT_COLOR", "RED_TEXT_COLOR", "YELLOW_TEXT_COLOR", "ORANGE_TEXT_COLOR"}
+    assert theme.font_css(theme.load(write(BOTH))) == ""
+
+
+def test_the_fonts_travel_in_the_page(full):
+    css = theme.font_css(theme.load(full(FULL)))
+    assert css.count("@font-face") == 3 and css.count("url(data:font/") == css.count("url(") == 3
+    assert 'font-family: "yb-text"; font-weight: 700' in css and "font-weight: 100 900; font-style: italic" in css
+
+
+@pytest.mark.parametrize(("text", "why"), [
+    ("fonts: {text: missing.woff2}", "no file 'missing.woff2' beside the theme"),
+    ("fonts: {text: https://example.com/a.woff2}", "beside the theme"),
+    ("fonts: {text: ../a.woff2}", "outside the theme's folder"),
+    ("fonts: {text: logo.svg}", "is not a font file"),
+    ("fonts: {text: fake.woff2}", "is no woff2 font"),
+    ("fonts: {text: big.woff2}", "every reader loads it"),
+    ("fonts: {text: []}", "name a font file"),
+    ("fonts: {text: {file: sans.woff2, weight: '400; } body { display: none'}}", "a weight from 1 to 1000"),
+    ("fonts: {text: {file: sans.woff2, style: slanted}}", "fonts.text.0.style"),
+    ("corners: 4px; color", "corners"),
+    ("light: {scale: ['#ffffff']}", "light.scale"),
+    ("light: {states: {good: green}}", "is not a #rrggbb colour"),
+    ("footer: ' '", "empty"),
+    ("css: 'body { display: none }'", "css"),
+    *[(f"help: {{link: '{link}'}}", "an https:// or http:// address") for link in (
+        "javascript:alert(1)", "data:text/html,x", "http://", "ftp://example.com/", "intranet/help", "https://", "//example.com", "https://a@example.com/",
+        "https://example.com/a b", "mailto:nobody", "https:\\\\example.com", "https://[x")],
+])
+def test_a_wrong_new_key_says_what_is_wrong(full, text, why):
+    with pytest.raises(theme.ThemeError) as e:
+        theme.load(full(text))
+    assert why in str(e.value)
+
+
+def test_the_new_colours_are_checked(full):
+    said = theme.warnings(theme.load(full("light: {states: {good: '#86EFAC'}, scale: ['#dddddd', '#cccccc']}")))
+    assert any("good #86efac" in w for w in said) and any("the scale's ends #dddddd and #cccccc" in w for w in said)
+    # On dark the tint is twice as strong: a red that reads on a tenth of itself does not on a fifth.
+    assert any("bad #ff4d4d" in w for w in theme.warnings(theme.load(full("dark: {states: {bad: '#FF4D4D'}}"))))
+    assert not [w for w in theme.warnings(theme.load(full(FULL))) if "scale" in w or "message" in w]
+
+
+def test_the_scale_draws_the_maps(full, monkeypatch):
+    assert theme.scale() is None and theme.scale_said() == "light: low, dark: high"
+    monkeypatch.setenv(theme.VAR, str(full(FULL)))
+    theme._read.cache_clear()
+    monkeypatch.setattr(theme, "_reader_mode", lambda: "light")
+    assert theme.scale() == ("#e0f2fe", "#0c4a6e") and theme.scale_said() == "light: low, dark: high"
+    monkeypatch.setattr(theme, "_reader_mode", lambda: "dark")
+    assert theme.scale() == ("#082f49", "#e0f2fe") and theme.scale_said() == "dark: low, light: high"
+    theme._read.cache_clear()
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_look_is_whole_without_a_theme(mode):
+    look = theme.look(theme.Theme(light={}, dark={}), mode)
+    assert (look.logo, look.scale, look.font_css, look.footer, look.help) == (None, None, "", None, None)
+    assert look.background == theme.PAGE[mode]["background"].lower() and look.series == tuple(c.lower() for c in theme.SERIES[mode])
+    for text in (look.text, look.soft, look.link, *look.states.values()):  # each reads on the page and on the panels
+        assert min(theme.contrast(text, look.background), theme.contrast(text, look.panels)) >= 4.5, text
+    assert theme.contrast(look.on_primary, look.primary) >= 4.5
+
+
+def test_the_look_of_a_theme(full):
+    t = theme.load(full(FULL))
+    light, dark = theme.look(t), theme.look(t, "dark")
+    assert (light.mode, light.radius, light.borders, light.scale) == ("light", 0, "#94a3b8", ("#e0f2fe", "#0c4a6e"))
+    assert light.states == {"good": "#166534", "warning": "#854d0e", "bad": "#9f1239"} and dark.states["good"] == "#5ce488"
+    assert light.fonts["text"].startswith('"yb-text", ') and light.fonts["headings"] == light.fonts["text"]
+    assert light.logo.type == "image/svg+xml" and light.logo.address.startswith("data:image/svg+xml;base64,") and light.help == ("Ask us", "https://help.example.com/bi?q=1")
+    assert [(f.type, f.family, f.weight, f.style, f.data[:4]) for f in light.font_files] == [
+        ("font/woff2", "yb-text", "400", "normal", b"wOF2"), ("font/woff2", "yb-text", "700", "normal", b"wOF2"),
+        ("font/ttf", "yb-code", "100 900", "italic", b"\0\1\0\0")]
+    assert theme.look(theme.load(full("dark:\n"))).mode == "dark"
+
+
+def test_a_help_page_of_an_intranet(full):
+    assert theme.load(full("help: {link: 'http://intranet/help'}")).help.link == "http://intranet/help"
+
+
+def test_the_fonts_together_have_a_limit(full, tmp_path):
+    for n in "abc":
+        (tmp_path / f"{n}.woff2").write_bytes(b"wOF2" + b"\0" * 700_000)
+    assert theme.load(full("fonts: {text: [a.woff2, b.woff2]}"))
+    with pytest.raises(theme.ThemeError, match="2,100,012 bytes together"):
+        theme.load(full("fonts: {text: [a.woff2, b.woff2], code: c.woff2}"))
+
+
+def test_the_foot_of_the_sidebar_is_plain_text(full, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(EXAMPLES))
+    monkeypatch.setenv(theme.VAR, str(full(FULL)))
+    theme._read.cache_clear()
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    theme._read.cache_clear()
+    assert not at.exception
+    assert at.sidebar.caption[-1].value.replace("\u2060", "") == r"Data team, \*internal\* \[use\]\(https\://example\.com\) \$x\$"
+    link = at.sidebar.get("link_button")[-1].proto
+    assert (link.label, link.url) == ("Ask us", "https://help.example.com/bi?q=1")

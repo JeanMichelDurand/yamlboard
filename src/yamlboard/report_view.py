@@ -1092,7 +1092,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 v = {"field": value_label}
                 st.caption(tr("Each row is a point.") if measure.kind == "count" else
                            tr("Each row is a point, grey without a {field}.", **v) if measure.kind == "count_field" else
-                           tr("Each row is a point, sized and coloured by its {field} (light: low, dark: high; grey: none).", **v)
+                           tr("Each row is a point, sized and coloured by its {field} ({scale}; grey: none).",
+                              scale=known(theme.scale_said()), **v)
                            if not measure.additive else
                            tr("Each row is a point, sized by its {field} ({colour}: below zero).",
                               colour=known(maps.negative(circles)[1]), **v) if maps.below_zero(cells) else
@@ -1100,7 +1101,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 show_sql(stmt, shown)
                 return
             sized = (tr("Circles are sized by the {measure}.", measure=named) if measure.additive else
-                     tr("Circles are sized by the rows, coloured by the {measure} (light: low, dark: high).", measure=named))
+                     tr("Circles are sized by the rows, coloured by the {measure} ({scale}).",
+                        measure=named, scale=known(theme.scale_said())))
             st.caption(f"{sized} " + tr("Zoomed out, nearby places are gathered; zoom in, or click a group, to split it."))
             show_sql(stmt, shown)
 
