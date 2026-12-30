@@ -67,11 +67,21 @@ parameter given neither keeps its `default`; a required one without a default fa
 add in the message, and so does a `REPORT_ID:NAME` the report does not declare. A report that binds a reader's values
 runs as a reader with none (`IN (NULL)`, no rows), but its SQL and columns are checked. The exit code is 1 when any report fails.
 
-Every statement is rolled back, as on the board, except on ClickHouse and Trino, which commit each one: give CI a **read-only login**
-in any case. The password comes
+The reports' SQL runs as written. yamlboard opens a transaction and rolls it back, except on ClickHouse and Trino, which commit each
+statement, but only the account's rights protect the data: give CI a **read-only login** in any case. The password comes
 from a CI secret through `${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the
 GitHub template asks for required reviewers on its `staging` environment, the GitLab one for a protected variable. The
 runner must reach the staging database: in practice a runner inside its network.
+
+### Pull requests from people you do not trust
+
+`check` and `test` run the SQL of the pull request, so treat them as you treat its code. On DuckDB that SQL can also read and write the
+files of the runner, and it needs no password for that.
+
+- Run only `validate` on them, `--strict` if you like: it runs no SQL.
+- Run `check` and `test` once a maintainer has read the change, or after the merge.
+- Do not run them on a runner of your own network, nor in a job that holds a secret. On GitHub, do not use `pull_request_target` to give a
+  fork's pull request your secrets.
 
 ## In JSON, for a program
 
