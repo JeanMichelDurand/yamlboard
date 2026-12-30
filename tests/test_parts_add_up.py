@@ -488,7 +488,7 @@ def test_an_email_says_it_as_the_board_does(folder):
     assert [p.note for p in (stack, slices, plain, turned)] == [SIDE_BY_SIDE, pie, "", SIDE_BY_SIDE]
     assert stack.header == ("Category", "x", "y") and stack.rows == (("a", "1", "2"), ("b", "1", "–"))
     assert slices.rows == (("a", "2"), ("b", "1"))  # the database's own: 2, not the 3 of the parts
-    assert pie in dashboard_mail._section(slices)
+    assert pie in dashboard_mail._section(slices, dashboard_mail._Colors())
     write(folder, parts_add_up=True)
     assert [p.note for p in mailed(folder, *cells)] == ["", pie, "", SIDE_BY_SIDE]
 
