@@ -1,0 +1,216 @@
+{
+"rls/regional_sales": {
+"parameters": {},
+"fields": {
+"order_date": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": ["month"], "measures": ["count", "count_distinct"]},
+"region": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"product": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"amount": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["order_date", "region", "sum_amount"]
+},
+"work/work_flow": {
+"parameters": {},
+"fields": {
+"week": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week"], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"created": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"resolved": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"open_at_end": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["week", "sum_created", "sum_resolved", "sum_open_at_end"]
+},
+"work/work_cycle_time": {
+"parameters": {
+"start": ["date", false],
+"end": ["date", false]
+},
+"fields": {
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"median_days": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"p90_days": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"tickets": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"not_known": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["team", "max_median_days", "max_p90_days"]
+},
+"work/work_late": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"risk": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"due": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"days_late": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"assignee": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["project", "risk", "count"]
+},
+"work/work_progress": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status_group": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"created_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week", "month", "day"], "measures": ["count", "count_distinct"]},
+"resolved_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week", "month", "day"], "measures": ["count", "count_distinct"]}
+},
+"view": ["project", "status_group", "count"]
+},
+"work/work_schedule": {
+"parameters": {},
+"fields": {
+"ticket": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status_group": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"planned_start": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"planned_end": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"start_date": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"end_date": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["count"]
+},
+"work/work_time": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status_group": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"estimate_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"logged_estimated": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"logged_unestimated": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"over_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["project", "sum_estimate_hours", "sum_logged_estimated", "sum_logged_unestimated"]
+},
+"work/work_load": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status_group": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"estimate_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"hours_left": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"not_estimated": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["team", "status_group", "count"]
+},
+"work/support_unanswered": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"waiting_hours": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max", "median"]},
+"created": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"assignee": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["key", "max_waiting_hours"]
+},
+"work/support_open": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"age": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"age_days": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["median", "max"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status_group": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["age", "priority", "count"]
+},
+"work/support_reopened": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"outcome": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"times_reopened": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"first_done_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["month", "week"], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["type", "outcome", "count"]
+},
+"work/support_times": {
+"parameters": {
+"start": ["date", false],
+"end": ["date", false]
+},
+"fields": {
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"answer_median": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"answer_p90": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"resolution_median": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"resolution_p90": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"tickets": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"answered": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"resolved": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["priority", "max_resolution_median", "max_resolution_p90"]
+},
+"work/support_volume": {
+"parameters": {},
+"fields": {
+"created_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["day", "week", "month"], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"weekday": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["created_on", "type", "count"]
+},
+"work/support_targets": {
+"parameters": {},
+"fields": {
+"target": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"outcome": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"created_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["month", "week"], "measures": ["count", "count_distinct"]},
+"target_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["median", "max"]}
+},
+"view": ["priority", "outcome", "count"]
+}
+}

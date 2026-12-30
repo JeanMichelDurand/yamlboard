@@ -1,0 +1,26 @@
+id: work_load
+title: Workload by team
+description: Open tickets and the hours left on them, by team
+sources: shared
+sql: |
+  with logged as (select ticket_id, sum(hours) as hours from ({{ snippet('time_logged') }}) l group by ticket_id)
+  select w.key, w.title, w.project, w.team, w.type, w.priority, w.status_group, w.estimate_hours,
+         greatest(w.estimate_hours - coalesce(l.hours, w.spent_hours, 0), 0) as hours_left,
+         case when w.estimate_hours is null then 1 else 0 end as not_estimated
+  from ({{ snippet('work') }}) w left join logged l on l.ticket_id = w.id
+  where w.is_open
+result_columns:
+  - {name: key, label: Ticket, filterable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: status_group, label: Status, filterable: true, groupable: true, colors: {To do: "#EDA100", In progress: "#2A78D6", Done: "#1BAF7A"}}
+  - {name: estimate_hours, label: Estimate (h), type: number, measures: [sum]}
+  - {name: hours_left, label: Hours left, type: number, measures: [sum]}
+  - {name: not_estimated, label: Tickets with no estimate, type: integer, measures: [sum]}
+view: {chart: bar-stacked, rows: [team], columns: [status_group], measures: [{field: "*", aggregation: count}]}
+readme: |
+  <p>By team, on purpose: no person appears. <i>Hours left</i> needs <code>estimate_hours</code>; it is the estimate less the
+  time logged, never below 0. A ticket without an estimate adds nothing to it and is counted apart.</p>

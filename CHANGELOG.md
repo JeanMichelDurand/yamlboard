@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 (2026-12-30)
 
 ### Added
 - **InfluxDB 3** as a datasource, over HTTP and with no new dependency: a source's `request` has the query in

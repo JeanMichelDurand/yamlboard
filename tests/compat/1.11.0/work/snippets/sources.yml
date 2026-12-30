@@ -1,0 +1,48 @@
+# SAMPLE DATA. What is read from the tool, once for all the reports (`sources: shared`). To use yours, replace this file and
+# the .sql files beside it: docs/how-to/work-pack.md.
+# Tickets are made up around today: created_day and due_day are days from today, the *_h columns are hours after creation.
+raw_tickets:
+  datasource: default
+  sql: |
+    select id, key, title, project, team, type, priority, status, status_group, assignee, requester,
+           born as created, born + to_hours(answered_h) as first_answered, born + to_hours(started_h) as started,
+           born + to_hours(resolved_h) as resolved, born + to_hours(reopened_h) as reopened,
+           cast(cast(now() at time zone 'UTC' as date) + start_day as date) as start, cast(cast(now() at time zone 'UTC' as date) + due_day as date) as due,
+           estimate_hours, parent
+    from (
+      select *, cast(cast(now() at time zone 'UTC' as date) as timestamp) + to_days(created_day) + to_hours(9) as born
+      from (values
+        ( 1, 'WEB-1',  'New home page',          'Website',       'Web',     'Story', 'High',   'Closed',      'Done',        'Ana',  'Eva', -70, null,  24, 264, null, -69, -58,  60, null),
+        ( 2, 'WEB-2',  'Contact form',           'Website',       'Web',     'Story', 'Medium', 'Closed',      'Done',        'Bo',   'Eva', -60, null,  48, 168, null, -58, -54,  16, null),
+        ( 3, 'WEB-3',  'Search',                 'Website',       'Web',     'Story', 'High',   'Closed',      'Done',        'Ana',  'Eva', -50, null,  72, 552, null, -47, -30,  40, null),
+        ( 4, 'WEB-4',  'Broken links',           'Website',       'Web',     'Bug',   'Low',    'Closed',      'Done',        'Bo',   'Eva', -30, null,  24, 240,  120, null, null, null, null),
+        ( 5, 'WEB-5',  'Accessibility',          'Website',       'Web',     'Story', 'High',   'In review',   'In progress', 'Ana',  'Eva', -28, null,  96, null, null, -24,  -3,  30, null),
+        ( 6, 'WEB-6',  'Cookie banner',          'Website',       'Web',     'Task',  'Medium', 'Backlog',     'To do',       'Bo',   'Eva', -14, null, null, null, null, 2, 4,  8, null),
+        ( 7, 'WEB-7',  'Dark theme',             'Website',       'Web',     'Story', 'Low',    'Backlog',     'To do',       null,   'Eva', -10, null, null, null, null, null, null, null, null),
+        ( 8, 'DATA-1', 'Data model',             'Data platform', 'Data',    'Story', 'High',   'Closed',      'Done',        'Chen', 'Eva', -65, null,  24, 504, null, -64, -45,  80, null),
+        ( 9, 'DATA-2', 'Nightly load',           'Data platform', 'Data',    'Story', 'High',   'Closed',      'Done',        'Chen', 'Eva', -44, null,  48, 288, null, -42, -30,  50, null),
+        (10, 'DATA-3', 'Reporting layer',        'Data platform', 'Data',    'Story', 'Medium', 'In progress', 'In progress', 'Dina', 'Eva', -25, null, 120, null, null, -20, 20,  60, null),
+        (11, 'DATA-4', 'Old exports',            'Data platform', 'Data',    'Task',  'Low',    'Backlog',     'To do',       'Dina', 'Eva', -20, null, null, null, null, -5,  -1,  12, null),
+        (12, 'DATA-5', 'Load fails on Sundays',  'Data platform', 'Data',    'Bug',   'High',   'In progress', 'In progress', 'Chen', 'Eva',  -6, null,  24, null, null, null, 2, null, 10),
+        (13, 'SUP-1',  'Cannot sign in',         'Support',       'Support', 'Access',   'High',   'Closed',  'Done',        'Fay',  'Gil', -40,   1,   1,    5, null, null, null, null, null),
+        (14, 'SUP-2',  'Wrong invoice',          'Support',       'Support', 'Billing',  'Medium', 'Closed',  'Done',        'Fay',  'Hal', -35,   6,   6,   30, null, null, null, null, null),
+        (15, 'SUP-3',  'Page is slow',           'Support',       'Support', 'Incident', 'High',   'Closed',  'Done',        'Ian',  'Gil', -33,   3,   3,   36,   30, null, null, null, null),
+        (16, 'SUP-4',  'Change my address',      'Support',       'Support', 'Request',  'Low',    'Closed',  'Done',        'Fay',  'Joy', -28,  20,  20,   44, null, null, null, null, null),
+        (17, 'SUP-5',  'Export is empty',        'Support',       'Support', 'Incident', 'High',   'Closed',  'Done',        'Ian',  'Hal', -21,   2,   2,    7, null, null, null, null, null),
+        (18, 'SUP-6',  'New account',            'Support',       'Support', 'Access',   'Medium', 'Closed',  'Done',        'Fay',  'Joy', -15,  10,  10,   60, null, null, null, null, null),
+        (19, 'SUP-7',  'Refund',                 'Support',       'Support', 'Billing',  'Medium', 'Closed',  'Done',        'Ian',  'Gil', -12,   4,   4,  100, null, null, null, null, null),
+        (20, 'SUP-8',  'Error 500 on payment',   'Support',       'Support', 'Incident', 'High',   'Working', 'In progress', 'Ian',  'Hal',  -9,   2,   2, null, null, null, null, null, null),
+        (21, 'SUP-9',  'Question on the price',  'Support',       'Support', 'Request',  'Low',    'New',     'To do',       null,   'Joy', -45, null, null, null, null, null, null, null, null),
+        (22, 'SUP-10', 'Invoice not received',   'Support',       'Support', 'Billing',  'Medium', 'New',     'To do',       'Fay',  'Gil',  -5, null, null, null, null, null, null, null, null),
+        (23, 'SUP-11', 'Password reset',         'Support',       'Support', 'Access',   null,     'New',     'To do',       'Fay',  'Hal',  -3, null, null, null, null, null, null, null, null)
+      ) t(id, key, title, project, team, type, priority, status, status_group, assignee, requester, created_day,
+          answered_h, started_h, resolved_h, reopened_h, start_day, due_day, estimate_hours, parent)
+    ) t
+raw_time:
+  datasource: default
+  sql: |
+    select ticket_id, cast(cast(now() at time zone 'UTC' as date) + day as date) as day, hours, person
+    from (values
+      (1, -68, 40, 'Ana'), (1, -60, 32, 'Ana'), (2, -57, 12, 'Bo'), (3, -40, 25, 'Ana'), (3, -32, 20, 'Bo'), (4, -28, 5, 'Bo'),
+      (5, -20, 22, 'Ana'), (8, -60, 50, 'Chen'), (8, -48, 26, 'Chen'), (9, -35, 58, 'Chen'), (10, -12, 24, 'Dina')
+    ) t(ticket_id, day, hours, person)

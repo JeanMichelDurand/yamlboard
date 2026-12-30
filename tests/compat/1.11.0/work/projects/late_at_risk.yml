@@ -1,0 +1,26 @@
+id: work_late
+title: Late and at risk
+description: Open tickets past their due date, or due within 7 days
+sources: shared
+sql: |
+  select key, title, project, team, priority, status, assignee, due, datediff('day', due, cast(now_utc as date)) as days_late,
+         case when due < cast(now_utc as date) then 'Late'
+              when status_group = 'To do' then 'Due within 7 days, not started' else 'Due within 7 days' end as risk
+  from ({{ snippet('work') }}) w
+  where is_open and due <= cast(now_utc as date) + 7
+result_columns:
+  - {name: key, label: Ticket, filterable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: risk, label: Risk, filterable: true, groupable: true, colors: {Late: "#C02800", "Due within 7 days, not started": "#EDA100", Due within 7 days: "#2A78D6"}}
+  - {name: due, label: Due, type: date, filterable: true}
+  - {name: days_late, label: Days late, type: integer, measures: [max]}
+  - {name: assignee, label: Assignee, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: status, label: Status in the tool}
+view: {chart: bar-stacked, rows: [project], columns: [risk], measures: [{field: "*", aggregation: count}]}
+readme: |
+  <p>Needs <code>due</code>: a ticket without a due date is not here. The assignee is shown so that somebody acts on the
+  ticket. To leave names out, delete the line of <code>assignee</code> in <code>result_columns</code>, and the column in
+  <code>sql</code>.</p>

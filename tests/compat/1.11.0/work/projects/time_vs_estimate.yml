@@ -1,0 +1,36 @@
+id: work_time
+title: Time against estimate
+description: Hours logged to date against the estimate, by project, team and ticket
+sources: shared
+sql: |
+  with logged as (select ticket_id, sum(hours) as hours from ({{ snippet('time_logged') }}) l group by ticket_id),
+  t as (
+    select w.*, coalesce(l.hours, w.spent_hours, 0) as logged
+    from ({{ snippet('work') }}) w left join logged l on l.ticket_id = w.id
+  )
+  select key, title, project, team, type, status_group, estimate_hours,
+         case when estimate_hours is not null then logged else 0 end as logged_estimated,
+         case when estimate_hours is null then logged else 0 end as logged_unestimated,
+         greatest(logged - estimate_hours, 0) as over_hours
+  from t where estimate_hours is not null or logged > 0
+result_columns:
+  - {name: key, label: Ticket, filterable: true, groupable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: status_group, label: Status, filterable: true, groupable: true, colors: {To do: "#EDA100", In progress: "#2A78D6", Done: "#1BAF7A"}}
+  - {name: estimate_hours, label: Estimate (h), type: number, measures: [sum]}
+  - {name: logged_estimated, label: Logged (h), type: number, measures: [sum]}
+  - {name: logged_unestimated, label: Logged with no estimate (h), type: number, measures: [sum]}
+  - {name: over_hours, label: Over the estimate (h), type: number, measures: [sum]}
+view:
+  chart: bar
+  rows: [project]
+  measures:
+    - {field: estimate_hours, aggregation: sum}
+    - {field: logged_estimated, aggregation: sum}
+    - {field: logged_unestimated, aggregation: sum}
+readme: |
+  <p>Needs <code>estimate_hours</code>, and <code>time_logged</code> or <code>spent_hours</code>. No person appears. All the time of
+  a ticket counts, whenever it was logged; time on a ticket that is not in <code>tickets</code> is not here.</p>
