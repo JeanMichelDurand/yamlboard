@@ -108,7 +108,10 @@ Say it early, with what replaces it:
 
 - Questions people build by clicks from any table: a reader of yamlboard chooses among what each report allows.
 - Clicking through to other pages, custom formulas on the page, tools' own plugins and chart types that are not in the table above.
-- Weeks that start on Sunday: yamlboard's start on Monday.
+- Weeks that start on Sunday, days counted in another time zone than UTC, and numbers and dates written the country's way are for the
+  whole board: a `board.yml` beside `datasources.yml` ([region](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/region/), [time zones](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/time-zone/)).
+  It changes the totals of every report by week or by day: ask the person before you write one. Not every database takes another week or zone;
+  `yamlboard validate` says so.
 - Scheduled emails and alerts: set up again by the person, as they need a mail server, and for the emails also sign-in and a PostgreSQL
   storage, with [`yamlboard send`](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/send-dashboards/)
   and [`yamlboard alert`](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/alerts/).
@@ -125,8 +128,8 @@ For each report, on the same closed period (last month, not today), with the sam
    your own on the report's SQL: `export` gives the report's steps only, and `--view detail` stops at 10,000 rows.
 3. Write the result in `migration.md`: the period, both totals, *same* or the reason.
 
-When they differ, look for: another time zone (yamlboard counts days in UTC), weeks that start on Sunday (yamlboard's start on
-Monday), an end date that is included or not, rows the old tool cuts at a limit, empty values left out, a cached old result, a join
+When they differ, look for: another time zone (yamlboard counts days in UTC, or in the `time_zone` of `board.yml`), weeks that start on Sunday (yamlboard's
+start on Monday, or as `board.yml` says), an end date that is included or not, rows the old tool cuts at a limit, empty values left out, a cached old result, a join
 that repeats rows. **Do not adjust the SQL until it matches without knowing why**: the old figure may be the wrong one. Show the
 person the difference and let them say which is right.
 

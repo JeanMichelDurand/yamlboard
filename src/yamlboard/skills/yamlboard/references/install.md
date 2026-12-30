@@ -49,7 +49,7 @@ In a project that already holds something, data files included, two files are en
 ([datasources.md](datasources.md)) and one report ([report.md](report.md)).
 
 - Every `*.yml` file of the folder is read as a report, in its sub-folders too. `datasources.yml`, `access.yml`,
-  `channels.yml` and `theme.yml` at the top are not, nor is anything in a hidden folder. Do not put another YAML file there.
+  `channels.yml`, `theme.yml` and `board.yml` at the top are not, nor is anything in a hidden folder. Do not put another YAML file there.
 - Remove the sample `orders.yml` once the person has a report of their own, if they agree.
 
 If the person only asks to install it and see that it works, write one report on their main table that needs no definition: the count of
