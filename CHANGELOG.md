@@ -60,6 +60,7 @@
 - A folder's reports and access rules are read together, by the board, by `yamlboard send` and by the alerts readers set. On a
   board with `access.yml`, so are the files of its dashboards: a changed one shows within a minute.
 - A dashboard file that is not UTF-8 text is named among the files that do not load; it stopped the page before.
+- On a board in French, the notice of a `deprecated` report began in English.
 
 ## 1.13.0 (2026-12-30)
 

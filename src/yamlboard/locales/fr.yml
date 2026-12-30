@@ -202,6 +202,7 @@
 "Your changes are not saved. The dashboard goes back to what it was.": "Vos modifications ne sont pas enregistrées. Le tableau de bord redevient ce qu'il était."
 "[See the preview](#preview)": "[Voir l'aperçu](#preview)"
 "deprecated": "obsolète"
+"This report is deprecated.": "Ce rapport est obsolète."
 "{measure} by link": "{measure} par lien"
 "{measure} by place": "{measure} par lieu"
 "{name} (copy)": "{name} (copie)"

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from tests.test_app import APP
-from yamlboard import board
+from yamlboard import board, i18n
 from yamlboard.schema import ReportError, parse_report
 
 SQL = "sql: select 'a' as kind, 1 as n\nresult_columns:\n  - {name: kind, groupable: true}\n  - {name: n, type: integer, measures: [sum]}\nview: {rows: [kind]}\n"
@@ -20,6 +20,8 @@ def test_the_keys():
     assert report("tags: [Finance, ' monthly ', finance]\n").tags == ("Finance", "monthly")
     assert report("deprecated: true\n").deprecation == "This report is deprecated."
     assert report("deprecated: Use B instead.\n").deprecation == "This report is deprecated. Use B instead."
+    with i18n.spoken("fr"):
+        assert report("deprecated: Voir B.\n").deprecation == "Ce rapport est obsolète. Voir B."
     assert not report("deprecated: false\n").deprecated and not report("deprecated: ''\n").deprecated
     for wrong in ("tags: finance", "tags: ['']", "deprecated: 1", "deprecated:"):
         with pytest.raises(ReportError, match=wrong.partition(":")[0]):
