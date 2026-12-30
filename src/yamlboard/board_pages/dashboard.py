@@ -519,7 +519,7 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
                 state[k + "grain"] = UNSET
         st.selectbox("Grain", [UNSET, *grains], key=k + "grain", **KEEP,
                      format_func=lambda g: grain_name(g, "The dashboard's"))
-    if plan.mode == "Chart":  # a map or a schedule has no periods to trim
+    if plan.mode == "Chart" and not plan.kind.cards:  # a map, a schedule or a KPI card has no periods to trim
         st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
                   help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
         st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
@@ -590,10 +590,9 @@ def chart_settings(cell: Cell) -> None:
             st.multiselect("Values", list(offered), key=k + "e:measures", on_change=change_view,
                            args=(cell, "measures", k + "e:measures"), format_func=lambda a: measure_label(report, offered[a]),
                            help="A pie or a donut shows the first one.")
-        if plan.mode == "Chart":
-            if plan.kind.cards:
-                st.caption("One number per value, over the whole period, and its change since the period before.")
-                return
+        if plan.mode == "Chart" and plan.kind.cards:
+            st.caption("One number per value, over the whole period, and its change since the period before.")
+        elif plan.mode == "Chart":
             pick("Group by", "row", plan.row, [f.name for f in report.fields if f.groupable_rows], "Nothing: the total")
             alone = plan.kind.one_dimension or len(plan.measures) > 1
             pick("Split by", "column", plan.column,

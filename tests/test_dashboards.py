@@ -360,6 +360,20 @@ def saved(folder, name):
     return json.loads((folder / "dashboards" / name).read_text(encoding="utf-8"))
 
 
+def test_a_kpi_card_has_its_own_period_in_the_editor(editing_board, arranged):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    arranged["to"] = lambda layout: replace(layout, cards=(report_card("1"),), selected="new-1")
+    at.run()
+    d = at.session_state["dash:draft"].dashboard
+    k = f"dash:{d.label}:{d.sig}:cnew-1:"
+    at.selectbox(key=k + "e:chart").set_value(ChartType.KPI).run()
+    assert not at.exception and not at.error and at.metric
+    assert not [s for s in at.selectbox if s.label in ("Group by", "Split by")]
+    at.selectbox(key=k + "period").set_value("last_month").run()
+    assert not at.exception and any("Last month" in c.value for c in at.caption)
+
+
 def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
     at = editing_board
     at.button(key="dashboard:new").click().run()
