@@ -148,6 +148,8 @@ def _validate(args: argparse.Namespace) -> int:
                 embed_token.public_keys(Path(args.reports) / host.keys)
             except embed_token.KeysError as e:
                 errors.append((access_file, f"embed {host.issuer!r}, keys: {e}"))
+        if rules.embed and importlib.util.find_spec("joserfc") is None:
+            warnings.append((access_file, "embed: the keys are not fully checked without `pip install \"yamlboard[auth]\"`"))
         ways = [f"sign-in with {', '.join(rules.providers)}"] if rules.providers else []
         ways += [f"embedded in {', '.join(h.issuer for h in rules.embed)}"] if rules.embed else []
         print(f"ok     {ACCESS_FILE}: {'; '.join(ways)}")

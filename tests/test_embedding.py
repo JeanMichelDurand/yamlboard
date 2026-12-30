@@ -5,6 +5,7 @@ import ast
 import base64
 import hashlib
 import hmac
+import importlib.util
 import json
 import logging
 import time
@@ -214,6 +215,14 @@ def test_access_yml_needs_someone_who_says_who():
     with pytest.raises(ValidationError, match="same `issuer`"):
         Access.model_validate({"embed": [EMBED, EMBED]})
     assert Access.model_validate({"embed": [{**EMBED, "origins": ["http://localhost:4200", "https://a.example.com:8443"]}]})
+
+
+def test_validate_says_when_it_cannot_check_the_keys(keys, capsys, monkeypatch):
+    (keys / "access.yml").write_text(json.dumps({"embed": [EMBED]}))
+    find = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "joserfc" else find(name, *a))
+    assert cli.main(["validate", str(keys)]) == 0
+    assert "not fully checked" in capsys.readouterr().err
 
 
 def test_validate_reads_the_keys(keys, capsys):

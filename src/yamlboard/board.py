@@ -217,8 +217,9 @@ def claims() -> dict[str, Any] | None:
 def logged_reader() -> AbstractContextManager[None]:
     """Around every query, one the cache answers too: its run is logged with the reader ``gate`` signed in (``_named``).
     ``NotLetIn`` for a reader who is refused."""
+    _check_let_in()
     named = _named()
-    _check_let_in()  # after: a frame's reader can change at any time under a dashboard's thread (``for_cells``)
+    _check_let_in()  # again, after: a frame's reader can change at any time under a dashboard's thread (``for_cells``)
     return named
 
 
