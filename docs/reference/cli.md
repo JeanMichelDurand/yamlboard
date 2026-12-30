@@ -17,7 +17,7 @@ yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--sel
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
-              [--store URL] [--store-keep DAYS]
+              [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR] [--charts ENGINE]
 yamlboard schema [-o FILE]
@@ -71,6 +71,7 @@ to Streamlit.
 | `--charts ENGINE` | `YAMLBOARD_CHARTS` | What draws the charts: `vega` (default) or [`plotly`](../how-to/plotly.md), on `run` and `dev`; `lite` takes the option only |
 | `--store URL` | `YAMLBOARD_STORE` | The PostgreSQL [storage](../how-to/storage.md), on `run` and `store`: each person's reports reopen as they left them |
 | `--store-keep DAYS` | `YAMLBOARD_STORE_KEEP` | How long the storage keeps someone who no longer opens the board (default 365) |
+| `--metrics [HOST:]PORT` | `YAMLBOARD_METRICS` | Serves [Prometheus metrics](../how-to/metrics.md) on this port, on `run`: without sign-in, on this machine only unless HOST says otherwise (default: none) |
 | `--datasources FILE` | | Default: `datasources.yml` in the reports folder |
 | | `YAMLBOARD_CASES` | Where `fetch` keeps its cases (default `~/yamlboard-cases`) |
 | `--server.address`, `--theme.*`, … | `STREAMLIT_*` | Streamlit's own options, passed through by `run` and `dev` |

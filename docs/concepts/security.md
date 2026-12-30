@@ -140,7 +140,8 @@ rights.
 **Does it run offline?** Yes, with a database it can reach, without maps, and with the DuckDB extensions installed.
 Sign-in needs its provider.
 
-**Which ports?** One, 8501 by default, HTTP and WebSocket. Streamlit, which serves the pages, answers some addresses under
+**Which ports?** One, 8501 by default, HTTP and WebSocket. [`--metrics`](../how-to/metrics.md) opens another, without sign-in
+and on the board's machine only unless you name an address. On the first, Streamlit, which serves the pages, answers some addresses under
 `/_stcore/` without sign-in: `health` says only that the server is up; `metrics` gives usage counts, such as the open sessions
 and the size of the caches, without a report's name, a reader's name or a row. If your board is on the internet, block
 `/_stcore/metrics` at your proxy or load balancer. Leave the other addresses open: the pages need them.

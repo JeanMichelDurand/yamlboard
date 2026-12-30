@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Prometheus metrics**, which Datadog's Agent also reads: `yamlboard run DIR --metrics 9464` serves the queries, their
+  durations, errors and cache hits per report and datasource, and the active sessions. Off by default, on a port of their
+  own, this machine only unless you name an address; no label names a reader. See `docs/how-to/metrics.md`.
+
 ## 1.11.0 (2026-12-30)
 
 ### Added

@@ -30,6 +30,7 @@ from yamlboard import (
     editing,
     links,
     logs,
+    metrics,
     rest,
     store_cmd,
     times,
@@ -439,7 +440,40 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
         # Streamlit takes a package outside site-packages for a source checkout and serves its frontend
         # from a dev server on port 3000 instead of its bundled files.
         env.setdefault("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", "false")
-    return _call([*_streamlit_cmd(), "run", str(script), *extra], env=env)
+    cmd = _streamlit_cmd()
+    if env.get(metrics.VAR) and not FROZEN:  # Streamlit's process must count, and answer before anybody opens a page
+        cmd = [sys.executable, "-m", "yamlboard", STREAMLIT]
+    return _call([*cmd, "run", str(script), *extra], env=env)
+
+
+def _metrics(env: dict[str, str], given: str | None) -> int:
+    """``--metrics``, else ``$YAMLBOARD_METRICS``, into the board's environment. 2: not an address."""
+    text = env.pop(metrics.VAR, "").strip() if given is None else given
+    if given is None and not text:
+        return 0
+    try:
+        host, port = metrics.address(text)
+    except ValueError as e:
+        print(f"yamlboard run --metrics: {e}", file=sys.stderr)
+        return 2
+    env[metrics.VAR] = text
+    print(f"yamlboard: metrics on {metrics.url(host, port)}" + ("" if _is_loopback(host) else (
+        ", without sign-in: whoever reaches it reads the names of the reports and datasources, and how much they are "
+        "used")), file=sys.stderr)
+    return 0
+
+
+def _serve_metrics() -> int:
+    """In the board's process, before Streamlit starts. 2: the address cannot be listened on."""
+    if not (text := os.environ.get(metrics.VAR)):
+        return 0
+    host, port = metrics.address(text)
+    try:
+        metrics.serve(host, port)
+    except OSError as e:
+        print(f"yamlboard run --metrics: {metrics.url(host, port)}: {e.strerror or e}: not starting", file=sys.stderr)
+        return 2
+    return 0
 
 
 def _clock_and_cache(env: dict[str, str], args: argparse.Namespace) -> None:
@@ -505,6 +539,8 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         _loopback_or_warn(env, extra, "the board started without a folder")
     _clock_and_cache(env, args)
     _chart_engine(env, args)
+    if code := _metrics(env, args.metrics):
+        return code
     if code := store_cmd.at_start(args, env):
         return code
     if args.datasources:
@@ -578,6 +614,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     """The dev app runs any SQL typed in, opens any file of this machine and reads ``${VAR}`` in a typed URL: it
     listens on this machine only, unless told otherwise."""
     env = dict(os.environ)
+    env.pop(metrics.VAR, None)  # the board's only
     _loopback_or_warn(env, extra, "the dev app")
     _clock_and_cache(env, args)
     _chart_engine(env, args)
@@ -805,8 +842,8 @@ def _log(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if FROZEN and argv[:1] == [STREAMLIT]:  # the executable calling itself back (_streamlit_cmd)
-        return _run_streamlit(argv[1:])
+    if argv[:1] == [STREAMLIT] and (FROZEN or os.environ.get(metrics.VAR)):  # yamlboard calling itself (_streamlit)
+        return _serve_metrics() or _run_streamlit(argv[1:])
     if FROZEN and not argv:  # double-clicked: the board, empty, in the browser; a folder is imported from it
         argv = ["run"]
     parser = argparse.ArgumentParser(prog="yamlboard", description=__doc__)
@@ -906,6 +943,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
                    "$YAMLBOARD_CHARTS, else vega)")
     store_cmd.add_options(p)
+    p.add_argument("--metrics", metavar="[HOST:]PORT", help="serve Prometheus metrics on this port, apart from the "
+                   "board's and without sign-in: on this machine only, unless HOST says otherwise (0.0.0.0: every "
+                   f"address). Default: ${metrics.VAR}, else none")
     p.add_argument("--edit", action="store_true", help="edit the reports and dashboards from their pages. Whoever "
                    "opens the board then writes these files and runs SQL: it listens on this machine only")
 

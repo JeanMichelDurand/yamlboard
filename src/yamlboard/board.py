@@ -17,7 +17,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import access, logs, store, uploads
+from yamlboard import access, logs, metrics, store, uploads
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
 from yamlboard.schema import CACHE_TTL, Report
@@ -48,7 +48,9 @@ def dashboards_dir() -> Path | None:
 
 @st.cache_resource(ttl=60)
 def _workspace(reports: str, datasources: str | None) -> Workspace:
-    return Workspace.open(reports, datasources)
+    ws = Workspace.open(reports, datasources)
+    metrics.declare({k: metrics.JOINED if r.sources else r.datasource for k, r in ws.reports.items()})
+    return ws
 
 
 def _every(folder: Path) -> Workspace:
@@ -438,7 +440,8 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
     with logged_reader(), logs.watch_runs() as fresh:
         df = (_query(place, sql, binds) if slot is None
               else cached(_fetch, cache_ttl(own=ttl))(place, sql, binds, slot))
-        logs.served(df.attrs.get("run_id"), fresh)
+        if logs.served(df.attrs.get("run_id"), fresh):
+            metrics.hit()
     return df
 
 
