@@ -405,6 +405,7 @@ def test_a_second_axis_is_one_click_away(page):
     page.run()
     assert not [b for b in page.button if b.key == "t:second_axis"]
     page.multiselect(key="t:measures").set_value(["count", "sum_hours"]).run()
+    page.toggle(key="t:split_first").set_value(False).run()
     page.button(key="t:second_axis").click().run()
     assert page.session_state["t:series_axis:sum_hours"] is AxisSide.SECONDARY
     spec = spec_of(page)

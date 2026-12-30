@@ -650,6 +650,9 @@ def _sign_out() -> None:
             audited("sign_out")
     except NotAudited:  # logged: a reader can always leave
         pass
+    from yamlboard import unsaved
+
+    unsaved.forget(person())
     st.logout()
 
 

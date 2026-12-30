@@ -27,8 +27,8 @@ On a report's page, *Send to dashboard*, beside its title, adds the chart as you
 one that exists, and opens the editor.
 
 **Edit** opens the editor on the dashboard shown. *Save* rewrites its file; if someone changed it meanwhile, nothing is
-overwritten and you can save yours as a copy. *Discard changes* writes nothing. Changes not saved are lost when the
-browser tab is closed or reloaded. A chart whose report is missing or broken is kept as the file has it.
+overwritten and you can save yours as a copy. *Discard changes* writes nothing. Changes not saved
+[come back after a reload](../how-to/edit-reports.md#changes-not-saved), and are lost when the browser tab is closed. A chart whose report is missing or broken is kept as the file has it.
 
 The editor starts from the file: a period picked while reading the dashboard is not in it. *Save* writes what you
 changed; the rest stays as the file has it, with what yamlboard does not know and the charts it cannot draw. *Discard

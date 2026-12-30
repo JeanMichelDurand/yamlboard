@@ -59,6 +59,7 @@ if (meant := st.query_params.get(url_state.OPEN)) is not None:
 # Each report as its reader left it, in the board's storage or in this browser: read before anything is drawn.
 report_state.start(ws.reports, str(reports_dir()))
 
+report_editor.sync_unsaved()
 report_editor.after_save(ws.reports)
 
 with st.sidebar:
@@ -101,6 +102,7 @@ with st.sidebar:
 def _buttons(slot: Any) -> None:
     if editing.enabled():
         report_editor.edit_button(slot, report)
+        report_editor.opening_button(slot, report)
     elif propose_dialog.enabled():
         report_editor.propose_button(slot, report)
     if history_dialog.offered():

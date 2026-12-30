@@ -7,8 +7,9 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from tests.fake_forge import TOKEN, FakeForge
-from tests.test_propose import APP, SALES, target_of
-from yamlboard import board, forge, propose
+from tests.test_propose import APP, SALES, target_of, words
+from tests.test_unsaved import browser_tab  # noqa: F401 — the fixture
+from yamlboard import board, forge, propose, unsaved
 from yamlboard.names import PROPOSE_VAR
 
 FILE = "bi/reports/dashboards/overview.json"
@@ -92,7 +93,7 @@ def test_a_change_keeps_what_its_author_may_not_see(page, fake):
     at = click(page(), "dashboard:propose")
     captions = " ".join(c.value for c in at.caption)
     assert "1 chart you cannot see is not shown here. Your proposal keeps it." in captions
-    assert "Database activity" not in str(at.main) and "ash-activity" not in str(at.main)
+    assert "Database activity" not in words(at) and "ash-activity" not in words(at)
     send(named(at, "Sales overview"))
     assert not at.error and any("is proposed" in s.value for s in at.success)
     made, files = proposed(fake)
@@ -113,7 +114,7 @@ def test_a_view_file_that_the_board_does_not_have(page, fake):
     text = TEXT.replace('"cells": [\n', '"cells": [\n    {"view": "views/secret.json"},\n')
     fake.push("main", {FILE: text.encode()})
     at = click(page(), "dashboard:propose")
-    assert "2 charts you cannot see" in " ".join(c.value for c in at.caption) and "secret" not in str(at.main)
+    assert "2 charts you cannot see" in " ".join(c.value for c in at.caption) and "secret" not in words(at)
     send(named(at, "Mine"))
     assert proposed(fake)[1][FILE].decode() == text.replace('"name": "Overview"', '"name": "Mine"')
 
@@ -123,7 +124,7 @@ def test_a_report_the_board_does_not_know_is_not_named(page, fake):
     doc["cells"].append({"report": "salaries", "title": "Salaries"})
     fake.push("main", {FILE: json.dumps(doc).encode()})
     at = click(page(), "dashboard:propose")
-    assert "2 charts you cannot see" in " ".join(c.value for c in at.caption) and "alaries" not in str(at.main)
+    assert "2 charts you cannot see" in " ".join(c.value for c in at.caption) and "alaries" not in words(at)
     assert any("not the version the board shows" in i.value for i in at.info)
 
 
@@ -141,6 +142,32 @@ def test_a_failure_loses_nothing(page, fake):
     assert "does not answer" in errors(at) and at.text_input(key="yb:edit_why").value == "Finance asked"
     click(at, "yb:propose_send")
     assert b'"Mine"' in proposed(fake)[1][FILE]
+
+
+def test_a_reload_does_not_bring_a_proposal_back(page, browser_tab):  # noqa: F811
+    at = named(click(page(), "dashboard:propose"), "Mine")
+    assert not unsaved._KEPT and not browser_tab
+    at.session_state[unsaved.KEY] = "from a new dashboard edited before"
+    assert not named(at, "Mine too").exception and not unsaved._KEPT
+    at = page()
+    assert "dash:draft" not in at.session_state and "Mine" not in words(at)
+
+
+def test_a_reload_brings_a_new_dashboard_back(page, browser_tab, fake, tmp_path):  # noqa: F811
+    """It is in no file: it holds what its author chose. A chart of a report closed to them since is neither drawn nor sent."""
+    at = page()
+    at.session_state["dash:incoming"] = [{"report": r, "title": None, "view": {}, "settings": {}} for r in ("sales", "places")]
+    named(click(at, "dashboard:new"), "Mine")
+    assert unsaved._KEPT
+    file = tmp_path / "reports" / "places.yml"
+    file.write_text(file.read_text("utf-8") + "\nrights: [dba]\n", encoding="utf-8")
+    board._workspace.clear()
+    board._access.clear()
+    at = page()
+    assert any("reloaded are back" in c.value for c in at.caption) and not at.exception
+    assert "Energy sites" not in words(at) and any("No report `places` can be shown here" in c.value for c in at.caption)
+    send(at)
+    assert "a report you may not open any more" in errors(at) and not fake.requests
 
 
 def test_no_reason_no_proposal(page, fake):

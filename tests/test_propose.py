@@ -1,6 +1,7 @@
 """Proposals from the board (forge.py, propose.py, propose_dialog.py), on a fake service: never a real one."""
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -8,7 +9,8 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from tests.fake_forge import TOKEN, FakeForge
-from yamlboard import audit, board, cli, forge, propose, propose_dialog
+from tests.test_unsaved import browser_tab  # noqa: F401 — the fixture
+from yamlboard import audit, board, cli, forge, propose, propose_dialog, unsaved
 from yamlboard.names import PROPOSE_VAR
 from yamlboard.schema import load_report, parse_report
 
@@ -306,6 +308,15 @@ def change(at, title="Net sales", why="Finance asked"):
     return at
 
 
+def words(at):
+    """The words of the page: ``str(at.main)`` has none of them."""
+    def every(block):
+        for e in getattr(block, "children", {}).values():
+            yield e
+            yield from every(e)
+    return " ".join(str(getattr(e, n, "")) for block in (at.main, at.sidebar) for e in every(block) for n in ("value", "label", "options", "help"))
+
+
 def errors(at):
     return " ".join(e.value for e in at.error)
 
@@ -353,6 +364,52 @@ def test_a_board_that_proposes_writes_no_file(page, folder, email):
         editing.save("sales.yml", "x", None)
 
 
+@pytest.mark.parametrize("email", [None, "ana@example.com"])
+def test_the_opening_chart_is_not_written_from_the_page(page, monkeypatch, email):
+    """*Open on this chart* writes the report's file: it is for `--edit`."""
+    from yamlboard import editing, report_editor
+
+    shown = []
+    monkeypatch.setattr(report_editor, "opening_button", lambda *_: shown.append(1))
+    page(email)
+    assert not shown
+    monkeypatch.setattr(editing, "enabled", lambda: True)
+    page(email)
+    assert shown
+
+
+@pytest.mark.parametrize("email", [None, "ana@example.com"])
+def test_a_reload_does_not_bring_a_proposal_back(page, browser_tab, email):  # noqa: F811
+    """It holds a file of the main branch: the board keeps no copy, and the tab no key."""
+    at = open_it(page(email))
+    next(t for t in at.text_input if str(t.key).startswith("yb:edit:title:")).set_value("Net sales").run()
+    assert not at.exception and not unsaved._KEPT and not browser_tab
+    at.session_state[unsaved.KEY] = "from a new dashboard edited before"
+    next(t for t in at.text_input if str(t.key).startswith("yb:edit:title:")).set_value("Gross sales").run()
+    assert not at.exception and not unsaved._KEPT
+    at = page(email)
+    assert "yb:edit" not in at.session_state and "yb:propose_open" in keys(at)
+    assert not any("reloaded" in c.value for c in at.caption)
+
+
+def test_an_empty_title_is_said_beside_its_box(page, fake):
+    at = change(open_it(page("ana@example.com")), title=" ")
+    assert [e.value for e in at.error] == ["Give the report a title."] and not fake.requests
+
+
+def test_a_datasource_is_not_told(page, folder):
+    """Neither those the board has, nor what is at the address of one."""
+    from yamlboard.engine import load_datasources
+
+    at = open_it(page("ana@example.com"))
+    yaml = next(t for t in at.text_area if str(t.key).startswith("yb:edit:yaml:"))
+    yaml.input(re.sub(r"(?m)^(datasource:.*\n)?sql:", "datasource: payroll\nsql:", yaml.value)).run()
+    said = errors(at) + " ".join(str(x.value) for x in (*at.warning, *at.info, *at.caption))
+    assert "reads a datasource that this board cannot use" in said
+    for name, url in load_datasources(folder / "datasources.yml").items():
+        assert name not in said and str(url) not in said
+
+
 def test_a_profile_withdrawn_while_the_dialog_is_open(page, fake, folder, rerun_fragment):
     at = open_it(page("ana@example.com"))
     (folder / "access.yml").write_text(ACCESS.replace("ana@example.com, ", ""))
@@ -369,7 +426,7 @@ def test_rights_on_the_main_branch_count(page, fake, folder):
     closed = fake.files("main")[SALES].replace(b"title: Sales", b"title: Secret\nrights: [hr]")
     fake.push("main", {SALES: closed})
     at = open_it(page("ana@example.com"))
-    assert "cannot be opened from here" in errors(at) and "Secret" not in str(at.main) and "yb:edit" not in at.session_state
+    assert "cannot be opened from here" in errors(at) and "Secret" not in words(at) and "yb:edit" not in at.session_state
 
 
 def test_rights_added_while_it_is_open(page, fake):
@@ -388,7 +445,7 @@ def test_no_query_runs_on_a_shared_board(page, fake, monkeypatch):
     at = open_it(page("ana@example.com"))
     assert "yb:edit_run" not in keys(at) and any("not run here" in i.value for i in at.info)
     next(t for t in at.text_area if str(t.key).startswith("yb:edit:sql:")).input("SELECT 1 AS region").run()
-    assert "yb:edit_run" not in keys(at)
+    assert not {"yb:edit_run", "yb:edit_read"} & keys(at)  # nor from the Fields tab, which tells that the columns may differ
 
 
 def test_a_newer_version_and_the_proposals_already_open(page, fake):
@@ -492,6 +549,17 @@ def test_a_text_that_would_stop_the_board(page, fake):
     sql = next(t for t in at.text_area if str(t.key).startswith("yb:edit:sql:"))
     sql.input("select '" + "a" * 300_000 + "'").run()
     assert "too long to be proposed" in errors(at) and not at.exception
+
+
+def test_a_long_title_is_not_loaded(page, monkeypatch):
+    """The pickers of the opening chart read the forms before the draft is written."""
+    from yamlboard import report_forms
+
+    load, sizes = report_forms.without_view, []
+    monkeypatch.setattr(report_forms, "without_view", lambda doc, shared: sizes.append(len(repr(doc))) or load(doc, shared))
+    at = open_it(page("ana@example.com"))
+    next(t for t in at.text_input if str(t.key).startswith("yb:edit:title:")).set_value("a" * 300_000).run()
+    assert "too long to be proposed" in errors(at) and not at.exception and sizes and max(sizes) < 2 * propose.TEXT
 
 
 def test_openings_are_counted(page, fake, monkeypatch):

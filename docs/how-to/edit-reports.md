@@ -17,27 +17,45 @@ On a board that others use, people can [propose a change](propose.md) instead: i
 ## Change a report
 
 1. Open the report and press *Edit*, beside its title.
-2. Change what you need. Nothing is written yet.
+2. Change what you need: the title and the description at the top, the rest in the tabs. Nothing is written yet.
 3. Press *Save*: the page shows the new report, with your filters. *Cancel* leaves the file as it was, and
    asks first if you changed something.
 
 | Tab | What you change |
 |---|---|
 | Fields | Each column's label and type, and whether readers may filter, group or split by it. *Date steps* are the periods a date is grouped by; *Calculations*, what readers may compute |
-| Chart | What the report opens on. Set the chart on the page first, then press *Open on what the page shows now* |
-| Settings | Title, description, parameters, and the pairs of dates picked as one period |
-| SQL | The query. *Test the SQL* shows its first 50 rows. When its columns or its parameters changed, a button makes the report follow |
+| Chart | The chart the report opens on: its type, its measures, what it is grouped and split by. *Open on what the page shows now* takes the page's chart, with its filters, colour and axes |
+| Settings | Parameters, and the pairs of dates picked as one period |
+| SQL | The query. *Test the SQL* shows its first 50 rows. When its columns or its parameters changed, a button makes the report follow. The Fields tab says it too, with the same button |
 | YAML | The whole file, for the rest: colours, tests, alerts, a map |
 
 A mistake is shown in the tab that causes it, and *Save* writes nothing until it is corrected. When the query, a field or a
 parameter changed, *Save* runs the query first, with the values of the SQL tab, and does not save if it fails.
 
 Only the lines you change are written again. Comments, the order of the keys and the keys yamlboard does not know stay.
+If the page is reloaded before you save, your changes come back: see [Changes not saved](#changes-not-saved).
 If a comment must go with the lines it is on, the dialog says which before you save. If the file changed since you
 opened it, it is not overwritten.
 
 In a Git folder, *History* shows [who changed the report before you](report-history.md), and says when your own change is not
 committed yet.
+
+## Choose the opening chart on the page
+
+Set the chart as you want it on the report's page, then press *Open on this chart*, beside the title. It shows the chart
+the report opens on today and the one it would open on. *Save* writes it. The period and the parameters are not part of
+it. A date step (day, week, month) is, only if you picked it.
+
+## Changes not saved
+
+If you reload the page, the report editor and the [dashboard editor](../concepts/dashboards.md) open again on what you
+had not saved.
+
+- The board keeps these changes in its memory, not on disk, for 12 hours after the last one. They are lost when the board
+  is restarted, when the tab is closed, and when a board on several replicas answers from another one.
+- The browser tab holds only a random key. With sign-in, your changes come back for you alone, and signing out deletes them.
+- They hold what you typed and picked, filter values included. The rows of a test run are never kept.
+- [A proposal](propose.md#a-reload-loses-the-proposal) is not kept.
 
 ## Start a report
 

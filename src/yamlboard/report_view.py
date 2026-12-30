@@ -710,10 +710,17 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     aggregated = "Chart" in modes or "Pivot" in modes
     mapped = "Map" in modes or "Graph" in modes
 
+    split_seen = f"yb:split:{rid}"  # the field the chart was last split by, and how many measures it showed
+
+    def measures_picked() -> None:
+        """A measure added beside one that is split: it stays split, the other one a line over it."""
+        if (st.session_state.get(split_seen) or ("", 0))[1] == 1 and len(st.session_state[f"{rid}:measures"]) > 1:
+            st.session_state[f"{rid}:split_first"] = True
+
     def pick_measures() -> list[q.Measure]:
         return [measures[a] for a in top.multiselect(
             tr("Measures"), list(measures), default=settings.default_measures(report), placeholder=tr("Pick a measure"),
-            format_func=charts.series_names(report, measures.values()).get, key=f"{rid}:measures", width=300, **bound,
+            format_func=charts.series_names(report, measures.values()).get, key=f"{rid}:measures", width=300, on_change=measures_picked, **bound,
             help=tr("Several: one series each, unsplit, or the first one split and the others over it (*Split the first "
                  "measure*); the chart's format (:material/tune:) "
                  "puts each on its own chart and axis. A map shows the first."),
@@ -737,6 +744,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 format_func=title, placeholder=tr("None"), key=f"{rid}:col", width=200, **bound,
             )
         chosen = pick_measures()
+        if not (kind and (kind.one_dimension or kind.cards)):
+            st.session_state[split_seen] = (col_picked, len(chosen)) if row_picked and col_picked and col_picked != row_picked else None
+        elif was := st.session_state.get(split_seen):
+            st.caption(tr("Not split by {field}: each card is one number.", field=title(was[0])) if kind.cards else
+                        tr("Not split by {field}: the slices are the groups.", field=title(was[0])))
         grains = {}
         kept = False  # several measures: the first one split, the others over it (``charts.keeps_split``)
         if row_picked and col_picked and col_picked != row_picked and len(chosen) > 1:

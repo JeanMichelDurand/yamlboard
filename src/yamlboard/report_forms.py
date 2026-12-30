@@ -12,7 +12,7 @@ from typing import Any
 import pandas as pd
 import yaml
 
-from yamlboard import charts, discover, yaml_text
+from yamlboard import charts, discover, settings, yaml_text
 from yamlboard import query as q
 from yamlboard.charts import chart_name, measure_label
 from yamlboard.i18n import mark, tr, trn
@@ -29,6 +29,7 @@ from yamlboard.schema import (
 from yamlboard.snippets import Snippet
 
 FIELDS, CHART, SETTINGS, SQL, YAML = TABS = (mark("Fields"), mark("Chart"), mark("Settings"), "SQL", "YAML")
+TITLE = "title"  # not a tab: above them
 # What reads the fields: left out to draw the other forms, or to test the SQL, while one of these is wrong.
 _ON_FIELDS = ("view", "slice", "options", "map", "graph", "gantt", "tests", "alerts", "translations")
 Doc = dict[str, Any]
@@ -192,6 +193,36 @@ def with_view(doc: Mapping[str, Any], view: Mapping[str, Any]) -> Doc:
     return {k: v for k, v in doc.items() if k not in ("slice", "options")} | {"view": dict(view)}
 
 
+def opening(report: Report) -> Doc:
+    """What the forms pick of the view the report opens on."""
+    v, ms = report.view, q.view_measures(report)
+    return {"chart": v.chart, "measures": [m.alias for m in ms], "row": v.rows[0] if v.rows else None,
+            "column": v.columns[0] if v.columns else None, "split_first": v.split_first}
+
+
+def with_opening(doc: Mapping[str, Any], report: Report, was: Mapping[str, Any], now: Mapping[str, Any],
+                 offered: Mapping[str, q.Measure]) -> Doc:
+    """``doc`` opening on what ``now`` picked, where it is not what it ``was`` (``opening``): the rest of its view stays as
+    written. ``report``: ``doc`` as it was read, for a file that says its view with the older keys;
+    ``offered``: the measures by alias."""
+    old = doc.get("view")
+    older = "slice" in doc or "options" in doc or not isinstance(old, dict)
+    view = settings.view_of({}, report) if older else dict(old)
+    if now["chart"] != was["chart"]:
+        view["chart"] = now["chart"].value
+    for key, name in (("rows", "row"), ("columns", "column")):
+        if now[name] != was[name]:
+            _put(view, (key,), [now[name]] if now[name] else None)
+    if now["measures"] != was["measures"]:
+        named = was["measures"] if older else [q.Measure(m.field, m.aggregation).alias for m in report.view.measures]
+        written = dict(zip(named, view.get("measures") or [], strict=False))
+        view["measures"] = [written.get(a) or ({"field": "*"} if offered[a].field == "*" else
+                            {"field": offered[a].field, "aggregation": offered[a].aggregation.value}) for a in now["measures"]]
+    if now["split_first"] != was["split_first"]:
+        _put(view, ("split_first",), now["split_first"] or None)
+    return with_view(doc, view)
+
+
 def suggested_view(doc: Mapping[str, Any]) -> Doc | None:
     """An opening view the report's fields allow, as for a new report."""
     try:
@@ -265,11 +296,13 @@ def problems_of(error: ReportError) -> list[str]:
 def tab_of(problem: str, fields_changed: bool = False) -> str:
     """The tab that holds what causes ``problem``. A field the view needs, no longer allowed there, is the Fields
     tab's when that is what changed."""
+    if re.match(r"title\b", problem):
+        return TITLE
     if problem.startswith("view"):
         return FIELDS if fields_changed else CHART
     if "undeclared parameters" in problem or "never used in sql" in problem or re.match(r"sql|snippets|sources", problem):
         return SQL
-    if re.match(r"title|description|parameter|customParam|ranges|rules", problem) or "duplicate parameter" in problem:
+    if re.match(r"description|parameter|customParam|ranges|rules", problem) or "duplicate parameter" in problem:
         return SETTINGS
     if re.match(r"result_columns|fields|duplicate field", problem):
         return FIELDS
@@ -282,7 +315,8 @@ def view_words(report: Report) -> str:
     parts = [f"**{chart_name(v.chart)}**" if v.charted else tr("**No chart**"),
              charts._and([measure_label(report, m) for m in q.view_measures(report)])]
     parts += [tr("by {field}", field=title(v.rows[0]))] if v.rows and not v.chart.cards else []
-    parts += [tr("split by {field}", field=title(v.columns[0]))] if v.columns and not v.chart.cards else []
+    split = v.columns and not v.chart.cards and not v.chart.one_dimension and (len(q.view_measures(report)) < 2 or v.split_first)
+    parts += [tr("split by {field}", field=title(v.columns[0]))] if split else []
     parts += [trn("{n} filter", "{n} filters", len(v.filters))] if v.filters else []
     return " · ".join(parts)
 

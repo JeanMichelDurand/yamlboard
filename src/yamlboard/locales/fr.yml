@@ -698,6 +698,20 @@
 "Not checked any more: {alert}": "N'est plus vérifiée : {alert}"
 
 # report_editor.py
+":material/difference: The SQL changed. Its columns are not read yet, so this table may miss some.": ":material/difference: Le SQL a changé. Ses colonnes ne sont pas encore lues : il peut en manquer dans ce tableau."
+"Give the report a title.": "Donnez un titre au rapport."
+"It will open on: {view}": "Il s'ouvrira sur : {view}"
+"Its groups, measures, filters, colour and axes go with it; not the period nor the parameters.": "Ses regroupements, mesures, filtres, couleur et axes sont repris, mais ni la période ni les paramètres."
+"Make the chart shown now the one this report opens on": "Ouvrir ce rapport sur le graphique affiché maintenant"
+"Open on this chart": "Ouvrir sur ce graphique"
+"Read the columns": "Lire les colonnes"
+"Runs the query, as *Test the SQL* does in the SQL tab": "Exécute la requête, comme *Tester le SQL* dans l'onglet SQL"
+"The SQL changed and does not run: see the SQL tab. This table may miss some of its columns.": "Le SQL a changé et ne s'exécute pas : voyez l'onglet SQL. Il peut manquer des colonnes dans ce tableau."
+"The chart readers see first.": "Le graphique que les lecteurs voient en premier."
+"The first measure is split, and each other one is a line over it. Off: none is split.": "La première mesure est séparée, chaque autre est une ligne par-dessus. Désactivé : aucune n'est séparée."
+"The page shows that chart. Change it on the page, then come back here.": "La page affiche ce graphique. Changez-le sur la page, puis revenez ici."
+"The report opens on: {view}": "Le rapport s'ouvre sur : {view}"
+"What changes is in the details: a date step, a filter, a colour or an axis.": "Le changement est dans les détails : un pas de temps, un filtre, une couleur ou un axe."
 "**Parameters**": "**Paramètres**"
 "**Periods**": "**Périodes**"
 ":{name} type": "Type de :{name}"
@@ -736,7 +750,6 @@
 "Required": "Obligatoire"
 "Running the query…": "Requête en cours…"
 "Sales by region": "Ventes par région"
-"Save the report, set its chart on its page, then *Edit*, *Chart* keeps it.": "Enregistrez le rapport, réglez son graphique sur sa page, puis *Modifier*, *Graphique* le conserve."
 "Saving takes these comments out of the file, their lines being written again:": "L'enregistrement retire ces commentaires du fichier, leurs lignes étant réécrites :"
 "Suggest an opening chart": "Proposer un graphique d'ouverture"
 "Test the SQL": "Tester le SQL"
@@ -757,7 +770,6 @@
 "Two date parameters readers pick as one period, such as *Last 7 days*. With a field, yamlboard applies the period to it: the SQL does not name the two": "Deux paramètres de date que l'on choisit comme une seule période, par exemple *7 derniers jours*. Avec un champ, yamlboard lui applique la période : le SQL ne nomme pas les deux"
 "Type to search": "Saisissez pour chercher"
 "Unsaved changes": "Modifications non enregistrées"
-"What readers see first. Set the chart on the page itself, then come here and keep it.": "Ce que l'on voit d'abord. Réglez le graphique sur la page elle-même, puis revenez ici pour le conserver."
 "Yes, discard it": "Oui, l'abandonner"
 "Your changes are not saved. The report stays as its file is.": "Vos modifications ne sont pas enregistrées. Le rapport reste tel que son fichier."
 "`:name` is a parameter. Write `cast(:name as date)`, not `:name::date`.": "`:name` est un paramètre. Écrivez `cast(:name as date)`, pas `:name::date`."
@@ -765,7 +777,6 @@
 "fields with no column left: {names}": "champs sans colonne : {names}"
 "id: {report} is another report's, in {file}": "id : {report} est celui d'un autre rapport, dans {file}"
 "new columns: {names}": "nouvelles colonnes : {names}"
-"title: give the report a title": "titre : donnez un titre au rapport"
 "{n} row": "{n} ligne"
 "{n} rows": "{n} lignes"
 
@@ -807,6 +818,8 @@
 "Apply": "Appliquer"
 "Change the values of this filter": "Modifier les valeurs de ce filtre"
 "Choose a value first, or remove the filter.": "Choisissez d'abord une valeur, ou retirez le filtre."
+"Not split by {field}: each card is one number.": "Pas de séparation par {field} : chaque carte est un seul nombre."
+"Not split by {field}: the slices are the groups.": "Pas de séparation par {field} : les parts sont les groupes."
 "(empty)": "(vide)"
 "2026-03-01 (the day), a..b": "2026-03-01 (ce jour), a..b"
 ":material/functions: **Measures**": ":material/functions: **Mesures**"
@@ -1092,6 +1105,9 @@
 "This year": "Cette année"
 "Yesterday": "Hier"
 "as of {time} {zone}": "à {time} {zone}"
+
+# unsaved.py
+":material/history: Your changes from before the page was reloaded are back. They are not saved yet.": ":material/history: Vos modifications d'avant le rechargement de la page sont revenues. Elles ne sont pas encore enregistrées."
 
 # url_state.py
 "period {name} is not offered": "la période {name} n'est pas proposée"

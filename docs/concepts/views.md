@@ -110,8 +110,8 @@ view:
 Each other measure is one line of the row group's own value: here the average over all the tickets of the month, asked
 of the database in a second query, not worked out from the categories' averages.
 
-- Off by default. On the page, *Split the first measure* turns it on, and in a dashboard chart's settings *Split the first
-  value*.
+- Off by default in the YAML. On the page, it turns itself on when a reader adds a measure to a chart that is split;
+  *Split the first measure* changes it. The same in a dashboard chart's settings (*Split the first value*).
 - Another measure can be an `area`, which leaves the parts under it their tooltip and their clicks. A `column` is drawn as
   a line.
 - In a 100% chart, the others are on the second axis whatever their `axis` says: the first one is a percentage.

@@ -441,6 +441,7 @@ def test_auto_refresh_draws_its_timer_only_when_on(app):
 def test_several_measures_are_drawn_unsplit(app):
     app.run()
     app.multiselect(key="sales:measures").set_value(["sum_amount", "count"]).run()
+    app.toggle(key="sales:split_first").set_value(False).run()
     assert not app.exception and not app.error
     sql = app.code[0].value
     assert 'AS "sum_amount"' in sql and 'AS "count"' in sql and '"region"' not in sql.split("GROUP BY")[1]
@@ -452,9 +453,29 @@ def test_several_measures_are_drawn_unsplit(app):
     assert app.info[0].value == "Pick a measure."
 
 
+def test_a_second_measure_leaves_the_split(app):
+    app.run()
+    app.multiselect(key="sales:measures").set_value(["sum_amount", "count"]).run()
+    cards = [m.value for m in app.main.markdown if m.value.startswith("**")]
+    assert cards[0] == "**Sum of Amount by Order date (week), split by Region, with Row count**"
+    app.toggle(key="sales:split_first").set_value(False).run()
+    app.multiselect(key="sales:measures").set_value(["sum_amount", "count", "max_amount"]).run()
+    assert app.toggle(key="sales:split_first").value is False  # turned off by hand: it stays off
+
+
+@pytest.mark.parametrize(("chart", "why"), [(ChartType.PIE, "Not split by Region: the slices are the groups."),
+                                            (ChartType.KPI, "Not split by Region: each card is one number.")])
+def test_a_chart_that_cannot_be_split_says_so(app, chart, why):
+    app.run()
+    assert why not in [c.value for c in app.caption]
+    app.selectbox(key="sales:chart").set_value(chart).run()
+    assert not app.exception and why in [c.value for c in app.caption]
+
+
 def test_the_chart_format_puts_a_measure_on_the_secondary_axis(app):
     app.run()
     app.multiselect(key="sales:measures").set_value(["sum_amount", "count"]).run()
+    app.toggle(key="sales:split_first").set_value(False).run()
     app.selectbox(key="sales:series_chart:count").set_value(ChartType.LINE).run()
     app.segmented_control(key="sales:series_axis:count").set_value(AxisSide.SECONDARY).run()
     app.selectbox(key="sales:axis:secondary:units").set_value(Units.THOUSANDS).run()

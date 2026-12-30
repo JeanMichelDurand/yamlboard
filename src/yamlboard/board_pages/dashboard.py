@@ -56,12 +56,14 @@ from yamlboard import (
     mailings,
     maps,
     propose_dialog,
+    report_editor,
     report_state,
     report_view,
     settings,
     theme,
     times,
     ui,
+    unsaved,
 )
 from yamlboard import query as q
 from yamlboard.board import (
@@ -130,6 +132,8 @@ if dashboards_dir() is None:
     st.info(tr("No folder of reports yet: import one on the Reports page."), icon=":material/folder_open:")
     st.stop()
 found, errors = board.dashboard_files()
+if not FRAMED:
+    report_editor.sync_unsaved()
 hidden = hidden_reports()  # access.yml: the reports this reader may not see
 if editing.enabled() and not FRAMED:  # whoever edits the files reads them: a chart left out here would be lost by saving
     hidden = set()
@@ -269,7 +273,7 @@ if dashboard:
     left_out = whole - len(dashboard.cells)
 
 # --- the page's state of this dashboard: its settings, variables and layout, as the reader changes them ----------
-P = f"dash:{dashboard.label}:{dashboard.sig}:" if dashboard else ""  # a copy of a file has its own state
+P = drafts.prefix(dashboard) if dashboard else ""
 
 
 def reset() -> None:
@@ -748,6 +752,14 @@ def change_view(cell: Cell, name: str, widget: str) -> None:
     state[P + "views"] = {**views, cell.key: {**views.get(cell.key, {}), name: value}}
 
 
+def change_measures(cell: Cell, widget: str, split_alone: bool) -> None:
+    """The measures picked. ``split_alone``: the chart showed one measure, split: it stays split beside a second one."""
+    change_view(cell, "measures", widget)
+    if split_alone and len(state[widget]) > 1:
+        views = state[P + "views"]
+        state[P + "views"] = {**views, cell.key: {**views[cell.key], "split_first": True}}
+
+
 def change_title(cell: Cell, widget: str) -> None:
     state[P + "titles"] = {**state.get(P + "titles", {}), cell.key: state[widget].strip() or None}
 
@@ -786,8 +798,10 @@ def chart_settings(cell: Cell) -> None:
         if plan.mode != "Gantt":
             offered = settings.measures(report)
             state[k + "e:measures"] = [m.alias for m in plan.measures]
-            st.multiselect(tr("Values"), list(offered), key=k + "e:measures", placeholder=tr("Pick a measure"), on_change=change_view,
-                           args=(cell, "measures", k + "e:measures"), format_func=charts.series_names(report, offered.values()).get,
+            split_alone = (len(plan.measures) == 1 and bool(plan.row and plan.column) and plan.row != plan.column
+                           and plan.mode == "Chart" and not (plan.kind.one_dimension or plan.kind.cards))
+            st.multiselect(tr("Values"), list(offered), key=k + "e:measures", placeholder=tr("Pick a measure"), on_change=change_measures,
+                           args=(cell, k + "e:measures", split_alone), format_func=charts.series_names(report, offered.values()).get,
                            help=tr("A pie or a donut shows the first one."))
         if plan.mode == "Chart" and plan.kind.cards:
             st.caption(tr("One number per value, over the whole period, and its change since the period before."))
@@ -803,6 +817,9 @@ def chart_settings(cell: Cell) -> None:
             pick(tr("Split by"), "column", plan.column,
                  [f.name for f in report.fields if f.groupable_columns and f.name != plan.row], tr("Nothing"), disabled=alone,
                  help=tr("One colour for each value. With several values shown, of the first one; not on a pie or a donut."))
+            split = plan.keys.get(f"{report.id}:col", report.view.columns[0] if report.view.columns else None)
+            if several and alone and split in report.field_map and split != plan.row:
+                st.caption(tr("Several measures: not split by {field}.", field=report.field_map[split].title))
     with st.expander(tr("Period and grain")):
         tune(cell, report, plan)
 
@@ -812,6 +829,7 @@ BESIDE = """<style>@media (min-width: 641px) { [data-testid="stColumn"]:has(> di
   position: sticky; top: 4rem; align-self: flex-start; max-height: calc(100vh - 5rem); overflow-y: auto; } }</style>"""
 
 if draft:
+    unsaved.say_back(unsaved.DASHBOARD)
     cannot = st.container()  # why there is no Save
     edit_head = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
     state.setdefault(P + "name", dashboard.name)
@@ -834,8 +852,10 @@ if draft:
         dashboard.colors))
     untouched = as_shown() == as_taken
     if untouched:
+        unsaved.drop(unsaved.DASHBOARD)
         save_slot.button(tr("Close"), key="dashboard:discard", on_click=forget)
     else:
+        drafts.keep_unsaved(len(as_shown()))
         with save_slot.popover(tr("Discard changes")):
             st.markdown(tr("Your changes are not saved. The dashboard goes back to what it was."))
             st.button(tr("Yes, discard them"), key="dashboard:discard", on_click=forget, type="primary")

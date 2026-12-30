@@ -18,10 +18,21 @@
 - **History of a report.** *History*, beside a report's title, says who changed it, when and why, from the Git history of its
   folder. Always there with `--edit`; for readers, start the board with `--history`: they then read the names and the messages of
   the report's commits. Email addresses are left out. See `docs/how-to/report-history.md`.
+- **The opening chart is chosen where you see it.** With `run --edit`, *Open on this chart* on a report's page makes the chart
+  shown the one it opens on, after showing both. The *Chart* tab of the report editor has the pickers too, also for a new
+  report. See `docs/how-to/edit-reports.md`.
+- **A reload no longer loses your edits.** The report editor and the dashboard editor open again on what was not saved. The
+  board keeps it in its memory for 12 hours; signing out deletes it. A change to a report or a dashboard that you propose
+  (`run --propose`) is not kept.
 
 ### Changed
 - **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A
   few lines of snippets that call each other could take all the memory. `yamlboard validate` names a report over a limit.
+- A measure added to a chart that is split keeps the split: *Split the first measure* turns itself on. The reports' files
+  and the saved views mean what they meant. When you change to a chart that takes no split (a pie, a donut, KPI cards), the page says why.
+- The report editor has the title and the description at its top. An empty title gives one message, beside its box.
+- The *Fields* tab of the report editor says when the SQL changed and its columns were not read, or differ, and has the buttons
+  that read them and match them.
 
 ## 1.15.0 (2026-12-31)
 

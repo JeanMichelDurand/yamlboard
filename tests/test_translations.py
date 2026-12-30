@@ -14,7 +14,7 @@ from yamlboard import board, charts, i18n, report_forms, settings, strict
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.engine import Workspace
-from yamlboard.schema import ReportError, parse_report
+from yamlboard.schema import ChartType, ReportError, parse_report
 
 APP = Path(board.__file__).parent / "app.py"
 ROWS = "(values (date '2026-01-05', 'North', 1), (date '2026-02-05', 'South', 2)) t(d, region, n)"
@@ -455,6 +455,7 @@ def _edit_button(at):
 def test_the_editor_in_french_changes_the_reports_own_texts(folder, opened, monkeypatch):
     monkeypatch.setenv("YAMLBOARD_EDIT", "1")
     at = opened("fr")
+    at.selectbox(key="sales:chart").set_value(ChartType.LINE).run()
     at.button(key=_edit_button(at)).click().run()
     title = next(t for t in at.text_input if t.key.startswith("yb:edit:title"))
     assert title.value == "Sales"
@@ -465,3 +466,35 @@ def test_the_editor_in_french_changes_the_reports_own_texts(folder, opened, monk
     saved = yaml.safe_load((folder / "sales.yml").read_text(encoding="utf-8"))
     assert saved["title"] == "Orders" and saved["translations"] == SALES["translations"]
     assert saved["description"] == SALES["description"] and saved["view"]["share"]["label"] == "Share of the north"
+
+
+def test_the_page_s_chart_is_kept_with_the_translations(folder, opened, monkeypatch):
+    """*Open on this chart*, by who reads the board in French: the file keeps its own texts, and the French ones."""
+    monkeypatch.setenv("YAMLBOARD_EDIT", "1")
+    at = opened("fr")
+    at.selectbox(key="sales:chart").set_value(ChartType.LINE)
+    at.session_state["yb:edit_opening"] = True
+    at.run()
+    at.session_state["yb:edit_opening"] = True
+    at.button(key="yb:edit_opening_save").click().run()
+    assert not at.exception and not at.error
+    saved = yaml.safe_load((folder / "sales.yml").read_text(encoding="utf-8"))
+    assert saved["view"]["chart"] == "line" and saved["view"]["share"]["label"] == "Share of the north"
+    assert {k: v for k, v in saved.items() if k != "view"} == {k: v for k, v in SALES.items() if k != "view"}
+
+
+def test_the_fields_matched_and_the_chart_picked_keep_the_translations(folder, opened, monkeypatch):
+    """*Match the fields to the SQL*, from the Fields tab, and the pickers of the Chart tab."""
+    monkeypatch.setenv("YAMLBOARD_EDIT", "1")
+    at = opened("fr")
+    at.button(key=_edit_button(at)).click().run()
+    area = at.text_area(key="yb:edit:sql:0")
+    area.input(area.value.replace("select *", "select *, 2 as extra")).run()
+    at.button(key="yb:edit_read").click().run()
+    at.button(key="yb:edit_columns_here").click().run()
+    next(w for w in at.selectbox if str(w.key).startswith("yb:edit:opening:chart:")).set_value(ChartType.LINE).run()
+    at.button(key="yb:edit_save").click().run()
+    assert not at.exception and not at.error
+    saved = yaml.safe_load((folder / "sales.yml").read_text(encoding="utf-8"))
+    assert [f["name"] for f in saved["result_columns"]] == ["d", "region", "n", "extra"] and saved["view"]["chart"] == "line"
+    assert saved["translations"] == SALES["translations"] and saved["title"] == "Sales"
