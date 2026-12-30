@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
+
 ## 1.10.0 (2026-12-30)
 
 ### Added
