@@ -36,7 +36,8 @@
             "field": "*",
             "aggregation": "count",
             "chart": null,
-            "axis": "primary"
+            "axis": "primary",
+            "good": null
           },
           "description": "The number checked; default: the row count"
         },
@@ -482,11 +483,12 @@
             "line",
             "area",
             "pie",
-            "donut"
+            "donut",
+            "kpi"
           ]
         },
         {
-          "pattern": "^\\s*([Cc][Oo][Ll][Uu][Mm][Nn]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Cc][Oo][Ll][Uu][Mm][Nn]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Cc][Oo][Ll][Uu][Mm][Nn]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Cc][Oo][Ll][Uu][Mm][Nn]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Bb][Aa][Rr]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Bb][Aa][Rr]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Bb][Aa][Rr]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Bb][Aa][Rr]|[Cc][Oo][Ll][Uu][Mm][Nn]-100|[Bb][Aa][Rr]-100|[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]_[Hh]|[Dd][Oo][Nn][Uu][Tt]|[Aa][Rr][Ee][Aa]|[Ll][Ii][Nn][Ee]|[Bb][Aa][Rr]|[Pp][Ii][Ee])\\s*$",
+          "pattern": "^\\s*([Cc][Oo][Ll][Uu][Mm][Nn]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Cc][Oo][Ll][Uu][Mm][Nn]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Cc][Oo][Ll][Uu][Mm][Nn]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Cc][Oo][Ll][Uu][Mm][Nn]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Bb][Aa][Rr]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Bb][Aa][Rr]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Bb][Aa][Rr]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Bb][Aa][Rr]|[Cc][Oo][Ll][Uu][Mm][Nn]-100|[Bb][Aa][Rr]-100|[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]_[Hh]|[Dd][Oo][Nn][Uu][Tt]|[Aa][Rr][Ee][Aa]|[Ll][Ii][Nn][Ee]|[Bb][Aa][Rr]|[Kk][Pp][Ii]|[Pp][Ii][Ee])\\s*$",
           "type": "string"
         }
       ],
@@ -530,6 +532,15 @@
       ],
       "title": "Column",
       "type": "object"
+    },
+    "Compare": {
+      "description": "What the KPI cards compare their numbers with.",
+      "enum": [
+        "previous",
+        "none"
+      ],
+      "title": "Compare",
+      "type": "string"
     },
     "Condition": {
       "additionalProperties": false,
@@ -1435,6 +1446,15 @@
       "title": "GanttDef",
       "type": "object"
     },
+    "Good": {
+      "description": "The way a measure's change is good: what a KPI card's colour says.",
+      "enum": [
+        "up",
+        "down"
+      ],
+      "title": "Good",
+      "type": "string"
+    },
     "Grain": {
       "anyOf": [
         {
@@ -1539,6 +1559,18 @@
         "target"
       ],
       "title": "GraphDef",
+      "type": "object"
+    },
+    "KpiDef": {
+      "description": "How the KPI cards of a view compare their numbers (`chart: kpi`).",
+      "properties": {
+        "compare": {
+          "$ref": "#/$defs/Compare",
+          "default": "previous",
+          "description": "`previous`: the change since the period before; `none`: the numbers alone"
+        }
+      },
+      "title": "KpiDef",
       "type": "object"
     },
     "LinkHeaderPaging": {
@@ -1718,6 +1750,18 @@
           ],
           "default": "primary",
           "description": "The value axis it is drawn on"
+        },
+        "good": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Good"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a KPI card, the way that is good, `up` or `down`: its change is green that way, red the other; none: grey"
         },
         "uniqueName": {
           "description": "The older name of `field`",
@@ -2827,7 +2871,8 @@
               "field": "*",
               "aggregation": "count",
               "chart": null,
-              "axis": "primary"
+              "axis": "primary",
+              "good": null
             }
           ],
           "description": "The measures shown; several: not split",
@@ -2962,6 +3007,13 @@
           ],
           "default": null,
           "description": "A line over the columns: the share of some values of the split field"
+        },
+        "kpi": {
+          "$ref": "#/$defs/KpiDef",
+          "default": {
+            "compare": "previous"
+          },
+          "description": "How KPI cards compare (`chart: kpi`)"
         }
       },
       "title": "View",
@@ -3536,7 +3588,8 @@
             "aggregation": "count",
             "axis": "primary",
             "chart": null,
-            "field": "*"
+            "field": "*",
+            "good": null
           }
         ],
         "chart": "column",
@@ -3548,7 +3601,10 @@
         "trim_empty": false,
         "sort_by_value": false,
         "axes": {},
-        "share": null
+        "share": null,
+        "kpi": {
+          "compare": "previous"
+        }
       },
       "description": "What the report opens on"
     },

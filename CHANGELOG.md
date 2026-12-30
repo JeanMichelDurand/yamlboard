@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **KPI cards.** `chart: kpi` shows each measure as one number over the whole period, and its change since the period
+  before, on a report and in a dashboard cell. A measure's `good: up` or `good: down` colours its change. See
+  `docs/concepts/views.md`.
 - **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
   lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
   `docs/concepts/views.md`.

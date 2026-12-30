@@ -37,6 +37,7 @@ from yamlboard import (
     editing,
     gantt,
     graphs,
+    kpi,
     logs,
     maps,
     report_state,
@@ -71,7 +72,8 @@ CUSTOM = settings.CUSTOM
 HEIGHT_STEPS = (150, 200, 250, 320, 400, 500, 600, 800, 1000, 1200)  # within dashboards.HEIGHTS
 VALUES_LIMIT = 500  # the values a variable offers, from each report that has its field
 CHART_NAMES = {ChartType.COLUMN_STACKED: "Stacked column", ChartType.BAR_STACKED: "Stacked bar",
-               ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar"}
+               ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar",
+               ChartType.KPI: "KPI cards"}
 
 
 UNSET = "\0unset"  # a choice left to the next level down: a selectbox shows a None option as no choice at all
@@ -477,7 +479,7 @@ def arrange() -> None:
     """The editor, and what the reader did in it since the last run into the page's state."""
     cards = [dashboard_editor.Card(str(c.key), title_of(c), kind_of(c, r) if (r := cell_report(c)) else "", c.width,
                                    c.height, note=twin(r) if r else "") for c in layout()]
-    offered = [dashboard_editor.Card(f"report:{r.id}", r.title, r.view.chart.value if r.view.rows else "", note=twin(r))
+    offered = [dashboard_editor.Card(f"report:{r.id}", r.title, r.view.chart.value if r.view.charted else "", note=twin(r))
                for r in sorted(ws.reports.values(), key=lambda r: (bool(r.deprecated), r.title.casefold())) if r.active]
     picked = state.get(P + "selected")
     given = dashboard_editor.Layout(state[P + "columns"], tuple(cards), state[P + "height"],
@@ -589,6 +591,9 @@ def chart_settings(cell: Cell) -> None:
                            args=(cell, "measures", k + "e:measures"), format_func=lambda a: measure_label(report, offered[a]),
                            help="A pie or a donut shows the first one.")
         if plan.mode == "Chart":
+            if plan.kind.cards:
+                st.caption("One number per value, over the whole period, and its change since the period before.")
+                return
             pick("Group by", "row", plan.row, [f.name for f in report.fields if f.groupable_rows], "Nothing: the total")
             alone = plan.kind.one_dimension or len(plan.measures) > 1
             pick("Split by", "column", plan.column,
@@ -796,6 +801,10 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
                            limit=q.MAX_GROUPS + 1, columns_map=cmap)
         df = fetch(p.place, stmt.sql, stmt.binds, p.report.cache)
+        if p.plan.kind.cards:
+            return df, {"was": kpi.compare(
+                p.report, dialect, ws.url(p.report), p.params, p.plan.filters, p.plan.shown, cmap,
+                lambda at, s: fetch(at, s.sql, s.binds, p.report.cache), DB_ERRORS)}
         spans = {}
         if p.plan.hide_partial:
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
@@ -903,6 +912,10 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         st.caption(f":material/warning: The first {q.MAX_GROUPS:,} groups only: pick a coarser grain.")
     df = df.head(q.MAX_GROUPS)
     df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown})
+    if plan.kind.cards:
+        with st.container(height=p.height, border=False):
+            kpi.show(report, plan.shown, kpi.values(df, plan.shown), spans["was"], plan.fmt)
+        return None
     if not rows:
         if columns:
             st.info("This view has no row group: no chart.", icon=":material/bar_chart:")
