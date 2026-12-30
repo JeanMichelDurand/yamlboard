@@ -557,7 +557,7 @@ def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
     start = time.perf_counter()
     try:
         if sql := dialect.limit_transaction(seconds):
-            con.exec_driver_sql(sql)
+            con.exec_driver_sql(sql).close()
         yield
     except TimeLimit:
         raise

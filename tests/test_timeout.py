@@ -9,6 +9,7 @@ from pathlib import Path
 import duckdb
 import pytest
 import yaml
+from sqlalchemy import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
 from tests.conftest import db_url
@@ -113,6 +114,29 @@ def test_postgresql_limits_the_transaction_only():
     assert run(engine_for(db_url("postgres")), shown)["t"].tolist() == ["0"]
 
 
+@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.db(n)) for n in ("postgres", "mariadb")])
+def test_a_lower_limit_of_the_connection_stays(name):
+    """As set on the account: the session starts with it. Its message is the database's, which knows its seconds."""
+    def url(seconds):
+        full = make_url(db_url(name))
+        if name == "postgres":
+            option = {"options": f"-c statement_timeout={seconds}s"}
+        elif full.get_backend_name() == "mysql":
+            option = {"init_command": f"SET max_execution_time = {seconds * 1000}"}
+        else:
+            option = {"init_command": f"SET max_statement_time = {seconds}"}
+        return full.update_query_dict(option).render_as_string(hide_password=False)
+
+    slow = q.Statement(SLOW[name], {})
+    start = time.perf_counter()
+    with pytest.raises(DB_ERRORS) as failed:
+        run(engine_for(LimitedUrl(url(1), 30)), slow)
+    assert 1 <= time.perf_counter() - start < 10
+    assert not isinstance(failed.value, TimeLimit) and "30 s" not in error_text(failed.value)
+    with pytest.raises(TimeLimit, match="stopped after 1 s"):
+        run(engine_for(LimitedUrl(url(60), 1)), slow)
+
+
 def test_the_wait_for_a_duckdb_file_does_not_count(tmp_path):
     engine = engine_for(LimitedUrl(f"duckdb:///{tmp_path / 'w.duckdb'}", 1))
     failed, got = [], []
@@ -135,8 +159,8 @@ def test_the_wait_for_a_duckdb_file_does_not_count(tmp_path):
 
 
 class _Connection:
-    def __init__(self, version="8.4.0"):
-        self.sent, self.version, self.description = [], version, None
+    def __init__(self, version="8.4.0", limit=0):
+        self.sent, self.version, self.limit, self.description = [], version, limit, None
         self._client = types.SimpleNamespace(default_query_job_config=types.SimpleNamespace())
 
     def cursor(self):
@@ -147,7 +171,7 @@ class _Connection:
         self.description = [("v",)] if sql.startswith("SELECT") else None
 
     def fetchone(self):
-        return (self.version,)
+        return (self.limit if "@@" in self.sent[-1] else self.version,)
 
     def close(self):
         pass
@@ -156,14 +180,23 @@ class _Connection:
 @pytest.mark.parametrize(("name", "version", "sent"), [
     ("snowflake", "", ["ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30"]),
     ("databricks", "", ["SET STATEMENT_TIMEOUT = 30"]),
-    ("mariadb", "11.4.2-MariaDB", ["SELECT version()", "SET SESSION max_statement_time = 30"]),
-    ("mysql", "8.4.0", ["SELECT version()", "SET SESSION max_execution_time = 30000"]),
+    ("mariadb", "11.4.2-MariaDB", ["SELECT version()", "SELECT @@max_statement_time",
+                                  "SET SESSION max_statement_time = 30"]),
+    ("mysql", "8.4.0", ["SELECT version()", "SELECT @@max_execution_time",
+                        "SET SESSION max_execution_time = 30000"]),
     ("postgresql", "", []), ("duckdb", "", []), ("sqlite", "", []),
 ])
 def test_the_session_is_told_its_limit(name, version, sent):
     connection = _Connection(version)
     for_name(name).limit_connection(connection, 30)
     assert connection.sent == sent
+
+
+@pytest.mark.parametrize(("limit", "sets"), [(0, True), (20000, False), (30000, True), (60000, True)])
+def test_mysqls_lower_limit_is_left_alone(limit, sets):
+    connection = _Connection("8.4.0", limit)
+    for_name("mysql").limit_connection(connection, 30)
+    assert any(s.startswith("SET") for s in connection.sent) is sets
 
 
 def test_the_driver_is_told_its_limit():

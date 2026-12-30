@@ -47,7 +47,10 @@ query, under its run id, and what the database said.
 | SQL Server, Azure SQL | the query timeout of `pyodbc` | no |
 
 - The time to open the connection does not count, nor the wait for a DuckDB file's other queries, which run one at a time.
-- The limit replaces one set on the account or in the URL, a lower one too.
+- On PostgreSQL, MariaDB and MySQL, a lower limit already set on the account, on the server or in the URL stays, and the
+  reader then sees the database's own message. On Snowflake, one set on the warehouse stays when it is lower, but one set
+  on the account or the user is replaced; on Databricks, `timeout` replaces the warehouse's and the workspace's, lower
+  ones too: write it no higher than theirs.
 - A report that [joins several datasources](join-datasources.md) applies each one's limit to its source. The SQL that joins
   the rows gets the longest of them.
 - An API has [its own `timeout` and `total_timeout`](rest-api.md).
