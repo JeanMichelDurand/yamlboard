@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from decimal import Decimal
 from pathlib import Path
 
 import pandas as pd
@@ -16,10 +17,11 @@ from tests.conftest import EXAMPLES
 from tests.test_app import APP
 from yamlboard import chart_table, charts, theme, ui
 from yamlboard import query as q
-from yamlboard.schema import Aggregation, Grain, load_report
+from yamlboard.schema import Aggregation, ChartType, Grain, load_report
 
 SALES = load_report(EXAMPLES / "sales.yml")
 AMOUNT = q.Measure("amount", Aggregation.SUM)
+KINDS = {k.name.lower(): k.value for k in ChartType}
 ICON = re.compile(r":material/\w+:(?: \d+)?")  # an icon alone, or with a count
 
 
@@ -44,6 +46,37 @@ def test_a_table_writes_the_data_as_text():
     text = chart_table.html(pd.DataFrame([["<script>x</script>", 1]], columns=["<b>a</b>", "n"]), 'by "<i>"')
     assert "<script>" not in text and "<b>" not in text and "<i>" not in text and "&lt;script&gt;" in text
     assert text.count('scope="col"') == 2 and 'aria-label="by &quot;&lt;i&gt;&quot;"' in text
+
+
+@pytest.mark.parametrize(("value", "text"), [
+    (0.0000001, "1e-07"), (0.1 + 0.2, "0.3"), (1234567890123.5, "1234567890123.5"), (12345.678, "12345.678"), (3.0, "3"),
+    (-0.000123456789012345, "-0.000123456789012345"), (1e21, "1e+21"), (float("inf"), "inf"), (float("nan"), "(empty)"),
+    (Decimal("0.0000001"), "1E-7"), (12345678901234567890, "12345678901234567890"), (True, "True"), (None, "(empty)"),
+])
+def test_a_table_writes_a_number_as_precisely_as_the_chart(value, text):
+    assert f">{text}</td>" in chart_table.html(pd.DataFrame({"n": pd.Series([value], dtype=object)}), "t")
+
+
+COUNT = q.Measure()
+SPLIT = pd.DataFrame({"region": ["N", "N", "S", None], "channel": ["a", "b", "a", "a"], AMOUNT.alias: [1.0, 3.0, 5.0, 2.0],
+                      COUNT.alias: [1, 1, 3, 2]})
+BY = [q.Group("region"), q.Group("channel")]
+
+
+@pytest.mark.parametrize(("kind", "groups", "shares"), [
+    ("column_percent", BY, [25.0, 75.0, 100.0, 100.0]), ("bar_percent", BY, [25.0, 75.0, 100.0, 100.0]),
+    ("column_stacked", BY, [25.0, 75.0, 100.0, 100.0]), ("area", BY, [25.0, 75.0, 100.0, 100.0]),
+    ("pie", BY[:1], [9.1, 27.3, 45.5, 18.2]), ("column", BY, None), ("line", BY, None), ("column_stacked", BY[:1], None),
+])
+def test_a_table_has_the_shares_its_chart_shows(kind, groups, shares):
+    out = chart_table.numbers(SPLIT, SALES, groups, [AMOUNT], ChartType(KINDS[kind]))
+    assert (out["Sum of Amount (%)"].tolist() if shares else "Sum of Amount (%)" in out) == (shares or False)
+    assert out["Sum of Amount"].tolist() == [1.0, 3.0, 5.0, 2.0]  # and the amounts
+
+
+def test_the_shares_of_several_measures_are_of_their_columns():
+    out = chart_table.numbers(SPLIT[:3], SALES, BY[:1], [AMOUNT, COUNT], ChartType.COLUMN_PERCENT)
+    assert out["Sum of Amount (%)"].tolist() == [50.0, 75.0, 62.5] and out["Row count (%)"].tolist() == [50.0, 25.0, 37.5]
 
 
 def test_two_columns_of_the_same_title_are_both_written():

@@ -867,7 +867,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             card_header(heading, ("Whole period" if kind and kind.cards else f"{groups:,} groups")
                         + (f" · {len(filters)} filters" if filters else "") + (f" · {hidden:,} partial hidden" if hidden else ""), table,
                         "aggregate", st, chart_tools if charted else None, view="Chart" if "Chart" in modes else None,
-                        table=chart_table.numbers(chart_df, report, rows + columns, shown) if charted else None)
+                        table=chart_table.numbers(chart_df, report, rows + columns, shown, kind, fmt) if charted else None)
             if truncated:
                 st.warning(f"More than {q.MAX_GROUPS:,} groups: showing the first {q.MAX_GROUPS:,}. "
                            "Use a coarser grain or a filter.", icon=":material/warning:")

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
@@ -12,16 +13,45 @@ import pandas as pd
 
 from yamlboard import charts
 from yamlboard import query as q
-from yamlboard.schema import EMPTY, Report
+from yamlboard.schema import EMPTY, AxisSide, ChartFormat, ChartType, Report
 
 ROWS = 500  # at most, written into the page: past that, the download has them all
 
 
-def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measures: Sequence[q.Measure]) -> pd.DataFrame:
-    """An aggregate result under the titles its chart shows, a period as the chart writes it; the share line, last."""
+def _shares(df: pd.DataFrame, kind: ChartType, groups: Sequence[q.Group], measures: Sequence[q.Measure],
+            fmt: ChartFormat) -> dict[str, pd.Series]:
+    """The percentages ``kind`` draws or tells, by measure: of the whole for a slice; of its row group for a value of a
+    100% chart, and of a stacked or an area one that is split (``charts._with_share``). Measures drawn as columns add up
+    with those on the same axis (``charts._combo``)."""
+    if not groups:
+        return {}
+    values = {m.alias: pd.to_numeric(df[m.alias]) for m in measures}
+    if kind.one_dimension:
+        return {a: 100 * v / v.sum() for a, v in values.items()}
+    split = len(groups) > 1
+    if not (kind in charts.PERCENT or (split and (kind.stacked or kind is ChartType.AREA))):
+        return {}
+    if not charts.several(kind, measures):
+        return {a: 100 * v / v.groupby(df[groups[0].field], dropna=False).transform("sum") for a, v in values.items()}
+    drawn = charts.marks(kind, measures, fmt)
+    bars = [a for a in values if drawn[a] in (ChartType.COLUMN, ChartType.BAR)]
+    sides = {a: fmt.axis_of(a) for a in values}
+    if len(set(sides.values())) < 2:
+        sides = dict.fromkeys(values, AxisSide.PRIMARY)
+    return {a: 100 * values[a] / sum(values[b].fillna(0) for b in bars if sides[b] is sides[a]) for a in bars}
+
+
+def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measures: Sequence[q.Measure],
+            kind: ChartType = ChartType.COLUMN, fmt: ChartFormat | None = None) -> pd.DataFrame:
+    """An aggregate result under the titles its chart shows, a period as the chart writes it; each measure of a ``kind``
+    chart that draws shares with its percentage, and the share line, last."""
     fields = report.field_map
     columns = [(fields[g.field].title, charts._text(df[g.field], fields[g.field].type.temporal, g.grain)) for g in groups]
-    columns += [(charts.measure_label(report, m), df[m.alias]) for m in measures]
+    shares = _shares(df, kind, groups, measures, fmt or ChartFormat())
+    for m in measures:
+        columns.append((charts.measure_label(report, m), df[m.alias]))
+        if m.alias in shares:
+            columns.append((f"{charts.measure_label(report, m)} (%)", shares[m.alias].round(1)))
     if charts.LINE in df:
         name = next(iter(df[charts.LINE_NAME].dropna()), "Share")
         columns.append((f"{name} (%)", df[charts.LINE].round(1)))
@@ -30,17 +60,28 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
     return out
 
 
+def _text(value: Any) -> str:
+    """A value of the table. A float has 15 significant digits: all that it surely holds, and at least those of the
+    chart's tooltip (Vega writes 12 of them, Plotly every one, 0.30000000000000004 included: Chromium, 2026-12-30)."""
+    from yamlboard.sort_table import _cell
+
+    value = value.item() if hasattr(value, "item") else value
+    if isinstance(value, float) and not math.isnan(value):
+        return str(int(value)) if value.is_integer() and abs(value) < 1e15 else f"{value:.15g}"
+    text = _cell(value, None, False)
+    return EMPTY if text is None else text
+
+
 def html(df: pd.DataFrame, name: str) -> str:
     """``df`` as an HTML table named ``name``: every text escaped, one row a line, numbers on the right."""
-    from yamlboard.sort_table import cells, is_number
+    from yamlboard.sort_table import is_number
 
     shown = df.head(ROWS)
     right = [is_number(shown.iloc[:, i]) for i in range(shown.shape[1])]
     align = [' style="text-align: right"' if r else ' style="text-align: left"' for r in right]
     head = "".join(f'<th scope="col"{a}>{escape(str(c))}</th>' for c, a in zip(shown.columns, align, strict=True))
-    unique = shown.set_axis([str(i) for i in range(shown.shape[1])], axis=1)  # two columns may have the same title
-    body = "".join("<tr>" + "".join(f"<td{a}>{escape(EMPTY if v is None else v)}</td>" for v, a in zip(row, align, strict=True))
-                   + "</tr>" for row in cells(unique))
+    body = "".join("<tr>" + "".join(f"<td{a}>{escape(_text(v))}</td>" for v, a in zip(row, align, strict=True)) + "</tr>"
+                   for row in shown.itertuples(index=False, name=None))
     return (f'<div class="yb-table" tabindex="0" role="region" aria-label="{escape(name)}"><table><caption>{escape(name)}'
             f"</caption><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
 

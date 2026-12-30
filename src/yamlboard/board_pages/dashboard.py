@@ -1020,7 +1020,8 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
     if len(df) > q.MAX_BARS:
         st.warning(f"More than {q.MAX_BARS:,} rows: showing the first {q.MAX_BARS:,} to start. Add a filter.",
                    icon=":material/warning:")
-    bars = gantt.bars(df.head(q.MAX_BARS), p.report, times.now())
+    df = df.head(q.MAX_BARS)
+    bars = gantt.bars(df, p.report, times.now())
     roles = {f"yb_{r}": getattr(p.report.gantt, r) for r in type(p.report.gantt).model_fields}
     offer_table(p, chart_table.titled(df, {c: p.report.field_map[n].title for c, n in roles.items() if n}), dashboards.chart_title(p.plan, p.report))
     if len(bars.rows):
@@ -1047,7 +1048,7 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
                                    graphs.link_texts(edges.head(q.MAX_EDGES), weighted, number))
     kinds = graphs.report_kinds(shown, p.report, p.plan.colors)
     g, label = p.report.graph, measure_label(p.report, m)
-    offer_table(p, chart_table.titled(edges, {"yb_source": p.report.field_map[g.source].title, "yb_target": p.report.field_map[g.target].title,
+    offer_table(p, chart_table.titled(edges.head(q.MAX_EDGES), {"yb_source": p.report.field_map[g.source].title, "yb_target": p.report.field_map[g.target].title,
                                               "yb_m": label}), f"{label} by link")
     st.graphviz_chart(graphs.dot(shown, graph, kinds, weighted, number), width="stretch", height=p.height - graphs.CAPTION)
     found = f"more than {q.MAX_EDGES:,}" if len(edges) > q.MAX_EDGES else f"{len(edges):,}"
@@ -1128,7 +1129,7 @@ def draw(p: Pending, future: Future) -> list[tuple[str, list[str]]] | None:
     mine = plan.colors.get(dim or charts.SERIES)
     over = charts.over_palette(report, plan.shown[1:], charts.palette(report, dim, values, mine).values(),
                                plan.colors.get(charts.MEASURE)) if plan.kept else {}
-    offer_table(p, chart_table.numbers(df, report, rows + columns, plan.shown), dashboards.chart_title(plan, report))
+    offer_table(p, chart_table.numbers(df, report, rows + columns, plan.shown, plan.kind, plan.fmt), dashboards.chart_title(plan, report))
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                       color and color.grain, mine, fmt=plan.fmt, measure_colors=over,
                       legend_width=p.width, height=p.height,
