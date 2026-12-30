@@ -13,9 +13,11 @@ from html import escape
 
 from yamlboard.channels import Message
 from yamlboard.dashboard_figures import Panel
+from yamlboard.formats import SIGNS
 from yamlboard.i18n import language, tr
 
 _FONT = "font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif"
+_MONEY = re.compile(rf"^([+-]?)(?:{'|'.join(re.escape(s) for s in SIGNS.values())}|[A-Z]{{3}}(?=\u00a0))\s?")  # before a number
 _CELL = "padding:4px 10px;border-bottom:1px solid #dde4ec"
 
 
@@ -93,7 +95,7 @@ def _section(p: Panel) -> str:
 def _numeric(p: Panel) -> list[bool]:
     """Which columns hold numbers, by what they show."""
     def number(text: str) -> bool:
-        return text == "–" or any(c.isdigit() for c in text[:2])
+        return text == "–" or any(c.isdigit() for c in _MONEY.sub("", text)[:2])
 
     return [i > 0 and all(number(r[i]) for r in p.rows) for i in range(len(p.header))]
 

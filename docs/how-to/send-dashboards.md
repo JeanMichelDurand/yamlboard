@@ -46,7 +46,11 @@ The board never needs `SMTP_PASSWORD`: it sends nothing itself.
 ## On the board
 
 *Send this dashboard* (the envelope), beside a dashboard's name: once, every day, Monday to Friday, every week or every
-month, at an hour in UTC. The same place lists what you send and what others send you, each with a *Stop* button.
+month, at an hour of the board's [time zone](time-zone.md), UTC without one. The same place lists what you send and what others send you, each with a *Stop* button.
+
+A message keeps the zone it was asked in, and the list says which: *every day at 07:00 New York*. When a board gets a time zone, those asked for before
+stay at their hour in UTC. To move one, stop it and ask for it again. On the day the clocks change, a message whose hour is skipped leaves as
+the clock jumps, and one whose hour comes twice leaves once, at the first.
 
 | Who | To themselves | To others |
 |---|---|---|

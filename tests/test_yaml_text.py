@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from yamlboard import access, channels, cli, engine, import_cmd, schema, theme, yaml_text
+from yamlboard import access, channels, cli, engine, import_cmd, region, schema, theme, yaml_text
 
 APP = Path(cli.__file__).with_name("app.py")
 PASSWORD = "Zq7wvXk9"  # invented; its two halves are looked for too
@@ -80,6 +80,7 @@ FILES = {
     "channels.yml": lambda p: channels.load(p),
     "access.yml": lambda p: access.load(p.parent),
     "theme.yml": lambda p: theme.load(p),
+    "board.yml": lambda p: region.load(p.parent),
     "r.yml": lambda p: schema.load_report(p),
     "snippets/sources.yml": lambda p: schema.shared_sources(schema.sn.shared(p.parents[1])),
     "import.yml": lambda p: import_cmd._document(p, p.read_text("utf-8")),
@@ -111,7 +112,7 @@ def test_a_rule_that_does_not_fit(tmp_path, text):
     quiet(whole(e.value))
 
 
-@pytest.mark.parametrize("name", ["datasources.yml", "channels.yml", "access.yml", "theme.yml", "r.yml", "snippets/sources.yml"])
+@pytest.mark.parametrize("name", ["datasources.yml", "channels.yml", "access.yml", "theme.yml", "board.yml", "r.yml", "snippets/sources.yml"])
 @pytest.mark.parametrize("fmt", ["text", "github"])
 @pytest.mark.parametrize("command", ["validate", "check", "test", "alert"])
 def test_the_commands(tmp_path, capsys, name, fmt, command):
@@ -130,7 +131,7 @@ def test_the_commands(tmp_path, capsys, name, fmt, command):
         assert "mapping values are not allowed here, line 2" in out
 
 
-@pytest.mark.parametrize("name", ["datasources.yml", "access.yml", "theme.yml", "r.yml", "snippets/sources.yml", "channels.yml"])
+@pytest.mark.parametrize("name", ["datasources.yml", "access.yml", "theme.yml", "board.yml", "r.yml", "snippets/sources.yml", "channels.yml"])
 def test_the_board(tmp_path, monkeypatch, caplog, capfd, name):
     import streamlit as st
     from streamlit.testing.v1 import AppTest

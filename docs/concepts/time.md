@@ -7,6 +7,9 @@ description: "How yamlboard handles dates and times: ISO-8601 in UTC everywhere,
 
 ## UTC and ISO-8601
 
+This is how a board counts unless its `board.yml` sets a [time zone](../how-to/time-zone.md). With one, instants are still bound and
+kept in UTC; days, weeks, months and "today" are counted there.
+
 The backend works in UTC only, and every date or time it accepts is ISO-8601. The board labels its date pickers
 *(UTC)*; the same holds for the library and the command line.
 
@@ -37,7 +40,7 @@ allowed. With `grains: all`:
 | longer | year |
 
 Periods are counted on the calendar, not by length (60 days from mid-January touch 3 months), and weeks are ISO
-weeks, Monday to Sunday. The period shown is the report's date range on that field (`ranges` with its `field`),
+weeks, Monday to Sunday, unless the board's [`board.yml`](../how-to/region.md) says another first day. The period shown is the report's date range on that field (`ranges` with its `field`),
 else its range written in the SQL, narrowed by a *between* or a *period* filter on the field. With no such range, the default is
 the `view` grain, else the field's first grain. On the board, a new period resets the grain to its default; a grain
 a reader picks holds until then.

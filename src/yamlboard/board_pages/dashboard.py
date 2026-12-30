@@ -41,6 +41,7 @@ from yamlboard import (
     drafts,
     editing,
     embedding,
+    formats,
     gantt,
     graphs,
     html_dashboard,
@@ -53,6 +54,7 @@ from yamlboard import (
     mailings,
     maps,
     report_state,
+    report_view,
     settings,
     theme,
     times,
@@ -307,7 +309,7 @@ def days_of(values: Sequence[Any]) -> tuple[date, ...]:
 def init() -> None:
     """The dashboard's state as its file says it, for what the page does not hold yet."""
     d = dashboard
-    today = times.today()
+    today = times.today(board.zone())
     state.setdefault(P + "only_theirs", only_theirs)
     state.setdefault(P + "columns", d.columns)
     state.setdefault(P + "height", d.height)
@@ -671,7 +673,7 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
         st.selectbox(tr("Period"), [UNSET, *offered, CUSTOM], key=k + "period", **KEEP,
                      format_func=lambda n: period_name(n, tr("The dashboard's")))
         if state.get(k + "period") == CUSTOM:
-            st.date_input(tr("From – to (UTC)"), key=k + "dates", **KEEP)
+            st.date_input(tr("From – to ({zone})", zone=times.place(board.zone())), key=k + "dates", **board.formats_of_board().date_box, **KEEP)
     offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
     grains = sorted(offered_grains, key=list(Grain).index)
     if grains and plan.mode not in ("Gantt", "Graph"):  # its bars run from day to day; links have no date
@@ -837,7 +839,7 @@ bar.selectbox(tr("Period"), [UNSET, *times.PERIODS, CUSTOM], key=P + "period", w
               format_func=lambda n: period_name(n, tr("Each chart's own")),
               help=tr("For every chart, but those with a period of their own (:material/tune:)."))
 if state[P + "period"] == CUSTOM:
-    bar.date_input(tr("From – to (UTC)"), key=P + "dates", width=220, **KEEP)
+    bar.date_input(tr("From – to ({zone})", zone=times.place(board.zone())), key=P + "dates", width=220, **board.formats_of_board().date_box, **KEEP)
 bar.selectbox(tr("Grain"), [UNSET, *Grain], key=P + "grain", width=150, **KEEP,
               format_func=lambda g: grain_name(g, tr("Each chart's own")),
               help=tr("Of every chart's date fields, but those with a grain of their own (:material/tune:)."))
@@ -845,7 +847,7 @@ for name in state[P + "vars"]:
     with shown_errors():
         if is_date(name):
             state.setdefault(P + f"var:{name}", ())
-            bar.date_input(f"{plain(fields.get(name, name))} (UTC)", key=P + f"var:{name}", width=240, **KEEP,
+            bar.date_input(f"{plain(fields.get(name, name))} ({times.place(board.zone())})", key=P + f"var:{name}", width=240, **board.formats_of_board().date_box, **KEEP,
                            help=tr("One date picker for every chart whose report has this field, from the first day "
                                 "to the last, in place of its own filter on it. Empty: not filtered."))
         else:
@@ -1040,7 +1042,7 @@ def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
     offer_table(p, chart_table.titled(cells, {c: known(t) for c, t in maps.TABLE.items()}), tr("{measure} by place", measure=label))
     maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:c{p.key}:map",
                    color=report.view.color or theme.series()[0], signature=info["signature"], height=p.height,
-                   points=info["points"], value_label="" if m.field == "*" else report.field_map[m.field].title)
+                   points=info["points"], value_label="" if m.field == "*" else report.field_map[m.field].title, fm=formats.of(report))
 
 
 def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
@@ -1050,7 +1052,8 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
     df = df.head(q.MAX_BARS)
     bars = gantt.bars(df, p.report, times.now())
     roles = {f"yb_{r}": getattr(p.report.gantt, r) for r in type(p.report.gantt).model_fields}
-    offer_table(p, chart_table.titled(df, {c: p.report.field_map[n].title for c, n in roles.items() if n}), dashboards.chart_title(p.plan, p.report))
+    spans = {c: p.report.field_map[n] for c, n in roles.items() if n}
+    offer_table(p, chart_table.titled(report_view.by_clock(df, spans), {c: f.title for c, f in spans.items()}), dashboards.chart_title(p.plan, p.report))
     if len(bars.rows):
         chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height,
                                 key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:gantt"))
@@ -1069,7 +1072,7 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
     edges = q.numbers(p.report, edges, [m], ["yb_m"])
     kept = {k: p.plan.keys.get(f"{rid}:graph_{k}") for k in ("wrap", "decimals", "number_style")}  # the saved view's
     number = NumberFormat(NumberFormat.decimals if kept["decimals"] is None else kept["decimals"],
-                          kept["number_style"] or NumberFormat.style)
+                          kept["number_style"] or formats.of(p.report).numbers or NumberFormat.style)
     graph = p.report.graph if kept["wrap"] is None else p.report.graph.model_copy(update={"wrap": kept["wrap"] or None})
     weighted = graphs.weighted(edges, m)
     shown, graph = graphs.readable(edges.head(q.MAX_EDGES), graph, (p.width / 96, (p.height - graphs.CAPTION) / 96),
@@ -1090,7 +1093,7 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
 def offer_table(p: Pending, df: pd.DataFrame, name: str) -> None:
     """The chart's numbers behind the *Table* icon of its cell."""
     if p.table is not None and len(df):
-        chart_table.button(p.table, df, name, f"dashboard:{p.dashboard}:c{p.key}:table")
+        chart_table.button(p.table, df, name, f"dashboard:{p.dashboard}:c{p.key}:table", formats.of(p.report))
 
 
 def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
@@ -1111,7 +1114,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     except DB_ERRORS as e:
         db_error(e)
         return None
-    if p.line is not None and (read := times.as_of(df.attrs.get("read_at"))):
+    if p.line is not None and (read := times.as_of(df.attrs.get("read_at"), report.time_zone)):
         p.line.caption(f"{p.said} · {read}")
     if plan.mode == "Map":
         draw_map(p, df, spans)
@@ -1140,7 +1143,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
         tiles = st.container(horizontal=True)
         for m in plan.shown:
             value = df[m.alias].iloc[0] if len(df) else None
-            tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else f"{value:,}",
+            tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else formats.signed(formats.of(report).restyle(f"{value:,}"), charts.sign(report, m)),
                          height=p.height)
         return None
     x, color = rows[0], columns[0] if columns else None
@@ -1171,7 +1174,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
         df = df[whole(df)]
         if hidden := int((~whole(result)).sum()):
             said = [*said, trn("{n} partial hidden", "{n} partial hidden", hidden)]
-    if not whole_cells and not nothing:
+    if not whole_cells and not nothing and not df.empty:
         said = [tr("With its empty cells, the chart would pass {n} groups: they are not drawn. Use a coarser grain.",
                    n=amount(q.MAX_GROUPS)), *said]
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,

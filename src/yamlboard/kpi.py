@@ -15,9 +15,10 @@ from typing import Any
 
 import pandas as pd
 
-from yamlboard import charts, times
+from yamlboard import charts, formats, times
 from yamlboard import query as q
 from yamlboard.dialects import Dialect
+from yamlboard.formats import PLAIN, Formats
 from yamlboard.i18n import tr
 from yamlboard.rest import ApiSource
 from yamlboard.schema import AxisDef, ChartFormat, Compare, FieldType, Good, Grain, Report, Units
@@ -33,7 +34,8 @@ _INCLUSIONS = ("in", "between", "period", "is_null", "contains")
 
 @dataclass(frozen=True)
 class Before:
-    """The report's parameters and filters over the period before, and the two periods, as first and last instants."""
+    """The report's parameters and filters over the period before, and the two periods, as first and last instants on the
+    clock of the board."""
 
     params: dict[str, Any]
     filters: list[q.Filter]
@@ -77,8 +79,7 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
 
     The period shown is the report's range, narrowed by a filter on its date; without a range, the one date
     field filtered on a period or between two dates."""
-    at = at or times.now()
-    fields = report.field_map
+    fields, given = report.field_map, report.param_map
     ends = [(r, params.get(r.start), params.get(r.end)) for r in report.ranges]
     if any((lo is None) is not (hi is None) for _, lo, hi in ends):
         return None  # open on one side: the period before would fall out of it
@@ -97,12 +98,23 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
     if own:
         los.append(own[0].values[0])
         his.append(own[0].values[1])
-    los = [q._instant(v, False) for v in los if v not in (None, "")]
-    his = [q._instant(v, True) for v in his if v not in (None, "")]
+    field = fields[name] if name else None
+    of = field or given[range_.start]  # whose values the bounds are, instants or times of the board's clock
+    if range_ and field:
+        los[0], his[0] = q._across(given[range_.start], field, los[0]), q._across(given[range_.end], field, his[0])
+    los = [q._instant(v, False, of.zone) for v in los if v not in (None, "")]
+    his = [q._instant(v, True, of.zone) for v in his if v not in (None, "")]
     if not los or not his or max(los) > min(his):
         return None
-    lo, hi = max(los), min(his)
-    field = fields[name] if name else None
+    lo, hi, at = max(los), min(his), at or of.now()
+    if lo < times.ENDS[0] or hi >= times.ENDS[1]:
+        return None  # 0001-01-01 and 9999-12-31 stand for no start and no end: open on that side, as above
+    # Whole days are days of the board's clock, of 23 or 25 hours twice a year: moved there, then turned into instants.
+    zone = of.zone
+    if zone and _whole_days(there := times.wall(lo, zone), until := times.wall(hi, zone)):
+        lo, hi, at = there, until, times.wall(at, zone)
+    else:
+        zone = None
     if field and field.type is FieldType.DATE:  # its values are days, whatever the bounds
         lo, hi = datetime.combine(lo.date(), time()), _day_end(hi.date())
     by_day = range_ is not None and report.param_map[range_.start].type is FieldType.DATE
@@ -111,22 +123,29 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
              else not by_day)
     start, stop = _shift(lo, hi, at, timed)
     days = _whole_days(start, stop)
+    begin = times.utc(start, zone)
+    end = times.day_start(stop.date() + timedelta(days=1), zone) - _LAST if days else times.utc(stop, zone)
     after = dict(params)
-    if range_:
-        after |= {range_.start: start.date() if by_day else start, range_.end: stop.date() if by_day else stop}
+    if range_ and by_day:
+        after |= {range_.start: start.date(), range_.end: stop.date()}
+    elif range_:
+        for p, v in ((given[range_.start], begin), (given[range_.end], end)):
+            after[p.name] = p.typed(of.instant(v))
     kept = list(filters)
     if own or (range_ and by_day and not days):
         kept = [f for f in kept if f.field != name or f.op not in _INCLUSIONS]
-        kept.append(q.Filter(name, "between", (start.date(), stop.date()) if days else (start, stop)))
+        kept.append(q.Filter(name, "between", (start.date(), stop.date()) if days else (begin, end)))
+    if zone is None:  # instants, shown as the clock of the board has them
+        lo, hi, start, stop = (times.wall(t, of.zone) for t in (lo, hi, start, stop))
     return Before(after, kept, (lo, hi), (start, stop))
 
 
-def span_text(span: tuple[datetime, datetime]) -> str:
+def span_text(span: tuple[datetime, datetime], fm: Formats = PLAIN) -> str:
     """``2026-03-01 to 2026-03-31``, one day alone, or with the times when it is not whole days."""
     lo, hi = span
     if _whole_days(lo, hi):
-        return lo.date().isoformat() if lo.date() == hi.date() else tr("{start} to {end}", start=lo.date(), end=hi.date())
-    return tr("{start} to {end}", start=f"{lo:%Y-%m-%d %H:%M}", end=f"{hi:%Y-%m-%d %H:%M}")
+        return fm.day(lo.date()) if lo.date() == hi.date() else tr("{start} to {end}", start=fm.day(lo.date()), end=fm.day(hi.date()))
+    return tr("{start} to {end}", start=fm.day(lo), end=fm.day(hi))
 
 
 # --- its numbers --------------------------------------------------------------
@@ -158,26 +177,27 @@ def compare(report: Report, dialect: Dialect, url: str | Mapping[str, str | ApiS
         return Compared()
     if (b := before(report, params, filters)) is None:
         return Compared()
-    dates = tr("{now}, compared with {before}", now=span_text(b.now), before=span_text(b.was))
+    fm = formats.of(report)
+    dates = tr("{now}, compared with {before}", now=span_text(b.now, fm), before=span_text(b.was, fm))
     try:
         place = q.place(report, url, b.params)
         stmt = q.aggregate(report, dialect, b.params, b.filters, measures=measures, columns_map=columns_map)
     except (q.InvalidParameters, q.NotAllowed):
         return Compared(note=tr(
-            "{now}. No comparison: this report does not go back to {before}.", now=span_text(b.now), before=span_text(b.was)))
+            "{now}. No comparison: this report does not go back to {before}.", now=span_text(b.now, fm), before=span_text(b.was, fm)))
     try:
         return Compared(values(q.numbers(report, run(place, stmt), measures), measures), dates)
     except q.ColumnMismatch as e:
         log.warning("no comparison with the period before: %s", e)  # for the report's author: the note is the reader's
         return Compared(note=tr(
-            "{now}. No comparison: {before} holds a value that is not a number.", now=span_text(b.now), before=span_text(b.was)))
+            "{now}. No comparison: {before} holds a value that is not a number.", now=span_text(b.now, fm), before=span_text(b.was, fm)))
     except errors as e:
-        run_id, spans = getattr(e, "run_id", None), {"now": span_text(b.now), "before": span_text(b.was)}
+        run_id, spans = getattr(e, "run_id", None), {"now": span_text(b.now, fm), "before": span_text(b.was, fm)}
         return Compared(note=tr("{now}. No comparison: {before} could not be read (run `{run}` in the log).", run=run_id, **spans)
                         if run_id else tr("{now}. No comparison: {before} could not be read.", **spans))
 
 
-def number(v: float, axis: AxisDef) -> str:
+def number(v: float, axis: AxisDef, fm: Formats = PLAIN) -> str:
     """A number as its value axis writes it: units, decimals, the text before and after. Decimals not set: none on a
     whole number, else two, or three digits below 1."""
     percent = axis.units is Units.PERCENT
@@ -189,20 +209,20 @@ def number(v: float, axis: AxisDef) -> str:
         text = f"{size:,.0f}"
     else:
         text = f"{size:,.2f}" if size >= 1 else f"{size:.3g}"
-    return f"{'-' if v < 0 else ''}{axis.prefix}{text}{unit}{axis.suffix}"
+    return f"{'-' if v < 0 else ''}{axis.prefix}{fm.restyle(text)}{unit}{axis.suffix}"
 
 
-def change(now: float, was: float, axis: AxisDef) -> str:
+def change(now: float, was: float, axis: AxisDef, fm: Formats = PLAIN) -> str:
     """``+12 (+8.3%)``: the difference, and its share of the number before when that is not zero."""
     diff = now - was
     if not diff:
         return "0 (0%)" if was else "0"
     sign = "+" if diff > 0 else "-"
     if axis.units is Units.PERCENT:  # a difference of percentages is in points
-        text = f"{abs(diff) * 100:,.{2 if axis.decimals is None else axis.decimals}f} {tr('pts')}"
+        text = f"{fm.restyle(f'{abs(diff) * 100:,.{2 if axis.decimals is None else axis.decimals}f}')} {tr('pts')}"
     else:
-        text = number(abs(diff), axis)
-    return f"{sign}{text}" + (f" ({sign}{abs(diff) / abs(was) * 100:,.1f}%)" if was else "")
+        text = number(abs(diff), axis, fm)
+    return f"{sign}{text}" + (f" ({sign}{fm.restyle(f'{abs(diff) / abs(was) * 100:,.1f}')}%)" if was else "")
 
 
 # --- the cards ----------------------------------------------------------------
@@ -224,17 +244,17 @@ class Shown:
 def cards(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], was: Compared, fmt: ChartFormat) -> list[Shown]:
     """A card per measure."""
     good = {q.Measure(m.field, m.aggregation).alias: m.good for m in report.view.measures}
-    out, names = [], charts.series_names(report, measures)
+    out, names, fm = [], charts.series_names(report, measures), formats.of(report)
     for m in measures:
-        axis, value = fmt.axis(fmt.axis_of(m.alias)), now.get(m.alias)
+        axis, value = charts.money(report, [m], fmt.axis(fmt.axis_of(m.alias))), now.get(m.alias)
         delta = said = ""
         if was.values is not None and value is not None:
             old = was.values.get(m.alias)
-            delta = "" if old is None else change(value, old, axis)
-            said = tr("No data in the period before") if old is None else tr("Before: {value}", value=number(old, axis))
+            delta = "" if old is None else change(value, old, axis, fm)
+            said = tr("No data in the period before") if old is None else tr("Before: {value}", value=number(old, axis, fm))
         flat, way = delta[:1] == "0", good.get(m.alias)
         up = {Good.UP: True, Good.DOWN: False}.get(way)
-        out.append(Shown(names[m.alias], "–" if value is None else number(value, axis), delta, flat,
+        out.append(Shown(names[m.alias], "–" if value is None else number(value, axis, fm), delta, flat,
                          None if up is None or flat or not delta else (delta[0] == "+") is up, way, said))
     return out
 
@@ -246,7 +266,7 @@ def show(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], 
 
     row = st.container(horizontal=True)
     for c in cards(report, measures, now, was, fmt):
-        card = row.container(width=180, gap=None)  # two in a half-width dashboard cell
+        card = row.container(width=_width(c.value), gap=None)
         color = {Good.UP: "normal", Good.DOWN: "inverse"}.get(c.welcome, "off")
         card.metric(c.label, _plain(c.value), _plain(c.change) or None,
                     delta_color="off" if c.flat else color, delta_arrow="off" if c.flat else "auto")
@@ -254,6 +274,12 @@ def show(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], 
             card.caption(_plain(c.said))
     if was.note:
         st.caption(was.note)
+
+
+def _width(text: str) -> int:
+    """A card's width in pixels: 180, two in a half-width dashboard cell, or what a longer number needs. ``364 195,20`` took
+    156 (Chromium, Streamlit's own font), and with `` €`` was cut at 180."""
+    return 180 + 20 * max(0, len(text) - 10)
 
 
 def _plain(text: str) -> str:

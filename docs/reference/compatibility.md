@@ -19,6 +19,7 @@ compare every key and option with those of the last release.
 | **`datasources.yml`** | A name and its URL, `${VAR}`, and the keys of a REST API |
 | **`access.yml`** | Every key, and what it grants |
 | **`theme.yml`** | Every key |
+| **`board.yml`** | Every key, and the first day of the week of each region. The changes of a time zone follow its government's |
 | **`channels.yml`** | Every key of the email, Slack and Teams channels |
 | **Dashboards and saved views** | The JSON files the board saved: a later version opens them with all their charts and settings |
 | **Command line** | Every command and option, its default and its accepted values |

@@ -49,11 +49,13 @@ _FAILURES_IN_A_ROW = 3  # then a channel's other people wait for the next check:
 
 @dataclass(frozen=True)
 class Window:
-    """A complete period, ``start`` included, ``end`` excluded, naive UTC."""
+    """A complete period, ``start`` included, ``end`` excluded: of hours, two instants (naive UTC); of days, two midnights of
+    the board's clock."""
 
     start: datetime
     end: datetime
     hourly: bool = False
+    zone: str | None = None
 
     @property
     def last_day(self) -> date:
@@ -61,23 +63,25 @@ class Window:
 
     def text(self) -> str:
         if self.hourly:
-            return f"{self.start:%Y-%m-%d %H:%M} to {self.end:%H:%M} UTC"
+            start, end = (times.wall(t, self.zone) for t in (self.start, self.end))
+            return f"{start:%Y-%m-%d %H:%M} to {end:%H:%M} {times.place(self.zone)}"
         first, last = self.start.date(), self.last_day
         return str(first) if first == last else f"{first} to {last}"
 
 
-def windows(period: str) -> tuple[Window, Window]:
-    """The last complete ``period`` of ``schema.ALERT_PERIODS``, and the one before it."""
+def windows(period: str, first_day: int = 0, zone: str | None = None) -> tuple[Window, Window]:
+    """The last complete ``period`` of ``schema.ALERT_PERIODS``, and the one before it. ``first_day``: that of the board's
+    week (``Report.first_day``); ``zone``: where its days are counted (``Report.time_zone``)."""
     if period == "last_hour":
-        end = times.period_start(times.now(), "hour")
+        end = times.period_start(times.now(zone), "hour", 0, zone)
         hour = timedelta(hours=1)
-        return Window(end - hour, end, True), Window(end - 2 * hour, end - hour, True)
-    today = datetime.combine(times.today(), datetime.min.time())
+        return Window(end - hour, end, True, zone), Window(end - 2 * hour, end - hour, True, zone)
+    today = datetime.combine(times.today(zone), datetime.min.time())
     grain, step = {"yesterday": ("day", pd.DateOffset(days=1)), "last_7_days": ("day", pd.DateOffset(days=7)),
                    "last_week": ("week", pd.DateOffset(days=7)), "last_month": ("month", pd.DateOffset(months=1)),
                    "last_quarter": ("quarter", pd.DateOffset(months=3)),
                    "last_year": ("year", pd.DateOffset(years=1))}[period]
-    end = times.period_start(today, grain)
+    end = times.period_start(today, grain, first_day)
     start = (pd.Timestamp(end) - step).to_pydatetime()
     return Window(start, end), Window((pd.Timestamp(start) - step).to_pydatetime(), start)
 
@@ -118,14 +122,22 @@ def scope(report: Report, alert: Alert, window: Window | None) -> Scope:
         types += [report.param_map[n].type for r in ranges for n in (r.start, r.end)]
         if FieldType.DATE in types:
             raise q.NotAllowed("last_hour needs timestamps, not dates")
-    last_instant = window.end - timedelta(microseconds=1)
+
+    def ends(of: Any) -> tuple[datetime, datetime]:
+        """The window's first and last instants, as ``of`` holds its values."""
+        start, end = window.start, window.end
+        if window.hourly:
+            return of.typed(start), of.typed(end) - timedelta(microseconds=1)
+        return times.utc(start, of.zone), times.utc(end, of.zone) - timedelta(microseconds=1)
+
     params = dict(alert.parameters)
     for r in ranges:
-        for key, at, day in ((r.start, window.start, window.start.date()), (r.end, last_instant, window.last_day)):
-            params[key] = day if report.param_map[key].type is FieldType.DATE else at
+        for key, i, day in ((r.start, 0, window.start.date()), (r.end, 1, window.last_day)):
+            p = report.param_map[key]
+            params[key] = day if p.type is FieldType.DATE else ends(p)[i]
     filters: tuple[q.Filter, ...] = ()
     if filtered:
-        bounds = (window.start, last_instant) if window.hourly else (window.start.date(), window.last_day)
+        bounds = ends(report.field_map[name]) if window.hourly else (window.start.date(), window.last_day)
         filters = (q.Filter(name, "between", bounds),)
     return Scope(params, filters, tuple(r.start for r in ranges))
 
@@ -218,7 +230,7 @@ def problem(report: Report, alert: Alert, asker: Asker = NO_ONE) -> str | None:
             raise q.NotAllowed("`no_data` with `by` needs `period`: the groups are those of the period before")
         if why := _personal_problem(report, alert):
             raise q.NotAllowed(why)
-        for window in windows(alert.period) if alert.period else (None,):
+        for window in windows(alert.period, report.first_day, report.time_zone) if alert.period else (None,):
             _statement(report, alert, DIALECTS["duckdb"], asker.over(scope(report, alert, window)))
     except ValueError as e:  # NotAllowed, InvalidParameters
         return str(e)
@@ -322,7 +334,7 @@ def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: 
     those a channel was told are on): a group with no row left is read as none, not forgotten. A person is the
     exception: whoever the result no longer lists has left or is away, and is not written to. ``runs`` is given each query's
     run id and rows."""
-    spans = windows(alert.period) if alert.period else (None,)
+    spans = windows(alert.period, report.first_day, report.time_zone) if alert.period else (None,)
     if not (alert.when.change or alert.by and not alert.send_to):
         spans = spans[:1]
     results, columns_map = [], None
@@ -561,7 +573,7 @@ class _Run:
             if found:
                 raise ValueError(found[0])
             readings = evaluate(report, alert, url, known)
-            window = windows(alert.period)[0] if alert.period else None
+            window = windows(alert.period, report.first_day, report.time_zone)[0] if alert.period else None
             links = {} if alert.send_to else {
                 k: link(report, alert, self.channels.url, window, r.group) for k, r in readings.items()}
             whole = link(report, alert, self.channels.url, window)

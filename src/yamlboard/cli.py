@@ -23,6 +23,8 @@ from yamlboard import __version__, assistant, audit, cases, chart_engine, editin
 from yamlboard.names import (
     ACCESS_FILE,
     ACCESS_FILES,
+    BOARD_FILE,
+    BOARD_FILES,
     CHANNELS_FILE,
     DATASOURCES_FILE,
     DIALECT_NAMES,
@@ -31,6 +33,7 @@ from yamlboard.names import (
     RULED_VAR,
     THEME_FILES,
     THEME_VAR,
+    RegionError,
 )
 
 # What a command alone needs, it imports itself: `run` and `dev` wait for the app they started, for as long as it runs,
@@ -38,7 +41,7 @@ from yamlboard.names import (
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
-    from yamlboard import data_tests
+    from yamlboard import data_tests, region
     from yamlboard.channels import Channels
     from yamlboard.engine import Workspace
     from yamlboard.schema import Report, SourceDef
@@ -87,15 +90,23 @@ def _open(args: argparse.Namespace) -> Workspace | None:
 
 
 def _validate(args: argparse.Namespace) -> int:
-    from yamlboard import access, links, theme
+    import yaml
+
+    from yamlboard import access, links, region, theme
     from yamlboard import query as q
 
     if _missing(args.reports, args.format):
         return 1
+    try:
+        weeks = region.load(args.reports)
+    except RegionError as e:  # no report loads without it: its week could start on another day
+        return _problems([(str(Path(args.reports) / BOARD_FILE), str(e))], [], args.format)
     ws = _open(args)
     if ws is None:
         return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    if board_file := region.find(args.reports):
+        print(f"ok     {board_file.name}: {weeks.said()}")
     access_file = str(Path(args.reports) / ACCESS_FILE)
     broken = False
     try:
@@ -111,8 +122,14 @@ def _validate(args: argparse.Namespace) -> int:
             errors.append((report.path, msg))
         else:
             print(f"ok     {report.id}")
+        if (note := _weeks_refused(ws, report)):
+            errors.append((report.path, f"report {report.id!r}: {note}"))
         if note := q.view_note(report):
             warnings.append((report.path, f"report {report.id!r}: {note}"))
+        warnings += [(report.path, f"report {report.id!r}: {note}") for note in q.clock_notes(report)]
+        if not args.strict:  # which refuses it, with the keys nobody knows
+            warnings += [(report.path, f"report {report.id!r}: {note}")
+                         for note in region.misplaced(yaml.safe_load(Path(report.path).read_text(encoding="utf-8")), report.path)]
         if report.rights and rules is None and not broken:
             msg = f"report {report.id!r} names rights but there is no {ACCESS_FILE}: every reader sees it"
             warnings.append((report.path, msg))
@@ -154,6 +171,21 @@ def _validate(args: argparse.Namespace) -> int:
         ways += [f"embedded in {', '.join(h.issuer for h in rules.embed)}"] if rules.embed else []
         print(f"ok     {ACCESS_FILE}: {'; '.join(ways)}")
     return _problems(errors, warnings, args.format)
+
+
+def _weeks_refused(ws: Workspace, report: Report) -> str | None:
+    """A field grouped by week on a database that cannot cut the board's weeks: the page would refuse it."""
+    from yamlboard import query as q
+    from yamlboard.dialects import DIALECTS
+    from yamlboard.engine import url_dialect
+    from yamlboard.schema import Grain
+
+    dialect = DIALECTS["duckdb"] if report.sources else url_dialect(ws.datasources[report.datasource])
+    weekly = [f.name for f in report.fields if Grain.WEEK in f.grains]
+    why = q.no_weeks(report, dialect) if dialect and weekly else None
+    if why or not dialect:
+        return why and f"{', '.join(weekly)}: {why}"
+    return next((why for f in report.fields for g in f.grains if (why := q.no_zone(f, dialect, g))), None)
 
 
 def _channels_file(args: argparse.Namespace) -> Path:
@@ -292,7 +324,7 @@ def _param_values(report: Report, given: dict[str, str],
     except q.InvalidParameters as e:
         def example(kind: FieldType) -> str:
             if kind.temporal:
-                return times.today().isoformat()
+                return times.today(report.time_zone).isoformat()
             return "true" if kind is FieldType.BOOLEAN else "1" if kind.numeric else "VALUE"
 
         missing = [p for p in report.parameters if p.required and raw.get(p.name, p.default) in (None, "")]
@@ -332,6 +364,24 @@ def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: 
     return out
 
 
+def _clock_notes(engine: Engine, report: Report, values: dict[str, object]) -> list[str]:
+    """What the types of the columns say against the fields' ``local_time``, on a board with a time zone."""
+    from yamlboard.engine import clocks
+    from yamlboard.schema import FieldType
+
+    if not any(f.type is FieldType.TIMESTAMP for f in report.fields):
+        return []
+    out = []
+    for name, instants in clocks(engine, report, values).items():
+        field = report.field_map[name]
+        if instants and field.local_time:
+            out.append(f"{name!r} is `local_time`, but its column has a time zone: its values are instants, read hours off. Take the key out")
+        if instants is False and "local_time" not in field.model_fields_set:
+            out.append(f"{name!r}: its column has no time zone, and is read as UTC. Write `local_time: true` if it holds the time of "
+                       f"{report.time_zone}, `local_time: false` if it is UTC")
+    return out
+
+
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
@@ -361,6 +411,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             engine = engine_at(q.place(report, ws.url(report), values))
             warnings += [n for n in _notes(engine, report, shared) if n not in warnings]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
+            if report.time_zone and not report.sources:
+                warnings += [(report.path, f"report {report.id!r}: {n}") for n in _clock_notes(engine, report, values)]
             shown = None if args.probe_only else run(
                 engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
             failed = _aggregation_errors(report, engine, values, cmap, rows=not args.probe_only)
@@ -717,6 +769,16 @@ def _language(env: dict[str, str], args: argparse.Namespace) -> None:
     env[i18n.VAR] = name
 
 
+def _region(folder: str | Path) -> region.Board:
+    """The folder's regional settings, or the command stops: a wrong file is never a Monday week."""
+    from yamlboard import region
+
+    try:
+        return region.load(folder)
+    except RegionError as e:
+        raise SystemExit(f"yamlboard: {e}") from None
+
+
 def _no_edit(reports: str | None) -> str | None:
     """Why the board cannot edit ``reports``; None: it can."""
     if not reports:
@@ -773,6 +835,9 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         if not Path(args.reports).is_dir():  # said, not refused: a volume may come after the board
             print(f"warn   {args.reports} is not a folder: the board shows no report until it is", file=sys.stderr)
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
+        # Without the file, nothing that reads it is loaded: this process waits as long as the board runs.
+        if any((Path(args.reports) / name).is_file() for name in BOARD_FILES) and (weeks := _region(args.reports)).week:
+            print(f"yamlboard: {weeks.said()}", file=sys.stderr)
         if args.edit:
             env[editing.EDIT_VAR] = "1"
             if why := _loopback_only(env, extra):
@@ -906,6 +971,24 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     if found := args.datasources or next((f for f in above if f.is_file()), None):
         env["YAMLBOARD_DEV_DATASOURCES"] = str(Path(found).expanduser().resolve())
     return _streamlit("dev.py", env, extra, args.log_dir, "yamlboard-dev.log")
+
+
+def _theme_check(args: argparse.Namespace, extra: list[str]) -> int:
+    """A page of every component in the theme, on made-up data: it opens no database, and this machine alone reaches it
+    unless told otherwise."""
+    if not Path(args.reports).is_dir():  # not our own colours, which a mistyped path would show in place of the theme's
+        print(f"error  {args.reports} is not a folder: name the one of {THEME_FILES[0]}, and another file with --theme", file=sys.stderr)
+        return 1
+    env = dict(os.environ)
+    if _address(extra) is None:
+        env["STREAMLIT_SERVER_ADDRESS"] = "localhost"
+    _theme(env, args)
+    env.pop(i18n.VAR, None)  # the board's: this page is in English
+    if THEME_VAR not in env:
+        print(f"yamlboard: no {THEME_FILES[0]} in {args.reports}: these are yamlboard's own colours", file=sys.stderr)
+    env[chart_engine.VAR] = chart_engine.VEGA  # the page draws Plotly's beside
+    env.setdefault("STREAMLIT_CLIENT_TOOLBAR_MODE", "viewer")
+    return _streamlit("theme_check.py", env, extra, logs.STDOUT, "")
 
 
 def _default_gallery() -> str | None:
@@ -1117,7 +1200,11 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == [STREAMLIT] and (FROZEN or os.environ.get(metrics.VAR)):  # yamlboard calling itself (_streamlit)
         return _serve_metrics() or _run_streamlit(argv[1:])
     with i18n.spoken(i18n.ENGLISH):  # what a command prints; the emails of `send` and `alert` have theirs (i18n.mailed)
-        return _main(argv)
+        try:
+            return _main(argv)
+        except RegionError as e:
+            print(f"error  {e}", file=sys.stderr)
+            return 1
 
 
 def _main(argv: list[str]) -> int:
@@ -1278,6 +1365,11 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
                    "$YAMLBOARD_CHARTS, else vega)")
 
+    p = sub.add_parser("theme", help="open a page of every component and chart in a folder's theme, with its contrasts, on "
+                       "made-up data (extra args go to streamlit)")
+    p.add_argument("reports", metavar="folder", help="the folder of the theme.yml")
+    p.add_argument("--theme", metavar="FILE", help="another theme file (default: $YAMLBOARD_THEME, else the folder's)")
+
     p = sub.add_parser("lite", help="write yamlboard lite, the dev app's file side as a static site run in the browser")
     p.add_argument("out", help="directory to write the site into (its app/ is replaced)")
     p.add_argument("--url", help="where the site is published (https://host/path/): adds a canonical link, sitemap.xml "
@@ -1353,6 +1445,8 @@ def _main(argv: list[str]) -> int:
         return _run(args, extra)
     if args.command == "dev":
         return _dev(args, extra)
+    if args.command == "theme":
+        return _theme_check(args, extra)
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command in ("validate", "check", "test") and Path(args.reports).is_file():

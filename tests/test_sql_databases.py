@@ -319,7 +319,7 @@ def test_fragments():
     s, o, m, lite = (DIALECTS[n] for n in ("snowflake", "oracle", "mariadb", "sqlite"))
     assert o.limit(10, 20) == "OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY" and o.limit(5) == "FETCH NEXT 5 ROWS ONLY"
     assert s.limit(10, 20) == "LIMIT 10 OFFSET 20"
-    assert o.trunc(Grain.WEEK, "d") == "TRUNC(d, 'IW')" and s.trunc(Grain.WEEK, "d") == "date_trunc('week', d)"
+    assert o.trunc(Grain.WEEK, "d") == "GREATEST(TRUNC(d, 'IW'), DATE '0001-01-01')" and s.trunc(Grain.WEEK, "d") == "date_trunc('week', d)"
     assert m.quote("a`b") == "`a``b`" and s.quote('a"b') == '"a""b"'
     # Snowflake and MariaDB read a backslash in a string literal as an escape: Snowflake's ESCAPE needs two.
     assert s.contains("c", ":p").endswith("ESCAPE '\\\\'")

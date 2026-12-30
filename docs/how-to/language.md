@@ -26,14 +26,13 @@ Without the option, `$YAMLBOARD_LANGUAGE` says it, else the board is in English 
 ## What stays as it is
 
 - **Your words and your data**: titles, labels, descriptions, values. Write the reports in your readers' language.
-- **Numbers and dates**: `10,000` and `2026-03-31`, but for the counts in the board's own messages. A grouped week or quarter
-  reads `2026-W05`, `2026-Q1`.
+- **A grouped week or quarter**: `2026-W05`, `2026-Q1`.
 - **`(empty)`** in a chart and its legend, where a value is missing.
 - **CSV and Excel files**: the columns the board adds to a file keep their English names, so that a script reads the same file
   whatever the language.
 - **What is for the person who runs the board**: the commands, the logs, the audit trail, the alerts of a report's YAML and of a
   channel, and the details of a mistake in a YAML file or a datasource. A database's own message is in the database's language.
-- **The dev app and yamlboard lite**, in English.
+- **The dev app, the page of `yamlboard theme` and yamlboard lite**, in English.
 - **What Streamlit writes itself**: its menu, the calendar, the box where a file is dropped, *No results* in a list.
 
 ## Links and saved files

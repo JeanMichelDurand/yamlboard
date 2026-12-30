@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from yamlboard import region
+
 FOLDER = "snippets"  # in the reports folder: one <name>.sql per shared snippet
 SOURCES = f"{FOLDER}/sources.yml"  # in the reports folder: what a report's ``sources: shared`` reads
 
@@ -53,12 +55,14 @@ class Snippet:
 
 
 class Shared(dict[str, Snippet]):
-    """What the reports of a folder share: its snippets, by name, and ``sources``, the file of their sources, which may
-    not be there."""
+    """What the reports of a folder share: its snippets, by name, ``sources``, the file of their sources, which may
+    not be there, and the board's ``first_day``, ``time_zone`` and ``formats`` (``region``)."""
 
     def __init__(self, reports: Path):
         super().__init__({p.stem: Snippet(f"{FOLDER}/{p.name}", path=p) for p in sorted((reports / FOLDER).glob("*.sql"))})
         self.sources = reports / SOURCES
+        board = region.load(reports)
+        self.first_day, self.time_zone, self.formats = board.week, board.zone, board.formats
         self.read: dict[str, object] | None = None  # what it holds, once a report asked (``schema.shared_sources``)
 
 

@@ -36,6 +36,7 @@ from yamlboard.schema import (
     MAX_CACHE,
     QUANTILES,
     READER_PREFIX,
+    FieldType,
     Report,
     ReportError,
     SourceDef,
@@ -520,7 +521,7 @@ def reader_text(e: BaseException) -> str:
     return error_text(e).replace(_WHERE_SET, "")
 
 
-def _url_dialect(url: str) -> Dialect | None:
+def url_dialect(url: str) -> Dialect | None:
     """The dialect of a datasource, read from its URL (nothing connects)."""
     try:
         return for_name(make_url(_ENV.sub("x", url)).get_backend_name())
@@ -529,13 +530,13 @@ def _url_dialect(url: str) -> Dialect | None:
 
 
 def _offered(report: Report, url: str) -> Report:
-    dialect = _url_dialect(url)
+    dialect = url_dialect(url)
     return as_offered(report, dialect) if dialect else report
 
 
 def _unsupported(report: Report, url: str) -> str | None:
     """What the report asks of its datasource's database that it lacks."""
-    if not (dialect := _url_dialect(url)):
+    if not (dialect := url_dialect(url)):
         return None
     if report.aggregations and not dialect.has_functions:
         return (f"aggregations: a report's own aggregations are not available on {dialect.name}, only on PostgreSQL, "
@@ -780,6 +781,19 @@ def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:
 
     execute(engine, probe(report, dialect, params), read)
     return resolve_columns(report, names)
+
+
+def clocks(engine: Engine, report: Report, params: dict) -> dict[str, bool | None]:
+    """Whether each timestamp field's column holds instants (``Dialect.instants``), by the field's name."""
+    dialect, types = dialect_of(engine), {}
+
+    def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> list[Any]:
+        with con.execute(sql, binds) as result:
+            types.update({str(n).lower(): c[1] for n, c in zip(result.keys(), result.cursor.description, strict=True)})
+        return []
+
+    execute(engine, probe(report, dialect, params), read)
+    return {f.name: dialect.instants(types.get(f.name.lower())) for f in report.field_map.values() if f.type is FieldType.TIMESTAMP}
 
 
 def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> dict[str, str | ApiSource]:

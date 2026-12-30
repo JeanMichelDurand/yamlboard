@@ -22,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from yamlboard import charts, dashboards, report_schema, settings, yaml_text
+from yamlboard import charts, dashboards, region, report_schema, settings, yaml_text
 from yamlboard.schema import Report
 
 DASHBOARDS = "dashboards"  # the folder, in the reports'
@@ -107,7 +107,9 @@ def report_problems(paths: Iterable[str]) -> Iterator[tuple[str, str]]:
             data = {k: v for k, v in data.items() if not str(k).startswith(OWN)}
             if isinstance(data.get("options"), dict):  # the older format's own key, which never did anything here
                 data["options"] = {k: v for k, v in data["options"].items() if k != "viewType"}
-            for said in (*unknown_keys(data, known, schema.get("$defs", {})), *_twice(text)):
+            wrong = region.misplaced(data, path)
+            data = {k: v for k, v in data.items() if k not in region.ONLY_HERE}
+            for said in (*wrong, *unknown_keys(data, known, schema.get("$defs", {})), *_twice(text)):
                 yield path, f"{path}: {said}"
 
 

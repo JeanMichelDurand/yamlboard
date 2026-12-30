@@ -21,7 +21,7 @@ from yamlboard.i18n import number, tr, trn
 SOURCE = APP.parent
 
 # English on purpose: the commands, the dev app, lite, the page only they have, and the logs.
-ENGLISH_ONLY = re.compile(r"cli\.py|dev\.py|dev_state\.py|dev_pages/|lite/|report_page\.py|logs\.py|metrics\.py")
+ENGLISH_ONLY = re.compile(r"cli\.py|dev\.py|dev_state\.py|dev_pages/|lite/|report_page\.py|logs\.py|metrics\.py|theme_check\.py|theme_check\.py")
 
 
 @pytest.fixture

@@ -792,7 +792,7 @@ def test_a_range_in_french(reports, monkeypatch):
     with i18n.spoken("fr"):
         between = [dashboards.filter_text(q.Filter(f, "between", v), reports["sales"]) for f, v in
                    (("amount", (10, 20)), ("order_date", (date(2026, 1, 1), date(2026, 1, 31))))]
-    assert [t.split(": ")[1] for t in between] == ["10 à 20", "2026-01-01 au 2026-01-31"]
+    assert [t.split(": ")[1] for t in between] == ["10 à 20", "01/01/2026 au 31/01/2026"]
 
 
 def test_a_cell_says_its_own_filters(tmp_path, monkeypatch):
@@ -915,15 +915,19 @@ def test_the_page_says_what_a_chart_leaves_out(folder, board, monkeypatch):
     assert not board.exception and len([c for c in board.caption if "would pass 10,000 groups" in c.value]) == 2
 
 
-def test_a_chart_with_no_row_says_nothing_of_its_cells(folder, board, monkeypatch):
-    (folder / "gaps.yml").write_text(PARTIAL.replace("'b') t", "'b') t where v = 'none'"), encoding="utf-8")
+@pytest.mark.parametrize("was, now, hidden", [("'b') t", "'b') t where v = 'none'", []), ("d::date", "current_date", ["3 partial hidden"])])
+def test_a_chart_with_no_row_says_nothing_of_its_cells(folder, board, monkeypatch, was, now, hidden):
+    """No row at all, or only rows of this month, partial and so hidden: there is nothing to draw, as on the report."""
+    (folder / "gaps.yml").write_text(PARTIAL.replace(was, now), encoding="utf-8")
     for f in (folder / "dashboards").glob("*.json"):
         f.unlink()
-    (folder / "dashboards" / "gaps.json").write_text(doc(cells=[{"report": "gaps"}]), encoding="utf-8")
+    (folder / "dashboards" / "gaps.json").write_text(doc(
+        cells=[{"report": "gaps", "settings": {"hide_partial": True}}]), encoding="utf-8")
     monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
     monkeypatch.setattr(charts, "fill", lambda *_, **__: None)
     board.run()
     assert not board.exception and not any("would pass" in c.value for c in board.caption)
+    assert [c.value for c in board.caption if "partial" in c.value] == hidden
 
 
 # --- graphs --------------------------------------------------------------------------------------------------------
@@ -982,7 +986,7 @@ def test_the_table_of_a_cell_has_what_the_cell_was_given_to_draw(board, chains, 
     monkeypatch.setattr(q, "MAX_BARS", 3)
     monkeypatch.setattr(q, "MAX_EDGES", 2)
     given = {}
-    monkeypatch.setattr(chart_table, "button", lambda slot, df, name, key: given.update({name: len(df)}))
+    monkeypatch.setattr(chart_table, "button", lambda slot, df, name, key, fm: given.update({name: len(df)}))
     (chains / "dashboards" / "most.json").write_text(doc(name="Most", cells=[
         {"report": "chain", "view": ON_GRAPH}, {"report": "planning", "view": {"views": {"basic": ["Gantt"]}}}]))
     board.run()

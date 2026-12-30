@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from tests.conftest import db_url
 from tests.test_rest import Server
-from yamlboard import cli, rest, sources
+from yamlboard import cli, rest, sources, times
 from yamlboard import engine as eng
 from yamlboard import query as q
 from yamlboard.dialects import for_name
@@ -358,6 +358,24 @@ def test_a_reader_without_a_value_sends_nothing(server, tmp_path):
     server.rows = [{"name": "shop"}]
     assert len(rows_of(folder, "mine", q.reader_params({"teams": ("web",)}))) == 1
     assert server.calls[1].json["bindVars"] == {"teams": ["web"]}
+
+
+@pytest.mark.parametrize(("zone", "day", "at"), [(None, "2026-03-05", "2026-03-05T00:00:00Z"),
+                                                 ("America/New_York", "2026-03-04", "2026-03-04T05:00:00Z")])
+def test_days_counted_from_the_boards_today(server, tmp_path, monkeypatch, zone, day, at):
+    """At 02:00 UTC, New York is still the day before."""
+    monkeypatch.setattr(times, "today", lambda zone=None: times.wall(datetime(2026, 3, 12, 2), zone).date())
+    server.rows = [{"n": 1}]
+    query = {"aql": "RETURN {n: 1, s: @since, a: @at}", "params": {"since": ":since", "at": ":at"},
+             "dates": {"since": "today-7d", "at": "today-7d 00:00"}}
+    folder = folder_at(tmp_path, server.address)
+    (folder / "days.yml").write_text(yaml.safe_dump({
+        "id": "days", "title": "Days", "sql": "select n from g", "fields": [{"name": "n"}],
+        "sources": {"g": {"datasource": "graph", "request": query}}}))
+    if zone:
+        (folder / "board.yml").write_text(f"time_zone: {zone}\n")
+    rows_of(folder, "days", {})
+    assert next(c.json for c in server.calls if c.path == CURSOR)["bindVars"] == {"since": day, "at": at}
 
 
 def test_the_example_loads_and_shows_what_it_sends(capsys):
