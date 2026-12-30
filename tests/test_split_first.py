@@ -13,7 +13,7 @@ import pytest
 import yaml
 from streamlit.testing.v1 import AppTest
 
-from yamlboard import charts, dashboards, settings, theme
+from yamlboard import chart_table, charts, dashboards, settings, theme
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Series, Share
@@ -349,7 +349,7 @@ def test_a_share_line_still_needs_one_measure():
     assert charts.no_share(REPORT, STACKED, MEASURES, "cat") == "it needs one measure"
 
 
-# --- the theme ---------------------------------------------------------------------------
+# --- the theme, and the table of the chart ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -404,3 +404,15 @@ def test_a_share_line_stays_apart_from_the_columns(brand, mode):
     line = charts_plotly.build(df, STACKED, REPORT, "day", ROWS, "cat").data[-1].line.color
     assert all(far(line, u) for u in theme.series()[:3])
     assert line in json.dumps(charts.build(df, STACKED, REPORT, "day", ROWS, "cat").to_dict())
+
+
+def test_the_table_has_a_row_group_once():
+    df, _ = charts.fill_split(SPLIT, TOTALS, STACKED, REPORT, "day", MEASURES, "cat", Grain.MONTH)
+    groups = [q.Group("day", Grain.MONTH), q.Group("cat")]
+    table = chart_table.numbers(df, REPORT, groups, MEASURES, STACKED)
+    assert table.columns.tolist() == ["day", "a: Row count", "a: Row count (%)", "b: Row count", "b: Row count (%)", "(empty): Row count",
+                                      "(empty): Row count (%)", "Average of Hours", "Distinct count of People"]
+    rows = {r[0]: [None if pd.isna(v) else v for v in r[1:]] for r in table.itertuples(index=False)}
+    assert rows["2026-01"] == [3, 75, 1, 25, None, None, 20, 3]
+    assert rows["2026-03"] == [1, 50, None, None, 1, 50, 6, 2]
+    assert rows["2026-02"] == [None] * 8

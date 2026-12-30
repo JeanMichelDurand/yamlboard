@@ -45,6 +45,8 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
             kind: ChartType = ChartType.COLUMN, fmt: ChartFormat | None = None) -> pd.DataFrame:
     """An aggregate result under the titles its chart shows, a period as the chart writes it; each measure of a ``kind``
     chart that draws shares with its percentage, and the share line, last."""
+    if len(groups) > 1 and charts.keeps_split(kind, measures, groups[1].field):
+        return _split(df, report, groups, measures, kind, fmt or ChartFormat())
     fields = report.field_map
     columns = [(fields[g.field].title, charts._text(df[g.field], fields[g.field].type.temporal, g.grain)) for g in groups]
     shares = _shares(df, kind, groups, measures, fmt or ChartFormat())
@@ -58,6 +60,25 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
     out = pd.concat([values for _, values in columns], axis=1) if columns else pd.DataFrame(index=df.index)
     out.columns = [title for title, _ in columns]
     return out
+
+
+def _split(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measures: Sequence[q.Measure], kind: ChartType,
+           fmt: ChartFormat) -> pd.DataFrame:
+    """``numbers`` of a chart that keeps its split (``view.split_first``): one row a row group, the first measure in a
+    column for each split value, in the legend's order, and the others' own value of the row group once."""
+    (x, color), (first, *others) = groups, measures
+    df = df.reset_index(drop=True)
+    drawn = charts.split_kind(kind, charts.marks(kind, measures, fmt, color.field)[first.alias])
+    parts = numbers(df, report, groups, [first], drawn, fmt)  # the row group, the split value, then the measure
+    row, rows = pd.factorize(df[x.field], use_na_sentinel=False)
+    whole = numbers(df.drop_duplicates(x.field), report, [x], others).reset_index(drop=True)
+    columns = [whole.iloc[:, 0]]
+    for at, value in df[color.field].drop_duplicates().sort_values(na_position="last").items():
+        mine = df[color.field].isna() if pd.isna(value) else df[color.field] == value
+        for k in range(2, parts.shape[1]):  # its number, and its share if the chart shows one
+            cells = pd.Series(parts.iloc[:, k][mine].to_numpy(), index=row[mine]).reindex(range(len(rows)))
+            columns.append(cells.rename(f"{parts.iloc[at, 1]}: {parts.columns[k]}"))
+    return pd.concat([*columns, whole.iloc[:, 1:]], axis=1)
 
 
 def _text(value: Any) -> str:

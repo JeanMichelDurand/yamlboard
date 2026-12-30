@@ -10,7 +10,8 @@ yamlboard claims no conformance to WCAG. This page says what was checked, how, a
 ## Without a mouse, or without seeing the charts
 
 - **A chart's numbers.** The *Table* icon of a chart, a map, a graph or a Gantt chart opens them as a table, on a report
-  and in a dashboard (its first 500 rows).
+  and in a dashboard (its first 500 rows). With `split_first`, a row group is one row: a column for each split value, then the
+  other measures once.
 - **Filters.** A click on a chart filters the report; the *Filters* button does the same from the keyboard.
 - **The detail.** Tab goes from a column to the next. Enter on its title sorts every row: ascending, descending, unsorted. Enter
   on the magnifier opens its filter, Escape closes it. The *Sort* icon sorts by several columns.
