@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import logging
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -15,6 +16,7 @@ from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from yamlboard import access, logs, store, uploads
 from yamlboard import query as q
@@ -253,12 +255,38 @@ def gate() -> None:
         st.stop()
     st.session_state[RIGHTS] = rules.rights_of(who)
     st.session_state[READER] = rules.reader_values(who)
-    st.session_state[PERSON] = store.Person(str(signed.get("iss") or ""), str(signed.get("sub") or ""), who.email, who.name)
+    st.session_state[PERSON] = store.Person(str(signed.get("iss") or ""), str(signed.get("sub") or ""), who.email, who.name,
+                                               rules.profile_of(who))
     _visit()
     with st.sidebar:
         row = st.container(horizontal=True, vertical_alignment="center")
         row.caption(who.name)
         row.button("Sign out", on_click=st.logout, icon=":material/logout:", type="tertiary", key="yb:sign_out")
+        if storage() is not None:
+            _own_data(row)
+
+
+def _own_data(slot: DeltaGenerator) -> None:
+    """*Your data*, in ``slot``: what the storage keeps of this person, and the button that deletes it."""
+    with slot.popover(":material/manage_accounts:", type="tertiary", help="Your data on this board"):
+        st.markdown("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
+                    "last visit.")
+        st.checkbox("Also delete the dashboards I shared", key="yb:forget_shared",
+                    help="Otherwise they stay for the others, without your name.")
+        st.button("Delete my data and sign out", key="yb:forget", on_click=_forget)
+        if why := st.session_state.pop("yb:forget_failed", None):
+            st.error(why, icon=":material/error:")
+
+
+def _forget() -> None:
+    try:
+        storage().forget(person(), bool(st.session_state.get("yb:forget_shared")))
+    except store.StoreError as e:
+        st.session_state["yb:forget_failed"] = f"Not deleted: {e}"
+        return
+    with logged_reader():
+        logging.getLogger(logs.LOGGER).info("a person deleted their data")
+    st.logout()  # a session that went on would be a visit again
 
 
 def recheck(report: Report) -> None:

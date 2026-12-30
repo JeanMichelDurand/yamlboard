@@ -306,6 +306,23 @@ def test_nothing_is_kept_without_a_storage_or_a_sign_in(session, folder, monkeyp
 
 
 @pytest.mark.db("postgres")
+def test_a_person_deletes_their_data(session, monkeypatch):
+    import streamlit
+
+    out = []
+    monkeypatch.setattr(streamlit, "logout", lambda: out.append(1))
+    store = Watched()
+    at = session(store)
+    assert ME in store.people
+    store.down = True
+    at.button(key="yb:forget").click().run()
+    assert not at.exception and ME in store.people and not out
+    assert any("Not deleted" in e.value for e in at.error)
+    store.down = False
+    at.button(key="yb:forget").click().run()
+    assert not at.exception and ME not in store.people and out == [1]
+
+
 def test_on_any_replica(session, monkeypatch):
     """Two stores on one database, as two replicas of the board have, and one that does not answer."""
     from sqlalchemy import create_engine, text

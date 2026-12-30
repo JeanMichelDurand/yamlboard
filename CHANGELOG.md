@@ -13,9 +13,12 @@
   editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
 - **Each person's reports reopen as they left them, on any machine.** `yamlboard run DIR --store URL` keeps it in
   PostgreSQL, for a board with sign-in: chart, grouping, filters, colours, period, the last report and the mode.
-  `yamlboard store upgrade|status|downgrade|purge|forget` manages the tables, which will also hold personal and shared
-  dashboards. Without `--store`, nothing changes. Tried on PostgreSQL 16 and 17 on one machine only. See
+  `yamlboard store upgrade|status|downgrade|purge|forget` manages the tables. Without `--store`, nothing changes. Tried on PostgreSQL 16 and 17 on one machine only. See
   `docs/how-to/storage.md`.
+- **Personal and shared dashboards**, with the same storage: *Save* keeps a dashboard for its author, and *Share with everyone*
+  lists it for the others, each seeing only the charts of the reports they may open. `profiles` in `access.yml` names the
+  editors, who share theirs, and the admins, who also change or remove those of others. Anyone can delete what the board keeps of
+  them. See `docs/how-to/storage.md`.
 - **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
   foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
   wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
