@@ -40,7 +40,7 @@ are merged.
 | 5. Approved by security | 1.12 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
 | 6. Easy to adopt | 1.13 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
 
-Then the target. 1.14 opens yamlboard to sources beyond SQL; what follows is planned from what those companies ask for.
+Then the target. 1.14 puts your brand on every page and file, and opens yamlboard to sources beyond SQL; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
