@@ -1,0 +1,10 @@
+# Copy to access.yml, with your own provider and addresses: only the holders of `dba` then see the reports.
+# Without an access.yml, whoever reaches the board sees every report, SQL text and user names included.
+# See docs/concepts/sign-in.md for the providers.
+providers:
+  google: Google
+allow:
+  domains: [example.com]
+rights:
+  dba:
+    emails: [ana@example.com]
