@@ -382,6 +382,8 @@ def test_what_a_dark_board_draws_itself_is_light(write, monkeypatch):
 @pytest.mark.browser
 @pytest.mark.parametrize("engine", ["vega", "plotly"])
 def test_the_menu_of_the_page_changes_the_charts_too(write, tmp_path, engine):
+    if engine == "plotly":
+        pytest.importorskip("plotly")
     from playwright.sync_api import sync_playwright
 
     path = write(BOTH)
