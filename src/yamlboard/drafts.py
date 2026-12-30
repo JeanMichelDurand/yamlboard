@@ -1,5 +1,6 @@
 """The dashboard being built or edited in this session: started on the Dashboards page, or by *Send to dashboard* on a
-report, and written to the reports folder's ``dashboards/`` where the board edits its files (``editing``).
+report, and written to the reports folder's ``dashboards/`` where the board edits its files (``editing``), else kept by
+the board's storage for its author (``store``), else downloaded.
 
 The draft holds the dashboard as it was when the reader took it, and the version of its file, so that saving over what
 someone else wrote meanwhile is refused. What the reader changed is the page's state (``board_pages/dashboard.py``).
@@ -8,17 +9,18 @@ someone else wrote meanwhile is refused. What the reader changed is the page's s
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import streamlit as st
 
-from yamlboard import dashboards, editing, settings
-from yamlboard.board import dashboards_dir, hidden_reports
+from yamlboard import board, dashboards, editing, kept_dashboards, settings
+from yamlboard.board import dashboards_dir, hidden_reports, person
 from yamlboard.dashboards import Dashboard
 from yamlboard.schema import Report
+from yamlboard.store import Action, Entry, Store, Stored, StoreError, may
 
 DRAFT = "dash:draft"
 INCOMING = "dash:incoming"  # what a report page sent, until the Dashboards page places it: report, title, view, settings
@@ -31,6 +33,10 @@ _NEW = "\0new"
 class Draft:
     dashboard: Dashboard
     version: str | None = None  # of its file, as ``editing.read`` gave it; None: a new file, or a board that writes none
+    kept: Stored | None = None  # the storage's dashboard it changes, as it was when taken
+    personal: bool = False  # goes to the storage, on a board that edits its files too
+    hidden: frozenset[str] = frozenset()  # the reports its author was not told of when taken, whatever they may see since
+    left_out: int = 0  # the charts of such reports that a copy does not hold
 
 
 def current() -> Draft | None:
@@ -53,7 +59,39 @@ def take(d: Dashboard) -> None:
         path = folder / d.file
         text, version = editing.read(path.resolve())
         d = replace(dashboards.load(text, path.parent, path.stem, d.folder), file=d.file, twin=d.twin)
+    elif keeper() is not None:  # the storage reads no view file: each view is written in the dashboard
+        d = replace(d, cells=[replace(c, raw={**c.raw, "report": c.report, "view": c.view})
+                              if not c.error and isinstance(c.raw.get("view"), str) else c for c in d.cells])
     st.session_state[DRAFT] = Draft(d, version)
+
+
+def take_kept(stored: Stored, hidden: Collection[str]) -> None:
+    """Edit a dashboard of the storage, or a personal copy of it when its reader may not change it. ``hidden``: the reports
+    they are not told of (``kept_dashboards.hidden_in``)."""
+    d = kept_dashboards.load(stored)
+    if may(person(), Action.CHANGE, stored.entry):
+        st.session_state[DRAFT] = Draft(d, kept=stored, personal=True, hidden=frozenset(hidden))
+        return
+    seen, _ = kept_dashboards.without(d, hidden, board.workspace().reports)
+    st.session_state[DRAFT] = Draft(seen, personal=True, left_out=len(d.cells) - len(seen.cells))
+
+
+def keeper(draft: Draft | None = None) -> Store | None:
+    """The storage, when ``draft`` (a new one by default) is saved there: a board that edits its files writes a file."""
+    if editing.enabled() and not (draft and draft.personal):
+        return None
+    kept = board.storage()
+    return kept if kept is not None and kept.keeps_dashboards and may(person(), Action.BUILD) else None
+
+
+def keep(kept: Store, draft: Draft, text: str, hidden: Collection[str], fields: Collection[str], copy: bool = False) -> Entry:
+    """Save the draft in the storage: over the dashboard it was taken from, with what its author was not shown
+    (``kept_dashboards.with_hidden``), or as a new personal one (``copy``). Raises ``StoreError`` (``Conflict``); the draft is still there."""
+    if draft.kept is None or copy:
+        return kept.save_dashboard(person(), text).entry
+    entry = draft.kept.entry
+    text = kept_dashboards.with_hidden(text, draft.kept.doc, hidden, fields)
+    return kept.save_dashboard(person(), text, entry.id, entry.version).entry
 
 
 def save(draft: Draft, name: str, text: str, copy: bool = False) -> str:
@@ -93,15 +131,23 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
                       help="Put this chart, as shown, on a dashboard"):
         draft, folder = current(), dashboards_dir()
         found: dict[str, Dashboard] = {}
+        kept: dict[str, Entry] = {}
         if draft is not None:
             name = state.get(f"dash:{draft.dashboard.label}:{draft.dashboard.sig}:name", draft.dashboard.name)
-            st.markdown(f"To **{name}**, the dashboard you are editing.")
+            st.markdown(f"To **{kept_dashboards.as_text(name)}**, the dashboard you are editing.")
             target = None
         else:
             hidden = set() if editing.enabled() else hidden_reports()
             found = {d.label: d for d in (dashboards.load_dir(folder)[0] if folder else [])
                      if any(c.report not in hidden for c in d.cells)}
-            target = st.selectbox("Dashboard", [_NEW, *found], key=key + ":to",
+            if (store := board.storage()) is not None and store.keeps_dashboards:
+                try:
+                    kept = {n: e for n, e in kept_dashboards.options(
+                                store.dashboards(person()), person(), hidden, board.workspace().reports, found).items()
+                            if may(person(), Action.CHANGE, e)}
+                except StoreError as e:
+                    st.caption(f":material/cloud_off: {e} Your own dashboards are not listed.")
+            target = st.selectbox("Dashboard", [_NEW, *kept, *found], key=key + ":to",
                                   format_func=lambda o: "A new dashboard" if o == _NEW else o)
         title = st.text_input("Title of the chart", report.title, key=key + ":title")
         if st.button("Add this chart", icon=":material/add:", type="primary", key=key + ":add"):
@@ -109,9 +155,11 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
             try:
                 if target == _NEW:
                     new()
+                elif target in kept:
+                    take_kept(store.dashboard(person(), kept[target].id), hidden)
                 elif target is not None:
                     take(found[target])
-            except (editing.EditError, OSError, dashboards.DashboardError) as e:
+            except (StoreError, editing.EditError, OSError, dashboards.DashboardError) as e:
                 st.error(str(e), icon=":material/error:")
                 return
             state[INCOMING] = [*state.get(INCOMING, ()), {

@@ -5,12 +5,9 @@ description: "yamlboard run --store: the PostgreSQL tables yamlboard makes, thei
 
 # Storage
 
-With a PostgreSQL database, the board keeps how each person left each report, the same on any machine and for every
-replica. Without one, nothing changes: a report reopens as the browser remembers it.
-
-!!! note "Dashboards are not in it yet"
-    The tables for personal and shared dashboards are made, but the board of this version does not use them:
-    dashboards are still files.
+With a PostgreSQL database, the board keeps how each person left each report and the dashboards they build, the same on
+any machine and for every replica. Without one, nothing changes: a report reopens as the browser remembers it, and
+dashboards are files.
 
 ## Turn it on
 
@@ -46,6 +43,35 @@ view, what the person had left, the report's file. A setting that the report no 
 - What a browser had kept before you turned the storage on is not copied: two people may share a browser.
 - When the storage does not answer, the report opens as its file sets it, and a line says that changes are not kept. A
   view that could not be read is never written over.
+
+## Personal and shared dashboards
+
+*New dashboard* then *Save*, on the [Dashboards](../concepts/dashboards.md) page, keeps the dashboard for its author: only
+they see it. The files of `dashboards/` are still listed for everyone; *Edit* on one makes a personal copy, and
+the file does not change.
+
+`profiles`, in `access.yml`, says who may do more. Without it, everyone is a reader.
+
+```yaml
+profiles:
+  admin: {emails: [ana@example.com]}
+  editor: {groups: [9a1c2f4e-0000-0000-0000-000000000000]}
+```
+
+| May | Reader | Editor | Admin |
+|---|---|---|---|
+| Build personal dashboards, change and delete them | Yes | Yes | Yes |
+| Share their own with everyone who may open the board, and stop | No | Yes | Yes |
+| Change, stop sharing or delete a shared dashboard of someone else | No, only a copy | No, only a copy | Yes |
+
+- **A profile shows no report and no row more.** Each person sees, on a shared dashboard, the charts of the reports their
+  [rights](../concepts/sign-in.md) allow; one with none of them is not in their list. An admin does not see personal ones.
+- **The values picked in a shared dashboard's filters and colours show to everyone who opens it**, with its title and texts. Its owner's
+  email shows too, or their name when the sign-in vouches for no email.
+- **Two people changing one dashboard**: the second *Save* writes nothing, and offers to save a copy or to open the latest.
+- An admin who changes a dashboard with charts they may not see is told how many, and saving keeps them.
+- With `yamlboard run --edit` as well, *New dashboard* writes a file, as without storage.
+- Sharing, stopping and deleting are in the [run log](run-log.md) file, with who did it.
 
 ## Upgrades
 
@@ -111,6 +137,7 @@ Never stored: a report's SQL or its results, a password or a token, a person's r
 - **After a long stop**: when nobody opened the board for longer than this time, the days count again from the first
   visit. Nobody is deleted before they had as long to come back, by `yamlboard store purge` either, which says so. This happens once in twice that time at most: on a board opened less
   often than that, people are deleted all the same.
+- **By the person**: *Delete my data and sign out*, beside *Sign out*, with the dashboards they shared if they ask.
 - **On request**: `yamlboard store forget --email ADDRESS` lists who was last seen with this address, and deletes them
   with `--yes`. `--shared-too` deletes the dashboards they shared as well.
 - Not covered: your database's backups, and the [run log](run-log.md), which names who ran what.

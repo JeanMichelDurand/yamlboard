@@ -34,7 +34,10 @@ The editor starts from the file: a period picked while reading the dashboard is 
 changed; the rest stays as the file has it, with what yamlboard does not know and the charts it cannot draw. *Discard
 changes* asks first. 200 charts at most can be put on a dashboard; a file that has more keeps them.
 
-Without `--edit` the editor is the same, and **Download** replaces *Save*: put the file in `dashboards/` to list it. A chart that points at
+With a [storage](../how-to/storage.md) and sign-in, *Save* keeps the dashboard for its author without `--edit`, and who has the
+profile for it can share it with everyone.
+
+Without `--edit` nor storage, the editor is the same, and **Download** replaces *Save*: put the file in `dashboards/` to list it. A chart that points at
 a saved view file still does in the file downloaded: it opens from `dashboards/`, beside its views, not from your disk.
 
 ## The file
