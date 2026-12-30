@@ -1,0 +1,64 @@
+# HEAVY when the recycle bin holds many objects: DBA_FREE_SPACE is then slow.
+id: ora_tablespaces
+title: Tablespaces
+description: Used and free space, the room the files may still grow by, and how cut up the free space is
+rights: [dba]
+sql: |
+  with files as (
+    select d.tablespace_name, sum(d.bytes) as bytes,
+      sum(case when d.autoextensible = 'YES' then greatest(d.maxbytes, d.bytes) else d.bytes end) as max_bytes,
+      count(*) as file_count
+    from (
+      select tablespace_name, bytes, maxbytes, autoextensible from dba_data_files
+      union all
+      select tablespace_name, bytes, maxbytes, autoextensible from dba_temp_files
+    ) d
+    group by d.tablespace_name
+  ),
+  free as (
+    select f.tablespace_name, sum(f.bytes) as bytes, max(f.bytes) as largest, count(*) as pieces
+    from dba_free_space f group by f.tablespace_name
+    union all
+    select t.tablespace_name, t.free_space, null, null from dba_temp_free_space t
+  )
+  select x.*,
+    round(100 * x.used_mb / nullif(x.max_mb, 0), 1) as used_percent,
+    row_number() over (order by x.used_mb / nullif(x.max_mb, 0) desc nulls last, x.tablespace_name) as fill_rank
+  from (
+    select t.tablespace_name, initcap(t.contents) as kind,
+      round((f.bytes - nvl(r.bytes, 0)) / 1048576, 1) as used_mb,
+      round(f.bytes / 1048576, 1) as files_mb,
+      round(f.max_bytes / 1048576, 1) as max_mb,
+      round(nvl(r.bytes, 0) / 1048576, 1) as free_mb,
+      round(r.largest / 1048576, 1) as largest_free_mb,
+      r.pieces as free_pieces,
+      f.file_count, initcap(t.status) as status, initcap(t.segment_space_management) as space_management
+    from dba_tablespaces t
+    join files f on f.tablespace_name = t.tablespace_name
+    left join free r on r.tablespace_name = t.tablespace_name
+  ) x
+result_columns:
+  - {name: tablespace_name, label: Tablespace, filterable: true, groupable: true}
+  - {name: used_percent, label: Used of the most it can hold (%), type: number, filterable: true, measures: [max]}
+  - {name: used_mb, label: Used (MB), type: number, filterable: true, measures: [sum]}
+  - {name: files_mb, label: Files now (MB), type: number, filterable: true, measures: [sum]}
+  - {name: max_mb, label: Files at most (MB), type: number, filterable: true, measures: [sum]}
+  - {name: free_mb, label: Free in the files (MB), type: number, filterable: true, measures: [sum]}
+  - {name: largest_free_mb, label: Largest free piece (MB), type: number, filterable: true, measures: [max]}
+  - {name: free_pieces, label: Free pieces, type: integer, filterable: true, measures: [sum]}
+  - {name: file_count, label: Files, type: integer, measures: [sum]}
+  - {name: kind, label: Kind, filterable: true, groupable: true}
+  - {name: status, label: Status, filterable: true, groupable: true}
+  - {name: space_management, label: Space management, filterable: true, groupable: true}
+  - {name: fill_rank, label: Rank by fill, type: integer, filterable: true, measures: []}
+view:
+  rows: [tablespace_name]
+  measures: [{field: used_percent, aggregation: max}]
+  chart: bar
+readme: |
+  <p><i>Files at most</i> counts the growth the files are allowed; the disk may have less, and files with no limit always look nearly empty here. Undo and temporary space fill up and are
+  used again: a high figure there is normal.</p>
+  <p>Many small <b>free pieces</b> matter only when an object asks for an extent larger than the <b>largest</b> one. With locally managed
+  tablespaces this is rare, and no reason alone to reorganise. Objects in the recycle bin count as free.</p>
+  <p>These views keep no history. To see growth, export this report every day (<code>yamlboard export</code>), or, with the Diagnostics
+  Pack, open <code>diagnostics_pack/tablespace_growth.yml</code>.</p>

@@ -1,0 +1,43 @@
+# NEEDS THE ORACLE DIAGNOSTICS PACK: V$ACTIVE_SESSION_HISTORY belongs to it. Reading it without the licence is a breach of it.
+# As SYS: grant read on sys.gv_$active_session_history to yamlboard_dba;
+id: ora_active_sessions
+title: Active sessions (needs the Diagnostics Pack)
+description: "Needs the Oracle Diagnostics Pack licence. Active sessions sampled each second, by wait class, for as long as memory holds them"
+rights: [dba]
+cache: 1m
+sql: |
+  select h.sample_time_utc, h.inst_id as instance,
+    nvl(h.wait_class, 'CPU') as wait_class,
+    nvl(h.event, 'CPU') as wait_event,
+    nvl(u.username, '(server)') as user_name,
+    nvl(h.program, '(not given)') as program, nvl(h.machine, '(not given)') as machine, nvl(h.module, '(not given)') as module,
+    nvl(h.sql_id, '(none)') as sql_id, h.session_id as sid, h.blocking_session as blocker_sid,
+    initcap(h.session_type) as session_type
+  from gv$active_session_history h
+  left join dba_users u on u.user_id = h.user_id and h.session_type = 'FOREGROUND'
+result_columns:
+  - {name: sample_time_utc, label: Time, type: timestamp, filterable: true, groupable: true, grains: [minute, hour]}
+  - {name: wait_class, label: Wait class, filterable: true, groupable: true,
+     # Enterprise Manager's colours
+     colors: {CPU: "#00cc00", User I/O: "#0054d6", System I/O: "#0099ff", Concurrency: "#8b1a00", Application: "#c02800",
+              Commit: "#e46800", Configuration: "#5c440b", Administrative: "#717354", Network: "#9f9371", Cluster: "#c9c2af",
+              Queueing: "#c2b79b", Other: "#f06eaa"}}
+  - {name: wait_event, label: Wait event, filterable: true, groupable: true}
+  - {name: user_name, label: User, filterable: true, groupable: true}
+  - {name: program, label: Program, filterable: true, groupable: true}
+  - {name: machine, label: Machine, filterable: true, groupable: true}
+  - {name: module, label: Module, filterable: true, groupable: true}
+  - {name: sql_id, label: SQL id, filterable: true, groupable: true}
+  - {name: sid, label: Session, type: integer, filterable: true, measures: [count_distinct]}
+  - {name: blocker_sid, label: Blocker, type: integer, filterable: true, measures: [count_distinct]}
+  - {name: session_type, label: Kind of session, filterable: true, groupable: true}
+  - {name: instance, label: Instance, type: integer, filterable: true, groupable: true, measures: []}
+view:
+  rows: [sample_time_utc]
+  columns: [wait_class]
+  grains: {sample_time_utc: minute}
+  chart: column-stacked
+  filters:
+    - {field: sample_time_utc, op: period, values: [last_hour]}
+readme: |
+  <p>One row per active session per second. Divide the rows of a minute by 60 for the average number of active sessions.</p>
