@@ -120,14 +120,20 @@ def day_start(day: date, zone: str | None) -> datetime:
     return utc(datetime(day.year, day.month, day.day), zone)
 
 
-def shifts(zone: str | None, grain: Any) -> tuple[tuple[datetime, int], ...]:
+def shifts(zone: str | None, grain: Any, first: datetime | None = None,
+           last: datetime | None = None) -> tuple[tuple[datetime, int], ...]:
     """What to add to an instant, in seconds, to cut it into periods of ``grain`` as ``zone`` does: ``changes``; of an hour
-    or a minute, only what an offset has beyond whole ones, which is nothing in most zones. Empty: nothing to add."""
+    or a minute, only what an offset has beyond whole ones, which is nothing in most zones. Empty: nothing to add.
+    ``first`` and ``last``: only what instants between them need, a bound left out being open."""
     if not zone:
         return ()
     size = {"minute": 60, "hour": 3600}.get(getattr(grain, "value", grain))
     out: list[tuple[datetime, int]] = []
-    for start, seconds in reversed(changes(zone)):
+    known = changes(zone)
+    ends = (LAST, *(start for start, _ in known))  # each one's, which is the start of the one before it in the list
+    held = [c for c, end in zip(known, ends, strict=False)
+            if (last is None or c[0] <= last) and (first is None or end > first or c is known[0])]
+    for start, seconds in reversed(held or known[-1:]):
         s = seconds % size if size else seconds
         if not out or out[-1][1] != s:
             out.append((start, s))

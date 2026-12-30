@@ -573,6 +573,74 @@ def test_the_sql_command(folder, capsys):
     assert "CASE WHEN ts >= TIMESTAMP '2037-" in capsys.readouterr().out
 
 
+CUTS = [  # around the change of 8 March 2026: filters that start or end on that day, hold it, or stop short of it
+    [("between", ("2026-03-08", "2026-03-08"))], [("between", ("2026-03-08", None))], [("between", (None, "2026-03-08"))],
+    [("between", ("2026-03-07", "2026-03-07"))], [("between", ("2026-03-09", "2026-03-09"))],
+    [("between", ("2026-03-08T06:50:00Z", "2026-03-08T07:10:00Z"))], [("in", ("2026-03-08T06:50:00Z", "2026-03-08T07:00:00Z"))],
+    [("between", ("2026-03-07", "2026-03-07")), ("between", ("2026-03-09", "2026-03-09"))],
+    [("between", ("2026-03-07", "2026-03-07")), ("is_null", ())], [("not_between", ("2026-03-08", "2026-03-08"))]]
+
+
+@ON_EACH
+@pytest.mark.parametrize("zone", [NY, "Australia/Lord_Howe"])
+@pytest.mark.parametrize("i", range(len(CUTS)))
+def test_a_filter_s_own_changes_are_enough(name, zone, i):
+    """The SQL holds only the clock changes its filter may meet: the same totals as Python, and as the whole list."""
+    move = datetime.fromisoformat(CHANGES[zone][0]) - datetime(2026, 3, 8)
+
+    def moved(v):
+        if v is None or len(v) == 10:
+            return v and str((datetime.fromisoformat(v) + move).date())
+        return times.iso(datetime.fromisoformat(v[:-1]) + move)
+
+    filters = [q.Filter("ts", op, tuple(moved(v) for v in values)) for op, values in CUTS[i]]
+    found = instants(zone)[:6 * 76]
+    engine = connected(name)
+    report = report_in(zone, table(name, found))
+    kept = counted(engine, report, [q.Group("ts", Grain.MINUTE)], filters)  # what the filter keeps, whatever the zone
+    assert kept
+    for grain in (Grain.HOUR, Grain.DAY, Grain.MONTH):
+        expected = Counter()
+        for at, n in kept.items():
+            expected[period(at, zone, grain)] += n
+        assert counted(engine, report, [q.Group("ts", grain)], filters) == expected
+
+
+def test_a_filter_makes_the_sql_short(evening):
+    report = report_in(PARIS, "s")
+
+    def text(*filters, of=report, **params):
+        return q.aggregate(of, DIALECTS["oracle"], params, [q.Filter("ts", *f) for f in filters], rows=[q.Group("ts", Grain.DAY)]).sql
+
+    assert len(text()) > 30_000
+    week = text(("period", ("last_7_days",)))
+    assert "CASE" not in week and "NUMTODSINTERVAL(3600, 'SECOND')" in week  # winter alone
+    assert text(("between", ("2026-03-01", "2026-04-30"))).count("WHEN") == 3  # one change, written three times
+    assert text(("between", ("2025-01-01", "2025-12-31"))).count("WHEN") == 6
+    assert text(("not_between", ("2025-01-01", "2025-12-31"))) .count("WHEN") > 300  # it says nothing of what is kept
+    assert text(("between", ("2026-02-01", "2026-02-28")), ("between", ("2026-05-01", "2026-05-02"))).count("WHEN") == 3
+    ranged = with_range("date")
+    assert "CASE" not in text(of=ranged, a="2026-02-01", b="2026-02-10") and "CASE" in text(of=ranged)
+    in_sql = with_range("timestamp", None)  # its range is on a column of the SQL: nothing says that it is `ts`
+    assert text(of=in_sql, a="2026-02-01", b="2026-02-10").count("WHEN") > 300
+
+
+@pytest.mark.parametrize("zone", CHANGES)
+def test_the_shifts_between_two_instants(zone):
+    whole = times.shifts(zone, "day")
+
+    def at(found, t):
+        return next((s for start, s in found if t >= start), found[-1][1]) if found else 0
+
+    edges = [c for c, _ in times.changes(zone)[:4]] + [datetime(2026, 1, 1), datetime(2050, 1, 1), datetime(1960, 1, 1)]
+    for lo in edges:
+        for hi in (e for e in edges if e >= lo):
+            cut = times.shifts(zone, "day", lo, hi)
+            for t in (lo, lo + timedelta(seconds=1), lo + (hi - lo) / 2, hi - timedelta(seconds=1), hi):
+                if lo <= t <= hi:
+                    assert at(cut, t) == at(whole, t), (lo, hi, t)
+
+
 # --- the page ---------------------------------------------------------------------------------------------------------
 
 

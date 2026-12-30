@@ -741,7 +741,30 @@ class _Builder:
             return f"({col} IS NULL OR NOT ({expr}))"
         return f"({expr})" if " AND " in expr and "BETWEEN" not in expr else expr
 
-    def group_expr(self, g: Group) -> str:
+    def _span(self, field: FieldDef, filters: Sequence[Filter]) -> tuple[datetime | None, datetime | None]:
+        """Between which instants the statement's own WHERE keeps ``field``, with a day to spare on both sides: "now" may
+        pass a minute between here and there. None: open. Only what is written on that field: a range in the report's SQL
+        may be on another one. An empty value is in no period, whatever the clock."""
+        params = self.report.param_map
+        spans = [tuple(_instant(_across(params[p], field, self.binds.get(p)), end, field.zone) for p, end in ((r.start, False), (r.end, True)))
+                 for r in self.report.ranges if r.field == field.name]
+        kept = []  # alternatives: together, from the first start to the last end
+        for f in filters:
+            if f.field != field.name or f.op not in ("in", "between", "period"):
+                continue
+            f = dated(field, f)
+            values = [f.values] if f.op == "between" else [(v, v) for v in f.values if v not in (None, "")]
+            kept += [tuple(_instant(None if v == "" else v, end, field.zone) for v, end in zip(pair, (False, True), strict=True))
+                     for pair in values]
+        if kept:
+            spans.append((None if any(lo is None for lo, _ in kept) else min(lo for lo, _ in kept),
+                          None if any(hi is None for _, hi in kept) else max(hi for _, hi in kept)))
+        day = timedelta(days=1)
+        lo, hi = max((lo for lo, _ in spans if lo), default=None), min((hi for _, hi in spans if hi), default=None)
+        return lo and lo - day, hi and hi + day
+
+    def group_expr(self, g: Group, filters: Sequence[Filter] = ()) -> str:
+        """The period of ``g``. ``filters``: those of the statement, which say what clock changes its SQL needs to hold."""
         col = self.col(g.field)
         if not g.grain:
             return col
@@ -750,7 +773,8 @@ class _Builder:
         field = _field(self.report, g.field)
         if why := no_zone(field, self.d, g.grain):
             raise NotAllowed(why)
-        return self.d.bucket(g.grain, col, field.type, self.report.first_day, times.shifts(field.zone, g.grain))
+        return self.d.bucket(g.grain, col, field.type, self.report.first_day,
+                             times.shifts(field.zone, g.grain, *self._span(field, filters)) if field.zone else ())
 
     def measure_expr(self, m: Measure) -> str:
         if m.aggregation in QUANTILES and not self.d.has_median:
@@ -791,7 +815,7 @@ def aggregate(
         raise NotAllowed(f"limit must be between 1 and {MAX_GROUPS + 1}")
 
     b = _Builder(report, dialect, params, columns_map)
-    keys = [b.group_expr(g) for g, _ in groups]
+    keys = [b.group_expr(g, filters) for g, _ in groups]
     select = [f"{k} AS {dialect.quote(g.field)}" for k, (g, _) in zip(keys, groups, strict=True)]
     select += [f"{b.measure_expr(m)} AS {dialect.quote(m.alias)}" for m in measures]
     sql = [f"SELECT {', '.join(select)}", b.source(), b.where(filters)]
@@ -856,7 +880,7 @@ def extents(
     if not field.type.temporal or group.grain is None:
         raise NotAllowed(f"{group.field!r} by a grain is not a date period")
     b = _Builder(report, dialect, params, columns_map)
-    key, col = b.group_expr(group), b.col(field.name)
+    key, col = b.group_expr(group, filters), b.col(field.name)
     q = b.d.quote
     sql = [f"SELECT {key} AS {q('yb_start')}, min({col}) AS {q('yb_lo')}, max({col}) AS {q('yb_hi')}", b.source(),
            b.where(filters),
