@@ -1,0 +1,41 @@
+id: cost_growth
+title: What grew
+description: The last 7 days that are over against the 7 before, for each warehouse. Pick a period of 15 days at least
+tags: [costs]
+parameters:
+  - {name: start, label: From, type: date, required: true}
+  - {name: end, label: To, type: date, required: true}
+ranges:
+  - {start: start, end: end}
+rules:
+  - {param: start, other: end, rule: max_days, value: 366}
+sources: shared
+sql: |
+  with last as (select least(cast(:end as date), current_date - 1) as day)
+  select service, resource, this_week, week_before, this_week - week_before as change,
+    case when week_before > 0 then round(100 * (this_week - week_before) / week_before, 1) end as change_percent
+  from (
+    select s.service, s.resource,
+      coalesce(sum(s.cost) filter (where s.day > l.day - 7), 0) as this_week,
+      coalesce(sum(s.cost) filter (where s.day <= l.day - 7), 0) as week_before
+    from spend s cross join last l
+    where s.day > l.day - 14 and s.day <= l.day and cast(:start as date) <= l.day - 13
+    group by s.service, s.resource
+  ) w
+result_columns:
+  - {name: resource, label: Warehouse, filterable: true, groupable: true}
+  - {name: service, label: Service, filterable: true, groupable: true}
+  - {name: change, label: Change, type: number, filterable: true, measures: [sum]}
+  - {name: change_percent, label: Change (%), type: number, filterable: true, measures: [max]}
+  - {name: this_week, label: Last 7 days, type: number, filterable: true, measures: [sum]}
+  - {name: week_before, label: The 7 days before, type: number, filterable: true, measures: [sum]}
+view:
+  rows: [resource]
+  chart: bar
+  sort_by_value: true
+  measures: [{field: change, aggregation: sum}]
+  axes:
+    primary: {decimals: 0}
+readme: |
+  <p>Empty when the period does not hold the 14 days: a week cut short would look like a fall. The warehouse gives its figures some
+  hours late, so the last day can still grow.</p>

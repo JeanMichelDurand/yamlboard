@@ -16,6 +16,9 @@
 - **Reports on your dbt runs**, `examples/dbt-runs`: what failed and since when, how long the runs take, the slowest models, those
   slower than usual, and a graph of what depends on what, with a dashboard. They read the files dbt writes, whatever the
   warehouse. Tested on the files of dbt 1.8 and 1.12. See `docs/how-to/dbt-runs.md`.
+- **Reports on what a data warehouse costs**, `examples/warehouse-costs`, for Snowflake, BigQuery and Databricks: cost per day and
+  per warehouse, idle time, what grew in a week, the costliest queries and people, with a dashboard. **Never run on a real
+  account**: the queries ran on small tables with the documented columns. See `docs/how-to/warehouse-costs.md`.
 
 ## 1.12.0 (2026-12-30)
 

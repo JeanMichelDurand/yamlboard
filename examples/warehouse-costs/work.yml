@@ -1,0 +1,33 @@
+id: cost_work
+title: Who and what costs
+description: The cost of each person's queries, the same query counted together whatever its values
+tags: [costs]
+rights: [cost_details]
+parameters:
+  - {name: start, label: From, type: date, required: true}
+  - {name: end, label: To, type: date, required: true}
+ranges:
+  - {start: start, end: end}
+rules:
+  - {param: start, other: end, rule: max_days, value: 366}
+sources: shared
+sql: select day, person, resource, query_key, query_text, runs, units, cost from work
+result_columns:
+  - {name: query_text, label: Query, filterable: true, groupable: true}
+  - {name: person, label: Person or account, filterable: true, groupable: true}
+  - {name: resource, label: Warehouse, filterable: true, groupable: true}
+  - {name: day, label: Day, type: date, filterable: true, groupable: true, grains: [day, week, month]}
+  - {name: cost, label: Cost, type: number, filterable: true, measures: [sum]}
+  - {name: runs, label: Runs, type: integer, filterable: true, measures: [sum]}
+  - {name: units, label: Units, type: number, filterable: true, measures: [sum]}
+  - {name: query_key, label: Query id, filterable: true}
+view:
+  rows: [query_text]
+  chart: bar
+  sort_by_value: true
+  measures: [{field: cost, aggregation: sum}]
+  axes:
+    primary: {decimals: 0}
+readme: |
+  <p>One row per day, person, warehouse and query. Two runs of a query with other values are the same query. This adds up to
+  <b>less</b> than <i>What we spend</i>: idle time, very short queries and the small ones of each day are not here.</p>
