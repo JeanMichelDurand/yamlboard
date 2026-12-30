@@ -775,7 +775,7 @@ def test_run_makes_the_tables_and_passes_the_address_on(opened, address, monkeyp
     assert main(["run", str(tmp_path), "--log-dir", str(tmp_path), "--store", url, "--store-keep", "90"]) == 0
     assert seen["env"]["YAMLBOARD_STORE"] == url and seen["env"]["YAMLBOARD_STORE_KEEP"] == "90"
     assert made and seen["kept"] == 0  # no connection held while the board runs
-    assert "tables are ready" in capsys.readouterr().err and opened().installed().version == LATEST
+    assert "the storage is ready" in capsys.readouterr().err and opened().installed().version == LATEST
     assert not any("postgresql" in part for part in seen["cmd"])
     assert store_pg.from_env(seen["env"]) is store_pg.from_env(seen["env"])
     assert store_pg.from_env(seen["env"]).keep_days == 90

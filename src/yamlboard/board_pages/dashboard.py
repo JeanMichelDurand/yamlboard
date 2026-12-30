@@ -40,6 +40,7 @@ from yamlboard import (
     kpi,
     logs,
     maps,
+    report_state,
     settings,
     times,
 )
@@ -703,6 +704,7 @@ if draft:
 def open_in_board(report: Report, keys: dict) -> None:
     """The cell's view on the Reports page, as an opened view: chart, grouping, filters, colours, period."""
     state.update(settings.over_page(settings.given_by_author(keys, report), [report]))
+    report_state.opened(report.id)
     state["report"] = report.id
     # The Reports page's own URL: without query_params, switch_page clears them all, and raises on the bound `dashboard`
     st.switch_page(REPORT_PAGE, query_params={"report": report.id})
