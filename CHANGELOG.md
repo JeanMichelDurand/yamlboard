@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.0 (2026-12-30)
 
 ### Security
 - **An `access.yml` that is not a file opened the board to everyone.** When `access.yml` was a folder (Docker makes one when the

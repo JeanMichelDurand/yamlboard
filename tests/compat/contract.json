@@ -1,4 +1,4 @@
-{"version": "1.12.0",
+{"version": "1.13.0",
 "keys": {
 "Report": {
 "Report": {
@@ -284,12 +284,20 @@
 "Access": {
 "Profile": ["admin", "editor", "reader"],
 "Access": {
-"providers": {"types": ["additionalProperties:string", "object"], "required": true},
+"providers": {"types": ["additionalProperties:string", "object"], "default": {}},
+"embed": {"types": ["array", "items:Embed"], "default": []},
 "tenants": {"types": ["array", "items:string"], "default": []},
 "allow": {"types": ["Who", "null"], "default": null},
 "rights": {"types": ["additionalProperties:Who", "object"], "default": {}},
 "profiles": {"types": ["additionalProperties:Who", "object"], "default": {}},
 "reader": {"types": ["additionalProperties:array", "additionalProperties:items:ReaderRule", "object"], "default": {}}
+},
+"Embed": {
+"issuer": {"types": ["string"], "required": true},
+"audience": {"types": ["string"], "required": true},
+"origins": {"types": ["array", "items:string"], "required": true, "limits": ["minItems=1"]},
+"keys": {"types": ["string"], "required": true, "limits": ["minLength=1"]},
+"domains": {"types": ["array", "items:string"], "required": true, "limits": ["minItems=1"]}
 },
 "ReaderRule": {
 "emails": {"types": ["array", "items:string"], "default": []},
@@ -451,14 +459,20 @@
 },
 "options": {
 "init": {
-"folder": {"nargs": "?", "default": ".", "required": false, "choices": null}
+"folder": {"nargs": "?", "default": ".", "required": false, "choices": null},
+"--for": {"nargs": null, "default": [], "required": false, "choices": ["claude", "codex", "copilot", "kiro", "coco", "coco-workspace", "genie"]}
+},
+"assistant": {
+"folder": {"nargs": "?", "default": ".", "required": false, "choices": null},
+"--for": {"nargs": null, "default": null, "required": true, "choices": ["claude", "codex", "copilot", "kiro", "coco", "coco-workspace", "genie"]}
 },
 "validate": {
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
 "--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github"]},
 "--channels": {"nargs": null, "default": null, "required": false, "choices": null},
-"--theme": {"nargs": null, "default": null, "required": false, "choices": null}
+"--theme": {"nargs": null, "default": null, "required": false, "choices": null},
+"--strict": {"nargs": 0, "default": false, "required": false, "choices": null}
 },
 "alert": {
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
@@ -493,11 +507,19 @@
 "--datasource": {"nargs": null, "default": "default", "required": false, "choices": null},
 "--select": {"nargs": null, "default": [], "required": false, "choices": null}
 },
+"import": {
+"source": {"nargs": null, "default": null, "required": true, "choices": ["metabase", "redash"]},
+"files": {"nargs": "+", "default": null, "required": true, "choices": null},
+"--out": {"nargs": null, "default": ".", "required": false, "choices": null},
+"--datasource": {"nargs": null, "default": "default", "required": false, "choices": null},
+"--database": {"nargs": null, "default": [], "required": false, "choices": null},
+"--run": {"nargs": 0, "default": false, "required": false, "choices": null}
+},
 "sql": {
 "report": {"nargs": null, "default": null, "required": true, "choices": null},
 "-p": {"nargs": null, "default": [], "required": false, "choices": null},
 "--param": {"nargs": null, "default": [], "required": false, "choices": null},
-"--dialect": {"nargs": null, "default": "duckdb", "required": false, "choices": ["bigquery", "databricks", "duckdb", "mariadb", "mssql", "mysql", "oracle", "postgresql", "snowflake", "sqlite"]},
+"--dialect": {"nargs": null, "default": "duckdb", "required": false, "choices": ["bigquery", "clickhousedb", "databricks", "duckdb", "mariadb", "mssql", "mysql", "oracle", "postgresql", "redshift", "snowflake", "sqlite", "trino"]},
 "-r": {"nargs": null, "default": [], "required": false, "choices": null},
 "--reader": {"nargs": null, "default": [], "required": false, "choices": null}
 },
@@ -528,6 +550,7 @@
 "--today": {"nargs": null, "default": null, "required": false, "choices": null},
 "--charts": {"nargs": null, "default": null, "required": false, "choices": ["vega", "plotly"]},
 "--theme": {"nargs": null, "default": null, "required": false, "choices": null},
+"--language": {"nargs": null, "default": null, "required": false, "choices": ["en", "fr", "auto"]},
 "--store": {"nargs": null, "default": null, "required": false, "choices": null},
 "--store-keep": {"nargs": null, "default": null, "required": false, "choices": null},
 "--metrics": {"nargs": null, "default": null, "required": false, "choices": null},

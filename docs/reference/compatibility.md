@@ -60,6 +60,7 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.12.0 | `aggregations` became a key of a report, and `parts_add_up` and `split_first` keys of `view`, as above | Rename your key, or make it a comment |
 | 1.12.0 | `check` returns 1 when a measure of the default view needs numbers and its column holds a text. It said `ok`, and the page failed. | Cast the column in the SQL, or declare it `string` |
 | 1.12.0 | A chart whose total was wrong is drawn otherwise: a pie, a percent chart, a stack or a split area of `avg`, `min`, `max`, `median` or `count_distinct` becomes bars, columns or lines, and [says so](../how-to/aggregations.md#say-whether-its-results-add-up). The report, dashboard or saved view still opens, and its file does not change. | `view.parts_add_up: true`, if the parts do add up; not for `median` |
+| 1.13.0 | Two measures with the same name on one chart are called *Average of Orders (web)* and *Average of Orders (shop)*, with the field's name. They had one name, and each showed the values of both. Links, saved views and dashboards made before still open them. | Give the two fields different labels |
 
 ## Before an upgrade
 

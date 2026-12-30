@@ -178,22 +178,21 @@ report pack is built first, because it is part of the proof:
 
 ## 1.13: easy to adopt
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| Instructions for AI assistants: install yamlboard, write a report, build a dashboard, move from another tool. For Claude, Kiro, GitHub Copilot, Codex, Genie Code (Databricks) and CoCo (Snowflake) | Many people now ask their assistant first. Without instructions it invents keys and commands | P1 | M |
-| `yamlboard init` puts these instructions in the new project, and a command adds them to an existing one | Most assistants find them in the project. For the others, such as Genie Code, the guide says where to put them | P1 | S |
-| Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L |
-| conda-forge and winget packages | Installs the way each company already does | P1 | M |
-| Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
-| The board in other languages (i18n), French first: the company chooses one, or the browser's; one text file per language, so that anyone can add theirs | Readers are not all English speakers | P1 | M |
-| ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
-| Amazon Redshift datasource | A common warehouse still missing | P2 | M |
-| JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
-| Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
-| Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
-| Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
-| Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
-| Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| Instructions for AI assistants: install yamlboard, write a report, build a dashboard, move from another tool. For Claude, Kiro, GitHub Copilot, Codex, Genie Code (Databricks) and CoCo (Snowflake) | Many people now ask their assistant first. Without instructions it invents keys and commands | P1 | M | Merged; tried with Claude only |
+| `yamlboard init` puts these instructions in the new project, and a command adds them to an existing one | Most assistants find them in the project. For the others, such as Genie Code, the guide says where to put them | P1 | S | Merged |
+| Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L | Merged; not tried on real exports |
+| conda-forge and winget packages | Installs the way each company already does | P1 | M | The recipes are ready; the two listings are to be requested |
+| Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M | Merged; the queries on warehouse costs never ran on a real account |
+| The board in other languages (i18n), French first: the company chooses one, or the browser's; one text file per language, so that anyone can add theirs | Readers are not all English speakers | P1 | M | Merged; the French texts await a second reader |
+| ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L | Merged; not tried on ClickHouse Cloud, Hive, Iceberg nor a cluster |
+| Amazon Redshift datasource | A common warehouse still missing | P2 | M | Merged; never run on a real Redshift |
+| JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS | The listing is to be requested |
+| Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L | Merged; tested in Chromium only, the example component on Angular 22 |
+| Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M | Merged |
+| Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L | Guides only, written from the vendors' documentation; never run there |
+| Usage report, read from the run log | See which reports are read, and which can go | P2 | S | Merged |
 
 - The instructions for assistants are one text, in the open `SKILL.md` format, which yamlboard copies to where each tool looks
   for it: nobody maintains six versions. The guides for people stay the reference, and the instructions link to them.
@@ -283,6 +282,7 @@ report pack is built first, because it is part of the proof:
 | Datadog events for alerts | An alert shows on the timeline of who watches everything else there. Its email, Slack or Teams message already reaches them | P3 | S |
 | Plugins for datasources and alert channels | Once outside contributors need it: a plugin interface has to be kept stable for years | P3 | L |
 | Sign-in from the headers of a reverse proxy | Only if a company cannot use OpenID Connect: a small mistake in the setup lets anyone pass for someone else | P3 | M |
+| Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
 | Results computed ahead, on a schedule | Only if the load test shows the need | P3 | M |
 
 ## Not planned
