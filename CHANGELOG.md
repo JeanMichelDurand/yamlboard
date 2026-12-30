@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Guides to run the board in Databricks and Snowflake**, as a Databricks App and in Snowpark Container Services. Written from the
+  vendors' documentation, **never run there**. See `docs/how-to/databricks-apps.md` and `docs/how-to/snowflake-services.md`.
+
 ## 1.12.0 (2026-12-30)
 
 ### Security

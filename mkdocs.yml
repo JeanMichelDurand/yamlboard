@@ -84,6 +84,8 @@ nav:
       - Run in Docker: how-to/docker.md
       - Verify a release: how-to/verify-release.md
       - Run on Kubernetes: how-to/kubernetes.md
+      - Run as a Databricks App: how-to/databricks-apps.md
+      - Run in Snowflake: how-to/snowflake-services.md
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
