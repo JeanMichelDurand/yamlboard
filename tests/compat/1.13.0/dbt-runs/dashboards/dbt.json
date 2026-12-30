@@ -1,0 +1,13 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "dbt",
+  "description": "What failed, how long the runs take, and which models take the time.",
+  "grid": {"columns": 4, "height": 260},
+  "cells": [
+    {"report": "dbt_problems", "title": "Not OK, by runs in a row", "width": 2},
+    {"report": "dbt_runs", "title": "Minutes per run", "width": 2},
+    {"report": "dbt_models", "title": "Slowest models (median seconds)", "width": 2},
+    {"report": "dbt_models", "title": "Slower than usual, last run", "width": 2, "view": {"chart": "bar", "row": "name", "column": null, "measures": ["max_extra_seconds"], "filters": [{"field": "last_run", "op": "in", "values": [true]}, {"field": "pace", "op": "in", "values": ["Slower"]}]}},
+    {"report": "dbt_lineage", "title": "What depends on what", "width": 4, "height": 420, "view": {"views": {"basic": ["Graph"]}, "filters": [{"field": "child_kind", "op": "not_in", "values": ["test"]}]}}
+  ]
+}

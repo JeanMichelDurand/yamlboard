@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.0 (2026-12-30)
 
 ### Security
 - **An `access.yml` that is not a file opened the board to everyone.** When `access.yml` was a folder (Docker makes one when the
@@ -30,6 +30,7 @@
 - **Trino datasource.** `pip install "yamlboard[trino]"` and a `trino://` URL, with the same filters, UTC periods, exact
   medians, row-level security, `timeout` and joined sources. Trino commits each statement, so give it a read-only account.
   Tested on Trino 484 and 443 with the `memory` catalog, not on Hive, Iceberg nor a cluster. See `docs/how-to/trino.md`.
+  The Docker image has the ClickHouse and Trino drivers.
 - **Amazon Redshift datasource.** `pip install "yamlboard[redshift]"` and a `redshift+redshift_connector://` URL. **Never run on
   Redshift**: written from what its documentation says, checked as text, and its driver tried on PostgreSQL. Tell us what
   fails. See `docs/how-to/redshift.md`.

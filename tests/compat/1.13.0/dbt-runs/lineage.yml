@@ -1,0 +1,31 @@
+id: dbt_lineage
+title: What depends on what
+description: The dependencies between models, with how each one last ended. Shows what a failure keeps from being built
+tags: [dbt]
+sql: |
+  select case when d.parent like 'source.%' then split_part(d.parent, '.', 3) || '.' || split_part(d.parent, '.', 4)
+              else split_part(d.parent, '.', 3) end as parent,
+    split_part(d.child, '.', 3) as child,
+    split_part(d.child, '.', 1) as child_kind,
+    case when d.parent like 'source.%' then 'Source' else coalesce(p.state, 'Not run') end as parent_state,
+    coalesce(c.state, 'Not run') as child_state
+  from ({{ snippet('lineage') }}) d
+  left join (select node, state from ({{ snippet('latest') }}) l qualify row_number() over (partition by node order by run_at desc) = 1) p
+    on p.node = d.parent
+  left join (select node, state from ({{ snippet('latest') }}) l qualify row_number() over (partition by node order by run_at desc) = 1) c
+    on c.node = d.child
+result_columns:
+  - {name: parent, label: Used by the next, filterable: true, groupable: true}
+  - {name: child, label: Depends on the previous, filterable: true, groupable: true}
+  - {name: child_kind, label: Kind, filterable: true, groupable: true}
+  - {name: parent_state, label: State of the first, filterable: true, groupable: true,
+     colors: {OK: "#008300", Warning: "#eda100", Failed: "#c02800", Skipped: "#7a8794", Source: "#2a78d6", Not run: "#b8c0c8"}}
+  - {name: child_state, label: State of the second, filterable: true, groupable: true,
+     colors: {OK: "#008300", Warning: "#eda100", Failed: "#c02800", Skipped: "#7a8794", Source: "#2a78d6", Not run: "#b8c0c8"}}
+graph: {source: parent, target: child, source_kind: parent_state, target_kind: child_state}
+view:
+  rows: [child]
+  filters: [{field: child_kind, op: not_in, values: [test]}]
+readme: |
+  <p>One arrow per dependency, from what is built first to what is built from it. Tests are left out by a filter: remove it to see
+  them. Filter on names to look at one part of a large project: the graph draws at most 1,000 arrows.</p>

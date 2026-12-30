@@ -1,0 +1,15 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "Warehouse costs",
+  "description": "What the data warehouse costs, what grew, and for whom. Estimates from its own usage figures: the invoice is what counts.",
+  "settings": {"period": "last_month"},
+  "grid": {"columns": 4, "height": 280},
+  "cells": [
+    {"report": "cost_spend", "title": "Cost, against the period before", "view": {"chart": "kpi", "row": null, "column": null, "measures": ["sum_cost", "sum_idle_cost"]}},
+    {"report": "cost_spend", "title": "Cost per day", "width": 3},
+    {"report": "cost_growth", "title": "What grew: last 7 days against the 7 before", "width": 2},
+    {"report": "cost_spend", "title": "Paid while nothing ran", "width": 2, "view": {"chart": "bar", "row": "resource", "column": null, "measures": ["sum_idle_cost"], "filters": [{"field": "idle_cost", "op": "not_null"}]}},
+    {"report": "cost_work", "title": "Costliest queries", "width": 2},
+    {"report": "cost_work", "title": "Cost by person or account", "width": 2, "view": {"chart": "bar", "row": "person", "column": null, "measures": ["sum_cost"]}}
+  ]
+}

@@ -1,0 +1,27 @@
+id: dbt_problems
+title: Failures and warnings
+description: What did not end well the last time it ran, since when, and what dbt said
+tags: [dbt]
+sql: |
+  select name, kind, target, state, since, runs_in_a_row, last_ok_at, failures, message, run_at
+  from ({{ snippet('latest') }}) l
+  where state <> 'OK'
+result_columns:
+  - {name: name, label: Name, filterable: true, groupable: true}
+  - {name: state, label: State, filterable: true, groupable: true, colors: {Failed: "#c02800", Warning: "#eda100", Skipped: "#7a8794"}}
+  - {name: kind, label: Kind, filterable: true, groupable: true}
+  - {name: runs_in_a_row, label: Runs in a row, type: integer, filterable: true, measures: [max]}
+  - {name: since, label: Since, type: timestamp, filterable: true}
+  - {name: last_ok_at, label: Last OK, type: timestamp, filterable: true}
+  - {name: failures, label: Failing rows, type: integer, filterable: true, measures: [sum, max]}
+  - {name: message, label: What dbt said, filterable: true}
+  - {name: target, label: Target, filterable: true, groupable: true}
+  - {name: run_at, label: Last run, type: timestamp, filterable: true}
+view:
+  rows: [name]
+  columns: [state]
+  chart: bar
+  measures: [{field: runs_in_a_row, aggregation: max}]
+readme: |
+  <p>One row per model, test, seed or snapshot whose <b>last</b> result is not OK, whichever run that was. <b>Skipped</b> means that
+  something before it failed: repair the failed one first. Empty: all is well.</p>
