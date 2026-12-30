@@ -240,7 +240,7 @@ def test_the_page_sets_and_deletes_one(mine, world, smtp, monkeypatch):  # noqa:
     monkeypatch.setattr(board, "missing_providers", lambda names: [])
     monkeypatch.setattr(board, "missing_auth_packages", list)
     monkeypatch.setattr(board, "storage", lambda: world.store if board.person().known else None)
-    for cached in (board._access, board._workspace, board._people):
+    for cached in (board._access, board._workspace, board._channels):
         cached.clear()
     iat = int((NOW - type(NOW)(1970, 1, 1)).total_seconds())
     monkeypatch.setattr(board, "claims", lambda: person("ben", iat=iat))

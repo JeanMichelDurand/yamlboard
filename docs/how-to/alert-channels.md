@@ -12,6 +12,7 @@ folder (or the file `--channels` names):
 url: https://board.example.com   # optional: the board's address, for the links in messages
 operations: ops                  # optional: the channel told when a check fails
 people: mail                     # optional: the email channel that writes to the people of the board, see below
+dashboards: [shops]              # optional: the Slack and Teams channels that shared dashboards may be posted to
 channels:
   sales-team:                    # the name `notify` gives
     type: email
@@ -34,6 +35,9 @@ a secret, as a password is: whoever has it can post.
 
 `people` lets the people of the board [send dashboards by email](send-dashboards.md) and [set their own alerts](reader-alerts.md), through an email channel with
 `domains`. Leave it out, with its channel, if you only want alerts.
+
+`dashboards` lists the Slack and Teams channels where people may post [the link of a shared
+dashboard](send-dashboards.md#to-slack-or-teams). It needs `url`.
 
 ## What a message holds
 

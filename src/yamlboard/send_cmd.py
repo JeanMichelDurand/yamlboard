@@ -1,5 +1,5 @@
-"""``yamlboard send DIR --store URL``: send the dashboards that people asked for on the board, by email
-(docs/design/send-dashboards.md). The operator's cron starts it; the board only writes what is asked for.
+"""``yamlboard send DIR --store URL``: send the dashboards that people asked for on the board, by email or, as
+a link, to Slack and Teams (docs/design/send-dashboards.md). The operator's cron starts it; the board only writes what is asked for.
 
 Each person is written to alone, with what their own rights and row-level values let them see, computed here from
 ``access.yml`` as it is now and their last sign-in. When that cannot be done, they are not written to.
@@ -14,7 +14,7 @@ import argparse
 import os
 import sys
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,7 +23,7 @@ from urllib.parse import urlencode
 from yamlboard import access, channels, dashboards, kept_dashboards, logs, mailings, store
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
 from yamlboard.dashboard_figures import Reads, panels, seen_by
-from yamlboard.dashboard_mail import DashboardMail
+from yamlboard.dashboard_mail import DashboardMail, DashboardPost
 from yamlboard.dashboards import Dashboard, DashboardError
 from yamlboard.engine import Workspace, redact
 from yamlboard.mailings import Mailing, Rights
@@ -39,7 +39,7 @@ FAILURES_IN_A_ROW = 3  # then the server is taken as down, and the rest waits fo
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("send", help="send the dashboards people asked for on the board, by email, each with the rights of "
-                       "who receives it; exit 1 if a query failed, 3 if someone was not written to, 4 if both")
+                       "who receives it, or their link to Slack and Teams; exit 1 if a query failed, 3 if someone was not written to, 4 if both")
     p.add_argument("reports", help="directory of report YAML files, with its access.yml")
     p.add_argument("--store", metavar="URL", help="the board's storage (default: $YAMLBOARD_STORE)")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
@@ -80,6 +80,7 @@ class Run:
     not_delivered: bool = False
     left_out: int = 0  # people not written to, for `operations`
     in_a_row: int = 0
+    unposted: set[str] = field(default_factory=set)  # the mailings with a channel to try again
 
     @property
     def notes(self) -> bool:
@@ -135,6 +136,14 @@ class Run:
         for email in m.to:
             if email in m.done and self.test_to is None:
                 continue
+            if email.startswith(mailings.CHANNEL):
+                if self.test_to is None and not self.post(m, email, sender, shown):
+                    self.unposted.add(m.id)
+                continue
+            if allowed is None:
+                self.left(m, email, f"{CHANNELS_FILE} has no `people` any more")
+                self.deal(m, email)
+                continue
             try:
                 allowed.allowed(email)
                 who: Rights | str = self.rights(self.mailings.known(email))
@@ -146,6 +155,38 @@ class Run:
             else:
                 out.append((email, who))
         return out
+
+    def post(self, m: Mailing, to: str, sender: Rights, shown: Shown) -> bool:
+        """Post the dashboard's link to a channel. False: to be tried again."""
+        name = to.removeprefix(mailings.CHANNEL)
+        why = ("" if name in self.channels.posts_to() else f"{CHANNELS_FILE} does not list it under `dashboards`") or (
+            "" if kept_dashboards.open_to_all(shown.dashboard, self.ws.reports) else "its reports are not for everyone on the board")
+        if why:
+            self.left(m, f"the channel {name!r}", why)
+            self.deal(m, to)
+            return True
+        by = f"Shared by {sender.person.shown}" + ("" if m.when.every is mailings.Every.ONCE else f", {m.when.text()}")
+        message = DashboardPost("dashboard", "", shown.dashboard.name, "", (), link=self.link(shown), note="\n".join(
+            x for x in (" ".join(shown.dashboard.description.split()), f"{by}. Each person sees what their own rights allow.") if x))
+        if self.dry_run:
+            print(f"would post to {name}: {message.subject()}")
+            print("".join(f"    {line}\n" for line in message.text().splitlines()), end="")
+            return True
+        if not self.mailings.wanted(m, to):
+            return True
+        try:
+            self.channels.deliver(name, message)
+        except DeliveryError as e:
+            print(f"FAIL   {e}", file=sys.stderr)
+            self.not_delivered = True
+            return False
+        print(f"sent   {name}: {message.subject()}")
+        self.deal(m, to)
+        return True
+
+    def link(self, shown: Shown) -> str | None:
+        url = self.channels.url
+        return f"{url.rstrip('/')}/dashboard?{urlencode({'dashboard': shown.label})}" if url else None
 
     def deal(self, m: Mailing, email: str) -> None:
         if self.notes:
@@ -165,9 +206,8 @@ class Run:
             return None
         d, mine = shown.dashboard, email == (m.owner.email or "").lower()
         why = f"{'You asked' if mine else m.owner.shown + ' asked'} for this dashboard to be sent to you, {m.when.text()}."
-        url = self.channels.url
         return DashboardMail("dashboard", "", d.name, "", (), to=self.test_to or email, test_for=email if self.test_to else "",
-                             link=f"{url.rstrip('/')}/dashboard?{urlencode({'dashboard': shown.label})}" if url else None,
+                             link=self.link(shown),
                              description=d.description, why=why, repeats=m.when.every is not mailings.Every.ONCE,
                              panels=tuple(found))
 
@@ -233,16 +273,17 @@ class Run:
 
     def send(self, taken: Mapping[str, Mailing]) -> None:
         todo = {id: self.pending(m) for id, m in taken.items()}
-        most = self.channels.sends_dashboards().max_people
-        everyone = {email for people in todo.values() for email, _ in people or ()}
+        people = self.channels.sends_dashboards()
+        most = people.max_people if people else 0
+        everyone = {email for those in todo.values() for email, _ in those or ()}
         too_many = len(everyone) > most
         if too_many:
             print(f"FAIL   {len(everyone)} people to write to, more than `max_people` ({most}): nobody was", file=sys.stderr)
             self.not_delivered = True
             self.left_out += len(everyone)
-        for id, people in todo.items():
+        for id, those in todo.items():
             m = taken[id]
-            whole = too_many or people is None or self.one(m, people)
+            whole = (too_many or those is None or self.one(m, those)) and id not in self.unposted
             if not self.notes:
                 continue
             if not whole and self.now - m.due > mailings.GIVE_UP:
@@ -299,15 +340,15 @@ def _run(args: argparse.Namespace) -> int:
     try:
         found = channels.load(args.channels or folder / CHANNELS_FILE)
         test_to = channels.address(args.send_people_to) if args.send_people_to else None
-        if problems := [p for p in found.problems() if p.startswith("people:")]:
+        if problems := [p for p in found.problems() if p.startswith(("people:", "dashboards:"))]:
             raise Stop(problems[0])
         rules = access.load(folder)
         ws = Workspace.open(folder, args.datasources)
         kept = store_pg.PostgresStore(url)
     except (ValueError, OSError) as e:
         raise Stop(str(e)) from None
-    if found.sends_dashboards() is None:
-        raise Stop(f"{CHANNELS_FILE} has no `people`: this board sends no dashboard")
+    if found.sends_dashboards() is None and not found.posts_to():
+        raise Stop(f"{CHANNELS_FILE} has neither `people` nor `dashboards`: this board sends no dashboard")
     if rules is None:
         raise Stop(f"{folder} has no {access.ACCESS_FILE}: without sign-in nobody's rights are known")
     for error in ws.errors.values():

@@ -61,7 +61,7 @@ to Streamlit.
 | `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
 | `export` | Runs a report headless and writes a CSV or Excel file: [scheduled exports](../how-to/export.md); exit codes there |
 | `store` | Makes, upgrades and empties the tables of the [storage](../how-to/storage.md); exit codes there |
-| `send` | [Sends the dashboards](../how-to/send-dashboards.md) that people asked for on the board, by email; exit codes there |
+| `send` | [Sends the dashboards](../how-to/send-dashboards.md) that people asked for on the board, by email or to Slack and Teams; exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
 
 ## Options and environment

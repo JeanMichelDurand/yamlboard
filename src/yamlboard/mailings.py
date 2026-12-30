@@ -23,6 +23,9 @@ GIVE_UP = timedelta(hours=24)  # a message that cannot be delivered is tried at 
 FILE = "file:"  # before the path of a dashboard that is a file of the reports' folder; else a stored one's id
 
 
+CHANNEL = "channel:"  # before the name of a Slack or Teams channel, among the addresses of a mailing
+
+
 class Every(str, Enum):
     ONCE = "once"
     DAY = "day"
@@ -69,7 +72,7 @@ class When:
 
 @dataclass(frozen=True)
 class Mailing:
-    """``to`` and ``done`` in lower case. ``due``: when it is next to be sent. ``done``: who is dealt with already for this
+    """``to`` and ``done``: addresses in lower case, and CHANNEL and a name. ``due``: when it is next to be sent. ``done``: who is dealt with already for this
     time, when a run could not write to everyone."""
 
     id: str
@@ -177,11 +180,11 @@ def may_send(who: Person, to: Iterable[str], shared: bool) -> str | None:
 
 def checked(who: Person, name: str, to: Iterable[str]) -> tuple[str, ...]:
     """The addresses, each once, in lower case. That each is one the operator allows is ``channels.People.allowed``'s."""
-    if not who.email:
-        raise Refused("Your sign-in vouches for no email address: nothing can be sent for you.")
-    found = tuple(dict.fromkeys(t.strip().lower() for t in to if t.strip()))
+    found = tuple(dict.fromkeys(t if t.startswith(CHANNEL) else t.lower() for t in map(str.strip, to) if t))
     if not found:
-        raise Refused("Give at least one address.")
+        raise Refused("Say who it goes to.")
+    if not who.email and not all(t.startswith(CHANNEL) for t in found):
+        raise Refused("Your sign-in vouches for no email address: nothing can be sent for you.")
     if len(found) > MAX_TO:
         raise Refused(f"{len(found)} addresses: {MAX_TO} at most.")
     return found

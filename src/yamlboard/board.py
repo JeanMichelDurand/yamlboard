@@ -194,15 +194,23 @@ def storage() -> store.Store | None:
 def sends_dashboards() -> channels.People | None:
     """Who may be written to, a dashboard or an alert of theirs (``people`` in channels.yml); None: nobody."""
     folder = reports_dir()
-    return _people(str(folder)) if folder is not None and storage() is not None else None
+    return _channels(str(folder)).sends_dashboards() if folder is not None and storage() is not None else None
 
 
 @st.cache_resource(ttl=60)
-def _people(folder: str) -> channels.People | None:
+def _channels(folder: str) -> channels.Channels:
     try:
-        return channels.load(Path(folder) / CHANNELS_FILE).sends_dashboards()
+        found = channels.load(Path(folder) / CHANNELS_FILE)
+        found.sends_dashboards()
+        return found
     except (OSError, ValueError):  # `yamlboard validate` says why
-        return None
+        return channels.Channels()
+
+
+def posts_to() -> tuple[str, ...]:
+    """The Slack and Teams channels a shared dashboard may be posted to (``dashboards`` in channels.yml)."""
+    folder = reports_dir()
+    return _channels(str(folder)).posts_to() if folder is not None and storage() is not None else ()
 
 
 def asked_mailings(kept: store.Store) -> mailings.Mailings:
@@ -224,7 +232,7 @@ def _visit(signed: Mapping[str, Any], who: access.Reader) -> None:
         return
     try:
         kept.visit(person())
-        if sends_dashboards() is not None and (at := mailings.signed_in_at(signed)) is not None:
+        if (sends_dashboards() is not None or posts_to()) and (at := mailings.signed_in_at(signed)) is not None:
             asked_mailings(kept).signed_in(person(), who, at)
     except store.StoreError:
         return  # the next run tries again; the page says what is not kept
@@ -300,8 +308,8 @@ def _own_data(slot: DeltaGenerator) -> None:
     """*Your data*, in ``slot``: what the storage keeps of this person, and the button that deletes it."""
     with slot.popover(":material/manage_accounts:", type="tertiary", help="Your data on this board"):
         st.markdown("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
-                    "last visit." + (" To write to you, also your alerts, the dashboards you send and to whom, and the "
-                                     "groups and roles of your last sign-in." if sends_dashboards() is not None else ""))
+                    "last visit." + (" To write to people, also your alerts, the dashboards you send and to whom, and the "
+                                     "groups and roles of your last sign-in." if sends_dashboards() is not None or posts_to() else ""))
         st.checkbox("Also delete the dashboards I shared", key="yb:forget_shared",
                     help="Otherwise they stay for the others, without your name.")
         st.button("Delete my data and sign out", key="yb:forget", on_click=_forget)

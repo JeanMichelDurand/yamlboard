@@ -1,9 +1,9 @@
 ---
-title: "Send dashboards by email, once or on a schedule"
-description: "Let people email a dashboard from the board, once, daily, weekly or monthly. Each recipient gets the figures that their own rights and row-level security let them see; a cron job runs yamlboard send."
+title: "Send dashboards by email, or to Slack and Teams"
+description: "Let people email a dashboard from the board, once, daily, weekly or monthly. Each recipient gets the figures that their own rights and row-level security let them see; a cron job runs yamlboard send. Or post its link to Slack or Teams."
 ---
 
-# Send dashboards by email
+# Send dashboards by email, or to Slack and Teams
 
 People ask for it on the board; a command that you schedule sends it. Each recipient gets the figures that **their own**
 [rights](../concepts/sign-in.md) and [row-level security](../concepts/row-level-security.md) let them see, as tables, with
@@ -45,7 +45,7 @@ The board never needs `SMTP_PASSWORD`: it sends nothing itself.
 
 ## On the board
 
-*Send by email* (the envelope), beside a dashboard's name: once, every day, Monday to Friday, every week or every
+*Send this dashboard* (the envelope), beside a dashboard's name: once, every day, Monday to Friday, every week or every
 month, at an hour in UTC. The same place lists what you send and what others send you, each with a *Stop* button.
 
 | Who | To themselves | To others |
@@ -56,6 +56,24 @@ month, at an hour in UTC. The same place lists what you send and what others sen
 - The dashboard is sent as it is saved, not with the filters changed on the page.
 - A table has 20 lines at most: the last ones for dates, the highest for the rest. A map, a schedule or a graph is only named.
 - A person sends 20 dashboards at most, each to 50 people.
+
+## To Slack or Teams
+
+A channel gets a shared dashboard's **name, its description, who shares it and its link, and no figure**: many people read a
+channel, and nobody's rights could be used to compute what all of them see. Whoever opens the link signs in and sees their own.
+
+List the channels that people may post to, of type [`slack` or `teams`](alert-channels.md), with the board's address:
+
+```yaml
+url: https://board.example.com
+dashboards: [team]
+channels:
+  team: {type: slack, webhook: "${SLACK_WEBHOOK}"}
+```
+
+An editor or an admin then picks them in the same form, once or on a schedule, for a shared dashboard or one of the
+folder's files. It works with or without `people`. A dashboard whose reports all need a [right](../concepts/sign-in.md) is not
+posted, as its name is for some readers only. `--send-people-to` posts nothing.
 
 ## Who receives nothing
 
@@ -93,5 +111,5 @@ their address out of what others send. A message, once sent, is out of the board
 
 ## Not tried
 
-A company's mail server: it was sent through a test server on the same machine, and read in Chromium, not in Outlook or
+A real Slack or Teams channel: the messages were checked with the services replaced. A company's mail server: it was sent through a test server on the same machine, and read in Chromium, not in Outlook or
 Gmail.

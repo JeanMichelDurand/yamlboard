@@ -31,7 +31,7 @@ class DashboardMail(Message):
 
     def _foot(self) -> str:
         return f"{self.why} The figures are those your own rights on the board let you see." + (
-            " To stop these messages, open any dashboard there, then *Send by email*." if self.repeats else "")
+            " To stop these messages, open any dashboard there, then *Send this dashboard*." if self.repeats else "")
 
     def text(self) -> str:
         out = [self.title, *([self.description] if self.description else [])]
@@ -50,11 +50,23 @@ class DashboardMail(Message):
         if self.link:
             parts.append(f'<p style="margin:24px 0"><a href="{escape(self.link)}" style="color:#174d98">Open the dashboard'
                          "</a></p>")
-        foot = escape(self._foot()).replace("*Send by email*", "<em>Send by email</em>")
+        foot = escape(self._foot()).replace("*Send this dashboard*", "<em>Send this dashboard</em>")
         parts.append(f'<p style="margin:24px 0 0;font-size:12px;color:#4a5563">{foot}</p>')
         return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{escape(self.title)}</title></head>'
                 f'<body style="margin:0;padding:16px;background:#ffffff;color:#0b0b0b;font-size:14px;{_FONT}">'
                 + "\n".join(parts) + "</body></html>")
+
+
+@dataclass(frozen=True)
+class DashboardPost(Message):
+    """A shared dashboard in a Slack or Teams channel: its name, its description and who shares it
+    (``note``), and its link. No figure: a channel has many readers, and nobody's rights to compute them with."""
+
+    def subject(self) -> str:
+        return self.title
+
+    def text(self) -> str:
+        return "\n".join(x for x in (self.title, self.note, f"Open the dashboard: {self.link}") if x)
 
 
 def _section(p: Panel) -> str:

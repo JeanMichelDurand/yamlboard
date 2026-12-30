@@ -1,4 +1,4 @@
-# Dashboards sent by email
+# Dashboards sent by email, or posted to Slack and Teams
 
 Status: built, 2026-12-30, for 1.12: [how to use it](../how-to/send-dashboards.md). It reuses the channels of the
 [alerts](alerts-delivery.md) and their way of running; the requests are in the [storage](storage.md).
@@ -20,6 +20,8 @@ Status: built, 2026-12-30, for 1.12: [how to use it](../how-to/send-dashboards.m
 - **At most one message a person each time, but for a crash.** A run claims a request for an hour, renewed at each person, and
   notes each one written to at once. A claim in the table, not a lock of the connection, which a pooler would lose. A
   run killed between a delivery and its note sends that one again.
+- **A Slack or Teams channel gets a link, no figure.** It has many readers and no rights of its own: figures computed for one of
+  them would show to the others. The name is posted only when everyone on the board may see the dashboard in their list.
 - **Tables, not pictures.** Drawing a chart without a browser needs a library that yamlboard does not have. Nothing in the
   message loads from elsewhere.
 

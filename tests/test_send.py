@@ -514,7 +514,7 @@ def page(world, monkeypatch):
     monkeypatch.setattr(board, "missing_providers", lambda names: [])
     monkeypatch.setattr(board, "missing_auth_packages", list)
     monkeypatch.setattr(board, "storage", lambda: world.store if board.person().known else None)
-    for cached in (board._access, board._workspace, board._people):
+    for cached in (board._access, board._workspace, board._channels):
         cached.clear()
 
     def make(claims):

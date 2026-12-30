@@ -71,7 +71,7 @@ profiles:
 - **Two people changing one dashboard**: the second *Save* writes nothing, and offers to save a copy or to open the latest.
 - An admin who changes a dashboard with charts they may not see is told how many, and saving keeps them.
 - With `yamlboard run --edit` as well, *New dashboard* writes a file, as without storage.
-- To send a dashboard by email, once or on a schedule: [Send dashboards by email](send-dashboards.md).
+- To send a dashboard by email, or its link to Slack or Teams, once or on a schedule: [Send dashboards](send-dashboards.md).
 - Sharing, stopping and deleting are in the [run log](run-log.md) file, with who did it.
 
 ## Upgrades
@@ -127,8 +127,8 @@ The tables hold personal data. Say so in your records, and to the people who use
 | Who: the sign-in provider's address, the person's id there, email and name | `yamlboard_people` |
 | When they last opened the board, and the last report they opened | `yamlboard_people` |
 | The settings of each report they changed, **with the values they filtered on or coloured, which come from your data**: a customer's name, for example | `yamlboard_report_states` |
-| On a board that [writes to people](send-dashboards.md) (`people` in `channels.yml`) only: the email, domain, tenant, groups and roles of their last sign-in, and its date | `yamlboard_people` |
-| What they send by email: which dashboard, to which addresses, when | `yamlboard_mailings` |
+| On a board that [writes to people](send-dashboards.md) (`people` or `dashboards` in `channels.yml`) only: the email, domain, tenant, groups and roles of their last sign-in, and its date | `yamlboard_people` |
+| What they send: which dashboard, to which addresses and channels, when | `yamlboard_mailings` |
 | The [alerts they set](reader-alerts.md), with the values they filter on, and what they were last told | `yamlboard_alerts` |
 | Their dashboards and the charts they set aside, with the same kind of values, and who last changed a dashboard | `yamlboard_dashboards`, `yamlboard_worklist` |
 

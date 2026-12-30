@@ -83,6 +83,12 @@ def without(d: Dashboard, hidden: Collection[str], reports: Mapping[str, Report]
             fields | {_of(m) for m in measures if m not in known})
 
 
+def open_to_all(d: Dashboard, reports: Mapping[str, Report]) -> bool:
+    """Whether everyone who may open the board finds a shared ``d`` in their list: a report of it names no right. Only then
+    is its name posted where many people read (``yamlboard send``)."""
+    return any((r := reports.get(c.report or "")) is not None and r.active and not r.rights for c in d.cells)
+
+
 def _of(measure: str) -> str:
     """A measure's own colour, among the fields ``without`` left out."""
     return f"{charts.MEASURE}:{measure}"
