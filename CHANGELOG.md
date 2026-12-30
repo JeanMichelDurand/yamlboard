@@ -6,6 +6,10 @@
 - **`yamlboard init [FOLDER]`** writes a ready project: a report on sample data, `datasources.yml`, sign-in examples
   (off until filled in), a CI workflow that validates, checks and tests, a Dockerfile and a compose file. It overwrites
   nothing, and keeps a repository's README.md, .gitignore, LICENSE and .git. See `docs/how-to/new-project.md`.
+- **A time limit on queries, per datasource.** `timeout: 30s` on a database's entry of `datasources.yml` stops a query
+  past it, by the database itself where it can, and says so to the reader: on the board, and in `export`, `alert`,
+  `check` and `test`. Without it nothing changes. Tried on DuckDB, SQLite, PostgreSQL, MariaDB, MySQL and Oracle; not
+  on Snowflake, Databricks, BigQuery and SQL Server. See `docs/how-to/query-timeout.md`.
 - `yamlboard --version`.
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.

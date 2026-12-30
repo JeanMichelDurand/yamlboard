@@ -38,6 +38,7 @@ from yamlboard.schema import (
     Report,
     cache_seconds,
     load_reports,
+    timeout_seconds,
 )
 
 log = logging.getLogger("yamlboard")
@@ -50,6 +51,29 @@ class SourceError(Exception):
 
 class SourceSetupError(SourceError):
     """A source whose connection cannot be made as written: a ``${VAR}`` with no value, a bad URL, a missing driver."""
+
+
+class TimeLimit(SQLAlchemyError):
+    """A statement stopped at its datasource's ``timeout``."""
+
+    def __init__(self, seconds: int) -> None:
+        super().__init__(f"stopped after {seconds} s, the time limit of this datasource (`timeout` in "
+                         f"{DATASOURCES_FILE}): a shorter period or more filters may make it faster")
+        self.seconds = seconds
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (self.seconds,), self.__dict__  # copied for the threads that share a load (sources._again)
+
+
+class LimitedUrl(str):
+    """A datasource's URL, and its ``timeout`` in seconds: it goes wherever a URL goes, down to ``engine_for``."""
+
+    timeout: int | None
+
+    def __new__(cls, url: str, timeout: int | None = None):
+        self = super().__new__(cls, url)
+        self.timeout = timeout
+        return self
 
 
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement, a source.
@@ -79,6 +103,8 @@ _ONE_AT_A_TIME: weakref.WeakKeyDictionary[Engine, threading.Lock] = weakref.Weak
 _FILE_LOCKS: dict[str, threading.Lock] = {}
 # Each engine's URL as datasources.yml writes it, password hidden: what a log line shows, never the expanded one.
 _SHOWN: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
+# The seconds a statement may take on an engine (``timeout``), of those that have a limit.
+_LIMITS: weakref.WeakKeyDictionary[Engine, int] = weakref.WeakKeyDictionary()
 # Every value a ``${VAR}`` expanded to, and its name: ``redact`` takes them out of a message.
 _SECRETS: dict[str, str] = {}
 _WANTED = threading.local()
@@ -206,8 +232,8 @@ def load_datasources(path: str | Path) -> dict[str, str | ApiSource]:
 
 def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict[str, int]]:
     """Each datasource's URL or API, and the ``cache`` of those that set one (seconds). An entry is ``name: url``,
-    ``name: {url: ..., cache: 10m}`` (the cache its reports use unless they set their own), or, with ``api`` in place
-    of ``url``, an ``ApiSource``."""
+    ``name: {url: ..., cache: 10m, timeout: 30s}`` (the cache its reports use unless they set their own; the time a
+    statement may take, which makes the URL a ``LimitedUrl``), or, with ``api`` in place of ``url``, an ``ApiSource``."""
     path = Path(path)
     if not path.exists():
         return {"default": "duckdb:///:memory:"}, {}
@@ -221,10 +247,12 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
     caches: dict[str, int] = {}
     for name, entry in data.items():
         api = isinstance(entry, dict) and "api" in entry
-        if api or (isinstance(entry, dict) and isinstance(entry.get("url"), str) and set(entry) <= {"url", "cache"}):
+        if api or (isinstance(entry, dict) and isinstance(entry.get("url"), str)
+                       and set(entry) <= {"url", "cache", "timeout"}):
             try:
                 if (seconds := cache_seconds(entry.get("cache"))) is not None:
                     caches[str(name)] = seconds
+                limit = None if api else timeout_seconds(entry.get("timeout"))
             except ValueError as e:
                 raise ValueError(f"{path}: datasource {name!r}: {e}") from None
             if api:
@@ -233,10 +261,10 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
                 except ValueError as e:
                     raise ValueError(f"{path}: {e}") from None
                 continue
-            entry = entry["url"]
+            entry = LimitedUrl(entry["url"], limit) if limit else entry["url"]
         if not isinstance(entry, str):
-            raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:' and 'cache:', "  # noqa: TRY004
-                             "or with 'api:'")
+            raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:', 'cache:' and "  # noqa: TRY004
+                             "'timeout:', or with 'api:'")
         urls[str(name)] = entry
     return urls, caches
 
@@ -261,7 +289,8 @@ def _remember_secrets(url: str | ApiSource) -> None:
 
 
 def engine_for(url: str) -> Engine:
-    """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded.
+    """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded, and per ``timeout``
+    (``LimitedUrl``).
 
     Cached on the expanded URL: a variable changed since the last call builds a new engine. An error while
     building it quotes no secret (``redact``) and chains no exception that did; its type stays. Nor does an error
@@ -270,7 +299,7 @@ def engine_for(url: str) -> Engine:
     _remember_secrets(url)
     full = expand_env(url)
     try:
-        engine = _engine(full)
+        engine = _engine(full, limit) if (limit := getattr(url, "timeout", None)) else _engine(full)
     except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
         if _misread_password(full) and not isinstance(e, ImportError | NoSuchModuleError):  # a missing driver says so
             e.args = (_NOT_ENCODED,)
@@ -281,8 +310,8 @@ def engine_for(url: str) -> Engine:
 
 
 @lru_cache(maxsize=16)
-def _engine(full: str) -> Engine:
-    """``engine_for``'s engine for an expanded URL.
+def _engine(full: str, limit: int | None = None) -> Engine:
+    """``engine_for``'s engine for an expanded URL; ``limit``: the seconds a statement may take.
 
     A DuckDB file is opened per statement and closed after it (no pool): an open connection locks the file
     against every other process, so a pooled one would block a writer for as long as the app runs. Its
@@ -316,7 +345,15 @@ def _engine(full: str) -> Engine:
     engine.dialect.requires_name_normalize = False
     if engine.dialect.name == "sqlite":
         _sqlite_dates()
-    utc = for_name(engine.dialect.name).utc_session()
+    dialect = for_name(engine.dialect.name)
+    if limit:
+        limit_statements(engine, limit)
+
+        @event.listens_for(engine, "connect")
+        def _limit(dbapi_connection, _record) -> None:
+            dialect.limit_connection(dbapi_connection, limit)  # rolled back or not, a session's setting stays
+
+    utc = dialect.utc_session()
     if utc is None:
         return engine
 
@@ -483,6 +520,58 @@ def check_wanted(what: str) -> None:
         raise Abandoned(what)
 
 
+def limit_statements(engine: Engine, seconds: int) -> None:
+    """``execute`` stops a statement on ``engine`` past ``seconds``."""
+    _LIMITS[engine] = seconds
+
+
+@contextmanager
+def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
+    """The statements of the block, stopped at the engine's limit, if it has one: ``TimeLimit``. The time is the
+    block's: not the wait for another statement (``_ONE_AT_A_TIME``), nor the connection's opening."""
+    if not (seconds := _LIMITS.get(con.engine)):
+        yield
+        return
+    timer = None
+    if dialect.interrupts:
+        timer = threading.Timer(seconds, con.connection.dbapi_connection.interrupt)  # type: ignore[union-attr]
+        timer.daemon = True
+        timer.start()
+    start = time.perf_counter()
+    try:
+        if sql := dialect.limit_transaction(seconds):
+            con.exec_driver_sql(sql)
+        yield
+    except TimeLimit:
+        raise
+    except Exception as e:
+        cause = getattr(e, "orig", None) or e.__cause__ or e
+        while (inner := getattr(cause, "orig", None) or cause.__cause__) is not None:
+            cause = inner
+        said = f"{cause} {cause.args} {getattr(cause, 'sqlstate', '')}"
+        if time.perf_counter() - start < seconds or (
+                dialect.timeout_codes and not any(c in said for c in dialect.timeout_codes)):
+            raise
+        log.info("the database said: %s", redact(str(cause)))
+        raise TimeLimit(seconds) from None
+    finally:
+        if timer:
+            timer.cancel()
+            timer.join()  # one that is interrupting: the connection's next statement is not its own
+
+
+def deadline(engine: Engine) -> Callable[[], None]:
+    """To call between the batches of a result read as it comes, which some databases time one by one: ``TimeLimit``
+    once they took the engine's limit together."""
+    seconds, start = _LIMITS.get(engine), time.perf_counter()
+
+    def check() -> None:
+        if seconds and time.perf_counter() - start >= seconds:
+            raise TimeLimit(seconds)
+
+    return check
+
+
 def describe(engine: Engine, text_: str) -> None:
     """What the run log calls ``engine``, in place of its URL."""
     _SHOWN[engine] = text_
@@ -529,7 +618,8 @@ def execute(engine: Engine, statement: Statement,
                 try:
                     d = for_name(engine.dialect.name)
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
-                    result = read(con, sql_text(statement.sql), binds)
+                    with _limited(con, d):
+                        result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
         except Exception as e:
