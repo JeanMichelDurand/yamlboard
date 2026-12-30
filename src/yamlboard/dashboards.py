@@ -383,6 +383,8 @@ def load_dir(directory: str | Path) -> tuple[list[Dashboard], dict[str, str]]:
                 continue
             d = load(text, path.parent, path.stem, "" if rel.parent == Path() else rel.parent.as_posix())
             found.append(replace(d, file=rel.as_posix()))
+        except UnicodeDecodeError:
+            errors[str(path)] = f"{rel}: not UTF-8 text"
         except (OSError, DashboardError) as e:
             errors[str(path)] = f"{rel}: {e}"
     names = Counter(d.label for d in found)

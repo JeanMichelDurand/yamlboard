@@ -84,9 +84,11 @@ stops the board: it never falls back to showing every report. So does an `access
 reports folder it can no longer read: to open to everyone a board that had an `access.yml`, remove the file and restart the board.
 The board cannot know of rules it has never seen: when the reports folder is filled after the start (a volume, a copy), put
 `access.yml` in it first, or start the board once the folder is complete.
+When a deployment changes who may see a report, replace the folder in one step (a link that is switched, as Kubernetes does for a
+volume): of files copied one by one, the board can read some before and some after.
 The dev app and yamlboard lite have no sign-in.
 
 A reader's ID token is read when they sign in and kept in Streamlit's sign-in cookie, valid 30 days (Streamlit 1.61 to 1.64). A change to
-`access.yml` applies within a minute to every reader; a change made in Entra ID (a group or an app role taken away)
+`access.yml` applies within a minute to every reader, together with the reports and dashboards of the folder; a change made in Entra ID (a group or an app role taken away)
 applies only when the reader signs in again. To shut someone out at once, remove them through `access.yml`, or
 change `cookie_secret` and restart the board: every reader signs in again.

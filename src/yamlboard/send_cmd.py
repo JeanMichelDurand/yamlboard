@@ -14,7 +14,7 @@ import argparse
 import os
 import sys
 import traceback
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -61,7 +61,7 @@ class Run:
     ws: Workspace
     rules: access.Access
     channels: Channels
-    folder: Path
+    files: Sequence[Dashboard]  # the folder's, read with its reports and its rules
     kept: Store
     mailings: PostgresMailings
     now: datetime
@@ -88,7 +88,7 @@ class Run:
     def opened(self, m: Mailing, who: Rights) -> Shown | None:
         """The dashboard as ``who`` finds it on the board; None: they cannot open it, or it shows them nothing."""
         hidden = {k for k, r in self.ws.reports.items() if not access.can_see(r.rights, who.held)}
-        files = {d.label: d for d in dashboards.load_dir(self.folder / "dashboards")[0]}
+        files = {d.label: d for d in self.files}
         if m.file is not None:
             found = next((d for d in files.values() if d.file == m.file), None)
             if found is None:
@@ -422,8 +422,8 @@ def _run(args: argparse.Namespace) -> int:
         test_to = channels.address(args.send_people_to) if args.send_people_to else None
         if problems := [p for p in found.problems() if p.startswith(("people:", "dashboards:"))]:
             raise Stop(problems[0])
-        rules = access.load(folder)
-        ws = Workspace.open(folder, args.datasources).told(mailed())
+        rules, (ws, files) = access.together(folder, lambda: (Workspace.open(folder, args.datasources).told(mailed()),
+                                                              dashboards.load_dir(folder / "dashboards")[0]))
         kept = store_pg.PostgresStore(url)
     except (ValueError, OSError) as e:
         raise Stop(str(e)) from None
@@ -435,7 +435,7 @@ def _run(args: argparse.Namespace) -> int:
         print(f"warn   {redact(error)}", file=sys.stderr)
     try:
         kept.prepare()
-        return Run(ws, rules, found, folder, kept, mailings_pg.PostgresMailings(kept), mailings.clock(), args.dry_run,
+        return Run(ws, rules, found, files, kept, mailings_pg.PostgresMailings(kept), mailings.clock(), args.dry_run,
                    test_to).all()
     except store.StoreError as e:
         raise Stop(f"the storage: {getattr(e, 'why', e)}") from None

@@ -134,7 +134,7 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
     key = f"yb:send:{report.id}"
     with slot.popover(tr("Send to dashboard"), icon=":material/dashboard_customize:", type="tertiary",
                       help=tr("Put this chart, as shown, on a dashboard")):
-        draft, folder = current(), dashboards_dir()
+        draft = current()
         found: dict[str, Dashboard] = {}
         kept: dict[str, Entry] = {}
         if draft is not None:
@@ -143,7 +143,7 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
             target = None
         else:
             hidden = set() if editing.enabled() else hidden_reports()
-            found = {d.label: d for d in (dashboards.load_dir(folder)[0] if folder else [])
+            found = {d.label: d for d in board.dashboard_files()[0]
                      if any(c.report not in hidden for c in d.cells)}
             if (store := board.storage()) is not None and store.keeps_dashboards:
                 try:

@@ -42,6 +42,7 @@ try:
 except audit.AuditError as e:  # asked for and not writable: no trail, no app
     st.error(tr("{why}. Fix it, or start without `--audit`.", why=e), icon=":material/error:")
     st.stop()
+board.settle()
 if frame is not None:
     board.ask_application()  # before `gate`, which stops the page of a reader it does not know yet
     board.gate(frame=True)

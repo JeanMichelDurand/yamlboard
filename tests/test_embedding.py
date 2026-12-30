@@ -633,7 +633,9 @@ def test_every_caller_asks_held_rights():
                     reads.add(name)
                 if isinstance(n, ast.Attribute) and n.attr == "RIGHTS":
                     reads.add(name)
-    assert callers == {"board.py:workspace", "board.py:hidden_reports",  # the others have no session: `rights_of`, just read
+    assert callers == {"board.py:workspace", "board.py:hidden_reports",
+                       "board.py:_still_there",  # `recheck`, on the folder as it is now (tests/test_one_read.py)
+                        # the others have no session: `rights_of`, just read
                        "data_tests.py:seen", "send_cmd.py:opened", "reader_alerts_run.py:check"}
     assert reads == {"board.py:held_rights", "board.py:_signed_out", "board.py:_let_in", "board.py:_gate"}
 

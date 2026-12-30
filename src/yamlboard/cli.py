@@ -244,10 +244,10 @@ def _alert(args: argparse.Namespace) -> int:
     except OSError as e:
         print(f"error  the state file: {e}", file=sys.stderr)
         code = alerts.CHECK_FAILED
-    return _readers_alerts(args, ws, found, code)
+    return _readers_alerts(args, found, code)
 
 
-def _readers_alerts(args: argparse.Namespace, ws: Workspace, found: Channels, code: int) -> int:
+def _readers_alerts(args: argparse.Namespace, found: Channels, code: int) -> int:
     """The alerts people set on the board, when this is given its storage and `people` in channels.yml; the exit code of
     both. ``code``: that of the reports' alerts."""
     from yamlboard import alerts, reader_alerts_run
@@ -258,7 +258,7 @@ def _readers_alerts(args: argparse.Namespace, ws: Workspace, found: Channels, co
             print(f"warn   --store: {CHANNELS_FILE} has no `people`, so readers set no alert", file=sys.stderr)
         return code
     store_cmd._quiet()
-    check, delivery = reader_alerts_run.run(ws.told(i18n.mailed()), found, args.reports, url, args.dry_run, args.select, args.send_people_to,
+    check, delivery = reader_alerts_run.run(args.datasources, found, args.reports, url, args.dry_run, args.select, args.send_people_to,
                                             args.audit)
     check |= code in (alerts.CHECK_FAILED, alerts.BOTH_FAILED)
     delivery |= code in (alerts.DELIVERY_FAILED, alerts.BOTH_FAILED)

@@ -446,7 +446,7 @@ def _save(draft: str, report: Report, page: Report | None, ws: Workspace, raw: M
         return
     st.session_state[SAVED] = {"id": report.id, "file": Path(edit["path"]).name,
                                "view": report_page.view_signature(page) if page and page.id == report.id else None}
-    board._workspace.clear()  # the folder is read again, now
+    board.read_again()
     _close()
 
 

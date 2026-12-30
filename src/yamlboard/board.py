@@ -26,6 +26,7 @@ from yamlboard import (
     access,
     audit,
     channels,
+    dashboards,
     embed_token,
     embedding,
     formats,
@@ -54,6 +55,7 @@ from yamlboard.sources import dialect_at, engine_at, refreshed_at
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
 
+T = TypeVar("T")
 SIGN_IN_DOCS = "https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/"  # docs/concepts/sign-in.md
 IMPORTED = "yb:imported"  # the folder imported in this session (import_folder): it replaces `yamlboard run`'s
 IMPORTS = "yb:imports"  # a counter moved on by each import, so the uploader starts empty again
@@ -73,21 +75,107 @@ def dashboards_dir() -> Path | None:
     return None if folder is None else folder / "dashboards"
 
 
+READ = "yb:read"  # the folder as this run of the page shows it: its path, and what ``_read`` gave
+
+
+@dataclass(frozen=True, eq=False)
+class _Folder:
+    """A folder as it was read once. An error in a part's place is raised where the part is asked for (``_part``)."""
+
+    rules: access.Access | Exception | None
+    reports: Workspace | Exception
+    board: region.Board | Exception  # board.yml, which the reports' weeks and days are counted by
+    dashboards: tuple[list[dashboards.Dashboard], dict[str, str]]  # its files; of a folder without rules, they are read as they are asked for
+
+
 @st.cache_resource(ttl=60)
-def _workspace(reports: str, datasources: str | None, board: str = "") -> Workspace:
-    """``board``: what ``board.yml`` holds. Its change loads the reports again at once: a page that asks ``zone`` reads the file
-    itself, and would else name a figure by another zone than the one it was counted in, for a minute."""
-    ws = Workspace.open(reports, datasources)
-    metrics.declare({k: metrics.JOINED if r.sources else r.datasource for k, r in ws.reports.items()})
-    return ws
+def _read(folder: str, datasources: str | None, _board: region.Board | Exception, board: str) -> _Folder:
+    """The folder, kept for a minute: its reports, the access rules they are shown by, and its settings, always of one read.
+    ``board``: what ``board.yml`` holds. Its change is read at once, with all the rest."""
+    def content() -> tuple[Workspace | Exception, tuple[list[dashboards.Dashboard], dict[str, str]]]:
+        try:
+            ws: Workspace | Exception = Workspace.open(folder, datasources)
+        except Exception as e:  # noqa: BLE001 — raised by ``_part``
+            ws = e
+        return ws, dashboards.load_dir(Path(folder) / "dashboards")
+
+    try:
+        rules, (ws, files) = access.together(folder, content, _rules)
+    except access.AccessError as e:
+        rules, (ws, files) = e, content()
+    if isinstance(ws, Workspace):
+        metrics.declare({k: metrics.JOINED if r.sources else r.datasource for k, r in ws.reports.items()})
+    return _Folder(rules, ws, _board, files)
+
+
+def _latest(folder: str) -> _Folder:
+    """The folder as it is now, a minute old at most. What did not load is tried again each time."""
+    try:
+        place: region.Board | Exception = region.load(folder)
+    except region.RegionError as e:
+        place = e
+    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
+    asked = (folder, None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"), place,
+             place.model_dump_json() if isinstance(place, region.Board) else str(place))
+    found = _read(*asked)
+    if isinstance(found.rules, Exception) or isinstance(found.reports, Exception):
+        _read.clear(*asked)
+    return found
+
+
+def settle() -> None:
+    """First in each run of the page: the folder as all of this run shows it. A part that reruns alone keeps it (``recheck``)."""
+    folder = reports_dir()
+    if folder is None:
+        st.session_state.pop(READ, None)
+    else:
+        st.session_state[READ] = (str(folder), _latest(str(folder)))
+
+
+def _shown(folder: str) -> _Folder:
+    kept = st.session_state.get(READ)
+    return kept[1] if kept and kept[0] == folder else _latest(folder)
+
+
+def _part(found: T | Exception) -> T:
+    if isinstance(found, Exception):
+        raise found
+    return found
+
+
+def _access(folder: str) -> access.Access | None:
+    """The folder's access rules; None: it has none, and the board is open. ``AccessError``: they do not load."""
+    return _part(_shown(folder).rules)
+
+
+def _workspace(folder: str) -> Workspace:
+    return _part(_shown(folder).reports)
+
+
+_access.clear = _workspace.clear = _read.clear  # type: ignore[attr-defined]  # one read: neither is forgotten alone
+
+
+def read_again() -> None:
+    """A file of the folder was written here: this run reads it again too."""
+    _read.clear()
+    st.session_state.pop(READ, None)
+
+
+def dashboard_files() -> tuple[list[dashboards.Dashboard], dict[str, str]]:
+    """The folder's dashboards, by label, and what is wrong with the others. With access rules, those read with the
+    reports and the rules."""
+    folder = reports_dir()
+    if folder is None:
+        return [], {}
+    found = _shown(str(folder))
+    return dashboards.load_dir(folder / "dashboards") if found.rules is None else found.dashboards
 
 
 def _every(folder: Path) -> Workspace:
     """Every report of ``folder``, whatever the reader may see."""
-    # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
     try:
-        return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"),
-                          region.load(folder).model_dump_json())
+        _part(_shown(str(folder)).board)
+        return _workspace(str(folder))
     except region.RegionError as e:  # its weeks would start on the wrong day: no report, rather than wrong totals
         st.error(tr("The board's regional settings do not load, so it shows nothing. {why}", why=e), icon=":material/public_off:")
         st.stop()
@@ -196,11 +284,10 @@ def _check_let_in() -> None:
                        tr("You are not signed in any more: reload the page."))
 
 
-@st.cache_resource(ttl=60)
-def _access(folder: str) -> access.Access | None:
-    """The folder's access rules, kept for a minute; None: it has none, and the board is open. The reports are kept apart, so
-    rules that go away while the board runs would open the reports it still holds: a folder that cannot be read (a volume
-    that is gone) is an error, and so are rules that were there before (a deployment that replaces the files)."""
+def _rules(folder: str) -> access.Access | None:
+    """The folder's access rules as they are now; None: it has none, and the board is open. A folder that cannot be read (a volume
+    that is gone) is an error, not a folder without rules, and so are rules that were there before (a deployment that replaces the
+    files)."""
     try:
         os.listdir(folder)
     except OSError as e:
@@ -284,7 +371,6 @@ def audited(event: str, outcome: str = "ok", key: tuple = (), **known: Any) -> N
         seen.add(once)  # after: one that could not be written is tried again
 
 
-T = TypeVar("T")
 _CHANGES = {store.Action.BUILD: "create", store.Action.CHANGE: "change", store.Action.SHARE: "share",
             store.Action.UNSHARE: "unshare", store.Action.DELETE: "delete"}
 
@@ -639,8 +725,9 @@ def ask_application() -> None:
     @st.fragment
     def ask() -> None:
         folder = reports_dir()
+        now = _latest(str(folder)) if folder is not None else None
         try:
-            rules = _access(str(folder)) if folder is not None else None
+            rules = _part(now.rules) if now else None
         except access.AccessError:
             rules = None
         embedding.broker(sorted({o for h in rules.embed for o in h.origins}) if rules else [],
@@ -649,7 +736,7 @@ def ask_application() -> None:
             whole.clear()
             return
         if _asked_about() != st.session_state.get(DRAWN_FOR) or (
-                held_rights() is not access.REFUSED and not _as_drawn()):
+                held_rights() is not access.REFUSED and not _as_drawn(now)):
             st.rerun(scope="app")
 
     ask()
@@ -778,20 +865,29 @@ def _forget() -> None:
 def recheck(report: Report) -> None:
     """For a fragment, which reruns without ``gate``: rerun the whole page, so that ``gate`` decides, when it would no
     longer give this reader what the page was drawn with (their rights, their values), or when ``report``, as the page
-    was given it, was changed or taken from them. It reads what ``gate`` and ``workspace`` keep for a minute, no file
-    more. Nothing on a page ``gate`` does not guard (the dev app)."""
+    was given it, was changed or taken from them. It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
     if not st.session_state.get(GATED):
         return
-    if held_rights() is access.REFUSED or not _as_drawn() or workspace().reports.get(report.id) != report:
+    folder = reports_dir()
+    now = _latest(str(folder)) if folder is not None else None
+    if held_rights() is access.REFUSED or not _as_drawn(now) or not _still_there(report, now):
         st.rerun(scope="app")
 
 
-def _as_drawn() -> bool:
-    """Whether ``gate`` would give this reader what it gave them for the page on screen."""
+def _still_there(report: Report, now: _Folder | None) -> bool:
+    """Whether ``workspace`` would still give this reader the report, unchanged. Not by its texts in the reader's language, which
+    the folder's own report does not have."""
+    held = held_rights()
+    found = now.reports.reports.get(report.id) if now and isinstance(now.reports, Workspace) else None
+    return found is not None and found.own == report.own and (
+        not report.reader_values if held is None else access.can_see(report.rights, held))
+
+
+def _as_drawn(now: _Folder | None) -> bool:
+    """Whether ``gate`` would give this reader what it gave them for the page on screen. ``now``: the folder; None: there is none."""
     held, given = held_rights(), st.session_state.get(READER)
-    folder = reports_dir()
     try:
-        rules = _access(str(folder)) if folder is not None else None
+        rules = _part(now.rules) if now else None
     except access.AccessError:
         return False
     # Nobody was signed in: the page decides. Without `[auth]` in secrets.toml, which it checks first, `claims` raises.
@@ -805,13 +901,13 @@ def _as_drawn() -> bool:
 def formats_of_board() -> formats.Formats:
     """How the board writes a number and a day where no report says: ``board.yml``, else the language."""
     folder, mine = reports_dir(), i18n.formats()
-    return formats.Formats(**mine | (region.load(folder).formats if folder else {}))
+    return formats.Formats(**mine | (_part(_shown(str(folder)).board).formats if folder else {}))
 
 
 def zone() -> str | None:
     """The board's time zone (``board.yml``); None: UTC."""
     folder = reports_dir()
-    return region.load(folder).zone if folder else None
+    return _part(_shown(str(folder)).board).zone if folder else None
 
 
 def foot() -> None:
