@@ -40,7 +40,7 @@ query, under its run id, and what the database said.
 | PostgreSQL, TimescaleDB | `statement_timeout`, set for the transaction only: nothing is left on a connection that PgBouncer lends to others | yes (PostgreSQL 17) |
 | MariaDB | `max_statement_time` of the session | yes (11.4) |
 | MySQL | `max_execution_time` of the session: for a `SELECT` | yes (8.4) |
-| Oracle | the driver's `call_timeout`: it counts each exchange with the server, so rows that keep coming can take longer in all | yes (23ai) |
+| Oracle | the driver's `call_timeout`: it counts each exchange with the server, so rows that keep coming can take longer in all | yes (18c, 23ai) |
 | Snowflake | `STATEMENT_TIMEOUT_IN_SECONDS` of the session, waiting in the warehouse's queue included; a lower limit of the warehouse wins | no |
 | Databricks SQL | `STATEMENT_TIMEOUT` of the session, which wins over the warehouse's | no |
 | BigQuery | the job's `job_timeout_ms`: past it BigQuery "might attempt to stop the job", in its documentation's words | no |
@@ -51,6 +51,9 @@ query, under its run id, and what the database said.
   reader then sees the database's own message. On Snowflake, one set on the warehouse stays when it is lower, but one set
   on the account or the user is replaced; on Databricks, `timeout` replaces the warehouse's and the workspace's, lower
   ones too: write it no higher than theirs.
+- On Oracle, the driver asks the server to stop. Our 18c test server did not answer: the driver waited for the limit a
+  second time, then dropped the connection. The reader gets the same message, after twice the limit, and the server may go on
+  with the query for a while. For a limit that the server enforces, use Oracle's Resource Manager. Not tried on 19c.
 - On Oracle and SQL Server, the limit is the driver's: one the server applies itself still stops the query when it comes
   first. How BigQuery combines the job's limit with a project's default is not known here: write it no higher.
 - A report that [joins several datasources](join-datasources.md) applies each one's limit to its source. The SQL that joins
