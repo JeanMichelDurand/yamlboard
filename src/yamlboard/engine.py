@@ -224,7 +224,7 @@ def shown_url(url: str) -> str:
         shown = make_url(tokens).render_as_string(hide_password=True)
     except Exception:  # noqa: BLE001 — unparsable: keep only what follows the login
         scheme, is_url, rest = tokens.partition("://")
-        if not is_url:
+        if not is_url or not re.fullmatch(r"[\w+.-]+", scheme):  # that ``://`` may be an option's
             return "***"
         before, at, after = rest.rpartition("@")
         if not at or "?" in before:  # no login to tell from the rest, or that ``@`` may be in a secret option

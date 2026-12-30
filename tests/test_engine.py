@@ -238,7 +238,8 @@ def test_no_part_of_a_password_that_is_not_encoded_shows(monkeypatch, caplog, dr
     ("postgresql:///u:S3cr@h/db", "postgresql://***@h/db"),
     ("postgresql://h:5432/db?user=ann@x.com&password=S3cr@S3cr", "postgresql://***"),
     ("postgresql://u:S3cr@S3cr@h/db?password=S3cr", "postgresql://***@h/db?password=***"),
-    ("postgresql+psycopg://user:S3cr/db", "postgresql+psycopg://***"), ("postgresql:/user:S3cr@host/db", "***")])
+    ("postgresql+psycopg://user:S3cr/db", "postgresql+psycopg://***"), ("postgresql:/user:S3cr@host/db", "***"),
+    ("user:S3cr@h/db?next=http://y", "***")])
 def test_a_shown_url_hides_what_its_options_and_login_hold(url, shown):
     assert engine_module.shown_url(url) == shown
 
