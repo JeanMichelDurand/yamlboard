@@ -94,6 +94,12 @@ class ChartType(str, Enum):
     AREA = "area"
     PIE = "pie"
     DONUT = "donut"
+    KPI = "kpi"
+
+    @property
+    def cards(self) -> bool:
+        """Draws numbers over the whole period (``kpi``): no row group, no split."""
+        return self is ChartType.KPI
 
     @property
     def one_dimension(self) -> bool:
@@ -109,6 +115,20 @@ class ChartType(str, Enum):
 
 # The charts a measure can have of its own in a combo, beside the view's: one family each, drawn over the same axis.
 SERIES_CHARTS = (ChartType.COLUMN, ChartType.LINE, ChartType.AREA)
+
+
+class Compare(str, Enum):
+    """What the KPI cards compare their numbers with."""
+
+    PREVIOUS = "previous"  # the period before the one shown
+    NONE = "none"
+
+
+class Good(str, Enum):
+    """The way a measure's change is good: what a KPI card's colour says."""
+
+    UP = "up"
+    DOWN = "down"
 
 
 class Empty(str, Enum):
@@ -517,6 +537,13 @@ class MeasureDef(_Model):
     aggregation: Aggregation = F(Aggregation.COUNT, description="One of the field's `measures`")
     chart: ChartType | None = F(None, description="Its own chart in a combo: column, line or area; none: the view's")
     axis: AxisSide = F(AxisSide.PRIMARY, description="The value axis it is drawn on")
+    good: Good | None = F(None, description="On a KPI card, the way that is good, `up` or `down`: its change is green that "
+                                           "way, red the other; none: grey")
+
+    @field_validator("good", mode="before")
+    @classmethod
+    def _good(cls, v: Any) -> Any:
+        return _normalise(v, {})
 
     @field_validator("aggregation", mode="before")
     @classmethod
@@ -691,6 +718,18 @@ class ShareDef(_Strict):
         return () if v is None else v if isinstance(v, list | tuple) else (v,)
 
 
+class KpiDef(_Model):
+    """How the KPI cards of a view compare their numbers (`chart: kpi`)."""
+
+    compare: Compare = F(Compare.PREVIOUS, description="`previous`: the change since the period before; `none`: the "
+                                                       "numbers alone")
+
+    @field_validator("compare", mode="before")
+    @classmethod
+    def _compare(cls, v: Any) -> Any:
+        return _normalise(v, {})
+
+
 class View(_Model):
     """The view a report opens on."""
 
@@ -710,6 +749,12 @@ class View(_Model):
                                             "over the whole range")
     axes: dict[AxisSide, AxisDef] = F({}, description="The format of each value axis, by side")
     share: ShareDef | None = F(None, description="A line over the columns: the share of some values of the split field")
+    kpi: KpiDef = F(KpiDef(), description="How KPI cards compare (`chart: kpi`)")
+
+    @property
+    def charted(self) -> bool:
+        """Whether it opens on a chart: a row group to draw, or cards, which need none."""
+        return bool(self.rows) or self.chart.cards
 
     @field_validator("rows", "columns", mode="before")
     @classmethod

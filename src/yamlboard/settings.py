@@ -30,6 +30,7 @@ from yamlboard.schema import (
     AxisSide,
     ChartFormat,
     ChartType,
+    Compare,
     Empty,
     FieldDef,
     FieldType,
@@ -364,6 +365,7 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
     if grains:
         out["grains"] = grains
     out["measures"] = []
+    goods = {Measure(m.field, m.aggregation).alias: m.good for m in v.measures}
     for m in ms:
         item: dict[str, Any] = {"field": "*"} if m.field == "*" else {"field": m.field, "aggregation": m.aggregation.value}
         c = fmt.series.get(m.alias, Series())
@@ -371,6 +373,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
             item["chart"] = c.chart.value
         if len(ms) > 1 and c.axis is not AxisSide.PRIMARY:
             item["axis"] = c.axis.value
+        if good := goods.get(m.alias):
+            item["good"] = good.value
         out["measures"].append(item)
     out["chart"] = s.get("chart", v.chart.value)
     if color := (s.get("colors") or {}).get(SERIES, {}).get(SERIES) or v.color:
@@ -390,6 +394,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
     axes = {side.value: _axis_dict(a) for side, a in fmt.axes.items() if _axis_dict(a)}
     if axes:
         out["axes"] = axes
+    if v.kpi.compare is not Compare.PREVIOUS:
+        out["kpi"] = {"compare": v.kpi.compare.value}
     if fmt.share and "columns" in out:
         split = fields[col]
         out["share"] = ({"values": [_share_value(split, x) for x in fmt.share.values]}

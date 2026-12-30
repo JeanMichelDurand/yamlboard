@@ -595,11 +595,13 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     row = setting("row", view.rows[0] if view.rows else None)
     offered = settings.measures(report)
     measures = [offered[a] for a in setting("measures", settings.default_measures(report))]
-    column = None if kind.one_dimension or len(measures) > 1 else setting("col", view.columns[0] if view.columns else None)
+    column = None if kind.one_dimension or kind.cards or len(measures) > 1 else setting("col", view.columns[0] if view.columns else None)
     if column == row:
         column = None
     filters = setting("filters", settings.view_filters(report))
     own = None if report.ranges else _period_filter(report, over, (row, column), unapplied)
+    if kind.cards:  # no group: the view's only told which date the dashboard's period filters
+        row = None
     if own and own.field in picked:  # the dashboard's filter on that date says more
         own = None
     if own:  # in place of what the view keeps of that date, not of what it leaves out
@@ -627,7 +629,7 @@ def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
     saved = keys.get(f"{report.id}:mode:advanced") or keys.get(f"{report.id}:mode:basic")
     if saved:
         return "Chart" if "Chart" in saved else next((m for m in offered if m in saved), "Chart")
-    return "Chart" if report.view.rows or not offered else offered[0]
+    return "Chart" if keys.get(f"{report.id}:chart", report.view.chart).cards or report.view.rows or not offered else offered[0]
 
 
 def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:

@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **KPI cards.** `chart: kpi` shows each measure as one number over the whole period, and its change since the period
+  before, on a report and in a dashboard cell. A measure's `good: up` or `good: down` colours its change. See
+  `docs/concepts/views.md`.
 - **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
   foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
   wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.

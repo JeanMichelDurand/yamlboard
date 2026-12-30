@@ -292,6 +292,7 @@ The view a report opens on.
 | `trim_empty` | boolean | `false` | The time axis runs from the first period with data to the last, not over the whole range |
 | `axes` | mapping of one of [axis sides](#axis-sides) to [view.axes.primary, view.axes.secondary](#viewaxes) | none | The format of each value axis, by side |
 | `share` | [view.share](#viewshare) | none | A line over the columns: the share of some values of the split field |
+| `kpi` | [view.kpi](#viewkpi) | its keys' defaults | How KPI cards compare (`chart: kpi`) |
 
 ## view.measures[] {#viewmeasures}
 
@@ -303,6 +304,7 @@ A measure of the view; `chart` and `axis` place it in a chart of several measure
 | `aggregation` | one of [aggregations](#aggregations) | `count` | One of the field's `measures` |
 | `chart` | one of [charts](#charts) | none | Its own chart in a combo: column, line or area; none: the view's |
 | `axis` | one of [axis sides](#axis-sides) | `primary` | The value axis it is drawn on |
+| `good` | one of [good ways](#good-ways) | none | On a KPI card, the way that is good, `up` or `down`: its change is green that way, red the other; none: grey |
 
 ## view.filters[] {#viewfilters}
 
@@ -336,6 +338,14 @@ A line over the chart's columns: at each row group, the share in percent of the 
 |---|---|---|---|
 | `values` | list of text or integer or number or boolean | required | Values of the first `view.columns` field, added up; `null` for the empty ones |
 | `label` | text | none | The line's name; default: `Share of A, B` |
+
+## view.kpi {#viewkpi}
+
+How the KPI cards of a view compare their numbers (`chart: kpi`).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `compare` | one of [kpi comparisons](#kpi-comparisons) | `previous` | `previous`: the change since the period before; `none`: the numbers alone |
 
 ## map {#map}
 
@@ -483,7 +493,7 @@ One rule of a reader value: the readers it matches get `values`.
 
 ### Charts {#charts}
 
-`column`, `column-stacked`, `bar`, `bar-stacked`, `column-percent`, `bar-percent`, `line`, `area`, `pie`, `donut`
+`column`, `column-stacked`, `bar`, `bar-stacked`, `column-percent`, `bar-percent`, `line`, `area`, `pie`, `donut`, `kpi`
 
 ### Rules {#rule-values}
 
@@ -504,6 +514,14 @@ One rule of a reader value: the readers it matches get `values`.
 ### Units {#units}
 
 `none`, `thousands`, `millions`, `billions`, `percent`
+
+### KPI comparisons {#kpi-comparisons}
+
+`previous`, `none`
+
+### Good ways {#good-ways}
+
+`up`, `down`
 
 ### Filter operators {#filter-operators}
 

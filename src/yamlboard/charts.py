@@ -94,7 +94,8 @@ def swatch(hex_color: str) -> str:
     return f"![{hex_color}](data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()})"
 
 _CHART_NAMES = {ChartType.COLUMN_STACKED: "Stacked column", ChartType.BAR_STACKED: "Stacked bar",
-                ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar"}
+                ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar",
+                ChartType.KPI: "KPI cards"}
 
 
 def chart_name(c: ChartType) -> str:
