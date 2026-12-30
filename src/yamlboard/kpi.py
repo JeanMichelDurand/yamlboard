@@ -7,6 +7,7 @@ same with either chart engine. Pure but for ``show``.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -19,6 +20,8 @@ from yamlboard import query as q
 from yamlboard.dialects import Dialect
 from yamlboard.rest import ApiSource
 from yamlboard.schema import AxisDef, ChartFormat, Compare, FieldType, Good, Grain, Report, Units
+
+log = logging.getLogger("yamlboard")
 
 _LAST = timedelta(microseconds=1)  # what a period's last instant is before the next one's first
 _INCLUSIONS = ("in", "between", "period", "is_null", "contains")
@@ -161,7 +164,10 @@ def compare(report: Report, dialect: Dialect, url: str | Mapping[str, str | ApiS
     except (q.InvalidParameters, q.NotAllowed):
         return Compared(note=f"{span_text(b.now)}. No comparison: this report does not go back to {span_text(b.was)}.")
     try:
-        return Compared(values(run(place, stmt), measures), dates)
+        return Compared(values(q.numbers(report, run(place, stmt), measures), measures), dates)
+    except q.ColumnMismatch as e:
+        log.warning("no comparison with the period before: %s", e)  # for the report's author: the note is the reader's
+        return Compared(note=f"{span_text(b.now)}. No comparison: {span_text(b.was)} holds a value that is not a number.")
     except errors as e:
         run_id = getattr(e, "run_id", None)
         return Compared(note=f"{span_text(b.now)}. No comparison: {span_text(b.was)} could not be read"

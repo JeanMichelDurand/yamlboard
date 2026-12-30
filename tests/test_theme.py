@@ -393,7 +393,7 @@ def test_the_menu_of_the_page_changes_the_charts_too(write, tmp_path, engine):
     app = subprocess.Popen(
         [sys.executable, "-m", "yamlboard", "run", str(EXAMPLES), "--theme", str(path), "--charts", engine, "--log-dir",
          str(tmp_path / "logs"), f"--server.port={port}", "--server.address=127.0.0.1", "--server.headless=true"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdout=(tmp_path / "out").open("w"), stderr=subprocess.STDOUT)
     direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     drawn = """(rgb) => [...document.querySelectorAll('[data-testid=stMain] svg path')].some(
         p => [p.getAttribute('stroke'), getComputedStyle(p).stroke].includes(rgb))"""
@@ -403,7 +403,10 @@ def test_the_menu_of_the_page_changes_the_charts_too(write, tmp_path, engine):
                 direct.open(f"{url}/_stcore/health", timeout=1).close()
                 break
             except OSError:
+                assert app.poll() is None, (tmp_path / "out").read_text()
                 time.sleep(0.1)
+        else:
+            pytest.fail("no answer in 30 s: " + (tmp_path / "out").read_text())
         with sync_playwright() as p:
             browser = getattr(p, os.environ["YAMLBOARD_TEST_BROWSER"]).launch()
             page = browser.new_page(color_scheme="light")

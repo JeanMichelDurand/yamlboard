@@ -1018,6 +1018,8 @@ def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
     if len(cells) > q.MAX_CELLS:
         st.warning(f"More than {q.MAX_CELLS:,} cells: showing {q.MAX_CELLS:,}. Add a filter.", icon=":material/warning:")
     cells = cells.head(q.MAX_CELLS)
+    if not info["points"]:  # a point with no number is drawn grey
+        cells = q.numbers(report, cells, [m], maps.MEASURED)
     measure = maps.map_measure(m.field, m.aggregation, label)
     offer_table(p, chart_table.titled(cells, maps.TABLE), f"{label} by place")
     maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:c{p.key}:map",
@@ -1048,6 +1050,7 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
         st.markdown(":material/check_circle: No links to show.")
         return
     m, rid = next(iter(p.plan.measures), q.Measure()), p.report.id
+    edges = q.numbers(p.report, edges, [m], ["yb_m"])
     kept = {k: p.plan.keys.get(f"{rid}:graph_{k}") for k in ("wrap", "decimals", "number_style")}  # the saved view's
     number = NumberFormat(NumberFormat.decimals if kept["decimals"] is None else kept["decimals"],
                           kept["number_style"] or NumberFormat.style)
@@ -1075,12 +1078,17 @@ def offer_table(p: Pending, df: pd.DataFrame, name: str) -> None:
 def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     """The cell's chart in its slot, or the error its query met; the fields it colours by, each value with the
     colour drawn, when the dashboard can colour them (not a single series)."""
+    try:
+        return draw_result(p, future)
+    except q.ColumnMismatch as e:  # this chart's own: the others are drawn
+        st.error(str(e), icon=":material/error:")
+        return None
+
+
+def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     report, plan = p.report, p.plan
     try:
         df, spans = future.result()
-    except q.ColumnMismatch as e:
-        st.error(str(e), icon=":material/error:")
-        return None
     except DB_ERRORS as e:
         db_error(e)
         return None
@@ -1100,7 +1108,7 @@ def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     if truncated:
         st.caption(f":material/warning: The first {q.MAX_GROUPS:,} groups only: pick a coarser grain.")
     df = df.head(q.MAX_GROUPS)
-    df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown if m.alias in df})
+    df = q.numbers(report, df, plan.shown)
     if plan.kind.cards:
         with st.container(height=p.height, border=False):
             kpi.show(report, plan.shown, kpi.values(df, plan.shown), spans["was"], plan.fmt)
@@ -1121,7 +1129,7 @@ def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     spans = dict(spans)
     totals = spans.pop("totals", None)
     if plan.kept:
-        totals = totals.assign(**{m.alias: pd.to_numeric(totals[m.alias]) for m in plan.shown[1:]})
+        totals = q.numbers(report, totals, plan.shown[1:])
         df, _ = charts.fill_split(df, totals, plan.kind, report, x.field, plan.shown, color.field, x.grain, plan.fmt.empty,
                                   span, trim=plan.fmt.trim_empty)
     else:

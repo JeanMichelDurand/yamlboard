@@ -28,7 +28,9 @@ when a reader opens the report. `check` runs each report on its datasource, in t
 
 1. A **probe**: the report's SQL wrapped in `WHERE 1 = 0`, so no row comes back. It fails when the SQL does not
    compile there or a field names no column of the result.
-2. The **default view**, the aggregate a reader sees first. `--probe-only` skips it.
+2. The **default view**, the aggregate a reader sees first. It fails when a measure of a field declared `number` or
+   `integer` returns a value that is not a number, and warns when such a field groups the view and mixes numbers and
+   texts. It reads the view's own measures only: a text elsewhere does not show. `--probe-only` skips this step.
 
 ```bash
 yamlboard check reports/ -p start=2026-12-01 -p end=2026-12-07 -p ash-activity:datedeb=2026-12-06
