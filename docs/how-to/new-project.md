@@ -34,6 +34,8 @@ reason, do not put another YAML file at the top of the folder.
 
 ## The next steps
 
+- **An AI assistant.** `yamlboard init reports --for claude`, or later `yamlboard assistant reports --for claude`, adds the instructions
+  your assistant needs to write reports: see [Write reports with an AI assistant](ai-assistants.md).
 - **Your database.** Set `default` in `datasources.yml`, with the password as `${VAR}`, and install its driver (such
   as `yamlboard[postgres]`), in the Dockerfile and the CI file too. In the CI job, give the variable from a secret, and
   use a read-only login: see [reports in CI](ci.md) before you give a job a password.

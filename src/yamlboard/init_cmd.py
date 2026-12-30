@@ -14,9 +14,10 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
-from yamlboard import __version__
+from yamlboard import __version__, assistant
 
 SAMPLE = """\
 # A report: a SQL query and, per column of its result, what a reader may do with it. This one makes its rows up, so
@@ -271,15 +272,16 @@ def _write(root: Path, names: list[str]) -> None:
         raise
 
 
-def init(folder: str) -> int:
-    """Write the project into ``folder``, made if need be. Nothing is written when one of its files exists, a
-    ``KEPT`` one aside."""
+def init(folder: str, tools: Sequence[str] = ()) -> int:
+    """Write the project into ``folder``, made if need be, then the instructions of the AI assistants ``tools``
+    (``assistant.py``). Nothing is written when one of its files exists, a ``KEPT`` one aside."""
     root = Path(folder)
     kept = [name for name in KEPT if os.path.lexists(root / name)]
     names = [name for name in FILES if name not in kept]
     taken = [name for name in names if os.path.lexists(root / name)]
     # A file where a folder goes: found before anything is written.
-    blocked = sorted({str(p) for name in names for p in (root / name).parents if os.path.lexists(p) and not p.is_dir()})
+    blocked = sorted({str(p) for name in names for p in (root / name).parents if os.path.lexists(p) and not p.is_dir()}
+                     | set(assistant.blocked(root, tools)))
     if taken or blocked:
         for name in taken:
             _say(f"exists  {root / name}", sys.stderr)
@@ -303,5 +305,8 @@ def init(folder: str) -> int:
             have = []
         if missing := [line for line in GITIGNORE.splitlines() if line not in have]:
             _say("\nAdd to your .gitignore, so that no secret is committed:\n" + "\n".join(f"  {m}" for m in missing))
+    code = assistant.write(root, tools) if tools else 0
+    if not tools:
+        _say(f"\nTo write reports with an AI assistant:\n  yamlboard assistant {_quoted(folder)} --for claude   # or another: --help")
     _say(f"\nNext:\n  yamlboard check {_quoted(folder)}\n  yamlboard run {_quoted(folder)}")
-    return 0
+    return code

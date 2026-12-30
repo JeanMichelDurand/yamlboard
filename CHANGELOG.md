@@ -22,6 +22,10 @@
   a password of yours was shown, change it.
 
 ### Added
+- **Instructions for AI assistants.** `yamlboard assistant --for claude` (or `codex`, `copilot`, `kiro`, `coco`, `coco-workspace`,
+  `genie`) writes into your project how to install yamlboard, connect a database, write reports and dashboards, check them, and move from
+  another BI tool. One text, in the open Agent Skills format; a file you changed is kept. `yamlboard init --for` does it with a new project.
+  Tried with Claude only. See `docs/how-to/ai-assistants.md`.
 - **`yamlboard validate --strict`** also refuses what loads without an error: a key of a report that yamlboard does not know (it
   names the nearest one), and a dashboard that does not load or whose charts would leave something out. The project of `yamlboard init` uses
   it in its CI. Without `--strict` nothing changes. See `docs/how-to/ci.md`.

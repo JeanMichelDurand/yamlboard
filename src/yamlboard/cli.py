@@ -23,6 +23,7 @@ from sqlalchemy.engine import Engine
 from yamlboard import (
     __version__,
     access,
+    assistant,
     audit,
     cases,
     chart_engine,
@@ -1020,6 +1021,15 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("init", help="write a ready project: a report on sample data, datasources, sign-in example, "
                        "CI and Docker files")
     p.add_argument("folder", nargs="?", default=".", help="where to write it (default: here); no file is overwritten")
+    p.add_argument("--for", dest="tools", action="append", default=[], choices=list(assistant.TOOLS), metavar="TOOL",
+                   help=f"also write the instructions of an AI assistant, as `yamlboard assistant` does: {', '.join(assistant.TOOLS)}; "
+                   "repeat it")
+
+    p = sub.add_parser("assistant", help="write the instructions that teach an AI assistant to install yamlboard, write reports "
+                       "and dashboards, and move them from another tool")
+    p.add_argument("folder", nargs="?", default=".", help="the project's folder, where the assistant is started (default: here)")
+    p.add_argument("--for", dest="tools", action="append", required=True, choices=list(assistant.TOOLS), metavar="TOOL",
+                   help=f"the assistant: {', '.join(assistant.TOOLS)}; repeat it. A file you changed is kept")
 
     p = sub.add_parser("validate", help="load every report of a directory and report errors")
     p.add_argument("reports", help="directory of report YAML files")
@@ -1211,7 +1221,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "init":
         from yamlboard import init_cmd
 
-        return init_cmd.init(args.folder)
+        return init_cmd.init(args.folder, args.tools)
+    if args.command == "assistant":
+        return assistant.main(args.folder, args.tools)
     if args.command == "lite":
         return _lite(args)
     if args.command == "alert":
