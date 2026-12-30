@@ -57,9 +57,11 @@ class PostgresAlerts:
 
     # --- `yamlboard alert`
     def everything(self) -> list[Kept]:
-        """Those whose person was written to the longest ago first: when they are too many for one run, each has a turn."""
+        """Person by person, those written to the longest ago first: when they are too many for one run, each has a turn."""
         with self._store._work() as conn:
-            return [_kept(r) for r in conn.execute(text(f"{_SELECT} ORDER BY a.tried_at NULLS FIRST, a.created_at, a.id"))]
+            return [_kept(r) for r in conn.execute(text(
+                f"{_SELECT} ORDER BY max(a.tried_at) OVER (PARTITION BY a.person_id) NULLS FIRST, "
+                "min(a.created_at) OVER (PARTITION BY a.person_id), a.person_id, a.created_at, a.id"))]
 
     def claim(self, a: Kept) -> bool:
         """Before a message: False when it was deleted, or when another run told its person since ``a`` was read, or is

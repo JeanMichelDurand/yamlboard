@@ -338,6 +338,20 @@ def test_more_people_than_allowed_each_have_a_turn(mine, world, smtp, capsys):  
 
 
 @pg
+def test_the_turn_is_the_person_s_not_the_alert_s(mine, world, smtp):  # noqa: F811
+    path = world.folder / "channels.yml"
+    path.write_text(path.read_text().replace("- example.com", "- example.com\n    max_people: 1", 1))
+    ana, ben = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
+    mine.kept.add(ana, "sales", "A1", doc())
+    assert mine.run() == 0 and to(smtp) == ["ana@example.com"]
+    for name in ("A2", "A3"):
+        mine.kept.add(ana, "sales", name, doc())
+    mine.kept.add(ben, "sales", "B", doc())
+    assert mine.run() == 3 and to(smtp)[1:] == ["ben@example.com"]
+    assert mine.run() == 0 and to(smtp)[2:] == ["ana@example.com"] * 2
+
+
+@pg
 def test_trying_it_and_the_limits(mine, world, smtp, monkeypatch, capsys):  # noqa: F811
     ana, ben = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
     mine.kept.add(ana, "sales", "A", doc())
