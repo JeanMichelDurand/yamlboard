@@ -11,7 +11,7 @@ import yaml
 from streamlit.testing.v1 import AppTest
 
 from tests.test_app import APP, charts_of, detail_of
-from yamlboard import chart_table, charts, charts_plotly, dashboards, formats, gantt, i18n, kpi, region
+from yamlboard import chart_table, charts, dashboards, formats, gantt, i18n, kpi, region
 from yamlboard import query as q
 from yamlboard.formats import DATE_STYLES, NUMBER_STYLES, PLAIN, Formats
 from yamlboard.schema import (
@@ -154,6 +154,7 @@ def spec_of(chart):
 @pytest.mark.parametrize("split", [None, "code", "day"])
 @pytest.mark.parametrize("grain", [Grain.MONTH, Grain.WEEK, None])
 def test_the_data_of_a_chart_do_not_change(kind, split, grain):
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     """A colour, a click and the order of the bands go by the data's texts."""
     plain, french = reports()
     x, color = ("code", "day") if split == "day" else ("day", split)
@@ -168,6 +169,7 @@ def test_the_data_of_a_chart_do_not_change(kind, split, grain):
 
 
 def test_a_text_that_looks_like_a_day_is_not_one():
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     """``code`` holds the text 2026-03-01: only a date's field is written as a day."""
     _, french = reports()
     figure = charts_plotly.build(DATA, ChartType.COLUMN, french, "code", SUM)
@@ -176,6 +178,7 @@ def test_a_text_that_looks_like_a_day_is_not_one():
 
 
 def test_plotly_writes_the_days_and_the_numbers():
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     _, french = reports()
     figure = charts_plotly.build(DATA, ChartType.COLUMN_STACKED, french, "day", SUM, "code", x_grain=Grain.MONTH)
     assert list(figure.layout.xaxis.categoryarray) == ["03/2026", "04/2026", "05/2026"]
@@ -186,6 +189,7 @@ def test_plotly_writes_the_days_and_the_numbers():
 
 
 def test_a_legend_of_months_in_plotly():
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     _, french = reports()
     figure = charts_plotly.build(DATA, ChartType.COLUMN, french, "code", SUM, "day", color_grain=Grain.MONTH)
     assert {t.name for t in figure.data} == {"03/2026", "04/2026", "05/2026"}

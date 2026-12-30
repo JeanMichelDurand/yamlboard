@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from streamlit.testing.v1 import AppTest
 
 from tests.test_app import APP, detail_of
-from yamlboard import chart_table, charts, charts_plotly, dashboard_mail, formats, i18n, kpi, region
+from yamlboard import chart_table, charts, dashboard_mail, formats, i18n, kpi, region
 from yamlboard import query as q
 from yamlboard.dashboard_figures import Panel
 from yamlboard.formats import MONEY_STYLES, NO_SIGN, Formats, signed
@@ -104,6 +104,7 @@ DATA = pd.DataFrame({"code": ["a", "a", "b"], "team": ["x", "y", "x"], SUM.alias
 
 @pytest.mark.parametrize("kind", list(ChartType))
 def test_the_tooltips_of_every_kind(kind):
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     r = report()
     figure = charts_plotly.build(DATA[["code", "team", SUM.alias]], kind, r, "code", SUM, "team")
     said = [c[-1] for t in figure.data for c in t.customdata]
@@ -113,12 +114,14 @@ def test_the_tooltips_of_every_kind(kind):
 
 
 def test_a_count_s_chart_has_no_sign():
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     figure = charts_plotly.build(DATA[["code", ROWS.alias]].iloc[1:], ChartType.COLUMN, report(), "code", ROWS)
     assert [c[-1] for t in figure.data for c in t.customdata] == ["2", "3"]
     assert "€" not in charts.build(DATA[["code", ROWS.alias]].iloc[1:], ChartType.COLUMN, report(), "code", ROWS).to_json(ensure_ascii=False)
 
 
 def test_several_measures_each_have_their_own():
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     df = DATA.iloc[1:][["code", SUM.alias, CAD.alias, HOURS.alias]]
     figure = charts_plotly.build(df, ChartType.COLUMN, report(), "code", [SUM, CAD, HOURS])
     assert {t.name: t.customdata[0][-1] for t in figure.data} == {
