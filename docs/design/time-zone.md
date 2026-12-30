@@ -72,9 +72,11 @@ SQL cuts nothing, as it may be on another column.
 - **Rows before 1970 or after 2037** take the nearest offset known: up to an hour or so off.
 - **A day cut in two.** Until 2010, clocks in Newfoundland, Labrador and New Brunswick went back at one minute past midnight, and Casey station once at
   2 in the morning: a chart puts that hour on its day, a filter on the next one. No other zone has done it since 1970.
-- **An hour cut in two.** Lord Howe Island's clocks change by half an hour: a click on the hour of the change returns the rows of its two bars.
+- **An hour cut in two.** Lord Howe Island's clocks change by half an hour: a click on the
+  half-hour bar of the change also returns the rows of the half hour next to it.
 - **Oracle, a time as a parameter of the report's SQL**: it is sent without its fractions of a second, so that an index on a `DATE` column
   is still used. `ts <= :end` with an end at 23:59:59.999999 leaves out what is in that last second.
+  A click on a bar takes that second whole, but for the last one of the year 9999.
 - **A Gantt chart** is drawn on the clock: across a change, a bar looks an hour longer or shorter. Its tooltip says how long it really lasts.
 - **One zone per board.** No zone per reader or per report: two people would read two totals.
 - **yamlboard lite** stays in UTC.
@@ -98,7 +100,7 @@ One test gives each database, for each zone above, the instants around the clock
 day), months and hours with Python's. It runs on every database of CI: DuckDB 1 and 2, PostgreSQL, TimescaleDB, MariaDB, Oracle, SQLite. Then,
 on a day of 23 hours and one of 25: the sum of the days equals the total, and a click on a bar returns the rows it counted.
 
-Not tried yet: Oracle and TimescaleDB, which CI decides; MySQL and the cloud databases. `tests/test_time_zone_browser.py` reads an axis by hour in
+Also tried by hand on Oracle 18 and 23 and on MySQL 8.4. Not tried: Oracle 19c and the cloud databases. `tests/test_time_zone_browser.py` reads an axis by hour in
 Chromium, with both engines, in a browser of another zone.
 
 ## Decided, unless the owner says otherwise

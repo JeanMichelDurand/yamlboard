@@ -31,6 +31,10 @@
   an hour of the zone; those asked for before keep theirs in UTC. The storage's tables move to version 4, which an older version can still use. **It changes totals**, and a column that already holds
   local time must say so, `local_time: true`: read `docs/how-to/time-zone.md` first. `validate` and `check` name what to look at.
   Not yet on Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino, which refuse it. Without the key nothing changes.
+- **One report in several languages.** A report's `translations` hold its title, its description and its labels in English or in
+  French: each reader sees those of the board's language, on the board, in emails and in HTML files. Links, saved views, rights
+  and the columns of CSV, JSON and Excel files stay the same. `validate --strict` names the texts left out, and two
+  reports with one title. See `docs/how-to/language.md`.
 - Guide: a board for each client, each with its theme, its sign-in and its storage. See `docs/how-to/theme.md`.
 
 ### Changed
@@ -39,6 +43,9 @@
 
 ### Fixed
 - The error of a YAML file that is not valid gives the reason and the line, in one sentence.
+- The link of an alert's message (`yamlboard alert`) opened the first report of the list when the report's title is not its `id`: it
+  opens its report, by its `id`, whatever the titles of the others.
+- The audit trail noted a refusal when a reader opened a report whose title is also a hidden report's.
 - A dashboard's chart, on the board and in an email, left partial periods out (`hide_partial`) without saying so: it now says
   how many groups are hidden. The Dashboards page also says when a chart's empty cells are too many to be drawn.
 - Two KPI cards whose measures have the same label had the same title, on the board and in an emailed dashboard: each now has

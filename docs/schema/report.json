@@ -125,6 +125,29 @@
       "title": "AggregationDef",
       "type": "object"
     },
+    "AggregationTexts": {
+      "additionalProperties": false,
+      "description": "The text of one of the report's own aggregations in another language.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the board shows",
+          "title": "Label"
+        }
+      },
+      "title": "AggregationTexts",
+      "type": "object"
+    },
     "Alert": {
       "additionalProperties": false,
       "description": "A limit on a number of the report, checked by ``yamlboard alert``.",
@@ -1514,6 +1537,35 @@
       "title": "FieldDef",
       "type": "object"
     },
+    "FieldTexts": {
+      "additionalProperties": false,
+      "description": "A field's texts in another language.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the board shows",
+          "title": "Label"
+        },
+        "link": {
+          "$ref": "#/$defs/LinkTexts",
+          "default": {
+            "label": null
+          },
+          "description": "Its link's text"
+        }
+      },
+      "title": "FieldTexts",
+      "type": "object"
+    },
     "FieldType": {
       "anyOf": [
         {
@@ -1827,6 +1879,29 @@
         "type"
       ],
       "title": "LinkHeaderPaging",
+      "type": "object"
+    },
+    "LinkTexts": {
+      "additionalProperties": false,
+      "description": "A link's text in another language.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the link says when pointed at",
+          "title": "Label"
+        }
+      },
+      "title": "LinkTexts",
       "type": "object"
     },
     "MapDef": {
@@ -2601,6 +2676,28 @@
       "title": "Parameter",
       "type": "object"
     },
+    "ParameterTexts": {
+      "additionalProperties": false,
+      "description": "A parameter's text in another language.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the board shows",
+          "title": "Label"
+        }
+      },
+      "title": "ParameterTexts",
+      "type": "object"
+    },
     "Request": {
       "additionalProperties": false,
       "description": "What a source asks of an API datasource. ``:name`` in ``path``, ``query``, ``body``, ``variables`` and ``params``\nis a report parameter's value, encoded; ``\\:`` is a colon.",
@@ -3144,6 +3241,106 @@
       "title": "SourceDef",
       "type": "object"
     },
+    "Translation": {
+      "additionalProperties": false,
+      "description": "The report's texts in one language. A text left out is the report's own. Nothing else can be said here: names, SQL and\nsettings are the same in every language.",
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The report's `title`",
+          "title": "Title"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its `description`",
+          "title": "Description"
+        },
+        "deprecated": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its `deprecated` text",
+          "title": "Deprecated"
+        },
+        "readme": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its `readme`",
+          "title": "Readme"
+        },
+        "fields": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FieldTexts"
+          },
+          "default": {},
+          "description": "Each field's texts, by the field's name",
+          "title": "Fields",
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParameterTexts"
+          },
+          "default": {},
+          "description": "Each parameter's text, by the parameter's name",
+          "title": "Parameters",
+          "type": "object"
+        },
+        "aggregations": {
+          "additionalProperties": {
+            "$ref": "#/$defs/AggregationTexts"
+          },
+          "default": {},
+          "description": "The text of each of the report's `aggregations`, by its name",
+          "title": "Aggregations",
+          "type": "object"
+        },
+        "view": {
+          "$ref": "#/$defs/ViewTexts",
+          "default": {
+            "share": {
+              "label": null
+            }
+          },
+          "description": "The view's text"
+        }
+      },
+      "title": "Translation",
+      "type": "object"
+    },
     "Units": {
       "anyOf": [
         {
@@ -3461,6 +3658,21 @@
         "field"
       ],
       "title": "ViewFilter",
+      "type": "object"
+    },
+    "ViewTexts": {
+      "additionalProperties": false,
+      "description": "The view's text in another language.",
+      "properties": {
+        "share": {
+          "$ref": "#/$defs/LinkTexts",
+          "default": {
+            "label": null
+          },
+          "description": "`label`: the share line's name"
+        }
+      },
+      "title": "ViewTexts",
       "type": "object"
     }
   },
@@ -4271,6 +4483,21 @@
       "default": null,
       "description": "How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes)",
       "title": "Cache"
+    },
+    "translations": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Translation"
+      },
+      "default": {},
+      "description": "The report's texts in other languages, by language (`fr`): who reads the board in that language sees them (`yamlboard run --language`)",
+      "propertyNames": {
+        "enum": [
+          "en",
+          "fr"
+        ]
+      },
+      "title": "Translations",
+      "type": "object"
     },
     "actif": {
       "description": "The older name of `active`",

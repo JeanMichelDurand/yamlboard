@@ -73,7 +73,7 @@ def after_save(reports: Mapping[str, Report]) -> None:
     if saved["view"] is not None:
         filters = state.get(f"{rid}:filters")
         state[f"view_sig:{rid}"] = saved["view"]
-        report_page.follow_view(report)
+        report_page.follow_view(report.own)
         if filters is not None:
             state[f"{rid}:filters"] = filters
     for name in ("row", "col", "measures"):  # set again, or the browser keeps showing a field's old label
@@ -94,6 +94,7 @@ def dialog(ws: Workspace, report: Report | None) -> None:
     if not edit["draft"]:
         st.dialog(tr("New report"), width="large", dismissible=False)(_guarded)(_start, ws)
         return
+    report = report and report.own  # what its file has: the page has it in the reader's language
     title = tr("Edit {report}", report=report.title) if edit["id"] and report else tr("New report")
     st.dialog(title, width="large", dismissible=False)(_guarded)(_editor, ws, report if edit["id"] else None)
 
@@ -302,6 +303,7 @@ def _settings(new: dict[str, Any], doc: Mapping[str, Any], report: Report, edit:
         "default": st.column_config.TextColumn(tr("Default"), help=tr("A date: YYYY-MM-DD"))})
     if (now := forms.with_parameters(doc.get(key) or [], before, after)) != list(doc.get(key) or []):
         _set(new, key, now)
+        new.update(forms.carried(new, "parameters", forms.renamed_parameters(before, after)))
     st.markdown(tr("**Periods**"), help=tr("Two date parameters readers pick as one period, such as *Last 7 days*. With a "
                                     "field, yamlboard applies the period to it: the SQL does not name the two"))
     names = [n for p in now if isinstance(n := p.get(forms.key_of(p, "name", "mapping")), str)]

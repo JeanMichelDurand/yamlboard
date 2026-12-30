@@ -120,7 +120,7 @@ def test_link_opens_the_period_and_group(folder):
     folder.run("2026-03-02")
     address = urlsplit(SENT[0][1].lines[0].link)
     query = {k: v[0] for k, v in parse_qs(address.query).items()}
-    assert address.netloc == "board.example.com" and query["report"] == "orders"
+    assert address.netloc == "board.example.com" and query["open"] == "orders" and "report" not in query
     read = url_state.read(parse_report(yaml.safe_dump(report(ALERT))), query)
     assert [(f.field, f.op) for f in read.filters] == [("day", "between"), ("region", "in")] and not read.skipped
 

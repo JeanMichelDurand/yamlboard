@@ -423,7 +423,7 @@ def _run(args: argparse.Namespace) -> int:
         if problems := [p for p in found.problems() if p.startswith(("people:", "dashboards:"))]:
             raise Stop(problems[0])
         rules = access.load(folder)
-        ws = Workspace.open(folder, args.datasources)
+        ws = Workspace.open(folder, args.datasources).told(mailed())
         kept = store_pg.PostgresStore(url)
     except (ValueError, OSError) as e:
         raise Stop(str(e)) from None

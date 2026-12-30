@@ -12,6 +12,9 @@ A value the report does not allow now (a field gone, a value not of its type, an
 ``read`` says why. The signed-in reader's row-level security values are never read from here: they are not report
 parameters, and ``query.coerce_parameters`` trusts only those the board's sign-in gives.
 
+``report`` names the report by its title, as the list shows it. ``open`` names it by its id, once: the link of an alert,
+which another report's title cannot take.
+
 Pure: no Streamlit here; ``report_view`` reads and writes ``st.query_params`` with it.
 """
 
@@ -26,6 +29,8 @@ from yamlboard import query as q
 from yamlboard import settings, times
 from yamlboard.i18n import tr
 from yamlboard.schema import FieldType, Report
+
+OPEN = "open"  # the address key that names a report by its id
 
 BOOLEANS = {"true": True, "1": True, "yes": True, "false": False, "0": False, "no": False}
 
