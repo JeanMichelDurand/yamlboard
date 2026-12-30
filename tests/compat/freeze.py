@@ -49,12 +49,16 @@ def overlay(version: str, to: Path) -> Path:
 
 # --- the keys of the files and the options of the commands ----------------------------------------------------------
 
+# An older pydantic words the same rule otherwise: no type beside a constant, and 0.0 for a limit written 0.
+
 def _types(node: dict[str, Any], at: str = "") -> set[str]:
     out = {f"{at}{node['type']}"} if "type" in node else set()
     if "$ref" in node:
         out.add(at + node["$ref"].rsplit("/", 1)[-1])
     if "const" in node:
         out.add(f"{at}={node['const']}")
+        if isinstance(node["const"], str):
+            out.add(f"{at}string")
     for sub in (*node.get("anyOf", ()), *node.get("oneOf", ()), *node.get("allOf", ())):
         out |= _types(sub, at)
     for inner in ("items", "additionalProperties"):
@@ -68,7 +72,7 @@ def _limits(node: Any) -> list[str]:
         return [x for n in node for x in _limits(n)]
     if not isinstance(node, dict):
         return []
-    here = [f"{k}={node[k]}" for k in LIMITS if k in node]
+    here = [f"{k}={int(v) if isinstance(v := node[k], float) and v.is_integer() else v}" for k in LIMITS if k in node]
     return sorted(here + [x for k in ("anyOf", "oneOf", "allOf", "items", "additionalProperties") for x in _limits(node.get(k))])
 
 
