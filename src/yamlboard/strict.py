@@ -145,6 +145,9 @@ def _left_out(cell: dashboards.Cell, report: Report, d: dashboards.Dashboard) ->
         elif what.startswith("colour"):
             said = "view.colors is not allowed: it takes fields of the report, and colours written \"#rrggbb\""
         yield True, said
+    for v in d.variables:
+        if not v.values and not ((f := report.field_map.get(v.field)) and f.filterable):  # ``plan`` says it once a value is picked
+            yield False, f"left out: filter on {v.field}: the report has no such filter"
     values = {v.field: [str(x) for x in v.values] for v in d.variables}
     for said in plan.unapplied:  # for the charts that have the field: one that has not is no mistake
         name = next((n for n in values if said.startswith(f"filter on {n}: ")), None)
@@ -181,12 +184,13 @@ def _ids(paths: Iterable[str]) -> set[str]:
 
 
 def dashboard_problems(folder: str | Path, reports: Mapping[str, Report],
-                       unloaded: Iterable[str] = ()) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    """The mistakes and the warnings of the dashboards of the reports ``folder``, each with its file. ``unloaded``: the
-    report files that did not load."""
+                       unloaded: Iterable[str] = ()) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
+    """The mistakes and the warnings of the dashboards of the reports ``folder``, each with its file, and the dashboards
+    that have no mistake. ``unloaded``: the report files that did not load."""
     root, broken = Path(folder) / DASHBOARDS, _ids(unloaded)
     found, unread = dashboards.load_dir(root)
     errors, warnings = [(path, f"{DASHBOARDS}/{_hushed(e)}") for path, e in unread.items()], []
+    fine = []
     for d in found:
         path, name = str(root / d.file), f"{DASHBOARDS}/{d.file}"
         wrong = [_unknown(k, dashboards.KNOWN) for k in d.extra]
@@ -199,7 +203,10 @@ def dashboard_problems(folder: str | Path, reports: Mapping[str, Report],
                       if not any(v.field in fields and fields[v.field].filterable for fields in drawn)]
             wrong += [f"colors.{f}: no chart's report has a field of that name" for f in d.colors
                       if f != charts.MEASURE and not any(f in fields for fields in drawn)]
+        cells = list(_cells(d, reports, broken))
+        wrong += [said for bad, said in cells if bad]
         errors += [(path, f"{name}: {w}") for w in wrong]
-        for bad, said in _cells(d, reports, broken):
-            (errors if bad else warnings).append((path, f"{name}: {said}"))
-    return errors, warnings
+        warnings += [(path, f"{name}: {said}") for bad, said in cells if not bad]
+        if not wrong:
+            fine.append(name)
+    return errors, warnings, fine

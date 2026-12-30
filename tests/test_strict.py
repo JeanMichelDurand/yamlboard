@@ -193,11 +193,17 @@ def test_a_report_that_is_not_active_is_not_drawn(folder, capsys):
     assert "the report is not active" in strict(folder, capsys)[1]
 
 
-def test_what_one_chart_cannot_take_of_the_dashboard_is_a_warning(folder, capsys):
+@pytest.mark.parametrize("values", [["North"], []])
+def test_what_one_chart_cannot_take_of_the_dashboard_is_a_warning(folder, capsys, values):
     (folder / "other.yml").write_text("id: other\ntitle: O\nsql: select 1 as a\nresult_columns: [{name: a}]\n", "utf-8")
-    board(folder, cells=[{"report": "sales"}, {"report": "other"}], variables=[{"field": "region", "values": ["North"]}])
+    board(folder, cells=[{"report": "sales"}, {"report": "other"}], variables=[{"field": "region", "values": values}])
     code, text = strict(folder, capsys)
-    assert code == 0 and "warn   dashboards/d.json: chart 2 (other): left out: filter on region" in text
+    assert code == 0 and text.count("warn") == 1 and "warn   dashboards/d.json: chart 2 (other): left out: filter on region" in text
+
+
+def test_a_dashboard_without_a_mistake_is_said_to_be_read(folder, capsys):
+    board(folder, cells=[{"report": "sales"}])
+    assert strict(folder, capsys) == (0, "ok     sales\nok     dashboards/d.json\n")
 
 
 def test_github_annotates_the_file(folder, capsys):

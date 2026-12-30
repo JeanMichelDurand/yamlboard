@@ -137,8 +137,10 @@ def _validate(args: argparse.Namespace) -> int:
 
         unloaded = [f for f in map(ws.file_of, ws.errors) if f and f not in {r.path for r in ws.reports.values()}]
         errors += strict.report_problems(dict.fromkeys([*(r.path for r in ws.reports.values()), *unloaded]))
-        wrong, notes = strict.dashboard_problems(args.reports, ws.reports, unloaded)
+        wrong, notes, fine = strict.dashboard_problems(args.reports, ws.reports, unloaded)
         errors, warnings = errors + wrong, warnings + notes
+        for name in fine:
+            print(f"ok     {name}")
     if look := Path(args.theme) if args.theme else theme.find(args.reports):
         try:
             warnings += [(str(look), f"{look.name}: {w}") for w in theme.warnings(theme.load(look))]
