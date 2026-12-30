@@ -1117,6 +1117,8 @@ def view_measures(report: Report) -> list[Measure]:
 
 
 PERCENT_CHARTS = (ChartType.COLUMN_PERCENT, ChartType.BAR_PERCENT)
+COLUMN_CHARTS = (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
+BAR_CHARTS = (ChartType.BAR, ChartType.BAR_STACKED, ChartType.BAR_PERCENT)
 
 
 def additive(report: Report, aggregation: Aggregation | CustomAggregation) -> bool:
@@ -1131,6 +1133,10 @@ def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split:
     not say is ``additive``. None: none."""
     if kind.one_dimension:
         parts = measures[:1]
+    elif split and len(measures) > 1:  # `view.split_first`: the first alone has parts, drawn as `charts.split_kind` says
+        first = fmt.chart_of(measures[0].alias) if fmt and kind not in BAR_CHARTS else None
+        shape = kind if first is None or (first is ChartType.COLUMN and kind in COLUMN_CHARTS) else first
+        parts = measures[:1] if shape.stacked or shape is ChartType.AREA else []
     elif len(measures) > 1:  # each a series: the bars of a stacked chart are its parts, not its lines and areas
         upright = kind in (ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
         own = {m: fmt.chart_of(m.alias) if fmt and upright else None for m in measures}
@@ -1158,13 +1164,13 @@ def view_problem(report: Report) -> str | None:
     if not view.rows:  # no row group: numbers, not a chart
         return None
     measures = view_measures(report)
-    split = bool(view.columns) and view.columns[0] != view.rows[0] and len(measures) == 1
+    split = bool(view.columns) and view.columns[0] != view.rows[0] and (len(measures) == 1 or view.split_first)
     if m := adds_up(report, view.chart, measures, split, view.chart_format()):
         own = "" if isinstance(m.aggregation, Aggregation) else (
             f", or set aggregations.{m.aggregation.value}.additive if its results add up")
         return (f"view.chart: a {view.chart.value} chart{' with a split' if split else ''} adds up its parts, and "
                 f"{m.aggregation.value} of {m.field!r} {_not_additive(m)}: use column, bar or line{own}")
-    if view.share and split and _unsummable(report, measures[0]):
+    if view.share and split and len(measures) == 1 and _unsummable(report, measures[0]):
         return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} {_not_additive(measures[0])}"
     return None
 

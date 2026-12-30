@@ -314,7 +314,8 @@ The view a report opens on.
 |---|---|---|---|
 | `rows` | list of text | none | The fields rows are grouped by (`groupable_rows`); the board opens on the first |
 | `columns` | list of text | none | The fields columns are split by (`groupable_columns`); the board opens on the first |
-| `measures` | list of [view.measures[]](#viewmeasures) | the row count | The measures shown; several: not split |
+| `measures` | list of [view.measures[]](#viewmeasures) | the row count | The measures shown; several: not split, unless `split_first` |
+| `split_first` | boolean | `false` | With several measures and a field in `columns`: the first measure is split by it, and each other one is a line over it, of the row group's own value |
 | `chart` | one of [charts](#charts) | `column` | The chart type |
 | `grains` | mapping of text to one of [grains](#grains) | none | A grain per date field, by field name; none: picked from the period shown |
 | `color` | text | none | The colour of a chart with one series (no split), `#rrggbb` or `#rgb` |
