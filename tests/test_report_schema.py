@@ -144,6 +144,8 @@ PLACES = {
     "RowCount": (lambda n: {**BASE, "tests": [{"row_count": n}]}, {"min": 1}),
     "GraphDef": (lambda n: {**BASE, "graph": n}, {"source": "a", "target": "a"}),
     "GanttDef": (lambda n: {**BASE, "gantt": n}, {"start": "a", "end": "a", "label": "a"}),
+    "AggregationDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "type": "number"}], "aggregations": {"f": n}},
+                       {"function": "f", "fields": ["a"]}),
     "Alert": (lambda n: {**BASE, "alerts": [n]}, {"name": "a", "when": {"above": 1}, "notify": ["a"]}),
     "Condition": (lambda n: {**BASE, "alerts": [{"name": "a", "when": n, "notify": ["a"]}]}, {"above": 1}),
     "Change": (lambda n: {**BASE, "alerts": [{"name": "a", "when": {"change": n}, "notify": ["a"]}]}, {"above": 1}),
@@ -166,7 +168,8 @@ def _loader_refuses(doc) -> list[str]:
         Report.model_validate(doc)
     except ValidationError as e:
         return [f"{err['loc']}: {err['msg']}" for err in e.errors() if not COMPARES.search(err["msg"])
-                and (err["loc"] or err["type"] != "value_error" or "expected a mapping" in err["msg"])]
+                and (err["loc"] or err["type"] != "value_error" or "expected a mapping" in err["msg"]
+                     or "is not an aggregation (" in err["msg"])]
     return []
 
 
@@ -260,4 +263,4 @@ def test_an_editor_is_offered_no_older_name():
         for rule in node.get("allOf", ()):  # the language server offers what a `then` names, too
             offered |= {k for k, p in rule.get("then", {}).get("properties", {}).items() if not p.get("doNotSuggest")}
         assert not offered & {"mapping", "filtrage", "paramsId", "uniqueName", "slice", "options", "right", "fields",
-                              "actif"} - ({"fields"} if name == "Request" else set()), name
+                              "actif"} - ({"fields"} if name in ("Request", "AggregationDef") else set()), name

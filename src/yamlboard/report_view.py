@@ -302,6 +302,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
         st.stop()
     except q.NotAllowed as e:
+        if source.refused:
+            source.refused(e)
         st.error(str(e), icon=":material/lock:")
         st.stop()
     if any(not params[k] for k in params if k.startswith(q.READER_PREFIX)):  # IN (NULL): no row can show
@@ -316,7 +318,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     try:
         with st.spinner("Loading the sources…") if report.sources else contextlib.nullcontext():
             cmap = source.resolved_columns(place, report.model_dump_json(), params)
-    except q.ColumnMismatch as e:
+    except (q.ColumnMismatch, q.NotAllowed) as e:  # NotAllowed: the failure cannot be recorded (``board.NotAudited``)
         st.error(str(e), icon=":material/error:")
         st.stop()
     except source.errors as e:
@@ -628,7 +630,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 if fmt == "XLSX" and not source.deferred_downloads and df.size > EAGER_XLSX_CELLS:
                     st.caption(f"Excel: up to {EAGER_XLSX_CELLS:,} cells here (rows × columns); take the CSV.")
                     continue
-                st.download_button(export.LABELS[fmt], data(lambda fmt=fmt: export.render(df, fmt, sheet=name)),
+                build = functools.partial(export.render, df, fmt, sheet=name)
+                if source.recorded:
+                    build = source.recorded(name, fmt, df, build)
+                st.download_button(export.LABELS[fmt], data(build),
                                    f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
                                    key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
         if view:  # rerun the whole page, from the detail's fragment too
@@ -945,7 +950,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         m = chosen[0]
         label = measure_label(report, m)
         named = label[:1].lower() + label[1:]  # in a sentence: "the average of Power (kW)"
-        if m.aggregation not in q.MAP_AGGREGATIONS:
+        if not q.map_takes(report, m):
             st.info(f"A map cannot show the {named}: a cluster of places could not combine it. Pick a "
                     "count, a sum, an average, a min or a max.", icon=":material/map:")
             return

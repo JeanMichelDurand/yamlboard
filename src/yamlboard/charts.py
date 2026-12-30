@@ -25,6 +25,7 @@ import pandas as pd
 from yamlboard import query as q
 from yamlboard import times
 from yamlboard.schema import (
+    AGG_LABELS,
     EMPTY,
     Aggregation,
     AxisDef,
@@ -40,10 +41,6 @@ from yamlboard.schema import (
     value_key,
 )
 
-AGG_LABELS = {
-    Aggregation.COUNT: "Count", Aggregation.COUNT_DISTINCT: "Distinct count", Aggregation.SUM: "Sum",
-    Aggregation.AVG: "Average", Aggregation.MIN: "Min", Aggregation.MAX: "Max", Aggregation.MEDIAN: "Median",
-}
 # Series colours on a light background, contrast-checked: #1baf7a, #eda100 and #e87ba4 are under 3:1, so the
 # tooltip and the pivot carry the numbers. No red: red means an error or a warning in the app, unless a report
 # or a user picks it for a value (an ASH chart shows row lock contention in red).
@@ -108,7 +105,19 @@ def chart_name(c: ChartType) -> str:
 def measure_label(report: Report, m: q.Measure) -> str:
     if m.field == "*":
         return "Row count"
-    return f"{AGG_LABELS[m.aggregation]} of {report.field_map[m.field].title}"
+    name = AGG_LABELS.get(m.aggregation) or report.aggregations[m.aggregation].label or m.aggregation.value
+    return f"{name} of {report.field_map[m.field].title}"
+
+
+def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Measure], color: str | None,
+            fmt: ChartFormat | None = None) -> str | None:
+    """Why a page draws no chart: it would add up a measure whose results do not add up (``query.adds_up``)."""
+    if not (m := q.adds_up(report, kind, _measures(measures), color is not None, fmt)):
+        return None
+    shape = {ChartType.PIE: "A pie", ChartType.DONUT: "A donut", ChartType.AREA: "A split area chart"}.get(
+        kind, "A percent chart" if kind in PERCENT else "A stacked chart")
+    return (f"{shape} adds up its parts, and the {measure_label(report, m)} cannot be added up: pick a column, a bar or a "
+            "line chart.")
 
 
 def _measures(measure: q.Measure | Sequence[q.Measure]) -> list[q.Measure]:
@@ -315,7 +324,7 @@ def no_share(report: Report, kind: ChartType, measures: Sequence[q.Measure], col
         return "it is drawn over columns only"
     if len(measures) != 1:
         return "it needs one measure"
-    if measures[0].aggregation not in SUMMED:
+    if measures[0].aggregation not in SUMMED and not q.additive(report, measures[0].aggregation):
         label = measure_label(report, measures[0])
         return f"the {label[0].lower()}{label[1:]} cannot be added up: pick a row count, a count or a sum"
     if color is None:
@@ -441,7 +450,7 @@ def fill(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Se
     added = out.pop("_merge") == "left_only"
     if empty is Empty.ZERO and added.any():
         for m in measures:
-            if m.aggregation in ADDITIVE and m.alias in out:
+            if (m.aggregation in ADDITIVE or q.additive(report, m.aggregation)) and m.alias in out:
                 out[m.alias] = out[m.alias].astype(float).where(~added, 0)
     return out
 
@@ -488,7 +497,8 @@ def by_value(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure:
         return None
     y = pd.to_numeric(df[measure.alias]).astype(float)
     groups = y.groupby(df[x], dropna=False, sort=True)  # the field's order, the empty group last
-    whole = groups.sum(min_count=1) if measure.aggregation in SUMMED else groups.max()
+    summed = measure.aggregation in SUMMED or q.additive(report, measure.aggregation)
+    whole = groups.sum(min_count=1) if summed else groups.max()
     whole = whole.sort_values(ascending=False, kind="stable", na_position="last")
     return _text(whole.index.to_series(), False, None).drop_duplicates().tolist()
 

@@ -6,7 +6,7 @@ import pytest
 from tests.conftest import EXAMPLES
 from yamlboard import query as q
 from yamlboard import times
-from yamlboard.schema import AxisSide, ChartType, Empty, Grain, Units
+from yamlboard.schema import Aggregation, AxisSide, ChartType, Empty, Grain, Report, Units
 
 APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
 
@@ -529,6 +529,13 @@ def test_a_median_is_not_mapped(app):
     app.multiselect(key="places:measures").set_value(["median_power_kw"]).run()
     assert not app.exception and map_of(app) is None
     assert any("cannot show the median" in i.value for i in app.info)
+
+
+def test_a_percentile_is_not_mapped():
+    report = Report(id="r", title="R", sql="select 1", map={"lat": "lat", "lon": "lon"}, fields=[
+        {"name": "lat", "type": "number"}, {"name": "lon", "type": "number"},
+        {"name": "v", "type": "number", "measures": ["p90", "avg"]}])
+    assert not q.map_takes(report, q.Measure("v", Aggregation.P90)) and q.map_takes(report, q.Measure("v", Aggregation.AVG))
 
 
 def test_no_folder_starts_empty_and_offers_the_import(monkeypatch):

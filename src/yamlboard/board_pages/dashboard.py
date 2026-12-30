@@ -50,12 +50,15 @@ from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
     RIGHTS,
+    changed,
     dashboards_dir,
     db_error,
     fetch,
     hidden_reports,
     person,
     reader_values,
+    refused_dashboard,
+    refused_request,
     resolved_columns,
     shown_errors,
     storage,
@@ -109,12 +112,20 @@ if editing.enabled():  # whoever edits the files reads them: a chart left out he
     hidden = set()
 # A dashboard drawing only such reports is not listed: it would show its name and an empty grid.
 by_label = {d.label: d for d in found if not d.cells or any(c.report not in hidden for c in d.cells)}
+for d in found:
+    if d.label not in by_label and d.label == st.query_params.get("dashboard"):
+        refused_dashboard(d.label)
 state = st.session_state
 kept_by_name: dict[str, Entry] = {}  # the dashboards of the storage: this person's, and the shared ones
 kept_down = ""
 if (kept := storage()) is not None and kept.keeps_dashboards:
     try:
-        kept_by_name = kept_dashboards.options(kept.dashboards(person()), person(), hidden, ws.reports, by_label)
+        entries = kept.dashboards(person())
+        kept_by_name = kept_dashboards.options(entries, person(), hidden, ws.reports, by_label)
+        named = {r for e in entries for r in e.reports}  # nothing hidden: what the address may name
+        for name, entry in kept_dashboards.options(entries, person(), (), named, by_label).items():
+            if name == st.query_params.get("dashboard") and entry not in kept_by_name.values():
+                refused_dashboard(entry.name, entry.id)
     except StoreError as e:
         kept_down = str(e)
 
@@ -403,9 +414,9 @@ def change(action: Action) -> None:
     entry = stored.entry
     try:
         if action is Action.DELETE:
-            kept.delete_dashboard(person(), entry.id, entry.version)
+            changed(action, lambda: kept.delete_dashboard(person(), entry.id, entry.version), entry)
         else:
-            kept.share(person(), entry.id, action is Action.SHARE, entry.version)
+            changed(action, lambda: kept.share(person(), entry.id, action is Action.SHARE, entry.version), entry)
     except StoreError as e:
         state["dashboard_msg"] = str(e)
         return
@@ -555,11 +566,13 @@ def values_of(name: str) -> list[Any]:
             p = dashboards.plan(c, report, shared())
             params = q.coerce_parameters(report, p.raw_params, reader_values())
             place = q.place(report, ws.url(report), params)
-            stmt = q.distinct_values(report, dialect_at(place), params, name,
-                                     [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
-                                     limit=VALUES_LIMIT,
-                                     columns_map=resolved_columns(place, report.model_dump_json(), params))
-            found |= {v for v in fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist() if not pd.isna(v)}
+            with logs.context(report=report.id, dashboard=dashboard.name, dashboard_id=stored and stored.entry.id):
+                stmt = q.distinct_values(report, dialect_at(place), params, name,
+                                         [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
+                                         limit=VALUES_LIMIT,
+                                         columns_map=resolved_columns(place, report.model_dump_json(), params))
+                values = fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist()
+            found |= {v for v in values if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
             continue
     found |= set(state.get(P + f"var:{name}") or ())  # a value picked stays, though no longer in the data
@@ -859,6 +872,7 @@ class Pending:
     key: int = 0  # the cell's, which names its map across reruns
     line: DeltaGenerator | None = None  # the caption under its title, which reads ``said``
     said: str = ""
+    dashboard_id: str | None = None  # of one the storage keeps
 
 
 def frame(cell: Cell) -> Pending | None:
@@ -873,6 +887,10 @@ def frame(cell: Cell) -> Pending | None:
     try:
         params = q.coerce_parameters(report, plan.raw_params, reader_values())
     except (q.InvalidParameters, q.NotAllowed) as e:
+        if isinstance(e, q.NotAllowed):
+            with logs.context(report=report.id, view="Dashboard", dashboard=dashboard.label,
+                              dashboard_id=stored and stored.entry.id):
+                refused_request(e)
         st.markdown(f"**{plain(title_of(cell))}**")
         problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
         st.error("\n".join(f"- {plain(p)}" for p in problems), icon=":material/error:")
@@ -912,7 +930,7 @@ def frame(cell: Cell) -> Pending | None:
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
     return Pending(slot, report, plan, params, q.place(report, ws.url(report), params), cell.height, dashboard.label,
-                   cell_px, cell.key, line, said)
+                   cell_px, cell.key, line, said, stored.entry.id if stored else None)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -920,7 +938,8 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
     probed, then its queries. Runs in a worker thread, given the page's context so that the cache and the
     session's refresh count are the page's; dropped before it starts once ``gone``."""
     add_script_run_ctx(threading.current_thread(), ctx)
-    with abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard):
+    with abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
+                                           dashboard_id=p.dashboard_id):
         cmap = resolved_columns(p.place, p.report.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
         dialect = dialect_at(p.place)
@@ -957,7 +976,7 @@ def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.D
     if not p.plan.measures:
         return pd.DataFrame(), {"map": None, "measure": None}
     m = p.plan.measures[0]
-    if m.aggregation not in q.MAP_AGGREGATIONS:
+    if not q.map_takes(p.report, m):
         return pd.DataFrame(), {"map": None, "measure": m}
     probe = q.map_levels(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
     levels = fetch(p.place, probe.sql, probe.binds, p.report.cache).iloc[0].to_dict()

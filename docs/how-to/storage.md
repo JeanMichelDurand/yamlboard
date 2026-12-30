@@ -71,7 +71,8 @@ profiles:
 - **Two people changing one dashboard**: the second *Save* writes nothing, and offers to save a copy or to open the latest.
 - An admin who changes a dashboard with charts they may not see is told how many, and saving keeps them.
 - With `yamlboard run --edit` as well, *New dashboard* writes a file, as without storage.
-- Sharing, stopping and deleting are in the [run log](run-log.md) file, with who did it.
+- Sharing, stopping and deleting are in the [run log](run-log.md) file, with who did it. The
+  [audit trail](audit-trail.md), when it is on, records these and each save.
 
 ## Upgrades
 

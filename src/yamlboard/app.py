@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from yamlboard import board, logs, ui
+from yamlboard import audit, board, logs, ui
 
 ASSETS = Path(__file__).with_name("assets")
 PAGES = Path(__file__).with_name("board_pages")
@@ -20,6 +20,11 @@ try:
     logs.setup("yamlboard.log")
 except logs.LogDirError as e:  # logging is compulsory: no log, no app
     st.error(f"{e}. Fix it, or set another directory with `--log-dir`.", icon=":material/error:")
+    st.stop()
+try:
+    audit.start()
+except audit.AuditError as e:  # asked for and not writable: no trail, no app
+    st.error(f"{e}. Fix it, or start without `--audit`.", icon=":material/error:")
     st.stop()
 board.gate()  # access.yml in the reports' folder: sign the reader in, or stop here
 
