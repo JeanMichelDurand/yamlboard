@@ -338,6 +338,24 @@ def test_a_dashboard(folder):
     assert list(over[3]["Average of Hours"].values()) == [8.5, 50, 8]  # of the category's rows
 
 
+def test_a_dashboards_colour_picker_opens_on_the_colours_drawn(folder):
+    write(folder)
+    (folder / "dashboards").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "grid": {"columns": 2, "height": 300},
+                                                              "cells": [{"report": "r"}]}))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    at.switch_page("board_pages/dashboard.py").run()
+    next(b for b in at.button if b.label.startswith(":material/edit:") or b.icon == ":material/edit:").click().run()
+    assert not at.exception and not at.error
+    split = charts.palette(REPORT, "cat", ["a", "b", "(empty)"])
+    want = {"cat": split, charts.MEASURE: charts.over_palette(REPORT, [AVG, PEOPLE], split.values())}
+    for field, hues in want.items():
+        next(s for s in at.selectbox if (s.key or "").endswith("color_field")).set_value(field).run()
+        for value, hue in hues.items():
+            next(s for s in at.selectbox if (s.key or "").endswith(f"color_value:{field}")).set_value(value).run()
+            assert at.color_picker[0].value.lower() == hue.lower(), value
+
+
 def test_the_export_keeps_its_columns(folder):
     write(folder)
     out = folder / "o.csv"

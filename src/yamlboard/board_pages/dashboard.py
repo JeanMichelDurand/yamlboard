@@ -1063,9 +1063,9 @@ def offer_table(p: Pending, df: pd.DataFrame, name: str) -> None:
         chart_table.button(p.table, df, name, f"dashboard:{p.dashboard}:c{p.key}:table")
 
 
-def draw(p: Pending, future: Future) -> list[tuple[str, list[str]]] | None:
-    """The cell's chart in its slot, or the error its query met; the fields it colours by, each with its values, when
-    the dashboard can colour them (not a single series)."""
+def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
+    """The cell's chart in its slot, or the error its query met; the fields it colours by, each value with the
+    colour drawn, when the dashboard can colour them (not a single series)."""
     report, plan = p.report, p.plan
     try:
         df, spans = future.result()
@@ -1127,7 +1127,8 @@ def draw(p: Pending, future: Future) -> list[tuple[str, list[str]]] | None:
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
     mine = plan.colors.get(dim or charts.SERIES)
-    over = charts.over_palette(report, plan.shown[1:], charts.palette(report, dim, values, mine).values(),
+    hues = charts.palette(report, dim, values, mine)
+    over = charts.over_palette(report, plan.shown[1:], hues.values(),
                                plan.colors.get(charts.MEASURE)) if plan.kept else {}
     offer_table(p, chart_table.numbers(df, report, rows + columns, plan.shown, plan.kind, plan.fmt), dashboards.chart_title(plan, report))
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
@@ -1136,10 +1137,10 @@ def draw(p: Pending, future: Future) -> list[tuple[str, list[str]]] | None:
                       key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:chart"))
     for note in said:
         st.caption(note)
-    return [(d, v) for d, v in ((dim, values), (charts.MEASURE, list(over))) if d and v]
+    return {d: v for d, v in ((dim, hues), (charts.MEASURE, over)) if d and v}
 
 
-def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> None:
+def colour_picker(seen: dict[str, dict[str, str]], titles: dict[str, str]) -> None:
     """Change a value's colour on every chart: a field the charts colour by, one of its values, its colour."""
     mine: dict[str, dict[str, str]] = state[P + "colors"]
     hues = palette()
@@ -1154,7 +1155,7 @@ def colour_picker(seen: dict[str, dict[str, None]], titles: dict[str, str]) -> N
     if state.get(value_key) not in values:
         state.pop(value_key, None)
     target = st.selectbox(plain(titles.get(field, field)), values, key=value_key)
-    hue = hues.get(field, {}).get(target) or theme.series()[values.index(target) % len(theme.series())]
+    hue = hues.get(field, {}).get(target) or seen[field][target]  # with no colour of its own, a chart shows it
 
     def store(widget: str) -> None:
         if state[widget]:  # a pill clicked off is None
@@ -1192,16 +1193,19 @@ gone = threading.Event()
 try:
     ctx = get_script_run_ctx()
     futures = {pool.submit(result, p, ctx, gone): p for p in pending}
-    seen: dict[str, dict[str, None]] = {}  # the values each field colours on the charts drawn
+    legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
     for future in as_completed(futures):
         p = futures[future]
         with p.slot.container(), shown_errors():
-            for field, values in draw(p, future) or ():
-                seen.setdefault(field, {}).update(dict.fromkeys(values))
+            legends[p.key] = draw(p, future) or {}
 finally:
     gone.set()
     pool.shutdown(wait=False, cancel_futures=True)
 if draft:  # filled last: it offers the values the charts show
     titles = {f.name: f.title for c in shown if (r := cell_report(c)) is not None for f in r.fields}
+    seen: dict[str, dict[str, str]] = {}  # a value two charts colour otherwise: the first one's, in the grid's order
+    for p in reversed(pending):
+        for field, drawn in legends.get(p.key, {}).items():
+            seen.setdefault(field, {}).update(drawn)
     with colours, shown_errors():
         colour_picker(seen, titles)
