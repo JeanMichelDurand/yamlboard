@@ -28,7 +28,7 @@ KEPT = "yb:kept"  # (issuer, subject, report id) -> _Kept
 PREFERENCES = "yb:preferences"  # the last ones kept, or those the page opened on; None: they could not be read
 # What the page address says of a report. An address that says any of it says all of it: what it leaves out is the
 # report's own (``report_view.URL``, ``url_state``).
-ADDRESS = ("chart", "row", "col", "measures", "filters")
+ADDRESS = ("chart", "row", "col", "measures", "split_first", "filters")
 
 
 @dataclass

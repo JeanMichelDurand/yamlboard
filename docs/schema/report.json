@@ -3142,12 +3142,26 @@
               "good": null
             }
           ],
-          "description": "The measures shown; several: not split",
+          "description": "The measures shown; several: not split, unless `split_first`",
           "items": {
             "$ref": "#/$defs/MeasureDef"
           },
           "title": "Measures",
           "type": "array"
+        },
+        "split_first": {
+          "default": false,
+          "description": "With several measures and a field in `columns`: the first measure is split by it, and each other one is a line over it, of the row group's own value",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Split First",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
         },
         "chart": {
           "$ref": "#/$defs/ChartType",
@@ -3966,6 +3980,7 @@
             "good": null
           }
         ],
+        "split_first": false,
         "chart": "column",
         "grains": {},
         "color": null,
