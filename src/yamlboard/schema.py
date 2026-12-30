@@ -22,6 +22,7 @@ from pydantic import (
     ConfigDict,
     StrictFloat,
     ValidationError,
+    ValidationInfo,
     field_serializer,
     field_validator,
     model_validator,
@@ -402,7 +403,59 @@ class RowCount(_Model):
         return self
 
 
-DATA_TEST_KINDS = ("not_null", "unique", "accepted_values", "row_count", "expression")
+READER_EMAIL = r"\s*[^\s@]+@[^\s@]+\s*"
+READER_DOMAIN = r"\s*@?[^\s@]+\s*"
+
+
+class AsReader(_Model):
+    """The signed-in reader a data test runs as: an account, whose rights and values `access.yml` gives, or the values
+    themselves (`values`), as `yamlboard sql -r` takes them. What is written of an account is taken as vouched for by
+    its provider."""
+
+    model_config = ConfigDict(extra="forbid")  # a misspelt key would test another reader than the one meant
+
+    email: str | None = F(None, description="The account's email address, any case")
+    domain: str | None = F(None, description="The account's domain; default: the email's")
+    groups: tuple[str, ...] = F((), description="The group object ids of the account")
+    roles: tuple[str, ...] = F((), description="The Entra ID app roles of the account")
+    values: dict[str, tuple[str | int | float, ...]] | None = F(
+        None, description="In place of an account: each reader value the report binds, by name without `reader_`; "
+                          "`[]` for none. `access.yml` is not read")
+
+    @field_validator("email", "domain")
+    @classmethod
+    def _case(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is not None and not re.fullmatch(READER_EMAIL if info.field_name == "email" else READER_DOMAIN, v):
+            raise ValueError(f"reader: {v!r} is not {'an email address' if info.field_name == 'email' else 'a domain'}")
+        return v.strip().lower().removeprefix("@") if v else None
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def _scalars(cls, v: Any) -> Any:
+        given = v.values() if isinstance(v, dict) else ()
+        if any(isinstance(x, (bool, dict, list)) or x is None for xs in given if isinstance(xs, (list, tuple)) for x in xs):
+            raise ValueError("a reader's values are texts or numbers")
+        return v
+
+    @model_validator(mode="after")
+    def _someone(self) -> AsReader:
+        account = bool(self.email or self.domain or self.groups or self.roles)
+        if account == bool(self.values):
+            raise ValueError("reader: name an account (email, domain, groups, roles) or give its `values`, not both"
+                             if account else "reader: name an account (email, domain, groups, roles) or give its `values`")
+        return self
+
+    @property
+    def label(self) -> str:
+        """How the test's output names the reader: as the file does, and never the values of ``values``."""
+        if self.values:
+            return f"a reader with {', '.join(self.values)}"
+        return ", ".join(p for p in (self.email, f"domain {self.domain}" if self.domain else "",
+                                     f"groups {' '.join(self.groups)}" if self.groups else "",
+                                     f"roles {' '.join(self.roles)}" if self.roles else "") if p)
+
+
+DATA_TEST_KINDS = ("not_null", "unique", "accepted_values", "sees", "row_count", "expression")
 
 
 class DataTest(_Model):
@@ -415,9 +468,14 @@ class DataTest(_Model):
     accepted_values: dict[str, tuple[Any, ...]] = F(
         {}, description="Per column, the values it may hold: fails on any other value. A NULL is not checked "
                         "here, use `not_null`")
+    sees: dict[str, tuple[Any, ...]] = F(
+        {}, description="Per column, exactly the values it holds: fails on any other value, and on a value listed "
+                        "that no row has. A NULL is another value, unless the list has `null`")
     row_count: RowCount | None = F(None, description="The least and the most rows the result has")
     expression: str | None = F(None, description="A SQL condition true for every row, written on the report's "
                                                  "columns (it may use `:parameters`): a NULL or false row fails")
+    reader: AsReader | None = F(None, description="Run the test as this signed-in reader; without it, a report binding "
+                                                  "`:reader_` values skips the test")
 
     @model_validator(mode="after")
     def _one_kind(self) -> DataTest:
@@ -429,6 +487,9 @@ class DataTest(_Model):
             raise ValueError("accepted_values: every column needs at least one value")
         if any(v is None for values in self.accepted_values.values() for v in values):
             raise ValueError("accepted_values: a NULL is not a value to accept, use not_null to refuse it")
+        if self.sees and not all(self.sees.values()):
+            raise ValueError("sees: every column needs at least one value; for a reader who sees nothing, write "
+                             "row_count: {max: 0}")
         if self.expression is not None and not self.expression.strip():
             raise ValueError("expression is empty")
         return self

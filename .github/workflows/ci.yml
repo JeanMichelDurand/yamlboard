@@ -40,7 +40,8 @@ jobs:
         run: |
           yamlboard validate examples/reports
           yamlboard validate examples/gallery   # the lite start page's example packs
-          yamlboard validate examples/rls       # row-level security: access.yml and reader values
+          yamlboard validate examples/rls       # row-level security: access.yml and reader values, then what each reader sees
+          yamlboard test examples/rls
           yamlboard validate examples/sources   # several datasources joined, then its data tests on DuckDB
           yamlboard test examples/sources -p start=2026-01-01 -p end=2026-12-31
           yamlboard validate examples/api       # REST and GraphQL sources: placeholders, no request is sent

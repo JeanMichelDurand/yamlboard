@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **Row-level security can be tested.** A data test takes a `reader`, an account that `access.yml` resolves or the values
+  themselves, and the new kind `sees` says exactly which values a column shows them. `yamlboard test` and the GitHub Action
+  fail when the SQL or `access.yml` shows a reader too much or too little. See `docs/how-to/data-tests.md`.
 - **`yamlboard init [FOLDER]`** writes a ready project: a report on sample data, `datasources.yml`, sign-in examples
   (off until filled in), a CI workflow that validates, checks and tests, a Dockerfile and a compose file. It overwrites
   nothing, and keeps a repository's README.md, .gitignore, LICENSE and .git. See `docs/how-to/new-project.md`.

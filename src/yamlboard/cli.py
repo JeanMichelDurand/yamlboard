@@ -13,8 +13,11 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from sqlalchemy.engine import Engine
 
 from yamlboard import __version__, access, cases, chart_engine, data_tests, discover, logs, rest, times
 from yamlboard import query as q
@@ -185,15 +188,17 @@ def check_params(items: list[str]) -> dict[str | None, dict[str, str]]:
     return out
 
 
-def _param_values(report: Report, given: dict[str, str]) -> dict[str, object]:
+def _param_values(report: Report, given: dict[str, str],
+                  reader: Mapping[str, tuple[object, ...]] | None = None) -> dict[str, object]:
     """The report's parameters for ``check`` and ``test``, typed, defaults filled in: what the board sends. When a
     required one has no value, the error ends with the ``-p`` options to add, ready to copy: an example value of its
-    type (today for a date), which holds for a report that takes any."""
+    type (today for a date), which holds for a report that takes any. ``reader``: the reader's values; none given, a
+    reader without any."""
     raw = {k: v for k, v in given.items() if k in report.param_map}
     try:
         # A row-level security report runs as a reader with no values (IN (NULL), no rows): the SQL still
         # compiles and resolves its columns, which is what CI checks.
-        return q.coerce_parameters(report, raw, {n: () for n in report.reader_values})
+        return q.coerce_parameters(report, raw, reader if reader is not None else {n: () for n in report.reader_values})
     except q.InvalidParameters as e:
         def example(kind: FieldType) -> str:
             if kind.temporal:
@@ -236,6 +241,13 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
     return _problems(errors, warnings, args.format)
 
 
+def _refused(engine: Engine, report: Report, check: data_tests.Check, who: data_tests.Seen) -> tuple[bool, str]:
+    """The verdict of a test whose reader the board refuses. The SQL runs when the report binds reader values."""
+    if not data_tests.shows_nothing(check):
+        return False, f"the board does not show them this report: {who.refused}"
+    return data_tests.refused_verdict(who, int(run(engine, check.statement).iloc[0, 0]) if report.reader_values else 0)
+
+
 def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report's data tests: each as one query on its datasource that counts the rows breaking it."""
     ws = Workspace.open(args.reports, args.datasources)
@@ -246,29 +258,42 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     for report in ws.reports.values():
         if not report.tests or (args.select and report.id not in args.select):
             continue
-        if report.reader_values:  # with no reader it returns no rows: every test but row_count would pass on nothing
-            print(f"SKIP   {report.id}  {len(report.tests)} tests not run: it binds reader values (row-level security)")
-            warnings.append((report.path, f"report {report.id!r}: data tests skipped, the report binds reader values"))
-            continue
         given = {**params.get(None, {}), **params.get(report.id, {})}
-        try:
-            values = _param_values(report, given)
-            engine = engine_at(q.place(report, ws.url(report), values))
-            warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
-            checks = data_tests.build(report, dialect_of(engine), values)
-        except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others
-            errors.append((report.path, f"report {report.id!r}: {redact(str(e))}"))
-            continue
-        for c in checks:
-            ran += 1
+        for reader, tests in data_tests.by_reader(report.tests):
+            if reader is None and report.reader_values:  # no reader, no rows: all but row_count would pass on nothing
+                print(f"SKIP   {report.id}  {len(tests)} tests not run: it binds reader values (row-level security)")
+                warnings.append((report.path, f"report {report.id!r}: data tests skipped, the report binds reader values"))
+                continue
             try:
-                n = int(run(engine, c.statement).iloc[0, 0])
-                ok, detail = data_tests.verdict(c, n)
-            except Exception as e:  # noqa: BLE001 — a query that fails is a failed test, with its reason
-                ok, detail = False, f"error: {redact(str(e))}"
-            print(f"{'PASS' if ok else 'FAIL'}   {report.id}  {c.label}  ({detail})")
-            if not ok:
-                errors.append((report.path, f"report {report.id!r}: test {c.label}: {detail}"))
+                # access.yml is read only for a test that names an account; a broken one fails that test, with its reason
+                who = data_tests.seen(reader, report, None if reader.values else access.load(args.reports)) if reader else None
+                values = _param_values(report, given, who.values if who else None)
+                engine = engine_at(q.place(report, ws.url(report), values))
+                notes = [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
+                warnings += [n for n in notes if n not in warnings]  # once, not per reader
+                checks = data_tests.build(report, dialect_of(engine), values, tests)
+                empty = (who is not None and who.refused is None and any(c.needs_rows for c in checks)
+                         and not int(run(engine, data_tests.rows(report, dialect_of(engine), values)).iloc[0, 0]))
+            except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others
+                whose = f"tests as {reader.label}: " if reader else ""
+                if reader:
+                    print(f"FAIL   {report.id}  {whose}not run")
+                errors.append((report.path, f"report {report.id!r}: {whose}{redact(str(e))}"))
+                continue
+            for c in checks:
+                ran += 1
+                try:
+                    if who and who.refused:
+                        ok, detail = _refused(engine, report, c, who)
+                    elif empty and c.needs_rows:
+                        ok, detail = False, data_tests.NO_ROWS
+                    else:
+                        ok, detail = data_tests.verdict(c, int(run(engine, c.statement).iloc[0, 0]))
+                except Exception as e:  # noqa: BLE001 — a query that fails is a failed test, with its reason
+                    ok, detail = False, f"error: {redact(str(e))}"
+                print(f"{'PASS' if ok else 'FAIL'}   {report.id}  {c.label}  ({detail})")
+                if not ok:
+                    errors.append((report.path, f"report {report.id!r}: test {c.label}: {detail}"))
     if not ran and not errors:
         print("no data tests declared")
     return _problems(errors, warnings, args.format)

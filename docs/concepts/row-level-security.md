@@ -79,8 +79,13 @@ take it away, except by picking a value and removing it.
 - The [run log](../how-to/run-log.md) writes the values as `<reader value>`, since they are the reader's email or
   entitlements.
 
+## Test it
+
+A report's `tests` can say what a given reader must see, and `yamlboard test` or the GitHub Action fails when a change
+to the SQL or to `access.yml` breaks it: [Test what a reader sees](../how-to/data-tests.md#test-what-a-reader-sees).
+
 This filters in the SQL yamlboard sends. Database-side security (PostgreSQL row-level security policies, Snowflake row
 access policies) is complementary and unchanged.
 
 [`examples/rls/`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/rls) is a complete folder:
-`access.yml`, a report, its datasources.
+`access.yml`, a report and its tests, its datasources.

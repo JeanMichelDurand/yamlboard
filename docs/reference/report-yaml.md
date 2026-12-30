@@ -187,8 +187,10 @@ An assertion on the report's SQL result, run by `yamlboard test`. Write one kind
 | `not_null` | list of text | none | Columns that hold no NULL: each is a test; it fails on a NULL row |
 | `unique` | list of text | none | Columns that together identify a row: fails on a value that appears more than once (NULLs are not compared) |
 | `accepted_values` | mapping of text to list of any | none | Per column, the values it may hold: fails on any other value. A NULL is not checked here, use `not_null` |
+| `sees` | mapping of text to list of any | none | Per column, exactly the values it holds: fails on any other value, and on a value listed that no row has. A NULL is another value, unless the list has `null` |
 | `row_count` | [tests[].row_count](#rowcount) | none | The least and the most rows the result has |
 | `expression` | text | none | A SQL condition true for every row, written on the report's columns (it may use `:parameters`): a NULL or false row fails |
+| `reader` | [tests[].reader](#asreader) | none | Run the test as this signed-in reader; without it, a report binding `:reader_` values skips the test |
 
 ## tests[].row_count {#rowcount}
 
@@ -198,6 +200,18 @@ The bounds of a result's row count.
 |---|---|---|---|
 | `min` | integer | none | At least this many rows |
 | `max` | integer | none | At most this many rows |
+
+## tests[].reader {#asreader}
+
+The signed-in reader a data test runs as: an account, whose rights and values `access.yml` gives, or the values themselves (`values`), as `yamlboard sql -r` takes them. What is written of an account is taken as vouched for by its provider.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `email` | text | none | The account's email address, any case |
+| `domain` | text | none | The account's domain; default: the email's |
+| `groups` | list of text | none | The group object ids of the account |
+| `roles` | list of text | none | The Entra ID app roles of the account |
+| `values` | mapping of text to list of text or integer or number | none | In place of an account: each reader value the report binds, by name without `reader_`; `[]` for none. `access.yml` is not read |
 
 ## result_columns[] {#result_columns}
 
