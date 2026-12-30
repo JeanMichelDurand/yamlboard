@@ -215,6 +215,16 @@ def test_a_combo_draws_a_measure_as_a_line_on_the_secondary_axis(sales, two):
                                                            "on": "click"}, "views": [bars["name"]]}]
 
 
+@pytest.mark.parametrize("on_primary", [ChartType.COLUMN, ChartType.LINE])
+def test_columns_on_the_secondary_axis_take_clicks_on_one_layer(sales, two, on_primary):
+    """On two layers, Vega stopped at "Duplicate signal name" and drew nothing."""
+    fmt = ChartFormat(series={"sum_amount": Series(on_primary), "count": Series(axis=AxisSide.SECONDARY)})
+    spec = charts.build(two, ChartType.COLUMN, sales, "order_date", [AMOUNT, COUNT], x_grain=Grain.MONTH,
+                        selectable=True, fmt=fmt).to_dict()
+    names = [layer["name"] for layer in spec["layer"] if layer["mark"]["type"] == "bar"]
+    assert spec["params"][0]["views"] == names[:1]
+
+
 def test_a_secondary_axis_needs_a_primary_one(sales, two):
     fmt = ChartFormat(series={a: Series(axis=AxisSide.SECONDARY) for a in ("sum_amount", "count")})
     spec = charts.build(two, ChartType.LINE, sales, "order_date", [AMOUNT, COUNT], x_grain=Grain.MONTH,

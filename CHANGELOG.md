@@ -79,6 +79,8 @@
   folder. They ended with no error and no word.
 - On a board with rights, a dashboard's filters and colours on a field that only charts hidden from the reader have are
   hidden too: they named the field and its values.
+- A report's chart with columns on both axes was blank when a click on it filters. It is drawn, and a click on a column of
+  either axis filters.
 - A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is
   made taller when they do not fit, scrolling in its place. Past 200 bars it keeps its height and leaves labels out.
 - After the database server closed idle connections (a restart, a timeout, a firewall), the next queries failed with
