@@ -107,6 +107,8 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
     if not los or not his or max(los) > min(his):
         return None
     lo, hi, at = max(los), min(his), at or of.now()
+    if lo < times.ENDS[0] or hi >= times.ENDS[1]:
+        return None  # 0001-01-01 and 9999-12-31 stand for no start and no end: open on that side, as above
     # Whole days are days of the board's clock, of 23 or 25 hours twice a year: moved there, then turned into instants.
     zone = of.zone
     if zone and _whole_days(there := times.wall(lo, zone), until := times.wall(hi, zone)):

@@ -263,7 +263,7 @@ def within_period(field: FieldDef, pick: Filter, filters: Sequence[Filter]) -> F
         return pick
     (lo, hi), (first, last) = pick.values, period.values
     if field.type is FieldType.TIMESTAMP and times.is_day(lo):  # whole days, against instants
-        start, end = times.day_start(lo, field.zone), times.day_start(hi + timedelta(days=1), field.zone)
+        start, end = times.day_start(lo, field.zone), times.day_end(hi, field.zone)
     else:
         start, end = lo, hi
     lo, hi = first if start < first else lo, last if end > last else hi
@@ -731,14 +731,14 @@ class _Builder:
         hi = coerce_value(FieldType.DATE, hi, field.name) if whole_day else self._value(field, hi)
         if lo is not None and hi is not None and lo > (times.day_start(hi, field.zone) if whole_day and not date_type else hi):
             raise NotAllowed(f"between on {field.name!r}: {lo} is after {hi}")
+        before = "<" if whole_day and hi < date.max else "<="  # 9999-12-31 has no day after: up to its last instant
         if whole_day:
-            hi += timedelta(days=1)
-            hi = hi if date_type else times.day_start(hi, field.zone)
+            hi = hi + timedelta(days=1) if date_type and hi < date.max else times.day_end(hi, field.zone)
         if lo is not None and hi is not None and not whole_day:
             expr = f"{col} BETWEEN {self.bind(lo)} AND {self.bind(hi)}"
         else:
             parts = ([f"{col} >= {self.bind(lo)}"] if lo is not None else []) + (
-                [f"{col} {'<' if whole_day else '<='} {self.bind(hi)}"] if hi is not None else [])
+                [f"{col} {before} {self.bind(hi)}"] if hi is not None else [])
             expr = " AND ".join(parts)
         if negate:
             return f"({col} IS NULL OR NOT ({expr}))"
@@ -764,7 +764,8 @@ class _Builder:
                           None if any(hi is None for _, hi in kept) else max(hi for _, hi in kept)))
         day = timedelta(days=1)
         lo, hi = max((lo for lo, _ in spans if lo), default=None), min((hi for _, hi in spans if hi), default=None)
-        return lo and lo - day, hi and hi + day
+        first, end = times.ENDS  # a day before or after is not always a date there, and no clock is
+        return (lo - day if lo and lo >= first else None), (hi + day if hi and hi < end else None)
 
     def group_expr(self, g: Group, filters: Sequence[Filter] = ()) -> str:
         """The period of ``g``. ``filters``: those of the statement, which say what clock changes its SQL needs to hold."""
@@ -1415,7 +1416,7 @@ def _instant(value: Any, end: bool, zone: str | None = None) -> datetime | None:
     if not times.is_day(value):
         return times.parse_timestamp(value)
     day = times.parse_date(value)
-    return times.day_start(day + timedelta(days=1), zone) - timedelta(microseconds=1) if end else times.day_start(day, zone)
+    return times.day_end(day, zone) - timedelta(microseconds=1) if end else times.day_start(day, zone)
 
 
 def _across(p: Parameter, field: FieldDef, value: Any) -> Any:
@@ -1507,7 +1508,7 @@ def complete_periods(values: pd.Series, report: Report, name: str, grain: Grain,
     field = report.field_map[name]
     now = at or field.now()
     if at is None and (day := times.frozen()):  # a set clock's day is whole: the data stops at its end
-        now = times.day_start(day + timedelta(days=1), field.zone)
+        now = times.day_end(day, field.zone)
     last = now if hi is None else min(hi + timedelta(microseconds=1), now)  # the first instant not in the result
     starts = _naive(values).set_axis(values.index)
     begin, ends = _ends_of(starts, grain, field.zone)

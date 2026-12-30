@@ -860,3 +860,27 @@ def test_the_headings_of_a_pivot_split_by_time(board, folder, zone, grain, heads
     board.segmented_control(key="r:mode:advanced").set_value(["Pivot"]).run()
     assert not board.exception and not board.error
     assert [c for c in board.dataframe[0].value.columns if c != "k"] == heads
+
+
+@ON_EACH
+@pytest.mark.parametrize("zone", [None, NY, PARIS])
+def test_a_filter_up_to_the_last_day_there_is(name, zone):
+    """9999-12-31 has no day after: it was an OverflowError."""
+    engine = connected(name)
+    report = report_in(zone, table(name, [datetime(2026, 3, 2, 12), datetime(9999, 12, 31), datetime(9999, 12, 31, 23, 59, 59)]))
+
+    def rows(op, *values):
+        s = q.count(report, dialect_of(engine), {}, [q.Filter("ts", op, values)], columns_map=columns_for(engine, report, {}))
+        return int(run(engine, s).iloc[0, 0])
+
+    assert rows("between", "2026-01-01", "9999-12-31") == rows("between", None, "9999-12-31") == 3
+    assert rows("between", "9999-12-31", "9999-12-31") == 2 and rows("not_between", "2026-01-01", "9999-12-31") == 0
+    q.aggregate(report, DIALECTS["duckdb"], {}, [q.Filter("ts", "between", ("0001-01-01", "9999-12-31"))], rows=[q.Group("ts", Grain.DAY)])
+    assert kpi.before(report, {}, [q.Filter("ts", "between", ("2026-01-01", "9999-12-31"))], datetime(2026, 5, 1)) is None
+
+
+def test_the_last_day_there_is_on_a_date_that_holds_a_time():
+    """Oracle's: the whole of that day too."""
+    report = report_in(None, "select 1", type="date")
+    s = q.count(report, DIALECTS["oracle"], {}, [q.Filter("ts", "between", (None, "9999-12-31"))])
+    assert "<=" in s.sql and list(s.binds.values()) == [datetime(9999, 12, 31, 23, 59, 59, 999999)]

@@ -64,7 +64,7 @@ def today(zone: str | None = None) -> date:
 FIRST, LAST = datetime(1970, 1, 1), datetime(2038, 1, 1)
 # Nearer than this to Python's first and last instants, a time is the same on every clock: 0001-01-01 and 9999-12-31 stand for
 # "no start" and "no end", and an hour more is an error.
-_ENDS = datetime(1, 1, 3), datetime(9999, 12, 30)
+ENDS = datetime(1, 1, 3), datetime(9999, 12, 30)  # the first is on the clock, the second is not
 
 
 @lru_cache(maxsize=64)
@@ -104,13 +104,13 @@ def _offset(at: datetime, zone: str) -> timedelta:
 
 def wall(at: datetime, zone: str | None) -> datetime:
     """What the clock of ``zone`` shows at an instant (naive UTC), without a zone."""
-    return at + _offset(at, zone) if zone and _ENDS[0] < at < _ENDS[1] else at
+    return at + _offset(at, zone) if zone and ENDS[0] <= at < ENDS[1] else at
 
 
 def utc(at: datetime, zone: str | None) -> datetime:
     """The instant (naive UTC) the clock of ``zone`` shows ``at``: the first of the two in the hour that happens twice, and
     the instant of the change when it skips that time."""
-    if not zone or not _ENDS[0] < at < _ENDS[1]:
+    if not zone or not ENDS[0] <= at < ENDS[1]:
         return at
     # The offsets that may hold around then; the smallest instant is the first.
     near = {_offset(at + timedelta(days=d), zone) for d in (-1, 0, 1)}
@@ -122,6 +122,11 @@ def utc(at: datetime, zone: str | None) -> datetime:
 def day_start(day: date, zone: str | None) -> datetime:
     """The first instant of a day (naive UTC)."""
     return utc(datetime(day.year, day.month, day.day), zone)
+
+
+def day_end(day: date, zone: str | None) -> datetime:
+    """The first instant after a day (naive UTC); of 9999-12-31, which has no day after, its own last one."""
+    return day_start(day + timedelta(days=1), zone) if day < date.max else datetime(9999, 12, 31, 23, 59, 59, 999999)
 
 
 def place(zone: str | None) -> str:
