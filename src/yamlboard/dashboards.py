@@ -162,6 +162,8 @@ def _variables(raw: Any) -> list[Variable]:
     for v in raw:
         if not isinstance(v, dict) or not isinstance(v.get("field"), str) or not isinstance(v.get("values", []), list):
             raise DashboardError(f"variable {v!r}: a field name and a list of values")
+        if any(isinstance(x, dict | list) for x in v.get("values", [])):
+            raise DashboardError(f"variable {v['field']!r}: each value is a text, a number or true/false")
         if any(x.field == v["field"] for x in out):
             raise DashboardError(f"two variables on {v['field']!r}")
         out.append(Variable(v["field"], tuple(v.get("values", [])), v))
