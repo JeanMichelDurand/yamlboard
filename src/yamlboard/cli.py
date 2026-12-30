@@ -911,6 +911,9 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
 def _theme_check(args: argparse.Namespace, extra: list[str]) -> int:
     """A page of every component in the theme, on made-up data: it opens no database, and this machine alone reaches it
     unless told otherwise."""
+    if not Path(args.reports).is_dir():  # not our own colours, which a mistyped path would show in place of the theme's
+        print(f"error  {args.reports} is not a folder: name the one of {THEME_FILES[0]}, and another file with --theme", file=sys.stderr)
+        return 1
     env = dict(os.environ)
     if _address(extra) is None:
         env["STREAMLIT_SERVER_ADDRESS"] = "localhost"

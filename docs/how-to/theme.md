@@ -110,8 +110,8 @@ logo, `borders`, a colour set in a report, and whether two chart colours can be 
 A board has one theme. For clients who each want their own look, run a board for each: its own process, on its own folder.
 
 ```bash
-yamlboard run clients/north --server.port 8601 --server.baseUrlPath north
-yamlboard run clients/south --server.port 8602 --server.baseUrlPath south
+(cd clients/north && yamlboard run . --server.port 8601 --server.baseUrlPath north) &
+(cd clients/south && yamlboard run . --server.port 8602 --server.baseUrlPath south) &
 ```
 
 | Each board has its own | They can share |
@@ -119,7 +119,7 @@ yamlboard run clients/south --server.port 8602 --server.baseUrlPath south
 | Folder of reports, with its `theme.yml`, `access.yml` and `datasources.yml` | The machine and the installation of yamlboard |
 | Port, and host name or path | The proxy in front of them |
 | [Storage](storage.md) (`--store`) and log directory | Report packs, each copied into the folders that use it |
-| `.streamlit/secrets.toml`, with its own `cookie_secret`: start each board from its own directory | The sign-in provider, with a client id for each board |
+| `.streamlit/secrets.toml`, with its own `cookie_secret`: Streamlit reads it where the board is started | The sign-in provider, with a client id for each board |
 
 Give each board its own host name if you can: `north.example.com`, `south.example.com`. Otherwise, for a reader of two boards
 (tried in Chromium with Streamlit 1.64):
@@ -131,6 +131,11 @@ Give each board its own host name if you can: `north.example.com`, `south.exampl
 
 Two paths of one host name also share what the browser keeps of the boards, such as the filters of a saved view: host names
 do not.
+
+**A `cookie_secret` of its own for each board.** With the same one, a reader who copies their sign-in cookie from one board to
+the other is signed in there too, and only `access.yml` can still refuse them. A browser alone does not carry it over, but
+nothing stops a person. With two secrets, the copied cookie is worth nothing (tried behind a proxy, two paths on one host
+name).
 
 **Memory.** A board that nobody has opened takes about 290 MB, and about 520 MB with one reader or ten (Linux, Python 3.13,
 the sales example on DuckDB; the shared parts of the two processes of a board are counted twice). Query results kept in the

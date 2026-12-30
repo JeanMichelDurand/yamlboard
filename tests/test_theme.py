@@ -209,8 +209,13 @@ def test_a_logo_never_keeps_the_board_or_a_browser_busy(write, tmp_path):
     patterns = '<pattern id="a0"><rect/></pattern>' + "".join(
         f'<pattern id="a{n}">' + f'<rect style="fill:url(#a{n - 1})"/>' * 10 + "</pattern>" for n in range(1, 10))
     assert "more than 100,000 shapes" in refused(inner(patterns))
-    (tmp_path / "logo.svg").write_bytes(inner('<g id="a"><rect/><rect/></g>' + '<use href="#a"/>' * 1_000))
-    assert theme.load(path)
+    assert "more than 100,000 shapes" in refused(inner(copies.replace("#a", "#%61")))  # as a browser reads it: #a
+    assert "drawn with itself" in refused(inner('<g id="é"><use href="#%C3%A9"/></g>'))
+    gradient = '<linearGradient id="g">' + "<stop/>" * 5 + "</linearGradient>"
+    for drawn in ('<g id="a"><rect/><rect/></g>' + '<use href="#a"/>' * 1_000, '<use href="#"/><use href="#none"/>',
+                  '<g id="100%25"><rect/></g><use href="#100%25"/>', gradient + '<path fill="url(#g)"/>' * 20_000):
+        (tmp_path / "logo.svg").write_bytes(inner(drawn))
+        assert theme.load(path), drawn[:40]
 
 
 # Written as each tool writes them, their editors' data included.

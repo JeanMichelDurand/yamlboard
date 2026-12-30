@@ -75,3 +75,11 @@ def test_the_command_without_a_theme_and_with_a_wrong_one(started, tmp_path, cap
     (tmp_path / "theme.yml").write_text("css: x")
     with pytest.raises(SystemExit, match="css"):
         cli.main(["theme", str(tmp_path)])
+
+
+def test_the_command_stops_on_a_folder_that_is_not_there(started, tmp_path, capsys):
+    (tmp_path / "theme.yml").write_text("dark:\n")
+    for wrong in ("nope", "theme.yml"):
+        assert cli.main(["theme", str(tmp_path / wrong)]) == 1
+        assert "is not a folder" in capsys.readouterr().err
+    assert not started

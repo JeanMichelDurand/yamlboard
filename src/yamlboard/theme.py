@@ -20,7 +20,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from xml.parsers import expat
 
 import yaml
@@ -509,6 +509,7 @@ def _count(root: ET.Element) -> None:
     named: dict[str, ET.Element] = {}
     for element in root.iter():
         named.setdefault(element.get("id", ""), element)
+    named.pop("", None)  # `href="#"` names nothing
     known: dict[ET.Element, int | None] = {}
 
     def shapes(element: ET.Element) -> int:
@@ -519,7 +520,9 @@ def _count(root: ET.Element) -> None:
         known[element] = None
         ids = [i for k, v in element.attrib.items() if k not in ("id", "class", "d", "points") for i in (
             [v.strip()[1:]] if k.endswith("href") and v.strip().startswith("#") else _css(v))]
-        total = 1 + sum(map(shapes, element)) + sum(shapes(named[i]) for i in ids if i in named)
+        ids = [i if i in named else unquote(i) for i in ids]  # a browser reads `#%61` as `#a`
+        total = 1 + sum(map(shapes, element)) + sum(
+            1 if named[i].tag.endswith("Gradient") else shapes(named[i]) for i in ids if i in named)  # a gradient is computed once
         if total > SVG_SHAPES:
             raise ValueError(f"it draws more than {SVG_SHAPES:,} shapes, copies of copies counted")
         known[element] = total
