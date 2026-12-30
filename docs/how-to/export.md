@@ -21,6 +21,9 @@ with every value bound, the parameters coerced and checked by the report's `rule
 - A range parameter you leave out takes the period the board opens on (for example the last 7 days, ending now).
 - Excel files have one sheet named after the view, and timestamps as UTC without a zone. CSV timestamps are ISO 8601
   in UTC. The extension must match `--format` (`.csv`, `.xlsx`).
+- No text runs as a formula when the file is opened. In Excel files it is written as text, unchanged. In CSV files, a
+  text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets an apostrophe in front (`'=1+1`), unless it is
+  a signed number or a phone number: a program that reads the file sees that apostrophe.
 - The file is written whole under a temporary name, then renamed: a reader never sees half of one. A failed run
   leaves the file of the last good run where it was, so let the scheduler's exit code, not the file, say whether
   today's run worked.

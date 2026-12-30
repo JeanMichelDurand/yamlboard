@@ -743,9 +743,11 @@ def _log(args: argparse.Namespace) -> int:
               "" if r.rows is None else str(r.rows), "" if r.seconds is None else f"{r.seconds:.3f}", r.run_id]
              for r in rows]
     if args.format == "csv":
+        from yamlboard import export
+
         out = csv.writer(sys.stdout, lineterminator="\n")
         out.writerow(LOG_COLUMNS)
-        out.writerows(table)
+        out.writerows([[export.csv_text(v) for v in line] for line in table])
         return 0
     widths = [max([len(c)] + [len(t[i]) for t in table]) for i, c in enumerate(LOG_COLUMNS)]
     for line in [list(LOG_COLUMNS), *table]:

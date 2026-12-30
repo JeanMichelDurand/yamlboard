@@ -30,6 +30,12 @@
   for containers and replicas. `yamlboard log --log-dir -` reads such a log from standard input. A folder named `-` is
   now written `./-`. The log file stays the default.
 
+### Security
+- **A text from the database could run as a formula in a downloaded file.** A value such as `=HYPERLINK(…)` was a live
+  formula in an Excel download or export; it is now a text, unchanged. In a CSV file, a text that starts with `=`, `+`,
+  `-`, `@`, a tab or a line break gets an apostrophe in front, column names and `yamlboard log --format csv` included;
+  numbers and phone numbers do not. JSON is unchanged. If a program reads your CSV files, check that it accepts it.
+
 ### Fixed
 - With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
 - `yamlboard log` could list a run that never happened, under any reader's name, when a database error quoted a value
