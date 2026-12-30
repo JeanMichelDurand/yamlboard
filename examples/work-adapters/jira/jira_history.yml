@@ -1,0 +1,19 @@
+# For whoever connects Jira, as *Check of the model*: the issues whose history Jira gave in part. They have no cycle time and are not
+# in *Reopened tickets*, and `yamlboard test` fails while there is one.
+id: jira_history
+title: "Jira: history cut short"
+description: Issues with more changes than Jira gave. Their cycle time is not shown
+sources: shared
+sql: |
+  select key, project, status, histories_total as changes, coalesce(json_array_length(histories), 0) as given
+  from issues where histories_total is null or histories_total > coalesce(json_array_length(histories), 0)
+result_columns:
+  - {name: key, label: Ticket, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: status, label: Status, filterable: true, groupable: true}
+  - {name: changes, label: Changes in Jira, type: integer, measures: [max]}
+  - {name: given, label: Changes given, type: integer, measures: [max]}
+view: {chart: bar, rows: [project], measures: [{field: "*", aggregation: count}]}
+tests:
+  - name: no history is cut short
+    row_count: {max: 0}

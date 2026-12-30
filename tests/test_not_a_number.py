@@ -15,6 +15,8 @@ import yamlboard
 from yamlboard import alerts, export_cmd, settings
 from yamlboard import query as q
 from yamlboard.cli import main
+from yamlboard.dashboard_figures import Reads, panels, seen_by
+from yamlboard.dashboards import load as load_dashboard
 from yamlboard.engine import Workspace
 from yamlboard.schema import Aggregation, CustomAggregation, Report
 
@@ -201,3 +203,18 @@ def test_the_conversion():
     assert "zorro" not in str(e.value)
     with pytest.raises(q.ColumnMismatch, match=r"`aggregations.last` \(last\) returned a value .* on 'score'"):
         q.numbers(r, pd.DataFrame({"last_score": ["zorro"]}), [q.Measure("score", CustomAggregation("last"))])
+
+
+@pytest.mark.parametrize("view", VIEWS.values(), ids=VIEWS)
+def test_an_emailed_dashboard_says_which_chart_and_logs_the_column_never_the_value(tmp_path, caplog, view):
+    folder(tmp_path, view)
+    (tmp_path / "good.yml").write_text(yaml.safe_dump({
+        "id": "good", "title": "Good", "sql": SQL, "fields": FIELDS,
+        "view": {"rows": ["region"], "measures": [FINE], "chart": "column"}}), encoding="utf-8")
+    ws = Workspace.open(tmp_path)
+    d = seen_by(load_dashboard(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": [
+        {"report": "bad"}, {"report": "good"}]})), ws, ())
+    bad, good = panels(d, ws, {}, Reads())
+    assert bad.failed and bad.note == "This chart cannot be shown." and good.rows and not good.failed
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]  # a run's SQL is there too, as INFO
+    assert len(warned) == 1 and SAID in warned[0] and "zorro" not in warned[0]

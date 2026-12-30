@@ -23,7 +23,9 @@ The type is what the report says of the column; the database may hold something 
 `number`. A chart, a pivot or a card that needs those numbers then names the field in its place, never the value, and
 the rest of the page and the other charts of a dashboard are drawn; an export stops, an alert fails, and
 [`yamlboard check`](../how-to/ci.md) reports it. Turn the column into a number in the report's SQL (a cast, or NULL where
-it is not one), or declare the field `type: string`.
+it is not one), or declare the field `type: string`. In an emailed dashboard, that chart says that
+it cannot be shown. Grouping by such a field needs no number, so `yamlboard check` only warns: Vega-Lite draws the texts
+among the numbers, Plotly refuses the chart.
 
 ## Measures
 

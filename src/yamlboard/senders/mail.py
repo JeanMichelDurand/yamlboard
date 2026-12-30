@@ -1,4 +1,5 @@
-"""Email, over SMTP, in plain text: nothing from the database or the report is read as markup."""
+"""Email, over SMTP. An alert is plain text: nothing from the database or the report is read as markup. A dashboard has an
+HTML version too, which escapes every text (``dashboard_mail``)."""
 
 from __future__ import annotations
 
@@ -13,6 +14,11 @@ from pydantic import Field, field_validator, model_validator
 from yamlboard.channels import AddressRefused, Channel, Domain, Message, People, address, register
 from yamlboard.senders import _common
 
+
+def _words(said: bytes | str) -> str:
+    return " ".join((said.decode("utf-8", "replace") if isinstance(said, bytes) else said).split())[:200]
+
+
 _PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 
 
@@ -22,6 +28,7 @@ class Email(Channel):
     to: list[str] = Field([])
     domains: list[Domain] = Field([])  # in place of `to`: the people an alert names (`send_to`), of these domains only
     max_people: int = People.model_fields["max_people"].default  # applied by `yamlboard alert`, over a run
+    sign_in_days: int = People.model_fields["sign_in_days"].default  # applied where rights are computed (``mailings.rights``)
     sender: str
     reply_to: str = ""
     port: int | None = None  # the usual one of `security`
@@ -50,7 +57,7 @@ class Email(Channel):
             return ["`to` and `domains` do not go together: name the recipients, or let an alert's `send_to` do it"]
         if not {"to", "domains"} & keys:
             return ["'to' is missing (or 'domains', for alerts with `send_to`)"]
-        return ["`max_people` goes with `domains`"] if "max_people" in keys and "domains" not in keys else []
+        return [] if "domains" in keys else [f"`{k}` goes with `domains`" for k in ("max_people", "sign_in_days") if k in keys]
 
     @model_validator(mode="after")
     def _login(self) -> Email:
@@ -82,6 +89,8 @@ class Email(Channel):
         if message.to:
             mail["Auto-Submitted"] = "auto-generated"  # RFC 3834: no out-of-office answer
         mail.set_content(message.text() + "\n")
+        if html := message.html():
+            mail.add_alternative(html, subtype="html")
         # The envelope is given, not left to smtplib, which reads it back from the header.
         envelope = [x.addr_spec for x in mail["To"].addresses]
         if message.to and envelope != recipients:
@@ -98,6 +107,12 @@ class Email(Channel):
                 server.login(self.user, self.password)
             try:
                 refused = server.send_message(mail, to_addrs=envelope)
+            except (smtplib.SMTPDataError, smtplib.SMTPSenderRefused) as e:
+                # The message itself, such as one too large: refused with its data, or before when the server says its limit (552).
+                its_own = e.smtp_code != 421 and (e.smtp_code == 552 or isinstance(e, smtplib.SMTPDataError))
+                if not message.to or not its_own:  # 421: the server is closing
+                    raise
+                raise AddressRefused(f"the server refused this message: {e.smtp_code} {_words(e.smtp_error)}") from None
             except smtplib.SMTPRecipientsRefused as e:  # everyone it was for
                 if not message.to:
                     raise

@@ -6,6 +6,8 @@ it is given, and a header click calls back Python, which reruns the query sorted
 ascending and descending; a click on one sorts by that column alone, a Shift+click adds the column to the sort (see
 ``next_order``). A click on the title goes ascending, descending, unsorted.
 A search typed under a header (Enter) calls back Python too, which adds a filter on that column.
+The title and the search icon are buttons, for the keyboard: the title goes through every sort, so its arrows, for the
+mouse, are no stops of their own.
 A custom component (Streamlit's v2), inline, no JavaScript library.
 """
 
@@ -22,7 +24,7 @@ import streamlit as st
 from yamlboard.settings import NUMBER_STYLES
 
 HTML = """
-<div class="wrap"><table><thead></thead><tbody></tbody></table></div>
+<div class="wrap" tabindex="0" role="region" aria-label="The rows"><table><thead></thead><tbody></tbody></table></div>
 """
 
 CSS = """
@@ -35,20 +37,21 @@ th, td { padding: 4px 8px; border-bottom: 1px solid var(--st-border-color-light)
 th { position: sticky; top: 0; background: var(--st-secondary-background-color); font-weight: 600;
      cursor: pointer; user-select: none; }
 th:hover { color: var(--st-primary-color); }
+th button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--st-primary-color); outline-offset: 1px; }
 th .arrows { margin-left: 4px; white-space: nowrap; }
-th .arrows span { padding: 0 1px; opacity: 0.3; cursor: pointer; }
+th .arrows span { padding: 0 1px; opacity: 0.55; cursor: pointer; }
 th .arrows span:hover { opacity: 0.8; color: var(--st-primary-color); }
 th .arrows span.on { opacity: 1; color: var(--st-primary-color); }
 th .rank { font-size: 0.7em; vertical-align: super; color: var(--st-primary-color); }
-th .search { margin-left: 6px; opacity: 0.45; cursor: pointer; vertical-align: -2px; }
+th .search { margin: -5px 0 -5px 2px; padding: 5px; opacity: 0.6; vertical-align: -7px; }
 th .search:hover, th .search.open { opacity: 1; color: var(--st-primary-color); }
 th input { display: block; margin-top: 4px; width: 100%; min-width: 120px; box-sizing: border-box;
            font: inherit; font-weight: 400; padding: 2px 6px; color: var(--st-text-color);
            background: var(--st-background-color); border: 1px solid var(--st-widget-border-color, #ccc);
            border-radius: 4px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-td a { color: var(--st-link-color, var(--st-primary-color)); text-decoration: none; }
-td a:hover, td a:focus-visible { text-decoration: underline; }
+td a { color: var(--st-link-color, var(--st-primary-color)); text-decoration: underline; }  /* not told by its colour alone */
 td.empty { color: var(--st-gray-color, #999); }
 """
 
@@ -61,26 +64,31 @@ export default function (component) {
 
   // The search icon of a header: it opens a text box under the title; Enter filters, Escape closes it.
   function searchIcon(th, col) {
-    const icon = document.createElement("span")
+    const icon = document.createElement("button")
+    icon.type = "button"
+    icon.setAttribute("aria-expanded", "false")
     icon.className = "search"
     icon.innerHTML = ICON  // a constant, never data
     icon.title = "Filter every row on " + col.title
+    icon.setAttribute("aria-label", icon.title)
+    const close = () => { th.querySelector("input").remove(); icon.classList.remove("open"); icon.setAttribute("aria-expanded", "false") }
     icon.onclick = (e) => {
       e.stopPropagation()  // not a sort
-      const open = th.querySelector("input")
-      if (open) { open.remove(); icon.classList.remove("open"); return }
+      if (th.querySelector("input")) { close(); return }
       const input = document.createElement("input")
       input.placeholder = col.search
+      input.setAttribute("aria-label", icon.title)
       input.onclick = (ev) => ev.stopPropagation()
       input.onkeydown = (ev) => {
         if (ev.key === "Enter" && input.value.trim()) {
           setTriggerValue("search", { field: col.name, text: input.value.trim() })
         } else if (ev.key === "Escape") {
-          input.remove(); icon.classList.remove("open")
+          close(); icon.focus()
         }
       }
       th.appendChild(input)
       icon.classList.add("open")
+      icon.setAttribute("aria-expanded", "true")
       input.focus()
     }
     return icon
@@ -95,15 +103,24 @@ export default function (component) {
     e.stopPropagation()
     setTriggerValue("clicked", { field: name, desc: desc, add: e.shiftKey || e.ctrlKey || e.metaKey })
   }
+  // A sort draws the headers again: the keyboard stays on the one it was on.
+  const held = [...head.querySelectorAll("button")].indexOf(parentElement.querySelector("thead button:focus"))
   const row = document.createElement("tr")
   for (const col of data.columns) {
     const th = document.createElement("th")
-    th.textContent = col.title
+    th.scope = "col"
+    const name = document.createElement("button")
+    name.type = "button"
+    name.className = "name"
+    name.textContent = col.title
+    th.appendChild(name)
     th.title = "Sort every row by " + col.title + " (Shift+click: add it to the sort)"
     if (col.numeric) th.className = "num"
     const at = data.order.findIndex(([name]) => name === col.name)
     const arrows = document.createElement("span")
     arrows.className = "arrows"
+    arrows.setAttribute("aria-hidden", "true")  // the title says it: aria-sort
+    if (at >= 0) th.setAttribute("aria-sort", data.order[at][1] ? "descending" : "ascending")
     for (const [desc, glyph, word] of [[false, "\\u2191", "ascending"], [true, "\\u2193", "descending"]]) {
       const arrow = document.createElement("span")
       arrow.textContent = glyph
@@ -117,6 +134,8 @@ export default function (component) {
       const rank = document.createElement("span")
       rank.className = "rank"
       rank.textContent = String(at + 1)
+      rank.setAttribute("aria-hidden", "true")
+      name.setAttribute("aria-label", col.title + ", number " + (at + 1) + " of the sort")
       th.appendChild(rank)
     }
     th.onclick = (e) => sort(e, col.name, null)
@@ -124,6 +143,7 @@ export default function (component) {
     row.appendChild(th)
   }
   head.replaceChildren(row)
+  if (held >= 0) head.querySelectorAll("button")[held]?.focus()
 
   const rows = data.rows.map((values, r) => {
     const tr = document.createElement("tr")

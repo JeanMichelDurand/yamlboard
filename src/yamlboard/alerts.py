@@ -13,7 +13,7 @@ import json
 import os
 import sys
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -129,6 +129,25 @@ def scope(report: Report, alert: Alert, window: Window | None) -> Scope:
     return Scope(params, filters, tuple(r.start for r in ranges))
 
 
+@dataclass(frozen=True)
+class Asker:
+    """Whose alert it is, when a reader set it on the board (``reader_alerts``): the values of their row-level security,
+    their filters, and the parameters the report opens with."""
+
+    values: Mapping[str, tuple[Any, ...]] | None = None
+    filters: tuple[q.Filter, ...] = ()
+    params: Mapping[str, Any] = field(default_factory=dict)
+
+    def over(self, at: Scope) -> Scope:
+        """``at`` for them. The alert's period is what says the dates of its field, not a filter of theirs on it."""
+        dated = {f.field for f in at.filters}
+        return Scope({**self.params, **at.params, **q.reader_params(self.values)},
+                     (*(f for f in self.filters if f.field not in dated), *at.filters), at.ranges)
+
+
+NO_ONE = Asker()  # an alert of a report's file
+
+
 def _split(alert: Alert) -> list[str]:
     """The fields that cut an alert into groups: the person, then ``by``."""
     return [name for name in (alert.send_to, alert.by) if name]
@@ -184,22 +203,25 @@ def problems(report: Report) -> list[str]:
     if report.alerts and report.reader_values:
         return [("alerts: the report's rows depend on the reader (:reader_ values): nobody is signed in when "
                  "`yamlboard alert` runs")]
-    out = []
-    for alert in report.alerts:
-        try:
-            if alert.date and not alert.period:
-                raise q.NotAllowed("`date` names the field of `period`, which is missing")
-            if alert.when.change and not alert.period:
-                raise q.NotAllowed("`change` compares periods: it needs `period`")
-            if alert.when.no_data and alert.by and not alert.period:
-                raise q.NotAllowed("`no_data` with `by` needs `period`: the groups are those of the period before")
-            if problem := _personal_problem(report, alert):
-                raise q.NotAllowed(problem)
-            for window in windows(alert.period) if alert.period else (None,):
-                _statement(report, alert, DIALECTS["duckdb"], scope(report, alert, window))
-        except ValueError as e:  # NotAllowed, InvalidParameters
-            out.append(f"alert {alert.name!r}: {e}")
-    return out
+    return [f"alert {alert.name!r}: {why}" for alert in report.alerts if (why := problem(report, alert))]
+
+
+def problem(report: Report, alert: Alert, asker: Asker = NO_ONE) -> str | None:
+    """Why the report does not allow ``alert``; None: it does."""
+    try:
+        if alert.date and not alert.period:
+            raise q.NotAllowed("`date` names the field of `period`, which is missing")
+        if alert.when.change and not alert.period:
+            raise q.NotAllowed("`change` compares periods: it needs `period`")
+        if alert.when.no_data and alert.by and not alert.period:
+            raise q.NotAllowed("`no_data` with `by` needs `period`: the groups are those of the period before")
+        if why := _personal_problem(report, alert):
+            raise q.NotAllowed(why)
+        for window in windows(alert.period) if alert.period else (None,):
+            _statement(report, alert, DIALECTS["duckdb"], asker.over(scope(report, alert, window)))
+    except ValueError as e:  # NotAllowed, InvalidParameters
+        return str(e)
+    return None
 
 
 @dataclass(frozen=True)
@@ -290,20 +312,24 @@ def _key(group: Any) -> str:
     return json.dumps(times.iso(group), default=str, ensure_ascii=False)
 
 
-def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: Mapping[str, Any]) -> dict[str, Reading]:
+def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: Mapping[str, Any],
+             asker: Asker = NO_ONE, runs: list[tuple[str | None, int]] | None = None) -> dict[str, Reading]:
     """Each group's reading. The groups are those of the period, of the one before it, and ``known`` (key -> value,
     those a channel was told are on): a group with no row left is read as none, not forgotten. A person is the
-    exception: whoever the result no longer lists has left or is away, and is not written to."""
+    exception: whoever the result no longer lists has left or is away, and is not written to. ``runs`` is given each query's
+    run id and rows."""
     spans = windows(alert.period) if alert.period else (None,)
     if not (alert.when.change or alert.by and not alert.send_to):
         spans = spans[:1]
     results, columns_map = [], None
     for window in spans:
-        at = scope(report, alert, window)
+        at = asker.over(scope(report, alert, window))
         engine = engine_at(q.place(report, url, at.params))  # a joined report's sources, loaded for this period
         if columns_map is None:
             columns_map = columns_for(engine, report, q.coerce_parameters(report, at.params))
         df = run(engine, _statement(report, alert, dialect_of(engine), at, columns_map))
+        if runs is not None:
+            runs.append((df.attrs.get("run_id"), len(df)))
         q.numbers(report, df, [q.Measure(alert.measure.field, alert.measure.aggregation)])  # or refused, naming the field
         results.append(_groups(alert, df))
     now, before = results[0], results[1] if len(results) > 1 else {}
@@ -320,11 +346,12 @@ def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: 
     return out
 
 
-def link(report: Report, alert: Alert, url: str | None, window: Window | None, group: Any = ...) -> str | None:
+def link(report: Report, alert: Alert, url: str | None, window: Window | None, group: Any = ...,
+         asker: Asker = NO_ONE) -> str | None:
     """The report on the board with the alert's period, and ``group``'s rows when one is given."""
     if not url:
         return None
-    at = scope(report, alert, window)
+    at = asker.over(scope(report, alert, window))
     filters = list(at.filters)
     if group is not ... and alert.by:
         filters.append(q.Filter(alert.by, "is_null") if group is None else q.Filter(alert.by, "in", (group,)))

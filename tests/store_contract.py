@@ -69,7 +69,7 @@ class MemoryStore:
     def _key(who: Person) -> tuple[str, str]:
         return who.issuer, who.subject
 
-    def visit(self, who: Person) -> None:
+    def visit(self, who: Person, signed_in: datetime | None = None) -> None:
         self.people[self._me(who)] = who
 
     def preferences(self, who: Person) -> Preferences:
