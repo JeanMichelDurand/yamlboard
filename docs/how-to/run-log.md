@@ -94,6 +94,13 @@ A record spans several lines (the SQL, the binds): a collector that treats each 
 but apart. Streamlit's own start-up lines go to standard output too. If standard output is closed, yamlboard does not
 start.
 
+## What Streamlit writes
+
+Streamlit writes lines of its own to standard error, not to yamlboard's log files: a column that mixes types, a page that fails.
+The error behind such a line can quote a cell, so yamlboard leaves its text out, for every report, and keeps its class and the
+lines of code: `ArrowInvalid (its text is left out: it can quote the data)`. The page shows a failure's whole text. Streamlit's
+`logger.enableRich` stays off for the same reason. Errors of the sign-in and of the settings are written whole.
+
 ## Finding a run
 
 A run that fails (a missing database, a lock, a SQL error) shows the database's message and its **run id** in place of
