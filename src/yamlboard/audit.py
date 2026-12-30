@@ -40,6 +40,7 @@ REASONS = ("tenant", "account", "no_identity",  # sign_in: access.REFUSALS
            "unknown_report",  # refused: an address names none; what it says is the reader's text, never written
            "conflict", "storage",  # failed: someone else changed or deleted it meanwhile; the storage did not answer
            "database", "write", "configuration", "error",  # failed
+           "busy",  # failed: too many files were being made at once
            "delivery")  # failed: the mail server or the channel did not take it
 MODE = 0o640  # the owner writes, a collector's group reads
 

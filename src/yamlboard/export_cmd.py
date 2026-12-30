@@ -18,6 +18,7 @@ Exit codes, for a scheduler:
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 import sys
@@ -42,7 +43,7 @@ from yamlboard import (
     theme,
 )
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, run
+from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, every_row, run
 from yamlboard.i18n import language, mailed, spoken
 from yamlboard.schema import Report, ReportError, load_report
 from yamlboard.sources import engine_at
@@ -164,10 +165,13 @@ def _page(report: Report, engine, params: dict, cmap: dict, url: Any) -> tuple[p
 
 
 def _detail(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFrame, bool]:
-    """The visible fields' rows, ``export.max_rows()`` at most, in the SQL's order of fields: the file of the board's Detail."""
+    """The visible fields' rows, ``export.max_rows()`` at most, in the SQL's order of fields: the file of the board's Detail.
+    Its ``attrs["unsorted"]``: the fields that the database cannot sort."""
     shown = [f.name for f in report.field_map.values() if f.visible]
     most = export.max_rows()
-    df = run(engine, q.every_row(report, dialect_of(engine), params, limit=most + 1, columns=shown, settled=True, columns_map=cmap))
+    df, unsorted = every_row(functools.partial(run, engine), q.EveryRow(
+        report, dialect_of(engine), params, most=most, columns=shown, settled=True, columns_map=cmap))
+    df.attrs["unsorted"] = unsorted
     return df.head(most), len(df) > most
 
 
@@ -263,7 +267,9 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
         if page:
             return TRUNCATED, f"yamlboard export: wrote {out}, cut: the file says where"
         limit = q.MAX_GROUPS if view == "aggregate" else export.max_rows()
-        return TRUNCATED, f"yamlboard export: wrote {out}, cut at {limit:,} {'groups' if view == 'aggregate' else 'rows'}"
+        loose = ", ".join(df.attrs.get("unsorted", ()))
+        return TRUNCATED, (f"yamlboard export: wrote {out}, cut at {limit:,} {'groups' if view == 'aggregate' else 'rows'}" +
+                           (f"; the database cannot sort {loose}: another run may keep other rows" if loose else ""))
     return OK, ""
 
 

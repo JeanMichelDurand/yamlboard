@@ -20,13 +20,13 @@ from urllib.parse import quote, quote_plus, unquote, unquote_plus
 import pandas as pd
 import yaml
 from sqlalchemy import Connection, Engine, TextClause, create_engine, event, make_url, text
-from sqlalchemy.exc import ArgumentError, NoSuchModuleError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import ArgumentError, InterfaceError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, metrics, refs, snippets, times, xlsx, yaml_text
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
-from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
+from yamlboard.query import READER_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.schema import (
     _BIND,
@@ -766,6 +766,42 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     df.attrs["run_id"] = run_id
     df.attrs["read_at"] = _READ_AT.get(engine, asked)
     return df
+
+
+def every_row(ask: Callable[[Statement], pd.DataFrame], rows: EveryRow) -> tuple[pd.DataFrame, list[str]]:
+    """The rows of a file, asked with ``ask``, and the fields left out of the sort that settles them, as the database cannot sort
+    them: PostgreSQL's json or point, Oracle's CLOB, SQL Server's xml. No error code says so for every database: a statement
+    that fails is asked again without the fields whose sort fails on no row at all, and only when there are some. Not after a
+    time limit or a lost connection."""
+    try:
+        return ask(rows.statement()), []
+    except DB_ERRORS as e:
+        if not rows.added() or _lost(e):
+            raise
+        failed = e
+
+        def unsortable(fields: list[str]) -> list[str]:
+            try:
+                ask(rows.sorting(fields))
+                return []
+            except DB_ERRORS as why:
+                if _lost(why):
+                    raise failed from None
+            half = len(fields) // 2
+            return unsortable(fields[:half]) + unsortable(fields[half:]) if half else fields
+
+        if not (left_out := unsortable(rows.added())):
+            raise
+    return ask(rows.statement(left_out)), left_out
+
+
+def _lost(e: BaseException | None) -> bool:
+    """Whether a statement failed for the time it took or for its connection, not for what it asks."""
+    while e is not None:
+        if isinstance(e, TimeLimit | OperationalError | InterfaceError) or getattr(e, "connection_invalidated", False):
+            return True
+        e = e.__cause__
+    return False
 
 
 def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:

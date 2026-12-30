@@ -11,7 +11,9 @@
   the filters keep, with the columns shown and the page's sort, up to 100,000. Each choice says how many before the click: *CSV, 12,340 rows*;
   a cut file is *CSV, first 100,000 rows*, and its name ends in `-first-100000`. *This page* is still there, as a second choice. The rows are read on the click, with the reader's rights of that moment.
 - `yamlboard export --view detail` stops at 100,000 rows, not 10,000. A larger result is still cut, with exit code 3.
-- An Excel file takes far less memory to build: 13 MB for 100,000 rows of 15 columns, not 655. A control character in a text, which an Excel
+- `yamlboard export --view detail` failed on a report with a column that the database cannot sort, such as PostgreSQL's `json`. It is left out
+  of the sort, and a file that is cut says so.
+- An Excel file takes far less memory to build: 13 MB for 100,000 rows of 15 columns, not 655, and 74 MB of the temporary folder meanwhile. A control character in a text, which an Excel
   file cannot hold, is left out: it made the download fail.
 
 ## 1.14.0 (2026-12-31)

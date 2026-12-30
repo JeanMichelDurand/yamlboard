@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import weakref
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 import streamlit as st
 
@@ -52,6 +52,7 @@ class _File:
 
     build: Callable[[], Any]
     failed: str = ""  # why its last click gave no file
+    note: str = ""  # or what to know of the one it gave
 
     def on_click(self) -> Callable[[], Any]:
         held = weakref.ref(self)
@@ -59,9 +60,12 @@ class _File:
         def content() -> Any:
             if (file := held()) is None:
                 raise RuntimeError("this download's session has ended")
-            file.failed = ""
+            file.failed = file.note = ""
             try:
-                return file.build()
+                made = file.build()
+                if isinstance(made, Noted):
+                    made, file.note = made.content, made.note
+                return made
             except NoFile as e:
                 file.failed = str(e)
                 raise
@@ -74,10 +78,18 @@ class NoFile(Exception):
     download`` under the button for 5 s, whatever is raised: the page says the reason when it is drawn again (``failure``)."""
 
 
-def failure(shown: str, name: str) -> str:
-    """Why the last click on the download ``name`` of ``shown`` gave no file; empty: it did, or there was none."""
+class Noted(NamedTuple):
+    """A download's file, and what its reader is to know of it: said as ``NoFile``'s reason is."""
+
+    content: Any
+    note: str
+
+
+def last_click(shown: str, name: str) -> tuple[str, str]:
+    """Why the last click on the download ``name`` of ``shown`` gave no file, and what to know of the one it gave; empty: nothing."""
     of, files = st.session_state.get(FILES, ("", {}))
-    return next((f.failed for f in files.get(name, ()) if f.failed), "") if of == shown else ""
+    said = [(f.failed, f.note) for f in files.get(name, ()) if f.failed or f.note]
+    return said[0] if said and of == shown else ("", "")
 
 
 def on_click(shown: str, name: str, build: Callable[[], Any]) -> Callable[[], Any]:

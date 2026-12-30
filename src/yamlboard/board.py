@@ -47,7 +47,7 @@ from yamlboard import (
     url_state,
 )
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reader_text, run
 from yamlboard.i18n import known, language, later, mark, tr
 from yamlboard.names import RULED_VAR
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
@@ -468,35 +468,68 @@ def _recorded(view: str, fmt: str, df: pd.DataFrame, build: Callable[[], Any]) -
     return recorded
 
 
-def whole(report: Report, place: q.Place, stmt: q.Statement, ttl: int | None, fmt: str,
-          write: Callable[[pd.DataFrame], Any]) -> Callable[[], Any]:
-    """What builds, on a click, a file of all the rows of ``stmt``: ``Source.whole``. Streamlit calls it in a thread of its own
-    pool, long after the page: another one enters the reader's session, asks again whether they may still see ``report`` as
-    the page was given it, runs the statement and records the file with the rows it has. The result is not kept in the
-    cache, which every reader shares. ``ui.NoFile``: none was built, and why."""
+# The files of ``whole`` that a process makes at once: each takes a core and holds its rows. One of 100,000 rows of 15 columns
+# took 13 s alone, and four at once 70 s each (2026-12-30, 4 cores). The others wait, less than the 180 s a browser does.
+_MAKING = threading.BoundedSemaphore(2)
+_MAKING_WAIT = 60  # seconds
+
+
+def whole(report: Report, place: q.Place, rows: q.EveryRow, ttl: int | None, fmt: str,
+          write: Callable[[pd.DataFrame], str | bytes]) -> Callable[[], Any]:
+    """What builds, on a click, a file of ``rows``: ``Source.whole``. Streamlit calls it in a thread of its own pool, long
+    after the page: another one enters the reader's session, asks again whether they may still see ``report`` as the page was
+    given it, runs the statement and records the file with the rows it has. The result is not kept in the cache, which every
+    reader shares. ``ui.NoFile``: none was built, and why."""
     ctx, asker, about = get_script_run_ctx(), for_cells(), logs.current()
 
     def read() -> Any:
         add_script_run_ctx(threading.current_thread(), ctx)
         with asker(), logs.context(**about):
-            if not _unchanged(report):
-                _export_audit("refused", fmt, reason="rights")
-                raise ui.NoFile(tr("The report, or what your account may see, has changed: reload the page."))
+            if not _MAKING.acquire(timeout=_MAKING_WAIT):
+                _export_audit("failed", fmt, reason="busy")
+                raise ui.NoFile(tr("Too many files are being made on this board: try again in a minute."))
             try:
-                with logged_reader():
-                    df = _query(_now(place, cache_ttl(own=ttl), cache_key(own=ttl)), stmt.sql, stmt.binds)
-            except q.NotAllowed as e:
-                raise ui.NoFile(str(e)) from None
-            except DB_ERRORS as e:  # its text can quote a row: the run's line of the log has what it may
-                run_id = getattr(e, "run_id", None)
-                _export_audit("failed", fmt, reason="database", run_id=run_id)
-                raise ui.NoFile(tr("The database could not run this report: {why}", why=reader_text(e))) from None
+                return make()
+            finally:
+                _MAKING.release()
+
+    def make() -> Any:
+        if not _unchanged(report):  # after the wait
+            _export_audit("refused", fmt, reason="rights")
+            raise ui.NoFile(tr("The report, or what your account may see, has changed: reload the page."))
+        try:
+            with logged_reader():
+                there = _now(place, cache_ttl(own=ttl), cache_key(own=ttl))
+                df, unsorted = every_row(lambda stmt: _query(there, stmt.sql, stmt.binds), rows)
+        except q.NotAllowed as e:
+            raise ui.NoFile(str(e)) from None
+        except DB_ERRORS as e:  # its text can quote a row: the run's line of the log has what it may
+            _export_audit("failed", fmt, reason="database", run_id=getattr(e, "run_id", None))
+            raise ui.NoFile(tr("The database could not run this report: {why}", why=reader_text(e))) from None
+        run_id, cut = df.attrs.get("run_id"), len(df) > rows.most
+        if cut and not rows.settled:  # the page, whose count can be as old as the cache, said that the file has every row
+            _export_audit("failed", fmt, reason="conflict", run_id=run_id)
+            refresh()  # the page counts them again when it is drawn, which is when it says this
+            raise ui.NoFile(tr("There are more rows than when the page counted them, and more than a file takes ({n}): see the "
+                               "new count, and download again.", n=i18n.number(rows.most)))
+        df = df.head(rows.most)
+        try:
             content = write(df)
-            try:
-                _export_audit("ok", fmt, rows=len(df), run_id=df.attrs.get("run_id"))
-            except NotAudited as e:
-                raise ui.NoFile(str(e)) from None
-            return content
+            if isinstance(content, str):
+                content = content.encode()  # as Streamlit does, but where a text that cannot be is said
+        except Exception as e:  # noqa: BLE001 — no memory, a full disk, a text that the format cannot hold
+            log = logging.getLogger(logs.LOGGER)
+            log.error("run %s: its %s file could not be made: %s", run_id, fmt, type(e).__name__)
+            _export_audit("failed", fmt, reason="error", run_id=run_id)
+            raise ui.NoFile(tr("The file could not be made: try another format, or fewer rows.")) from None
+        try:
+            _export_audit("ok", fmt, rows=len(df), run_id=run_id)
+        except NotAudited as e:
+            raise ui.NoFile(str(e)) from None
+        if cut and unsorted:
+            return ui.Noted(content, tr("The database cannot sort {fields}: another download may have other rows.",
+                                        fields=", ".join(report.field_map[f].title for f in unsorted)))
+        return content
 
     build = later(read)
 

@@ -930,27 +930,39 @@ def detail(
     return _rows(report, dialect, params, filters, list(report.field_map), keys, limit, offset, columns_map)
 
 
-def every_row(
-    report: Report,
-    dialect: Dialect,
-    params: Mapping[str, Any],
-    filters: Sequence[Filter] = (),
-    *,
-    limit: int,
-    columns: Sequence[str] = (),
-    order: Sequence[tuple[str, bool]] = (),
-    settled: bool = False,
-    columns_map: Mapping[str, str] | None = None,
-) -> Statement:
-    """The report's rows for a file, in one statement: ``limit`` of them at most, sorted by ``order``, with ``columns`` alone
-    (none: every field). ``settled``: every other field sorts them too, so that a file that is cut holds the same rows each
-    time, not whichever the database returns."""
-    if limit < 1:
-        raise NotAllowed("limit must be 1 at least")
-    names = [_field(report, c).name for c in columns] or list(report.field_map)
-    keys = list(dict(order).items())
-    keys += [(f, False) for f in report.field_map if f not in dict(order)] if settled else []
-    return _rows(report, dialect, params, filters, names, keys, limit, 0, columns_map)
+@dataclass(frozen=True)
+class EveryRow:
+    """The report's rows for a file, read in one statement: ``most`` of them, and one more, which tells a file that is cut.
+    They are sorted by ``order``, with ``columns`` alone (none: every field). ``settled``: every other field sorts them too, so
+    that a file that is cut holds the same rows each time, not whichever the database returns."""
+
+    report: Report
+    dialect: Dialect
+    params: Mapping[str, Any]
+    filters: Sequence[Filter] = ()
+    most: int = 1
+    columns: Sequence[str] = ()
+    order: Sequence[tuple[str, bool]] = ()
+    settled: bool = False
+    columns_map: Mapping[str, str] | None = None
+
+    def added(self) -> list[str]:
+        """The fields that ``settled`` adds to the sort."""
+        return [f for f in self.report.field_map if f not in dict(self.order)] if self.settled else []
+
+    def statement(self, without: Collection[str] = ()) -> Statement:
+        """``without``: fields that ``added`` names and that the database cannot sort."""
+        if self.most < 1:
+            raise NotAllowed("limit must be 1 at least")
+        names = [_field(self.report, c).name for c in self.columns] or list(self.report.field_map)
+        keys = list(dict(self.order).items()) + [(f, False) for f in self.added() if f not in without]
+        return _rows(self.report, self.dialect, self.params, self.filters, names, keys, self.most + 1, 0, self.columns_map)
+
+    def sorting(self, fields: Sequence[str]) -> Statement:
+        """No rows, sorted by ``fields``: it fails when the database cannot sort one of them."""
+        b = _Builder(self.report, self.dialect, self.params, self.columns_map)
+        keys = ", ".join(f"{b.raw(f)} ASC" for f in fields)
+        return Statement(f"SELECT {b.col(fields[0])} AS {self.dialect.quote('n')}\n{b.source()}\nWHERE 1 = 0\nORDER BY {keys}", b.binds)
 
 
 def _rows(report: Report, dialect: Dialect, params: Mapping[str, Any], filters: Sequence[Filter], names: Sequence[str],

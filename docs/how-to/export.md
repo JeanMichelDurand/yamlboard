@@ -45,16 +45,24 @@ with every value bound, the parameters coerced and checked by the report's `rule
 the file has the first ones: the board says so before the click (*CSV, first 100,000 rows*) and in the file's name
 (`orders-detail-first-100000.csv`), and the command exits with 3. *This page*, below, gives only the rows on screen.
 
-`--max-rows N`, on `run`, `dev` and `export`, or `YAMLBOARD_MAX_ROWS`, sets another number, 1,000,000 at most. The board builds a file in
+`--max-rows N`, on `run`, `dev` and `export`, or `YAMLBOARD_MAX_ROWS`, sets another number, 1,000,000 at most; any other value is refused at the start. The board builds a file in
 the memory all its readers share, and a browser gives up after 3 minutes. Measured on 15 columns, on 4 cores, without the time of the query:
 
-| Rows | CSV | Excel |
-|---|---|---|
-| 10,000 | 0.7 s | 1.5 s |
-| 100,000 | 1.9 s, 72 MB of memory | 13 s, 13 MB |
-| 500,000 | 11 s, 233 MB | 57 s, 45 MB |
+| Rows | CSV | Excel | Temporary disk of the Excel file |
+|---|---|---|---|
+| 10,000 | 0.7 s | 1.5 s | 7 MB |
+| 100,000 | 1.9 s, 72 MB of memory | 13 s, 13 MB | 74 MB |
+| 500,000 | 11 s, 233 MB | 57 s, 45 MB | 381 MB |
 
-The rows themselves come on top: 20 MB for 100,000 of them there, more with long texts.
+The rows themselves come on top: 20 MB of memory for 100,000 of them there, more with long texts. An Excel sheet is written to the
+temporary folder (`TMPDIR`, else `/tmp`) before it is compressed, and removed at once: count about 0.8 GB for 1,000,000 such rows, twice
+that for two files. On [Kubernetes](kubernetes.md), `/tmp` is a volume of the pod: give it that room.
+
+A board makes two of these files at a time, in each of its processes. The others wait, for a minute at most, and are then told to try again.
+
+A file that is cut is sorted by every field, after the page's sort, so that it has the same rows each time. A column that the database cannot sort,
+such as `json` or `point` in PostgreSQL, is left out of that sort: rows that differ by it alone may then change from one file to the next. The menu
+says so once the page is drawn again, and the command beside its *cut at*.
 
 ## An HTML file
 

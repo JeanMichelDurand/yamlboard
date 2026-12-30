@@ -890,6 +890,17 @@ def _rows(text: str) -> int:
     return value
 
 
+def _most_rows(args: argparse.Namespace) -> int:
+    """``--max-rows``, else its variable, which is refused as the option is; the exit code."""
+    if args.max_rows is None and (given := os.environ.get(MAX_ROWS_VAR, "").strip()):
+        try:
+            args.max_rows = _rows(given)
+        except (ValueError, argparse.ArgumentTypeError):
+            print(f"yamlboard {args.command}: {MAX_ROWS_VAR}: a whole number from 1 to {MOST_ROWS} is expected, not {given!r}", file=sys.stderr)
+            return 2
+    return 0
+
+
 IMPORT_VAR = "YAMLBOARD_IMPORT"  # set: the board offers to import a folder (board.import_folder)
 
 
@@ -1459,6 +1470,8 @@ def _main(argv: list[str]) -> int:
     args, extra = parser.parse_known_args(argv)
     for name in cases.purge():
         print(f"yamlboard: deleted the expired case {name}", file=sys.stderr)
+    if hasattr(args, "max_rows") and (code := _most_rows(args)):
+        return code
     if args.command == "run":
         _option_value_back(argv, args, extra)
         return _run(args, extra)

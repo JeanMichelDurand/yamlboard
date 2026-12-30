@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import logging
+import re
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -77,7 +78,7 @@ def page(folder, monkeypatch):
 
 
 def rows(text):
-    return list(csv.DictReader(io.StringIO(text)))
+    return list(csv.DictReader(io.StringIO(text.decode() if isinstance(text, bytes) else text)))
 
 
 def captions(at):
@@ -120,7 +121,7 @@ def test_nothing_is_read_before_the_click(page, caplog):
     before = ran(caplog)
     assert before and all("LIMIT 50" in s or "COUNT(*)" in s.upper() or "1 = 0" in s for s in before)
     given["CSV"]()
-    assert len(ran(caplog)) == len(before) + 1 and "LIMIT 100000" in ran(caplog)[-1]
+    assert len(ran(caplog)) == len(before) + 1 and "LIMIT 100001" in ran(caplog)[-1]
     assert "120 rows" in caplog.records[-1].getMessage()
 
 
@@ -139,10 +140,11 @@ def test_past_the_ceiling_it_says_so_and_holds_the_same_rows_each_time(page, mon
 def test_the_order_of_a_whole_file_is_the_page_s(folder):
     """Without a sort, the rows come as the SQL gives them, on the page and in the file; sorted by all, they would not."""
     report, dialect = parse_report(yaml.safe_dump(REPORT)), for_name("duckdb")
-    assert "ORDER BY" not in q.every_row(report, dialect, {"least": 1}, limit=5).sql
-    assert q.every_row(report, dialect, {"least": 1}, limit=5, settled=True).sql.count(" ASC") == 4
+    rows = q.EveryRow(report, dialect, {"least": 1}, most=5)
+    assert "ORDER BY" not in rows.statement().sql
+    assert replace(rows, settled=True).statement().sql.count(" ASC") == 4
     with pytest.raises(q.NotAllowed):
-        q.every_row(report, dialect, {"least": 1}, limit=5, columns=["secret"])
+        replace(rows, columns=["secret"]).statement()
 
 
 def test_an_empty_result(page):
@@ -244,6 +246,188 @@ def test_a_failure_gives_no_file_and_the_page_says_why(page, folder, monkeypatch
     assert not at.error, "the next click gave one"
 
 
+def test_a_file_that_cannot_be_written_is_said_and_recorded(signed, page, monkeypatch):
+    reader(monkeypatch, "ana@example.com")
+    lines, _ = signed
+
+    def broken(*a, **k):
+        raise MemoryError
+
+    real = export.render
+    monkeypatch.setattr(export, "render", broken)
+    _, given = page()
+    with pytest.raises(ui.NoFile, match="The file could not be made"):
+        given["Excel"]()
+    monkeypatch.setattr(export, "render", real)
+    [line] = [x for x in lines() if x["event"] == "export"]
+    assert (line["outcome"], line["reason"], line["format"]) == ("failed", "error", "xlsx") and line["run_id"]
+
+
+@pytest.mark.parametrize("fmt", ["CSV", "Excel"])
+def test_a_text_that_no_file_can_hold_is_said(page, monkeypatch, fmt):
+    _, given = page()
+    real = board._query
+    monkeypatch.setattr(board, "_query", lambda *a: real(*a).assign(team=lambda d: pd.Series(["\ud800"] * len(d), dtype=object)))
+    with pytest.raises(ui.NoFile, match="The file could not be made"):
+        given[fmt]()
+
+
+def test_no_sheet_stays_in_the_temporary_folder_when_it_fails(tmp_path, monkeypatch):
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with pytest.raises(UnicodeEncodeError):
+        export.to_xlsx(pd.DataFrame({"a": ["x"] * 10 + ["\ud800"]}))
+    export.to_xlsx(pd.DataFrame({"a": ["x"]}))
+    assert not list(tmp_path.iterdir())
+
+
+def test_rows_added_since_the_count_do_not_make_a_file_cut_without_a_word(page, folder, monkeypatch):
+    monkeypatch.setenv(names.MAX_ROWS_VAR, "120")
+    at, given = page()
+    assert given["labels"][0] == "CSV, 120 rows"
+    real = board._query
+    monkeypatch.setattr(board, "_query", lambda place, sql, binds: real(place, sql.replace(
+        "from sale", "from (select * from sale union all select * from sale) sale"), binds))
+    with pytest.raises(ui.NoFile, match="more rows than when the page counted them"):
+        given["CSV"]()
+    given.clear()
+    at.run()
+    assert [e for e in at.error if "see the new count" in e.value]
+    assert given["labels"][0] == "CSV, first 120 rows" and len(rows(given["CSV"]())) == 120
+
+
+# --- how many at once ---------------------------------------------------------------------------------------------------
+
+def test_two_files_at_once_and_the_others_wait_then_are_told(page, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(board, "_MAKING", threading.BoundedSemaphore(2))
+    _, given = page()
+    real, go, inside, most = board._query, threading.Event(), [], []
+
+    def slow(*a):
+        inside.append(1)
+        most.append(len(inside))
+        go.wait(20)
+        try:
+            return real(*a)
+        finally:
+            inside.pop()
+
+    monkeypatch.setattr(board, "_query", slow)
+    monkeypatch.setattr(board, "_MAKING_WAIT", 20)
+    with ThreadPoolExecutor(4) as threads:
+        asked = [threads.submit(given["CSV"]) for _ in range(4)]
+        while len(inside) < 2:
+            threading.Event().wait(0.01)
+        monkeypatch.setattr(board, "_MAKING_WAIT", 0.05)
+        with pytest.raises(ui.NoFile, match="Too many files"):
+            given["JSON"]()
+        go.set()
+        assert [len(rows(f.result())) for f in asked] == [120] * 4 and max(most) == 2
+
+
+@pytest.mark.parametrize("broken", ["_query", "_unchanged", "_export_audit", "every_row"])
+def test_a_failure_gives_its_place_back(page, monkeypatch, broken):
+    import threading
+
+    monkeypatch.setattr(board, "_MAKING", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(board, "_MAKING_WAIT", 0.05)
+    _, given = page()
+
+    def fails(*a, **k):
+        raise RuntimeError("no")
+
+    with monkeypatch.context() as m:
+        m.setattr(board, broken, fails)
+        with pytest.raises(RuntimeError, match="no"):
+            given["CSV"]()
+    assert len(rows(given["CSV"]())) == 120
+
+
+# --- what a database cannot sort ----------------------------------------------------------------------------------------
+
+def stand_in(bad, error):
+    """An ``ask`` of a database that cannot sort the fields ``bad``, and what it was asked."""
+    asked = []
+
+    def ask(stmt):
+        asked.append(stmt.sql)
+        if any(re.search(rf"\b{f}\"? ASC", stmt.sql) for f in bad):
+            raise error
+        return pd.DataFrame({"n": [1]})
+
+    return ask, asked
+
+
+def every(**changes):
+    report = parse_report(yaml.safe_dump(REPORT))
+    return replace(q.EveryRow(report, for_name("duckdb"), {"least": 1}, most=5, settled=True), **changes)
+
+
+def test_the_fields_that_cannot_be_sorted_are_left_out_of_the_sort():
+    from sqlalchemy.exc import ProgrammingError
+
+    from yamlboard import engine
+
+    ask, asked = stand_in(["note", "at"], ProgrammingError("", None, Exception("no ordering operator")))
+    _, out = engine.every_row(ask, every())
+    assert out == ["at", "note"] and asked[-1].count(" ASC") == 2 and "LIMIT 6" in asked[-1]
+    assert all("WHERE 1 = 0" in s for s in asked[1:-1])
+
+
+@pytest.mark.parametrize("lost", ["time", "connection", "invalidated"])
+def test_a_time_limit_or_a_lost_connection_is_not_asked_again(lost):
+    from sqlalchemy.exc import DatabaseError, OperationalError
+
+    from yamlboard import engine
+
+    error = {"time": engine.TimeLimit(5), "connection": OperationalError("", None, Exception("gone")),
+             "invalidated": DatabaseError("", None, Exception("gone"), connection_invalidated=True)}[lost]
+    ask, asked = stand_in(["note"], error)
+    with pytest.raises(type(error)):
+        engine.every_row(ask, every())
+    assert len(asked) == 1
+
+
+def test_another_failure_is_the_one_told_and_the_rows_are_asked_once():
+    from sqlalchemy.exc import ProgrammingError
+
+    from yamlboard import engine
+
+    asked = []
+
+    def ask(stmt):
+        asked.append(stmt.sql)
+        if "1 = 0" not in stmt.sql:
+            raise ProgrammingError("", None, Exception("division by zero"))
+        return pd.DataFrame()
+
+    with pytest.raises(ProgrammingError, match="division"):
+        engine.every_row(ask, every())
+    assert len([s for s in asked if "1 = 0" not in s]) == 1
+
+
+@pytest.mark.db("postgres")
+def test_postgresql_s_json_and_point(page, folder, monkeypatch, tmp_path, capsys):
+    import os
+
+    write(folder, sql="select i as n, '{}'::json as team, now() as at, point(i, i)::point as note from generate_series(1, 300) i where i >= :least")
+    (folder / "datasources.yml").write_text(yaml.safe_dump({"shop": os.environ["YAMLBOARD_TEST_PG_URL"]}))
+    monkeypatch.setenv(names.MAX_ROWS_VAR, "100")
+    at, given = page()
+    assert given["labels"][0] == "CSV, first 100 rows"
+    assert [int(r["n"]) for r in rows(given["CSV"]())] == list(range(1, 101))
+    at.run()
+    assert "The database cannot sort team, note: another download may have other rows." in captions(at)
+    out = tmp_path / "out.csv"
+    assert main(["export", "orders", "--reports", str(folder), "--view", "detail", "--format", "csv", "-o", str(out)]) == export_cmd.TRUNCATED
+    assert "cannot sort team, note: another run may keep other rows" in capsys.readouterr().err
+    assert [int(r["n"]) for r in rows(out.read_text())] == list(range(1, 101))
+
+
 # --- a page without downloads on a click (lite) ---------------------------------------------------------------------------
 
 def test_without_a_file_on_a_click_a_button_prepares_it(page, monkeypatch, caplog):
@@ -303,6 +487,20 @@ def test_an_option_out_of_range_is_refused(given, capsys):
     with pytest.raises(SystemExit):
         main(["run", "--max-rows", given])
     assert "--max-rows" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("given", ["abc", "1e3", "-5", "0", "9999999"])
+@pytest.mark.parametrize("command", [["run"], ["dev"], ["export", "orders", "--view", "detail", "--format", "csv", "-o", "x.csv", "--reports", "."]])
+def test_a_variable_out_of_range_is_refused_at_the_start(monkeypatch, capsys, given, command):
+    monkeypatch.setenv(names.MAX_ROWS_VAR, given)
+    assert main(command) == 2 and names.MAX_ROWS_VAR in capsys.readouterr().err
+
+
+def test_a_file_of_one_row_in_french(page, monkeypatch):
+    monkeypatch.setenv(i18n.VAR, "fr")
+    monkeypatch.setenv(names.MAX_ROWS_VAR, "1")
+    at, given = page()
+    assert "La première ligne sur 120" in captions(at) and given["labels"][0] == "CSV, première ligne"
 
 
 def test_an_excel_file_written_as_it_is_made():

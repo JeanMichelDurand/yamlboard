@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import math
 import os
@@ -113,19 +114,25 @@ def to_xlsx(df: pd.DataFrame, sheet: str = "data") -> bytes:
             return made
         return cell(value.item() if hasattr(value, "item") and getattr(value, "ndim", 0) == 0 else str(value))
 
-    page.append([cell(str(c)) for c in df.columns])
-    for start in range(0, len(df), _XLSX_ROWS):
-        rows = df.iloc[start:start + _XLSX_ROWS]
-        columns = []
-        for i, dtype in enumerate(rows.dtypes):
-            col = rows.iloc[:, i]
-            if isinstance(dtype, pd.DatetimeTZDtype):
-                col = col.dt.tz_convert("UTC").dt.tz_localize(None)
-            columns.append([cell(v) for v in col.tolist()])
-        for row in zip(*columns, strict=True):
-            page.append(row)
     buf = io.BytesIO()
-    book.save(buf)
+    try:
+        page.append([cell(str(c)) for c in df.columns])
+        for start in range(0, len(df), _XLSX_ROWS):
+            rows = df.iloc[start:start + _XLSX_ROWS]
+            columns = []
+            for i, dtype in enumerate(rows.dtypes):
+                col = rows.iloc[:, i]
+                if isinstance(dtype, pd.DatetimeTZDtype):
+                    col = col.dt.tz_convert("UTC").dt.tz_localize(None)
+                columns.append([cell(v) for v in col.tolist()])
+            for row in zip(*columns, strict=True):
+                page.append(row)
+        book.save(buf)
+    except BaseException:  # openpyxl keeps the sheet, in the temporary folder, until the process ends: a full disk would stay so
+        if (sheet_file := getattr(page._writer, "out", None)) and os.path.exists(sheet_file):
+            with contextlib.suppress(OSError):
+                page._writer.cleanup()
+        raise
     return buf.getvalue()
 
 

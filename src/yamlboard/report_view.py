@@ -1400,9 +1400,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 kept = min(total, most)
                 part = f"-first-{most}" if total > most else ""
                 if part:
-                    st.caption(tr("The first {n} of {total} rows", n=amount(most), total=amount(total)))
-                stmt = q.every_row(report, dialect, params, filters, limit=most, columns=columns, order=order,
-                                   settled=total > most, columns_map=cmap)
+                    st.caption(trn("The first row of {total}", "The first {n} of {total} rows", most, total=amount(total)))
+                rows = q.EveryRow(report, dialect, params, filters, most, columns, order, settled=total > most, columns_map=cmap)
+                stmt = rows.statement()
                 dates = {name: (f, None) for name, f in fields.items()}
                 for fmt in offered:
                     write = functools.partial(export.render, fmt=fmt, sheet="detail", columns=dates, zone=report.time_zone)
@@ -1410,9 +1410,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     label = (trn("{format}, first row", "{format}, first {n} rows", most, format=kind) if part else
                              trn("{format}, {n} row", "{format}, {n} rows", total, format=kind))
                     if source.whole:
-                        file_button("detail", fmt, data(name, source.whole(given, place, stmt, report.cache, fmt, write)), label, part)
-                        if why := ui.failure(rid, name):
+                        file_button("detail", fmt, data(name, source.whole(given, place, rows, report.cache, fmt, write)), label, part)
+                        why, note = ui.last_click(rid, name)
+                        if why:
                             st.error(why, icon=":material/error:")
+                        elif note:
+                            st.caption(note)
                         continue
                     if fmt == "XLSX" and kept * len(columns) > EAGER_XLSX_CELLS:
                         st.caption(tr("Excel: up to {n} cells here (rows × columns); take the CSV.", n=amount(EAGER_XLSX_CELLS)))
@@ -1429,7 +1432,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     if held[1] is None:
                         try:
                             with st.spinner(tr("Running query…")):
-                                held = st.session_state[ready] = (asked, write(fetch(place, stmt.sql, stmt.binds)))
+                                held = st.session_state[ready] = (asked, write(fetch(place, stmt.sql, stmt.binds).head(most)))
                         except Exception:
                             del st.session_state[ready]
                             raise
