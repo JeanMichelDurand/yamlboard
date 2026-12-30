@@ -14,7 +14,7 @@
 
 A dashboard's ``settings`` apply to every chart, a cell's own ``settings`` to its chart, over the dashboard's:
 ``period`` (a period ending now, or ``custom`` with ``start`` and ``end`` dates), ``grain`` (of the chart's date
-fields), ``chart``, ``hide_partial`` and ``trim_empty``. ``variables`` are filters on the whole dashboard, one per
+fields), ``chart``, ``hide_partial``, ``trim_empty`` and ``sort_by_value``. ``variables`` are filters on the whole dashboard, one per
 field, ``{"field": "region", "values": ["North"]}``: each chart whose report has the field is filtered on it, in
 place of its own filters on that field; no values, no filter. The board shows them all above the grid and on each
 chart, where readers change them, and saves the dashboard as it shows it.
@@ -64,6 +64,9 @@ class DashboardError(ValueError):
     """Not a dashboard file."""
 
 
+FLAGS = ("hide_partial", "trim_empty", "sort_by_value")  # the settings that are on, off or not set
+
+
 @dataclass(frozen=True)
 class Settings:
     """What a reader sets on the whole dashboard or on one chart; None: not set, the next one down applies (the
@@ -75,6 +78,7 @@ class Settings:
     chart: ChartType | None = None
     hide_partial: bool | None = None
     trim_empty: bool | None = None
+    sort_by_value: bool | None = None
 
     def over(self, other: Settings) -> Settings:
         """These settings, and ``other``'s where these are not set."""
@@ -86,7 +90,7 @@ class Settings:
     def to_dict(self, typed: bool = False) -> dict[str, Any]:
         """The settings set, as the file writes them (``typed``: as the class holds them, ``dates`` left out)."""
         out: dict[str, Any] = {}
-        for k in ("period", "grain", "chart", "hide_partial", "trim_empty"):
+        for k in ("period", "grain", "chart", *FLAGS):
             v = getattr(self, k)
             if k == "period" and v == settings.CUSTOM and not self.dates and not typed:
                 continue  # a range being picked: no period of its own yet
@@ -103,7 +107,7 @@ def read_settings(raw: Any) -> Settings:
         return Settings()
     if not isinstance(raw, dict):
         raise DashboardError(f"settings {raw!r} is not a mapping")
-    unknown = set(raw) - {"period", "start", "end", "grain", "chart", "hide_partial", "trim_empty"}
+    unknown = set(raw) - {"period", "start", "end", "grain", "chart", *FLAGS}
     if unknown:
         raise DashboardError(f"unknown settings: {', '.join(sorted(unknown))}")
     period, dates = raw.get("period"), None
@@ -130,8 +134,7 @@ def read_settings(raw: Any) -> Settings:
             raise DashboardError(f"{name} must be true or false, not {v!r}")
         return v
 
-    return Settings(period, dates, enum("grain", Grain), enum("chart", ChartType), flag("hide_partial"),
-                    flag("trim_empty"))
+    return Settings(period, dates, enum("grain", Grain), enum("chart", ChartType), *map(flag, FLAGS))
 
 
 @dataclass(frozen=True)
@@ -541,10 +544,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     unapplied: list[str] = []
     if over.chart is not None:
         keys[f"{rid}:chart"] = over.chart
-    if over.hide_partial is not None:
-        keys[f"{rid}:hide_partial"] = over.hide_partial
-    if over.trim_empty is not None:
-        keys[f"{rid}:trim_empty"] = over.trim_empty
+    keys |= {f"{rid}:{flag}": mine for flag in FLAGS if (mine := getattr(over, flag)) is not None}
     picked = _variable_filters(keys, report, variables, unapplied)
     mine = keys.get(f"{rid}:colors", {})
     shared = {f: c for f, c in (colors or {}).items() if f in report.field_map or f == charts.MEASURE}

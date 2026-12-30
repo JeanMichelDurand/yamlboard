@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
+  lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
+  `docs/concepts/views.md`.
+
 ## 1.10.0 (2026-12-30)
 
 ### Added

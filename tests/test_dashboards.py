@@ -844,3 +844,11 @@ def test_a_date_variable_written_as_timestamps_or_badly_does_not_stop_the_page(t
         picker = next(s for s in at.sidebar.selectbox if s.label == "Dashboard")
         picker.select(next(o for o in picker.options if o.endswith(name))).run()
         assert at.title[0].value == name and not at.exception, name
+
+
+def test_a_dashboard_chart_sorts_its_bars_by_value(folder):
+    text = doc(cells=[{"report": "sales", "settings": {"sort_by_value": True}}, {"report": "sales"}])
+    d = dashboards.load(text, folder)
+    reports = Workspace.open(EXAMPLES).reports
+    assert [dashboards.plan(c, reports["sales"], c.settings).fmt.sort_by_value for c in d.cells] == [True, False]
+    assert d.cells[0].settings.to_dict() == {"sort_by_value": True}

@@ -692,6 +692,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                  "a year asked for, 90 days of data, the chart shows the 90 days. Empty periods between keep their "
                  "format above.",
         )
+        if charts.can_sort(report, kind, rows[0].field):
+            st.checkbox("Sort by value", key=f"{rid}:sort_by_value", **KEEP,
+                        help="The highest first, by the first measure; with a split, by the whole bar.")
         sides = [AxisSide.PRIMARY]
         if drawn:
             st.markdown(":material/functions: **Measures**")

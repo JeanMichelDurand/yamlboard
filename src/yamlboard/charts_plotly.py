@@ -91,9 +91,10 @@ def _value_axis(a: AxisDef, title: str, percent: bool) -> tuple[dict[str, Any], 
 
 
 def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
-              banded: bool) -> tuple[pd.DataFrame, list[Any], dict[str, Any]]:
+              banded: bool, order: list[str] | None = None) -> tuple[pd.DataFrame, list[Any], dict[str, Any]]:
     """The rows in the row group's order, each one's position on its axis, and the axis: a band per value or per
-    period, or a time axis in UTC (naive strings: Plotly then keeps the browser's zone out)."""
+    period, or a time axis in UTC (naive strings: Plotly then keeps the browser's zone out).
+    ``order``: the bands in this order (``charts.by_value``)."""
     field = report.field_map[x]
     axis: dict[str, Any] = {"title": {"text": _escape(field.title)}}
     if field.type.temporal and not banded:
@@ -111,7 +112,9 @@ def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
         return rows, positions, axis
     rows = df.sort_values(x, na_position="last", kind="stable")
     labels = charts._text(rows[x], field.type.temporal, x_grain)
-    if field.type.temporal and x_grain:  # the periods' labels sort in time order, the empty one last
+    if order is not None:
+        pass
+    elif field.type.temporal and x_grain:  # the periods' labels sort in time order, the empty one last
         order = sorted(set(labels) - {EMPTY}) + ([EMPTY] if EMPTY in set(labels) else [])
     else:
         order = labels.drop_duplicates().tolist()
@@ -185,7 +188,8 @@ def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: 
     dim, values = charts.legend(df, kind, report, x, color, x_grain, color_grain)
     hues = charts.palette(report, dim, values, colors)
     axis = fmt.axis(AxisSide.PRIMARY)
-    rows, positions, category = _category(df, report, x, x_grain, banded)
+    rows, positions, category = _category(df, report, x, x_grain, banded,
+                                          charts.by_value(df, kind, report, x, measure, fmt))
     rows = rows.reset_index(drop=True)
     y = pd.to_numeric(rows[measure.alias])
     x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain)
@@ -254,7 +258,8 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     sides = {a: fmt.axis_of(a) for a in names}
     if len(set(sides.values())) < 2:  # a secondary axis needs a primary one
         sides = dict.fromkeys(names, AxisSide.PRIMARY)
-    rows, positions, category = _category(df, report, x, x_grain, kind in charts.BANDED)
+    rows, positions, category = _category(df, report, x, x_grain, kind in charts.BANDED,
+                                          charts.by_value(df, kind, report, x, measures[0], fmt))
     rows = rows.reset_index(drop=True)
     x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain).tolist()
     x_shown = [_escape(v) for v in x_labels]

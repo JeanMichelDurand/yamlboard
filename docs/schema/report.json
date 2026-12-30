@@ -2753,6 +2753,20 @@
             "integer"
           ]
         },
+        "sort_by_value": {
+          "default": false,
+          "description": "A bar or column chart on a field that is no date: its bars from the highest first measure to the lowest, not in the field's order",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Sort By Value",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
         "axes": {
           "anyOf": [
             {
@@ -3339,6 +3353,7 @@
         "hide_partial": false,
         "empty": "gaps",
         "trim_empty": false,
+        "sort_by_value": false,
         "axes": {},
         "share": null
       },

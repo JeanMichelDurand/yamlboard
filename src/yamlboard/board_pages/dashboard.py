@@ -197,7 +197,7 @@ def title_of(c: Cell) -> str:
 
 
 def view_flag(c: Cell, report: Report, name: str) -> bool:
-    """A cell's hide_partial or trim_empty before its own settings: the dashboard's, else its view's."""
+    """One of a cell's ``dashboards.FLAGS`` before its own settings: the dashboard's, else its view's."""
     shared = getattr(dashboard.settings, name)
     if shared is not None:
         return shared
@@ -247,7 +247,7 @@ def init() -> None:
         state.setdefault(k + "grain", own.grain or UNSET)
         state.setdefault(k + "chart", own.chart or UNSET)
         if (report := cell_report(c)) is not None:
-            for flag in ("hide_partial", "trim_empty"):
+            for flag in dashboards.FLAGS:
                 mine = getattr(own, flag)
                 state.setdefault(k + flag, view_flag(c, report, flag) if mine is None else mine)
 
@@ -261,7 +261,7 @@ def shared() -> Settings:
     """The dashboard's settings as the page shows them."""
     period = unset(state[P + "period"])
     return Settings(period, dates_of(P + "dates") if period == CUSTOM else None, unset(state[P + "grain"]),
-                    *(getattr(dashboard.settings, k) for k in ("chart", "hide_partial", "trim_empty")))
+                    *(getattr(dashboard.settings, k) for k in ("chart", *dashboards.FLAGS)))
 
 
 def own(c: Cell) -> Settings:
@@ -271,12 +271,12 @@ def own(c: Cell) -> Settings:
         return c.settings
     k = P + f"c{c.key}:"
     period = unset(state.get(k + "period", UNSET))
-    flags = {f: getattr(c.settings, f) for f in ("hide_partial", "trim_empty")}
+    flags = {f: getattr(c.settings, f) for f in dashboards.FLAGS}
     for f, mine in flags.items():
         if (v := state.get(k + f)) is not None and v != mine:
             flags[f] = None if v == view_flag(c, report, f) else v
     return Settings(period, dates_of(k + "dates") if period == CUSTOM else None, unset(state.get(k + "grain", UNSET)),
-                    unset(state.get(k + "chart", UNSET)), flags.get("hide_partial"), flags.get("trim_empty"))
+                    unset(state.get(k + "chart", UNSET)), **flags)
 
 
 def variables() -> list[Variable]:
@@ -519,11 +519,13 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
                   help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
         st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
                   help="The time axis runs from the first period with data to the last.")
+        if charts.can_sort(report, plan.kind, plan.row):
+            st.toggle("Sort by value", key=k + "sort_by_value", **KEEP, help="The highest first, by the first measure.")
 
     def clear() -> None:  # not popped: the page would put the file's own settings back
         for name in ("period", "grain", "chart"):
             state[k + name] = UNSET
-        for flag in ("hide_partial", "trim_empty"):
+        for flag in dashboards.FLAGS:
             state[k + flag] = view_flag(cell, report, flag)
 
     st.button("Back to the dashboard's", icon=":material/restart_alt:", key=k + "clear", type="tertiary", on_click=clear)
