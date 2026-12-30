@@ -11,8 +11,8 @@ repository was opened on 2026-10-02 and its first release, 1.0.0, came out on 20
 | [awesome-duckdb](#awesome-duckdb) | Yes, commit of 2026-12-28 | Yes | **Now** |
 | [awesome-dbt](#awesome-dbt) | Yes, commit of 2026-11-25 | Yes | **Now** |
 | [awesome-analytics](#awesome-analytics-the-bi-list) | Yes, commit of 2026-12-25 | It has no written rule | **Now** |
-| [awesome-selfhosted](#awesome-selfhosted) | Yes, commit of 2026-12-30 | No: too young until 2027-02-05 | After that day, **written by you** |
-| [awesome-python](#awesome-python) | Yes, commit of 2026-12-31 | No: it wants well-known tools | Not before yamlboard is widely used |
+| [awesome-selfhosted](#awesome-selfhosted) | Yes, commit of 2026-12-30 | No: too young before 2027-02-06 | After that day, **written by you** |
+| [awesome-python](#awesome-python) | Yes, read on 2026-12-30 | No: it wants well-known tools | Not before yamlboard is widely used |
 | [awesome-streamlit](#awesome-streamlit) | No, last commit on 2022-08-28 | It has no rule on age or stars | No: nobody seems to merge there |
 
 None of them asks for a number of stars.

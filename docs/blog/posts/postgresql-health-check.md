@@ -102,7 +102,15 @@ to see if one is theirs. The report gives the command to consider:
 create index concurrently on public.orders (customer_id)
 ```
 
-Run it, run the report again, and the line is gone.
+`concurrently` lets people write to the table meanwhile, but it waits for the transactions already open: ours from section 3 would hold it for
+up to five minutes. So end that forgotten session first, then create the index:
+
+```bash
+docker exec pg-demo psql -U postgres -c "select pg_terminate_backend(pid) from pg_stat_activity where query like 'begin;%' and pid <> pg_backend_pid()"
+docker exec pg-demo psql -U postgres -c "create index concurrently on public.orders (customer_id)"
+```
+
+Run the report again, and the line is gone.
 
 ## On a real server
 
