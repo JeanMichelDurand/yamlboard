@@ -77,6 +77,9 @@ name on the `ok` line only.
 A dashboard's owner is on no line of an admin's change: find the `dashboard_create` with the same `dashboard_id`. What
 changed inside a dashboard is not recorded, nor that a reader downloaded one, which holds no rows.
 
+A [link from a value to another report](link-reports.md) is an address like any other: following it is a `read` of the
+report it opens, `ok` or `refused`. The value it filters on is not recorded, nor the report it was followed from.
+
 A refusal is written once a tab: a click adds nothing, but reloading the page opens a new tab's worth of lines, as does
 a sign-in. Watch the file's size, as you would a web server's access log.
 

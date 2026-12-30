@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import pytest
 
@@ -334,6 +335,37 @@ def test_an_address_naming_no_report_is_a_refusal_without_its_text(board, trail)
 def test_an_address_naming_a_report_they_may_see_is_no_refusal(board, trail, name):
     board(BOB, report=name)
     assert events(trail) and all(e["outcome"] == "ok" for e in events(trail))
+
+
+def _linked(folder):
+    """An orders report whose customers link to a report that needs a right; the address behind one of them."""
+    import yaml
+
+    from yamlboard import links
+    from yamlboard.schema import load_report
+
+    name = {"name": "customer", "filterable": True}
+    to = {"report": "clients", "filters": {"customer": "customer"}}
+    sql = "select 'Secret client' as customer"
+    for rid, more in (("orders", {"fields": [{**name, "link": to}]}), ("clients", {"rights": ["dba"], "fields": [name]})):
+        (folder / f"{rid}.yml").write_text(yaml.safe_dump(
+            {"id": rid, "title": rid.title(), "sql": sql, **more}))
+    source, target = (load_report(folder / f"{rid}.yml") for rid in ("orders", "clients"))
+    return dict(parse_qsl(links.href(source, source.field_map["customer"].link, target, {"customer": "Secret client"})[1:]))
+
+
+@pytest.mark.parametrize("may", [True, False])
+def test_a_link_followed_is_recorded_as_any_address_without_its_value(board, trail, folder, may):
+    address = _linked(folder)
+    who = {**BOB, "roles": ["yamlboard.dba", "yamlboard.reader"]} if may else BOB
+    at = board(who, report="Orders")
+    assert not at.exception and "clients" not in {e["report"] for e in events(trail)}  # a link shown is not followed
+    trail.unlink()
+    at = board(who, **address)
+    assert not at.exception
+    found = {(e["event"], e["outcome"], e["reason"]) for e in events(trail) if e["report"] == "clients"}
+    assert found == {("read", "ok", None) if may else ("read", "refused", "rights")}
+    assert "ecret" not in trail.read_text()
 
 
 @full_disk
