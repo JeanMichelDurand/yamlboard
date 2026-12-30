@@ -7,7 +7,17 @@ from typing import Any
 
 import streamlit as st
 
-from yamlboard import board, drafts, editing, reader_alerts_form, report_editor, report_state, report_view, theme
+from yamlboard import (
+    board,
+    drafts,
+    editing,
+    reader_alerts_form,
+    report_editor,
+    report_state,
+    report_view,
+    theme,
+    url_state,
+)
 from yamlboard.board import reports_dir, workspace
 from yamlboard.i18n import tr, trn
 from yamlboard.schema import Report
@@ -35,6 +45,15 @@ def _tagged(offered: list[Report]) -> list[Report]:
     return [r for r in offered if not picked or r.id == now or picked & {t.casefold() for t in r.tags}]
 
 
+LABELS = url_state.labels(reports)
+
+# A report named by its id, before the last one this reader opened is.
+if (meant := st.query_params.get(url_state.OPEN)) is not None:
+    del st.query_params[url_state.OPEN]
+    if named := next((r for r in reports if r.id == meant), None):
+        st.session_state["report"] = named.id
+        st.query_params["report"] = LABELS[named.id]  # what the list writes there, for who copies the address
+
 # Each report as its reader left it, in the board's storage or in this browser: read before anything is drawn.
 report_state.start(ws.reports, str(reports_dir()))
 
@@ -58,8 +77,15 @@ with st.sidebar:
         st.stop()
     # Its label is in the page address: a "(deprecated)" in it would break the links to the report.
     by_id = {r.id: r for r in _tagged(reports)}
+    asked = st.query_params.get("report")
+    if "report" not in st.session_state and asked and asked not in {LABELS[i] for i in by_id} and (
+            called := by_id.get(asked) or next((r for r in by_id.values() if url_state.named(r, asked)), None)):
+        # An id, as the alerts sent before 1.14 have, or a link made in another language.
+        del st.query_params["report"]
+        st.query_params[url_state.OPEN] = called.id
+        st.rerun()  # the list reads the address as it was when the run began
     rid = st.selectbox(
-        tr("Report"), list(by_id), format_func=lambda i: by_id[i].name, key="report", bind="query-params",
+        tr("Report"), list(by_id), format_func=LABELS.__getitem__, key="report", bind="query-params",
     )
     report: Report = by_id[rid]
     advanced = st.toggle(tr("Advanced mode"), key="advanced",

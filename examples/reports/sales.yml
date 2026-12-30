@@ -83,3 +83,20 @@ view:
   chart: line
 readme: |
   <p>Synthetic data. <b>Channel</b> is empty for a quarter of the orders, to show how empty values filter.</p>
+translations:                 # the same report in the reader's language: `yamlboard run --language fr` (or auto)
+  fr:                         # a text left out shows as above
+    title: Ventes
+    description: Les commandes des douze derniers mois, par région, produit et canal
+    readme: |
+      <p>Données fictives. <b>Canal</b> est vide pour un quart des commandes, pour montrer comment se filtrent les valeurs vides.</p>
+    parameters:
+      start: {label: Du}
+      end: {label: Au}
+    fields:
+      order_date: {label: Date de commande}
+      region: {label: Région}
+      product: {label: Produit}
+      channel: {label: Canal}
+      quantity: {label: Quantité}
+      amount: {label: Montant}
+      order_id: {label: Commande}

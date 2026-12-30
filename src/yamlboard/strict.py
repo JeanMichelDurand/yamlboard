@@ -23,6 +23,7 @@ from typing import Any
 import yaml
 
 from yamlboard import charts, dashboards, region, report_schema, settings
+from yamlboard.i18n import LANGUAGES
 from yamlboard.schema import Report
 
 DASHBOARDS = "dashboards"  # the folder, in the reports'
@@ -111,6 +112,28 @@ def report_problems(paths: Iterable[str]) -> Iterator[tuple[str, str]]:
             data = {k: v for k, v in data.items() if k not in region.ONLY_HERE}
             for said in (*wrong, *unknown_keys(data, known, schema.get("$defs", {})), *_twice(text)):
                 yield path, f"{path}: {said}"
+
+
+def missing_texts(reports: Iterable[Report]) -> list[tuple[str, str]]:
+    """The texts that a report's ``translations`` leave out, with its path: a warning, as the report's own show there."""
+    return [(r.path, f"report {r.id!r}: translations.{lang} leaves out {', '.join(missing)}")
+            for r in reports for lang, missing in r.untranslated().items()]
+
+
+def same_titles(reports: Iterable[Report]) -> list[tuple[str, str]]:
+    """The reports that have the title of another one in some language, with their path: a warning, as the list then needs
+    their ids to tell them apart."""
+    active = [r for r in reports if r.active]
+    out: dict[tuple[str, str, str], tuple[str, str]] = {}
+    for lang in LANGUAGES:
+        first: dict[str, Report] = {}
+        for r in active:
+            name = r.told(lang).name
+            if (one := first.setdefault(name, r)) is not r:
+                out.setdefault((one.id, r.id, name), (r.path, (
+                    f"report {r.id!r}: has the title of report {one.id!r}, {name!r}, for who reads the board in {lang!r}: the "
+                    "list shows their ids after it")))
+    return [*out.values()]
 
 
 def _hushed(said: str) -> str:

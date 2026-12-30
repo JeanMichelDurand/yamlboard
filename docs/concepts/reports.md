@@ -62,6 +62,7 @@ view:                            # what the report opens on
 | `view` | What the board opens on: see [Views and charts](views.md) |
 | `map`, `graph`, `gantt` | The fields that offer the Map, Graph and Gantt views |
 | `rights` | Who may see the report: see [Sign-in and rights](sign-in.md) |
+| `translations` | Its title, description and labels in another language, for who reads the board in it: see [Language](../how-to/language.md#a-reports-own-texts) |
 
 Every key, its type and default: the [report YAML reference](../reference/report-yaml.md).
 

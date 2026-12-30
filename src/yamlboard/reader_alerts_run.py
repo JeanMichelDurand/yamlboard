@@ -17,7 +17,7 @@ from yamlboard import access, alerts, audit, mailings, reader_alerts, snippets, 
 from yamlboard import query as q
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
 from yamlboard.engine import TimeLimit, Workspace, error_text, redact
-from yamlboard.i18n import mailed, spoken, tr
+from yamlboard.i18n import ENGLISH, mailed, spoken, tr
 from yamlboard.mailings import Rights
 from yamlboard.reader_alerts import ABSENT, CHANGED, GONE, LASTING, UNREAD, AlertMail, Kept, StoppedMail, Unchecked
 from yamlboard.schema import Report
@@ -106,7 +106,7 @@ class Run:
             n, report = len(failing.get(id, ())), self.ws.reports.get(id)
             if not n and (report is None or not report.active):
                 continue  # gone: nothing works again
-            message = Message("failure", id, report.title if report else id, "",
+            message = Message("failure", id, report.told(ENGLISH).title if report else id, "",
                               (Line("start" if n else "end", None, "", ""),),
                               error=f"{n} alert{'s' if n > 1 else ''} that people set on the board cannot be checked: see the "
                                     "output of `yamlboard alert`" if n else "")

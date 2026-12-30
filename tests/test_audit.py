@@ -337,6 +337,21 @@ def test_an_address_naming_a_report_they_may_see_is_no_refusal(board, trail, nam
     assert events(trail) and all(e["outcome"] == "ok" for e in events(trail))
 
 
+def test_a_title_that_is_also_a_hidden_reports_is_no_refusal(board, trail, folder):
+    """The page opens the one they may see. By its id, the hidden one is a refusal."""
+    text = (folder / "sales.yml").read_text(encoding="utf-8")
+    (folder / "sales.yml").write_text(text.replace("title: Sales", "title: Database activity", 1), encoding="utf-8")
+    board(BOB, report="Database activity")
+    assert events(trail) and all(e["outcome"] == "ok" for e in events(trail))
+    trail.unlink()
+    board(BOB, report="Database activity (sales)")  # as the list calls it when they see both
+    assert events(trail) and all(e["outcome"] == "ok" for e in events(trail))
+    at = board(BOB, open="ash-activity")
+    refused = [e for e in events(trail) if e["outcome"] == "refused"]
+    assert not at.exception and at.session_state["report"] != "ash-activity"
+    assert [(e["event"], e["report"], e["reason"]) for e in refused] == [("read", "ash-activity", "rights")]
+
+
 def _linked(folder):
     """An orders report whose customers link to a report that needs a right; the address behind one of them."""
     import yaml

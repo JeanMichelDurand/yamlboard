@@ -133,9 +133,10 @@ def measure_label(report: Report, m: q.Measure) -> str:
 
 
 def measure_key(report: Report, m: q.Measure) -> str:
-    """The key of a measure's colour, in a saved view or a dashboard: its label in English, whoever reads the page."""
+    """The key of a measure's colour, in a saved view or a dashboard: its label in English and in the report's own words,
+    whoever reads the page."""
     with spoken(ENGLISH):
-        return measure_label(report, m)
+        return measure_label(report.own, m)
 
 
 def series_names(report: Report, measures: Iterable[q.Measure]) -> dict[str, str]:

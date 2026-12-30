@@ -147,6 +147,7 @@ def _validate(args: argparse.Namespace) -> int:
 
         unloaded = [f for f in map(ws.file_of, ws.errors) if f and f not in {r.path for r in ws.reports.values()}]
         errors += strict.report_problems(dict.fromkeys([*(r.path for r in ws.reports.values()), *unloaded]))
+        warnings += strict.missing_texts(ws.reports.values()) + strict.same_titles(ws.reports.values())
         wrong, notes, fine = strict.dashboard_problems(args.reports, ws.reports, unloaded)
         errors, warnings = errors + wrong, warnings + notes
         for name in fine:
@@ -237,7 +238,8 @@ def _alert(args: argparse.Namespace) -> int:
         print(f"error  {redact(str(e))}", file=sys.stderr)
         return alerts.CHECK_FAILED
     try:
-        code = alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select,
+        code = alerts.run_alerts(ws.told(i18n.ENGLISH), found,  # as its own words are (docs/how-to/language.md)
+                                 args.state or alerts.STATE_FILE, args.dry_run, args.select,
                                  args.send_people_to)
     except OSError as e:
         print(f"error  the state file: {e}", file=sys.stderr)
@@ -256,7 +258,7 @@ def _readers_alerts(args: argparse.Namespace, ws: Workspace, found: Channels, co
             print(f"warn   --store: {CHANNELS_FILE} has no `people`, so readers set no alert", file=sys.stderr)
         return code
     store_cmd._quiet()
-    check, delivery = reader_alerts_run.run(ws, found, args.reports, url, args.dry_run, args.select, args.send_people_to,
+    check, delivery = reader_alerts_run.run(ws.told(i18n.mailed()), found, args.reports, url, args.dry_run, args.select, args.send_people_to,
                                             args.audit)
     check |= code in (alerts.CHECK_FAILED, alerts.BOTH_FAILED)
     delivery |= code in (alerts.DELIVERY_FAILED, alerts.BOTH_FAILED)

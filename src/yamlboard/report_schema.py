@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import AliasChoices
 
 from yamlboard import rest, schema
+from yamlboard.i18n import LANGUAGES
 from yamlboard.query import OPS
 
 SCHEMA_URL = "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json"
@@ -295,6 +296,7 @@ def build() -> dict[str, Any]:
     defs["Condition"]["anyOf"] = [*given, {"properties": {"no_data": yes}, "required": ["no_data"]}]
     defs["Change"]["anyOf"] = [{"properties": {k: {"not": {"type": "null"}}}, "required": [k]}
                                for k in ("above", "below")]
+    props["translations"]["propertyNames"] = {"enum": list(LANGUAGES)}
     _custom_aggregations(out)
     for model, keys in _EMPTY_IS_DEFAULT.items():
         for key in keys:
