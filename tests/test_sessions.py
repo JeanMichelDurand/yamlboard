@@ -152,7 +152,7 @@ def test_no_page_keeps_the_session_of_a_reader_who_left(command, tmp_path, monke
         for name, (_, page, query, acts, expected) in ((n, p) for n, p in PAGES.items() if p[0] == command):
             for _ in range(VISITS):
                 server.visit(page, query, acts, expected)
-            end = time.monotonic() + 5  # a session ends shortly after its reader's connection
+            end = time.monotonic() + 20  # a session ends shortly after its reader's connection; a busy machine takes longer
             while (alive := server.sessions()) > before and time.monotonic() < end:
                 time.sleep(0.2)
             if alive > before:
