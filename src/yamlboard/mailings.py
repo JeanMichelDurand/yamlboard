@@ -151,6 +151,9 @@ class Rights:
     values: dict[str, tuple[Any, ...]]
 
 
+PASSED_ON = "another account signed in with their address after them"
+
+
 def rights(rules: access.Access, known: Known | None, now: datetime, days: int = SIGN_IN_DAYS) -> Rights | str:
     """The person's rights under ``rules``, or why nothing can be computed for them: a sign-in older than ``days``, say.
     Their roles, and the sign-in name of Entra ID as their email, were kept because ``tenants`` listed their tenant then:

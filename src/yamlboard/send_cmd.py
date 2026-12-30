@@ -135,6 +135,8 @@ class Run:
         are said, and dealt with."""
         sender = self.rights(self.mailings.owner(m.owner))
         if isinstance(sender, str):
+            if self.mailings.passed(m.owner):
+                sender = mailings.PASSED_ON
             self.left(m, "everyone", f"{m.owner.shown}, who sends it, {sender}")
             return None
         shown = self.opened(m, sender)

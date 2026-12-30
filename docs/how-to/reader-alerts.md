@@ -40,7 +40,12 @@ and deletes them.
 
 An alert is left out of a check, and nothing is sent, when its person's rights cannot be known or no longer allow it:
 they have not signed in for 30 days (or [`sign_in_days`](send-dashboards.md#rights-can-be-out-of-date)), `access.yml` refuses
-them, another account has signed in with their address since, or the report is not one they may see. The command says `skip`, and that is not a failure.
+them, another account has signed in with their address since, or the report is not one they may see. The command says `skip`,
+and that is not a failure.
+
+An address belongs to the last account that signed in to the board with it. When it passes to someone else, the alerts of the
+first account stop, until that account signs in again. The board only learns it from a sign-in: until the new person signs in, the
+first account's alerts go on for as long as its last sign-in counts (30 days, or `sign_in_days`).
 
 When the report changes and no longer allows what the alert asks (a filter, a field), the check fails: exit code 1. It is never
 judged on fewer filters than were saved.
@@ -53,7 +58,7 @@ Region*. And:
 | The report no longer allows a filter or a field of it | Once | 1 | Yes |
 | The report is gone, or they may no longer see it | Once. It names the alert, not the report | 0 | No |
 | Its query fails or takes too long: a database that is down | No | 1 | Yes |
-| Their rights are not known, or their address is outside `domains` | No | 0 | No |
+| Their rights are not known, another account has their address now, or it is outside `domains` | No | 0 | No |
 
 Once it is checked again, the note goes; if it stops later, there is a new email. `operations` hears once per report that alerts
 people set cannot be checked, and how many, then that it works again: not whose they are, nor what they watch.

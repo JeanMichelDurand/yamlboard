@@ -19,6 +19,8 @@ from yamlboard.store import Person
 from yamlboard.store_pg import PostgresStore
 
 CLAIM = "1 hour"  # a run that died lets go of what it was sending after as long; one that goes on renews its claim
+ADDRESS = 0x79616D6C  # the first number of the advisory locks on an address: "yaml"
+_OTHERS = "id <> :id AND lower(identity->>'email') = :email"
 _FIELDS = """m.id, m.dashboard, m.name, m.recipients, m.every, m.at_hour, m.on_day, m.done,
   m.due_at AT TIME ZONE 'UTC' AS due, m.tried_at AT TIME ZONE 'UTC' AS tried,
   m.last_tried_at AT TIME ZONE 'UTC' AS last_tried, p.issuer, p.subject, p.email, p.name AS person"""
@@ -43,12 +45,32 @@ class PostgresMailings:
 
     # --- the board
     def signed_in(self, who: Person, reader: access.Reader, at: datetime) -> None:
-        """Unless a later sign-in is known: another browser, still open on an older one, would bring back rights taken since."""
+        """Unless a later sign-in is known: another browser, still open on an older one, would bring back rights taken since.
+
+        An address belongs to the last account that signed in with it. The others lose what their sign-in said, and keep the
+        date from which a new one counts: so it holds when the last account is deleted (``passed``)."""
+        email = (reader.email or "").lower()
         with self._store._work() as conn:
-            conn.execute(text("UPDATE yamlboard_people SET identity = CAST(:identity AS json), "
-                              "signed_in_at = CAST(:at AS timestamp) AT TIME ZONE 'UTC' WHERE id = :id AND "
-                              "(signed_in_at IS NULL OR signed_in_at <= CAST(:at AS timestamp) AT TIME ZONE 'UTC')"),
-                         {"id": self._store._person(conn, who), "identity": mailings.dump_reader(reader), "at": at})
+            if email:  # one sign-in at a time for an address: two would each take it from the other, and wait on each other
+                conn.execute(text("SELECT pg_advisory_xact_lock(:lock, hashtext(:email))"), {"lock": ADDRESS, "email": email})
+            binds = {"id": self._store._person(conn, who), "identity": mailings.dump_reader(reader), "at": at, "email": email}
+            later = conn.execute(text(f"SELECT max(signed_in_at) AT TIME ZONE 'UTC' FROM yamlboard_people WHERE {_OTHERS} AND "
+                                      "signed_in_at > CAST(:at AS timestamp) AT TIME ZONE 'UTC'"), binds).scalar() if email else None
+            conn.execute(text("UPDATE yamlboard_people SET identity = CASE WHEN :passed THEN NULL ELSE CAST(:identity AS json) END, "
+                              "signed_in_at = CAST(:since AS timestamp) AT TIME ZONE 'UTC' WHERE id = :id AND "
+                              "(signed_in_at IS NULL OR signed_in_at < CAST(:at AS timestamp) AT TIME ZONE 'UTC' OR "
+                              "(identity IS NOT NULL AND signed_in_at = CAST(:at AS timestamp) AT TIME ZONE 'UTC'))"),
+                         {**binds, "passed": later is not None, "since": later or at})
+            if email and later is None:
+                conn.execute(text("UPDATE yamlboard_people SET identity = NULL, signed_in_at = CAST(:at AS timestamp) AT TIME ZONE "
+                                  f"'UTC' WHERE {_OTHERS} AND signed_in_at <= CAST(:at AS timestamp) AT TIME ZONE 'UTC'"), binds)
+
+    def passed(self, who: Person) -> bool:
+        """Whether another account signed in with ``who``'s address after them, and they have not signed in since."""
+        with self._store._work() as conn:
+            return bool(conn.execute(text("SELECT identity IS NULL AND signed_in_at IS NOT NULL FROM yamlboard_people "
+                                          "WHERE issuer = :iss AND subject = :sub"),
+                                     {"iss": who.issuer, "sub": who.subject}).scalar())
 
     def sent_by(self, who: Person) -> list[Mailing]:
         return self._list("p.issuer = :iss AND p.subject = :sub", iss=who.issuer, sub=who.subject)

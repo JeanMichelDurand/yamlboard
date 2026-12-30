@@ -18,27 +18,13 @@ from yamlboard import query as q
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
 from yamlboard.engine import TimeLimit, Workspace, error_text, redact
 from yamlboard.mailings import Rights
-from yamlboard.reader_alerts import (
-    ABSENT,
-    CHANGED,
-    GONE,
-    LASTING,
-    PASSED,
-    UNREAD,
-    AlertMail,
-    Kept,
-    StoppedMail,
-    Unchecked,
-)
+from yamlboard.reader_alerts import ABSENT, CHANGED, GONE, LASTING, UNREAD, AlertMail, Kept, StoppedMail, Unchecked
 from yamlboard.schema import Report
 
 if TYPE_CHECKING:
     from yamlboard.mailings_pg import PostgresMailings
     from yamlboard.reader_alerts_pg import PostgresAlerts
     from yamlboard.store import Person
-
-
-_PASSED_ON = "another account signed in with their address after them"
 
 
 @dataclass(frozen=True)
@@ -77,11 +63,8 @@ class Run:
             key = (a.owner.issuer, a.owner.subject)
             if key not in known:
                 known[key] = self.rights(a.owner, now, days)
-            who, was = known[key], a.unchecked
-            if was and was.kind == PASSED and isinstance(who, Rights) and who.known.signed_in <= times.parse_timestamp(was.since):
-                who = _PASSED_ON  # even if the other account is no longer kept: only their own sign-in takes the address back
             seen.append(a)
-            if (found := self.check(a, who, at)) is not None:
+            if (found := self.check(a, known[key], at)) is not None:
                 due.append(found)
             if self.notes and a.unchecked != (now_ := self.stopped.get(a.id)):
                 self.kept.note(a, now_)
@@ -89,24 +72,14 @@ class Run:
         self.send(due)
 
     def rights(self, owner: Person, now: datetime, days: int) -> Rights | str:
-        """With what ``owner``'s alerts are checked, or why not: their address can be someone else's by now, who must not
-        get their rows. As for a dashboard by email, it belongs to the last account that signed in with it."""
-        who = mailings.rights(self.rules, self.people.owner(owner), now, days)
-        if isinstance(who, Rights) and who.known.reader.email and not self.holds(owner, who.known.reader.email):
-            return _PASSED_ON
-        return who
-
-    def holds(self, who: Person, email: str) -> bool:
-        last = self.people.known(email)
-        return last is not None and (last.person.issuer, last.person.subject) == (who.issuer, who.subject)
+        """With what ``owner``'s alerts are checked, or why not. Their address can be someone else's by now, who must not get
+        their rows: it belongs to the last account that signed in with it, as for a dashboard by email."""
+        return mailings.PASSED_ON if self.people.passed(owner) else mailings.rights(self.rules, self.people.owner(owner), now, days)
 
     def stop(self, a: Kept, kind: str, why: str, at: datetime, to: str = "") -> _Due | None:
         """Keep why ``a`` is not checked; the message its person gets the first time, at ``to``, when it will not pass."""
         old = None if self.test_to else a.unchecked  # a test sends what was said already
-        since = times.iso(mailings.clock() if kind == PASSED else at)  # compared with a sign-in: the real time
-        if old and (old.kind == PASSED or kind != PASSED):
-            since = old.since
-        new = Unchecked(kind, why, since, bool(old and old.mailed), bool(old and old.operations))
+        new = Unchecked(kind, why, old.since if old else times.iso(at), bool(old and old.mailed), bool(old and old.operations))
         self.stopped[a.id] = new
         if kind not in LASTING or new.mailed or not to:
             return None
@@ -161,8 +134,8 @@ class Run:
         # What is skipped is not a failure: people leave, and each run would fail for them.
         if isinstance(who, str):
             print(f"skip   {self._name(a)}: {who}")
-            if who == _PASSED_ON:
-                return self.stop(a, PASSED, "another account signed in with your address since. Sign in again with this one", at)
+            if who == mailings.PASSED_ON:
+                return self.stop(a, ABSENT, "another account signed in with your address since. Sign in again with this one", at)
             return self.stop(a, ABSENT, f"your rights were not known. Sign in to the board at least every {people.sign_in_days} "
                              "days", at)
         try:
@@ -247,8 +220,8 @@ class Run:
                 print(f"would send to {d.message.to}: {d.message.subject()}")
                 print("".join(f"    {line}\n" for line in d.message.text().splitlines()), end="")
                 continue
-            if not self.holds(d.alert.owner, d.to):
-                print(f"skip   {self._name(d.alert)}: {_PASSED_ON}")  # while the checks ran
+            if self.people.passed(d.alert.owner):
+                print(f"skip   {self._name(d.alert)}: {mailings.PASSED_ON}")  # while the checks ran
                 continue
             if self.notes and not self.kept.claim(d.alert):
                 continue  # deleted meanwhile, or another run's

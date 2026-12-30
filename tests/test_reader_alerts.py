@@ -22,7 +22,7 @@ from tests.test_send import (  # noqa: F401 — fixtures
     to,
     world,
 )
-from yamlboard import alerts, board, reader_alerts, reader_alerts_run, times
+from yamlboard import alerts, board, mailings_pg, reader_alerts, reader_alerts_run, times
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.engine import Workspace
@@ -159,39 +159,90 @@ def test_who_cannot_be_computed_for_is_not_checked(mine, world, smtp, capsys):  
     assert mine.run() == 0 and len(smtp.sent) == 3
 
 
+@pytest.fixture
+def two(mine, world, smtp):  # noqa: F811
+    """Dan left, and his address is a newcomer's: Dan's rows are not theirs. ``two(name, minutes)`` signs one in, that many
+    minutes after noon."""
+    noon = world.now
+
+    def sign_in(name, minutes):
+        world.now = noon + timedelta(minutes=minutes)
+        who = world.sign_in(person(name, *(["g-all"] if name == "dan" else [])) | {"email": "Dan@example.com"})
+        world.now = noon + timedelta(minutes=max(minutes, 60))
+        return who
+
+    def subjects():
+        assert mine.run() == 0
+        return [m["Subject"] for m in smtp.sent]
+
+    sign_in.subjects = subjects
+    sign_in.dan = sign_in("dan", 0)
+    mine.kept.add(sign_in.dan, "mine", "Dan's", doc(by="region"))
+    return sign_in
+
+
 @pg
-def test_an_address_that_passed_to_someone_else_gets_nothing(mine, world, smtp, capsys):  # noqa: F811
-    """Dan left, and his address is a newcomer's: Dan's rows are not theirs."""
-    now, world.now = world.now, world.now - timedelta(days=10)
-    dan = world.sign_in(person("dan", "g-all"))
-    mine.kept.add(dan, "mine", "Dan's", doc(by="region"))
-    world.now = now
-    new = world.sign_in(person("dan2") | {"email": "Dan@example.com"})
-    mine.kept.add(new, "sales", "New", doc())
-    assert mine.run() == 0 and [(m["To"], m["Subject"]) for m in smtp.sent] == [("dan@example.com", "New")]
-    assert "another account" in capsys.readouterr().out
-    assert [a.unchecked.kind for a in mine.kept.mine(dan)] == [reader_alerts.PASSED] and not mine.kept.mine(new)[0].unchecked
+def test_an_address_that_passed_to_someone_else_gets_nothing(mine, world, two, smtp, capsys):  # noqa: F811
+    mine.kept.add(new := two("dan2", 1), "sales", "New", doc())
+    assert two.subjects() == ["New"] and "another account" in capsys.readouterr().out
+    assert "another account" in mine.kept.mine(two.dan)[0].unchecked.why and not mine.kept.mine(new)[0].unchecked
     world.store.forget(new)  # the newcomer deletes what is kept of them: the address is still not Dan's
-    assert mine.run() == 0 and len(smtp.sent) == 1
-    world.now = now + timedelta(minutes=1)
-    world.sign_in(person("dan", "g-all"))  # he is the last to sign in with it: his again
-    assert mine.run() == 0 and smtp.sent[1]["Subject"] == "Dan's" and "South: 8100" in body(smtp.sent[1])
-    assert not mine.kept.mine(dan)[0].unchecked
+    assert two.subjects() == ["New"]
+    mine.kept.add(two.dan, "mine", "Added since", doc(by="region"))  # in a browser still open
+    two("dan", 0)
+    assert two.subjects() == ["New"]
+    two("dan", 61)  # he is the last to sign in with it: his again
+    assert sorted(two.subjects()) == ["Added since", "Dan's", "New"] and "South: 8100" in body(smtp.sent[1])
+    assert not mine.kept.mine(two.dan)[0].unchecked
 
 
 @pg
-def test_an_address_that_passes_while_the_checks_run_gets_nothing(mine, world, smtp, monkeypatch, capsys):  # noqa: F811
-    dan = world.sign_in(person("dan", "g-all"))
-    mine.kept.add(dan, "mine", "Dan's", doc())
+def test_an_address_that_passes_twice_gets_nothing(world, two):  # noqa: F811
+    two("dan2", 1)
+    assert two.subjects() == []
+    two("dan", 61)  # after that check, and before the next one the newcomer again
+    world.store.forget(two("dan2", 62))
+    assert two.subjects() == []
+
+
+@pg
+def test_an_address_that_passed_is_kept_from_its_first_account_when_its_rights_change(mine, world, two):  # noqa: F811
+    new = two("dan2", 1)
+    assert two.subjects() == []
+    rules = world.folder / "access.yml"
+    before = rules.read_text()
+    rules.write_text(before.replace("example.com", "example.org"))
+    mine.run()
+    rules.write_text(before)
+    world.store.forget(new)
+    assert two.subjects() == []
+
+
+@pg
+def test_an_older_sign_in_noted_late_does_not_take_an_address(world, two):  # noqa: F811
+    """The newcomer's browser was open since before Dan's last sign-in."""
+    two("dan", 5)
+    new = two("dan2", 1)
+    assert two.subjects() == ["Dan's"]
+    people = mailings_pg.PostgresMailings(world.store)
+    assert people.passed(new) and not people.passed(two.dan) and people.known("dan@example.com").person.subject == two.dan.subject
+    world.store.forget(two.dan)
+    assert people.known("dan@example.com") is None
+
+
+@pg
+def test_an_address_that_passes_while_the_checks_run_gets_nothing(mine, world, two, monkeypatch, capsys):  # noqa: F811
     send = reader_alerts_run.Run.send
 
     def late(run, due):
-        world.now += timedelta(minutes=1)
-        world.sign_in(person("dan2") | {"email": "dan@example.com"})
+        world.late = two("dan2", 61)
         send(run, due)
 
-    monkeypatch.setattr(reader_alerts_run.Run, "send", late)
-    assert mine.run() == 0 and not smtp.sent and "another account" in capsys.readouterr().out
+    with monkeypatch.context() as m:
+        m.setattr(reader_alerts_run.Run, "send", late)
+        assert two.subjects() == [] and "another account" in capsys.readouterr().out
+    world.store.forget(world.late)
+    assert two.subjects() == []
 
 
 def change(world, id, **more) -> str:  # noqa: F811

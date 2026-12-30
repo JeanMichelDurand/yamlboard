@@ -352,6 +352,21 @@ def test_each_person_receives_their_own_rows(world, smtp, capsys):
 
 
 @pg
+def test_an_address_that_passed_does_not_go_back_to_its_first_account(world, smtp, capsys):
+    """Ben's address is a newcomer's, who then deletes what is kept of them: Ben's rows are still not for that address."""
+    ana, _ = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben", "g-pay", "g-all"))
+    world.now += timedelta(minutes=1)
+    new = world.sign_in(person("ben2") | {"email": "ben@example.com"})
+    world.store.forget(new)
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com", "ben@example.com"], When())
+    assert world.send() == 3 and to(smtp) == ["ana@example.com", "ops@example.com"]
+    world.now += timedelta(minutes=1)
+    world.sign_in(person("ana2") | {"email": "ana@example.com"})
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
+    assert world.send() == 3 and "ana@example.com" not in to(smtp)[2:] and "another account signed in" in capsys.readouterr().err
+
+
+@pg
 def test_a_weekly_one_goes_each_week(world, smtp):
     ana = world.sign_in(person("ana", "g-all"))
     world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When(Every.WEEK, 7, 0))
