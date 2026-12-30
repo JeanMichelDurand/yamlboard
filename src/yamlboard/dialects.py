@@ -62,6 +62,7 @@ class Dialect:
     reserved = frozenset(_DUCKDB_WORDS.split()) | frozenset(_POSTGRES_WORDS.split())
     has_median = True
     has_functions = False  # whether a report's own ``aggregations`` run here
+    name_bytes: int | None = None  # the longest name of a result's column, where the database has a limit
     timed_dates = False  # whether a DATE column can hold a time of day
 
     @property
@@ -196,6 +197,7 @@ class DuckDB(Dialect):
 class Postgres(Dialect):
     name = "postgresql"
     has_functions = True
+    name_bytes = 63  # a longer one is cut, with a notice nobody sees
     reserved = frozenset(_POSTGRES_WORDS.split())
     # TimescaleDB's own schemas, its chunks among them, are left out too: 50 relations beside a one-hypertable,
     # one-aggregate database (TimescaleDB 2.32.3, 2026-12-24).
@@ -406,6 +408,7 @@ class Oracle(Dialect):
 
     name = "oracle"
     has_functions = True
+    name_bytes = 128  # 12.2 and later; a longer one is an error
     timed_dates = True
 
     def fold(self, ident: str) -> str:

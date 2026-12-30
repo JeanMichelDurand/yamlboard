@@ -747,10 +747,11 @@ def aggregation_problem(report: Report, name: str, result: pd.DataFrame) -> str 
         return f"returned {len(result)} rows, not one: it is not an aggregate"
     returns = report.aggregations[name].returns
     for value in result.iloc[0, 1:]:
-        if value is None or pd.isna(value):  # no row, or nothing to say of them
+        scalar = pd.api.types.is_scalar(value)  # a list is not: ``isna`` would answer for each of its values
+        if scalar and pd.isna(value):  # no row, or nothing to say of them
             continue
         try:
-            number = None if isinstance(value, str | bool) else float(value)
+            number = float(value) if scalar and not isinstance(value, str | bool) else None
         except (TypeError, ValueError):
             number = None
         if number is None:
