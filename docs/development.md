@@ -43,6 +43,15 @@ container: the `nightly` workflow runs its tests once a day on the account in th
 `YAMLBOARD_TEST_SNOWFLAKE_URL`, and passes without testing anything while that secret is not set. The tests drop and
 create a table `yb_orders` in the URL's schema: give them a scratch schema.
 
+The `replicas` tests need two containers of the image behind a proxy, and `YAMLBOARD_TEST_REPLICAS_URL`; CI runs them in a job of
+their own, which also checks `examples/kubernetes` against Kubernetes' schemas:
+
+```bash
+docker build -t yamlboard:test .
+docker compose -f tests/replicas/compose.yml up -d --wait
+YAMLBOARD_TEST_REPLICAS_URL=http://127.0.0.1:8600 uv run pytest tests/test_replicas.py
+```
+
 ## These docs
 
 ```bash

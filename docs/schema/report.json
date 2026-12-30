@@ -172,6 +172,142 @@
       "title": "Alert",
       "type": "object"
     },
+    "AsReader": {
+      "additionalProperties": false,
+      "description": "The signed-in reader a data test runs as: an account, whose rights and values `access.yml` gives, or the values\nthemselves (`values`), as `yamlboard sql -r` takes them. What is written of an account is taken as vouched for by\nits provider.",
+      "oneOf": [
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "email": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "email"
+              ]
+            },
+            {
+              "properties": {
+                "domain": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "domain"
+              ]
+            },
+            {
+              "properties": {
+                "groups": {
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "groups"
+              ]
+            },
+            {
+              "properties": {
+                "roles": {
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "roles"
+              ]
+            }
+          ]
+        },
+        {
+          "properties": {
+            "values": {
+              "minProperties": 1,
+              "type": "object"
+            }
+          },
+          "required": [
+            "values"
+          ]
+        }
+      ],
+      "properties": {
+        "email": {
+          "default": null,
+          "description": "The account's email address, any case",
+          "pattern": "^\\s*[^\\s@]+@[^\\s@]+\\s*$",
+          "patternErrorMessage": "Write an email address",
+          "title": "Email",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domain": {
+          "default": null,
+          "description": "The account's domain; default: the email's",
+          "pattern": "^\\s*@?[^\\s@]+\\s*$",
+          "patternErrorMessage": "Write a domain, such as example.com",
+          "title": "Domain",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groups": {
+          "default": [],
+          "description": "The group object ids of the account",
+          "items": {
+            "type": "string"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "description": "The Entra ID app roles of the account",
+          "items": {
+            "type": "string"
+          },
+          "title": "Roles",
+          "type": "array"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "In place of an account: each reader value the report binds, by name without `reader_`; `[]` for none. `access.yml` is not read",
+          "title": "Values"
+        }
+      },
+      "title": "AsReader",
+      "type": "object"
+    },
     "AxisDef": {
       "description": "A value axis's format (Excel's *Format axis*): its bounds (raw values; none: from the data), a log scale, its\nlabels' units, decimals (none: as the axis picks), and a text before and after them (``$``, `` €``).",
       "properties": {
@@ -643,6 +779,11 @@
         },
         {
           "required": [
+            "sees"
+          ]
+        },
+        {
+          "required": [
             "row_count"
           ]
         },
@@ -702,6 +843,18 @@
           "title": "Accepted Values",
           "type": "object"
         },
+        "sees": {
+          "additionalProperties": {
+            "items": {},
+            "minItems": 1,
+            "type": "array"
+          },
+          "default": {},
+          "description": "Per column, exactly the values it holds: fails on any other value, and on a value listed that no row has. A NULL is another value, unless the list has `null`",
+          "minProperties": 1,
+          "title": "Sees",
+          "type": "object"
+        },
         "row_count": {
           "$ref": "#/$defs/RowCount",
           "default": null,
@@ -713,6 +866,18 @@
           "pattern": "\\S",
           "title": "Expression",
           "type": "string"
+        },
+        "reader": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AsReader"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Run the test as this signed-in reader; without it, a report binding `:reader_` values skips the test"
         }
       },
       "title": "DataTest",
@@ -3212,6 +3377,34 @@
       "description": "A line under the title",
       "title": "Description",
       "type": "string"
+    },
+    "owner": {
+      "default": "",
+      "description": "Who answers for the report, shown under its title to every reader who sees it",
+      "title": "Owner",
+      "type": "string"
+    },
+    "tags": {
+      "default": [],
+      "description": "Words to find it by: the sidebar filters the reports on them, any case",
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "deprecated": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "default": false,
+      "description": "`true`, or a text saying what to use instead: the report shows a warning and goes last in the list. It still opens",
+      "title": "Deprecated"
     },
     "active": {
       "default": true,

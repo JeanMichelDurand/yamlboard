@@ -20,7 +20,7 @@ import pandas as pd
 import yaml
 from sqlalchemy import Engine, make_url
 
-from yamlboard import times
+from yamlboard import refs, times
 from yamlboard.charts import PALETTE
 from yamlboard.dialects import Dialect
 from yamlboard.engine import dialect_of, run
@@ -114,7 +114,8 @@ def _jdbc_postgres(conn: str) -> str:
     options = dict(parse_qsl(query, keep_blank_values=True))
     user, password = options.pop("user", ""), options.pop("password", "")
     safe = "${}"                                       # keep ${VAR} readable for expand_env
-    auth = quote(user, safe=safe) + (":" + quote(password, safe=safe) if password else "")
+    (user, a), (password, b) = refs.mask(user), refs.mask(password)
+    auth = refs.restore(quote(user, safe=safe), a) + (":" + refs.restore(quote(password, safe=safe), b) if password else "")
     url = f"postgresql+psycopg://{auth + '@' if auth else ''}{location}"
     return url + ("?" + urlencode(options) if options else "")
 
