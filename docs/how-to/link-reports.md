@@ -32,7 +32,8 @@ fields:
   and its end: `parameters: {start: day, end: day}` opens it on one day.
 
 The value sent can be another field of the same row, shown or not. The target opens on its own period: when it is short,
-the rows of an older value are not in it, so give the period's parameters too.
+the rows of an older value are not in it, so give the period's parameters too. What the
+reader had chosen in the target on another day does not mix in; once they change something there, their new choices replace it.
 
 The values are links in the detail table, and in the pivot for the field it groups rows by, without a time grain. A click
 opens the target in place in the detail table, in another tab from the pivot. Charts, maps, graphs, dashboards and

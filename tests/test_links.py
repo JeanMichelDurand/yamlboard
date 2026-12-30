@@ -11,7 +11,7 @@ import yaml
 from streamlit.testing.v1 import AppTest
 
 import yamlboard
-from yamlboard import board, links, sort_table, url_state
+from yamlboard import board, links, local_settings, settings, sort_table, url_state
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.dialects import for_name
@@ -99,6 +99,19 @@ def test_a_value_equal_to_the_targets_default_is_written_too():
     s = source({"report": "t", "filters": {"f_string": "v"}, "parameters": {"p": "v"}})
     read = opened(links.href(s, s.field_map["v"].link, to, {"v": "a"}), to)
     assert read.filters == [q.Filter("f_string", "in", ("a",))] and read.params == {"p": "a"}
+
+
+@pytest.mark.parametrize("link", [{"filters": {"f_date": "v"}}, {"parameters": {"a": "v", "b": "v"}}])
+def test_a_link_is_not_mixed_with_what_the_browser_kept(link):
+    """The target's own filters and period, and the link's: none of those the reader left there another day."""
+    s, to = source({"report": "t", **link}, ftype="date"), with_parameters("date", ranges=[{"start": "a", "end": "b"}])
+    kept = settings.dumps(settings.export({"report": to.name, "t:filters": [q.Filter("f_string", "in", ("us",))], "t:period:a": "last_day",
+                          "t:chart": "bar"}, {"t": to}))
+    address = dict(parse_qsl(links.href(s, s.field_map["v"].link, to, {"v": date(2026, 3, 1)})[1:]))
+    keys, _ = local_settings.restored_keys(kept, {"t": to}, set(address))
+    assert keys == {"t:chart": "bar"}
+    keys, _ = local_settings.restored_keys(kept, {"t": to}, set())
+    assert {"t:filters", "t:period:a", "t:chart"} <= set(keys)
 
 
 def with_parameters(ftype, **more):

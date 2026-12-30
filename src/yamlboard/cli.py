@@ -36,7 +36,7 @@ from yamlboard import (
 )
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
-from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run
+from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run, without_reader_values
 from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, FieldType, Report, ReportError, load_report, load_reports
 from yamlboard.sources import engine_at, notes_of
 
@@ -256,6 +256,12 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
     return _problems(errors, warnings, args.format)
 
 
+def _said(e: Exception, who: data_tests.Seen | None) -> str:
+    """An error for a CI log: no secret of the URL, and no reader value that the database quotes."""
+    values = [v for given in (who.values.values() if who else ()) for v in given]
+    return without_reader_values(redact(str(e)), {f"{q.READER_BIND}{i}": v for i, v in enumerate(values)})
+
+
 def _refused(engine: Engine, report: Report, check: data_tests.Check, who: data_tests.Seen) -> tuple[bool, str]:
     """The verdict of a test whose reader the board refuses. The SQL runs when the report binds reader values."""
     if not data_tests.shows_nothing(check):
@@ -279,6 +285,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                 print(f"SKIP   {report.id}  {len(tests)} tests not run: it binds reader values (row-level security)")
                 warnings.append((report.path, f"report {report.id!r}: data tests skipped, the report binds reader values"))
                 continue
+            who = None
             try:
                 # access.yml is read only for a test that names an account; a broken one fails that test, with its reason
                 who = data_tests.seen(reader, report, None if reader.values else access.load(args.reports)) if reader else None
@@ -293,7 +300,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                 whose = f"tests as {reader.label}: " if reader else ""
                 if reader:
                     print(f"FAIL   {report.id}  {whose}not run")
-                errors.append((report.path, f"report {report.id!r}: {whose}{redact(str(e))}"))
+                errors.append((report.path, f"report {report.id!r}: {whose}{_said(e, who)}"))
                 continue
             for c in checks:
                 ran += 1
@@ -305,7 +312,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                     else:
                         ok, detail = data_tests.verdict(c, int(run(engine, c.statement).iloc[0, 0]))
                 except Exception as e:  # noqa: BLE001 — a query that fails is a failed test, with its reason
-                    ok, detail = False, f"error: {redact(str(e))}"
+                    ok, detail = False, f"error: {_said(e, who)}"
                 print(f"{'PASS' if ok else 'FAIL'}   {report.id}  {c.label}  ({detail})")
                 if not ok:
                     errors.append((report.path, f"report {report.id!r}: test {c.label}: {detail}"))

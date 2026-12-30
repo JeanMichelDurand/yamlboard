@@ -535,3 +535,14 @@ def test_the_run_log_of_a_query_that_fails_masks_reader_values(url, sql, caplog)
 def test_a_short_reader_value_is_masked_alone_in_an_error():
     said = engine.without_reader_values("no 'a' in table a_b, at 12:1", {"yb_r_x_0": "a", "yb_r_x_1": 1, "p": "table"})
     assert said == "no '<reader value>' in table a_b, at 12:<reader value>"
+
+
+def test_a_data_test_that_fails_does_not_print_a_reader_value(tmp_path, capsys):
+    (tmp_path / "datasources.yml").write_text("default: 'duckdb:///:memory:'\n")
+    (tmp_path / "r.yml").write_text(yaml.safe_dump({
+        "id": "r", "title": "R", "sql": "select 1 as n where 1 in (:reader_regions)", "fields": [{"name": "n", "type": "integer"}],
+        "tests": [{"row_count": {"min": 0}, "reader": {"values": {"regions": ["north-7"]}}}]}))
+    from yamlboard.cli import main
+    assert main(["test", str(tmp_path)]) == 1
+    said = "".join(capsys.readouterr())
+    assert "<reader value>" in said and "north-7" not in said

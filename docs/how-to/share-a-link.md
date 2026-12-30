@@ -36,4 +36,5 @@ A link never carries a reader's [row-level security](../concepts/row-level-secur
 the reader's sign-in. A `reader_…` name in the address is ignored, and a filter in a link only narrows the rows the
 reader may see: a link opened by someone else shows that person's own rows.
 
-The browser also keeps each report's choices in local storage. A setting in the link wins over the stored one.
+The browser also keeps each report's choices in local storage. A link that sets a filter, a period or a
+parameter wins over all the stored ones: what it does not set is as the report opens.

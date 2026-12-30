@@ -155,7 +155,8 @@ def href(report: Report, link: LinkDef, target: Report, row: Mapping[str, Any]) 
     the target would refuse it or filter on another one, or a value the link needs is not in ``row``.
 
     The target keeps its view's filters on its other fields. What the address says is written whole, even where it is the
-    target's default: the browser may hold other settings of that report, which an address wins over."""
+    target's default: the browser may hold other settings of that report, and one filter, period or parameter in the
+    address keeps all of those out (``local_settings.restored_keys``)."""
     fields, params = target.field_map, target.param_map
     try:
         mine = [_filter(fields[name], _own(report.field_map[source], row[source]))

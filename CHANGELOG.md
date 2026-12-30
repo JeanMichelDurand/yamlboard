@@ -73,6 +73,8 @@
   `docs/how-to/verify-release.md`. The wheel and the source archive are attached to the GitHub release again.
 
 ### Fixed
+- A link with a filter, a period or a parameter opened the report mixed with the other filters and periods that the browser
+  had kept from an earlier visit. It now opens as the person who copied it saw it.
 - `yamlboard validate`, `check` and `test` say that nothing was checked when they are given a report's file in place of its
   folder. They ended with no error and no word.
 - On a board with rights, a dashboard's filters and colours on a field that only charts hidden from the reader have are
@@ -84,8 +86,8 @@
   MariaDB, Oracle and SQL Server: one more round trip a query. A query cut while it runs still fails, and is not run twice.
 
 ### Security
-- **When a query failed, the run log held the reader's row-level security values**, such as their email or their region,
-  in the text of the error; they are written `<reader value>` there too. What the reader sees was not affected. Logs written by
+- **When a query failed, the run log held the reader's row-level security values**, such as their region or an email
+  bound in the SQL, in the text of the error; they are written `<reader value>` there too, and in what `yamlboard test` prints. What the reader sees was not affected. Logs written by
   older versions still hold them: who reads those logs, or a copy made with `yamlboard fetch`, can see them.
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
 
