@@ -30,7 +30,8 @@ def _mailing(r: Row) -> Mailing:
 
 
 def _known(r: Row) -> Known:
-    return Known(Person(r.issuer, r.subject, r.email or None, r.name), mailings.load_reader(r.identity), r.signed_in)
+    reader = mailings.load_reader(r.identity)
+    return Known(Person(r.issuer, r.subject, reader.email, r.name), reader, r.signed_in)
 
 
 class PostgresMailings:
@@ -143,8 +144,8 @@ class PostgresMailings:
                           "tried_at = NULL, claimed_at = NULL, claimed_by = NULL WHERE true", m, due=after)
 
     def known(self, email: str) -> Known | None:
-        """Who last signed in with this address."""
-        return self._who("lower(email) = :email", email=email.lower())
+        """Whose last sign-in has this address: the rights kept came with it. Not the column ``email``, which a visit writes."""
+        return self._who("lower(identity->>'email') = :email", email=email.lower())
 
     def owner(self, who: Person) -> Known | None:
         return self._who("issuer = :iss AND subject = :sub", iss=who.issuer, sub=who.subject)
@@ -152,7 +153,7 @@ class PostgresMailings:
     def _who(self, where: str, **binds: object) -> Known | None:
         with self._store._work() as conn:
             row = conn.execute(text(
-                "SELECT issuer, subject, email, name, identity::text AS identity, signed_in_at AT TIME ZONE 'UTC' AS signed_in "
+                "SELECT issuer, subject, name, identity::text AS identity, signed_in_at AT TIME ZONE 'UTC' AS signed_in "
                 f"FROM yamlboard_people WHERE {where} AND identity IS NOT NULL AND signed_in_at IS NOT NULL "
                 "ORDER BY signed_in_at DESC LIMIT 1"), binds).first()
         return _known(row) if row else None

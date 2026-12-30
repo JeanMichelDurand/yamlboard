@@ -231,8 +231,9 @@ def _visit(signed: Mapping[str, Any], who: access.Reader) -> None:
     if st.session_state.get(VISITED) == person() or (kept := storage()) is None:
         return
     try:
-        kept.visit(person())
-        if (sends_dashboards() is not None or posts_to()) and (at := mailings.signed_in_at(signed)) is not None:
+        at = mailings.signed_in_at(signed)
+        kept.visit(person(), at)
+        if (sends_dashboards() is not None or posts_to()) and at is not None:
             asked_mailings(kept).signed_in(person(), who, at)
     except store.StoreError:
         return  # the next run tries again; the page says what is not kept

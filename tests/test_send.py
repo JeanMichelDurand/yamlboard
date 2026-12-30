@@ -301,9 +301,13 @@ class World:
     def sign_in(self, claims) -> Person:
         who = self.rules.reader(claims)
         p = Person(claims["iss"], claims["sub"], who.email, claims["name"], self.rules.profile_of(who))
-        self.store.visit(p)
-        self.kept.signed_in(p, who, self.now)
+        self.open(p, who, self.now)
         return p
+
+    def open(self, p, who, at) -> None:
+        """Open the board in a browser that signed in at ``at``."""
+        self.store.visit(p, at)
+        self.kept.signed_in(p, who, at)
 
     def send(self, *options) -> int:
         return main(["send", str(self.folder), "--log-dir", str(self.folder.parent / "logs"), *options])
@@ -411,6 +415,28 @@ def test_an_older_browser_does_not_bring_rights_back(world, smtp):
     assert known.signed_in == NOW and known.reader.groups == {"g-all"}
     world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
     assert world.send() == 0 and "Pay" not in body(smtp.sent[0])
+
+
+@pg
+def test_an_older_browser_does_not_bring_an_address_back(world, smtp):
+    """An address can pass to someone else: today's rights never go to the one of an earlier sign-in."""
+    old = person("cat") | {"email": "cat.old@example.com", "name": "Cat before"}
+    new = person("cat", "g-all") | {"email": "cat.new@example.com"}
+    world.now = NOW - timedelta(days=20)
+    first = world.sign_in(old)
+    world.now = NOW
+    cat = world.sign_in(new)
+    world.open(first, world.rules.reader(old), NOW - timedelta(days=20))
+    assert world.kept.known("cat.old@example.com") is None
+    known = world.kept.known("cat.new@example.com")
+    assert known.reader.groups == {"g-all"} and known.person.email == "cat.new@example.com"
+    assert [p.name for p, _ in world.store.people("cat.new@example.com")] == [cat.name]
+    assert world.store.people("cat.old@example.com") == []
+    ana = world.sign_in(person("ana", "g-all"))
+    world.kept.ask(ana, FILE, "Week", ["cat.old@example.com", "cat.new@example.com"], When())
+    assert world.send() == 3 and to(smtp) == ["cat.new@example.com", "ops@example.com"]
+    world.store.visit(first)  # a token without a date
+    assert world.kept.known("cat.old@example.com") is None and world.kept.known("cat.new@example.com")
 
 
 @pg
