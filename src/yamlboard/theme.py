@@ -12,9 +12,12 @@ from __future__ import annotations
 import functools
 import math
 import os
+import re
+import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from xml.parsers import expat
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -57,6 +60,12 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+def _said(value: Any) -> Any:
+    if isinstance(value, str) and not value.strip():
+        raise ValueError("empty: write it, or leave the key out")
+    return value
+
+
 class Side(_Strict):
     """The light or the dark side: a colour left out is yamlboard's."""
 
@@ -66,6 +75,11 @@ class Side(_Strict):
     panels: str | None = Field(None, description="The sidebar, the inputs and the table headers")
     text: str | None = Field(None, description="The text")
     charts: tuple[str, ...] = Field((), description="The charts' series, in order")
+
+    @field_validator("logo", mode="before")
+    @classmethod
+    def _named(cls, v: Any) -> Any:
+        return _said(v)
 
     @field_validator("primary", "background", "panels", "text", mode="before")
     @classmethod
@@ -79,11 +93,16 @@ class Side(_Strict):
 
 
 class Theme(_Strict):
-    title: str = Field("yamlboard", min_length=1, description="The browser tab's title, and the sidebar's")
+    title: str = Field("yamlboard", description="The browser tab's title, and the sidebar's")
     logo: str | None = Field(None, description="An image beside the file: at the top of the sidebar")
     icon: str | None = Field(None, description="An image beside the file: the browser tab's icon")
     light: Side | None = Field(None, description="The light side")
     dark: Side | None = Field(None, description="The dark side")
+
+    @field_validator("title", "logo", "icon", mode="before")
+    @classmethod
+    def _named(cls, v: Any) -> Any:
+        return _said(v)
 
     @field_validator("light", "dark", mode="before")
     @classmethod
@@ -116,7 +135,7 @@ def find(folder: str | Path) -> Path | None:
 
 
 def load(path: str | Path) -> Theme:
-    """The theme of a file, its images as absolute paths."""
+    """The theme of a file, each of its images as Streamlit takes it: an absolute path, or the text of an SVG."""
     path = Path(path)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -138,14 +157,80 @@ def load(path: str | Path) -> Theme:
     return theme.model_copy(update=images | sides)
 
 
+# --- images -----------------------------------------------------------------------------------------------------
+
+
 def _image(path: Path, key: str, name: str) -> str:
-    """The image ``name`` beside the theme. A file only: an address would have each reader's browser call another host."""
-    file = path.parent / name
-    if file.suffix.lower() not in IMAGES:
-        raise ThemeError(f"{path}: {key}: {name!r} is not an image file ({', '.join(IMAGES)})")
+    """The image ``name`` beside the theme, checked: Streamlit fails every page on one it cannot read. A file only: an
+    address would have each reader's browser call another host. Under the theme's folder, links followed: the logo shows
+    before sign-in."""
+    folder, file = path.parent.resolve(), (path.parent / name).resolve()
+    where = f"{path}: {key}"
+    if Path(name).suffix.lower() not in IMAGES:
+        raise ThemeError(f"{where}: {name!r} is not an image file ({', '.join(IMAGES)})")
+    if not file.is_relative_to(folder):
+        raise ThemeError(f"{where}: {name!r} is outside the theme's folder: put the image beside the theme")
     if not file.is_file():
-        raise ThemeError(f"{path}: {key}: no file {name!r} beside the theme")
-    return str(file.resolve())
+        raise ThemeError(f"{where}: no file {name!r} beside the theme")
+    try:
+        return _svg(file.read_bytes()) if Path(name).suffix.lower() == ".svg" else _bitmap(file)
+    except (OSError, ValueError) as e:
+        raise ThemeError(f"{where}: {name!r} cannot be used: {e}") from e
+
+
+def _bitmap(file: Path) -> str:
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(file) as image:
+            image.load()
+    except UnidentifiedImageError:
+        raise ValueError("this is no image") from None
+    except (SyntaxError, Image.DecompressionBombError) as e:  # what PIL says of a broken file, and of a huge one
+        raise ValueError(str(e)) from e
+    return str(file)
+
+
+_SVG, _XLINK = "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink"
+_URL = re.compile(r"url\(\s*[\"']?\s*([^\"')\s]*)", re.IGNORECASE)
+
+
+def _svg(data: bytes) -> str:
+    """The SVG written again: Streamlit 1.64.0 takes one only in UTF-8 that starts with ``<svg`` or ``<?xml``, when many
+    tools put a comment, a DOCTYPE or a byte order mark first. An entity is refused before it is expanded, and so is what
+    points outside the file."""
+    def entity(*_: Any) -> None:
+        raise ValueError("it declares entities: export it again without them (a plain SVG)")
+
+    try:
+        parser = expat.ParserCreate()
+        parser.EntityDeclHandler = entity
+        parser.Parse(data, True)
+        root = ET.fromstring(data)
+        if root.tag != f"{{{_SVG}}}svg":
+            raise ValueError(f'this is no SVG: its root is not <svg xmlns="{_SVG}">')
+        for element in root.iter():
+            _inside(element)
+        ET.register_namespace("", _SVG)
+        ET.register_namespace("xlink", _XLINK)
+        return ET.tostring(root, encoding="unicode").strip()
+    except (expat.ExpatError, ET.ParseError, LookupError) as e:  # LookupError: an encoding Python does not know
+        raise ValueError(f"this is no SVG: {e}") from e
+    except RecursionError:
+        raise ValueError("its elements are nested too deep") from None
+
+
+def _inside(element: ET.Element) -> None:
+    """Refuses an element that runs a script or points outside the file."""
+    if not isinstance(element.tag, str):  # a comment
+        return
+    if element.tag.endswith("}script"):
+        raise ValueError("it holds a script")
+    css = element.text or "" if element.tag.endswith("}style") else ""
+    links = [v for k, v in element.attrib.items() if k.rpartition("}")[2] in ("href", "src")]
+    links += [u for text in (css, *element.attrib.values()) for u in _URL.findall(text)]
+    if "@import" in css.lower() or any(not v.strip().lower().startswith(("#", "data:")) for v in links):
+        raise ValueError("it points outside the file: embed what it uses")
 
 
 # --- contrast ---------------------------------------------------------------------------------------------------

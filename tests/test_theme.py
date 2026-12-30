@@ -51,7 +51,7 @@ def test_a_theme_reaches_streamlit_and_the_charts(write):
     env = theme.variables(t)
     assert env["STREAMLIT_THEME_LIGHT_PRIMARY_COLOR"] == "#0f766e" and env["STREAMLIT_THEME_DARK_PRIMARY_COLOR"] == "#5eead4"
     assert env["STREAMLIT_THEME_DARK_BACKGROUND_COLOR"] == "#0E1117" and "STREAMLIT_THEME_BASE" not in env
-    assert t.logo_of("light").endswith("logo.svg") and t.logo_of("dark").endswith("night.svg")
+    assert "#0f766e" in t.logo_of("light") and "#ccfbf1" in t.logo_of("dark")
     light = t.series("light")
     assert light[:2] == ["#0f766e", "#c2410c"] and "#2A78D6" in light and len(light) <= 8
     assert "#EB6834" not in light  # too near the theme's own orange
@@ -80,6 +80,88 @@ def test_a_wrong_theme_says_what_is_wrong(write, text, why):
     with pytest.raises(theme.ThemeError, match="theme.yml") as e:
         theme.load(write(text))
     assert why in str(e.value)
+
+
+SHAPE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>'
+
+
+def _streamlit_reads(image):
+    """What st.logo does with an image: it raises on one it cannot read."""
+    from streamlit.elements.lib.image_utils import image_to_url
+    from streamlit.elements.lib.layout_utils import LayoutConfig
+
+    return image_to_url(image, layout_config=LayoutConfig(width="content"), clamp=False, channels="RGB", output_format="auto",
+                        image_id="logo")
+
+
+@pytest.mark.parametrize("data", [
+    SHAPE.encode(), b'<?xml version="1.0"?>' + SHAPE.encode(), f"<!-- Generator: a tool -->\n{SHAPE}".encode(),
+    b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + SHAPE.encode(),
+    SHAPE.encode("utf-8-sig"), f"\n\n{SHAPE}".encode(), SHAPE.encode("utf-16"),
+    '<?xml version="1.0" encoding="iso-8859-1"?><svg xmlns="http://www.w3.org/2000/svg"><title>é</title></svg>'.encode("latin-1"),
+    b'<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:rect width="8" height="8"/></s:svg>',
+    SHAPE.replace("<rect", '<linearGradient id="g"/><rect fill="url(#g)"').encode(),
+])
+@pytest.mark.parametrize("name", ["logo.svg", "LOGO.SVG"])
+def test_an_svg_as_tools_write_them_reaches_streamlit(write, tmp_path, data, name):
+    path = write(f"logo: {name}")
+    (tmp_path / name).write_bytes(data)
+    url = _streamlit_reads(theme.load(path).logo_of("light"))
+    assert url.startswith("data:image/svg+xml;base64,")
+    import base64
+    import xml.etree.ElementTree as ET
+
+    assert ET.fromstring(base64.b64decode(url.partition(",")[2])).tag == "{http://www.w3.org/2000/svg}svg"
+
+
+@pytest.mark.parametrize(("name", "data", "why"), [
+    ("logo.png", b"not an image", "no image"), ("logo.jpg", b"", "no image"), ("logo.png", SHAPE.encode(), "no image"),
+    ("logo.svg", b"", "no SVG"), ("logo.svg", b"\xe9\xe9", "no SVG"), ("logo.svg", SHAPE.replace("rect", "ré ct").encode("latin-1"), "no SVG"),
+    ("logo.svg", b"<html/>", "no SVG"), ("logo.svg", b"<svg/>", "no SVG"), ("logo.svg", SHAPE[:-6].encode(), "no SVG"),
+    ("logo.svg", b'<!DOCTYPE svg [<!ENTITY a "b">]>' + SHAPE.encode(), "entities"),
+    ("logo.svg", b'<!DOCTYPE svg [<!ENTITY a SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg">&a;</svg>', "entities"),
+    ("logo.svg", SHAPE.replace("<rect", '<image href="https://example.com/a.png"/><rect').encode(), "outside"),
+    ("logo.svg", SHAPE.replace("<rect", '<rect fill="url(https://example.com/a)"').encode(), "outside"),
+    ("logo.svg", SHAPE.replace("<rect", "<style>@import 'a.css';</style><rect").encode(), "outside"),
+    ("logo.svg", SHAPE.replace("<rect", "<script>x</script><rect").encode(), "script"),
+])
+def test_an_image_that_would_fail_every_page_is_refused(write, tmp_path, name, data, why):
+    path = write(f"logo: {name}")
+    (tmp_path / name).write_bytes(data)
+    with pytest.raises(theme.ThemeError, match=why) as e:
+        theme.load(path)
+    assert name in str(e.value)
+
+
+@pytest.mark.parametrize("kind", ["PNG", "JPEG", "WEBP", "GIF"])
+def test_a_bitmap_is_read_whole(write, tmp_path, kind):
+    from PIL import Image
+
+    name = f"logo.{kind.lower()}"
+    path = write(f"logo: {name}")
+    Image.effect_noise((64, 64), 90).convert("RGB").save(tmp_path / name, kind)
+    assert theme.load(path).logo_of("light") == str((tmp_path / name).resolve())
+    (tmp_path / name).write_bytes((tmp_path / name).read_bytes()[:200])  # cut short
+    with pytest.raises(theme.ThemeError, match="logo"):
+        theme.load(path)
+
+
+def test_an_image_stays_in_the_folder_of_the_theme(write, tmp_path):
+    (tmp_path / "in").mkdir()
+    (tmp_path / "secret.svg").write_text(SHAPE)
+    (tmp_path / "in" / "real.svg").write_text(SHAPE)
+    (tmp_path / "in" / "out.svg").symlink_to(tmp_path / "secret.svg")
+    (tmp_path / "in" / "near.svg").symlink_to("real.svg")  # as Kubernetes mounts a ConfigMap
+    for name in ("../secret.svg", str(tmp_path / "secret.svg"), "out.svg"):
+        with pytest.raises(theme.ThemeError, match="outside"):
+            theme.load(write(f"logo: {name}", "in/theme.yml"))
+    assert theme.load(write("logo: near.svg", "in/theme.yml")).logo_of("light").startswith("<svg")
+
+
+@pytest.mark.parametrize("text", ['title: "  "', 'title: ""', 'logo: ""', 'icon: " "', 'dark: {logo: ""}'])
+def test_an_empty_text_is_refused(write, text):
+    with pytest.raises(theme.ThemeError, match="empty"):
+        theme.load(write(text))
 
 
 def test_contrasts_that_are_too_low_are_named(write):

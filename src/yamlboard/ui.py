@@ -37,8 +37,9 @@ def icon(name: str, label: str, count: int = 0) -> str:
     return f":material/{name}:{f' {count}' if count else ''} *{label}*"
 
 
-def logo(path: str) -> None:
-    st.logo(path, size="large", icon_image=path)
+def logo(image: str) -> None:
+    """``image``: a path, or the text of an SVG."""
+    st.logo(image, size="large", icon_image=image)
     st.html(LOGO_CSS)
     st.html(NAME_CSS)
 

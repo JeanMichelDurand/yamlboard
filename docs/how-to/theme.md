@@ -62,7 +62,10 @@ chart colours can be told apart.
 
 ## What it does not do
 
-- No address for an image: each reader's browser would call that host.
+- No address for an image: each reader's browser would call that host. The files stay in the folder of `theme.yml` or
+  under it: the logo shows before sign-in.
+- An SVG that holds a script, declares entities or points outside its file is refused, and so is an image that does not
+  read: `yamlboard validate` says so.
 - `yamlboard dev`, `yamlboard lite` and the messages of alerts keep yamlboard's look.
 - Streamlit's own options still win: a `STREAMLIT_THEME_*` variable or a `--theme.*` option
   ([Streamlit's list](https://docs.streamlit.io/develop/concepts/configuration/theming)), which also set fonts and corners.

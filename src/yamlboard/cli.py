@@ -516,7 +516,7 @@ def _theme(env: dict[str, str], args: argparse.Namespace) -> None:
         raise SystemExit(f"yamlboard: {e}") from e
     for w in theme.warnings(found):
         print(f"yamlboard: warning: {path}: {w}", file=sys.stderr)
-    env[theme.VAR] = str(path.resolve())
+    env[theme.VAR] = str(path.absolute())  # links not followed: its images are looked for beside this one
 
 
 def _no_edit(reports: str | None) -> str | None:
