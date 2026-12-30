@@ -116,7 +116,7 @@ def test_a_draft_with_a_link_to_another_report(folder):
 
 
 def test_a_saved_report_runs_and_returns_no_row(folder):
-    tools = Folder(folder)
+    tools = Folder(folder, database=True)
     before = digest(folder.parent)
     got = tools.check_report("sales.yml")
     assert (got["command"], got["ok"]) == ("check", True)
@@ -131,13 +131,13 @@ def test_a_saved_report_runs_and_returns_no_row(folder):
 
 def test_another_report_s_mistake_is_not_this_one_s(folder):
     (folder / "bad.yml").write_text("id: bad\n", "utf-8")
-    assert Folder(folder).check_report("sales.yml")["ok"]
+    assert Folder(folder, database=True).check_report("sales.yml")["ok"]
 
 
 def test_the_parameters_of_a_report(folder):
     (folder / "sales.yml").write_text(REPORT.replace("from orders", "from orders where amount > :low") +
                                       "parameters:\n  - {name: low, type: integer, required: true}\n", "utf-8")
-    tools = Folder(folder)
+    tools = Folder(folder, database=True)
     assert not tools.check_report("sales.yml")["ok"]
     assert tools.check_report("sales.yml", {"low": 0})["ok"]
     (p,) = tools.check_report("sales.yml", {"low": 0, "hgh": 1})["problems"]
@@ -146,8 +146,96 @@ def test_the_parameters_of_a_report(folder):
 
 def test_without_a_database_nothing_runs(folder, monkeypatch):
     monkeypatch.setattr("yamlboard.engine.execute", lambda *a: pytest.fail("a statement was run"))
-    got = Folder(folder, database=False).check_report("sales.yml")
+    got = Folder(folder).check_report("sales.yml")
     assert (got["command"], got["ok"]) == ("validate", True)
+
+
+# --- what a query written to get at the data gets ------------------------------
+
+PIVOT = "(pivot (select who || '=' || region as c from orders) on c using count(*))"
+
+
+def said_of(folder, sql, fields="{name: n}") -> tuple[dict, str]:
+    """What check_report says of a report with this SQL, and that text without the SQL's own words."""
+    body = "".join(f"  {line}\n" for line in sql.split("\n"))
+    (folder / "sales.yml").write_text(f"id: sales\ntitle: S\nsql: |\n{body}result_columns:\n  - {fields}\n", "utf-8")
+    got = Folder(folder, database=True).check_report("sales.yml")
+    return got, json.dumps(got, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("sql", [
+    f"select zz as n from {PIVOT}", f"select * from {PIVOT}", "select zz as n from read_csv('{file}', header=true, delim='|')",
+    "select * from read_csv('{file}', header=true, delim='|')",
+    "select zz as n from (pivot (select content as c from read_text('{file}')) on c using count(*))",
+    "select error(who) as n from orders", "select cast(who as integer) as n from orders"])
+def test_an_error_does_not_quote_the_data(folder, sql):
+    file = folder.parent / ".env"
+    file.write_text("Zoe 4711=Secretland|b\n1|2\n", "utf-8")
+    got, said = said_of(folder, sql.replace("{file}", file.as_posix()))
+    assert not any(w in said for w in ("Zoe", "4711", "Secretland")), said
+    if "zz" in sql:
+        assert "zz" in got["problems"][0]["message"], "the author's own word is kept"
+
+
+def test_the_columns_that_the_sql_names_are_given(folder):
+    got, _ = said_of(folder, "select amount, region from orders")
+    assert got["problems"][0]["allowed"] == ["amount", "region"]
+
+
+@pytest.mark.db("postgres")
+@pytest.mark.parametrize("kind", ["regclass", "regtype", "regproc", "regrole"])
+def test_postgresql_does_not_quote_the_data(folder, kind):
+    url = os.environ["YAMLBOARD_TEST_PG_URL"]
+    engine = create_engine(url)
+    try:
+        with engine.begin() as con:
+            con.execute(text("drop table if exists yb_mcp_people"))
+            con.execute(text("create table yb_mcp_people as select 'zoe4711' as who"))
+        (folder / "datasources.yml").write_text(f"default: {json.dumps(url)}\n", "utf-8")
+        got, said = said_of(folder, f"select 1 as n from yb_mcp_people where who::{kind} is not null")
+        assert not got["ok"]
+        assert "4711" not in said
+        assert "zoe" not in said
+        got, said = said_of(folder, "select whoo as n from yb_mcp_people")
+        assert "whoo" in said
+    finally:
+        with engine.begin() as con:
+            con.execute(text("drop table if exists yb_mcp_people"))
+        engine.dispose()
+
+
+def test_a_report_that_is_not_one_query_does_not_run(folder):
+    before = digest(folder.parent)
+    file = folder.parent / "dump.csv"
+    got, _ = said_of(folder, f"select 1 as n) yb_base; copy (select * from orders) to '{file.as_posix()}'; "
+                             "create table made as select 1 as n; select * from (select 1 as n")
+    assert not got["ok"]
+    assert [(p["key"], p["line"]) for p in got["problems"]] == [("sql", 3)]
+    assert not file.exists()
+    after = digest(folder.parent)
+    assert {k for k in after if after[k] != before.get(k)} == {"reports/sales.yml"}
+
+
+def test_a_source_that_is_not_one_query_does_not_run(folder, monkeypatch):
+    monkeypatch.setattr("yamlboard.engine.execute", lambda *a: pytest.fail("a statement was run"))
+    monkeypatch.setattr("yamlboard.engine.run", lambda *a, **k: pytest.fail("a statement was run"))
+    (folder / "sales.yml").write_text(
+        "id: sales\ntitle: S\nsql: select n from s\nresult_columns:\n  - {name: n}\nsources:\n  s:\n    datasource: default\n"
+        "    sql: select 1 as n) x; drop table orders; select * from (select 1 as n\n", "utf-8")
+    (p,) = Folder(folder, database=True).check_report("sales.yml")["problems"]
+    assert (p["key"], p["line"]) == ("sources.s.sql", 9)
+
+
+def test_with_the_database_the_tool_is_not_declared_read_only(folder):
+    mcp = pytest.importorskip("mcp")
+
+    async def talk():
+        async with mcp.Client(mcp_server.server(Folder(folder, database=True))) as client:
+            return (await client.list_tools()).tools
+
+    hints = {t.name: t.annotations.read_only_hint for t in asyncio.run(talk())}
+    assert not hints.pop("check_report")
+    assert all(hints.values())
 
 
 # --- it stays in the folder ----------------------------------------------------
@@ -155,6 +243,7 @@ def test_without_a_database_nothing_runs(folder, monkeypatch):
 
 @pytest.mark.parametrize("name", [
     "../out.yml", "sub/../../out.yml", "/etc/x.yml", "..\\out.yml", "C:\\x.yml", "C:x.yml", "a\0.yml", "datasources.yml", "access.yaml",
+    "Datasources.yml", "ACCESS.yml", "Board.yaml", "CHANNELS.yml",
     ".git/x.yml", "x.txt", "", "sub/.hidden.yml"])
 def test_a_path_out_of_the_folder_is_refused(folder, name):
     (folder.parent / "out.yml").write_text(REPORT, "utf-8")
@@ -255,6 +344,7 @@ def test_what_the_protocol_offers_and_an_unexpected_failure(folder, monkeypatch)
     tools, fine, wrong, broken = asyncio.run(talk())
     assert [t.name for t in tools] == ["list_reports", "report_schema", "read_report", "check_draft", "check_report"]
     assert all(t.annotations.read_only_hint and t.description for t in tools)
+    assert "does not run it" in tools[-1].description
     assert json.loads(fine.content[0].text)["ok"]
     assert wrong.is_error
     assert "must be in the reports folder" in wrong.content[0].text
@@ -262,17 +352,19 @@ def test_what_the_protocol_offers_and_an_unexpected_failure(folder, monkeypatch)
     assert "ZeroDivisionError" in broken.content[0].text
 
 
-def test_the_command_over_standard_input_and_output(folder):
+@pytest.mark.parametrize(("more", "ran"), [([], "validate"), (["--database"], "check")])
+def test_the_command_over_standard_input_and_output(folder, more, ran):
     mcp, stdio = pytest.importorskip("mcp"), pytest.importorskip("mcp.client.stdio")
     env = {k: v for k, v in os.environ.items() if k != "YAMLBOARD_AUDIT"}
-    command = mcp.StdioServerParameters(command=sys.executable, args=["-m", "yamlboard", "mcp", str(folder)], env=env)
+    command = mcp.StdioServerParameters(command=sys.executable, args=["-m", "yamlboard", "mcp", str(folder), *more], env=env)
 
     async def talk():
         async with mcp.Client(stdio.stdio_client(command)) as client:
             return await client.call_tool("check_report", {"file": "sales.yml"})
 
     before = digest(folder.parent)
-    assert json.loads(asyncio.run(asyncio.wait_for(talk(), 60)).content[0].text)["ok"]
+    got = json.loads(asyncio.run(asyncio.wait_for(talk(), 60)).content[0].text)
+    assert (got["command"], got["ok"]) == (ran, True)
     assert digest(folder.parent) == before
 
 
@@ -286,3 +378,17 @@ def test_without_the_library_it_says_what_to_install(folder, monkeypatch, capsys
 def test_the_command_line_does_not_load_the_library():
     code = "import sys, yamlboard.cli; sys.exit(any(m == 'mcp' or m.startswith('mcp.') for m in sys.modules))"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+@pytest.mark.parametrize(("sql", "types", "said_so"), [
+    (f"select * from {PIVOT}", "{x: integer}", "types: no such column: x"),
+    ("select * from (pivot (select who as c, [1] as l from orders) on c using first(l))", "", ""),
+])
+def test_a_source_s_columns_are_not_given(folder, sql, types, said_so):
+    (folder / "sales.yml").write_text(
+        "id: sales\ntitle: S\nsql: select zz as n from s\nresult_columns:\n  - {name: n}\nsources:\n  s:\n    datasource: default\n"
+        f"    sql: {json.dumps(sql)}\n" + (f"    types: {types}\n" if types else ""), "utf-8")
+    got = json.dumps(Folder(folder, database=True).check_report("sales.yml"))
+    assert '"ok": false' in got
+    assert said_so in got
+    assert not any(w in got for w in ("Zoe", "4711", "Secretland"))

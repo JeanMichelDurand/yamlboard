@@ -228,7 +228,7 @@ def test_check_says_the_columns_there_are(folder, capsys):
     p = one(answer(capsys, "check", folder, code=1))
     assert (p["line"], p["key"]) == (3, "sql")
     assert "amont" in p["message"]
-    assert '"amount"' in p["message"], "the database's own suggestion"
+    assert "Candidate" not in p["message"], "the database's suggestions can be cells: a pivot's columns"
 
 
 SECRET = "Zoe O'Hara 4711"  # a cell
@@ -283,7 +283,7 @@ def test_postgres(folder, capsys):
         file.write_text(file.read_text("utf-8").replace("cast(who as integer)", "whoo"), "utf-8")
         said = one(answer(capsys, "check", folder, code=1))["message"]
         assert 'column "whoo" does not exist' in said
-        assert "people.who" in said, "the hint"
+        assert "people.who" not in said, "the hint, which holds names that the SQL does not"
     finally:
         with engine.begin() as con:
             con.execute(text("drop table people"))
@@ -391,3 +391,25 @@ def test_a_sentence_with_a_place_is_a_text_like_another():
     said = Said("a: b", ("x", 1), ["y"], 3, ["one"], "b")
     for other in (copy.copy(said), pickle.loads(pickle.dumps(said))):
         assert (other, other.path, other.allowed, other.line, other.parts, other.bare) == ("a: b", ("x", 1), ("y",), 3, ("one",), "b")
+
+
+def test_a_second_statement_is_a_warning(folder, capsys):
+    """For a person's own command: a board that works goes on, and its checks too."""
+    file = folder / "sales.yml"
+    file.write_text("id: s\ntitle: S\nsql: select 1 as n) x, (select 2 as m\nresult_columns:\n  - {name: n, type: integer}\n"
+                    "tests:\n  - {expression: 'n = 1) or (n = 1'}\n", "utf-8")
+    found = [p for p in answer(capsys, "check", folder)["problems"] if p["level"] == "warning"]
+    assert [(p["key"], p["line"]) for p in found] == [("sql", 3)]
+    found = [p for p in answer(capsys, "test", folder)["problems"] if p["level"] == "warning"]
+    assert [p["key"] for p in found] == ["sql", "tests.0.expression"]
+
+
+def test_the_errors_of_a_data_test_do_not_quote_a_cell(folder, capsys):
+    (folder / "sales.yml").write_text(
+        "id: s\ntitle: S\nsql: |\n  select zz as n from (pivot (select 'Zoe 4711' as c) on c using count(*))\nresult_columns:\n  - {name: n}\n"
+        "tests:\n  - row_count: {min: 1}\n", "utf-8")
+    doc = answer(capsys, "test", folder, code=1)
+    assert "zz" in json.dumps(doc)
+    assert not re.search("pivoted|Candidate", json.dumps(doc))
+    (folder / "sales.yml").write_text((folder / "sales.yml").read_text("utf-8").replace("'Zoe 4711'", "'Zoe ' || 4711"), "utf-8")
+    assert "Zoe 4711" not in json.dumps(answer(capsys, "test", folder, code=1))

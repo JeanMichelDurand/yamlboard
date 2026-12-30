@@ -17,7 +17,7 @@ yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE] [--
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only] [--format text|github|json]
 yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]... [--format text|github|json]
 # tools for an AI assistant, over MCP
-yamlboard mcp DIR [--datasources FILE] [--no-database]
+yamlboard mcp DIR [--datasources FILE] [--database]
 yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--select REPORT_ID]...
                 [--store URL] [--audit FILE] [--dry-run] [--send-people-to ADDRESS]
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
@@ -60,8 +60,8 @@ to Streamlit.
 | `assistant` | Writes into a project the [instructions of an AI assistant](../how-to/ai-assistants.md); keeps the files you changed |
 | `import` | [Drafts a report per saved SQL question](../how-to/import.md) of Metabase or Redash, from their JSON; lists what it cannot convert |
 | `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1. `--strict` also refuses [misspelt keys and dashboards that would leave something out](../how-to/ci.md#strict-misspelt-keys-and-dashboards) |
-| `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails: [reports in CI](../how-to/ci.md) |
-| `mcp` | Serves the folder to an AI assistant [over MCP](../how-to/mcp.md), on standard input and output: no rows, no port, nothing written |
+| `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails, a warning if its SQL is not one single query: [reports in CI](../how-to/ci.md) |
+| `mcp` | Serves the folder to an AI assistant [over MCP](../how-to/mcp.md), on standard input and output: no rows, no port. It runs a report on its database only with `--database` |
 | `alert` | Checks the reports' [alerts](../how-to/alerts.md) and tells their channels what started or ended; exit codes there |
 | `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |
 | `dbt` | Drafts a report file per model of a dbt `manifest.json`; keeps what is already there: [reports from dbt](../how-to/dbt.md) |

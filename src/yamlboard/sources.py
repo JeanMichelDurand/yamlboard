@@ -417,10 +417,12 @@ class Rows:
             raise BadRows("no column: write `types:` for the columns to have when there is no row")
         lower = [n.lower() for n in self.names]
         if dupes := sorted({n for n in lower if lower.count(n) > 1}):
-            raise BadRows(f"two columns named {', '.join(dupes)} (DuckDB ignores case): name each with AS")
+            raise BadRows(Said(f"two columns named {', '.join(dupes)} (DuckDB ignores case): name each with AS",
+                               bare="two columns have one name (DuckDB ignores case): name each with AS"))
         declared = {n.lower(): t for n, t in types.items()}
         if unknown := sorted(set(declared) - set(lower)):
-            raise BadRows(f"types: no such column: {', '.join(unknown)}; it has {', '.join(self.names)}")
+            wrong = f"types: no such column: {', '.join(unknown)}"
+            raise BadRows(Said(f"{wrong}; it has {', '.join(self.names)}", bare=wrong))
         self.declared = [declared.get(n) for n in lower]
         self.chunks: list[list[pa.Array]] = [[] for _ in self.names]
         self.kinds: list[set[str]] = [set() for _ in self.names]  # over every batch: rows in another order fail alike
@@ -492,8 +494,11 @@ class Rows:
             raise self._refused(column, said, repr(self.shown(str(value))[:50])) from None
 
     def _refused(self, column: int, said: str, value: str) -> BadRows:
-        where = f"column {self.labels[column]!r}: "
-        return BadRows(Said(where + said.format(value), bare=where + said.format("a value")))
+        return BadRows(Said(f"column {self.labels[column]!r}: " + said.format(value), bare=f"{self._plain(column)}: " + said.format("a value")))
+
+    def _plain(self, column: int) -> str:
+        """The column for an answer in JSON: its name can come from a cell, but for one that ``types`` names."""
+        return f"column {self.names[column]!r}" if self.declared[column] is not None else f"column {column + 1}"
 
     def _array(self, values: Sequence[Any], column: int) -> pa.Array:
         kinds = {type(v) for v in values} - {type(None)}
@@ -528,8 +533,8 @@ class Rows:
         return pa.array([None if v is None else _text(v) for v in values], _TEXT)
 
     def _mixed(self, column: int, kinds: Collection[str]) -> BadRows:
-        return BadRows(f"column {self.labels[column]!r} mixes {' and '.join(sorted(kinds))}: cast it in the source, or give "
-                       "its type in `types:`")
+        said = f" mixes {' and '.join(sorted(kinds))}: cast it in the source, or give its type in `types:`"
+        return BadRows(Said(f"column {self.labels[column]!r}" + said, bare=self._plain(column) + said))
 
 
 _NUMBERS = {int, float, Decimal}
@@ -654,8 +659,8 @@ def _refuse_lost_zones(dialect: str, description: Iterable[Sequence[Any]]) -> No
     if not for_name(dialect).drops_zones:
         return
     if lost := [str(c[0]) for c in description if for_name(dialect).zoned(c[1])]:
-        raise BadRows(f"column {', '.join(map(repr, lost))}: Oracle's driver drops the zone of a TIMESTAMP WITH TIME ZONE. "
-                      f"Select it in UTC: sys_extract_utc({lost[0]}) as {lost[0]}")
+        why = "Oracle's driver drops the zone of a TIMESTAMP WITH TIME ZONE. Select it in UTC: sys_extract_utc("
+        raise BadRows(Said(f"column {', '.join(map(repr, lost))}: {why}{lost[0]}) as {lost[0]}", bare=f"{why}…) as …"))
 
 
 def _described(dialect: str, description: Iterable[Sequence[Any]]) -> list[pa.DataType | None]:

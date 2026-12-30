@@ -58,10 +58,11 @@ place in the file is in `key`.
 
 The document goes to CI logs and to assistants, so it holds less than the usual output:
 
-- **A database's error** is kept when it is about the query (an unknown column, a syntax error) or about the connection. In other errors a database
+- **A database's error** is kept when it is about the query (an unknown column, a syntax error) or about the connection. Its first line only, and a word
+  that is not in the report's SQL is replaced by `…`, because a name can be a cell too: a pivot makes columns of them. In other errors a database
   quotes a cell, as in `invalid input syntax for type integer: "Alice"`: only the kind of error and its code are given.
   Run the command without `--format json` to read the rest.
-- **Names of tables and columns** are given. A CSV file without a header row takes its column names from its data: give it names.
+- **Names of tables and columns** are given when the SQL of the report holds them. So after `select *`, the names of the columns are not listed.
 - **Values written in your files** are not quoted either: those of a filter, a colour, a parameter or a test. The line says where they are.
 - **A failed data test** gives the number of rows that break it, as the usual output does.
 - Passwords that come from `${VAR}` or `${file:…}` are replaced by their name. An error in `datasources.yml` never quotes its line.

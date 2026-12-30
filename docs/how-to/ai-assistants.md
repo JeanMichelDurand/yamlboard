@@ -138,7 +138,7 @@ Give the errors back to the assistant: they say what to change.
   instructions tell the assistant to use it: it corrects its draft without guessing. [What the JSON holds](../reference/answer-json.md): no value
   of your data, no secret.
 - **With tools.** `yamlboard mcp` gives the same checks as tools, to an assistant that supports MCP servers: it lists the reports, reads
-  the keys of a report file and checks a draft before it saves it. [Set it up](mcp.md).
+  the keys of a report file and checks a draft before it saves it. It runs a report on your database only if you allow it. [Set it up](mcp.md).
 
 ```bash
 pip install "yamlboard[mcp]"
@@ -161,4 +161,4 @@ to leave commits to you. They are instructions, not a barrier: what protects you
 assistant is allowed to run.
 
 An assistant sends what it reads to its provider: your SQL, and rows when it runs a query. The JSON and the MCP server hold no rows, but an
-assistant with a shell can still run a query of its own. Follow your company's rules on that.
+assistant with a shell can still run a query of its own, and one that can run its own queries through the MCP server learns whether they run. Follow your company's rules on that.

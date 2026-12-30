@@ -90,6 +90,14 @@ def test_the_older_sections_are_read_too(folder, capsys, more, said):
     assert code == 1 and said in text and text.count("unknown key") == 1
 
 
+def test_an_older_name_is_not_suggested(folder, capsys):
+    (folder / "sales.yml").write_text(REPORT.replace("filterable: true, groupable: true", "filterable: true, aggregations: [sum]", 1), "utf-8")
+    code, text = strict(folder, capsys)
+    assert code == 1
+    assert "unknown key result_columns.1.aggregations" in text
+    assert "agregation" not in text
+
+
 def test_a_key_of_the_authors_own_starts_with_x(folder, capsys):
     (folder / "sales.yml").write_text("x-base: &b {type: integer, anything: 1}\n" + REPORT, "utf-8")
     assert strict(folder, capsys)[0] == 0

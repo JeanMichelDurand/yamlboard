@@ -7,9 +7,10 @@
   key and what that key takes, so that a program or an AI assistant can correct the file. It holds no value of the data and no secret. The usual
   output and the exit codes do not change. See `docs/reference/answer-json.md`.
 - **An MCP server for whoever writes the reports.** `yamlboard mcp DIR` gives an AI assistant tools to list the reports, read the keys of a report
-  file and check a draft, then run it on its database once it is saved. It returns no rows, writes nothing, stays in the folder and opens
-  no port. Needs `pip install "yamlboard[mcp]"`. Claude Code connects to it; no other
-  assistant was tried. See `docs/how-to/mcp.md`.
+  file and check a draft. It returns no rows, stays in the folder and opens no port. It uses no database, unless you start it with `--database`:
+  it can then run a saved report. Needs `pip install "yamlboard[mcp]"`. Claude Code connects to it; no other assistant was tried. See
+  `docs/how-to/mcp.md`.
+- `yamlboard check` and `yamlboard test` warn when the SQL of a report is not one single query. The exit code does not change.
 - The instructions for AI assistants (`yamlboard assistant`) use both. Run the command again to update yours.
 
 ## 1.14.0 (2026-12-31)

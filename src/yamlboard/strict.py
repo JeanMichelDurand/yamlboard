@@ -49,7 +49,7 @@ def _shapes(node: Any, defs: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
 
 def _unknown(key: Any, known: Iterable[Any], where: str = "", at: tuple[Any, ...] = (), older: Iterable[Any] = ()) -> Said:
     """``at``: the mapping that holds the key. ``older``: the known keys that nobody should write now."""
-    near = get_close_matches(str(key), [str(k) for k in known], n=1)
+    near = get_close_matches(str(key), [str(k) for k in known if k not in older], n=1)
     near = f": did you mean {near[0]}?" if near else ""
     return Said(f"unknown key {where}{key}{near}", (*at, key), [k for k in known if k not in older],
                 bare=f"unknown key {yaml_text.where((*at, key))}{near}")

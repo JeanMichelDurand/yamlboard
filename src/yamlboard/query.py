@@ -32,7 +32,7 @@ from yamlboard.dialects import Dialect
 from yamlboard.formats import PLAIN, Formats
 from yamlboard.i18n import known, mark, tr
 from yamlboard.rest import ApiSource, Request
-from yamlboard.said import Said, under
+from yamlboard.said import Said, sql_words, under
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -506,8 +506,12 @@ def resolve_columns(report: Report, actual: Sequence[str]) -> dict[str, str]:
     )
     if problems:
         places = {f.name: ("result_columns", i, "name") for i, f in enumerate(report.fields)}
-        parts = [Said(f"field {n!r} is not in the SQL result", places[n], actual) for n in missing]
-        parts += [Said(f"field matching several columns: {a}", places[a.partition(" (")[0]], actual) for a in ambiguous]
+        # A column's name can be a cell: a pivot, a file without a header. Those that the SQL writes are the author's.
+        words = {w.lower() for w in sql_words(report.sql)}
+        named = [c for c in actual if c.lower() in words]
+        more = "" if len(named) == len(actual) else " (columns that the SQL does not name are not listed)"
+        parts = [Said(f"field {n!r} is not in the SQL result{more}", places[n], named or None) for n in missing]
+        parts += [Said(f"field matching several columns: {a}", places[a.partition(" (")[0]], named or None) for a in ambiguous]
         raise ColumnMismatch(Said(f"report {report.id!r}: " + "; ".join(problems), parts=parts))
     return resolved
 

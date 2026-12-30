@@ -22,6 +22,7 @@ PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
 SERVER_ONLY = {"__main__.py", "access.py", "answers.py", "app.py", "audit.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py",
                "export_cmd.py", "html_dashboard.py", "html_file.py", "html_report.py", "init_cmd.py", "import_cmd.py", "assistant.py", "strict.py", "mcp_server.py",
+               "one_statement.py",
                "reference.py", "embed_token.py", "embedding.py", "serve.py", "channels.py",  # reference.py: the docs' page
                "alerts.py", "drafts.py", "kept_dashboards.py", "sources.py", "editing.py", "report_editor.py", "data_tests.py", "report_state.py",
                "store_cmd.py", "store_pg.py", "store_schema.py", "mailings.py", "mailings_pg.py", "mailing_form.py",

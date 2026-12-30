@@ -28,7 +28,7 @@ from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_n
 from yamlboard.i18n import tr
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
-from yamlboard.said import Said, found_in, hushed, under
+from yamlboard.said import Said, found_in, hushed, in_words, sql_words, under
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -709,7 +709,6 @@ _SQL_CODES = re.compile(
     r"clickhouse (46|47|60|62|215)|"  # ClickHouse: function, name, table, syntax, GROUP BY
     r"(COLUMN|TABLE|SCHEMA|FUNCTION|CATALOG)_NOT_FOUND|SYNTAX_ERROR|EXPRESSION_NOT_AGGREGATE")  # Trino
 _DUCKDB_SQL = ("BinderException", "CatalogException", "ParserException", "SyntaxException")
-_HINT = re.compile(r"\s*(HINT:|Candidate|Did you mean)", re.IGNORECASE)
 
 
 def _about_sql(e: BaseException, engine: Engine) -> bool:
@@ -732,18 +731,20 @@ def _about_sql(e: BaseException, engine: Engine) -> bool:
 
 def _without_data(e: BaseException, engine: Engine, statement: Statement, opened: bool) -> str:
     """A failure as an answer in JSON may hold it (``answers``). A database quotes a cell in an error about a value, each in
-    its own way: the text is kept only when the statement is refused as it is written, or the connection. Then too, a text
-    in quotes is left out, unless it is a word of the statement."""
+    its own way: the text is kept only when the statement is refused as it is written, or the connection. Then too, nothing is
+    shown but words of the statement and plain words (``in_words``): the name of a table or of a column can come from a cell, in a
+    pivot, a cast (``::regclass``) or a file without a header."""
     if isinstance(e, TimeLimit):
         return str(e)
+    if not opened and str(getattr(e, "statement", "")).startswith("excel "):  # it reads the cells as it opens
+        missing = isinstance(getattr(e, "orig", None), FileNotFoundError)
+        return "the workbook is not there" if missing else "the workbook cannot be read. `yamlboard check` without `--format json` says why"
     while (inner := getattr(e, "orig", None) or e.__cause__) is not None:
         e = inner
     if not opened:
         return hushed(error_text(e))
     if engine not in _HOLDS_READER and not any(k.startswith(READER_BIND) for k in statement.binds) and _about_sql(e, engine):
-        first, *more = redact(str(e)).strip().splitlines() if engine.dialect.name in ("duckdb", "postgresql") else [error_text(e)]
-        said = " ".join([first, *(m.strip() for m in more if _HINT.match(m))])
-        return hushed(said, re.findall(r"\w+", _LITERALS.sub(" ", statement.sql)), "'")  # in "…", a name of the database
+        return in_words(error_text(e), sql_words(statement.sql))  # its first line: a hint, a detail name what is in the database
     return (f"{_codes(e, engine)}. Its text is left out: it can quote the data. The same command without `--format json` "
             "shows it")
 

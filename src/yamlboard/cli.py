@@ -465,7 +465,8 @@ def _clock_notes(engine: Engine, report: Report, values: dict[str, object]) -> l
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], only: str | None = None) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``. ``only``: this
-    report alone."""
+    report alone, for an assistant that may have written it: nothing runs that is not one query. For a person it is a warning, as
+    their board runs it."""
     from yamlboard import query as q
     from yamlboard.engine import columns_for, dialect_of, redact, run, shared_sources_of
     from yamlboard.said import Said, found_in, under
@@ -490,6 +491,10 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             errors.append((report.path, Said(f"report {report.id!r}: no parameter {', '.join(sorted(stray))}", ("parameters",),
                                              report.param_map)))
             continue
+        if more := _not_one_query(report, ws.datasources):
+            (warnings if only is None else errors).extend((report.path, p) for p in more)
+            if only is not None:
+                continue
         given = {**params.get(None, {}), **params.get(report.id, {})}
         start = time.perf_counter()
         try:
@@ -519,6 +524,26 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             continue
         out.ok(f"{report.id} ({time.perf_counter() - start:.1f} s)", report.id, report.path)
     return out.close(errors, warnings)
+
+
+def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool = False) -> list[Said]:
+    """What is wrong in the report's SQL that leaves the parentheses it is placed in (``one_statement``): what it runs then is not
+    this one query, and may write. ``tests``: in the expressions of its data tests too."""
+    from yamlboard import one_statement
+    from yamlboard.engine import url_dialect
+    from yamlboard.said import Said
+
+    def database(name: str) -> str | None:
+        url = datasources.get(name)
+        found = url_dialect(url) if isinstance(url, str) else None
+        return found.name if found else None
+
+    own = "duckdb" if report.sources else database(report.datasource)
+    texts = [(("sql",), report.sql, own)]
+    texts += [(("sources", n, "sql"), s.sql, database(s.datasource)) for n, s in report.sources.items() if s.sql]
+    texts += [(("tests", i, "expression"), t.expression, own) for i, t in enumerate(report.tests) if tests and t.expression]
+    return [Said(f"report {report.id!r}: {'.'.join(map(str, at))}: {why}", at, bare=why)
+            for at, sql, name in texts if (why := one_statement.problem(sql, name))]
 
 
 def _failure(e: Exception, text: str, *at: Any) -> Said:
@@ -583,6 +608,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     for report in ws.reports.values():
         if not report.tests or (args.select and report.id not in args.select):
             continue
+        warnings += [(report.path, p) for p in _not_one_query(report, ws.datasources, tests=True)]
         given = {**params.get(None, {}), **params.get(report.id, {})}
         for reader, tests in data_tests.by_reader(report.tests):
             if reader is None and report.reader_values:  # no reader, no rows: all but row_count would pass on nothing
@@ -643,7 +669,7 @@ def _mcp(args: argparse.Namespace) -> int:
     from yamlboard import mcp_server
 
     logging.getLogger("yamlboard").addHandler(logging.NullHandler())  # else a failed run's own words reach the assistant's log
-    return mcp_server.serve(args.reports, args.datasources, not args.no_database)
+    return mcp_server.serve(args.reports, args.datasources, args.database)
 
 
 def _dbt(args: argparse.Namespace) -> int:
@@ -1413,10 +1439,11 @@ def _main(argv: list[str]) -> int:
                    "document instead, with the file, the line and the test")
 
     p = sub.add_parser("mcp", help="serve a folder's reports to the AI assistant of whoever writes them (MCP, over standard input and "
-                       "output): list them, read the keys of a file, check a draft. It returns no rows and writes nothing")
+                       "output): list them, read the keys of a file, check a draft. It returns no rows, and uses no database without --database")
     p.add_argument("reports", help="directory of report YAML files")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
-    p.add_argument("--no-database", action="store_true", help="never run a report on its database, as `yamlboard check` does")
+    p.add_argument("--database", action="store_true", help="let it run a saved report on its database, as `yamlboard check` does: it then "
+                   "learns whether any query it writes runs. Give it a read-only account (default: no database is asked)")
 
     p = sub.add_parser("dbt", help="draft a report file per model of a dbt manifest.json (dbt is not needed)")
     p.add_argument("manifest", help="the manifest.json dbt writes in target/")

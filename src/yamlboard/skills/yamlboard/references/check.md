@@ -37,12 +37,15 @@ If this version of yamlboard refuses `--format json`, read the usual lines.
 
 ## With the MCP server
 
-The person may have connected you to `yamlboard mcp`. Its tools read the reports folder. They write nothing and return no rows:
+The person may have connected you to `yamlboard mcp`. Its tools read the reports folder. They save no file and return no rows:
 
 1. `list_reports`: the reports, those that do not load, the names of the datasources.
 2. `report_schema`: the keys that exist, a section at a time (`view`, `result_columns`). `read_report`: the fields of an existing report.
 3. `check_draft`: your YAML text, before you save it. Give `file`, the name it will have. Correct until `ok` is true.
-4. Save the file yourself, then `check_report`: it runs the report on its database.
+4. Save the file yourself, then `check_report`. It runs the report on its database only if the person started the server with `--database`. `command`
+   in its answer says which: `check` when it ran, `validate` when it did not. If it did not, run `yamlboard check`, or say that the SQL was not run.
+
+Write only queries that read, and only for the report. Do not use a check to learn what the data holds.
 
 They do not check dashboards, nor run the `tests:`. For these, run the commands above, or say that they are not checked.
 
