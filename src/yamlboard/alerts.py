@@ -55,6 +55,7 @@ class Window:
     start: datetime
     end: datetime
     hourly: bool = False
+    zone: str | None = None
 
     @property
     def last_day(self) -> date:
@@ -62,7 +63,8 @@ class Window:
 
     def text(self) -> str:
         if self.hourly:
-            return f"{self.start:%Y-%m-%d %H:%M} to {self.end:%H:%M} UTC"
+            start, end = (times.wall(t, self.zone) for t in (self.start, self.end))
+            return f"{start:%Y-%m-%d %H:%M} to {end:%H:%M} {times.place(self.zone)}"
         first, last = self.start.date(), self.last_day
         return str(first) if first == last else f"{first} to {last}"
 
@@ -73,7 +75,7 @@ def windows(period: str, first_day: int = 0, zone: str | None = None) -> tuple[W
     if period == "last_hour":
         end = times.period_start(times.now(zone), "hour", 0, zone)
         hour = timedelta(hours=1)
-        return Window(end - hour, end, True), Window(end - 2 * hour, end - hour, True)
+        return Window(end - hour, end, True, zone), Window(end - 2 * hour, end - hour, True, zone)
     today = datetime.combine(times.today(zone), datetime.min.time())
     grain, step = {"yesterday": ("day", pd.DateOffset(days=1)), "last_7_days": ("day", pd.DateOffset(days=7)),
                    "last_week": ("week", pd.DateOffset(days=7)), "last_month": ("month", pd.DateOffset(months=1)),

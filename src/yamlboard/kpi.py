@@ -34,7 +34,8 @@ _INCLUSIONS = ("in", "between", "period", "is_null", "contains")
 
 @dataclass(frozen=True)
 class Before:
-    """The report's parameters and filters over the period before, and the two periods, as first and last instants."""
+    """The report's parameters and filters over the period before, and the two periods, as first and last instants on the
+    clock of the board."""
 
     params: dict[str, Any]
     filters: list[q.Filter]
@@ -132,6 +133,8 @@ def before(report: Report, params: Mapping[str, Any], filters: Sequence[q.Filter
     if own or (range_ and by_day and not days):
         kept = [f for f in kept if f.field != name or f.op not in _INCLUSIONS]
         kept.append(q.Filter(name, "between", (start.date(), stop.date()) if days else (begin, end)))
+    if zone is None:  # instants, shown as the clock of the board has them
+        lo, hi, start, stop = (times.wall(t, of.zone) for t in (lo, hi, start, stop))
     return Before(after, kept, (lo, hi), (start, stop))
 
 

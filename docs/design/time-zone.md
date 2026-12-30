@@ -1,6 +1,6 @@
 # The time zone of a board
 
-Status: accepted, 2026-12-30, for yamlboard 1.14. Built: step 1 of the [order of work](#order-of-work) ([guide](../how-to/time-zone.md)). "Tried" means run that day in one Linux container
+Status: accepted, 2026-12-30, for yamlboard 1.14. Built: steps 1 and 2 of the [order of work](#order-of-work) ([guide](../how-to/time-zone.md)). "Tried" means run that day in one Linux container
 (4 cores; DuckDB 1.5.6, PostgreSQL 16, MariaDB 10.11, SQLite 3.55).
 
 Today a day is a UTC day: in New York, a sale at 8 pm in winter counts for the next day. A `time_zone` in [`board.yml`](region.md) makes
@@ -32,7 +32,8 @@ it: a country may have several. Without the key nothing changes, not one charact
 5. **A day is filtered by its two instants**, computed in Python and bound: `ts >= :start AND ts < :end`, on the bare column. An index still
    serves. On 10 million rows in DuckDB: 1 ms, against 822 ms with the column converted.
 6. **The hour that happens twice stays two hours.** A period of an hour or a minute is kept as an instant, so autumn's two *02:00* are two
-   points, named with their offset (`02:00 +02:00`, `02:00 +01:00`) on that day only. A day of 23 or 25 hours is one day. A `local_time` column cannot tell the two
+   points, and the second is named with its offset: `02:00`, then `02:00 +01:00`. The names stay in time order as texts, which
+   two offsets would not. A day of 23 or 25 hours is one day. A `local_time` column cannot tell the two
    apart: one bar holds both, and *Last hour*, just after the change, is an hour of that clock,
    not the last 60 minutes. The hour that is skipped has no row.
 7. **What cannot be counted is refused**: a database whose class has not run the test below refuses the setting, as for the first day
@@ -46,7 +47,9 @@ it: a country may have several. Without the key nothing changes, not one charact
 | SQLite, 1 million | 259 ms | 2,341 ms | none |
 
 SQLite reads each date again at each change, as its texts may be written with a `T`. The text of a statement is long: 28 kB in DuckDB, 32 in
-Oracle, 40 in MariaDB, for one period in `Europe/Paris`. A list cut to the period of the filter would be short, and is not needed yet.
+Oracle, 40 in MariaDB, for one period in `Europe/Paris`. With a filter or a range on the field, the list holds only the changes that
+instants between its bounds may meet, a day added on both sides: none for a week in winter, one for a spring. A range written in the report's own
+SQL cuts nothing, as it may be on another column.
 
 ## What follows the zone
 
@@ -55,7 +58,7 @@ Oracle, 40 in MariaDB, for one period in `Europe/Paris`. A list cut to the perio
 | Charts, pivots, tables, downloads by period | The periods. In a file, a period of a day or longer is written as its day, `2026-03-03` |
 | Filters, date boxes, a click on a bar | The day's two instants. The boxes say *(New York)* in place of *(UTC)* |
 | *Last 7 days*, a parameter's default, `--today` | "Today" is the zone's. A `timestamp` parameter given a day gets its midnight there |
-| Detail, tooltips, *as of 14:32* | The zone's time, with its offset in the detail |
+| Detail, tooltips, *as of 14:32* | The zone's time, with its offset in the detail. An axis by hour is placed by instants, and yamlboard writes its labels |
 | Excel files | The zone's time, as on the page, with the zone in the header: *Created (New York)*. CSV and JSON stay in UTC, with their `Z` |
 | `alert`, readers' alerts, `check`, `test`, `sql`, `export` | The same periods as the page |
 | Emails on a schedule | *Every day at 07:00* is 07:00 there, summer and winter. A missing hour leaves at the next one; a double one, once |
@@ -69,6 +72,7 @@ Oracle, 40 in MariaDB, for one period in `Europe/Paris`. A list cut to the perio
 - **Rows before 1970 or after 2037** take the nearest offset known: up to an hour or so off.
 - **A day cut in two.** Until 2010, clocks in Newfoundland, Labrador and New Brunswick went back at one minute past midnight, and Casey station once at
   2 in the morning: a chart puts that hour on its day, a filter on the next one. No other zone has done it since 1970.
+- **A Gantt chart** is drawn on the clock: across a change, a bar looks an hour longer or shorter. Its tooltip says how long it really lasts.
 - **One zone per board.** No zone per reader or per report: two people would read two totals.
 - **yamlboard lite** stays in UTC.
 
@@ -91,8 +95,8 @@ One test gives each database, for each zone above, the instants around the clock
 day), months and hours with Python's. It runs on every database of CI: DuckDB 1 and 2, PostgreSQL, TimescaleDB, MariaDB, Oracle, SQLite. Then,
 on a day of 23 hours and one of 25: the sum of the days equals the total, and a click on a bar returns the rows it counted.
 
-Not tried yet: Oracle and TimescaleDB, which CI decides; MySQL and the cloud databases; how each chart engine draws an axis by hour in a zone (both know
-only UTC and the browser's zone, so yamlboard would write the labels itself).
+Not tried yet: Oracle and TimescaleDB, which CI decides; MySQL and the cloud databases. `tests/test_time_zone_browser.py` reads an axis by hour in
+Chromium, with both engines, in a browser of another zone.
 
 ## Decided, unless the owner says otherwise
 
@@ -104,8 +108,9 @@ only UTC and the browser's zone, so yamlboard would write the labels itself).
 ## Order of work
 
 1. The setting, `local_time`, periods, filters, "today" and the periods of alerts, with the test above: all that changes totals. *Built.*
-2. What is shown: detail, tooltips, the hour axis, *(UTC)* in the labels, Excel files, the day in the files of a grouped result.
-3. The hours of scheduled emails, and the words of alerts.
+2. What is shown: detail, tooltips, the hour axis, *(UTC)* in the labels, Excel files, the day in the files of a grouped result, the hours of an
+   alert's text. *Built.*
+3. The hours of scheduled emails.
 
 It adds one dependency, `tzdata`, 0.35 MB to download: Windows and small container images have no list of their own. yamlboard lite does not
 install it, as it has no `board.yml`; the standalone executables hold it.

@@ -17,7 +17,7 @@ import base64
 import json
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import altair as alt
@@ -36,6 +36,7 @@ from yamlboard.schema import (
     ChartFormat,
     ChartType,
     Empty,
+    FieldDef,
     FieldType,
     Grain,
     Report,
@@ -326,10 +327,69 @@ def _instants(values: pd.Series) -> pd.Series:
 DATE = "__date"  # a date as its tooltip writes it
 
 
-def _dated(chart: alt.Chart, x: str, fm: Formats) -> alt.Chart:
+# What a time axis is cut by when yamlboard writes it: minutes, then days, then months.
+_STEPS = (1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720)
+_CLOCK_TICKS = 8  # labels of a day and an hour, side by side in a chart as wide as a laptop's
+
+
+def clock_ticks(values: pd.Series, zone: str, grain: Grain | None) -> list[datetime]:
+    """Where a time axis of instants has its labels, round times of the clock of ``zone``: neither Vega nor Plotly knows
+    another zone than UTC and the browser's. The points themselves when they are few."""
+    known = pd.to_datetime(values, utc=True).dropna().drop_duplicates().sort_values().dt.tz_localize(None)
+    if known.empty:
+        return []
+    if grain and len(known) <= MAX_TICKS:
+        return [t.to_pydatetime() for t in known]
+    first, last = known.iloc[0].to_pydatetime(), known.iloc[-1].to_pydatetime()
+    start, end = times.wall(first, zone), times.wall(last, zone)
+    minutes = next((s for s in _STEPS if (end - start) / timedelta(minutes=s) <= _CLOCK_TICKS), None)
+    days = (end - start).days
+    freq = (f"{minutes}min" if minutes else f"{-(-days // _CLOCK_TICKS)}D" if days <= 60 else
+            f"{-(-days // (30 * _CLOCK_TICKS))}MS")
+    there = pd.date_range(pd.Timestamp(start).floor(f"{minutes}min" if minutes else "D"), end, freq=freq)
+    found = dict.fromkeys(times.utc(t.to_pydatetime(), zone) for t in there)
+    return [t for t in found if first <= t <= last] or [first]
+
+
+def clock_text(at: Sequence[datetime], zone: str) -> list[str]:
+    """Instants as the labels of an axis: the day alone where all are midnights."""
+    said = times.period_label(pd.Series(pd.to_datetime(list(at), utc=True)), Grain.MINUTE, 0, zone).tolist()
+    return [t.removesuffix(" 00:00") for t in said] if all(t.endswith(" 00:00") for t in said) else said
+
+
+def on_the_clock(field: FieldDef, grain: Grain | None) -> bool:
+    """Whether a time axis of ``field`` holds instants to write by the clock of its zone: not days, already named there."""
+    return field.zone is not None and grain in (None, Grain.MINUTE, Grain.HOUR)
+
+
+def _by_clock(value: str, values: pd.Series, zone: str, fm: Formats) -> str:
+    """A Vega expression: the time of the clock of ``zone`` at the instant ``value``, among ``values``."""
+    known = pd.to_datetime(values, utc=True).dropna()
+    if known.empty:
+        return "null"
+    first, last = (t.tz_convert(None).to_pydatetime() for t in (known.min(), known.max()))
+    found = times.changes(zone)
+    ends = (times.LAST, *(start for start, _ in found))
+    near = [(i, c) for i, (c, end) in enumerate(zip(found, ends, strict=False)) if c[0] <= last and end > first] or [(0, found[0])]
+    at = f"toNumber(toDate({value}))"
+    offset, again = str(near[-1][1][1] * 1000), "''"
+    for i, (start, seconds) in reversed(near[:-1]):
+        ms = int(pd.Timestamp(start, tz="UTC").timestamp() * 1000)
+        offset = f"({at} >= {ms} ? {seconds * 1000} : {offset})"
+        if (before := found[i + 1][1]) > seconds:
+            sign, m = "-" if seconds < 0 else "+", abs(seconds) // 60
+            again = f"({at} >= {ms} && {at} < {ms + (before - seconds) * 1000} ? ' {sign}{m // 60:02d}:{m % 60:02d}' : {again})"
+    return f"utcFormat({at} + {offset}, '{fm.d3('%Y-%m-%d %H:%M')}')" + ("" if again == "''" else f" + {again}")
+
+
+def _dated(chart: alt.Chart, x: str, report: Report, grain: Grain | None, values: pd.Series) -> alt.Chart:
     """``chart`` with the date ``x`` as text, in UTC as its axis has it: Vega-Lite writes a tooltip's in the browser's zone,
-    so west of UTC a day was the one before."""
+    so west of UTC a day was the one before. Of a board with a time zone, an instant by the clock there. ``values``: those of
+    ``x``."""
+    field, fm = report.field_map[x], formats.of(report)
     x = f"datum[{_quote(x)}]"
+    if on_the_clock(field, grain):
+        return chart.transform_calculate(**{DATE: f"{x} == null ? null : " + _by_clock(x, values, field.zone, fm)})
     written = fm.d3("%Y-%m-%d") if fm.dates else "%b %d, %Y"
     return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '{written}')"})
 
@@ -412,12 +472,15 @@ def _numeric(unit: alt.Chart, chart: Any, field: str) -> bool:
     return pd.api.types.is_numeric_dtype(data[field]) and not pd.api.types.is_bool_dtype(data[field])
 
 
-def _text(values: pd.Series, temporal: bool, grain: Grain | None, first_day: int | None = None) -> pd.Series:
-    """Values as a legend shows them, the keys of their colours: a period of a grouped date, else the value."""
+def _text(values: pd.Series, temporal: bool, grain: Grain | None, first_day: int | None = None, zone: str | None = None) -> pd.Series:
+    """Values as a legend shows them, the keys of their colours: a period of a grouped date, else the value. ``zone``: the
+    field's (``FieldDef.zone``)."""
     if temporal and grain:
         if first_day is None:
             raise TypeError("a period's name needs the first day of the board's week (`report.first_day`)")
-        return times.period_label(values, grain, first_day)
+        return times.period_label(values, grain, first_day, zone)
+    if temporal and zone:
+        values = times.on_clock(values, zone)
 
     def one(v: Any) -> str:
         if pd.isna(v):
@@ -468,7 +531,7 @@ def legend(df: pd.DataFrame, kind: ChartType, report: Report, x: str, color: str
     if not field:
         return None, [SERIES]
     values = q.ordered(report, df[[field]].drop_duplicates(), field)[field]
-    return field, _text(values, report.field_map[field].type.temporal, grain, report.first_day).drop_duplicates().tolist()
+    return field, _text(values, report.field_map[field].type.temporal, grain, report.first_day, report.field_map[field].zone).drop_duplicates().tolist()
 
 
 def palette(report: Report, field: str | None, values: list[str],
@@ -557,7 +620,7 @@ def picked(df: pd.DataFrame, report: Report, state: Mapping[str, Any], x: str, c
                 if f not in grains:
                     continue
                 temporal = fields[f].type.temporal
-                labels = dict(zip(_text(df[f], temporal, grains[f], report.first_day), df[f], strict=True))
+                labels = dict(zip(_text(df[f], temporal, grains[f], report.first_day, fields[f].zone), df[f], strict=True))
                 if isinstance(v, str) and v in labels:
                     v = labels[v]
                 elif temporal and isinstance(v, int | float):  # a time axis gives epoch milliseconds
@@ -838,12 +901,20 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
         return channel(f"{x}:N", title=field.title, scale=alt.Scale(domain=list(order)))
     if field.type.temporal and not banded:
         axis = alt.Axis(format=axis_format(report, x_grain), labelAngle=0) if x_grain else alt.Axis()
-        if x_grain and data[x].nunique() <= MAX_TICKS:
+        if on_the_clock(field, x_grain):
+            ticks = clock_ticks(data[x], field.zone, x_grain)
+            said = {str(int(pd.Timestamp(t, tz="UTC").timestamp() * 1000)): formats.of(report).say(v)
+                    for t, v in zip(ticks, clock_text(ticks, field.zone), strict=True)}
+            axis = alt.Axis(values=[t.strftime("%Y-%m-%dT%H:%M:%SZ") for t in ticks], labelAngle=0, labelOverlap=True,
+                            labelExpr=f"({json.dumps(said, ensure_ascii=False)})[toString(toNumber(toDate(datum.value)))]")
+        elif x_grain and data[x].nunique() <= MAX_TICKS:
             axis = alt.Axis(format=axis_format(report, x_grain), values=_ticks(data[x].dropna()), labelAngle=0)
         return channel(f"{x}:T", title=field.title, scale=alt.Scale(type="utc"), axis=axis)
     if field.type.temporal:  # the dates' and the periods' labels sort in time order, the empty one last
         periods = sorted(set(data[x]) - {EMPTY}) + ([EMPTY] if EMPTY in set(data[x]) else [])
-        return channel(f"{x}:O", title=field.title, scale=alt.Scale(domain=periods))
+        # Vega cuts a label at 180 pixels: the offset of an hour that comes twice was what it lost.
+        whole = {"axis": alt.Axis(labelLimit=260)} if on_the_clock(field, x_grain) else {}
+        return channel(f"{x}:O", title=field.title, scale=alt.Scale(domain=periods), **whole)
     return channel(f"{x}:N", title=field.title)
 
 
@@ -909,7 +980,7 @@ def _chart(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
         df = df.assign(**{x: _text(df[x], False, None)})
     if report.field_map[x].type.temporal and not kind.one_dimension and not (kind in BANDED and x_grain):
         # A band per date is named by its text, as in the legend, which ``picked`` reads back.
-        df = df.assign(**{x: _text(df[x], True, None) if kind in BANDED else _instants(df[x])})
+        df = df.assign(**{x: _text(df[x], True, None, None, report.field_map[x].zone) if kind in BANDED else _instants(df[x])})
     if keeps_split(kind, measures, color):
         return _split_combo(df, kind, report, x, measures, color, x_grain, color_grain, colors, measure_colors, selectable,
                             fmt, legend_width, order)
@@ -944,7 +1015,7 @@ def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report,
     text, name = "__line_text", LINE_NAME
     data = line.assign(**{text: share_text(line)})
     if field.type.temporal and x_grain:
-        data[x] = times.period_label(data[x], x_grain, report.first_day)
+        data[x] = times.period_label(data[x], x_grain, report.first_day, report.field_map[x].zone)
     if percent:
         data[LINE] = data[LINE] / 100
         y = alt.Y(f"{LINE}:Q", title=None, axis=alt.Axis(format="%"))
@@ -994,9 +1065,9 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     axis = fmt.axis(side)
     labels: dict[str, pd.Series] = {}
     if fields[x].type.temporal and banded and x_grain:
-        labels[x] = times.period_label(df[x], x_grain, report.first_day)
+        labels[x] = times.period_label(df[x], x_grain, report.first_day, report.field_map[x].zone)
     if dim:  # coloured by text, so the colours of the values match the legend's
-        labels[dim] = _text(df[dim], fields[dim].type.temporal, x_grain if dim == x else color_grain, report.first_day)
+        labels[dim] = _text(df[dim], fields[dim].type.temporal, x_grain if dim == x else color_grain, report.first_day, fields[dim].zone)
     if axis.log and not percent and not kind.one_dimension:
         labels[y] = _positive(df[y])
     data = df.assign(**labels) if labels else df
@@ -1014,7 +1085,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     if (kind.stacked or kind is ChartType.AREA) and color:  # a value's share of its column, bar or period
         base, tooltip = _with_share(base, y, y_title, tooltip, [x], fm, sign(report, measure))
     if pd.api.types.is_datetime64_any_dtype(data[x]):
-        base = _dated(base, x, fm)
+        base = _dated(base, x, report, x_grain, data[x])
         tooltip = [alt.Tooltip(f"{DATE}:N", title=fields[x].title) if t.shorthand == x else t for t in tooltip]
 
     x_enc = _x(data, report, x, x_grain, banded, alt.Y if kind in BARS else alt.X, order)
@@ -1099,7 +1170,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
 
     data = df[[x, *names]].drop_duplicates(x)
     if fields[x].type.temporal and banded and x_grain:
-        data[x] = times.period_label(data[x], x_grain, report.first_day)
+        data[x] = times.period_label(data[x], x_grain, report.first_day, report.field_map[x].zone)
     widths = [min(len(v) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, *names.values())]
     beside = max(widths) * len(widths) <= legend_width
     stroke_legend = alt.Legend(orient="top" if beside else "bottom", title=None, symbolType="stroke", symbolStrokeWidth=3,
@@ -1121,7 +1192,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         base = alt.Chart(rows).encode(**({"x": value, "y": category} if across else {"x": category, "y": value}))
         shown = category.shorthand
         if shown.endswith(":T"):
-            base, shown = _dated(base, x, formats.of(report)), f"{DATE}:N"
+            base, shown = _dated(base, x, report, x_grain, data[x]), f"{DATE}:N"
         tooltip = [alt.Tooltip(shown, title=fields[x].title),
                    alt.Tooltip(f"{m.alias}:Q", title=name, format=",.12~g")]
         opts = _mark(drawn[m.alias], fmt.empty, axis)
@@ -1187,7 +1258,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
 
     wide = df
     if fields[x].type.temporal and banded and x_grain:
-        wide = df.assign(**{x: times.period_label(df[x], x_grain, report.first_day)})
+        wide = df.assign(**{x: times.period_label(df[x], x_grain, report.first_day, report.field_map[x].zone)})
     data = wide.melt(id_vars=[x], value_vars=list(names), var_name=MEASURE, value_name=VALUE)
     data[VALUE] = pd.to_numeric(data[VALUE])
     for side in set(sides.values()):
@@ -1227,7 +1298,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
                 offset = alt.YOffset if across else alt.XOffset
                 enc["yOffset" if across else "xOffset"] = offset(f"{MEASURE}:N", scale=alt.Scale(domain=columns))
             base = alt.Chart().transform_filter(alt.FieldOneOfPredicate(field=MEASURE, oneOf=group))
-            base = _dated(base, x, formats.of(report)) if on_time else base
+            base = _dated(base, x, report, x_grain, data[x]) if on_time else base
             opts = _mark(mk, fmt.empty, axis)
             if bars:
                 name = f"yb_pick_{len(layers)}"  # the group's number: Altair 6 ends the name with it

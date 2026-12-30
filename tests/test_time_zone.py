@@ -1,5 +1,7 @@
 """``time_zone`` of ``board.yml``: the days, weeks, months and hours of a zone, the same in Python and on every database."""
 
+import io
+import json
 import os
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
@@ -12,9 +14,9 @@ import yaml
 from streamlit.testing.v1 import AppTest
 
 from tests.sql_without_zone import statements
-from tests.test_app import APP, charts_of
+from tests.test_app import APP, charts_of, detail_of
 from tests.test_region import SERVERS, SUNDAY, URLS
-from yamlboard import alerts, charts, kpi, links, region, settings, times
+from yamlboard import alerts, charts, dashboards, export, gantt, kpi, links, region, settings, times
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.dialects import DIALECTS, TimescaleDB
@@ -641,6 +643,151 @@ def test_the_shifts_between_two_instants(zone):
                     assert at(cut, t) == at(whole, t), (lo, hi, t)
 
 
+# --- what is shown ----------------------------------------------------------------------------------------------------
+
+
+AUTUMN = pd.Series(pd.to_datetime(["2026-10-24T23:00Z", "2026-10-25T00:00Z", "2026-10-25T01:00Z", "2026-10-25T02:00Z", None], utc=True))
+
+
+def test_the_name_of_an_hour():
+    """The second 02:00 has its offset, and sorts between the first and 03:00."""
+    said = times.period_label(AUTUMN, Grain.HOUR, 0, PARIS).tolist()
+    assert said == ["2026-10-25 01:00", "2026-10-25 02:00", "2026-10-25 02:00 +01:00", "2026-10-25 03:00", "(empty)"]
+    assert sorted(said[:4]) == said[:4]
+    west = pd.Series(pd.to_datetime(["2026-11-01T05:30Z", "2026-11-01T06:30Z"], utc=True))
+    assert times.period_label(west, "minute", 0, NY).tolist() == ["2026-11-01 01:30", "2026-11-01 01:30 -05:00"]
+    assert times.period_label(west, "hour").tolist() == ["2026-11-01 05:00", "2026-11-01 06:00"]
+    assert times.period_label(west, "day", 0, NY).tolist() == ["2026-11-01", "2026-11-01"]  # named by the query already
+
+
+@pytest.mark.parametrize("zone", CHANGES)
+def test_two_instants_never_share_a_name(zone):
+    found = pd.Series(pd.to_datetime(instants(zone), utc=True))
+    said = times.period_label(found, "minute", 0, zone)
+    assert said.is_unique
+    assert [s[:16] for s in said] == [f"{clock(at, zone):%Y-%m-%d %H:%M}" for at in instants(zone)]
+
+
+def test_the_words_of_a_zone(evening, monkeypatch):
+    assert (times.place(None), times.place(NY), times.place("America/Argentina/Buenos_Aires")) == ("UTC", "New York", "Buenos Aires")
+    at = datetime(2026, 3, 2, 2, 30, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(times.time, "time", lambda: at + 60)
+    assert (times.as_of(at), times.as_of(at, NY)) == ("as of 02:30 UTC", "as of 21:30 New York")
+    assert times.as_of(at - 86400, NY) == "as of 2026-02-28 21:30 New York"
+
+
+@pytest.mark.parametrize("zone", [NY, PARIS, "Asia/Kolkata", "Australia/Lord_Howe"])
+@pytest.mark.parametrize(("hours", "grain"), [(1, Grain.MINUTE), (30, Grain.HOUR), (24 * 20, Grain.HOUR), (24 * 300, Grain.HOUR), (24 * 900, None), (0, None)])
+def test_the_labels_of_a_time_axis_are_round_times_of_the_clock(zone, hours, grain):
+    values = pd.Series(pd.date_range("2026-02-20T03:07Z", periods=max(2, hours * 60 // 30), end=pd.Timestamp("2026-02-20T03:07Z") + pd.Timedelta(hours=hours)))
+    ticks = charts.clock_ticks(values, zone, grain)
+    assert 1 <= len(ticks) <= charts.MAX_TICKS and ticks == sorted(ticks)
+    if values.nunique() > charts.MAX_TICKS:
+        assert len(ticks) >= 3 and all(clock(t, zone).minute % 5 == 0 for t in ticks)
+    said = charts.clock_text(ticks, zone)
+    assert len(set(said)) == len(said)
+    if hours > 24 * 100:
+        assert all(len(s) == 10 for s in said)  # days, not hours
+
+
+@pytest.mark.parametrize("engine", ["vega", "plotly"])
+def test_a_click_on_an_hour_returns_that_hour(engine):
+    report = report_in(PARIS, "s")
+    df = pd.DataFrame({"ts": AUTUMN[:4], COUNT.alias: [1, 2, 3, 4]})
+    name = "2026-10-25 02:00 +01:00"
+    if engine == "plotly":
+        figure = pytest.importorskip("yamlboard.charts_plotly").build(df, ChartType.COLUMN, report, "ts", COUNT, x_grain=Grain.HOUR)
+        assert list(figure.data[0].x) == times.period_label(df["ts"], "hour", 0, PARIS).tolist()
+        name = figure.data[0].customdata[2][0]
+    else:
+        assert name in charts.build(df, ChartType.COLUMN, report, "ts", COUNT, x_grain=Grain.HOUR).to_json()
+    got = charts.picked(df, report, {"click": [{"ts": name}]}, "ts", x_grain=Grain.HOUR)
+    assert got == [("ts", AUTUMN[2], Grain.HOUR)]
+    assert q.pick_filter(report.field_map["ts"], got[0][1], Grain.HOUR).values[0] == datetime(2026, 10, 25, 1)
+
+
+def test_the_table_of_a_chart_and_its_pivot_name_the_hours():
+    from yamlboard import chart_table, report_view
+
+    report = report_in(PARIS, "s")
+    df = pd.DataFrame({"ts": AUTUMN[:4], COUNT.alias: [1, 2, 3, 4]})
+    hours = times.period_label(AUTUMN[:4], "hour", 0, PARIS).tolist()
+    assert chart_table.numbers(df, report, [q.Group("ts", Grain.HOUR)], [COUNT]).iloc[:, 0].tolist() == hours
+    assert report_view.by_clock(df, report.field_map, {"ts": Grain.HOUR})["ts"].tolist() == hours
+    assert report_view.by_clock(df, report.field_map, {"ts": Grain.DAY}) is df
+
+
+# --- files ------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("grain", "local", "csv", "cell"), [
+    (None, False, "2026-03-02T02:30:00Z", "2026-03-01T21:30"), (Grain.HOUR, False, "2026-03-02T02:30:00Z", "2026-03-01T21:30"),
+    (Grain.DAY, False, "2026-03-02", "2026-03-02T02:30"), (None, True, "2026-03-02T02:30:00", "2026-03-02T02:30"),
+    (Grain.MONTH, True, "2026-03-02", "2026-03-02T02:30")])
+def test_a_file_of_a_board_with_a_zone(grain, local, csv, cell):
+    df = pd.DataFrame({"ts": pd.to_datetime(["2026-03-02T02:30Z", None], utc=True), "n": [1, 2]})
+    field = report_in(NY, "s", local_time=local).field_map["ts"]
+    columns = {"ts": (field, grain)}
+    assert export.render(df, "CSV", columns=columns, zone=NY) == f"ts,n\n{csv},1\n,2\n"
+    assert json.loads(export.render(df, "JSON", columns=columns, zone=NY)) == [{"ts": csv, "n": 1}, {"ts": None, "n": 2}]
+    sheet = pd.read_excel(io.BytesIO(export.render(df, "XLSX", columns=columns, zone=NY)))
+    assert list(sheet) == ["ts (New York)", "n"] and sheet.iloc[0, 0] == pd.Timestamp(cell)
+    for fmt in ("CSV", "JSON"):  # without a zone, the file it was
+        assert export.render(df, fmt, columns=columns) == export.render(df, fmt)
+    assert list(pd.read_excel(io.BytesIO(export.render(df, "XLSX", columns=columns)))) == ["ts", "n"]
+
+
+def test_a_date_s_file():
+    field = Report.model_validate({"id": "r", "title": "R", "sql": "s", "time_zone": NY, "fields": [
+        {"name": "d", "type": "date", "groupable": True, "grains": "all"}]}).field_map["d"]
+    df = pd.DataFrame({"d": pd.to_datetime(["2026-03-01"], utc=True)})  # as a period of a date comes
+    assert export.render(df, "CSV", columns={"d": (field, Grain.MONTH)}, zone=NY) == "d\n2026-03-01\n"
+    assert list(pd.read_excel(io.BytesIO(export.render(df, "XLSX", columns={"d": (field, Grain.MONTH)}, zone=NY)))) == ["d"]
+
+
+@pytest.mark.parametrize(("view", "text"), [("aggregate", "2026-03-01"), ("detail", "2026-03-02T02:30:00Z")])
+def test_the_export_command(folder, view, text):
+    write(folder, NIGHT)
+    out = folder / "x.csv"
+    assert main(["export", "r", "--reports", str(folder), "--view", view, "--format", "csv", "-o", str(out), "--log-dir", str(folder / "logs")]) == 0
+    assert out.read_text().splitlines()[1].split(",")[0] == text
+
+
+# --- the other places -------------------------------------------------------------------------------------------------
+
+
+def test_a_gantt_chart_is_on_the_clock_of_the_board():
+    report = Report.model_validate({"id": "r", "title": "R", "sql": "s", "time_zone": NY, "gantt": {
+        "label": "what", "start": "a", "end": "b"}, "fields": [{"name": "what"}, {"name": "a", "type": "timestamp"}, {"name": "b", "type": "timestamp"}]})
+    df = pd.DataFrame({"yb_label": ["x", "y"], "yb_start": pd.to_datetime(["2026-03-08T06:00Z", "2026-03-08T12:00Z"], utc=True),
+                       "yb_end": pd.to_datetime(["2026-03-08T08:00Z", None], utc=True)})
+    bars = gantt.bars(df, report, datetime(2026, 3, 8, 16))
+    assert bars.rows["from"].tolist() == ["2026-03-08 01:00", "2026-03-08 08:00"]
+    assert (bars.rows["to"][0], bars.rows["lasts"][0]) == ("2026-03-08 04:00", "2 h")  # the clock jumped an hour
+    assert bars.now == pd.Timestamp("2026-03-08T12:00Z") and "12:00 New York" in gantt.caption(bars, report)
+
+
+def test_a_bar_in_the_hour_that_comes_twice():
+    """From 02:50 to the second 02:10, twenty minutes: no end before its start. One that is wrong is still refused."""
+    report = Report.model_validate({"id": "r", "title": "R", "sql": "s", "time_zone": PARIS, "gantt": {
+        "label": "what", "start": "a", "end": "b"}, "fields": [{"name": "what"}, {"name": "a", "type": "timestamp"}, {"name": "b", "type": "timestamp"}]})
+    df = pd.DataFrame({"yb_label": ["x", "wrong"], "yb_start": pd.to_datetime(["2026-10-25T00:50Z", "2026-10-25T05:00Z"], utc=True),
+                       "yb_end": pd.to_datetime(["2026-10-25T01:10Z", "2026-10-25T04:00Z"], utc=True)})
+    bars = gantt.bars(df, report, datetime(2026, 11, 1))
+    assert bars.rows["lasts"].tolist() == ["20 min"] and bars.refused == 1
+    assert (bars.rows["end"] >= bars.rows["start"]).all()
+
+
+def test_the_texts_of_a_filter_and_of_an_alert(evening):
+    report = report_in(NY, "s")
+    f = q.Filter("ts", "between", (datetime(2026, 3, 2, 2), datetime(2026, 3, 2, 3)))
+    assert dashboards.filter_text(f, report) == "ts: 2026-03-01 21:00 to 2026-03-01 22:00"
+    assert alerts.windows("last_hour", 0, NY)[0].text() == "2026-03-01 20:00 to 21:00 New York"
+    assert alerts.windows("last_hour")[0].text() == "2026-03-02 01:00 to 02:00 UTC"
+    before = kpi.before(report, {}, [f], datetime(2026, 5, 1))
+    assert kpi.span_text(before.now) == "2026-03-01 21:00 to 2026-03-01 22:00"
+
+
 # --- the page ---------------------------------------------------------------------------------------------------------
 
 
@@ -665,3 +812,15 @@ def test_a_wrong_zone_stops_the_page(board, folder):
     (folder / "board.yml").write_text("time_zone: Paris")
     board.run()
     assert not board.exception and "time_zone" in board.error[0].value and not charts_of(board)
+
+
+def test_the_page_shows_the_time_of_the_board(board, folder):
+    write(folder, NIGHT, fields=[*FIELDS, {"name": "local", "type": "timestamp", "local_time": True}])
+    (folder / "r.yml").write_text((folder / "r.yml").read_text().replace("1 as n", "1 as n, timestamp '2026-03-01 08:00' as local"))
+    board.session_state["advanced"] = True
+    board.run()
+    board.segmented_control(key="r:mode:advanced").set_value(["Detail"]).run()
+    assert not board.exception and not board.error
+    row = detail_of(board).iloc[0]
+    assert (row["ts"], row["local"]) == ("2026-03-01 21:30:00-05:00", "2026-03-01 08:00:00")
+    assert any("as of" in c.value and "New York" in c.value for c in board.caption) and not any("UTC" in c.value for c in board.caption)

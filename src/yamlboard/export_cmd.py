@@ -147,10 +147,10 @@ def _detail(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFr
     return df[shown or list(df.columns)], total > q.MAX_PAGE
 
 
-def write(df: pd.DataFrame, fmt: str, path: Path, sheet: str) -> None:
+def write(df: pd.DataFrame, fmt: str, path: Path, sheet: str, columns: export.Columns | None = None, zone: str | None = None) -> None:
     """``df`` in ``fmt`` at ``path``, atomically: a reader of the file never sees half of one."""
     try:
-        content = export.render(df, fmt, sheet=sheet)
+        content = export.render(df, fmt, sheet=sheet, columns=columns, zone=zone)
     except Exception as e:
         raise Failed(WRITE_FAILED, f"cannot write {path}: {type(e).__name__}: {e}") from e
     data = content.encode("utf-8") if isinstance(content, str) else content
@@ -199,7 +199,10 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
         cmap = columns_for(engine, report, values)
         df, truncated = (_aggregate if view == "aggregate" else _detail)(report, engine, values, cmap)
         _audit(rows=len(df), run_id=df.attrs.get("run_id"), **what)  # first: no file without its record
-        write(df, FORMATS[fmt.lower()], Path(out), sheet=view)
+        plan = q.default_plan(report, values) if view == "aggregate" else None
+        grains = {g.field: g.grain for g in [*plan.rows, *plan.columns]} if plan else {}
+        write(df, FORMATS[fmt.lower()], Path(out), sheet=view, zone=report.time_zone,
+              columns={name: (f, grains.get(name)) for name, f in report.field_map.items()})
     except audit.AuditError:
         raise
     except Failed as e:

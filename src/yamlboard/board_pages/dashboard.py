@@ -50,6 +50,7 @@ from yamlboard import (
     mailings,
     maps,
     report_state,
+    report_view,
     settings,
     theme,
     times,
@@ -665,7 +666,7 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
         st.selectbox(tr("Period"), [UNSET, *offered, CUSTOM], key=k + "period", **KEEP,
                      format_func=lambda n: period_name(n, tr("The dashboard's")))
         if state.get(k + "period") == CUSTOM:
-            st.date_input(tr("From – to (UTC)"), key=k + "dates", **board.formats_of_board().date_box, **KEEP)
+            st.date_input(tr("From – to ({zone})", zone=times.place(board.zone())), key=k + "dates", **board.formats_of_board().date_box, **KEEP)
     offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
     grains = sorted(offered_grains, key=list(Grain).index)
     if grains and plan.mode not in ("Gantt", "Graph"):  # its bars run from day to day; links have no date
@@ -831,7 +832,7 @@ bar.selectbox(tr("Period"), [UNSET, *times.PERIODS, CUSTOM], key=P + "period", w
               format_func=lambda n: period_name(n, tr("Each chart's own")),
               help=tr("For every chart, but those with a period of their own (:material/tune:)."))
 if state[P + "period"] == CUSTOM:
-    bar.date_input(tr("From – to (UTC)"), key=P + "dates", width=220, **board.formats_of_board().date_box, **KEEP)
+    bar.date_input(tr("From – to ({zone})", zone=times.place(board.zone())), key=P + "dates", width=220, **board.formats_of_board().date_box, **KEEP)
 bar.selectbox(tr("Grain"), [UNSET, *Grain], key=P + "grain", width=150, **KEEP,
               format_func=lambda g: grain_name(g, tr("Each chart's own")),
               help=tr("Of every chart's date fields, but those with a grain of their own (:material/tune:)."))
@@ -839,7 +840,7 @@ for name in state[P + "vars"]:
     with shown_errors():
         if is_date(name):
             state.setdefault(P + f"var:{name}", ())
-            bar.date_input(f"{plain(fields.get(name, name))} (UTC)", key=P + f"var:{name}", width=240, **board.formats_of_board().date_box, **KEEP,
+            bar.date_input(f"{plain(fields.get(name, name))} ({times.place(board.zone())})", key=P + f"var:{name}", width=240, **board.formats_of_board().date_box, **KEEP,
                            help=tr("One date picker for every chart whose report has this field, from the first day "
                                 "to the last, in place of its own filter on it. Empty: not filtered."))
         else:
@@ -1044,7 +1045,8 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
     df = df.head(q.MAX_BARS)
     bars = gantt.bars(df, p.report, times.now())
     roles = {f"yb_{r}": getattr(p.report.gantt, r) for r in type(p.report.gantt).model_fields}
-    offer_table(p, chart_table.titled(df, {c: p.report.field_map[n].title for c, n in roles.items() if n}), dashboards.chart_title(p.plan, p.report))
+    spans = {c: p.report.field_map[n] for c, n in roles.items() if n}
+    offer_table(p, chart_table.titled(report_view.by_clock(df, spans), {c: f.title for c, f in spans.items()}), dashboards.chart_title(p.plan, p.report))
     if len(bars.rows):
         chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height,
                                 key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:gantt"))
@@ -1105,7 +1107,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     except DB_ERRORS as e:
         db_error(e)
         return None
-    if p.line is not None and (read := times.as_of(df.attrs.get("read_at"))):
+    if p.line is not None and (read := times.as_of(df.attrs.get("read_at"), report.time_zone)):
         p.line.caption(f"{p.said} · {read}")
     if plan.mode == "Map":
         draw_map(p, df, spans)

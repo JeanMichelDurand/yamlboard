@@ -115,16 +115,20 @@ def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
         rows = df.assign(**{x: stamps}).dropna(subset=[x]).sort_values(x, kind="stable")
         positions = rows[x].dt.strftime("%Y-%m-%d %H:%M:%S").tolist()
         axis |= {"type": "date"}
-        if x_grain:
+        if charts.on_the_clock(field, x_grain):
+            at = charts.clock_ticks(rows[x], field.zone, x_grain)
+            axis |= {"tickvals": [t.strftime("%Y-%m-%d %H:%M:%S") for t in at],
+                     "ticktext": [formats.of(report).say(t) for t in charts.clock_text(at, field.zone)]}
+        elif x_grain:
             ticks = rows[x].drop_duplicates()
             if len(ticks) <= charts.MAX_TICKS:
                 axis |= {"tickvals": ticks.dt.strftime("%Y-%m-%d %H:%M:%S").tolist(),
-                         "ticktext": [formats.of(report).say(t) for t in times.period_label(ticks, x_grain, report.first_day)]}
+                         "ticktext": [formats.of(report).say(t) for t in times.period_label(ticks, x_grain, report.first_day, field.zone)]}
             else:
                 axis["tickformat"] = charts.axis_format(report, x_grain)
         return rows, positions, axis
     rows = q.ordered(report, df, x)
-    labels = charts._text(rows[x], field.type.temporal, x_grain, report.first_day)
+    labels = charts._text(rows[x], field.type.temporal, x_grain, report.first_day, field.zone)
     if order is not None:
         if joined:
             rank = {v: i for i, v in enumerate(order)}
@@ -206,7 +210,7 @@ def _pie(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
     dim, values = charts.legend(df, kind, report, x, None, x_grain, color_grain)
     hues = charts.palette(report, dim, values, colors)
     rows = q.ordered(report, df, x)
-    labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain, report.first_day).tolist()
+    labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain, report.first_day, report.field_map[x].zone).tolist()
     y = rows[measure.alias]
     custom = _custom([None] * len(labels), [None] * len(labels), [[_escape(v) for v in labels], _with_share(y, _shares(y, None), report, measure)])
     return go.Figure(go.Pie(
@@ -248,8 +252,8 @@ def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: 
                                           charts.by_value(df, kind, report, x, measure, fmt, color, color_grain))
     rows = rows.reset_index(drop=True)
     y = pd.to_numeric(rows[measure.alias])
-    x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain, report.first_day)
-    split = charts._text(rows[color], fields[color].type.temporal, color_grain, report.first_day) if color else None
+    x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain, report.first_day, fields[x].zone)
+    split = charts._text(rows[color], fields[color].type.temporal, color_grain, report.first_day, fields[color].zone) if color else None
     title = tr("Share of {what}", what=within(y_title)) if percent else y_title
     value, divisor = _value_axis(axis, title, percent)
     drawn = _shares(y, x_labels) if percent else y / divisor
@@ -304,7 +308,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     data = df[[x, *(m.alias for m in others)]].drop_duplicates(x)
     rows, positions, _ = _category(data, report, x, x_grain, kind in charts.BANDED,
                                    charts.by_value(df, kind, report, x, first, fmt, color, color_grain), joined=True)
-    x_labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain, report.first_day).tolist()
+    x_labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain, report.first_day, report.field_map[x].zone).tolist()
     axes = {side: _value_axis(fmt.axis(side), title, kind in charts.PERCENT and side is AxisSide.PRIMARY)
             for side, title in titles.items()}
     for m in others:
@@ -335,7 +339,7 @@ def _over(figure: go.Figure, line: pd.DataFrame, kind: ChartType, report: Report
     percent = kind in charts.PERCENT
     label, part, whole = charts.share_titles(report, measure, line)
     rows, positions, _ = _category(line, report, x, x_grain, True)
-    shown = [_escape(v) for v in charts._text(rows[x], report.field_map[x].type.temporal, x_grain, report.first_day)]
+    shown = [_escape(v) for v in charts._text(rows[x], report.field_map[x].type.temporal, x_grain, report.first_day, report.field_map[x].zone)]
     nothing = [None] * len(rows)
     options: dict[str, Any] = {} if percent else {"yaxis": "y2"}
     figure.add_trace(_trace(
@@ -368,7 +372,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     rows, positions, category = _category(df, report, x, x_grain, kind in charts.BANDED,
                                           charts.by_value(df, kind, report, x, measures[0], fmt), joined=lines)
     rows = rows.reset_index(drop=True)
-    x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain, report.first_day).tolist()
+    x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain, report.first_day, fields[x].zone).tolist()
     x_shown = [_escape(v) for v in x_labels]
     nothing = [None] * len(rows)
     bars = (ChartType.COLUMN, ChartType.BAR)

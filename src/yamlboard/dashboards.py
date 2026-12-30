@@ -666,9 +666,10 @@ _OP_WORDS = {"not_in": mark("{field} not {values}"), "contains": mark("{field} c
 MAX_FILTER_VALUES = 4  # a filter on a long list reads "A, B, C, D +7"
 
 
-def _bound(v: Any, fm: Formats) -> str:
-    """A filter's value as a caption says it: a day or a time, a midnight without its time."""
+def _bound(v: Any, fm: Formats, zone: str | None = None) -> str:
+    """A filter's value as a caption says it: a day or a time, a midnight without its time. ``zone``: the field's."""
     if isinstance(v, datetime):
+        v = times.wall(v, zone)
         return fm.day(v.date() if v.time() == time(0) else v)
     return fm.day(v) if isinstance(v, date) else fm.number(v, str(v))
 
@@ -676,6 +677,7 @@ def _bound(v: Any, fm: Formats) -> str:
 def filter_text(f: q.Filter, report: Report) -> str:
     """One filter as a cell's caption says it: ``Region: North, South``, ``Amount: 10 to 50``, ``City is empty``."""
     title = report.field_map[f.field].title if f.field in report.field_map else f.field
+    zone = report.field_map[f.field].zone if f.field in report.field_map else None
     fm = formats.of(report)
     if f.op == "is_null":
         return tr("{field} is empty", field=title)
@@ -687,11 +689,11 @@ def filter_text(f: q.Filter, report: Report) -> str:
         return f"{title}: " + (tr("{start} to {end}", start=name, end=day) if day else name)
     if f.op in ("between", "not_between") and len(f.values) == 2:
         lo, hi = f.values
-        span = ((tr("{start} to {end}", start=_bound(lo, fm), end=_bound(hi, fm)) if isinstance(lo, date) else
-                 tr("{low} to {high}", low=_bound(lo, fm), high=_bound(hi, fm))) if lo is not None and hi is not None else
-                tr("from {start}", start=_bound(lo, fm)) if lo is not None else tr("up to {end}", end=_bound(hi, fm)))
+        span = ((tr("{start} to {end}", start=_bound(lo, fm, zone), end=_bound(hi, fm, zone)) if isinstance(lo, date) else
+                 tr("{low} to {high}", low=_bound(lo, fm, zone), high=_bound(hi, fm, zone))) if lo is not None and hi is not None else
+                tr("from {start}", start=_bound(lo, fm, zone)) if lo is not None else tr("up to {end}", end=_bound(hi, fm, zone)))
         return tr("{field} not: {span}", field=title, span=span) if f.op == "not_between" else f"{title}: {span}"
-    values = [_bound(v, fm) for v in f.values]
+    values = [_bound(v, fm, zone) for v in f.values]
     shown = ", ".join(values[:MAX_FILTER_VALUES]) + (f" +{len(values) - MAX_FILTER_VALUES}" if len(values) > MAX_FILTER_VALUES else "")
     word = _OP_WORDS.get(f.op)
     return f"{title}: {shown}" if word is None else known(word, field=title, values=shown)

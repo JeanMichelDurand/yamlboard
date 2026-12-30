@@ -17,7 +17,7 @@ from typing import Any
 import altair as alt
 import pandas as pd
 
-from yamlboard import charts, formats, theme
+from yamlboard import charts, formats, theme, times
 from yamlboard.formats import Formats
 from yamlboard.i18n import known, mark, number, tr, trn
 from yamlboard.schema import EMPTY, FieldType, Report
@@ -72,18 +72,28 @@ def _lasts(span: pd.Timedelta, days: bool, fm: Formats) -> str:
     return " ".join([f"{fm.restyle(f'{n:,}')} {unit}" for n, unit in parts if n][:2]) or "0 min"
 
 
+def _instant(there: pd.Timestamp, zone: str) -> pd.Timestamp:
+    return there if pd.isna(there) else pd.Timestamp(times.utc(there.tz_localize(None).to_pydatetime(), zone), tz="UTC")
+
+
 def bars(df: pd.DataFrame, report: Report, now: datetime) -> Bars:
-    """``df``: the columns of ``query.gantt_rows``. ``now``: naive UTC (``times.now``)."""
+    """``df``: the columns of ``query.gantt_rows``. ``now``: naive UTC (``times.now``). On a board with a time zone, every time is
+    that of the clock there, as days are: the chart's axis needs no zone. How long a bar lasts is counted between instants."""
     g, fields, fm = report.gantt, report.field_map, formats.of(report)
-    today = pd.Timestamp(now, tz="UTC")
+    zone = report.time_zone
+    today = pd.Timestamp(times.wall(now, zone), tz="UTC")
     out = pd.DataFrame(index=df.index)
     out["line"] = charts._text(df["yb_label"], False, None)
     out["kind"] = charts._text(df["yb_color"], False, None) if g.color else ""
     whole: dict[str, bool] = {}  # the ends that are days
+    exact: dict[str, pd.Series] = {}  # the instants of those that a clock shows
     for role in ("start", "end", "planned_start", "planned_end"):
         name = getattr(g, role)
         whole[role] = bool(name) and fields[name].type is FieldType.DATE
         out[role] = _instants(df[f"yb_{role}"]) if name else pd.Series(pd.NaT, df.index, "datetime64[us, UTC]")
+        if name and fields[name].zone:
+            exact[role] = out[role]
+            out[role] = times.on_clock(out[role], zone).dt.tz_localize(None).dt.tz_localize("UTC")
         if whole[role]:  # a DATE that holds a time (Oracle's) is its day
             out[role] = out[role].dt.normalize()
         if role.endswith("end"):
@@ -92,7 +102,13 @@ def bars(df: pd.DataFrame, report: Report, now: datetime) -> Bars:
                 out[role] += DAY
     undone = out["planned_start"].isna() | out["planned_end"].isna()  # half a plan is none
     out.loc[undone, ["planned_start", "planned_end"]] = pd.NaT
-    wrong = (out["end"] < out["start"]) | (out["planned_end"] < out["planned_start"])
+    # In the hour that comes twice, a clock may show an end before its start: what is wrong, and how long a bar lasts, is told
+    # by the instants. Such a bar is drawn as a mark.
+    at = {role: exact.get(role, out[role] if not zone else out[role].map(lambda t: _instant(t, zone))) for role in whole}
+    wrong = (at["end"] < at["start"]) | (at["planned_end"] < at["planned_start"])
+    for start, end in (("start", "end"), ("planned_start", "planned_end")):
+        out[end] = out[end].where(~(out[end] < out[start]) | wrong, out[start])
+    out["__lasts"] = at["end"].where(at["end"].notna(), pd.Timestamp(now, tz="UTC")) - at["start"]
     drawn = ~wrong & (out["start"].notna() | ~undone)
     refused = int((~drawn).sum())
     out = out[drawn].reset_index(drop=True)
@@ -103,14 +119,14 @@ def bars(df: pd.DataFrame, report: Report, now: datetime) -> Bars:
 
     days = whole["start"] and whole["end"]
     said: dict[str, list[str]] = {k: [] for k in TIPS}
-    for start, end, p_start, p_end, open_ in zip(out["start"], out["end"], out["planned_start"], out["planned_end"],
-                                                 ongoing, strict=True):
+    for start, end, p_start, p_end, open_, exactly in zip(out["start"], out["end"], out["planned_start"], out["planned_end"],
+                                                          ongoing, out.pop("__lasts"), strict=True):
         begun = not pd.isna(start)
         said["from"].append(_said(start, whole["start"], fm) if begun else "–")
         said["to"].append("–" if not begun else tr("no end yet") if open_ else
                           _said(end - DAY if whole["end"] else end, whole["end"], fm))
         said["lasts"].append("–" if not begun or (open_ and start > today) else
-                             _lasts(end.ceil("D") - start if days else end - start, days, fm))
+                             _lasts(end.ceil("D") - start if days else exactly if zone else end - start, days, fm))
         said["planned"].append("–" if pd.isna(p_start) else tr(
             "{start} to {end}", start=_said(p_start, whole["planned_start"], fm),
             end=_said(p_end - DAY if whole["planned_end"] else p_end, whole["planned_end"], fm)))
@@ -166,7 +182,7 @@ def caption(b: Bars, report: Report) -> str:
     if b.refused:
         said.append(tr("{n} not drawn: no start, or an end before the start.", n=number(b.refused)))
     if b.shows_now:
-        said.append(tr("The dashed line is now ({time} UTC).", time=formats.of(report).day(b.now)))
+        said.append(tr("The dashed line is now ({time} {zone}).", time=formats.of(report).day(b.now), zone=times.place(report.time_zone)))
     return " ".join(said)
 
 

@@ -19,6 +19,7 @@ import time
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, available_timezones
 
@@ -118,6 +119,38 @@ def utc(at: datetime, zone: str | None) -> datetime:
 def day_start(day: date, zone: str | None) -> datetime:
     """The first instant of a day (naive UTC)."""
     return utc(datetime(day.year, day.month, day.day), zone)
+
+
+def place(zone: str | None) -> str:
+    """A zone as a label says it: ``New York``; ``UTC`` without one."""
+    return zone.rsplit("/", 1)[-1].replace("_", " ") if zone else "UTC"
+
+
+def on_clock(values: pd.Series, zone: str | None) -> pd.Series:
+    """Instants as the clock of ``zone`` shows them, each with its offset."""
+    import pandas as pd
+
+    ts = pd.to_datetime(values, utc=True)
+    return ts.dt.tz_convert(_zone(zone)) if zone else ts
+
+
+def _again(ts: pd.Series, zone: str) -> pd.Series:
+    """The offset of the instants whose time the clock of ``zone`` had shown before, an autumn's hour: ``+01:00``; empty for
+    the others."""
+    import pandas as pd
+
+    out = pd.Series("", ts.index, dtype=object)
+    known = ts.dropna()
+    if known.empty:
+        return out
+    first, last = (t.tz_convert(None).to_pydatetime() for t in (known.min(), known.max()))
+    found = changes(zone)
+    for (start, seconds), (_, before) in pairwise(found):
+        if before > seconds and first < start + timedelta(seconds=before - seconds) and start <= last:
+            mine = (ts >= pd.Timestamp(start, tz="UTC")) & (ts < pd.Timestamp(start + timedelta(seconds=before - seconds), tz="UTC"))
+            sign, minutes = "-" if seconds < 0 else "+", abs(seconds) // 60
+            out[mine] = f" {sign}{minutes // 60:02d}:{minutes % 60:02d}"
+    return out
 
 
 def shifts(zone: str | None, grain: Any, first: datetime | None = None,
@@ -230,18 +263,22 @@ _PERIOD_FORMATS = {"minute": "%Y-%m-%d %H:%M", "hour": "%Y-%m-%d %H:00", "day": 
                    "year": "%Y"}
 
 
-def period_label(values: pd.Series, grain: Any, first_day: int = 0) -> pd.Series:
+def period_label(values: pd.Series, grain: Any, first_day: int = 0, zone: str | None = None) -> pd.Series:
     """Each value as the period of ``grain`` it starts (UTC): ``2026-03``, ``2026-W10`` (ISO), ``2026-Q1``… A week that
     starts on another day than Monday (``first_day``: 0) has no such name: its first day, ``2026-03-01``.
 
     The labels sort in time order as text, so a chart can put the periods on a band axis, one per bar.
-    An empty value is ``(empty)``.
+    An empty value is ``(empty)``. ``zone``: an hour or a minute is written as the clock there shows it, the second of two
+    with its offset, ``2026-10-25 02:00 +01:00``: it still comes after the first, and before 03:00. A day or longer is
+    already named there (``period_start``).
     """
     import pandas as pd
 
     g = getattr(grain, "value", grain)
     ts = pd.to_datetime(values, utc=True)
-    if g == "week" and first_day:
+    if zone and g in ("minute", "hour"):
+        out = on_clock(ts, zone).dt.strftime(_PERIOD_FORMATS["minute"]) + _again(ts, zone)
+    elif g == "week" and first_day:
         out = (ts.dt.normalize() - pd.to_timedelta((ts.dt.weekday - first_day) % 7, unit="D")).dt.strftime("%Y-%m-%d")
     elif g == "week":
         iso = ts.dt.isocalendar()
@@ -366,13 +403,14 @@ def now(zone: str | None = None) -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
 
 
-def as_of(when: float | None) -> str:
+def as_of(when: float | None, zone: str | None = None) -> str:
     """``as of 14:32 UTC``, with its day when that is not today: when a result was read from the database, in seconds
-    since the epoch. Empty without one. The real clock's, whatever day the board's is set to."""
+    since the epoch. Empty without one. The real clock's, whatever day the board's is set to. ``zone``: the board's,
+    ``as of 09:32 New York``."""
     if not when:
         return ""
-    at, current = (datetime.fromtimestamp(t, timezone.utc) for t in (when, time.time()))
-    return tr("as of {time} UTC", time=f"{at:%H:%M}" if at.date() == current.date() else f"{at:%Y-%m-%d %H:%M}")
+    at, current = (datetime.fromtimestamp(t, _zone(zone) if zone else timezone.utc) for t in (when, time.time()))
+    return tr("as of {time} {zone}", zone=place(zone), time=f"{at:%H:%M}" if at.date() == current.date() else f"{at:%Y-%m-%d %H:%M}")
 
 
 def period_bounds(name: str, days: bool, at: datetime | None = None, zone: str | None = None,

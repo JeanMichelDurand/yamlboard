@@ -36,7 +36,7 @@ def param_widget(p: Parameter, report: Report, values: Mapping[str, Any] | None 
     if p.type.temporal:
         starts = {r.start for r in report.ranges}
         today = times.today(report.time_zone)
-        return st.date_input(label + " (UTC)", value=default or (today - timedelta(days=30) if p.name in starts
+        return st.date_input(f"{label} ({times.place(report.time_zone)})", value=default or (today - timedelta(days=30) if p.name in starts
                                                                   else today), key=key)
     if p.type.numeric:
         return st.number_input(label, value=default, step=1 if p.type is FieldType.INTEGER else None, key=key)

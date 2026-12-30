@@ -17,7 +17,7 @@
   by `first_day`: charts, exports, alerts and emails count them the same way. **It changes totals by week, `region` alone too.** Not
   yet on Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino, which refuse it. Without the file nothing changes. See `docs/how-to/region.md`.
 - **The time zone of a board.** `time_zone: America/New_York` in `board.yml` counts days, weeks, months and "today" there, in
-  charts, filters, periods and alerts, also on the days the clocks change. **It changes totals**, and a column that already holds
+  charts, filters, periods and alerts, also on the days the clocks change, and shows every time there, in Excel files too. **It changes totals**, and a column that already holds
   local time must say so, `local_time: true`: read `docs/how-to/time-zone.md` first. `validate` and `check` name what to look at.
   Not yet on Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino, which refuse it. Without the key nothing changes.
 - Guide: a board for each client, each with its theme, its sign-in and its storage. See `docs/how-to/theme.md`.

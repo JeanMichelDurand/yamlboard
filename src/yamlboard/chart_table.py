@@ -64,7 +64,7 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
 
     def texts(g: q.Group) -> pd.Series:
         temporal = fields[g.field].type.temporal
-        shown = charts._text(df[g.field], temporal, g.grain, report.first_day)
+        shown = charts._text(df[g.field], temporal, g.grain, report.first_day, fields[g.field].zone)
         return shown.map(fm.say) if temporal else shown
 
     columns = [(fields[g.field].title, texts(g)) for g in groups]

@@ -9,7 +9,7 @@ from typing import Any
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import board, charts, kept_dashboards, reader_alerts, settings, ui
+from yamlboard import board, charts, kept_dashboards, reader_alerts, settings, times, ui
 from yamlboard import query as q
 from yamlboard.channels import People
 from yamlboard.i18n import known, mark, tr
@@ -128,7 +128,7 @@ def _form(report: Report) -> None:
     if state.get(K + "period") not in periods:
         state.pop(K + "period", None)
     period = row.selectbox(tr("Period"), periods, key=K + "period", format_func=lambda p: tr("The whole report") if p is None else reader_alerts.period_name(p).capitalize(), width=180,
-                           help=tr("The last complete one, in UTC."))
+                           help=tr("The last complete one, in the time zone of the board: {zone}.", zone=times.place(report.time_zone)))
     if period and len(dates) > 1:
         row.selectbox(tr("Date"), dates, key=K + "date", format_func=title.get, width=160)
     if fields:

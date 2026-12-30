@@ -152,7 +152,7 @@ def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str,
     noted = _Noted(read)
     df = noted(place, q.aggregate(report, dialect, params, plan.filters, rows, columns, plan.shown[:1] if plan.kept else
                                  plan.shown, limit=q.MAX_GROUPS + 1, columns_map=cmap))
-    about = " · ".join(x for x in (about, times.as_of(df.attrs.get("read_at"))) if x)
+    about = " · ".join(x for x in (about, times.as_of(df.attrs.get("read_at"), report.time_zone)) if x)
     made = _drawn(title, about, report, plan, params, place, ws.url(report), dialect, cmap, df, noted)
     return replace(made, report=report.id, runs=tuple(noted.runs))
 
@@ -217,7 +217,7 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
 
     def texts(g: q.Group) -> pd.Series:
         temporal = fields[g.field].type.temporal
-        shown = charts._text(df[g.field], temporal, g.grain, report.first_day)
+        shown = charts._text(df[g.field], temporal, g.grain, report.first_day, fields[g.field].zone)
         return shown.map(fm.say) if temporal else shown
 
     label = {g.field: texts(g) for g in groups}

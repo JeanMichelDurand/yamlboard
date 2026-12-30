@@ -81,23 +81,35 @@ Then run:
 - Charts, pivots, tables and downloads by day, week, month, quarter and year; a click on a bar, and the days picked in a filter.
 - *Today*, *Last 7 days* and the other periods, a date box that opens on today, `--today`.
 - The periods of [alerts](alerts.md#periods) and of [readers' alerts](reader-alerts.md): *yesterday* is yours.
-- `yamlboard sql`, `export`, `check` and the dev app, when the report's file is in the folder. `sql` shows a long `CASE`: the clock changes.
+- Every time shown: the detail, with its offset, tooltips, an axis by hour, filters, Gantt charts, *as of 09:32 New York*, and the emails that hold them.
+  The date boxes say *(New York)* in place of *(UTC)*.
+- `yamlboard sql`, `export`, `check` and the dev app, when the report's file is in the folder. `sql` shows a long `CASE`, the clock
+  changes; a filter or a range on the date field leaves only those it may meet.
 
 A date without a time never moves. The day the clocks change has 23 or 25 hours, and is one day.
 
-**The hour that comes twice**, in autumn, is two bars by hour. In a `local_time` column nothing tells the two apart: one bar holds both,
+**The hour that comes twice**, in autumn, is two bars by hour: *02:00*, then *02:00 +01:00* in Paris. In a `local_time` column nothing tells the two apart: one bar holds both,
 and *Last hour* is an hour of that clock, not the last 60 minutes.
 
 ## What does not
 
 - **SQL you wrote**: `current_date`, `now()` and `date_trunc('day', …)` are in UTC, as every session is. Oracle's `sysdate` is the
   server's own clock.
-- **Times shown**, for now: the detail, the tooltips and an axis by hour still show UTC, and so do Excel files. A `local_time` column shows its own.
-- **Addresses, CSV and JSON files, logs**: instants stay in UTC.
+- **Addresses and logs**: instants stay in UTC.
 - **The hours of [dashboards sent by email](send-dashboards.md)**, for now: UTC.
 - One zone per board: no zone per reader or per report, as two people would read two totals.
 - Rows before 1970 or after 2037 can be an hour or so off.
 - [yamlboard lite](../concepts/lite.md) counts in UTC.
+
+## Files
+
+| | CSV and JSON | Excel |
+|---|---|---|
+| An instant, or an hour | UTC: `2026-03-02T02:30:00Z` | The time the page shows, and the header says whose: `created (New York)` |
+| A day, a week, a month… | Its first day: `2026-03-01` | The same, as a date |
+| A `local_time` column | As it is, without `Z`: `2026-03-01T21:30:00` | As it is, `created (New York)` |
+
+A board without a time zone writes the files it wrote before, headers included.
 
 ## On which databases
 
@@ -105,4 +117,5 @@ DuckDB (files and [joined datasources](join-datasources.md) too), PostgreSQL, Ti
 yamlboard writes the clock changes into the SQL. On Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino it has not been tried on a real server yet, so a chart
 by day is refused with the reason, and `yamlboard validate` says so.
 
-A chart by day takes longer: on 10 million rows in DuckDB, 154 ms in place of 56; on a million in PostgreSQL, 356 in place of 118.
+A chart by day takes longer: on 10 million rows in DuckDB, 154 ms in place of 56; on a million in PostgreSQL, 356 in place of 118. SQLite is slow at it:
+2.3 seconds a million rows, in place of 0.26. A filter on the date field makes it shorter.
