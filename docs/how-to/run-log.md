@@ -120,3 +120,6 @@ To find the fault, look the code up in the database's documentation, or see the 
   database client.
 
 A connection that is refused is logged whole: no value was sent.
+
+The same goes for an [API](rest-api.md): the log keeps yamlboard's sentence and the status, `answered 400: …`, not the API's
+own words. The command above then prints the request to send by hand.

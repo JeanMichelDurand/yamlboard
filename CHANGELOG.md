@@ -4,12 +4,13 @@
 
 ### Security
 - **When a query failed, a reader's row-level security value could still stay in the run log**, in the error's text. 1.11.0 removed
-  the values quoted whole. A part of one could stay when the database quotes only that part: PostgreSQL, for a value compared with a
-  `jsonb` or an array column; DuckDB, for a long one compared with a JSON column. And a whole one, in a report that joins several
-  datasources, when its own SQL failed on the rows chosen for the reader. Only in the run log and in what `yamlboard test`
-  prints, and only when the query failed. Oracle quoted one character of a value compared with a number; not every database was tried.
-  With reader values in the query, the log now keeps the database's name and the error's class and code, not its text; the
-  reader's page still shows it. Reports without reader values are logged as before. Logs already written keep what they hold.
+  the values quoted whole. A part of one could stay when the database or the API quotes only that part: PostgreSQL, for a
+  value compared with a `jsonb` or an array column; DuckDB, for a long one compared with a JSON column; Oracle, one character
+  of one compared with a number; an API that cuts or changes it. And a whole one, in a report that joins several datasources,
+  when its own SQL failed on the rows chosen for the reader. Only in the run log and in what `yamlboard test` prints, and
+  only when the query failed. Not every database was tried. With reader values in the query, both now keep the database's name
+  and the error's class and code, or the API's status, not the text; the reader's page still shows it. Reports
+  without reader values are logged as before. Logs already written keep what they hold.
 
 ## 1.11.0 (2026-12-30)
 

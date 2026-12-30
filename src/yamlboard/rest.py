@@ -84,6 +84,9 @@ _SURROGATE = re.compile("[\ud800-\udfff]")  # half of a character: no encoding c
 _PATH_SAFE = "!$&'()*+,;=:@-._~"  # what RFC 3986 lets stand in a segment
 _SIGN_IN = re.compile("auth|key|token|secret|cookie|credential|passw|signature|session", re.IGNORECASE)  # a header's name
 _READER = "reader_"  # schema.READER_PREFIX: the signed-in reader's values
+# What a log says in place of a text that can quote a reader's values, for the author of the report.
+LEFT_OUT = ("{} left out: it can quote the reader's values. The reader's page shows it; "
+            "`yamlboard sql REPORT -r NAME=VALUE` prints the query, to run by hand")
 _READER_SHOWN = "<reader value>"  # as in the run log (engine.call)
 SHORT = 4  # characters: replacing a shorter reader's value would garble the text around it
 _KNOWN = 6  # characters: a shorter secret is hidden in its own load's messages, not in every other
@@ -94,6 +97,14 @@ _IDENTITY = secrets.token_bytes(32)  # of this process alone: an identity says n
 
 class RestError(ValueError):
     """An API that could not be read, or a request that is refused. The message holds no secret."""
+
+
+_THEIRS = re.compile("\x02.*?\x03", re.DOTALL)  # the API's own words in a message, until ``_Client.error``
+
+
+def _theirs(words: str) -> str:
+    """The API's words, marked: a log leaves them out when a reader's values were sent (``_Client.error``)."""
+    return f"\x02{_CONTROL.sub('', words)}\x03" if words else ""
 
 
 class SetupError(RestError):
@@ -1444,8 +1455,14 @@ class _Client:
         return hide(message, {v: label for v, label in self.secrets.items() if len(v) >= SHORT})
 
     def error(self, message: str) -> RestError:
-        error = RestError(self.clean(f"{self.where}: {message}"))
+        """An error as the reader's page shows it, and in ``for_log`` as the log keeps it: the API's words can quote a
+        reader's value cut short or changed, which no search finds."""
+        message = self.clean(f"{self.where}: {message}")
+        error = RestError(message.replace("\x02", "").replace("\x03", ""))
         error.told = True  # type: ignore[attr-defined]
+        if self.readers:
+            kept, left = _THEIRS.subn("…", message)
+            error.for_log = kept + (". " + LEFT_OUT.format("The API's words are") if left else "")  # type: ignore[attr-defined]
         return error
 
     def words(self, text: str) -> str | None:
@@ -1460,7 +1477,7 @@ class _Client:
         if (words := self.words(text)) is None:
             whose = "setting" if quoted(self.clean(text[:_QUOTED_MAX]), self.readers) is not None else "value of the reader's"
             return f" (its reason holds a short {whose}: left out)"
-        return ": " + words[:_REASON_MAX] if words else ""  # cut last: half a secret is not recognised
+        return ": " + _theirs(words[:_REASON_MAX]) if words else ""  # cut last: half a secret is not recognised
 
     def note(self, message: str) -> None:
         """Something the author should look at, in a result that is given all the same."""
@@ -1710,7 +1727,7 @@ def fetch(source: ApiSource, request: Request, params: Mapping[str, Any], *, max
         return _fetch(client, request, params, max_rows, max_bytes)
     except _Quoting as e:
         name = client.words(e.quoted)
-        raise client.error(str(e).replace("{}", "alike" if name is None else repr(name))) from None
+        raise client.error(str(e).replace("{}", "alike" if name is None else _theirs(repr(name)))) from None
     except RestError as e:
         raise (e if getattr(e, "told", False) else client.error(str(e))) from None
     except Exception as e:  # noqa: BLE001 — a caller handles one error, and this one's text may hold a secret
@@ -2102,7 +2119,7 @@ def _parsed(client: _Client, answer: _Answer, request: Request) -> Any:
         raise RestError("the answer holds NaN or Infinity, which is not a value") from None
     except (ValueError, ArithmeticError, RecursionError):
         kind = client.words((answer.headers.get_content_type() or "").lower()) or "of another type"
-        raise RestError("the answer is not JSON" + (f" ({kind})" if "json" not in kind else "")) from None
+        raise RestError("the answer is not JSON" + (f" ({_theirs(kind)})" if "json" not in kind else "")) from None
     path = request.error or ("errors" if request.graphql is not None else None)
     if path is not None:
         found = _at(content, path)
@@ -2126,4 +2143,4 @@ def _tables(client: _Client, answer: _Answer, max_rows: int) -> list[dict[str, A
         raise RestError("the answer is not UTF-8 text") from None
     except flux.FluxError as e:
         kind = client.words((answer.headers.get_content_type() or "").lower())
-        raise RestError(str(e) + (f" ({kind})" if kind and "csv" not in kind else "")) from None
+        raise RestError(str(e) + (f" ({_theirs(kind)})" if kind and "csv" not in kind else "")) from None

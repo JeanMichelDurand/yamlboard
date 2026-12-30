@@ -26,7 +26,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 from yamlboard import logs, refs, snippets, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
-from yamlboard.rest import ApiSource, held, hide
+from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -611,8 +611,11 @@ def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]
     try:
         result = read()
     except Exception as e:
-        log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, redact(str(e)))
-        e.run_id = run_id  # type: ignore[attr-defined]
+        said = redact(getattr(e, "for_log", None) or str(e))
+        if any(k.startswith(READER_PREFIX) and v for k, v in binds.items()) and not isinstance(e, SetupError):  # that one sent nothing
+            said = said if hasattr(e, "for_log") else f"{type(e).__name__}. {LEFT_OUT.format('Its text is')}"
+        log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, said)
+        e.for_log, e.run_id = said, run_id  # type: ignore[attr-defined]
         raise
     log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]
     return result, run_id
@@ -642,8 +645,7 @@ def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
     codes = [str(int(c)) if isinstance(c, int) else c for c in codes if isinstance(c, int | str)]
     known = [c for c in codes if re.fullmatch(r"\d+|SQLITE_[A-Z_]+|(?=.*\d)[0-9A-Z]{5}|[A-Z]{3}-\d+", c)]
     name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known)])
-    return (f"{name}. Its text is left out: it can quote the reader's values. The reader's page shows it; "
-            "`yamlboard sql REPORT -r NAME=VALUE` prints the query, to run by hand")
+    return f"{name}. {LEFT_OUT.format('Its text is')}"
 
 
 def execute(engine: Engine, statement: Statement,

@@ -419,7 +419,41 @@ def test_a_reader_value_in_an_answer_is_not_in_the_error_or_the_log(folder, serv
     caplog.set_level(logging.DEBUG, "yamlboard")
     with pytest.raises(SourceError, match=re.escape(message)) as e:
         ids(owner(folder, region))
-    assert repr(region) not in caplog.text + str(e.value) and message in caplog.text
+    assert repr(region) not in caplog.text + str(e.value)
+    assert " s: BadRows. Its text is left out" in caplog.text and "<left out>" not in caplog.text
+
+
+# What a server can do to a reader's value (`alice.martin@corp.example`) in its own words: no search finds these.
+CHANGED = ["no user alice.mar…", "no user ecilA", "hash 5c1f0e of alice", "unknown: ALICE-MARTIN"]
+
+
+@pytest.mark.parametrize("said", CHANGED)
+@pytest.mark.parametrize("answer", [
+    lambda said: (400, {}, {"message": said}), lambda said: (503, {}, {"message": said}), lambda said: (200, {}, {"error": said}),
+    lambda said: (200, {"Content-Type": f"text/{said.split()[-1].strip('…')}"}, b"<p>")])
+def test_a_servers_own_words_are_not_logged_when_a_reader_value_was_sent(folder, server, monkeypatch, capsys, caplog, said, answer):
+    monkeypatch.setattr(rest, "_sleep", lambda s: None)
+    server.answer = lambda call: answer(said)
+    tests = [{"reader": {"values": {"regions": ["alice.martin@corp.example"]}}, "not_null": ["id"]}]
+    write(folder, request={**OWN, "error": "error"}, tests=tests)
+    caplog.set_level(logging.DEBUG, "yamlboard")
+    with pytest.raises(SourceError) as e:
+        ids(owner(folder, "alice.martin@corp.example"))
+    word = said.split()[-1].strip("…").lower()
+    assert word in str(e.value).lower()  # the reader's own page keeps them
+    assert cli.main(["test", str(folder), "-p", "since=2026-01-01"]) == 1
+    printed = "".join(capsys.readouterr())
+    for text in (printed, caplog.text):
+        assert "The API's words are left out: it can quote" in text and word not in text.lower()
+        assert re.search(r"answered (400|503)|reports an error…?|is not JSON", text)
+
+
+def test_without_a_reader_value_the_servers_words_are_logged(folder, server, caplog):
+    server.answer = lambda call: (400, {}, {"message": "no field nope"})
+    caplog.set_level(logging.INFO, "yamlboard")
+    with pytest.raises(SourceError, match="no field nope"):
+        rows(folder, "select 1")
+    assert "answered 400: no field nope" in caplog.text and "left out" not in caplog.text
 
 
 def test_the_run_log_has_the_request_and_no_reader_value(folder, caplog):

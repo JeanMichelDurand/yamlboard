@@ -273,10 +273,12 @@ def _load(place: Joined) -> tuple[Engine, int]:
 def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
     """One source's rows, and its run's id. ``SourceError``, which names the source, whatever fails. ``notes`` takes
     what its author should look at."""
-    def fail(message: str, run_id: str | None = None, kind: type[SourceError] = SourceError) -> SourceError:
-        error = kind(f"source {s.name!r} (datasource {s.datasource!r}): {message}")
-        if run_id:
+    def fail(message: str, e: Exception | None = None, kind: type[SourceError] = SourceError) -> SourceError:
+        where = f"source {s.name!r} (datasource {s.datasource!r}): "
+        error = kind(where + message)
+        if run_id := getattr(e, "run_id", None):
             error.run_id = run_id  # type: ignore[attr-defined]
+            error.for_log = where + getattr(e, "for_log", message)  # type: ignore[attr-defined]
         return error
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pa.Table:
@@ -300,8 +302,7 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
             return _ask_api(s, notes)
         except Exception as e:  # noqa: BLE001 — as below: whatever it is, it is this source's error
             text = redact(str(e)) if isinstance(e, BadRows | rest.RestError) else error_text(e)
-            raise fail(text, getattr(e, "run_id", None),
-                       SourceSetupError if isinstance(e, rest.SetupError) else SourceError) from None
+            raise fail(text, e, SourceSetupError if isinstance(e, rest.SetupError) else SourceError) from None
     try:
         engine = engine_for(s.url)
     except Exception as e:  # noqa: BLE001 — nothing was connected to: what is written is wrong, or a driver is missing
@@ -312,9 +313,7 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         return execute(engine, Statement(f"SELECT * FROM (\n{s.sql}\n) yb_src {limit}", dict(s.binds)), read)
     except Exception as e:  # noqa: BLE001 — a driver raises its own: all reach the reader as this source's error
         text = str(e) if isinstance(e, BadRows) else error_text(e)
-        error = fail(text, getattr(e, "run_id", None))
-        error.for_log = str(fail(getattr(e, "for_log", text)))  # type: ignore[attr-defined]
-        raise error from None
+        raise fail(text, e) from None
 
 
 def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
