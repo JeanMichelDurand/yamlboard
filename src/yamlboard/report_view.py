@@ -742,14 +742,15 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     tools: Callable[[Any], pd.DataFrame] | None = None, view: str | None = None,
                     table: pd.DataFrame | None = None, dates: export.Columns | None = None,
                     page: Callable[[], Callable[[], str]] | None = None,
-                    files: Callable[[list[str], list[str]], None] | None = None) -> pd.DataFrame:
+                    files: Callable[[list[str], pd.DataFrame], bool] | None = None) -> pd.DataFrame:
         """The card's title and subtitle on the left, its tools and downloads on the right.
 
         ``tools`` draws more icons in the header and returns the frame to show and download. ``view``: the view the
         card's full-screen icon shows alone. ``table``: the numbers of its chart, for a reader who does not see it.
         ``dates``: the columns that hold some, for the files of a board with a time zone.
         ``page``, called once the tools are drawn: what builds the HTML file; None: this card has none.
-        ``files``: draws the downloads of a card that shows a part of its rows, given the formats and the columns shown.
+        ``files``: draws the downloads of a card that shows a page of its rows, given the formats and the page; True: those
+        of the page alone are to follow.
         """
         header = slot.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
         text = header.container(gap=None)
@@ -764,9 +765,14 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             chart_table.button(icons, table, heading, f"{rid}:{name}:table", fm)
         offered = [f for f in export.formats(report.formats) if f != "HTML" or page is not None]
         with icons.popover(tr("Download"), icon=":material/download:", type="tertiary") if offered else contextlib.nullcontext():
+            part = ""
             if files and offered:
-                files(offered, list(df.columns))
-            for fmt in offered if not files else ():
+                if files(offered, df):
+                    st.caption(trn("This page ({n} row)", "This page ({n} rows)", len(df)))
+                    part = "-page"
+                else:
+                    offered = []
+            for fmt in offered:
                 # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second. Where
                 # the source cannot (lite), every run builds each file: no Excel past EAGER_XLSX_CELLS.
                 if fmt == "XLSX" and not source.deferred_downloads and df.size > EAGER_XLSX_CELLS:
@@ -776,7 +782,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                                                        zone=report.time_zone)
                 if source.recorded:
                     build = source.recorded(name, fmt, df, build)
-                file_button(name, fmt, data(f"{name}.{fmt}", build))
+                file_button(name + part, fmt, data(f"{name}{part}.{fmt}", build))
         if view:  # rerun the whole page, from the detail's fragment too
             full = st.session_state.get(focus_key) == view
             if icons.button(ui.icon("fullscreen_exit", tr("Leave full screen")) if full else ui.icon("fullscreen", tr("Full screen")), key=f"{rid}:focus:{name}",
@@ -786,8 +792,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         return df
 
 
-    def file_button(name: str, fmt: str, content: Any) -> None:
-        st.download_button(known(export.LABELS[fmt]), content, f"{report.filename or report.id}-{name}.{fmt.lower()}", export.MIME[fmt],
+    def file_button(name: str, fmt: str, content: Any, label: str = "", part: str = "") -> None:
+        st.download_button(label or known(export.LABELS[fmt]), content, f"{report.filename or report.id}-{name}{part}.{fmt.lower()}", export.MIME[fmt],
                            icon=":material/download:", key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
 
 
@@ -1387,20 +1393,24 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                     width=160, help=tr("None on an integer column"), **KEEP)
                 return df[picked or shown]
 
-            def detail_files(offered: list[str], columns: list[str]) -> None:
-                """The files of every row, not of the page: read on the click, in one statement. Said before it: how many."""
-                most = export.max_rows()
+            def detail_files(offered: list[str], shown: pd.DataFrame) -> bool:
+                """The files of every row, not of the page: read on the click, in one statement. Each says before it how many
+                it has; one that is cut, in its name too. True: the page has fewer."""
+                most, columns = export.max_rows(), list(shown.columns)
                 kept = min(total, most)
-                st.caption(tr("The first {n} of {total} rows", n=amount(most), total=amount(total)) if total > most else
-                           trn("The only row", "All {n} rows", total) if total else tr("No rows."))
+                part = f"-first-{most}" if total > most else ""
+                if part:
+                    st.caption(tr("The first {n} of {total} rows", n=amount(most), total=amount(total)))
                 stmt = q.every_row(report, dialect, params, filters, limit=most, columns=columns, order=order,
                                    settled=total > most, columns_map=cmap)
                 dates = {name: (f, None) for name, f in fields.items()}
                 for fmt in offered:
                     write = functools.partial(export.render, fmt=fmt, sheet="detail", columns=dates, zone=report.time_zone)
-                    name = f"detail.{fmt}"
+                    name, kind = f"detail.{fmt}", known(export.LABELS[fmt])
+                    label = (trn("{format}, first row", "{format}, first {n} rows", most, format=kind) if part else
+                             trn("{format}, {n} row", "{format}, {n} rows", total, format=kind))
                     if source.whole:
-                        file_button("detail", fmt, data(name, source.whole(given, place, stmt, report.cache, fmt, write)))
+                        file_button("detail", fmt, data(name, source.whole(given, place, stmt, report.cache, fmt, write)), label, part)
                         if why := ui.failure(rid, name):
                             st.error(why, icon=":material/error:")
                         continue
@@ -1412,7 +1422,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     held = st.session_state.get(ready)
                     if not held or held[0] != asked:
                         st.session_state.pop(ready, None)
-                        if not st.button(tr("Prepare the {format} file", format=known(export.LABELS[fmt])), key=f"{rid}:{name}:prepare",
+                        if not st.button(tr("Prepare {file}", file=label), key=f"{rid}:{name}:prepare",
                                          width="stretch"):
                             continue
                         held = st.session_state[ready] = (asked, None)  # kept: a source that cannot wait runs the page again
@@ -1423,7 +1433,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         except Exception:
                             del st.session_state[ready]
                             raise
-                    file_button("detail", fmt, held[1])
+                    file_button("detail", fmt, held[1], label, part)
+                return len(shown) < kept
 
             page_rows = df  # with the columns not shown: a link may read them
             df = card_header(tr("Detail"), filtered(), df, "detail", header, detail_tools,

@@ -56,8 +56,10 @@ def page(folder, monkeypatch):
     given, button = {}, ButtonMixin._download_button
 
     def spy(self, label, data, *args, **known):
-        if label in export.LABELS.values():
-            given[label] = data
+        if label.split(",")[0] in export.LABELS.values():  # the page's own have the format alone
+            given[label.split(",")[0] if "," in label else f"page {label}"] = data
+            given.setdefault("labels", []).append(label)
+            given.setdefault("names", []).append(known["file_name"])
         return button(self, label, data, *args, **known)
 
     monkeypatch.setattr(ButtonMixin, "_download_button", spy)
@@ -87,8 +89,8 @@ def ran(caplog):
 
 
 def test_the_files_have_every_row(page):
-    at, given = page()
-    assert "All 120 rows" in captions(at)
+    _, given = page()
+    assert given["labels"] == ["CSV, 120 rows", "JSON, 120 rows", "Excel, 120 rows", "CSV", "JSON", "Excel"]
     found = rows(given["CSV"]())
     assert sorted(int(r["n"]) for r in found) == list(range(1, 121)) and list(found[0]) == ["n", "team", "at"]
     sheet = openpyxl.load_workbook(io.BytesIO(given["Excel"]()))["detail"]
@@ -97,13 +99,19 @@ def test_the_files_have_every_row(page):
 
 
 def test_they_have_the_filters_the_parameters_the_sort_and_the_columns_of_the_page(page):
-    at, given = page(**{"filters": [q.Filter("team", "in", ("red",))], "param:least": 11, "order": [("n", True)],
+    _, given = page(**{"filters": [q.Filter("team", "in", ("red",))], "param:least": 11, "order": [("n", True)],
                         "detail_cols": ["note", "n"]})
     found = rows(given["CSV"]())
     kept = [n for n in (int(r["n"]) for r in found)]
     assert kept == sorted(kept, reverse=True) and min(kept) >= 11 and list(found[0]) == ["note", "n"]
     assert len(kept) == sum((i * 37) % 121 >= 11 for i in range(3, 121, 3))
-    assert f"All {len(kept)} rows" in captions(at)
+    assert given["labels"] == [f"{f}, {len(kept)} rows" for f in ("CSV", "JSON", "Excel")], "one page: not said twice"
+
+
+def test_the_page_alone_is_a_second_choice(page):
+    at, given = page()
+    assert "This page (50 rows)" in captions(at)
+    assert len(rows(given["page CSV"]())) == 50 and given["names"][3] == "orders-detail-page.csv"
 
 
 def test_nothing_is_read_before_the_click(page, caplog):
@@ -121,6 +129,7 @@ def test_past_the_ceiling_it_says_so_and_holds_the_same_rows_each_time(page, mon
     monkeypatch.setenv(names.MAX_ROWS_VAR, "100")
     at, given = page(order=[("team", False)])
     assert "The first 100 of 120 rows" in captions(at)
+    assert given["labels"][0] == "CSV, first 100 rows" and given["names"][0] == "orders-detail-first-100.csv"
     found = rows(given["CSV"]())
     keys = [(r["team"], int(r["n"])) for r in found]
     assert len(found) == 100 and keys == sorted(keys), "the reader's order, then every other field"
@@ -137,8 +146,8 @@ def test_the_order_of_a_whole_file_is_the_page_s(folder):
 
 
 def test_an_empty_result(page):
-    at, given = page(**{"param:least": 1000})
-    assert "No rows." in captions(at) and rows(given["CSV"]()) == []
+    _, given = page(**{"param:least": 1000})
+    assert given["labels"][0] == "CSV, 0 rows" and rows(given["CSV"]()) == []
 
 
 # --- who may ------------------------------------------------------------------------------------------------------------
@@ -242,7 +251,7 @@ def test_without_a_file_on_a_click_a_button_prepares_it(page, monkeypatch, caplo
     caplog.set_level(logging.INFO, "yamlboard")
     at, given = page()
     before = len(ran(caplog))
-    assert not given and "All 120 rows" in captions(at)
+    assert "CSV" not in given and at.button(key="orders:detail.CSV:prepare").label == "Prepare CSV, 120 rows"
     at.button(key="orders:detail.CSV:prepare").click().run()
     assert not at.exception and len(rows(given["CSV"])) == 120 and len(ran(caplog)) == before + 1
     given.clear()
@@ -251,7 +260,7 @@ def test_without_a_file_on_a_click_a_button_prepares_it(page, monkeypatch, caplo
     given.clear()
     at.session_state["orders:filters"] = [q.Filter("team", "in", ("red",))]
     at.run()
-    assert not given, "another result: to prepare again"
+    assert "CSV" not in given, "another result: to prepare again"
 
 
 def test_an_excel_file_too_large_for_lite_is_said(page, monkeypatch):

@@ -8,8 +8,8 @@
 
 ### Fixed
 - **A download of the *Detail* had the page alone, 50 rows by default, without saying so.** It has every row that the parameters and
-  the filters keep, with the columns shown and the page's sort, up to 100,000. The menu says how many before the click: *All 12,340 rows*,
-  or *The first 100,000 of 2,300,000 rows*. The rows are read on the click, with the reader's rights of that moment.
+  the filters keep, with the columns shown and the page's sort, up to 100,000. Each choice says how many before the click: *CSV, 12,340 rows*;
+  a cut file is *CSV, first 100,000 rows*, and its name ends in `-first-100000`. *This page* is still there, as a second choice. The rows are read on the click, with the reader's rights of that moment.
 - `yamlboard export --view detail` stops at 100,000 rows, not 10,000. A larger result is still cut, with exit code 3.
 - An Excel file takes far less memory to build: 13 MB for 100,000 rows of 15 columns, not 655. A control character in a text, which an Excel
   file cannot hold, is left out: it made the download fail.

@@ -37,7 +37,7 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
 - **Advanced mode** adds the *Pivot* view, the *SQL* of each result with its run id, and *Auto-refresh*.
 - **Downloads.** CSV and JSON (dates as ISO-8601 UTC strings), Excel (real dates and numbers, in UTC); the report's
   `formats` limits them. In *Detail*, the file has every row that the parameters and the filters keep, not the page alone, with the columns
-  shown and the page's sort, up to [100,000 rows](../how-to/export.md#how-many-rows): the menu says how many before the click. The rows are read on
+  shown and the page's sort, up to [100,000 rows](../how-to/export.md#how-many-rows): each choice says how many. *This page* gives those on screen. The rows are read on
   the click. When they cannot be, the button says *Failed to generate file for download*, and the menu says why once the page is drawn
   again. A text that a spreadsheet would run as a formula stays a text in Excel, and gets an
   apostrophe in front in CSV.

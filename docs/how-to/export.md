@@ -42,7 +42,8 @@ with every value bound, the parameters coerced and checked by the report's `rule
 ## How many rows
 
 *Download* in the board's *Detail*, and `--view detail`, write every row that the parameters and the filters keep, up to 100,000. Of more,
-the file has the first ones: the board says so above the buttons (*The first 100,000 of 2,300,000 rows*), and the command exits with 3.
+the file has the first ones: the board says so before the click (*CSV, first 100,000 rows*) and in the file's name
+(`orders-detail-first-100000.csv`), and the command exits with 3. *This page*, below, gives only the rows on screen.
 
 `--max-rows N`, on `run`, `dev` and `export`, or `YAMLBOARD_MAX_ROWS`, sets another number, 1,000,000 at most. The board builds a file in
 the memory all its readers share, and a browser gives up after 3 minutes. Measured on 15 columns, on 4 cores, without the time of the query:
