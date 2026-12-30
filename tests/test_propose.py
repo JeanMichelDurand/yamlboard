@@ -492,6 +492,17 @@ def test_a_report_that_moved(page, fake):
     assert "renamed, moved or deleted" in errors(open_it(page("ana@example.com")))
 
 
+def test_leaving_says_that_nothing_is_proposed(page):
+    at = open_it(page("ana@example.com"))
+    assert at.button(key="yb:edit_cancel").label == "Close" and at.button(key="yb:edit_save").label == "Propose"
+    next(t for t in at.text_input if str(t.key).startswith("yb:edit:title:")).set_value("Net sales").run()
+    at.button(key="yb:edit_cancel").click().run()
+    assert any("Your change is not proposed." in m.value for m in at.markdown)
+    assert at.button(key="yb:edit_discard").label == "Yes, discard it"
+    at.button(key="yb:edit_discard").click().run()
+    assert "yb:edit" not in at.session_state
+
+
 def test_what_is_not_ready(page, fake):
     at = change(open_it(page("ana@example.com")), why="")
     assert "say why" in errors(at) and not fake.requests

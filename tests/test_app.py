@@ -93,7 +93,7 @@ def test_pie_has_no_column_split(app):
     assert '"channel"' in app.code[0].value
     app.selectbox(key="sales:chart").set_value(ChartType.PIE).run()
     assert not app.exception and not app.error
-    assert "Split columns by" not in [s.label for s in app.selectbox]
+    assert "Split by" not in [s.label for s in app.selectbox]
     assert '"channel"' not in app.code[0].value       # emptied, not only hidden
     app.selectbox(key="sales:chart").set_value(ChartType.DONUT).run()
     assert not app.exception and charts_of(app)
@@ -275,7 +275,7 @@ def test_imported_settings_apply(app, ws):
     app.run()
     assert not app.exception and not app.error
     assert app.selectbox(key="sales:chart").value is ChartType.PIE
-    assert "Split columns by" not in [s.label for s in app.selectbox]
+    assert "Split by" not in [s.label for s in app.selectbox]
     assert app.selectbox(key="sales:period:start").value == "last_month"
     spec = json.loads(charts_of(app)[0].proto.spec)
     assert spec["encoding"]["color"]["scale"]["range"][0] == "#d00000"  # the pie's slices are the regions

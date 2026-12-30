@@ -62,7 +62,7 @@ def _words(e: ForgeError) -> str:
     return {
         "refused": tr("the board's account is refused, or its token has expired. Tell the person who runs the board"),
         "missing": tr("its file is not on the main branch under this name: it was renamed, moved or deleted. Ask the people who keep the reports"),
-        "taken": tr("another dashboard took its file name meanwhile: give it another name"),
+        "taken": tr("another dashboard took its file name meanwhile: give it another title"),
         "wait": tr("the service asks to wait: try again in {n} seconds", n=e.wait),
         "unreachable": tr("the service does not answer: try again in a moment"),
     }.get(e.kind, tr("the service did not accept it. Tell the person who runs the board: its log says why"))
@@ -332,7 +332,7 @@ def _new_path(name: str) -> str:
     except (ForgeError, ValueError) as e:
         log.warning("no proposal of a dashboard: %s", e)
         raise Refused(_words(e) if isinstance(e, ForgeError) else tr("this file cannot be proposed from here")) from None
-    raise Refused(tr("many dashboards have this name: give it another one"))
+    raise Refused(tr("many dashboards have this title: give it another one"))
 
 
 def ask_dashboard(p: dict[str, Any], close: Callable[[], object], leave: Callable[[], None], *what: Any) -> None:

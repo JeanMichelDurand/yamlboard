@@ -170,6 +170,16 @@ def test_a_reload_brings_a_new_dashboard_back(page, browser_tab, fake, tmp_path)
     assert "a report you may not open any more" in errors(at) and not fake.requests
 
 
+def test_leaving_says_that_nothing_is_proposed(page):
+    at = click(page(), "dashboard:propose")
+    assert at.button(key="dashboard:discard").label == "Close"
+    named(at, "Mine")
+    said = [m.value for m in at.markdown]
+    assert "Your change is not proposed." in said and not any("goes back to what it was" in m for m in said)
+    assert at.button(key="dashboard:discard").label == "Yes, discard it" and "Discard changes" not in words(at)
+    assert "dash:draft" not in click(at, "dashboard:discard").session_state
+
+
 def test_no_reason_no_proposal(page, fake):
     assert "say why" in errors(send(named(click(page(), "dashboard:propose"), "Mine"), why="")) and not fake.requests
 

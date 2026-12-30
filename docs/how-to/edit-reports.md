@@ -18,12 +18,12 @@ On a board that others use, people can [propose a change](propose.md) instead: i
 
 1. Open the report and press *Edit*, beside its title.
 2. Change what you need: the title and the description at the top, the rest in the tabs. Nothing is written yet.
-3. Press *Save*: the page shows the new report, with your filters. *Cancel* leaves the file as it was, and
+3. Press *Save*: the page shows the new report, with your filters. *Close* leaves the file as it was, and
    asks first if you changed something.
 
 | Tab | What you change |
 |---|---|
-| Fields | Each column's label and type, and whether readers may filter, group or split by it. *Date steps* are the periods a date is grouped by; *Calculations*, what readers may compute |
+| Fields | Each column's label and type, and whether readers may filter, group or split by it. *Date steps* are the periods a date is grouped by; *Measures*, what readers may compute |
 | Chart | The chart the report opens on: its type, its measures, what it is grouped and split by. *Open on what the page shows now* takes the page's chart, with its filters, colour and axes |
 | Settings | Parameters, and the pairs of dates picked as one period |
 | SQL | The query. *Test the SQL* shows its first 50 rows. When its columns or its parameters changed, a button makes the report follow. The Fields tab says it too, with the same button |

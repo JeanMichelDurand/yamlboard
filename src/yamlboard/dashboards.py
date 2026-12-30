@@ -642,7 +642,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
             if over.grain in report.field_map[f].grains:
                 keys[f"{rid}:grain:{f}"] = over.grain
             else:
-                unapplied.append(tr("grain {grain} on {field}: not offered", grain=charts.grain_name(over.grain), field=report.field_map[f].title))
+                unapplied.append(tr("date step {grain} on {field}: not offered", grain=charts.grain_name(over.grain), field=report.field_map[f].title))
     grains = {f: setting(f"grain:{f}", None) for f in dated}
     fmt, problems = settings.format_of(keys, report)
     return Plan(raw, filters, kind, row, column, measures, grains, setting("colors", {}), keys,

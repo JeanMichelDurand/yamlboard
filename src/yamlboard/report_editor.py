@@ -241,8 +241,8 @@ def _guarded(form: Callable[..., None], *args: Any) -> None:
     except Exception as e:
         log.exception("the report editor")
         st.error(tr("This report cannot be edited here: the form met something it does not know ({name}: "
-                    "{why}). Its file is as it was. *Cancel*, then change the file itself.", name=type(e).__name__, why=e), icon=":material/error:")
-        if st.button(tr("Cancel"), key="yb:edit_cancel"):
+                    "{why}). Its file is as it was. *Close*, then change the file itself.", name=type(e).__name__, why=e), icon=":material/error:")
+        if st.button(tr("Close"), key="yb:edit_cancel"):
             _close()
 
 
@@ -381,7 +381,7 @@ def _editor(ws: Workspace, page: Report | None) -> None:
                icon=":material/rate_review:" if proposal else ":material/save:",
                on_click=lambda: edit.update(saving=True, leaving=False))
     # Asked below, not in a popover of its own: a button that changes under the click that leaves a text box loses it
-    row.button(tr("Cancel"), key="yb:edit_cancel", on_click=lambda: edit.update(leaving=True))
+    row.button(tr("Close"), key="yb:edit_cancel", on_click=lambda: edit.update(leaving=True))
     if edit["leaving"] == "asked" and not (changed or unwritten):
         edit["leaving"] = False  # the change was undone by hand while it was asked
     if edit["leaving"]:
@@ -393,7 +393,7 @@ def _editor(ws: Workspace, page: Report | None) -> None:
                         tr("Your changes are not saved. The report stays as its file is.") if edit["id"] else
                         tr("This report is not saved."))
             ask = st.container(horizontal=True)
-            if ask.button(tr("Yes, discard them") if edit["id"] else tr("Yes, discard it"), type="primary", key="yb:edit_discard"):
+            if ask.button(tr("Yes, discard them") if edit["id"] and not proposal else tr("Yes, discard it"), type="primary", key="yb:edit_discard"):
                 _close()
             ask.button(tr("Keep editing"), key="yb:edit_keep", on_click=lambda: edit.update(leaving=False))
     if not where:
@@ -721,7 +721,7 @@ def _save(draft: str, report: Report, page: Report | None, ws: Workspace, raw: M
     try:
         editing.save(edit["path"], draft, edit["version"])
     except editing.Changed as e:
-        said.error(tr("Not saved: {why}. Copy your text from the YAML tab, *Cancel*, then edit it again.", why=e),
+        said.error(tr("Not saved: {why}. Copy your text from the YAML tab, *Close*, then edit it again.", why=e),
                    icon=":material/error:")
         return
     except (editing.EditError, OSError) as e:
@@ -749,7 +749,7 @@ def _start(ws: Workspace) -> None:
             datasource_form.start()
             _close()
     if not sources:
-        if st.button(tr("Cancel"), key="yb:edit_cancel"):
+        if st.button(tr("Close"), key="yb:edit_cancel"):
             _close()
         return
     unsaved.say_back(unsaved.REPORT)
@@ -792,7 +792,7 @@ def _start(ws: Workspace) -> None:
             text = discover.to_yaml(discover.draft_report(sql, result, title.strip(), types, name, rid))
             st.session_state[STATE] = _state(None, file, text, "", None)
             st.rerun()
-    if row.button(tr("Cancel"), key="yb:edit_cancel"):
+    if row.button(tr("Close"), key="yb:edit_cancel"):
         _close()
 
 

@@ -76,7 +76,7 @@ def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
             format_func=lambda g: tr("By {grain}", grain=charts.grain_name(Grain(g))),
             help=tr("How dates are grouped. A date: day to year; a date and time: minute to year (`grains`)")),
         "measures": st.column_config.MultiselectColumn(
-            tr("Calculations"), options=[*(a.value for a in Aggregation), *report.aggregations],
+            tr("Measures"), options=[*(a.value for a in Aggregation), *report.aggregations],
             format_func=lambda a: (report.aggregations[a].label or a if a in report.aggregations
                                    else known(charts.AGG_LABELS[Aggregation(a)])),
             help=tr("What readers may compute from it. Sum, average, min, max, median, percentiles: numbers only (`measures`)")),

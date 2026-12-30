@@ -58,10 +58,10 @@ KEY = "sessionStorage.getItem('yamlboard:unsaved')"
 def test_a_dashboard_s_changes_come_back(board, page):
     page.goto(f"{board}/dashboard")
     page.get_by_role("button", name="Edit").first.click()
-    name = page.get_by_role("textbox", name="Name")
+    name = page.get_by_role("textbox", name="Title", exact=True)
     name.fill("Changed")
     name.press("Tab")
-    page.get_by_role("button", name="Discard changes").wait_for()  # the page has it
+    page.get_by_test_id("stPopover").get_by_role("button", name="Close").wait_for()  # the page has it
     page.locator(".card").first.click()
     page.locator(".tools").get_by_role("button", name="Remove").click()
     page.get_by_text("Put back").first.wait_for()
@@ -69,7 +69,7 @@ def test_a_dashboard_s_changes_come_back(board, page):
     page.get_by_text("reloaded are back").wait_for()
     playwright.expect(name).to_have_value("Changed")
     playwright.expect(page.locator(".card")).to_have_count(2)
-    page.get_by_role("button", name="Discard changes").click()
+    page.get_by_test_id("stPopover").get_by_role("button", name="Close").click()
     page.get_by_role("button", name="Yes, discard them").click()
     page.get_by_role("heading", name="Overview").wait_for()
     page.reload()

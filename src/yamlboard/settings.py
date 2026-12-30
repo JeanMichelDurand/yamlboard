@@ -613,7 +613,7 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
         if g in grains:
             keys[f"{rid}:grain:{f}"] = grains[g]
         else:
-            skipped.append(tr("{report}: grain {grain} on {field} is not allowed", report=rid, grain=repr(g), field=repr(f)))
+            skipped.append(tr("{report}: date step {grain} on {field} is not allowed", report=rid, grain=repr(g), field=repr(f)))
     if "hide_partial" in s:
         keep("hide_partial", "hide_partial", isinstance(s["hide_partial"], bool), s["hide_partial"])
     for flag in ("trim_empty", "sort_by_value", "split_first"):

@@ -34,6 +34,9 @@
   few lines of snippets that call each other could take all the memory. `yamlboard validate` names a report over a limit.
 - A measure added to a chart that is split keeps the split: *Split the first measure* turns itself on. The reports' files
   and the saved views mean what they meant. When you change to a chart that takes no split (a pie, a donut, KPI cards), the page says why.
+- **One word for one thing**, on reports, on dashboards and in their editors: *Measures* (it was also *Values*, *Calculations*), *Group by*,
+  *Split by*, *Date step* (it was also *Grain*), *View*, *Title*, *Close* (it was also *Cancel*, *Discard changes*). Only the screens change: the
+  files, the links and the saved views stay as they are.
 - The report editor has the title and the description at its top. An empty title gives one message, beside its box.
 - The *Fields* tab of the report editor says when the SQL changed and its columns were not read, or differ, and has the buttons
   that read them and match them.

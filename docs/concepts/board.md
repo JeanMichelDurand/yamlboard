@@ -25,7 +25,7 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   allow are offered.
 - **Filters.** On a date field, *Filters* offers the same periods, then *Custom dates*; no setting is needed in the
   report beyond `filterable: true`. *Edit* changes the values of a filter where it is; *Apply* runs the report on them.
-- **Group rows by**, **Split columns by**, **Measures**, and a grain for each date (see
+- **Group by**, **Split by**, **Measures**, and a date step for each date (see
   [Dates, times and grains](time.md)).
 - **Views.** *Chart*, *Map*, *Graph*, *Gantt* where the report has them, and *Detail*; *Pivot* in advanced mode. Several can be
   stacked. When *Detail* is under another view, *See the rows* beside the views goes to it.
