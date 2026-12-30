@@ -14,6 +14,9 @@
   names the nearest one), and a dashboard that does not load or whose charts would leave something out. The project of `yamlboard init` uses
   it in its CI. Without `--strict` nothing changes. See `docs/how-to/ci.md`.
 
+### Changed
+- `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
+
 ## 1.12.0 (2026-12-30)
 
 ### Security
