@@ -116,6 +116,7 @@ nav:
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
+      - Deploy reports from Git: how-to/deploy.md
       - Schedule exports: how-to/export.md
       - Share a filtered view: how-to/share-a-link.md
       - Draw charts with Plotly: how-to/plotly.md

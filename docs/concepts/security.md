@@ -14,12 +14,14 @@ vulnerability, see [SECURITY.md](https://github.com/JeanMichelDurand/yamlboard/b
 |---|---|---|
 | A reader | use what each report's YAML allows, on the rows the report gives them | choose SQL, a column or an aggregate the report does not allow, or, with sign-in, see another reader's rows or a report outside their rights |
 | A report's author: whoever can write to the reports folder | run any SQL on every datasource, with the rights of the board's accounts; read and write files of the server through DuckDB | |
+| Whoever can write a [deployed copy](../how-to/deploy.md#two-accounts) of that folder | the same: they decide what the board runs and who sees it | |
 | Whoever administers the server | everything: the environment, `secrets.toml`, the log | |
 | The sign-in provider | say who the reader is | |
 | An application of `embed` | say who its reader is, by an email of its `domains` | give a right, a group or a role |
 
 So **the reports folder is code**. Its reports, `datasources.yml`, `access.yml` and dashboards decide what runs and who
-sees it: keep it in a repository, review its changes, and give the server a read-only copy.
+sees it: keep it in a repository, review its changes, and give the server a read-only copy, which
+[`yamlboard deploy`](../how-to/deploy.md) can make after each merge.
 
 ## What the board does
 

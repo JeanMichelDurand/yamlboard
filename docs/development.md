@@ -15,7 +15,9 @@ uv run yamlboard validate examples/reports
 A test that needs a database server is marked `@pytest.mark.db("postgres")` (or `timescale`, `mariadb`, `oracle`, `clickhouse`, `trino`, `snowflake`) and
 skips unless that server's URL is set: `YAMLBOARD_TEST_PG_URL`, `YAMLBOARD_TEST_TIMESCALE_URL`, `YAMLBOARD_TEST_MARIADB_URL`,
 `YAMLBOARD_TEST_ORACLE_URL`, `YAMLBOARD_TEST_CLICKHOUSE_URL`, `YAMLBOARD_TEST_TRINO_URL`, `YAMLBOARD_TEST_SNOWFLAKE_URL`,
-`YAMLBOARD_TEST_NEO4J_URL`, `YAMLBOARD_TEST_ARANGODB_URL`. `tests/test_sql_databases.py` runs the same report on
+`YAMLBOARD_TEST_NEO4J_URL`, `YAMLBOARD_TEST_ARANGODB_URL`. For `tests/test_places.py`, the address of an emulator: `YAMLBOARD_TEST_S3_URL` (moto),
+`YAMLBOARD_TEST_AZURE_URL` (Azurite), `YAMLBOARD_TEST_GCS_URL` (fake-gcs-server; the Python `gcp-storage-emulator` ignores the
+conditions of a write, so it would prove nothing); the `storages` job of `ci.yml` starts them. `tests/test_sql_databases.py` runs the same report on
 SQLite and on each of them; `-m db` selects the marked tests only. `YAMLBOARD_TEST_REQUIRE=postgres,mariadb` makes a
 missing URL a failure instead of a skip, as CI does. With `-n 4` and a URL set, the tests of a file stay in one process
 (`--dist loadfile`, which `tests/conftest.py` sets): they share their tables of the server. PostgreSQL, MariaDB, Oracle, ClickHouse and Trino run in

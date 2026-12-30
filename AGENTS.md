@@ -16,7 +16,7 @@ site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, D
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10, 3.13 and 3.14)
 uv run pytest -n 4                        # ~90 s, DuckDB and SQLite, in 4 processes (no -n for a few tests); tests marked db("postgres"…) skip without their URL
                                           # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _CLICKHOUSE_URL, _TRINO_URL, _SNOWFLAKE_URL, _NEO4J_URL,
-                                          # _ARANGODB_URL: docs/development.md)
+                                          # _ARANGODB_URL, _S3_URL, _AZURE_URL, _GCS_URL: docs/development.md)
 uvx ruff@0.16.10 check src tests packaging examples   # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
@@ -68,6 +68,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/said.py`, `answers.py` | A mistake's text that knows its key and what it takes (`Said`), given by whatever refuses a file; `--format json` of `validate`, `check` and `test`, whose document is a contract (`python -m yamlboard.answers docs/schema/answer.json`). A new refusal is raised with a `Said`; one that can quote a cell, a name or a number of the data gives a `bare` text without it. A database's error is one of the sentences of `engine._KINDS`, never its own words |
 | `src/yamlboard/mcp_server.py` | `yamlboard mcp`: the tools an author's assistant calls (`Folder`), and the MCP library's server around them. No tool returns a row, a value or a secret, saves a file, or reads out of the folder; only with `--database` does a saved report run, through `cli._check` |
 | `src/yamlboard/one_statement.py` | Whether a report's SQL is one query that stays in the parentheses it is placed in, read as each database reads it, in each way its settings allow: what is `certain` is refused by `check`, `test` and `yamlboard mcp`; the rest is a warning, which `mcp` refuses to run. Pure |
+| `src/yamlboard/deploy.py`, `bundle.py`, `places.py` | `yamlboard deploy`: the folder of a commit, checked, as one zip; what a zip may hold (pure); reading and replacing it in S3, Azure, Google Cloud or a database, and what each error means (`docs/design/deploy.md`); server-only |
+| `src/yamlboard/deployed.py` | The board on that copy: a directory a version, the next one, when nothing is shown. `board.settle` keeps a page run on one version: a page or a cache takes its folder from `board.reports_dir()`, never from the environment |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/embed_token.py`, `embedding.py` | A board framed by another application (`docs/design/embedding.md`): its signed token, checked (pure); a frame's session, who and until when. `board.held_rights` is the one place that says what a reader holds |

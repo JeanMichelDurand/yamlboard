@@ -123,6 +123,11 @@ def render(sessions: Callable[[], int | None] = _sessions) -> str:
 
     metric("yamlboard_build_info", "gauge", "The version of yamlboard, always 1.",
            [f"yamlboard_build_info{_labels(version=yamlboard.__version__)} 1"])
+    if (copy := getattr(sys.modules.get("yamlboard.deployed"), "known", lambda: None)()) is not None:
+        metric("yamlboard_copy_info", "gauge", "The commit this board shows, on a deployed copy, always 1.",
+               [f"yamlboard_copy_info{_labels(commit=copy.commit)} 1"])
+        metric("yamlboard_copy_up_to_date", "gauge", "0: the storage does not answer, or what it holds was not taken (the log says why).",
+               [f"yamlboard_copy_up_to_date {int(copy.up_to_date)}"])
     if (count := sessions()) is not None:
         metric("yamlboard_active_sessions", "gauge", "Browser tabs connected to this board.",
                [f"yamlboard_active_sessions {count}"])

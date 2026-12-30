@@ -638,7 +638,8 @@ def test_every_caller_asks_held_rights():
                        "propose_dialog.py:_theirs",  # the report on the main branch, which may be newer than the board's
                        # the others have no session: `rights_of`, just read
                        "data_tests.py:seen", "send_cmd.py:opened", "reader_alerts_run.py:check"}
-    assert reads == {"board.py:held_rights", "board.py:_signed_out", "board.py:_let_in", "board.py:_gate"}
+    assert reads == {"board.py:held_rights", "board.py:_signed_out", "board.py:_let_in", "board.py:_gate",
+                     "board.py:_settle_version"}  # which only ever refuses: a deployed copy that is gone (tests/test_deployed.py)
 
 
 # --- the start, and what runs outside the page ---

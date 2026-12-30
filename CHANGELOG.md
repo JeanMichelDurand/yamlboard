@@ -18,6 +18,12 @@
 - **History of a report.** *History*, beside a report's title, says who changed it, when and why, from the Git history of its
   folder. Always there with `--edit`; for readers, start the board with `--history`: they then read the names and the messages of
   the report's commits. Email addresses are left out. See `docs/how-to/report-history.md`.
+- **Reports deployed from Git.** `yamlboard deploy REPORTS ADDRESS`, and `deploy-to` in the GitHub Action, check the reports folder of
+  the last commit and copy it whole, `access.yml` included, to S3, Azure, Google Cloud, PostgreSQL, MySQL, MariaDB, Oracle or SQL
+  Server. `yamlboard run ADDRESS` reads that copy and takes a new version without a restart, reports and rights together.
+  One report that does not pass `validate`, a password in the folder, a commit older than the one deployed: nothing changes.
+  Tested on PostgreSQL 16, MariaDB and emulators of the three object storages; not on the real ones, on SQL Server or on Oracle 19c.
+  See `docs/how-to/deploy.md`.
 
 ### Changed
 - **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A

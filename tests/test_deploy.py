@@ -1,0 +1,396 @@
+"""``yamlboard deploy`` on Git repositories made here, to a storage in memory. The real ones: tests/test_places.py."""
+
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from yamlboard import access, bundle, deploy, places
+from yamlboard.cli import main
+
+DATASOURCES = 'default: "duckdb:///:memory:"\n'
+ACCESS = "providers: [google]\nallow:\n  emails: [ana@example.com]\nrights:\n  dba:\n    emails: [ana@example.com]\n"
+REPORT = "id: {id}\ntitle: {title}\nsql: select 1 as a\nfields: [{{name: a}}]\n"
+TO = "s3://bucket/copy.zip"
+
+
+class Memory:
+    """A storage as ``places`` describes one. ``before_write``: what another deployment does in between."""
+
+    shown = TO
+
+    def __init__(self):
+        self.content, self.fails, self.before_write, self.writes = None, None, None, 0
+
+    @property
+    def revision(self):
+        return hashlib.sha256(self.content).hexdigest() if self.content is not None else None
+
+    def read(self, seen=None):
+        if self.fails:
+            raise self.fails
+        if self.content is None:
+            raise places.Missing(TO)
+        return None if seen == self.revision else places.Found(self.content, self.revision)
+
+    def write(self, content, seen):
+        if self.before_write:
+            self.before_write()
+        if seen != self.revision:
+            raise places.Changed(TO)
+        self.content, self.writes = content, self.writes + 1
+
+
+@pytest.fixture
+def storage(monkeypatch):
+    memory = Memory()
+    monkeypatch.setattr(places, "open_place", lambda address: memory)
+    return memory
+
+
+class Repository:
+    def __init__(self, path):
+        self.path, self.reports = path, path / "reports"
+        self.reports.mkdir(parents=True)
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args):
+        who = {f"GIT_{x}_{k}": v for x in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "Ana Lopez"), ("EMAIL", "ana@example.com"))}
+        return subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True,
+                              env={**os.environ, **who, "GIT_CONFIG_GLOBAL": os.devnull}).stdout.strip()
+
+    def commit(self, message="change", **files):
+        """``files``: texts by name in reports/, ``__`` for a dot, or None to delete."""
+        return self.commit_files(message, {name.replace("__", "."): text for name, text in files.items()})
+
+    def commit_files(self, message, files):
+        for name, text in files.items():
+            path = self.reports / name
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(text if isinstance(text, bytes) else text.encode())
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    made = Repository(tmp_path / "repo")
+    made.commit("First", datasources__yml=DATASOURCES, access__yml=ACCESS, sales__yml=REPORT.format(id="sales", title="Sales"))
+    return made
+
+
+def run(repo, *options):
+    return main(["deploy", str(repo.reports), TO, *options])
+
+
+def deployed(storage):
+    return bundle.read(storage.content)
+
+
+def test_the_folder_of_the_commit_is_deployed_whole(repo, storage, capsys):
+    commit = repo.commit_files("Second", {"team/costs.yml": REPORT.format(id="costs", title="Costs"), "dashboards/a.json": "{}",
+                                          ".hidden": "x", "logo.png": b"\x89PNG\r\n\0"})
+    assert run(repo) == 0
+    there = deployed(storage)
+    assert (there.commit, there.sign_in) == (commit, True)
+    assert set(there.files) == {"access.yml", "datasources.yml", "sales.yml", "team/costs.yml", "dashboards/a.json", "logo.png"}
+    assert there.files["logo.png"] == b"\x89PNG\r\n\0"
+    said = capsys.readouterr().out
+    assert "left out, as their names start with a dot: .hidden" in said and f"deployed: commit {commit[:12]}, 6 files" in said
+    assert run(repo) == 0
+    assert "is deployed already" in capsys.readouterr().out and storage.writes == 1
+
+
+def test_what_the_job_wrote_on_the_disk_is_not_in_the_copy(repo, storage, capsys):
+    (repo.reports / "datasources.yml").write_text('default: "postgresql+psycopg://yb:hunter2@db/yb"\n')
+    (repo.reports / ".env").write_text("PASSWORD=hunter2")
+    (repo.reports / "new.yml").write_text("not a report")
+    assert run(repo) == 0
+    assert deployed(storage).files["datasources.yml"].decode() == DATASOURCES
+    assert "changes that are not committed" in capsys.readouterr().err
+    assert b"hunter2" not in storage.content
+
+
+def test_a_repository_that_is_the_reports_folder(tmp_path, storage):
+    repo = Repository(tmp_path / "whole")
+    repo.commit("First", datasources__yml=DATASOURCES, access__yml=ACCESS, sales__yml=REPORT.format(id="sales", title="Sales"))
+    repo.reports = repo.path / "reports"
+    subprocess.run(["git", "init", "-q", str(repo.reports)], check=True)  # its own repository, inside
+    inner = Repository.__new__(Repository)
+    inner.path = inner.reports = repo.reports
+    inner.git("add", "-A")
+    inner.git("commit", "-q", "-m", "All")
+    assert run(inner) == 0
+    assert set(deployed(storage).files) == {"access.yml", "datasources.yml", "sales.yml"}
+    assert [c["message"] for c in deployed(storage).history["sales.yml"]] == ["All"]
+
+
+@pytest.mark.parametrize(("files", "why"), [
+    ({"bad.yml": "id: bad\ntitle: X\nfields: [{name: a}]\n"}, "validate"),
+    ({"other.yml": REPORT.format(id="other", title="X") + "rights: [nobody]\n"}, "validate"),
+    ({"access.yml": "providers: 3\n"}, "validate"),
+    ({"sales.yml": None}, "no report in it"),
+    ({"theme.yml": "light: {primary: nonsense}\n"}, "validate"),
+])
+def test_one_wrong_file_deploys_nothing(repo, storage, capsys, files, why):
+    run(repo)
+    before = storage.content
+    repo.commit_files("Wrong", files)
+    assert run(repo, "--format", "github") == 1
+    said = capsys.readouterr()
+    assert storage.content == before and f"not deployed: {'`yamlboard ' if why == 'validate' else ''}{why}" in said.err
+    if "bad.yml" in files:
+        assert "::error file=reports/bad.yml" in said.out  # its place in the repository, not in a temporary folder
+
+
+def test_an_older_commit_does_not_replace_a_newer_one(repo, storage, capsys):
+    old = repo.git("rev-parse", "HEAD")
+    new = repo.commit("Second", sales__yml=REPORT.format(id="sales", title="Sales 2"))
+    assert run(repo) == 0
+    repo.git("checkout", "-q", old)
+    assert run(repo) == 3
+    assert f"commit {new[:12]} is deployed, and it is newer than {old[:12]}" in capsys.readouterr().err
+    assert deployed(storage).commit == new
+    assert run(repo, "--replace") == 0  # to go back
+    assert deployed(storage).commit == old
+    repo.git("checkout", "-q", "main")
+    assert run(repo) == 0 and deployed(storage).commit == new  # the next merge needs no option
+
+
+def test_a_commit_of_another_branch_or_repository_is_refused(repo, storage, tmp_path, capsys):
+    repo.git("checkout", "-q", "-b", "other")
+    repo.commit("Other", other__yml=REPORT.format(id="other", title="Other"))
+    assert run(repo) == 0
+    repo.git("checkout", "-q", "main")
+    repo.commit("Main", main__yml=REPORT.format(id="main", title="Main"))
+    assert run(repo) == 3
+    assert "not in the history of" in capsys.readouterr().err
+    stranger = Repository(tmp_path / "stranger")
+    stranger.commit("First", datasources__yml=DATASOURCES, access__yml=ACCESS, sales__yml=REPORT.format(id="sales", title="Sales"), x__sql="")
+    assert run(stranger) == 3
+    assert "unknown to this clone" in capsys.readouterr().err
+
+
+def test_a_clone_without_its_history_is_refused(repo, storage, tmp_path, capsys):
+    repo.commit("Second")
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{repo.path}", str(tmp_path / "shallow")], check=True, capture_output=True)
+    assert main(["deploy", str(tmp_path / "shallow" / "reports"), TO]) == 1
+    assert "fetch-depth: 0" in capsys.readouterr().err and storage.content is None
+
+
+def test_two_deployments_at_once(repo, storage, capsys):
+    """The other one's copy comes between the reading and the writing: compared again, whichever is newer stays."""
+    old = repo.git("rev-parse", "HEAD")
+    new = repo.commit("Second", sales__yml=REPORT.format(id="sales", title="Sales 2"))
+    run(repo)
+    newest, storage.content = storage.content, None
+
+    def the_newer_one():
+        storage.content, storage.before_write = newest, None
+
+    repo.git("checkout", "-q", old)
+    storage.before_write = the_newer_one
+    assert run(repo) == 3 and deployed(storage).commit == new
+
+    run(repo, "--replace")
+    older, storage.content = storage.content, None
+
+    def the_older_one():
+        storage.content, storage.before_write = older, None
+
+    repo.git("checkout", "-q", "main")
+    storage.before_write = the_older_one
+    assert run(repo) == 0 and deployed(storage).commit == new
+
+
+def test_a_write_whose_answer_was_lost(repo, storage, capsys):
+    write = storage.write
+
+    def lost(content, seen):
+        write(content, seen)
+        raise places.Unreachable("no answer")
+
+    storage.write = lost
+    assert run(repo) == 1
+    assert "run the same command again" in capsys.readouterr().err
+    storage.write = write
+    assert run(repo) == 0 and storage.writes == 1
+
+
+@pytest.mark.parametrize("fails", [places.Unreachable("x"), places.Refused("x")])
+def test_a_storage_that_does_not_answer(repo, storage, fails):
+    storage.fails = fails
+    assert run(repo) == 1 and run(repo, "--replace") == 1 and storage.content is None
+
+
+def test_a_copy_that_cannot_be_read_is_replaced_only_when_asked(repo, storage):
+    storage.content = b"something else"
+    assert run(repo) == 3 and storage.content == b"something else"
+    assert run(repo, "--replace") == 0 and deployed(storage).sign_in
+
+
+def test_rules_lost_by_mistake_stop_the_deployment(repo, storage, capsys):
+    run(repo)
+    before = storage.content
+    repo.commit("Oops", access__yml=None)
+    assert run(repo) == 1 and run(repo, "--replace") == 1 and storage.content == before
+    assert "whoever reaches the board would see every report" in capsys.readouterr().err
+    assert run(repo, "--no-sign-in") == 0 and deployed(storage).sign_in is False
+    assert "the access rules are removed: everyone sees every report" in capsys.readouterr().out
+    repo.commit("Back", access__yml=ACCESS)
+    assert run(repo, "--no-sign-in") == 2  # it cannot stay in a workflow by habit
+    assert run(repo) == 0 and deployed(storage).sign_in
+
+
+def test_rules_that_differ_only_by_case_are_no_rules(repo, storage):
+    repo.commit_files("Renamed", {"access.yml": None, "Access.yml": ACCESS})
+    assert run(repo) == 1 and storage.content is None
+
+
+def test_a_dry_run_writes_nothing(repo, storage, capsys):
+    assert run(repo, "--dry-run") == 0 and storage.content is None
+    assert "would be deployed" in capsys.readouterr().out
+
+
+def test_links_submodules_and_lfs_pointers_are_refused(repo, storage, capsys):
+    (repo.reports / "link.yml").symlink_to("/etc/passwd")
+    repo.commit("Link")
+    assert run(repo) == 1 and "link.yml is a link" in capsys.readouterr().err
+    (repo.reports / "link.yml").unlink()
+    repo.commit_files("LFS", {"logo.png": "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n"})
+    assert run(repo) == 1 and "Git LFS" in capsys.readouterr().err
+    repo.commit_files("No LFS", {"logo.png": None})
+    repo.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},reports/sub")
+    repo.git("commit", "-q", "-m", "Submodule")
+    assert run(repo) == 1 and "submodule" in capsys.readouterr().err
+    assert storage.content is None
+
+
+def test_a_folder_that_is_too_large(repo, storage, monkeypatch, capsys):
+    monkeypatch.setattr(bundle, "MAX_BYTES", 1000)
+    repo.commit_files("Big", {"big.csv": "0" * 2000})
+    assert run(repo) == 1 and "at most" in capsys.readouterr().err
+
+
+# --- passwords -----------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("datasources.yml", 'default: "postgresql+psycopg://yb:hunter2@db/yb"'),
+    ("datasources.yml", 'default: {url: "postgresql+psycopg://yb:hunter2@db/yb", cache: 10m}'),
+    ("datasources.yml", 'default: "duckdb:///md:x?motherduck_token=hunter2"'),
+    ("datasources.yml", 'default: "mssql+pyodbc:///?odbc_connect=Driver%3Dx%3BUID%3Dyb%3BPWD%3Dhunter2"'),
+    ("old/datasources-prod.yaml", 'default: "postgresql+psycopg://yb:hunter2@db/yb"'),
+    ("datasources.yml", "d: {api: 'https://x.example', auth: {type: bearer, token: hunter2}}"),
+    ("datasources.yml", "d: {api: 'https://x.example', auth: {type: oauth2, token_url: 'https://x.example', client_id: a, client_secret: hunter2}}"),
+    ("datasources.yml", "d: {api: 'https://yb:hunter2@x.example'}"),
+    ("datasources.yml", "d: {api: 'https://x.example', headers: {X-Api-Key: hunter2}}"),
+    ("channels.yml", "ops: {type: slack, webhook: 'https://hooks.example/hunter2'}"),
+    ("channels.yml", "channels: {ops: {type: email, password: hunter2}}"),
+    (".streamlit/../secrets.toml", "hunter2"), ("prod.env", "hunter2"), ("key.txt", "-----BEGIN RSA PRIVATE KEY-----\nhunter2"),
+    ("google.json", '{"private_key": "-----BEGIN PRIVATE KEY-----\\nhunter2"}'), ("store.p12", "hunter2"),
+])
+def test_a_secret_is_refused_and_never_quoted(repo, storage, capsys, name, text):
+    repo.commit_files("Secret", {name: text})
+    assert run(repo) == 1 and storage.content is None
+    said = "".join(capsys.readouterr())
+    assert "Nothing secret goes into the copy" in said and "hunter2" not in said
+
+
+@pytest.mark.parametrize("text", [
+    'd: "postgresql+psycopg://yb:${PG_PASSWORD}@db/yb"', 'd: "postgresql+psycopg://yb:${file:/run/secrets/pg}@db/yb"', 'd: "${WHOLE_URL}"',
+    'd: "postgresql+psycopg://yb@db/yb?sslmode=require"', 'd: "duckdb:///data.duckdb"', DATASOURCES,
+    "d: {api: 'https://x.example', auth: {type: bearer, token: '${TOKEN}'}, headers: {Accept: application/json, Authorization: 'Token ${T}'}}",
+    "d: {api: 'https://yb:${PW}@x.example'}",
+])
+def test_a_variable_is_no_secret(text):
+    assert deploy.secrets({"datasources.yml": text.encode()}) == []
+
+
+def test_the_examples_hold_no_secret():
+    from tests.conftest import EXAMPLES
+
+    for folder in EXAMPLES.parent.iterdir():
+        files = {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()} if folder.is_dir() else {}
+        assert deploy.secrets(files) == [], folder.name
+
+
+# --- history -------------------------------------------------------------------------------------------------------------
+
+def test_the_history_of_each_file(repo, storage):
+    repo.commit("Costs, for ben@example.com", costs__yml=REPORT.format(id="costs", title="Costs") + "# a line\n" * 20)
+    repo.commit("Sales by region\n\nA body.", sales__yml=REPORT.format(id="sales", title="Sales 2"))
+    repo.git("mv", "reports/costs.yml", "reports/spending.yml")
+    repo.commit("Rename")
+    repo.commit("Another costs", costs__yml=REPORT.format(id="new", title="New"))
+    run(repo)
+    history = deployed(storage).history
+    assert {name: [c["message"] for c in commits] for name, commits in history.items()} == {
+        "access.yml": ["First"], "datasources.yml": ["First"], "sales.yml": ["Sales by region", "First"],
+        "spending.yml": ["Rename", "Costs, for ben"], "costs.yml": ["Another costs"]}
+    assert set(history["sales.yml"][0]) == {"commit", "at", "author", "message"}
+    assert history["sales.yml"][0]["author"] == "Ana Lopez" and history["sales.yml"][0]["at"].endswith("Z")
+    assert "@example.com" not in str(history)
+
+
+def test_the_history_keeps_the_last_commits_of_a_file(repo, storage, monkeypatch):
+    monkeypatch.setattr(deploy, "COMMITS", 3)
+    for i in range(5):
+        repo.commit(f"Change {i}", sales__yml=REPORT.format(id="sales", title=f"Sales {i}"))
+    run(repo)
+    assert [c["message"] for c in deployed(storage).history["sales.yml"]] == ["Change 4", "Change 3", "Change 2"]
+
+
+# --- what changes in access.yml ------------------------------------------------------------------------------------------
+
+def rules(**changes):
+    return access.Access.model_validate({"providers": ["google"], "allow": {"domains": ["example.com"]},
+                                         "rights": {"dba": {"emails": ["ana@example.com"]}, "hr": {"groups": ["g1"]}}, **changes})
+
+
+@pytest.mark.parametrize(("new", "said"), [
+    ({}, []),
+    ({"rights": {"dba": {"emails": ["ana@example.com", "ben@secret.example", "cy@secret.example"]}, "hr": {"groups": ["g1"]}}},
+     ["right 'dba', people: 2 added"]),
+    ({"rights": {"dba": {"emails": ["ben@secret.example"]}, "ops": {"domains": ["secret.example"]}}},
+     ["right 'hr' is removed", "right 'ops' is added", "right 'dba', people: 1 added and 1 removed"]),
+    ({"allow": None}, ["allow is removed: anyone who signs in may open the board"]),
+    ({"allow": {"domains": ["example.com", "secret.example"]}}, ["allow, domains: 1 added"]),
+    ({"profiles": {"admin": {"emails": ["ben@secret.example"]}}}, ["profile 'admin' is added"]),
+    ({"reader": {"region": [{"values": ["secret"], "domains": ["example.com"]}]}}, ["the values of `reader` 'region' change"]),
+    ({"providers": {"google": "secret"}}, ["other settings change"]),
+])
+def test_what_changes_in_the_rules_is_said_without_a_name(new, said):
+    found = deploy.access_changes(rules(), rules(**new))
+    assert found == said and "secret" not in str(found)
+
+
+def test_going_back_says_which_rights_come_back(repo, storage, capsys):
+    old = repo.git("rev-parse", "HEAD")
+    repo.commit("Ana leaves", access__yml=ACCESS.replace("ana@", "ben@"))
+    run(repo)
+    repo.git("checkout", "-q", old)
+    capsys.readouterr()
+    assert run(repo, "--replace") == 0
+    said = capsys.readouterr().out
+    assert "access.yml: right 'dba', people: 1 added and 1 removed" in said and "@" not in said
+
+
+@pytest.mark.parametrize(("to", "code"), [("reports-copy", 2), ("http://x/y", 2), ("s3://bucket", 2), ("azure://account/container", 2)])
+def test_an_address_that_is_none(repo, to, code, capsys):
+    assert main(["deploy", str(repo.reports), to]) == code and "expected" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("event", "code"), [("push", 0), ("workflow_dispatch", 0), ("pull_request", 1), ("pull_request_target", 1),
+                                             ("pull_request_review", 1), ("merge_group", 1)])
+def test_the_action_refuses_before_the_merge(event, code):
+    steps = yaml.safe_load((Path(__file__).parents[1] / "action.yml").read_text(encoding="utf-8"))["runs"]["steps"]
+    assert steps[0]["if"] == steps[-1]["if"] == "${{ inputs.deploy-to != '' }}" and "yamlboard deploy" in steps[-1]["run"]
+    done = subprocess.run(["bash", "-c", steps[0]["run"]], env={**os.environ, "GITHUB_EVENT_NAME": event}, capture_output=True, check=False)
+    assert done.returncode == code

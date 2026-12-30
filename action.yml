@@ -51,10 +51,31 @@ inputs:
       true says what a pull request changes in the reports, in one comment of the request and in the job's summary. Give it a job of its
       own, with `check: "false"`, no database password, `pull-requests: write`, and `fetch-depth: 0` in actions/checkout.
     default: "false"
+  deploy-to:
+    description: >-
+      Where to copy the reports folder once all the rest passed, for a board that reads it there: s3://BUCKET/NAME,
+      azure://ACCOUNT/CONTAINER/NAME, gs://BUCKET/NAME or a database's address with ${VAR} for its password. Empty
+      deploys nothing. Refused on a pull request. Needs fetch-depth 0 on actions/checkout.
+    default: ""
+  deploy-no-sign-in:
+    description: true deploys a folder without access.yml, so whoever reaches the board sees every report.
+    default: "false"
 
 runs:
   using: composite
   steps:
+    # A reminder, not a protection: a pull request can change the workflow. The account that writes the copy must be out
+    # of its reach (docs/how-to/deploy.md).
+    - name: no deployment before the merge
+      if: ${{ inputs.deploy-to != '' }}
+      shell: bash
+      run: |
+        case "$GITHUB_EVENT_NAME" in
+          pull_request*|merge_group)
+            echo "::error::deploy-to is set on $GITHUB_EVENT_NAME: deploy only after the merge, on a push to the main branch"
+            exit 1 ;;
+        esac
+
     - uses: actions/setup-python@v7
       with:
         python-version: ${{ inputs.python-version }}
@@ -150,3 +171,18 @@ runs:
           exit 0
         fi
         yamlboard test "${args[@]}"
+
+    - name: yamlboard deploy
+      if: ${{ inputs.deploy-to != '' }}
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        DATASOURCES: ${{ inputs.datasources }}
+        DEPLOY_TO: ${{ inputs.deploy-to }}
+        NO_SIGN_IN: ${{ inputs.deploy-no-sign-in }}
+      run: |
+        set -euo pipefail
+        args=("$REPORTS" "$DEPLOY_TO" --format github)
+        if [ -n "$DATASOURCES" ]; then args+=(--datasources "$DATASOURCES"); fi
+        if [ "$NO_SIGN_IN" = "true" ]; then args+=(--no-sign-in); fi
+        yamlboard deploy "${args[@]}"
