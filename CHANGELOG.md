@@ -7,10 +7,13 @@
   the values quoted whole. A part of one could stay when the database or the API quotes only that part: PostgreSQL, for a
   value compared with a `jsonb` or an array column; DuckDB, for a long one compared with a JSON column; Oracle, one character
   of one compared with a number; an API that cuts or changes it. And a whole one, in a report that joins several datasources,
-  when its own SQL failed on the rows chosen for the reader. Only in the run log and in what `yamlboard test` prints, and
-  only when the query failed. Not every database was tried. With reader values in the query, both now keep the database's name
-  and the error's class and code, or the API's status, not the text; the reader's page still shows it. Reports
-  without reader values are logged as before. Logs already written keep what they hold.
+  when its own SQL failed on the rows chosen for the reader. That was in the run log and in what `yamlboard test` prints,
+  only when the query failed; standard error is the next point. Not every database was tried. With reader values in the
+  query, both now keep the database's name and the error's class and code, or the API's status, not the text; the reader's
+  page still shows it. Reports without reader values are logged as before. Logs already written keep what they hold.
+- **A cell of a result could be written to the board's standard error**, for any report, also when the query succeeded: Streamlit logs
+  the error when a column mixes types or a page fails, and that error quotes a cell. Its lines stay, with the error's class
+  and the lines of code, without its text. Not in yamlboard's log files; a container's log collects standard error.
 
 ## 1.11.0 (2026-12-30)
 

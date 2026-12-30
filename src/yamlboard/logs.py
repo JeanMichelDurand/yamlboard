@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import sys
+import traceback
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -172,10 +173,50 @@ def prepare(handler: logging.Handler) -> logging.Handler:
     return handler
 
 
+# Who runs the pages and may log an error of theirs: Streamlit, its server, and asyncio under both.
+_PAGES_RUNNERS = ("streamlit", "uvicorn", "asyncio")
+# Settings and sign-in: the text of their errors is what an administrator needs, and holds no cell.
+_NO_CELL = ("streamlit.config", "streamlit.web.bootstrap", "streamlit.auth_util", "streamlit.web.server.starlette.starlette_auth_routes")
+
+
+def _named(e: BaseException) -> str:
+    return f"{type(e).__name__} (its text is left out: it can quote the data)"
+
+
+def without_data() -> None:
+    """From now on the records of ``_PAGES_RUNNERS`` hold no text of an exception, only its class and the lines of code
+    it went through: pandas and Arrow quote a cell in theirs, and Streamlit logs them on standard error, at INFO too.
+
+    Done where records are made, not by a filter: a logger's filter serves that logger alone, Streamlit has one per
+    module, made as the module loads, and it changes their handlers when its settings do."""
+    make = logging.getLogRecordFactory()
+    if getattr(make, "without_data", False):
+        return
+
+    def record(name: str, *args: Any, **kwargs: Any) -> logging.LogRecord:
+        out = make(name, *args, **kwargs)
+        if name.partition(".")[0] not in _PAGES_RUNNERS or name in _NO_CELL:
+            return out
+        if isinstance(out.msg, BaseException):
+            out.msg, out.args = "%s", (out.msg,)
+        if isinstance(out.args, tuple):
+            out.args = tuple(_named(a) if isinstance(a, BaseException) else a for a in out.args)
+        if out.exc_info and (e := out.exc_info[1]) is not None:
+            if name == "asyncio":  # its message shows the task, and the task its error
+                out.msg, out.args = "An asyncio task or callback failed", ()
+            out.exc_text = "".join(["Traceback (most recent call last):\n", *traceback.format_tb(e.__traceback__), _named(e)])
+            out.exc_info = None
+        return out
+
+    record.without_data = True  # type: ignore[attr-defined]
+    logging.setLogRecordFactory(record)
+
+
 def setup(filename: str = "yamlboard.log", stderr: bool = True) -> logging.Logger:
     """Configure the logger once per process: Streamlit reruns the app script, which calls this every time.
     ``stderr`` False: the file only (``yamlboard export``, whose scheduler mails what reaches stderr). With the log on
     standard output (``to_stdout``), neither a file nor stderr."""
+    without_data()
     log = logging.getLogger(LOGGER)
     if getattr(log, "_yamlboard_setup", False):
         return log

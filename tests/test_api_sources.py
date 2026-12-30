@@ -444,7 +444,7 @@ def test_a_servers_own_words_are_not_logged_when_a_reader_value_was_sent(folder,
     assert cli.main(["test", str(folder), "-p", "since=2026-01-01"]) == 1
     printed = "".join(capsys.readouterr())
     for text in (printed, caplog.text):
-        assert "The API's words are left out: it can quote" in text and word not in text.lower()
+        assert "The API's words are left out: they can quote" in text and word not in text.lower()
         assert re.search(r"answered (400|503)|reports an error…?|is not JSON", text)
 
 

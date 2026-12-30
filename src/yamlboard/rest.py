@@ -85,7 +85,7 @@ _PATH_SAFE = "!$&'()*+,;=:@-._~"  # what RFC 3986 lets stand in a segment
 _SIGN_IN = re.compile("auth|key|token|secret|cookie|credential|passw|signature|session", re.IGNORECASE)  # a header's name
 _READER = "reader_"  # schema.READER_PREFIX: the signed-in reader's values
 # What a log says in place of a text that can quote a reader's values, for the author of the report.
-LEFT_OUT = ("{} left out: it can quote the reader's values. The reader's page shows it; "
+LEFT_OUT = ("{} left out: {} can quote the reader's values. The reader's page shows it; "
             "`yamlboard sql REPORT -r NAME=VALUE` prints the query, to run by hand")
 _READER_SHOWN = "<reader value>"  # as in the run log (engine.call)
 SHORT = 4  # characters: replacing a shorter reader's value would garble the text around it
@@ -1462,7 +1462,7 @@ class _Client:
         error.told = True  # type: ignore[attr-defined]
         if self.readers:
             kept, left = _THEIRS.subn("…", message)
-            error.for_log = kept + (". " + LEFT_OUT.format("The API's words are") if left else "")  # type: ignore[attr-defined]
+            error.for_log = kept + (". " + LEFT_OUT.format("The API's words are", "they") if left else "")  # type: ignore[attr-defined]
         return error
 
     def words(self, text: str) -> str | None:

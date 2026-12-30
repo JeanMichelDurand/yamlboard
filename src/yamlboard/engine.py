@@ -613,7 +613,7 @@ def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]
     except Exception as e:
         said = redact(getattr(e, "for_log", None) or str(e))
         if any(k.startswith(READER_PREFIX) and v for k, v in binds.items()) and not isinstance(e, SetupError):  # that one sent nothing
-            said = said if hasattr(e, "for_log") else f"{type(e).__name__}. {LEFT_OUT.format('Its text is')}"
+            said = said if hasattr(e, "for_log") else f"{type(e).__name__}. {LEFT_OUT.format('Its text is', 'it')}"
         log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, said)
         e.for_log, e.run_id = said, run_id  # type: ignore[attr-defined]
         raise
@@ -645,7 +645,7 @@ def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
     codes = [str(int(c)) if isinstance(c, int) else c for c in codes if isinstance(c, int | str)]
     known = [c for c in codes if re.fullmatch(r"\d+|SQLITE_[A-Z_]+|(?=.*\d)[0-9A-Z]{5}|[A-Z]{3}-\d+", c)]
     name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known)])
-    return f"{name}. {LEFT_OUT.format('Its text is')}"
+    return f"{name}. {LEFT_OUT.format('Its text is', 'it')}"
 
 
 def execute(engine: Engine, statement: Statement,
