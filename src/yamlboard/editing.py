@@ -16,7 +16,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from yamlboard.schema import ACCESS_FILES
+from yamlboard.names import ACCESS_FILES
 
 EDIT_VAR = "YAMLBOARD_EDIT"  # set by ``run --edit`` alone (cli._run)
 SUFFIXES = (".yml", ".yaml", ".json")  # reports and dashboards: nothing else is written

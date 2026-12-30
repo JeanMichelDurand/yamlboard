@@ -29,14 +29,14 @@ SERVER_ONLY = {"__main__.py", "access.py", "app.py", "audit.py", "board.py", "cl
 
 
 def streamlit_config() -> dict[str, str]:
-    """The board's colours (``cli.THEME``, as ``theme.primaryColor``…), and no Deploy button."""
-    from yamlboard.cli import THEME
+    """The board's colours (``names.OWN_THEME``, as ``theme.primaryColor``…), and no Deploy button."""
+    from yamlboard.names import OWN_THEME
 
     def option(env: str) -> str:
         head, *rest = env.removeprefix("STREAMLIT_THEME_").lower().split("_")
         return "theme." + head + "".join(w.capitalize() for w in rest)
 
-    return {option(k): v for k, v in THEME.items()} | {"client.toolbarMode": "viewer"}
+    return {option(k): v for k, v in OWN_THEME.items()} | {"client.toolbarMode": "viewer"}
 
 
 INDEX = """<!doctype html>
