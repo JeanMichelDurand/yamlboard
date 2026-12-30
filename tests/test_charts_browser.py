@@ -45,7 +45,7 @@ DATES = {
     "Combo": ("{rows: [day], grains: {day: day}, chart: line, measures: [{field: '*'}, {field: n, aggregation: avg}]}", "Mar 03, 2026", "2026-03-03"),
     "Split": (("{rows: [day], grains: {day: day}, columns: [cat], chart: line, split_first: true, "
                "measures: [{field: '*'}, {field: n, aggregation: avg}]}"), "Mar 0", "2026-03-0"),
-    "Plain": ("{rows: [plain], chart: column, measures: [{field: '*'}]}", "Mar 03, 2026", "2026-03-03"),
+    "Plain": ("{rows: [plain], chart: column, measures: [{field: '*'}]}", "2026-03-03", "2026-03-03"),
 }
 DATED = """id: {id}
 title: {title}

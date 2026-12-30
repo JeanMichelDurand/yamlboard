@@ -590,10 +590,10 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
         if x_grain and data[x].nunique() <= MAX_TICKS:
             axis = alt.Axis(format=AXIS_FORMATS[x_grain], values=_ticks(data[x].dropna()), labelAngle=0)
         return channel(f"{x}:T", title=field.title, scale=alt.Scale(type="utc"), axis=axis)
-    if field.type.temporal and x_grain:  # the periods' labels sort in time order, the empty one last
+    if field.type.temporal:  # the dates' and the periods' labels sort in time order, the empty one last
         periods = sorted(set(data[x]) - {EMPTY}) + ([EMPTY] if EMPTY in set(data[x]) else [])
         return channel(f"{x}:O", title=field.title, scale=alt.Scale(domain=periods))
-    return channel(f"{x}:{'O' if field.type.temporal else 'N'}", title=field.title)
+    return channel(f"{x}:N", title=field.title)
 
 
 LEGEND_WIDTH = 640  # pixels a legend may take on the Reports page: the chart's width on a laptop, less its margins
@@ -650,7 +650,8 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     if order is not None:  # by its text, as the order names it: ``picked`` reads it back
         df = df.assign(**{x: _text(df[x], False, None)})
     if report.field_map[x].type.temporal and not kind.one_dimension and not (kind in BANDED and x_grain):
-        df = df.assign(**{x: _instants(df[x])})
+        # A band per date is named by its text, as in the legend, which ``picked`` reads back.
+        df = df.assign(**{x: _text(df[x], True, None) if kind in BANDED else _instants(df[x])})
     if keeps_split(kind, measures, color):
         return _split_combo(df, kind, report, x, measures, color, x_grain, color_grain, colors, measure_colors, selectable,
                             fmt, legend_width, order)

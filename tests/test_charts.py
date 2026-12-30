@@ -390,3 +390,13 @@ def test_a_day_without_a_zone_is_midnight_in_utc():
     assert days[0] == pd.Timestamp("2026-03-02", tz="UTC") and pd.isna(days[1])
     far = pd.Series([date(9999, 12, 31), date(2026, 3, 2)], dtype=object)
     assert len(charts._instants(far)) == 2  # whatever pandas makes of the year 9999
+
+
+@pytest.mark.parametrize("measures", [[AMOUNT], [AMOUNT, COUNT]])
+def test_a_band_per_date_is_named_by_the_date(sales, measures):
+    df = pd.DataFrame({"order_date": pd.Series([date(2026, 3, 3), None, date(2026, 3, 2)], dtype=object), AMOUNT.alias: [1, 2, 3],
+                       COUNT.alias: [1, 1, 1]})
+    spec = charts.build(df, ChartType.COLUMN, sales, "order_date", measures).to_dict()
+    x = (spec.get("layer") or [spec])[0]["encoding"]["x"]
+    assert x["scale"]["domain"] == ["2026-03-02", "2026-03-03", "(empty)"]
+    assert charts.picked(df, sales, {"click": [{"order_date": "2026-03-03"}]}, "order_date") == [("order_date", date(2026, 3, 3), None)]
