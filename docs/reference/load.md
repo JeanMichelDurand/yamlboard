@@ -1,21 +1,22 @@
 ---
 title: "How many readers one replica holds"
-description: "Measured load of one yamlboard replica: response times, CPU and memory from 1 to 60 readers, with and without the result cache, and the script that measures yours."
+description: "Measured load of one yamlboard replica: response times, CPU and memory from 1 to 200 readers, with and without the result cache, and the script that measures yours."
 ---
 
 # How many readers one replica holds
 
-On the machine below, one replica held **30 readers who each change the chart every 10 seconds** on average, about 3
-changes a second: half the changes showed within 0.6 seconds, cached or not. Past that, waits grow fast. Count the
-readers who click at the same moment, not those who have a page open: an open page that nobody touches asks for
-nothing, unless its report refreshes itself.
+On the machine below, one replica on one CPU held **100 readers who each change the chart every 10 seconds** on average,
+9 to 10 changes a second, with results in the cache: half the changes showed within 0.1 seconds, 95 in 100 within 0.4.
+With a query for each change, it held 60. Past 150 readers from the cache, or 60 with a query, waits grow fast. Count the readers who click at the same moment,
+not those who have a page open: an open page that nobody touches asks for nothing, unless its report refreshes itself.
 
-- **For more readers, add replicas rather than CPUs.** A second CPU did not let a replica hold more readers. With
-  results in the cache, 30 and 40 readers waited less on one CPU than on two, in three runs of three. The cause was
-  not looked into.
-- **The page costs more than its query here.** With every result in the cache, a replica on two CPUs still stopped near
-  3.5 changes a second. A cache shared between replicas would not lift that limit.
-- Memory grew little with the readers: 350 MiB with one, 384 MiB with 60. Your reports' results add to it.
+- **For more readers, add replicas rather than CPUs.** With results in the cache, a second CPU did not help: 100
+  and 150 readers waited longer on two CPUs than on one. The cause was not looked into. It did help when DuckDB ran
+  each query inside the replica: 100 readers in place of 60.
+- **The page has its own cost**, here about as much CPU as its query. With every result in the cache, a replica still filled one CPU near 17
+  changes a second. A cache shared between replicas would not lift that limit.
+- Memory: 359 MiB with one reader, 507 MiB with 200, about 0.7 MiB a reader. Your reports' results add to it, and two
+  minutes do not show what a day does.
 
 ## Results from the cache
 
@@ -26,24 +27,22 @@ One CPU:
 
 | Readers | Changes a second | Median | 95 in 100 | CPU used | Memory |
 |---|---|---|---|---|---|
-| 10 | 1.0 | 0.19 s | 0.36 s | 19% | 353 MiB |
-| 20 | 2.0 | 0.20 s | 0.37 s | 36% | 355 MiB |
-| 30 (three runs) | 2.8 | 0.24 to 0.35 s | 0.60 to 1.05 s | 53 to 61% | 358 to 363 MiB |
-| 40 (three runs) | 3.6 to 3.7 | 0.29 to 0.39 s | 0.80 to 1.16 s | 69 to 73% | 366 to 369 MiB |
-| 50 | 4.4 | 0.46 s | 2.64 s | 81% | 376 MiB |
-| 60 | 5.2 | 0.55 s | 2.29 s | 88% | 378 MiB |
+| 1 | 0.1 | 0.13 s | 0.19 s | 1% | 359 MiB |
+| 10 | 1.0 | 0.07 s | 0.11 s | 7% | 367 MiB |
+| 30 | 2.9 | 0.08 s | 0.14 s | 19% | 391 MiB |
+| 60 (three runs) | 5.5 | 0.06 to 0.07 s | 0.15 to 0.18 s | 28 to 32% | 409 to 410 MiB |
+| 100 (three runs) | 9.5 to 9.6 | 0.08 to 0.09 s | 0.24 to 0.36 s | 47 to 54% | 433 to 435 MiB |
+| 150 (three runs) | 14.2 to 14.3 | 0.13 to 0.17 s | 0.46 to 0.95 s | 72 to 80% | 467 to 492 MiB |
+| 200 | 17.3 | 0.89 s | 3.02 s | 99% | 507 MiB |
 
 Two CPUs (100% is one CPU):
 
 | Readers | Changes a second | Median | 95 in 100 | CPU used | Memory |
 |---|---|---|---|---|---|
-| 1 | 0.1 | 0.23 s | 0.32 s | 3% | 350 MiB |
-| 10 | 1.0 | 0.19 s | 0.33 s | 19% | 351 MiB |
-| 20 | 2.0 | 0.26 s | 0.68 s | 44% | 355 MiB |
-| 30 (three runs) | 2.8 | 0.34 to 0.45 s | 1.09 to 1.64 s | 63 to 65% | 362 to 365 MiB |
-| 40 (three runs) | 3.3 to 3.5 | 0.53 to 0.83 s | 3.02 to 4.15 s | 77 to 83% | 369 to 376 MiB |
-| 50 | 3.6 | 2.19 s | 7.72 s | 97% | 383 MiB |
-| 60 | 3.4 | 5.66 s | 11.45 s | 101% | 384 MiB |
+| 30 | 2.9 | 0.06 s | 0.11 s | 17% | 391 MiB |
+| 60 (three runs) | 5.5 | 0.07 to 0.08 s | 0.19 to 0.22 s | 34% | 409 to 410 MiB |
+| 100 (three runs) | 9.5 | 0.12 to 0.13 s | 0.50 to 0.72 s | 61 to 67% | 434 to 441 MiB |
+| 150 | 13.6 | 0.50 s | 2.44 s | 93% | 468 MiB |
 
 ## Every change runs its query
 
@@ -52,21 +51,32 @@ replica's CPU; a database server would use its own, and add its own time.
 
 | Readers | CPUs | Changes a second | Median | 95 in 100 | CPU used | Memory |
 |---|---|---|---|---|---|---|
-| 10 | 1 | 1.0 | 0.25 s | 0.51 s | 25% | 356 MiB |
-| 20 | 1 | 2.0 | 0.36 s | 0.83 s | 50% | 363 MiB |
-| 30 | 1 | 2.7 | 0.59 s | 2.82 s | 75% | 371 MiB |
-| 40 | 1 | 3.2 | 1.50 s | 3.70 s | 93% | 381 MiB |
-| 1 | 2 | 0.1 | 0.31 s | 0.34 s | 3% | 354 MiB |
-| 10 | 2 | 1.0 | 0.32 s | 0.53 s | 35% | 358 MiB |
-| 20 | 2 | 1.9 | 0.40 s | 0.80 s | 70% | 366 MiB |
-| 30 | 2 | 2.7 | 0.61 s | 1.87 s | 100% | 373 MiB |
-| 40 | 2 | 2.8 | 3.67 s | 5.55 s | 133% | 383 MiB |
-| 50 | 2 | 3.2 | 4.79 s | 7.53 s | 131% | 386 MiB |
-| 60 | 2 | 3.0 | 8.59 s | 11.90 s | 133% | 394 MiB |
+| 10 | 1 | 1.0 | 0.13 s | 0.26 s | 13% | 373 MiB |
+| 30 | 1 | 2.8 | 0.15 s | 0.40 s | 36% | 394 MiB |
+| 60 | 1 | 5.4 | 0.25 s | 0.64 s | 67% | 416 MiB |
+| 100 | 1 | 7.8 | 2.47 s | 4.79 s | 100% | 453 MiB |
+| 30 | 2 | 2.9 | 0.12 s | 0.19 s | 39% | 392 MiB |
+| 60 | 2 | 5.5 | 0.15 s | 0.29 s | 75% | 414 MiB |
+| 100 | 2 | 9.3 | 0.27 s | 0.81 s | 129% | 442 MiB |
+
+## What 1.12.0 changed
+
+Until 1.11, Streamlit collected the memory of the whole process after each click, and every other reader waited.
+yamlboard now turns that off ([Garbage collection](../concepts/board.md)). The same 1.12.0 with Streamlit's setting on
+again, one CPU, results in the cache:
+
+| Readers | Collection after each click | Changes a second | Median | 95 in 100 | CPU used | Memory |
+|---|---|---|---|---|---|---|
+| 30 | on | 2.8 | 0.24 s | 0.70 s | 54% | 378 MiB |
+| 30 | off | 2.9 | 0.08 s | 0.14 s | 19% | 391 MiB |
+| 60 (three runs) | on | 5.3 to 5.4 | 0.28 to 0.49 s | 0.70 to 1.17 s | 75 to 86% | 392 to 395 MiB |
+| 60 (three runs) | off | 5.5 | 0.06 to 0.07 s | 0.15 to 0.18 s | 28 to 32% | 409 to 410 MiB |
+| 100 | on | 6.0 | 5.60 s | 8.54 s | 100% | 441 MiB |
+| 100 (three runs) | off | 9.5 to 9.6 | 0.08 to 0.09 s | 0.24 to 0.36 s | 47 to 54% | 433 to 435 MiB |
 
 ## How it was measured
 
-On 2026-12-30: yamlboard 1.10.0, Streamlit 1.64.0, DuckDB 1.5.6, Python 3.13.18, on a cloud virtual machine with 4 CPUs
+On 2026-12-30: yamlboard 1.12.0, Streamlit 1.64.0, DuckDB 1.5.6, Python 3.13.18, on a cloud virtual machine with 4 CPUs
 (Intel Xeon, 2.60 GHz) and 15 GiB of memory.
 
 - A new `yamlboard run` for each line, held to its CPUs; the simulated readers used the others.
@@ -84,7 +94,8 @@ set by Kubernetes, which stops a replica for a moment where this test only kept 
 From a checkout, on Linux:
 
 ```bash
-uv run python tests/load/load.py --readers 10 20 30 40 --cpus 1 --duration 120
+uv run python tests/load/load.py --readers 30 60 100 150 --cpus 1 --duration 120
 ```
 
 `--think` sets the seconds between two changes, `--rows` the size of the table, `--cache-ttl 0` turns the cache off.
+`STREAMLIT_RUNNER_POST_SCRIPT_GC=true` before the command measures with Streamlit's own setting.

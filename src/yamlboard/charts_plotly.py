@@ -48,9 +48,11 @@ def _with_share(values: pd.Series, shares: pd.Series) -> list[str]:
     return [t if pd.isna(s) else f"{t} ({s:.1%})" for t, s in zip(_shown(values), shares, strict=True)]
 
 
-def _hover(titles: Sequence[str]) -> str:
-    """One tooltip line per title, from ``customdata[2:]``: the first two are what a click picks."""
-    return "<br>".join(f"{_escape(t)}: %{{customdata[{i + 2}]}}" for i, t in enumerate(titles)) + "<extra></extra>"
+def _hover(titles: Sequence[str], pie: bool = False) -> str:
+    """One tooltip line per title, from ``customdata[2:]``: the first two are what a click picks. Plotly.js puts a pie's
+    in a list, as a slice may gather several rows."""
+    row = "customdata[0]" if pie else "customdata"
+    return "<br>".join(f"{_escape(t)}: %{{{row}[{i + 2}]}}" for i, t in enumerate(titles)) + "<extra></extra>"
 
 
 def _custom(pick_x: list[Any], pick_color: list[Any], lines: Sequence[list[str]]) -> list[list[Any]]:
@@ -172,7 +174,7 @@ def _pie(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
         labels=[_escape(v) for v in labels], values=_numbers(y), sort=False, direction="clockwise",
         hole=0.5 if kind is ChartType.DONUT else 0, marker={"colors": [hues[v] for v in labels]},
         customdata=custom, textinfo="none",
-        hovertemplate=_hover([report.field_map[x].title, charts.measure_label(report, measure)])))
+        hovertemplate=_hover([report.field_map[x].title, charts.measure_label(report, measure)], pie=True)))
 
 
 def _trace(mark: ChartType, across: bool, positions: list[Any], values: list[float | None], name: str, hue: str,
