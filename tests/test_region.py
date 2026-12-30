@@ -262,7 +262,7 @@ def test_every_database_cuts_the_weeks_python_does(name, field, first):
     assert found == expected
 
 
-MONDAYS = {"duckdb": "date_trunc('week', x)", "postgresql": "date_trunc('week', x)", "oracle": "TRUNC(x, 'IW')",
+MONDAYS = {"duckdb": "date_trunc('week', x)", "postgresql": "date_trunc('week', x)", "oracle": "GREATEST(TRUNC(x, 'IW'), DATE '0001-01-01')",
            "sqlite": "date(x, 'weekday 0', '-6 days')", "mssql": "DATETRUNC(iso_week, x)", "snowflake": "date_trunc('week', x)"}
 
 

@@ -82,6 +82,7 @@ class Dialect:
     # tests/test_time_zone.py's zones. Another refuses it.
     zones = False
     timed_dates = False  # whether a DATE column can hold a time of day
+    binds_seconds = False  # whether a datetime loses its fractions of a second on its way to the database
 
     @property
     def default_median(self) -> bool:
@@ -638,6 +639,7 @@ class Oracle(Dialect):
     # 18c): the driver then drops the connection, as DPY-4011, which alone can be any network cut.
     timeout_codes = ("DPY-4024", "DPI-1067", "recovering from previous socket timeout")
     timed_dates = True
+    binds_seconds = True
     drops_zones = True
 
     def fold(self, ident: str) -> str:
@@ -664,7 +666,10 @@ class Oracle(Dialect):
         return f"({expr} {'-' if seconds < 0 else '+'} NUMTODSINTERVAL({abs(seconds)}, 'SECOND'))"
 
     def trunc(self, grain: Grain, expr: str) -> str:
-        return f"TRUNC({expr}, '{_ORACLE_GRAINS[grain]}')"
+        start = f"TRUNC({expr}, '{_ORACLE_GRAINS[grain]}')"
+        # 0001-01-01 is a Saturday in Oracle's calendar, Julian before 1582: its week starts in a year before 1, which the
+        # driver cannot read.
+        return f"GREATEST({start}, DATE '0001-01-01')" if grain is Grain.WEEK else start
 
     def median(self, expr: str) -> str:
         return f"median({expr})"

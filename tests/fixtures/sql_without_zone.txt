@@ -879,13 +879,13 @@ FETCH NEXT 10000 ROWS ONLY
 [('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
 
 -- oracle: by week
-SELECT TRUNC(ts, 'IW') AS "ts", TRUNC(d, 'IW') AS "d", count(*) AS "count"
+SELECT GREATEST(TRUNC(ts, 'IW'), DATE '0001-01-01') AS "ts", GREATEST(TRUNC(d, 'IW'), DATE '0001-01-01') AS "d", count(*) AS "count"
 FROM (
 select * from t where at >= :since and d >= :day
 ) yb_base
 WHERE (ts >= :yb_0 AND ts < :yb_1)
-GROUP BY TRUNC(ts, 'IW'), TRUNC(d, 'IW')
-ORDER BY TRUNC(ts, 'IW'), TRUNC(d, 'IW')
+GROUP BY GREATEST(TRUNC(ts, 'IW'), DATE '0001-01-01'), GREATEST(TRUNC(d, 'IW'), DATE '0001-01-01')
+ORDER BY GREATEST(TRUNC(ts, 'IW'), DATE '0001-01-01'), GREATEST(TRUNC(d, 'IW'), DATE '0001-01-01')
 FETCH NEXT 10000 ROWS ONLY
 [('a', datetime.date(2026, 3, 3)), ('b', datetime.date(2026, 3, 9)), ('day', datetime.date(2026, 3, 2)), ('since', datetime.datetime(2026, 3, 1, 0, 0)), ('yb_0', datetime.datetime(2026, 3, 3, 0, 0)), ('yb_1', datetime.datetime(2026, 3, 10, 0, 0))]
 

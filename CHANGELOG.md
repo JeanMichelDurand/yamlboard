@@ -46,6 +46,9 @@
   labels under columns are no longer cut before the seconds.
 - With Vega-Lite, a chart whose field label has a backslash before a quote or at its end, or a line break, was not drawn.
 - A click on the week, the month, the quarter or the year of 9999-12-31, a usual *no end*, was an error.
+- On Oracle, a click on an hour or a minute left out the rows of its last second when they had fractions of a second: the table had
+  fewer rows than the bar.
+- On Oracle, a chart by week of a column with a 0001-01-01, a usual *no start*, was an error.
 
 ## 1.13.0 (2026-12-30)
 

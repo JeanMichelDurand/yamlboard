@@ -186,6 +186,31 @@ def test_a_click_returns_the_rows_its_bar_counts(name, zone):
 
 
 @ON_EACH
+@pytest.mark.parametrize("zone", [None, NY])
+def test_a_click_finds_the_last_fractions_of_a_second(name, zone):
+    if name == "mariadb":
+        pytest.skip("this test's rows are made with datetime, which has no fractions there")
+    found = [datetime(2026, 3, 2, 2, 59, 58), datetime(2026, 3, 2, 2, 59, 59, 500000), datetime(2026, 3, 2, 3, 0),
+             datetime(2026, 3, 2, 3, 0, 59, 999999), datetime(2026, 3, 2, 23, 59, 59, 700000)]
+    engine, report = connected(name), report_in(zone, table(name, found))
+    for grain in (Grain.MINUTE, Grain.HOUR, Grain.DAY, Grain.WEEK):
+        for start, n in counted(engine, report, [q.Group("ts", grain)]).items():
+            for f, rows in ((picked := q.pick_filter(report.field_map["ts"], start, grain), n),
+                            (q.Filter("ts", "not_between", picked.values), len(found) - n)):
+                sql = q.count(report, dialect_of(engine), {}, [f], columns_map=columns_for(engine, report, {}))
+                assert int(run(engine, sql).iloc[0, 0]) == rows, (start, grain, f.op)
+
+
+def test_an_hour_on_oracle_is_bound_in_whole_seconds():
+    report = report_in(None, "select ts, n from t")
+    hour = q.pick_filter(report.field_map["ts"], datetime(2026, 3, 2, 2), Grain.HOUR)
+    sql = q.count(report, DIALECTS["oracle"], {}, [hour])
+    assert list(sql.binds.values()) == [datetime(2026, 3, 2, 2), datetime(2026, 3, 2, 3)]
+    assert "BETWEEN" not in sql.sql
+    assert "BETWEEN" in q.count(report, DIALECTS["duckdb"], {}, [hour]).sql
+
+
+@ON_EACH
 def test_a_pivot_by_two_periods(name):
     """The longest text: 130 changes, twice in the SELECT, the GROUP BY and the ORDER BY."""
     engine = connected(name)

@@ -72,6 +72,9 @@ SQL cuts nothing, as it may be on another column.
 - **Rows before 1970 or after 2037** take the nearest offset known: up to an hour or so off.
 - **A day cut in two.** Until 2010, clocks in Newfoundland, Labrador and New Brunswick went back at one minute past midnight, and Casey station once at
   2 in the morning: a chart puts that hour on its day, a filter on the next one. No other zone has done it since 1970.
+- **An hour cut in two.** Lord Howe Island's clocks change by half an hour: a click on the hour of the change returns the rows of its two bars.
+- **Oracle, a time as a parameter of the report's SQL**: it is sent without its fractions of a second, so that an index on a `DATE` column
+  is still used. `ts <= :end` with an end at 23:59:59.999999 leaves out what is in that last second.
 - **A Gantt chart** is drawn on the clock: across a change, a bar looks an hour longer or shorter. Its tooltip says how long it really lasts.
 - **One zone per board.** No zone per reader or per report: two people would read two totals.
 - **yamlboard lite** stays in UTC.

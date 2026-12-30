@@ -744,9 +744,14 @@ class _Builder:
         if lo is not None and hi is not None and lo > (times.day_start(hi, field.zone) if whole_day and not date_type else hi):
             raise NotAllowed(f"between on {field.name!r}: {lo} is after {hi}")
         before = "<" if whole_day and hi < date.max else "<="  # 9999-12-31 has no day after: up to its last instant
+        # A period's last microsecond, where it would lose its fractions: before the next period, and not `<=` its last second.
+        up_to_next = (self.d.binds_seconds and isinstance(hi, datetime) and hi.microsecond == 999999
+                      and hi < times.day_end(date.max, None))
+        if up_to_next:
+            before, hi = "<", hi + timedelta(microseconds=1)
         if whole_day:
             hi = hi + timedelta(days=1) if date_type and hi < date.max else times.day_end(hi, field.zone)
-        if lo is not None and hi is not None and not whole_day:
+        if lo is not None and hi is not None and not whole_day and not up_to_next:
             expr = f"{col} BETWEEN {self.bind(lo)} AND {self.bind(hi)}"
         else:
             parts = ([f"{col} >= {self.bind(lo)}"] if lo is not None else []) + (
