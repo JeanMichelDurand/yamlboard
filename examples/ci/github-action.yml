@@ -30,7 +30,7 @@ jobs:
       # The last seven days, for the reports that take a period.
       - id: dates
         run: |
-          echo "start=$(date -u -d '-7 day' +%F)" >> "$GITHUB_OUTPUT"
+          echo "start=$(date -u -d '7 days ago' +%F)" >> "$GITHUB_OUTPUT"
           echo "end=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       # Pin a release tag; extras: your database's driver (postgres, snowflake, oracle, mariadb), and auth if the
       # reports have an access.yml.
