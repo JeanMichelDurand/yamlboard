@@ -734,8 +734,8 @@ def _cache_of(report: Report, caches: dict[str, int]) -> int | None:
     return min(given, default=None)
 
 
-def _shared_sources(reports_dir: str | Path) -> dict[str, SourceDef]:
-    """What ``sources: shared`` stands for in this folder; nothing when its file does not load, which is said already."""
+def shared_sources_of(reports_dir: str | Path) -> dict[str, SourceDef]:
+    """What ``sources: shared`` stands for in this folder; nothing when there is none, or when it does not load, which is said already."""
     try:
         return shared_sources(snippets.shared(Path(reports_dir)))
     except ReportError:
@@ -763,7 +763,7 @@ class Workspace:
             if not (problem := refusal(report, datasources)):
                 continue
             refused.add(report.id)
-            shared = _shared_sources(reports_dir) if shared is None else shared
+            shared = shared_sources_of(reports_dir) if shared is None else shared
             if report.sources and report.sources == shared:  # the same for each of them: said once, of their file
                 file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
                 errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"

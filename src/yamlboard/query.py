@@ -420,8 +420,9 @@ def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapp
         used, types = source.binds, tuple(source.types.items())
         if source.request is not None:
             api = url[name] if isinstance(url[name], ApiSource) else None
+            given = {k: values[k] for k in used} | source.request.days(times.today())
             out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
-                                tuple((k, values[k]) for k in sorted(used)), types, source.max_rows))
+                                tuple(sorted(given.items(), key=lambda v: v[0])), types, source.max_rows))
             continue
         binds = {k: v for k, v in values.items() if k in used and not k.startswith(READER_PREFIX)}
         sql = _expand_reader(source.sql.strip().rstrip(";").rstrip(), values, binds)

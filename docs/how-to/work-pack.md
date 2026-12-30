@@ -98,8 +98,7 @@ Your schema looks nothing like this one? [Start here](work-pack-adapter.md).
 The adapter `github` reads the issues of one repository through GitHub's REST API, with a token that only reads issues, in
 `GITHUB_TOKEN`.
 
-- In `sources.yml`, write your repository in the four paths, and the date in the two `since`: a request cannot say "180 days
-  ago" to GitHub, so move it forward now and then.
+- In `sources.yml`, write your repository in the four paths.
 - In `labels.sql`, write your labels. GitHub has no priority and no "in progress": labels say them.
 - The first answer is the first comment by a member of the project who is neither the author nor a bot.
 - GitHub has no estimate, no time log and no start: these columns are empty. The due date is the milestone's.

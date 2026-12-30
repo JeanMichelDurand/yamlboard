@@ -1,6 +1,5 @@
-# What is read from GitHub, once for all the reports. Write your repository in the four paths, and the date from which
-# closed issues count in the two `since`: at least 180 days ago, moved forward now and then. A page is 100 rows and one
-# request; each list stops with an error past 200 pages.
+# What is read from GitHub, once for all the reports: the open issues, and those changed in the last 180 days. Write your
+# repository in the four paths. A page is 100 rows and one request; each list stops with an error past 200 pages.
 open_issues:
   datasource: github
   request:
@@ -24,7 +23,8 @@ changed_issues:
   datasource: github
   request:
     path: /repos/OWNER/REPOSITORY/issues
-    query: {state: all, since: "2026-06-01T00:00:00Z", per_page: 100, sort: created, direction: asc}
+    query: {state: all, since: ":since", per_page: 100, sort: created, direction: asc}
+    dates: {since: "today-180d 00:00"}
     fields:                   # the same as above
       number: {path: number, type: integer}
       title: title
@@ -55,7 +55,8 @@ comments:
   datasource: github
   request:
     path: /repos/OWNER/REPOSITORY/issues/comments
-    query: {since: "2026-06-01T00:00:00Z", per_page: 100, sort: created, direction: asc}
+    query: {since: ":since", per_page: 100, sort: created, direction: asc}
+    dates: {since: "today-180d 00:00"}
     fields:
       issue_url: issue_url
       author: user.login

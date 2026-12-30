@@ -256,6 +256,7 @@ def github(server, tmp_path, monkeypatch):  # noqa: F811
 
     def answer(call):
         path = call.path
+        assert call.query.get("since", iso(days=180)[:10] + "T00:00:00Z") == iso(days=180)[:10] + "T00:00:00Z"
         page, all_rows = int(call.query.get("page", 1)), lists[path](call)
         more = {"Link": f'<{server.address}{path}?{"&".join(f"{k}={v}" for k, v in call.query.items() if k != "page")}&page={page + 1}>; '
                         'rel="next"'} if page * 2 < len(all_rows) else {}

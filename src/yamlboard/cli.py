@@ -36,8 +36,18 @@ from yamlboard import (
 )
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
-from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run, without_reader_values
-from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, FieldType, Report, ReportError, load_report, load_reports
+from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run, shared_sources_of, without_reader_values
+from yamlboard.schema import (
+    CHANNELS_FILE,
+    DATASOURCES_FILE,
+    FieldType,
+    Report,
+    ReportError,
+    SourceDef,
+    load_report,
+    load_reports,
+)
+from yamlboard.snippets import SOURCES
 from yamlboard.sources import engine_at, notes_of
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
@@ -227,12 +237,22 @@ def _param_values(report: Report, given: dict[str, str],
         raise q.InvalidParameters([*e.problems, f"add, with your values: {options}"]) from None
 
 
+def _notes(engine: Engine, report: Report, shared: tuple[str, Mapping[str, SourceDef]]) -> list[Problem]:
+    """What the report's sources say of themselves; of the folder's shared ones, as that file's: the same for each report
+    that reads them. ``shared``: that file, and what it holds."""
+    path, sources = shared
+    if report.sources and report.sources == sources:
+        return [(path, f"{SOURCES}: {n}") for n in notes_of(engine)]
+    return [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
+
+
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     warnings: list[Problem] = []
+    shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
     errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
     for report in ws.reports.values():
@@ -244,7 +264,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
         try:
             values = _param_values(report, given)
             engine = engine_at(q.place(report, ws.url(report), values))
-            warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
+            warnings += [n for n in _notes(engine, report, shared) if n not in warnings]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if not args.probe_only:
                 run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
@@ -275,6 +295,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
     warnings: list[Problem] = []
+    shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     ran = 0
     for report in ws.reports.values():
         if not report.tests or (args.select and report.id not in args.select):
@@ -291,8 +312,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                 who = data_tests.seen(reader, report, None if reader.values else access.load(args.reports)) if reader else None
                 values = _param_values(report, given, who.values if who else None)
                 engine = engine_at(q.place(report, ws.url(report), values))
-                notes = [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
-                warnings += [n for n in notes if n not in warnings]  # once, not per reader
+                warnings += [n for n in _notes(engine, report, shared) if n not in warnings]  # once, not per reader
                 checks = data_tests.build(report, dialect_of(engine), values, tests)
                 empty = (who is not None and who.refused is None and any(c.needs_rows for c in checks)
                          and not int(run(engine, data_tests.rows(report, dialect_of(engine), values)).iloc[0, 0]))
