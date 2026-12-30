@@ -121,7 +121,7 @@ def test_sessions_and_version():
     assert "active_sessions" not in metrics.render(lambda: None)
 
 
-def test_two_signed_in_readers_on_the_board(on, monkeypatch, tmp_path, warehouse_url):
+def test_two_signed_in_readers_on_the_board(on, monkeypatch, tmp_path, warehouse_url, midday):
     """A page run by two readers: the second one's results come from the cache, and neither is named."""
     (tmp_path / "datasources.yml").write_text(yaml.safe_dump({"shop": warehouse_url}))
     (tmp_path / "access.yml").write_text("providers: [google]\n")

@@ -21,4 +21,4 @@ reports:
     # Pin the version the board runs, and the extra of your database (postgres, snowflake, oracle, mariadb).
     - python -m pip install "yamlboard[postgres]==1.6.0"
     - yamlboard validate reports
-    - yamlboard check reports -p start=$(date -u -d '-7 day' +%F) -p end=$(date -u +%F)
+    - yamlboard check reports -p start=$(date -u -d '7 days ago' +%F) -p end=$(date -u +%F)

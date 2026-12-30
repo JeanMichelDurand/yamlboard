@@ -401,7 +401,7 @@ def test_key_class_follows_the_frontend():
     assert key_class("a b/é_1-2") == "st-key-a-b--_1-2"
 
 
-def test_refresh_runs_the_queries_again(app, monkeypatch):
+def test_refresh_runs_the_queries_again(app, monkeypatch, same_hour, midday):
     from yamlboard import engine
 
     calls = []

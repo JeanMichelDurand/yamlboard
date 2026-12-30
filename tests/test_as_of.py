@@ -35,7 +35,7 @@ def test_the_words(monkeypatch):
     assert times.as_of(None) == ""
 
 
-def test_the_cache_keeps_the_time(monkeypatch):
+def test_the_cache_keeps_the_time(monkeypatch, midday):
     monkeypatch.setattr(board.st, "session_state", {})
     monkeypatch.delenv("YAMLBOARD_CACHE_TTL", raising=False)
     board.st.cache_data.clear()
@@ -94,14 +94,14 @@ def said(at):
     return [c.value for c in at.caption if SAID.search(c.value)]
 
 
-def test_every_view_of_a_report_says_it(app):
+def test_every_view_of_a_report_says_it(app, midday):
     app.session_state["r:mode:basic"] = ["Chart", "Map", "Graph", "Gantt", "Detail"]
     app.run()
     assert not app.exception and not app.error
     assert len(said(app)) == len(app.session_state["r:mode:basic"]), [c.value for c in app.caption]
 
 
-def test_every_chart_of_a_dashboard_says_it_on_its_own_line(app):
+def test_every_chart_of_a_dashboard_says_it_on_its_own_line(app, midday):
     app.run()
     app.switch_page("board_pages/dashboard.py").run()
     assert not app.exception and not app.error

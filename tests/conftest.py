@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -99,13 +100,32 @@ def cases_root(tmp_path_factory):
     mp.undo()
 
 
+@pytest.fixture
+def midday(monkeypatch):
+    """Python's clock runs from 12:05 UTC today: a result is cached until the clock passes a multiple of its TTL, so a test
+    that counts what the cache spares fails when the minute, the ten minutes or the day ends under it."""
+    real, real_ns = time.time, time.time_ns
+    ahead = 12 * 3600 + 300 - int(real()) % 86400
+    monkeypatch.setattr(time, "time", lambda: real() + ahead)
+    monkeypatch.setattr(time, "time_ns", lambda: real_ns() + ahead * 10**9)
+
+
+@pytest.fixture
+def same_hour():
+    """The test begins with 30 seconds left in the hour, or waits for the next one: for data that the SQL makes up around
+    its own ``now()`` or ``current_date``, which no test can set, and that must not move between two statements."""
+    left = 3600 - time.time() % 3600
+    if left < 30:
+        time.sleep(left + 0.01)
+
+
 @pytest.fixture(scope="session")
 def ws() -> Workspace:
     return Workspace.open(EXAMPLES)
 
 
 @pytest.fixture
-def sales_params() -> dict:
+def sales_params(same_hour) -> dict:
     today = date.today()
     return {"start": today - timedelta(days=365), "end": today}
 

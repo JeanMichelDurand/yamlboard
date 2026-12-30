@@ -36,4 +36,4 @@ jobs:
       - name: every report runs on staging
         run: >
           yamlboard check reports
-          -p start=$(date -u -d '-7 day' +%F) -p end=$(date -u +%F)
+          -p start=$(date -u -d '7 days ago' +%F) -p end=$(date -u +%F)

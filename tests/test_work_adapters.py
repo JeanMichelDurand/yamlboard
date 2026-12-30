@@ -26,6 +26,12 @@ MODEL = ("tickets", "status_changes", "time_logged", "people")
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
+@pytest.fixture(autouse=True)
+def now(fresh, monkeypatch):  # noqa: F811
+    """``NOW``, read again for each test: the file may have been imported on the day before."""
+    monkeypatch.setattr(f"{__name__}.NOW", datetime.now(timezone.utc).replace(microsecond=0))
+
+
 def ago(days=0, hours=0) -> datetime:
     return NOW - timedelta(days=days, hours=hours)
 

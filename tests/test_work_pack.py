@@ -20,7 +20,7 @@ SUPPORT = {"support_open", "support_times", "support_targets", "support_reopened
 
 
 @pytest.fixture(autouse=True)
-def fresh():
+def fresh(same_hour):
     sources.forget()
     board.st.cache_data.clear()
     board.st.cache_resource.clear()

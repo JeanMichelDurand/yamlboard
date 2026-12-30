@@ -195,7 +195,7 @@ def test_an_injection_through_a_claim_value_stays_a_value(sales):
     assert rows(sales, r, vals) == []
 
 
-def test_the_cache_keeps_each_readers_rows_apart(monkeypatch, sales):
+def test_the_cache_keeps_each_readers_rows_apart(monkeypatch, sales, midday):
     """The board's cached fetch and column lookup, for two readers of one report in one process (one cache)."""
     pytest.importorskip("streamlit")
     from yamlboard import board

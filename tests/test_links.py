@@ -159,12 +159,26 @@ def test_every_value_the_link_needs():
     ({"report": "t", "filters": {"f_integer": "v"}}, "string", "'v' is string, 'f_integer' is integer"),
     ({"report": "t", "parameters": {"a": "v"}}, "date", "are one range"),
     ({"report": "t", "parameters": {"reader_x": "v"}}, "string", "'reader_x' is not a parameter"),
+    ({"report": "t", "parameters": {"nope": "v"}}, "string", "'nope' is not a parameter"),
 ])
 def test_problems(link, ftype, said):
     s, to = source(link, ftype=ftype), with_parameters("date", ranges=[{"start": "a", "end": "b"}])
     reports = {"s": s, "t": to}
     assert any(said in p for p in links.problems(s, reports)), links.problems(s, reports)
     assert links.targets(s, reports, ["v"]) == {}
+
+
+def test_a_link_never_fills_in_a_readers_value():
+    """A report with a parameter of that name does not load: should one come by another way, the link is refused too."""
+    asked = {"name": "reader_x", "type": "string"}
+    with pytest.raises(ValueError, match="reader_"):
+        target(parameters=[asked], sql="select :reader_x")
+    to = with_parameters("string")
+    to = to.model_copy(update={"parameters": tuple(p.model_copy(update={"name": "reader_x"}) for p in to.parameters)})
+    s = source({"report": "t", "parameters": {"reader_x": "v"}})
+    assert "reader_x" in to.param_map
+    assert links.problems(s, {"s": s, "t": to}) == ["link of field 'v': 'reader_x' is not a parameter of report 't'"]
+    assert links.targets(s, {"s": s, "t": to}, ["v"]) == {}
 
 
 @pytest.mark.parametrize("link", [{"report": "t"}, {"filters": {"x": "v"}}, {"report": "t", "filters": {"x": "gone"}},
