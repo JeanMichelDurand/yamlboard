@@ -17,6 +17,7 @@ from yamlboard.formats import PLAIN, Formats
 from yamlboard.i18n import number, tr
 from yamlboard.schema import EMPTY, AxisSide, ChartFormat, ChartType, Report
 
+SIGNS = "yb_signs"  # of ``numbers``, in the table's ``attrs``: the columns that are amounts of a currency
 ROWS = 500  # at most, written into the page: past that, the download has them all
 
 
@@ -78,6 +79,7 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
         columns.append((f"{name} (%)", df[charts.LINE].round(1)))
     out = pd.concat([values for _, values in columns], axis=1) if columns else pd.DataFrame(index=df.index)
     out.columns = [title for title, _ in columns]
+    out.attrs[SIGNS] = {names[m.alias]: s for m in measures if (s := charts.sign(report, m)) != formats.NO_SIGN}
     return out
 
 
@@ -91,13 +93,17 @@ def _split(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measures
     parts = numbers(df, report, groups, [first], drawn, fmt)  # the row group, the split value, then the measure
     row, rows = pd.factorize(df[x.field], use_na_sentinel=False)
     whole = numbers(df.drop_duplicates(x.field), report, [x], others).reset_index(drop=True)
-    columns = [whole.iloc[:, 0]]
+    columns, signs = [whole.iloc[:, 0]], dict(whole.attrs[SIGNS])
     for at, value in df[color.field].drop_duplicates().sort_values(na_position="last").items():
         mine = df[color.field].isna() if pd.isna(value) else df[color.field] == value
         for k in range(2, parts.shape[1]):  # its number, and its share if the chart shows one
             cells = pd.Series(parts.iloc[:, k][mine].to_numpy(), index=row[mine]).reindex(range(len(rows)))
             columns.append(cells.rename(f"{parts.iloc[at, 1]}: {parts.columns[k]}"))
-    return pd.concat([*columns, whole.iloc[:, 1:]], axis=1)
+            if own := parts.attrs[SIGNS].get(parts.columns[k]):
+                signs[columns[-1].name] = own
+    out = pd.concat([*columns, whole.iloc[:, 1:]], axis=1)
+    out.attrs[SIGNS] = signs
+    return out
 
 
 def _text(value: Any, fm: Formats = PLAIN) -> str:
@@ -113,15 +119,23 @@ def _text(value: Any, fm: Formats = PLAIN) -> str:
     return EMPTY if text is None else fm.number(value, text)
 
 
+def _amount(value: Any, fm: Formats, sign: formats.Sign) -> str:
+    text = _text(value, fm)
+    if sign == formats.NO_SIGN or text == EMPTY:
+        return text
+    return formats.signed(text if fm.numbers else f"{value:,.15g}", sign)
+
+
 def html(df: pd.DataFrame, name: str, fm: Formats = PLAIN) -> str:
     """``df`` as an HTML table named ``name``: every text escaped, one row a line, numbers on the right."""
     from yamlboard.sort_table import is_number
 
-    shown = df.head(ROWS)
+    shown, signs = df.head(ROWS), df.attrs.get(SIGNS, {})
     right = [is_number(shown.iloc[:, i]) for i in range(shown.shape[1])]
     align = [' style="text-align: right"' if r else ' style="text-align: left"' for r in right]
+    marks = [signs.get(c, formats.NO_SIGN) for c in shown.columns]
     head = "".join(f'<th scope="col"{a}>{escape(str(c))}</th>' for c, a in zip(shown.columns, align, strict=True))
-    body = "".join("<tr>" + "".join(f"<td{a}>{escape(_text(v, fm))}</td>" for v, a in zip(row, align, strict=True)) + "</tr>"
+    body = "".join("<tr>" + "".join(f"<td{a}>{escape(_amount(v, fm, s))}</td>" for v, a, s in zip(row, align, marks, strict=True)) + "</tr>"
                    for row in shown.itertuples(index=False, name=None))
     return (f'<div class="yb-table" tabindex="0" role="region" aria-label="{escape(name)}"><table><caption>{escape(name)}'
             f"</caption><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")

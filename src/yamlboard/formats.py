@@ -22,7 +22,15 @@ NUMBER_STYLES = {"1 234.56": ("\u202f", "."), "1,234.56": (",", "."), "1 234,56"
 # How a day reads, by its look: the order of its parts, and what is between them.
 DATE_STYLES = {"2026-12-31": ("ymd", "-"), "31/12/2026": ("dmy", "/"), "31.12.2026": ("dmy", "."), "31-12-2026": ("dmy", "-"),
                "12/31/2026": ("mdy", "/"), "2026/12/31": ("ymd", "/")}
-# The two tables' keys, for the schemas.
+# Where the sign of a currency goes, by its look: before the number, and whether a space is between them.
+MONEY_STYLES = {"€1": (True, False), "€ 1": (True, True), "1 €": (False, True)}
+# The signs that name one currency (``$`` is the US dollar's here). Another is written by its code: CAD, CHF, SEK.
+SIGNS = {"EUR": "€", "USD": "$", "GBP": "£", "JPY": "¥", "INR": "₹", "KRW": "₩", "ILS": "₪", "UAH": "₴", "TRY": "₺", "VND": "₫",
+         "BRL": "R$"}
+Sign = tuple[str, str]  # what goes before a number and after it
+NO_SIGN: Sign = ("", "")
+# The tables' keys, for the schemas.
+MoneyStyle = Literal["€1", "€ 1", "1 €"]
 NumberStyle = Literal["1 234.56", "1,234.56", "1 234,56", "1234.56", "1.234,56", "1'234.56"]
 DateStyle = Literal["2026-12-31", "31/12/2026", "31.12.2026", "31-12-2026", "12/31/2026", "2026/12/31"]
 _DAY, _MONTH = r"^(\d{4})-(\d\d)-(\d\d)(?=$|[ T])", r"^(\d{4})-(\d\d)$"
@@ -31,10 +39,21 @@ _PART = {"y": 1, "m": 2, "d": 3}
 
 @dataclass(frozen=True)
 class Formats:
-    """``numbers``: a key of ``NUMBER_STYLES``; ``dates``: one of ``DATE_STYLES``. None: as yamlboard writes them."""
+    """``numbers``: a key of ``NUMBER_STYLES``; ``dates``: one of ``DATE_STYLES``; ``money``: one of ``MONEY_STYLES``. None: as
+    yamlboard writes them, the sign of a currency before its number."""
 
     numbers: str | None = None
     dates: str | None = None
+    money: str | None = None
+
+    def sign(self, currency: str | None) -> Sign:
+        """What a currency (``EUR``) puts before a number and after it. A code always has its space."""
+        if not currency:
+            return NO_SIGN
+        first, spaced = MONEY_STYLES[self.money or "€1"]
+        sign = SIGNS.get(currency, currency)
+        space = "\u00a0" if spaced or sign == currency else ""
+        return (sign + space, "") if first else ("", space + sign)
 
     def restyle(self, text: str) -> str:
         """A number written by Python (``1,234.5``) with the board's separators."""
@@ -125,9 +144,15 @@ class Formats:
 PLAIN = Formats()
 
 
+def signed(text: str, sign: Sign) -> str:
+    """A number's text with its currency, the minus first: ``-€5``."""
+    before, after = sign
+    return f"-{before}{text[1:]}{after}" if text.startswith("-") else f"{before}{text}{after}"
+
+
 def of(report: Any) -> Formats:
     """A report's formats: its own keys, its board's (which ``schema.parse_report`` wrote there), else the reader's language's."""
     from yamlboard import i18n
 
     own: Mapping[str, str | None] = i18n.formats()
-    return Formats(report.numbers or own["numbers"], report.dates or own["dates"])
+    return Formats(report.numbers or own["numbers"], report.dates or own["dates"], report.money or own["money"])

@@ -1134,7 +1134,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
         tiles = st.container(horizontal=True)
         for m in plan.shown:
             value = df[m.alias].iloc[0] if len(df) else None
-            tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else formats.of(report).restyle(f"{value:,}"),
+            tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else formats.signed(formats.of(report).restyle(f"{value:,}"), charts.sign(report, m)),
                          height=p.height)
         return None
     x, color = rows[0], columns[0] if columns else None

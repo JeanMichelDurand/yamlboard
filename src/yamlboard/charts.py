@@ -268,6 +268,39 @@ def title(report: Report, measure: q.Measure | Sequence[q.Measure], x: str | Non
     return text
 
 
+AMOUNTS = (Aggregation.SUM, Aggregation.AVG, Aggregation.MIN, Aggregation.MAX, Aggregation.MEDIAN, Aggregation.P90, Aggregation.P95)
+
+
+def sign(report: Report, measure: q.Measure) -> formats.Sign:
+    """The currency of a measure's numbers, as the board writes it: the field's, where they are amounts of it and not a count."""
+    field = report.field_map.get(measure.field)
+    return formats.of(report).sign(field.currency if field and measure.aggregation in AMOUNTS else None)
+
+
+def money(report: Report, measures: Sequence[q.Measure], axis: AxisDef) -> AxisDef:
+    """``axis`` with the currency its measures share. A text of its own, before or after, wins; measures of two currencies have
+    none."""
+    signs = {sign(report, m) for m in measures}
+    if axis.prefix or axis.suffix or axis.units is Units.PERCENT or len(signs) != 1:
+        return axis
+    before, after = signs.pop()
+    return axis.model_copy(update={"prefix": before, "suffix": after}) if before or after else axis
+
+
+def with_money(report: Report, kind: ChartType, measures: Sequence[q.Measure], color: str | None, fmt: ChartFormat | None) -> ChartFormat:
+    """``fmt`` with each value axis in the currency of its measures."""
+    fmt = fmt or ChartFormat()
+    if keeps_split(kind, measures, color):
+        sides = split_sides(kind, measures, fmt)
+    else:
+        sides = {m.alias: fmt.axis_of(m.alias) for m in measures}
+        if len(set(sides.values())) < 2:
+            sides = dict.fromkeys(sides, AxisSide.PRIMARY)
+    axes = {side: money(report, on, fmt.axis(side)) for side in AxisSide if (on := [m for m in measures if sides[m.alias] is side])}
+    changed = {side: a for side, a in axes.items() if a != fmt.axis(side)}
+    return replace(fmt, axes={**fmt.axes, **changed}) if changed else fmt
+
+
 def axis_format(report: Report, grain: Grain) -> str:
     """How a time axis writes a period, as ``times.period_label`` does."""
     return formats.of(report).d3(DAY_FORMAT if grain is Grain.WEEK and report.first_day else AXIS_FORMATS[grain])
@@ -317,12 +350,14 @@ def _channel(value: Any, key: str, expr: str) -> None:
         value[key] = (alt.Axis if key == "axis" else alt.Legend)(**({} if now is alt.Undefined else now.to_dict()), labelExpr=expr)
 
 
-def _written(chart: Any, report: Report, dates: Collection[str]) -> Any:
+def _written(chart: Any, report: Report, dates: Collection[str], measures: Sequence[q.Measure]) -> Any:
     """``chart`` in the report's formats (``formats``): what it shows, its data as they were, so that a colour, a click and the
     order of the bands do not change. ``dates``: the fields that hold a day or a period, whose texts are ISO's."""
     fm = formats.of(report)
-    if fm == formats.PLAIN:
+    signs = {m.alias: s for m in measures if (s := sign(report, m)) != formats.NO_SIGN}
+    if fm == formats.PLAIN and not signs:
         return chart
+    signs |= {PART: signs[measures[0].alias], WHOLE: signs[measures[0].alias]} if measures and measures[0].alias in signs else {}
     for unit in _units(chart):
         encoding = unit.encoding
         for name, key in (("x", "axis"), ("y", "axis"), ("color", "legend")):
@@ -341,12 +376,32 @@ def _written(chart: Any, report: Report, dates: Collection[str]) -> Any:
                 value = f"datum[{_quote(field)}]"
                 said[name] = f"{value} == null ? null : " + fm.vega(f"toString({value})")
                 tips[i] = alt.Tooltip(f"{name}:N", title=tip._get("title"))
+            elif field in signs or (field == VALUE and signs):
+                name = f"__said_{i}"
+                said[name] = _amount(f"datum[{_quote(field)}]", _quoted(signs[field]) if field in signs else _by_name(report, measures))
+                tips[i] = alt.Tooltip(f"{name}:N", title=tip._get("title"))
             elif fm.numbers and tip._get("format") is alt.Undefined and field not in dates and kind in ("Q", "") and _numeric(unit, chart, field):
                 tips[i] = alt.Tooltip(f"{field}:Q", title=tip._get("title"), format=",.12~g")
         if said:
             own = [] if unit.transform is alt.Undefined else list(unit.transform)
             unit.transform = own + [alt.CalculateTransform(**{"as": k, "calculate": v}) for k, v in said.items()]
     return chart.configure(locale=fm.locale) if fm.numbers else chart
+
+
+def _quoted(sign: formats.Sign) -> tuple[str, str]:
+    return _quote(sign[0]), _quote(sign[1])
+
+
+def _by_name(report: Report, measures: Sequence[q.Measure]) -> tuple[str, str]:
+    """The currency of a row of ``_combo``, which names its measure."""
+    names = series_names(report, measures)
+    signs = {names[m.alias]: sign(report, m) for m in measures}
+    return tuple(f"({json.dumps({k: v[i] for k, v in signs.items()}, ensure_ascii=False)})[datum[{_quote(MEASURE)}]]" for i in (0, 1))
+
+
+def _amount(value: str, sign: tuple[str, str]) -> str:
+    """``formats.signed`` in Vega, on a number of a row; both parts of ``sign`` are expressions."""
+    return f"isValid({value}) ? ({value} < 0 ? '-' : '') + {sign[0]} + format(abs({value}), ',.12~g') + {sign[1]} : null"
 
 
 def _numeric(unit: alt.Chart, chart: Any, field: str) -> bool:
@@ -375,12 +430,14 @@ def _text(values: pd.Series, temporal: bool, grain: Grain | None, first_day: int
 
 
 def _with_share(chart: alt.Chart, y: str, y_title: str, tooltip: list[alt.Tooltip],
-                groupby: list[str], fm: Formats) -> tuple[alt.Chart, list[alt.Tooltip]]:
+                groupby: list[str], fm: Formats, currency: formats.Sign = formats.NO_SIGN) -> tuple[alt.Chart, list[alt.Tooltip]]:
     """``chart`` computing each mark's measure with its share of its group's sum, ``13502 (95.9%)``, and
     ``tooltip`` showing that instead of the bare measure. ``groupby``: none for a pie (the whole)."""
     total = {TOTAL: f"sum({y})"}
     value, share = f"datum[{y!r}]", f"datum[{y!r}] / datum[{TOTAL!r}]"
     shown = f"format({value}, ',.12~g')" if fm.numbers else value
+    if currency != formats.NO_SIGN:
+        shown = f"({_amount(value, _quoted(currency))})"
     chart = (chart.transform_joinaggregate(**total, groupby=groupby) if groupby else
              chart.transform_joinaggregate(**total)).transform_calculate(
         **{SHARE: f"isValid({value}) ? {shown} + ' (' + format({share}, '.1%') + ')' : {shown}"})
@@ -824,7 +881,7 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
           color: str | None = None, *args: Any, **kwargs: Any) -> alt.Chart | alt.LayerChart:
     """The chart of ``_chart``, which has the same arguments, its numbers and dates as the board writes them."""
     dates = [f for f in (x, color) if f and report.field_map[f].type.temporal]
-    return _written(_chart(df, kind, report, x, measure, color, *args, **kwargs), report, dates)
+    return _written(_chart(df, kind, report, x, measure, color, *args, **kwargs), report, dates, _measures(measure))
 
 
 def _chart(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
@@ -842,7 +899,7 @@ def _chart(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     each axis's format. ``legend_width``: the pixels the legend may take (see ``fit_legend``).
     """
     measures = _measures(measure)
-    fmt = fmt or ChartFormat()
+    fmt = with_money(report, kind, measures, color, fmt)
     order = by_value(df, kind, report, x, measures[0], fmt, color, color_grain)
     if order is not None:  # by its text, as the order names it: ``picked`` reads it back
         df = df.assign(**{x: _text(df[x], False, None)})
@@ -946,12 +1003,12 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     scale = alt.Scale(domain=values, range=[hues[v] for v in values])
     if kind.one_dimension:  # a slice's measure with its share of the whole
         arc = base.mark_arc(innerRadius=70) if kind is ChartType.DONUT else base.mark_arc()
-        arc, tooltip = _with_share(arc, y, y_title, tooltip, [], fm)
+        arc, tooltip = _with_share(arc, y, y_title, tooltip, [], fm, sign(report, measure))
         return arc.encode(theta=alt.Theta(f"{y}:Q", title=y_title),
                           color=alt.Color(f"{x}:N", title=fields[x].title, scale=scale, legend=top_legend),
                           tooltip=tooltip)
     if (kind.stacked or kind is ChartType.AREA) and color:  # a value's share of its column, bar or period
-        base, tooltip = _with_share(base, y, y_title, tooltip, [x], fm)
+        base, tooltip = _with_share(base, y, y_title, tooltip, [x], fm, sign(report, measure))
     if pd.api.types.is_datetime64_any_dtype(data[x]):
         base = _dated(base, x, fm)
         tooltip = [alt.Tooltip(f"{DATE}:N", title=fields[x].title) if t.shorthand == x else t for t in tooltip]

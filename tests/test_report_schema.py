@@ -200,6 +200,8 @@ def test_the_schema_and_the_loader_agree_on_every_key(name):
         rest = {k: v for k, v in node.items() if k != older} if prop.get("doNotSuggest") else node
         if name == "DataTest" and key != "name":  # one kind per test
             rest = {}
+        if name == "FieldDef" and key == "currency":  # as `grains`, a key of some types: the loader says so
+            rest = {**rest, "type": "number"}
         for value in VALUES:
             doc = place({**rest, key: value})
             schema_errors, loader_errors = [e.message for e in check.iter_errors(doc)], _loader_refuses(doc)

@@ -39,6 +39,7 @@ Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed 
 | `formats` | list of text | none | The downloads offered: CSV, JSON, XLSX (or Excel); none: all three |
 | `numbers` | `1 234.56` or `1,234.56` or `1 234,56` or `1234.56` or `1.234,56` or `1'234.56` | none | How its numbers are written, by example. Default: `board.yml`'s, else the language's |
 | `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How its days are written, by example. Default: `board.yml`'s, else the language's |
+| `money` | `€1` or `€ 1` or `1 €` | none | Where the sign of its currencies goes, by example, whatever the currency. Default: `board.yml`'s, else the language's |
 | `readme` | text | none | HTML shown under *About this report* |
 | `cache` | integer | none | How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes) |
 
@@ -242,6 +243,7 @@ A column of the report's SQL result, and what users may do with it.
 | `measures` | list of one of [aggregations](#aggregations) or a name of [`aggregations`](#aggregation-functions) | none | The aggregations readers may pick, the report's own `aggregations` among them; sum, avg, min, max, median, p90 and p95 need an integer or number field. Not given: all the type allows but p90 and p95, except on a `visible: false` field, which gets none. `[]`: none |
 | `exclude` | boolean | `false` | Left out of the report: the board neither shows nor uses it |
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
+| `currency` | text | none | The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, maximum, median, p90 and p95. An integer or number field only; the board converts nothing |
 | `link` | [result_columns[].link](#link) | none | Makes its values links to another report, filtered on them |
 
 ## result_columns[].link {#link}
@@ -489,6 +491,7 @@ What `board.yml` holds.
 | `first_day` | `monday` or `saturday` or `sunday` | none | The first day of the week: `monday`, `saturday` or `sunday`. Default: the region's, else `monday` |
 | `numbers` | `1 234.56` or `1,234.56` or `1 234,56` or `1234.56` or `1.234,56` or `1'234.56` | none | How numbers are written, by example. Default: the region's, else the language's |
 | `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How a day is written, by example. Default: the region's, else the language's |
+| `money` | `€1` or `€ 1` or `1 €` | none | Where the sign of a currency goes, by example, whatever the currency (a field's `currency`). Default: the region's, else the language's |
 
 ## access.yml {#accessyml}
 

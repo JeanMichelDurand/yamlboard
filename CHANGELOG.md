@@ -11,6 +11,8 @@
 - **Numbers and dates written your way.** `numbers` and `dates` in `board.yml`, or its `region` (`fr-FR`, `de-DE`, `en-US`…), or in one
   report: charts, tables, cards, filters and dashboards sent by email. Downloads and addresses keep plain numbers and ISO dates. See
   `docs/how-to/region.md`.
+- **The currency of an amount.** `currency: EUR` on a field puts its sign on its amounts, their sums and averages: `€1,234.50`, or
+  `1 234,50 €` where the board writes it so (`region`, or `money` in `board.yml`). Nothing is converted. See `docs/how-to/region.md`.
 - **The first day of the week.** A `board.yml` in the reports folder starts the weeks on Sunday or Saturday, by `region` (`en-US`) or
   by `first_day`: charts, exports, alerts and emails count them the same way. **It changes totals by week, `region` alone too.** Not
   yet on Snowflake, Databricks, BigQuery and SQL Server, which refuse it. Without the file nothing changes. See `docs/how-to/region.md`.

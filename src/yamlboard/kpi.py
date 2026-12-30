@@ -218,8 +218,9 @@ def show(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], 
     good = {q.Measure(m.field, m.aggregation).alias: m.good for m in report.view.measures}
     cards, fm = st.container(horizontal=True), formats.of(report)
     for m in measures:
-        axis, value = fmt.axis(fmt.axis_of(m.alias)), now.get(m.alias)
-        card = cards.container(width=180, gap=None)  # two in a half-width dashboard cell
+        axis, value = charts.money(report, [m], fmt.axis(fmt.axis_of(m.alias))), now.get(m.alias)
+        text = "–" if value is None else number(value, axis, fm)
+        card = cards.container(width=_width(text), gap=None)
         delta = said = None
         if was.values is not None and value is not None:
             old = was.values.get(m.alias)
@@ -227,12 +228,18 @@ def show(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], 
             said = tr("No data in the period before") if old is None else tr("Before: {value}", value=number(old, axis, fm))
         flat = delta is not None and delta[0] == "0"
         color = {Good.UP: "normal", Good.DOWN: "inverse"}.get(good.get(m.alias), "off")
-        card.metric(charts.measure_label(report, m), "–" if value is None else _plain(number(value, axis, fm)),
+        card.metric(charts.measure_label(report, m), _plain(text),
                     delta and _plain(delta), delta_color="off" if flat else color, delta_arrow="off" if flat else "auto")
         if said:
             card.caption(_plain(said))
     if was.note:
         st.caption(was.note)
+
+
+def _width(text: str) -> int:
+    """A card's width in pixels: 180, two in a half-width dashboard cell, or what a longer number needs. ``364 195,20`` took
+    156 (Chromium, Streamlit's own font), and with `` €`` was cut at 180."""
+    return 180 + 20 * max(0, len(text) - 10)
 
 
 def _plain(text: str) -> str:

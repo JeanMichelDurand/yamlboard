@@ -1429,6 +1429,20 @@
           "description": "A value's colour in a chart, by the value as text: `{CPU: \"#00cc00\"}`, `\"(empty)\"` for NULL",
           "title": "Colors"
         },
+        "currency": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z]{3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, maximum, median, p90 and p95. An integer or number field only; the board converts nothing",
+          "title": "Currency"
+        },
         "link": {
           "anyOf": [
             {
@@ -4123,6 +4137,24 @@
       "default": null,
       "description": "How its days are written, by example. Default: `board.yml`'s, else the language's",
       "title": "Dates"
+    },
+    "money": {
+      "anyOf": [
+        {
+          "enum": [
+            "€1",
+            "€ 1",
+            "1 €"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Where the sign of its currencies goes, by example, whatever the currency. Default: `board.yml`'s, else the language's",
+      "title": "Money"
     },
     "readme": {
       "default": "",

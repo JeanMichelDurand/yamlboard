@@ -33,10 +33,16 @@ def _numbers(values: pd.Series) -> list[float | None]:
     return [None if pd.isna(v) else float(v) for v in values]
 
 
-def _shown(values: pd.Series, report: Report) -> list[str]:
-    """Values as a tooltip shows them."""
-    fm = formats.of(report)
-    return [_escape(fm.number(v, text)) for v, text in zip(values.tolist(), charts._text(values, False, None), strict=True)]
+def _shown(values: pd.Series, report: Report, measure: q.Measure) -> list[str]:
+    """The numbers of ``measure`` as a tooltip shows them."""
+    fm, sign = formats.of(report), charts.sign(report, measure)
+
+    def one(v: Any, text: str) -> str:
+        if sign == formats.NO_SIGN or pd.isna(v):
+            return fm.number(v, text)
+        return formats.signed(fm.number(v, f"{v:,.12g}"), sign)
+
+    return [_escape(one(v, text)) for v, text in zip(values.tolist(), charts._text(values, False, None), strict=True)]
 
 
 def _shares(values: pd.Series, groups: pd.Series | None) -> pd.Series:
@@ -45,9 +51,9 @@ def _shares(values: pd.Series, groups: pd.Series | None) -> pd.Series:
     return values / total
 
 
-def _with_share(values: pd.Series, shares: pd.Series, report: Report) -> list[str]:
+def _with_share(values: pd.Series, shares: pd.Series, report: Report, measure: q.Measure) -> list[str]:
     fm = formats.of(report)
-    return [t if pd.isna(s) else f"{t} ({fm.restyle(f'{s:.1%}')})" for t, s in zip(_shown(values, report), shares, strict=True)]
+    return [t if pd.isna(s) else f"{t} ({fm.restyle(f'{s:.1%}')})" for t, s in zip(_shown(values, report, measure), shares, strict=True)]
 
 
 def _hover(titles: Sequence[str], pie: bool = False) -> str:
@@ -141,7 +147,7 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     split value a click on it picks (see ``clicked``; a pie's
     picks nothing)."""
     measures = charts._measures(measure)
-    fmt = fmt or ChartFormat()
+    fmt = charts.with_money(report, kind, measures, color, fmt)
     if charts.keeps_split(kind, measures, color):
         figure = _split_combo(df, kind, report, x, measures, color, x_grain, color_grain, colors, measure_colors, fmt)
     elif charts.several(kind, measures):
@@ -202,7 +208,7 @@ def _pie(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
     rows = q.ordered(report, df, x)
     labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain, report.first_day).tolist()
     y = rows[measure.alias]
-    custom = _custom([None] * len(labels), [None] * len(labels), [[_escape(v) for v in labels], _with_share(y, _shares(y, None), report)])
+    custom = _custom([None] * len(labels), [None] * len(labels), [[_escape(v) for v in labels], _with_share(y, _shares(y, None), report, measure)])
     return go.Figure(go.Pie(
         labels=[_escape(v) for v in labels], values=_numbers(y), sort=False, direction="clockwise",
         hole=0.5 if kind is ChartType.DONUT else 0, marker={"colors": [hues[v] for v in labels]},
@@ -250,7 +256,7 @@ def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: 
     if axis.log and not percent:
         drawn = charts._positive(drawn)
     shared = color and (kind.stacked or kind is ChartType.AREA)
-    y_shown = _with_share(y, _shares(y, x_labels), report) if shared else _shown(y, report)
+    y_shown = _with_share(y, _shares(y, x_labels), report, measure) if shared else _shown(y, report, measure)
     lines = [[_escape(v) for v in x_labels], *([[_escape(v) for v in split]] if color else []), y_shown]
     custom = _custom(x_labels.tolist(), split.tolist() if color else [None] * len(rows), lines)
     hover = _hover([fields[x].title, *([fields[color].title] if color else []), y_title])
@@ -309,7 +315,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         figure.add_trace(_trace(
             mark, across, positions, _numbers(drawn_y / axes[side][1]), _escape(name), hues[m.alias], fmt.empty,
             len(rows) < MARKERS_BELOW, legendrank=len(values) + len(figure.data) + 1, showlegend=True,
-            customdata=_custom(x_labels, [None] * len(rows), [[_escape(v) for v in x_labels], _shown(y, report)]),
+            customdata=_custom(x_labels, [None] * len(rows), [[_escape(v) for v in x_labels], _shown(y, report, m)]),
             hovertemplate=_hover([report.field_map[x].title, name]), **options))
     layout = {value: axes[AxisSide.PRIMARY][0]}
     if AxisSide.SECONDARY in axes:
@@ -335,8 +341,8 @@ def _over(figure: go.Figure, line: pd.DataFrame, kind: ChartType, report: Report
     figure.add_trace(_trace(
         ChartType.LINE, False, positions, _numbers(rows[charts.LINE] / (100 if percent else 1)), _escape(label),
         hue, Empty.GAPS, len(line) < MARKERS_BELOW, legendrank=len(figure.data) + 1, showlegend=True,
-        customdata=_custom(nothing, nothing, [shown, charts.share_text(rows).tolist(), _shown(rows[charts.PART], report),
-                                              _shown(rows[charts.WHOLE], report)]),
+        customdata=_custom(nothing, nothing, [shown, charts.share_text(rows).tolist(), _shown(rows[charts.PART], report, measure),
+                                              _shown(rows[charts.WHOLE], report, measure)]),
         hovertemplate=_hover([report.field_map[x].title, label, part, whole]), **options))
     if percent:
         return
@@ -367,6 +373,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     nothing = [None] * len(rows)
     bars = (ChartType.COLUMN, ChartType.BAR)
     data = {a: pd.to_numeric(rows[a]) for a in names}
+    of = {m.alias: m for m in measures}
 
     axes: dict[AxisSide, dict[str, Any]] = {}
     divisors: dict[AxisSide, float] = {}
@@ -396,7 +403,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
             values = charts._positive(values)
         pick = x_labels if mark in bars else nothing
         options: dict[str, Any] = {
-            "customdata": _custom(pick, nothing, [x_shown, [_escape(name)] * len(rows), _shown(y, report)]),
+            "customdata": _custom(pick, nothing, [x_shown, [_escape(name)] * len(rows), _shown(y, report, of[alias])]),
             "hovertemplate": _hover([fields[x].title, tr("Measure"), tr("Value")]), "legendrank": ranks[alias]}
         if side is AxisSide.SECONDARY:
             options["xaxis" if across else "yaxis"] = "x2" if across else "y2"

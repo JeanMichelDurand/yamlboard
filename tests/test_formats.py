@@ -108,7 +108,8 @@ def test_the_report_then_the_board_then_the_language(tmp_path, monkeypatch, boar
     (tmp_path / "board.yml").write_text(board)
     (tmp_path / "r.yml").write_text(yaml.safe_dump({**REPORT, **own}))
     reports, errors = load_reports(tmp_path)
-    assert not errors and formats.of(reports["r"]) == expected
+    fm = formats.of(reports["r"])
+    assert not errors and (fm.numbers, fm.dates) == (expected.numbers, expected.dates)
 
 
 def test_yaml_reads_some_examples_as_what_they_show(tmp_path):

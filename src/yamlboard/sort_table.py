@@ -22,7 +22,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from yamlboard.formats import NUMBER_STYLES, PLAIN, Formats
+from yamlboard.formats import NO_SIGN, NUMBER_STYLES, PLAIN, Formats, Sign, signed
 from yamlboard.i18n import SPEAK_JS, words
 
 HTML = """
@@ -242,12 +242,19 @@ def is_number(values: pd.Series) -> bool:
 
 
 def cells(df: pd.DataFrame, number: NumberFormat | None = None,
-          integers: Collection[str] = (), fm: Formats = PLAIN) -> list[list[str | None]]:
+          integers: Collection[str] = (), fm: Formats = PLAIN,
+          signs: Mapping[str, Sign] | None = None) -> list[list[str | None]]:
     """The rows as text. ``number`` formats the number columns, with no decimals on an integer column: one of an
     integer type, or one of ``integers`` (an integer field with an empty value is read as floats)."""
     numeric = [is_number(df[c]) for c in df.columns]
     whole = [c in integers or pd.api.types.is_integer_dtype(df[c]) for c in df.columns]
-    return [[_cell(v, number if numeric[i] else None, whole[i], fm) for i, v in enumerate(r)]
+    marks = [(signs or {}).get(c, NO_SIGN) if numeric[i] else NO_SIGN for i, c in enumerate(df.columns)]
+
+    def shown(v: Any, i: int) -> str | None:
+        text = _cell(v, number if numeric[i] else None, whole[i], fm)
+        return text if text is None or marks[i] == NO_SIGN else signed(text, marks[i])
+
+    return [[shown(v, i) for i, v in enumerate(r)]
             for r in df.itertuples(index=False, name=None)]
 
 
@@ -258,14 +265,15 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
                on_sort: Callable[[Order], None], number: NumberFormat = DEFAULT_NUMBER,
                integers: Collection[str] = (), searches: Mapping[str, str] | None = None,
                on_search: Callable[[str, str], None] | None = None, height: str = "560px",
-               links: Mapping[str, tuple[str, Sequence[str | None]]] | None = None, fm: Formats = PLAIN) -> None:
+               links: Mapping[str, tuple[str, Sequence[str | None]]] | None = None, fm: Formats = PLAIN,
+               signs: Mapping[str, Sign] | None = None) -> None:
     """``df`` with its columns titled by ``titles`` (else their name), the arrows of ``order`` lit, its numbers
     as ``number`` writes them (see ``cells``); at most ``height`` high (a CSS length), then it scrolls.
 
     A header click calls ``on_sort(order)`` with the next sort (see ``next_order``), before the rerun.
     ``searches``: the columns with a search icon, each with the hint of its text box; Enter there calls
     ``on_search(field, text)``. ``links``: the columns whose values are links, each with what they say when pointed at
-    and the address of each row (None: that value is no link).
+    and the address of each row (None: that value is no link). ``signs``: the columns that are amounts of a currency.
     """
     searches = searches or {}
 
@@ -285,6 +293,6 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
     # runtime (each AppTest has its own). The same definition again is a no-op, with no warning.
     table = st.components.v2.component("yamlboard_sort_table", html=HTML, css=CSS, js=JS)
     linked = [{"title": links[c][0], "hrefs": list(links[c][1])} if links and c in links else None for c in df.columns]
-    table(data={"columns": columns, "links": linked, "rows": cells(df, number, integers, fm), "order": [list(o) for o in order],
+    table(data={"columns": columns, "links": linked, "rows": cells(df, number, integers, fm, signs), "order": [list(o) for o in order],
                 "height": height, "words": words(JS)}, key=key,
            on_clicked_change=clicked, on_search_change=searched)

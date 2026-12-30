@@ -15,7 +15,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from yamlboard.formats import DATE_STYLES, NUMBER_STYLES, DateStyle, NumberStyle
+from yamlboard.formats import DATE_STYLES, MONEY_STYLES, NUMBER_STYLES, DateStyle, MoneyStyle, NumberStyle
 from yamlboard.names import BOARD_FILE, BOARD_FILES, RegionError
 
 MONDAY = 0
@@ -41,15 +41,20 @@ _DATES = {
                    "uk-UA"),
     "31-12-2026": ("es-CL", "nl-NL"), "12/31/2026": ("en-US",), "2026/12/31": ("en-ZA", "ja-JP", "zh-CN", "zh-TW"),
     "2026-12-31": ("en-CA", "fr-CA", "hu-HU", "ko-KR", "sv-SE")}  # the others: 31/12/2026
-REGIONS = {r: {"first_day": day, "numbers": next((k for k, rs in _NUMBERS.items() if r in rs), "1,234.56"),
+_MONEY = {  # where the sign of the euro goes, from the same place
+    "€ 1": ("de-AT", "de-CH", "es-AR", "es-CO", "it-CH", "nl-BE", "nl-NL", "pt-BR"),
+    "€1": ("en-AU", "en-CA", "en-GB", "en-IE", "en-IN", "en-NZ", "en-US", "en-ZA", "es-CL", "es-MX", "hi-IN", "id-ID", "ja-JP", "ko-KR",
+           "th-TH", "tr-TR", "zh-CN", "zh-HK", "zh-TW")}  # the others: 1 €
+REGIONS = {r: {"money": next((k for k, rs in _MONEY.items() if r in rs), "1 €"),
+               "first_day": day, "numbers": next((k for k, rs in _NUMBERS.items() if r in rs), "1,234.56"),
                "dates": next((k for k, rs in _DATES.items() if r in rs), "31/12/2026")} for r, day in FIRST_DAYS.items()}
 
 
 def example(value: Any, key: str) -> str | None:
-    """A ``numbers`` or ``dates`` key as its table has it. YAML reads some of the examples as what they show: a day, a number."""
+    """A ``numbers``, ``dates`` or ``money`` key as its table has it. YAML reads some of the examples as what they show: a day, a number."""
     if value is None:
         return None
-    styles = NUMBER_STYLES if key == "numbers" else DATE_STYLES
+    styles = {"numbers": NUMBER_STYLES, "dates": DATE_STYLES, "money": MONEY_STYLES}[key]
     text = value.isoformat() if isinstance(value, date) else re.sub(r"[\u202f\u00a0]", " ", str(value)).strip()
     if isinstance(value, bool) or text not in styles:
         raise ValueError(f"{text!r}: write one of these, as it is: {', '.join(repr(k) for k in styles)}")
@@ -69,7 +74,10 @@ class Board(BaseModel):
     numbers: NumberStyle | None = Field(None, description="How numbers are written, by example. Default: the region's, else the language's")
     dates: DateStyle | None = Field(None, description="How a day is written, by example. Default: the region's, else the language's")
 
-    @field_validator("numbers", "dates", mode="before")
+    money: MoneyStyle | None = Field(None, description="Where the sign of a currency goes, by example, whatever the currency (a field's "
+                                                       "`currency`). Default: the region's, else the language's")
+
+    @field_validator("numbers", "dates", "money", mode="before")
     @classmethod
     def _by_example(cls, v: Any, info: Any) -> str | None:
         return example(v, info.field_name)
@@ -94,8 +102,8 @@ class Board(BaseModel):
 
     @property
     def formats(self) -> dict[str, str]:
-        """The ``numbers`` and ``dates`` it sets."""
-        return {k: v for k in ("numbers", "dates") if (v := getattr(self, k) or self._default(k))}
+        """The ``numbers``, ``dates`` and ``money`` it sets."""
+        return {k: v for k in ("numbers", "dates", "money") if (v := getattr(self, k) or self._default(k))}
 
     @property
     def week(self) -> int:

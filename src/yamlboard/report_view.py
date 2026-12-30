@@ -199,10 +199,11 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
         _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
 
 
-def written(df: pd.DataFrame, fm: formats.Formats, periods: Mapping[str, Callable[[pd.Series], pd.Series]] | None = None) -> Any:
+def written(df: pd.DataFrame, fm: formats.Formats, periods: Mapping[str, Callable[[pd.Series], pd.Series]] | None = None,
+            signs: Mapping[str, formats.Sign] | None = None) -> Any:
     """``df`` for ``st.dataframe``, its numbers and days as the board writes them; sorted by what they are. ``periods``: the
-    columns that hold the start of a period, and what names it. Streamlit takes the texts of a column, not of an index."""
-    if fm == formats.PLAIN:
+    columns that hold the start of a period, and what names it; ``signs``: those of a currency. Streamlit takes the texts of a column, not of an index."""
+    if fm == formats.PLAIN and not signs:
         return df
 
     def said(v: Any) -> str:
@@ -216,6 +217,8 @@ def written(df: pd.DataFrame, fm: formats.Formats, periods: Mapping[str, Callabl
     # Not the texts: a value of the data that looks like a day is not one.
     shown = [c for c in df.columns if not pd.api.types.is_string_dtype(df[c]) or df[c].map(lambda v: isinstance(v, date)).any()]
     out = df.style.format(said, subset=shown) if shown else df.style
+    for c, mark_ in (signs or {}).items():
+        out = out.format(lambda v, mark_=mark_: "" if pd.isna(v) else formats.signed(said(v) if fm.numbers else f"{v:,.12g}", mark_), subset=[c])
     for c, name in (periods or {}).items():
         out = out.format(lambda v, name=name: fm.say(name(pd.Series([v])).iloc[0]), subset=[c])
     return out
@@ -998,7 +1001,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     tiles = st.container(horizontal=True)
                     for m in chosen:
                         value = df[m.alias].iloc[0] if len(df) else None
-                        tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else fm.restyle(f"{value:,}"))
+                        tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else formats.signed(fm.restyle(f"{value:,}"), charts.sign(report, m)))
                 elif not rows:
                     st.info(tr("Pick a row group to draw a chart."), icon=":material/bar_chart:")
                 else:
@@ -1055,19 +1058,21 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 flat = pivot.reset_index() if columns and index else pivot
                 named = {g.field: functools.partial(times.period_label, grain=g.grain, first_day=report.first_day)
                          for g in rows + columns if g.grain and g.field in flat}
+                signs = {c: s for m in chosen if (s := charts.sign(report, m)) != formats.NO_SIGN
+                         for c in ([m.alias] if m.alias in flat else [c for c in flat if c != index[0]] if columns and index else [])}
                 shown_links = links.as_links(report, index[0], to[index[0]], flat) if to and index[0] in flat else None
                 if shown_links is not None:
-                    st.dataframe(written(shown_links, fm, named), hide_index=True, column_config=names | {
+                    st.dataframe(written(shown_links, fm, named, signs), hide_index=True, column_config=names | {
                         index[0]: st.column_config.LinkColumn(fields[index[0]].title, display_text=links.SHOWN,
                                                               help=links.words(report, index[0], to[index[0]]))})
                 elif columns and index:
-                    if fm == formats.PLAIN:
+                    if fm == formats.PLAIN and not signs:
                         st.dataframe(pivot)
                     else:
-                        st.dataframe(written(flat, fm, named), hide_index=True, column_config={
+                        st.dataframe(written(flat, fm, named, signs), hide_index=True, column_config={
                             index[0]: st.column_config.Column(fields[index[0]].title, pinned=True)})
                 else:
-                    st.dataframe(written(df, fm, named), hide_index=True, column_config=names)
+                    st.dataframe(written(df, fm, named, signs), hide_index=True, column_config=names)
             show_sql(stmt, df)
             if over_stmt:
                 show_sql(over_stmt, totals, tr("SQL of the other measures"))
@@ -1349,6 +1354,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             sort_table(df, {f.name: f.title for f in fields.values()}, order, key=f"{rid}:table",
                        on_sort=lambda new: st.session_state.update({order_key: new, page_key: 1, sorted_key: True}),
                        height=FOCUS_TABLE_HEIGHT if focus else "560px", fm=fm,
+                       signs={f.name: fm.sign(f.currency) for f in fields.values() if f.currency},
                        number=number, integers={f.name for f in fields.values() if f.type is FieldType.INTEGER},
                        searches={c: known(SEARCH_HINTS[fields[c].type]) for c in df.columns
                                  if c in fields and fields[c].filterable}, on_search=search,

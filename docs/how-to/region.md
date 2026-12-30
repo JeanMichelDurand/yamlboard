@@ -1,6 +1,6 @@
 ---
-title: "Regional settings: numbers, dates and the first day of the week"
-description: "board.yml in the reports folder: how the board writes numbers and dates, and the first day of its week. What changes on screen, what changes in the totals, on which databases, and what stays."
+title: "Regional settings: numbers, dates, currencies and the first day of the week"
+description: "board.yml in the reports folder: how the board writes numbers, dates and amounts of money, and the first day of its week. What changes on screen, what changes in the totals, on which databases, and what stays."
 ---
 
 # Regional settings
@@ -21,13 +21,14 @@ region: en-US
 | `region` | A language and a country: `fr-FR`, `en-GB`, `en-US`, `pt-BR`… A name yamlboard does not know is refused, with the list |
 | `numbers` | How a number is written, by example: `"1 234.56"`, `"1,234.56"`, `"1 234,56"`, `"1234.56"`, `"1.234,56"` or `"1'234.56"` |
 | `dates` | How a day is written, by example: `"31/12/2026"`, `"31.12.2026"`, `"31-12-2026"`, `"12/31/2026"`, `"2026/12/31"` or `"2026-12-31"` |
+| `money` | Where the sign of a currency goes, by example: `€1`, `€ 1` or `1 €`. It says where, for every currency, and never which one: see [Currencies](#currencies) |
 | `first_day` | `monday`, `sunday` or `saturday` |
 
 A key you write wins over the region's. The regions' habits come from Unicode's CLDR, which many systems use. They may not be your
 company's: Portugal's week starts on Sunday there, for instance. Then write `first_day`. India's thousands are grouped by three here,
 as the charts cannot all group them by two.
 
-A report can have its own `numbers` and `dates`, which win over the board's. It cannot have its own first day.
+A report can have its own `numbers`, `dates` and `money`, which win over the board's. It cannot have its own first day.
 
 `yamlboard validate` and `yamlboard run` say the first day when the file is there: `weeks start on Sunday (region: en-US)`. A
 mistake in the file stops every command and the board: nothing goes back to Monday without a word.
@@ -45,6 +46,27 @@ Without `board.yml`, they follow the [board's language](language.md): in French,
 - A reader who picks *Separators* in the detail or in a graph keeps their choice.
 - **What stays as it is**: `2026-W10` and `2026-Q1`; the names of months that a chart by instant or a Gantt chart writes on its axis; the
   counts in the board's own messages, which follow its language; the messages of alerts.
+
+## Currencies
+
+The currency belongs to the column, so it is written in the report, on the field:
+
+```yaml
+result_columns:
+  - {name: amount, type: number, currency: EUR, measures: [sum, avg]}
+```
+
+The board then writes *€1,234.50*, or *1 234,50 €* where its region or its language does: in the detail, and on the sum, average,
+minimum, maximum, median, p90 and p95 of the column, in charts, tooltips, pivots, KPI cards and emailed dashboards. A count has no
+currency, nor does an [aggregation of your database](aggregations.md): it may return anything.
+
+- **Nothing is converted.** `currency` says what the numbers are. A column that mixes currencies must not have one: convert it in the
+  SQL, or give each currency its column.
+- **The code** has three letters: `EUR`, `USD`, `CAD`. Euro, dollar, pound, yen, rupee, won, shekel, hryvnia, Turkish lira, dong and real have
+  their sign. The others are written by their code, `CAD 12`, so that no two dollars look the same.
+- **An axis** has the sign when all its measures share it. With two currencies, or an amount and a count, it has none, and each tooltip has
+  its own. The `prefix` or `suffix` you write on an axis wins, and an axis in percent has no sign.
+- **What has no sign**: maps, graphs, alerts, the filters' texts, and downloads, which keep plain numbers.
 
 ## The first day of the week
 

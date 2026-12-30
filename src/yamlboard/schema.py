@@ -32,7 +32,7 @@ from pydantic_core import CoreSchema, core_schema
 
 from yamlboard import region, rest, times
 from yamlboard import snippets as sn
-from yamlboard.formats import DateStyle, NumberStyle
+from yamlboard.formats import DateStyle, MoneyStyle, NumberStyle
 from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 
@@ -367,7 +367,15 @@ class FieldDef(_Model):
     exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
     colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
                                                '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
+    currency: str | None = F(None, pattern=r"^[A-Za-z]{3}$", description=(
+        "The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, "
+        "maximum, median, p90 and p95. An integer or number field only; the board converts nothing"))
     link: LinkDef | None = F(None, description="Makes its values links to another report, filtered on them")
+
+    @field_validator("currency")
+    @classmethod
+    def _code(cls, v: str | None) -> str | None:
+        return v and v.upper()
 
     @model_validator(mode="before")
     @classmethod
@@ -427,6 +435,8 @@ class FieldDef(_Model):
         if numeric_only and not self.type.numeric:
             names = ", ".join(sorted(a.value for a in numeric_only))
             raise ValueError(f"field {self.name!r}: {names} need a numeric field, not {self.type.value}")
+        if self.currency and not self.type.numeric:
+            raise ValueError(f"field {self.name!r}: `currency` needs an integer or number field, not {self.type.value}")
         if "measures" not in self.model_fields_set and self.visible:  # not marked as set: ``dialects.as_offered``
             self.__dict__["measures"] = default_measures(self.type)
         return self
@@ -1243,13 +1253,15 @@ class Report(_Model):
     formats: tuple[str, ...] = F((), description="The downloads offered: CSV, JSON, XLSX (or Excel); none: all three")
     numbers: NumberStyle | None = F(None, description="How its numbers are written, by example. Default: `board.yml`'s, else the language's")
     dates: DateStyle | None = F(None, description="How its days are written, by example. Default: `board.yml`'s, else the language's")
+    money: MoneyStyle | None = F(None, description="Where the sign of its currencies goes, by example, whatever the currency. "
+                                                   "Default: `board.yml`'s, else the language's")
     readme: str = F("", description="HTML shown under *About this report*")
     cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
 
-    @field_validator("numbers", "dates", mode="before")
+    @field_validator("numbers", "dates", "money", mode="before")
     @classmethod
     def _by_example(cls, value: Any, info: ValidationInfo) -> str | None:
         return region.example(value, info.field_name)

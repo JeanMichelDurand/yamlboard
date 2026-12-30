@@ -25,9 +25,8 @@ from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
 from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, redact, run
-from yamlboard.formats import Formats
 from yamlboard.i18n import number, tr
-from yamlboard.schema import ChartType, Report
+from yamlboard.schema import AxisDef, ChartType, Report
 from yamlboard.sources import engine_at
 
 log = logging.getLogger(logs.LOGGER)
@@ -191,18 +190,22 @@ def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str,
     return replace(made, note=" ".join(x for x in (said, made.note) if x))
 
 
-def _number(plan: Plan, m: q.Measure, v: Any, fm: Formats) -> str:
-    return "–" if v is None or pd.isna(v) else kpi.number(v, plan.fmt.axis(plan.fmt.axis_of(m.alias)), fm)
+def _axis(plan: Plan, report: Report, m: q.Measure) -> AxisDef:
+    return charts.money(report, [m], plan.fmt.axis(plan.fmt.axis_of(m.alias)))
+
+
+def _number(plan: Plan, report: Report, m: q.Measure, v: Any) -> str:
+    return "–" if v is None or pd.isna(v) else kpi.number(v, _axis(plan, report, m), formats.of(report))
 
 
 def _cards(title: str, about: str, report: Report, plan: Plan, now: dict[str, Any], was: kpi.Compared) -> Panel:
     rows = []
     for m in plan.shown:
         old = (was.values or {}).get(m.alias)
-        axis = plan.fmt.axis(plan.fmt.axis_of(m.alias))
+        axis = _axis(plan, report, m)
         change = () if was.values is None else (
             "–" if old is None or now[m.alias] is None else kpi.change(now[m.alias], old, axis, formats.of(report)),)
-        rows.append((charts.measure_label(report, m), _number(plan, m, now[m.alias], formats.of(report)), *change))
+        rows.append((charts.measure_label(report, m), _number(plan, report, m, now[m.alias]), *change))
     header = ("", tr("Value")) if was.values is None else ("", tr("Value"), tr("Change"))
     return Panel(title, about, header, tuple(rows), was.note.replace("`", ""))
 
@@ -240,13 +243,13 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
     if across and len(across) <= MAX_COLUMNS and (others or len(plan.shown) == 1):
         cells = {(r, c): v for r, c, v in zip(label[first.field], label[columns[0].field], df[m.alias], strict=True)}
         whole = {(r, x): v for x in others for r, v in zip(label[first.field], df[x.alias], strict=True)}
-        table = [(n, *(_number(plan, m, cells.get((n, c)), fm) for c in across),
-                  *(_number(plan, x, whole.get((n, x)), fm) for x in others)) for n in names]
+        table = [(n, *(_number(plan, report, m, cells.get((n, c))) for c in across),
+                  *(_number(plan, report, x, whole.get((n, x))) for x in others)) for n in names]
         header = (fields[first.field].title, *across, *(names_of[x.alias] for x in others))
         return Panel(title, about, header, tuple(table), note)
     header = (*(fields[g.field].title for g in groups), *names_of.values())
     place = {n: i for i, n in enumerate(names)}
-    lines = [(place[n], (*(label[g.field].loc[i] for g in groups), *(_number(plan, x, df[x.alias].loc[i], fm) for x in plan.shown)))
+    lines = [(place[n], (*(label[g.field].loc[i] for g in groups), *(_number(plan, report, x, df[x.alias].loc[i]) for x in plan.shown)))
              for i, n in label[first.field].items() if n in place]
     lines.sort(key=lambda x: x[0])
     if len(lines) > MAX_ROWS:
