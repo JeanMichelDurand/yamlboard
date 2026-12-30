@@ -1258,10 +1258,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         bars = gantt.bars(df, report, times.now())
         subtitle = joined(tr("{bars} bars on {lines} lines", bars=amount(len(bars.rows)), lines=amount(len(bars.lines))), filtered())
         roles = {f"yb_{r}": getattr(g, r) for r in type(g).model_fields}
-        shown = df.rename(columns={c: fields[n].title for c, n in roles.items() if n})
-        shown, table = (df.rename(columns={c: of[n].title for c, n in roles.items() if n}) for of in (report.own.field_map, fields))
+        spans, own = {c: fields[n] for c, n in roles.items() if n}, report.own.field_map
+        shown = df.rename(columns={c: own[f.name].title for c, f in spans.items()})
+        table = by_clock(df, spans).rename(columns={c: f.title for c, f in spans.items()})
         with st.container(border=True):
-            card_header(tr("Schedule by {field}", field=fields[g.label].title), subtitle, shown, "gantt", st, view="Gantt", table=table)
+            card_header(tr("Schedule by {field}", field=fields[g.label].title), subtitle, shown, "gantt", st, view="Gantt", table=table,
+                        dates={own[f.name].title: (f, None) for f in spans.values()})
             if truncated:
                 st.warning(tr("More than {n} rows: showing the first {n} to start. Add a filter.", n=amount(q.MAX_BARS)),
                            icon=":material/warning:")

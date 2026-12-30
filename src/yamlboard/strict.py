@@ -23,6 +23,7 @@ from typing import Any
 import yaml
 
 from yamlboard import charts, dashboards, region, report_schema, settings
+from yamlboard.i18n import LANGUAGES
 from yamlboard.schema import Report
 
 DASHBOARDS = "dashboards"  # the folder, in the reports'
@@ -117,6 +118,22 @@ def missing_texts(reports: Iterable[Report]) -> list[tuple[str, str]]:
     """The texts that a report's ``translations`` leave out, with its path: a warning, as the report's own show there."""
     return [(r.path, f"report {r.id!r}: translations.{lang} leaves out {', '.join(missing)}")
             for r in reports for lang, missing in r.untranslated().items()]
+
+
+def same_titles(reports: Iterable[Report]) -> list[tuple[str, str]]:
+    """The reports that the list calls as another one in some language, with their path: a warning, as an address names a
+    report by its title and opens the first."""
+    active = [r for r in reports if r.active]
+    out: dict[tuple[str, str, str], tuple[str, str]] = {}
+    for lang in LANGUAGES:
+        first: dict[str, Report] = {}
+        for r in active:
+            name = r.told(lang).name
+            if (one := first.setdefault(name, r)) is not r:
+                out.setdefault((one.id, r.id, name), (r.path, (
+                    f"report {r.id!r}: has the title of report {one.id!r}, {name!r}, for who reads the board in {lang!r}: a link to "
+                    "it opens the other")))
+    return [*out.values()]
 
 
 def _hushed(said: str) -> str:

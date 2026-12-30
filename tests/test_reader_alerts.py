@@ -116,7 +116,7 @@ def test_each_one_is_told_of_their_own_rows_once(mine, world, smtp, capsys):  # 
     assert "region: North: 8010" in first and "region: South: 8100" in first
     assert "region: North: 8010" in second and "8100" not in second
     assert "Limit: above 100" in second and "Filters: region: North, South" in second
-    assert "https://board.example.com/?report=mine" in second and "reader" not in second
+    assert "https://board.example.com/?open=mine" in second and "reader" not in second
     assert smtp.sent[0]["Subject"] == "Too much"
     assert mine.run() == 0 and len(smtp.sent) == 2
     assert [a.told != {} for a in mine.kept.mine(ben)] == [True]

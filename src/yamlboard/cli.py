@@ -147,7 +147,7 @@ def _validate(args: argparse.Namespace) -> int:
 
         unloaded = [f for f in map(ws.file_of, ws.errors) if f and f not in {r.path for r in ws.reports.values()}]
         errors += strict.report_problems(dict.fromkeys([*(r.path for r in ws.reports.values()), *unloaded]))
-        warnings += strict.missing_texts(ws.reports.values())
+        warnings += strict.missing_texts(ws.reports.values()) + strict.same_titles(ws.reports.values())
         wrong, notes, fine = strict.dashboard_problems(args.reports, ws.reports, unloaded)
         errors, warnings = errors + wrong, warnings + notes
         for name in fine:

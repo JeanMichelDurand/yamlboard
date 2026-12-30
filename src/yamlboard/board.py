@@ -41,6 +41,7 @@ from yamlboard import (
     theme,
     ui,
     uploads,
+    url_state,
 )
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
@@ -408,13 +409,17 @@ def _audit_gate(folder: Path | None) -> None:
     with _named():
         if held_rights() is not None:
             audited("sign_in")
-        asked = st.query_params.get("report")
+        meant = st.query_params.get(url_state.OPEN)
+        asked = meant or st.query_params.get("report")
         if folder is None or not asked or embedding.framed():  # a frame's page opens no other one: it says so (`not_here`)
             return
-        named = [rid for rid, r in _every(folder).reports.items() if asked == rid or asked in r.names()]
+        named = [rid for rid, r in _every(folder).reports.items() if asked == rid or (not meant and asked in r.names())]
         if not named:
             audited("read", "refused", reason="unknown_report")
-        for rid in hidden_reports().intersection(named):
+        hidden = hidden_reports().intersection(named)
+        if len(hidden) < len(named):  # a report they may see has that name too: it opens
+            return
+        for rid in hidden:
             audited("read", "refused", report=rid,
                     reason="rights" if held_rights() is not None else "reader_values")
 

@@ -264,6 +264,44 @@ def test_a_link_with_a_reports_id_opens_it(opened, lang):
     assert at.query_params["report"] in ("Target", ["Target"]) if lang == "en" else at.query_params["report"] in ("Cible", ["Cible"])
 
 
+@pytest.mark.parametrize("lang", ["en", "fr"])
+@pytest.mark.parametrize("title", [{"title": "target"}, {"title": "Other", "translations": {"fr": {"title": "target"}}}])
+def test_an_alerts_link_opens_its_report_whatever_the_others_titles(folder, opened, lang, title):
+    """Another report's title is this one's id: ``open`` holds an id only. An old link, ``report``, takes the id before the
+    titles of the other languages."""
+    from yamlboard import alerts
+
+    (folder / "target.yml").write_text(yaml.safe_dump({**TARGET, "alerts": [{"name": "few", "when": {"above": 0}, "notify": "log"}]}))
+    (folder / "alpha.yml").write_text(yaml.safe_dump({**OTHER, **title}), encoding="utf-8")
+    ws = Workspace.open(folder)
+    target = ws.reports["target"]
+    sent = alerts.link(target, target.alerts[0], "https://b.example", None)
+    assert sent.startswith("https://b.example/?open=target")
+    at = opened(lang, open="target", report="Alpha")
+    assert at.session_state["report"] == "target" and "open" not in at.query_params
+    if "translations" in title and lang == "en":
+        assert opened(lang, report="target").session_state["report"] == "target"
+
+
+def test_an_address_in_another_language_opens_the_report_it_named(folder, opened):
+    """Sales is "Alpha" in French, the title of another report: the list would open that one."""
+    doc = {**SALES, "title": "Stock", "translations": {"fr": {"title": "Alpha"}}}
+    (folder / "sales.yml").write_text(yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+    assert opened("fr", report="Stock").session_state["report"] == "sales"
+
+
+def test_strict_names_two_reports_with_one_title_in_a_language():
+    sales, stock = report(), parse_report(yaml.safe_dump({**OTHER, "title": "Ventes"}), "alpha")
+    assert strict.same_titles([sales]) == strict.same_titles([sales, parse_report(yaml.safe_dump(OTHER), "alpha")]) == []
+    ((_, said),) = strict.same_titles([sales, stock])
+    assert said.startswith("report 'alpha': has the title of report 'sales', 'Ventes'") and "'fr'" in said
+
+
+def test_an_unknown_id_opens_the_page_as_usual(opened):
+    at = opened("en", open="nothing", report="Target")
+    assert at.session_state["report"] == "target" and "open" not in at.query_params
+
+
 def test_a_saved_view_and_an_opening_one_hold_no_translation(opened):
     r = report()
     fr = r.told("fr")
@@ -312,6 +350,32 @@ def test_a_graphs_and_a_schedules_files_too(folder, opened, monkeypatch, section
     at.segmented_control(key="sales:mode:advanced").set_value([view]).run()
     assert not at.exception and files and set(columns) <= set(files[-1])
     assert not any("français" in c for c in files[-1]) and "region en français" in texts(at)
+
+
+@pytest.mark.parametrize("lang", ["en", "fr"])
+def test_a_schedule_keeps_the_boards_clock_in_every_language(folder, opened, monkeypatch, lang):
+    """Its table and its Excel file say the hour of the board's zone; the file's columns are the report's own."""
+    from yamlboard import chart_table, export, ui
+
+    fields = [{"name": "what", "label": "What"}, {"name": "a", "type": "timestamp", "label": "From"}, {"name": "b", "type": "timestamp", "label": "To"}]
+    doc = {"id": "sales", "title": "Sales", "result_columns": fields, "gantt": {"start": "a", "end": "b", "label": "what"},
+           "sql": "select 'x' as what, timestamptz '2026-07-01 02:00:00+00' as a, timestamptz '2026-07-01 05:00:00+00' as b",
+           "translations": {"fr": {"fields": {"a": {"label": "Début"}, "b": {"label": "Fin"}}}}}
+    (folder / "sales.yml").write_text(yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+    (folder / "board.yml").write_text("time_zone: America/New_York\n")
+    board._workspace.clear()
+    tables, files, button, real = [], [], chart_table.button, export.render
+    monkeypatch.setattr(chart_table, "button", lambda slot, table, *a, **k: tables.append(table) or button(slot, table, *a, **k))
+    monkeypatch.setattr(export, "render", lambda df, *a, **k: files.append((list(df.columns), k.get("columns"))) or real(df, *a, **k))
+    monkeypatch.setattr(ui, "on_click", lambda shown, name, build: build() if "xcel" in name or "XLSX" in name else b"")
+    at = opened(lang, report="Sales")
+    tables.clear(), files.clear()
+    at.segmented_control(key="sales:mode:advanced").set_value(["Gantt"]).run()
+    assert not at.exception
+    start = "Début" if lang == "fr" else "From"
+    assert "2026-06-30 22:00" in str(tables[-1][start].iloc[0])
+    columns, dates = files[-1]
+    assert {"What", "From", "To"} <= set(columns) and {"From", "To"} <= set(dates)
 
 
 def test_an_html_file_is_in_the_boards_language(folder, monkeypatch):
