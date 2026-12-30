@@ -66,15 +66,26 @@ def load(stored: Stored) -> Dashboard:
 
 
 def without(d: Dashboard, hidden: Collection[str], reports: Mapping[str, Report]) -> tuple[Dashboard, frozenset[str]]:
-    """``d`` without the charts of ``hidden`` reports, nor the filters and colours on a field that none of the charts left
-    has: they name a hidden report's field, and its values. And these fields."""
+    """``d`` without the charts of ``hidden`` reports, nor the filters and colours on a field, or of a measure, that none
+    of the charts left has: they name a hidden report's field, and its values. And these fields and measures (``_of``)."""
     cells = [c for c in d.cells if c.report not in hidden]
     if len(cells) == len(d.cells):
         return d, frozenset()
     left = {f for c in cells if (r := reports.get(c.report or "")) is not None for f in r.field_map} | {charts.MEASURE}
     fields = frozenset({v.field for v in d.variables} | set(d.colors)) - left
-    return replace(d, cells=cells, variables=[v for v in d.variables if v.field not in fields],
-                   colors={f: c for f, c in d.colors.items() if f not in fields}), fields
+    colors = {f: c for f, c in d.colors.items() if f not in fields}
+    known = {"Row count"} | {f"{a} of {f.title}" for c in cells if (r := reports.get(c.report or "")) is not None
+                             for f in r.field_map.values() for a in charts.AGG_LABELS.values()}  # charts.measure_label
+    measures = colors.pop(charts.MEASURE, {})
+    if shown := {m: c for m, c in measures.items() if m in known}:
+        colors[charts.MEASURE] = shown
+    return (replace(d, cells=cells, variables=[v for v in d.variables if v.field not in fields], colors=colors),
+            fields | {_of(m) for m in measures if m not in known})
+
+
+def _of(measure: str) -> str:
+    """A measure's own colour, among the fields ``without`` left out."""
+    return f"{charts.MEASURE}:{measure}"
 
 
 def with_hidden(text: str, before: str, hidden: Collection[str], fields: Collection[str] = ()) -> str:
@@ -88,6 +99,12 @@ def with_hidden(text: str, before: str, hidden: Collection[str], fields: Collect
     now = {v["field"] for v in doc.get("variables") or []}
     if back := [v for v in old.get("variables") or [] if v["field"] in fields and v["field"] not in now]:
         doc["variables"] = [*(doc.get("variables") or []), *back]
-    if back := {f: c for f, c in (old.get("colors") or {}).items() if f in fields}:
-        doc["colors"] = {**back, **(doc.get("colors") or {})}
+    colors = doc.get("colors") or {}
+    back = {f: c for f, c in (old.get("colors") or {}).items() if f in fields}
+    measures = {m: c for m, c in ((old.get("colors") or {}).get(charts.MEASURE) or {}).items() if _of(m) in fields}
+    if measures:
+        back[charts.MEASURE] = {**measures, **(colors.get(charts.MEASURE) or {})}
+        colors = {f: c for f, c in colors.items() if f != charts.MEASURE}
+    if back:
+        doc["colors"] = {**back, **colors}
     return settings.dumps(doc)

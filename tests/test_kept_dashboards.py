@@ -10,7 +10,7 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from tests.store_contract import ADA, ANA, BEN, CLEO, MemoryStore
-from yamlboard import board, dashboard_editor, drafts, kept_dashboards
+from yamlboard import board, charts, dashboard_editor, drafts, kept_dashboards
 from yamlboard.access import Access, AccessError, load
 from yamlboard.dashboard_editor import Card
 from yamlboard.dashboards import DashboardError
@@ -251,6 +251,23 @@ def test_a_right_gained_while_editing_loses_no_chart(page, told):
     saved = json.loads(store.boards[entry.id].doc)
     assert saved["name"] == "Team 2" and [c["report"] for c in saved["cells"]] == ["sales", "planning"]
     assert len(saved["variables"]) == 2 and saved["colors"] == FILTERED["colors"]
+
+
+def test_the_measures_of_a_hidden_chart_are_not_named_by_its_colours_and_are_kept(page, told):
+    colors = {charts.MEASURE: {"Row count": "#ff0000", "Sum of Severance": "#00ff00"}}
+    store = MemoryStore()
+    entry = shared(store, SALES, SECRET, colors=colors)
+    at = click(page(store, BEN, show="Team (shared)"), "dashboard:edit")
+    assert "Severance" not in text(at) + str([s.options for s in at.selectbox])
+    click(at, "dashboard:write")   # their copy
+    copy = next(b for i, b in store.boards.items() if i != entry.id)
+    assert json.loads(copy.doc)["colors"] == {charts.MEASURE: {"Row count": "#ff0000"}}
+
+    seen, left = kept_dashboards.without(load_dashboard(doc(SALES, SECRET, colors=colors)), {"planning"}, board.workspace().reports)
+    back = json.loads(kept_dashboards.with_hidden(doc(colors={charts.MEASURE: {"Row count": "#0000ff"}}),
+                                                  doc(SALES, SECRET, colors=colors), {"planning"}, left))
+    assert seen.colors == {charts.MEASURE: {"Row count": "#ff0000"}}
+    assert back["colors"] == {charts.MEASURE: {"Sum of Severance": "#00ff00", "Row count": "#0000ff"}}
 
 
 @pytest.mark.parametrize("values", [[1, 2], ["2026-02-01", "2026-01-01"], [True, "x"]])
