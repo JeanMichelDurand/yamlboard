@@ -3,7 +3,8 @@
 ## Unreleased
 
 ### Added
-- **Reports for projects and support on more tools.** `examples/work-adapters` gains the SQL of Oracle and MySQL.
+- **Reports for projects and support on more tools.** `examples/work-adapters` gains the SQL of Oracle and MySQL,
+  and ServiceNow, **never run on a real instance**.
   `docs/how-to/work-pack-adapter.md` says, for any other schema, which questions to ask and how to check each step.
 
 ## 1.11.0 (2026-12-30)

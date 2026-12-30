@@ -301,3 +301,76 @@ def test_a_dashboard_s_reports_ask_github_once(github, server):  # noqa: F811
     for rid in Workspace.open(github).reports:
         rows(rid, github)
     assert len(server.calls) == 2 + 3 + 4 + 3   # two rows a page: 4 open issues, 5 changed, 8 events, 6 comments
+
+
+# --- ServiceNow ----------------------------------------------------------------------------------------------------
+
+def shown(value, name=None) -> dict:
+    """A value as ``sysparm_display_value=all`` gives it. The one shown is in the account's language and zone: never read a time there."""
+    return {"value": value or "", "display_value": name if name is not None else f"shown {value}" if value else ""}
+
+
+def kept(**kw) -> str:
+    return ago(**kw).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def incident(n, state, priority="3 - Moderate", opened=10, resolved=None, closed=None, **over) -> dict:
+    return {"sys_id": shown(f"s{n}"), "number": shown(f"INC{n}"), "short_description": shown(f"Incident {n}"), "state": shown("9", state),
+            "priority": shown(priority[0], priority), "category": shown("network", "Network"), "assignment_group": shown("g1", "Desk"),
+            "assigned_to": shown("u1", "Fay"), "caller_id": shown("u2", "Gil"), "opened_at": shown(kept(days=opened)),
+            "resolved_at": shown(resolved is not None and kept(days=resolved)), "closed_at": shown(closed is not None and kept(days=closed)),
+            "due_date": shown(""), "parent_incident": shown(""), **over}
+
+
+@pytest.fixture
+def servicenow(server, tmp_path, monkeypatch):  # noqa: F811
+    """The pack on a stand-in for ServiceNow's Table API, which gives its lists two rows a page."""
+    def state(n, i, name, days):
+        return {"sys_id": f"m{n}{i}", "id": f"s{n}", "value": name, "start": kept(days=days)}
+
+    tables = {
+        "incident": [incident(1, "Closed", "1 - Critical", resolved=6, closed=1), incident(2, "On Hold"),
+                     incident(3, "New", assigned_to=shown(""), assignment_group=shown("")), incident(4, "Canceled", closed=7),
+                     incident(5, "Resolved", resolved=2, due_date=shown(kept(days=3)))],
+        "metric_instance": [state(1, 0, "New", 10), state(1, 1, "In Progress", 9), state(1, 2, "On Hold", 8), state(1, 3, "Resolved", 7.5),
+                            state(1, 4, "In Progress", 7), state(1, 5, "Resolved", 6), state(1, 6, "Closed", 1), state(2, 0, "New", 10),
+                            state(2, 1, "On Hold", 4)],
+        "task_sla": [{"sys_id": "a1", "task": "s1", "end_time": kept(days=10, hours=-3)}, {"sys_id": "a2", "task": "s1", "end_time": kept(days=9)}]}
+
+    def answer(call):
+        if call.path == "/oauth_token.do":
+            return 200, {}, {"access_token": "a-token", "expires_in": 1799}
+        found = tables[call.path.removeprefix("/api/now/table/")]
+        first, size = int(call.query["sysparm_offset"]), 2
+        assert "javascript:gs.daysAgoStart(180)" in call.query["sysparm_query"]
+        return 200, {"X-Total-Count": str(len(found))}, {"result": found[first:first + size]}
+
+    server.answer = answer
+    monkeypatch.setenv("SERVICENOW_CLIENT_ID", "an-id-of-the-tests")
+    monkeypatch.setenv("SERVICENOW_CLIENT_SECRET", "a-secret-of-the-tests")
+    out = pack(tmp_path, "servicenow")
+    ds = (out / "datasources.yml").read_text("utf-8")
+    (out / "datasources.yml").write_text(ds.replace("https://example.service-now.com", server.address), "utf-8")
+    shared = (out / "snippets" / "sources.yml").read_text("utf-8")
+    (out / "snippets" / "sources.yml").write_text(shared.replace("size: 1000", "size: 2"), "utf-8")
+    return out
+
+
+def test_servicenow_gives_the_model(servicenow, capsys):
+    assert model(servicenow) == model(EXAMPLES / "work")
+    found = tickets(servicenow)
+    assert {k: (t["status"], t["status_group"], t["priority"]) for k, t in found.items()} == {
+        "INC1": ("Closed", "Done", "1 - Critical"), "INC2": ("On Hold", "In progress", "3 - Moderate"),
+        "INC3": ("New", "To do", "3 - Moderate"), "INC4": ("Canceled", "Done", "3 - Moderate"), "INC5": ("Resolved", "Done", "3 - Moderate")}
+    assert str(found["INC1"]["resolved"])[:19] == kept(days=6) and str(found["INC4"]["resolved"])[:19] == kept(days=7)
+    assert found["INC3"]["team"] is None and found["INC3"]["assignee"] is None and found["INC2"]["team"] == "Desk"
+    assert cli.main(["test", str(servicenow)]) == 0, capsys.readouterr()
+
+
+def test_the_reports_on_servicenow(servicenow):
+    assert [(r["tickets"], r["not_known"], r["median_days"]) for r in rows("work_cycle_time", servicenow)] == [(1, 2, 3.0)]
+    assert by(rows("support_reopened", servicenow), "key", value="times_reopened") == {"INC1": 1}
+    assert {r["priority"]: r["answer_median"] for r in rows("support_times", servicenow) if r["answered"]} == {"1 - Critical": 3.0}
+    assert {r["key"] for r in rows("support_unanswered", servicenow)} == {"INC2", "INC3"}
+    looks = {r["what"] for r in rows("work_check", servicenow) if r["verdict"] == "Look"}
+    assert looks == {'Priority "1 - Critical" without a target', 'Priority "3 - Moderate" without a target'}

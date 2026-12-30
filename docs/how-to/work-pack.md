@@ -67,7 +67,7 @@ An optional column stays in the `SELECT`, as NULL: `cast(null as date) as due`.
 
 An adapter is a `datasources.yml` and a `snippets/` folder that turn one tool's data into the model.
 [`examples/work-adapters`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/work-adapters) has one for
-[a SQL database](#a-sql-database) and one for [GitHub](#github). Copy it over the pack's:
+[a SQL database](#a-sql-database), one for [GitHub](#github) and one for [ServiceNow](#servicenow). Copy it over the pack's:
 
 ```bash
 cp -r examples/work my-reports
@@ -111,6 +111,32 @@ The adapter `github` reads the issues of one repository through GitHub's REST AP
 tickets: their number, status, days of creation and closing and the median time to resolution were those worked out apart
 from the same API, read in pages of 20. That repository has no issue, no label for a priority or a start, no reopened ticket and
 a single comment. So labels, first answers, milestones and reopened issues were only tried on made-up answers.
+
+### ServiceNow
+
+The adapter `servicenow` reads the incidents through the Table API. Sign in as [the ServiceNow page](servicenow.md) says, with
+**an account whose time zone is GMT**.
+
+- In `status_group.sql`, check the names of your states: ServiceNow sends them in the language of the account.
+- In `targets.sql`, write your priorities as ServiceNow shows them, such as `1 - Critical`.
+- The team is the assignment group. Every incident is in the project *Support*, on which the dashboard *Support* opens.
+- **History**: the metric *Incident State Duration*, which gives the cycle time and the reopened incidents. If your instance does not
+  record it, both are empty.
+- **First answer**: the end of the SLA whose target is *Response*. Without such an SLA, it is empty.
+- The account needs to read `incident`, `metric_instance` and `task_sla`. If the last two are refused, the reports stop: delete the
+  source, and return no row or NULL in `status_changes.sql` and `tickets.sql`, as their first lines say of the model.
+- **Requests**: a page is 1,000 rows, so 5,000 incidents with 20,000 states and 5,000 answers are about 30 requests an hour for all
+  the reports.
+
+!!! warning
+    **This has never run on a real ServiceNow.** It was tested on made-up answers. The paging and the dates follow
+    [the ServiceNow page](servicenow.md); [the metric][metric] and [`gs.daysAgoStart`][days] were read in search extracts of
+    ServiceNow's documentation. The names of the states and the fields of the SLA (`sla.target`, `stage`, `end_time`) are written from
+    memory. A condition that ServiceNow does not understand is ignored, so compare the counts of *Check of the model* with the lists
+    in ServiceNow before you rely on a report.
+
+[metric]: https://docs.servicenow.com/bundle/washingtondc-platform-administration/page/use/reporting/concept/c_MetricInstance.html
+[days]: https://servicenow.github.io/sdk/guides/encoded-query-guide
 
 ### My tool is not in the list
 
