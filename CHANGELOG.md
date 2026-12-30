@@ -43,6 +43,7 @@
 - With Vega-Lite, the tooltip of a line by hour or by minute has the time, and so has a timestamp without a grain, whose
   labels under columns are no longer cut before the seconds.
 - With Vega-Lite, a chart whose field label has a backslash before a quote or at its end, or a line break, was not drawn.
+- A click on the week, the month, the quarter or the year of 9999-12-31, a usual *no end*, was an error.
 
 ## 1.13.0 (2026-12-30)
 

@@ -109,14 +109,15 @@ def wall(at: datetime, zone: str | None) -> datetime:
 
 def utc(at: datetime, zone: str | None) -> datetime:
     """The instant (naive UTC) the clock of ``zone`` shows ``at``: the first of the two in the hour that happens twice, and
-    the instant of the change when it skips that time."""
+    the instant of the change when it skips that time, as on the first day of ``ENDS`` east of UTC."""
     if not zone or not ENDS[0] <= at < ENDS[1]:
         return at
     # The offsets that may hold around then; the smallest instant is the first.
     near = {_offset(at + timedelta(days=d), zone) for d in (-1, 0, 1)}
     if found := [at - o for o in near if wall(at - o, zone) == at]:
         return min(found)
-    return next(start for start, _ in reversed(changes(zone)) if wall(start, zone) > at)
+    jumps = (ENDS[0], *(start for start, _ in reversed(changes(zone))), ENDS[1])  # at the ends, from one clock to another
+    return next(start for start in jumps if wall(start, zone) > at)
 
 
 def day_start(day: date, zone: str | None) -> datetime:

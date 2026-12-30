@@ -224,6 +224,18 @@ PERIODS = {Grain.MINUTE: pd.Timedelta(minutes=1), Grain.HOUR: pd.Timedelta(hours
            Grain.QUARTER: pd.DateOffset(months=3), Grain.YEAR: pd.DateOffset(years=1)}
 
 
+def _after(start: datetime, grain: Grain) -> datetime | None:
+    """The first instant after the period that starts at ``start``; None for that of 9999-12-31, the last day there is."""
+    step = PERIODS[grain]
+    try:
+        # Not pandas' for a duration: pandas 2 cannot add one to a date of the year 1.
+        return start + step.to_pytimedelta() if isinstance(step, pd.Timedelta) else (pd.Timestamp(start) + step).to_pydatetime()
+    except (ValueError, OverflowError):
+        if start.year < date.max.year:
+            raise
+        return None
+
+
 def pick_filter(field: FieldDef, value: Any, grain: Grain | None = None) -> Filter:
     """The filter a click on a chart means: its value, empty values for None, or the whole period that starts at
     ``value`` when the date field is grouped by ``grain`` (a month: its first to its last day)."""
@@ -235,12 +247,12 @@ def pick_filter(field: FieldDef, value: Any, grain: Grain | None = None) -> Filt
     start = start.tz_convert("UTC").tz_localize(None) if start.tzinfo else start  # naive UTC, as the queries bind
     if grain is None:
         return Filter(field.name, "in", (start.to_pydatetime(),))
-    end = start + PERIODS[grain]
+    first, after = start.to_pydatetime(), _after(start.to_pydatetime(), grain)
+    last = after - timedelta(microseconds=1) if after else times.day_end(date.max, None)
     if grain in (Grain.MINUTE, Grain.HOUR):  # a timestamp's own bounds, the last microsecond of the period
-        last = end - pd.Timedelta(microseconds=1)
-        return Filter(field.name, "between", (start.to_pydatetime(), last.to_pydatetime()))
+        return Filter(field.name, "between", (first, last))
     # Whole days: a timestamp field keeps the whole of its last one (see _between).
-    return Filter(field.name, "between", (start.date(), (end - pd.Timedelta(days=1)).date()))
+    return Filter(field.name, "between", (first.date(), last.date()))
 
 
 def period_names(ftype: FieldType) -> tuple[str, ...]:
@@ -1469,7 +1481,8 @@ def _ends_of(starts: pd.Series, grain: Grain, zone: str | None) -> tuple[pd.Seri
     ends = starts + PERIODS[grain]
     if not zone or grain in (Grain.MINUTE, Grain.HOUR):
         return starts, ends
-    at = {t: pd.Timestamp(times.utc(t.to_pydatetime(), zone)) for t in {*starts.dropna(), *ends.dropna()}}
+    last = pd.Timestamp(times.ENDS[1])  # from there on, the same on every clock, and no ``datetime`` in the year 10000
+    at = {t: t if t >= last else pd.Timestamp(times.utc(t.to_pydatetime(), zone)) for t in {*starts.dropna(), *ends.dropna()}}
     return tuple(pd.to_datetime(s.map(at)) for s in (starts, ends))  # type: ignore[return-value]
 
 

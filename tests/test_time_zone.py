@@ -866,6 +866,7 @@ def test_the_headings_of_a_pivot_split_by_time(board, folder, zone, grain, heads
 
 
 NO_END, NO_START = datetime(9999, 12, 31, 23, 59, 59), datetime(1, 1, 1)
+PANDAS_3 = pytest.mark.skipif(int(pd.__version__.split(".")[0]) < 3, reason="pandas 2 (Python 3.10) has no such date: the page stops on it without a zone too")
 ENDLESS = [NO_START, datetime(2026, 3, 2, 2, 30), datetime(9999, 12, 31), NO_END]
 
 
@@ -885,7 +886,7 @@ def test_every_database_keeps_the_days_of_no_end(name, zone, first):
     assert times.period_start(NO_START, Grain.WEEK, first, zone) == NO_START
 
 
-@pytest.mark.skipif(int(pd.__version__.split(".")[0]) < 3, reason="pandas 2 (Python 3.10) has no such date: the page stops on it without a zone too")
+@PANDAS_3
 @pytest.mark.parametrize("engine", ["vega", "plotly"])
 @pytest.mark.parametrize("grain", [None, "hour", "day", "week", "month"])
 @pytest.mark.parametrize(("zone", "region_", "at"), [(PARIS, "de-DE", NO_END), (NY, "en-US", NO_END), (PARIS, "de-DE", NO_START), (NY, "en-US", NO_START)])
@@ -903,6 +904,17 @@ def test_the_page_shows_the_days_of_no_end(board, folder, monkeypatch, zone, reg
     day = "31{0}12{0}9999" if at == NO_END else "01{0}01{0}0001"
     shown = day.format(".") if zone == PARIS else "12/31/9999" if at == NO_END else "01/01/0001"
     assert any(str(v).startswith(shown) for v in detail_of(board)["ts"])
+
+
+@PANDAS_3
+@pytest.mark.parametrize("grain", ["day", "week", "month", "quarter", "year"])
+def test_the_page_hides_the_period_of_the_day_of_no_end(board, folder, grain):
+    (folder / "board.yml").write_text(f"time_zone: {PARIS}")
+    write(folder, "select timestamp '2025-03-02 12:00' as ts, 1 as n union all select timestamp '9999-12-31', 1", view={
+        "rows": ["ts"], "grains": {"ts": grain}, "hide_partial": True, "measures": [{"field": "n", "aggregation": "sum"}]})
+    board.run()
+    assert not board.exception and not board.error
+    assert any("1 partial hidden" in c.value for c in board.caption)
 
 
 @pytest.mark.parametrize("fmt", ["CSV", "JSON", "XLSX"])
@@ -991,6 +1003,59 @@ def test_a_filter_up_to_the_last_day_there_is(name, zone):
     assert rows("between", "9999-12-31", "9999-12-31") == 2 and rows("not_between", "2026-01-01", "9999-12-31") == 0
     q.aggregate(report, DIALECTS["duckdb"], {}, [q.Filter("ts", "between", ("0001-01-01", "9999-12-31"))], rows=[q.Group("ts", Grain.DAY)])
     assert kpi.before(report, {}, [q.Filter("ts", "between", ("2026-01-01", "9999-12-31"))], datetime(2026, 5, 1)) is None
+
+
+EAST = [NO_START, datetime(1, 1, 2), datetime(1950, 6, 1), datetime(1969, 6, 1), datetime(2026, 3, 2, 12), datetime(9999, 12, 31)]
+
+
+@ON_EACH
+@pytest.mark.parametrize("zone", [None, NY, PARIS, "Asia/Kolkata"])
+def test_a_filter_from_the_first_days_there_are(name, zone):
+    """East of UTC, 0001-01-03 started in 1970, with no error."""
+    engine = connected(name)
+    report = report_in(zone, table(name, EAST))
+
+    def rows(f):
+        s = q.count(report, dialect_of(engine), {}, [f], columns_map=columns_for(engine, report, {}))
+        return int(run(engine, s).iloc[0, 0])
+
+    assert rows(q.Filter("ts", "between", (None, "0001-01-02"))) == 2 and rows(q.Filter("ts", "between", ("0001-01-03", None))) == 4
+    bars = [times.period_start(at, Grain.DAY, 0, zone) for at in EAST]
+    assert [rows(q.pick_filter(report.field_map["ts"], bar, Grain.DAY)) for bar in bars] == [1] * len(EAST)
+
+
+@pytest.mark.parametrize("zone", [NY, PARIS, "Asia/Kolkata", "Pacific/Kiritimati", "Pacific/Pago_Pago", "UTC"])
+def test_the_first_instants_of_the_first_and_the_last_days(zone):
+    """In order, a day after the other, and each on the clock at or after the time it stands for."""
+    for days in ([date(1, 1, 1) + timedelta(days=d) for d in range(8)], [date(9999, 12, 31) - timedelta(days=d) for d in range(7, -1, -1)]):
+        starts = [times.day_start(d, zone) for d in days]
+        assert starts == sorted(starts)
+        assert all(abs(at - datetime(d.year, d.month, d.day)) <= timedelta(hours=14) for d, at in zip(days, starts, strict=True))
+    for hour in range(24 * 6):  # none is without an answer
+        for at in (datetime(1, 1, 1) + timedelta(hours=hour), datetime(9999, 12, 26) + timedelta(hours=hour)):
+            assert times.wall(times.utc(at, zone), zone) >= at
+
+
+@PANDAS_3
+@pytest.mark.parametrize("zone", [None, NY, PARIS])
+@pytest.mark.parametrize("grain", [Grain.DAY, Grain.WEEK, Grain.MONTH, Grain.QUARTER, Grain.YEAR])
+def test_partial_periods_with_a_day_of_no_end(zone, grain):
+    """The period after it is in the year 10000: the page stopped. It is not over, so it is left out."""
+    found = [datetime(2025, 3, 2, 12), datetime(9999, 12, 31)]
+    engine, report = connected("duckdb"), report_in(zone, table("duckdb", found))
+    df = run(engine, q.aggregate(report, DIALECTS["duckdb"], {}, [], rows=[q.Group("ts", grain)], measures=[COUNT]))
+    spans = run(engine, q.extents(report, DIALECTS["duckdb"], {}, q.Group("ts", grain), []))
+    assert q.complete_periods(df["ts"], report, "ts", grain, {}, [], spans=spans).tolist() == [True, False]
+
+
+@pytest.mark.parametrize("zone", [None, NY, PARIS])
+@pytest.mark.parametrize("grain", Grain)
+def test_a_click_on_the_period_of_the_day_of_no_end(zone, grain):
+    """It ends with the calendar."""
+    report = report_in(zone, table("duckdb", [datetime(2026, 3, 2, 12), datetime(9999, 12, 31), NO_END]))
+    start = times.period_start(NO_END, grain, 0, zone)
+    s = q.count(report, DIALECTS["duckdb"], {}, [q.pick_filter(report.field_map["ts"], start, grain)])
+    assert run(connected("duckdb"), s).iloc[0, 0] == (1 if grain in (Grain.MINUTE, Grain.HOUR) else 2)
 
 
 def test_the_last_day_there_is_on_a_date_that_holds_a_time():
