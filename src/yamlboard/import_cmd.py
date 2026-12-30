@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections.abc import Callable, Mapping
@@ -21,6 +22,7 @@ import yaml
 from pydantic import ValidationError
 
 from yamlboard import discover
+from yamlboard.init_cmd import _say
 from yamlboard.query import coerce
 from yamlboard.schema import FieldType, Report, load_reports, sql_binds
 
@@ -50,6 +52,7 @@ class Variable:
     in_only: bool = False
     note: str = ""
     in_list_unknown: bool = False  # Metabase: the variable does not say whether it takes several values
+    period: str = ""  # one end of this Redash date range
 
 
 @dataclass
@@ -66,17 +69,20 @@ class Query:
 
 @dataclass
 class Draft:
-    """``reports``: the definitions by id; ``notes``: what to review, by id; ``skipped``: why a query has none."""
+    """``reports``: the definitions by id. ``notes``: what to review, by id. ``skipped``: each query (or saved
+    result) that could not be read, and why."""
 
     reports: dict[str, dict[str, Any]] = field(default_factory=dict)
     notes: dict[str, list[str]] = field(default_factory=dict)
-    skipped: dict[str, str] = field(default_factory=dict)
+    skipped: list[tuple[str, str]] = field(default_factory=list)
 
 
 # --- reading the files ------------------------------------------------------
 
 def read(paths: list[str]) -> list[Any]:
-    """The JSON or YAML documents of ``paths``; a folder (Metabase's serialization) gives its YAML and JSON files."""
+    """The JSON or YAML documents of ``paths``; a folder (Metabase's serialization) gives its YAML and JSON files.
+
+    An error names the line and the column, never the file's text: an export holds keys."""
     out = []
     for given in map(Path, paths):
         files = sorted(p for p in given.rglob("*") if p.suffix in (".yaml", ".yml", ".json")) if given.is_dir() \
@@ -84,10 +90,29 @@ def read(paths: list[str]) -> list[Any]:
         for path in files:
             try:
                 text = path.read_text(encoding="utf-8-sig")
-                out.append(json.loads(text) if path.suffix == ".json" else yaml.safe_load(text))
-            except (OSError, UnicodeDecodeError, ValueError, yaml.YAMLError) as e:
-                raise ImportFileError(f"{path}: cannot be read as JSON or YAML: {e}") from e
+            except (OSError, UnicodeDecodeError) as e:
+                raise ImportFileError(f"{path}: cannot be read: {e}") from None
+            out.append(_document(path, text))
     return out
+
+
+def _document(path: Path, text: str) -> Any:
+    try:  # JSON first, whatever the file is called
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        if path.suffix == ".json" or text.lstrip().startswith(("{", "[")):
+            raise ImportFileError(f"{path}: not JSON: line {e.lineno}, column {e.colno}: {e.msg}") from None
+    except (ValueError, RecursionError) as e:
+        raise ImportFileError(f"{path}: not JSON that can be read ({type(e).__name__})") from None
+    try:
+        return yaml.safe_load(text)
+    except yaml.MarkedYAMLError as e:
+        mark = e.problem_mark
+        where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark else ""
+        problem = re.sub(r"'[^'<]{2,}'|\"[^\"]{2,}\"", "'...'", e.problem or "")  # an alias's name, say
+        raise ImportFileError(f"{path}: not JSON or YAML: {where}{problem}") from None
+    except (yaml.YAMLError, ValueError, RecursionError) as e:
+        raise ImportFileError(f"{path}: not JSON or YAML ({type(e).__name__})") from None
 
 
 def _items(documents: list[Any]) -> list[Mapping[str, Any]]:
@@ -142,10 +167,11 @@ def _metabase(card: Mapping[str, Any]) -> Query:
         tags = {t["name"]: t for t in tags}
     for name, tag in (tags or {}).items():
         kind = str(tag.get("type"))
-        if kind in _METABASE_UNCONVERTIBLE:
-            out.variables[name] = Variable(FieldType.STRING, name, note="!" + _METABASE_UNCONVERTIBLE[kind])
+        if kind not in _METABASE_VARIABLES:
+            why = _METABASE_UNCONVERTIBLE.get(kind, f"has the unknown type {kind!r}")
+            out.variables[name] = Variable(FieldType.STRING, name, note="!" + why)
         else:
-            out.variables[name] = Variable(_METABASE_VARIABLES.get(kind, FieldType.STRING),
+            out.variables[name] = Variable(_METABASE_VARIABLES[kind],
                                            str(tag.get("display-name") or name), tag.get("default"),
                                            in_list_unknown=True)
     out.columns = [(str(c["name"]), _METABASE_TYPES.get(str(c.get("base_type")).rpartition("/")[2], FieldType.STRING))
@@ -193,7 +219,8 @@ def _redash(item: Mapping[str, Any], results: Mapping[Any, list]) -> Query:
         if kind.endswith(("-range", "-range-with-seconds")):
             for end in ("start", "end"):
                 side = value.get(end) if isinstance(value, Mapping) else None
-                out.variables[f"{name}.{end}"] = Variable(_REDASH_PARAMETERS[kind], f"{label}, {end}", side, True)
+                out.variables[f"{name}.{end}"] = Variable(_REDASH_PARAMETERS[kind], f"{label}, {end}", side, True,
+                                                          period=name)
             continue
         out.variables[name] = Variable(_REDASH_PARAMETERS[kind], label, value, quoted, multi, note)
     out.columns = [(str(c["name"]), _REDASH_TYPES.get(str(c.get("type")), FieldType.STRING))
@@ -201,28 +228,42 @@ def _redash(item: Mapping[str, Any], results: Mapping[Any, list]) -> Query:
     return out
 
 
-def queries(source: str, documents: list[Any]) -> list[Query | tuple[str, str]]:
-    """Each saved query of the documents, or (its name, why it is not read)."""
+def _results(items: list[Mapping[str, Any]], skipped: list[tuple[str, str]]) -> dict[Any, list]:
+    """Redash's saved results: each one's columns, by its id."""
+    out = {}
+    for item in items:
+        if "query_result" not in item:
+            continue
+        try:
+            result = item["query_result"]
+            columns = result["data"]["columns"]
+            out[result["id"]] = [{"name": str(c["name"]), "type": str(c.get("type"))} for c in columns]
+        except (KeyError, TypeError, AttributeError):
+            skipped.append(("a saved query result", "not in the shape expected: its columns are not used"))
+    return out
+
+
+def queries(source: str, documents: list[Any], skipped: list[tuple[str, str]]) -> list[Query]:
+    """Each saved query of the documents; ``skipped`` gets those that are not read."""
     items = _items(documents)
     if source == "metabase":
         found = [i for i in items if "dataset_query" in i]
         build: Callable[[Mapping[str, Any]], Query] = _metabase
     else:
-        results = {r["id"]: (r.get("data") or {}).get("columns") or []
-                   for i in items if isinstance(r := i.get("query_result"), Mapping)}
+        results = _results(items, skipped)
         found = [i for i in items if isinstance(i.get("query"), str)]
         build = lambda item: _redash(item, results)
     if not found:
         what = "a question (`dataset_query`)" if source == "metabase" else "a query (`query`)"
         raise ImportFileError(f"no {source} query in these files: none holds {what}")
-    out: list[Query | tuple[str, str]] = []
+    out = []
     for item in found:
         try:
             out.append(build(item))
-        except (KeyError, TypeError, AttributeError) as e:
-            out.append((f"{item.get('id')} ({item.get('name')})", f"not in the shape expected ({type(e).__name__}: {e})"))
         except Unconvertible as e:
-            out.append((f"{item.get('id') or item.get('entity_id')} ({item.get('name')})", str(e)))
+            skipped.append((f"{item.get('id') or item.get('entity_id')} ({item.get('name')})", str(e)))
+        except Exception as e:  # noqa: BLE001 — one odd item leaves the others
+            skipped.append((f"{item.get('id')} ({item.get('name')})", f"not in the shape expected ({type(e).__name__})"))
     return out
 
 
@@ -232,10 +273,39 @@ def _tokens(sql: str) -> list[tuple[str, str]]:
     return [(m.lastgroup, m.group()) for m in _TOKEN.finditer(sql)]
 
 
+# The words a value may follow; any other word, and the variable stands for SQL (a direction, an operator, a name).
+_BEFORE_A_VALUE = {"select", "distinct", "all", "where", "and", "or", "not", "on", "having", "when", "then", "else",
+                   "case", "between", "like", "ilike", "rlike", "regexp", "escape", "limit", "offset", "is", "to",
+                   "zone", "div", "mod", "return", "values"}
+_PARSE_A_DATE = {"to_date", "to_timestamp", "to_timestamp_tz", "str_to_date", "parse_date", "parse_datetime",
+                 "strptime", "date_parse"}
+
+
+def _clause(words: list[str], at: int) -> str:
+    """What the comma before ``words[at]`` separates: ``from``, ``by`` (ORDER BY, GROUP BY) or another; "" inside
+    parentheses of its own."""
+    depth = 0
+    for word in reversed(words[:at]):
+        if word == ")":
+            depth += 1
+        elif word == "(":
+            if not depth:
+                return ""
+            depth -= 1
+        elif not depth and word in ("select", "from", "where", "by", "having", "on"):
+            return word
+    return ""
+
+
 def convert_sql(sql: str, variables: Mapping[str, Variable]) -> tuple[str, dict[str, str]]:
     """``sql`` with each variable bound as ``:name``, and the parameters' names by the variables'.
     ``Unconvertible`` when a bound value would not mean what the variable's text did."""
     tokens = _tokens(sql)
+    if variables or "{{" in sql:
+        if any(kind == "comment" and "/*" in text[2:] for kind, text in tokens):
+            raise Unconvertible("has a comment inside a comment, which databases read differently")
+        if re.search(r"\$\w*\$", "".join(text for kind, text in tokens if kind not in ("comment", "str", "quoted"))):
+            raise Unconvertible("has a $$ quoted text, which is not followed")
     if "[[" in "".join(" " if kind == "comment" else text for kind, text in tokens):
         raise Unconvertible("has an optional [[ ]] clause")
     code = [i for i, (kind, _) in enumerate(tokens) if kind not in ("space", "comment")]
@@ -289,10 +359,20 @@ def convert_sql(sql: str, variables: Mapping[str, Variable]) -> tuple[str, dict[
                                          or tokens[j][1] in (".", "[", "]", "$", "@", "#")):
                 raise Unconvertible(f"{{{{{variable}}}}} is glued to {tokens[j][1]!r}: it is part of a name")
         clause = next((words[k - 1] for k in range(at - 1, 0, -1) if words[k] == "by"), "")
-        if before in ("top", "as", "interval", "from", "join") or before == "by" or (
-                before == "," and clause in ("order", "group")):
+        clause = _clause(words, at)
+        if before in ("top", "as", "interval", "from", "join", ":", "::") or before == "by" or (
+                before == "," and clause in ("by", "from")):
             raise Unconvertible(f"{{{{{variable}}}}} follows {before.upper()!r}, where a bound value means something "
                                 "else")
+        previous = tokens[code[at - 1]][0] if at else ""
+        literal = quoted and before in ("date", "timestamp")
+        if not literal and (before == ")" or previous in ("str", "quoted", "var")
+                            or (previous == "word" and before not in _BEFORE_A_VALUE)):
+            raise Unconvertible(f"{{{{{variable}}}}} follows {before!r}, where a value cannot be: it stands for SQL")
+        if after == "(":
+            raise Unconvertible(f"{{{{{variable}}}}} is followed by '(': it stands for SQL")
+        if known.type.temporal and before == "(" and at > 1 and words[at - 2] in _PARSE_A_DATE:
+            raise Unconvertible(f"{{{{{variable}}}}} is read by {words[at - 2]}(), which takes text, not a date")
         value = f":{parameter(variable)}"
         if before in ("date", "timestamp") and quoted:  # DATE '{{x}}' is a literal's syntax: a bind needs a cast
             out[code[at - 1]] = ""
@@ -350,24 +430,45 @@ def select_names(sql: str) -> list[str]:
 def _report(query: Query, datasource: str, run: Callable[[str, str, dict], list] | None) -> tuple[dict, list[str]]:
     sql, names = convert_sql(query.sql, query.variables)
     parameters, notes = [], []
+    written = [(kind == "str", m) for kind, text in _tokens(query.sql) if kind in ("str", "var")
+               for m in re.findall(r"\{\{\s*([^{}]*?)\s*\}\}", text)]
     for variable, name in names.items():
         known = query.variables[variable]
         ftype = known.type
-        uses = re.findall(rf"(?i)\b(?:limit|offset)\s+:{name}\b", sql)
-        if ftype is FieldType.NUMBER and uses:
-            ftype = FieldType.INTEGER
-        parameter: dict[str, Any] = {"name": name, "type": ftype.value, "label": known.label, "required": True}
         default = known.default
         if isinstance(default, list):
             default = default[0] if len(default) == 1 else None
+        if ftype is FieldType.NUMBER:
+            quoted = {q for q, v in written if v == variable}
+            whole = type(default) is int or (isinstance(default, str) and re.fullmatch(r"\s*-?\d+\s*", default))
+            if quoted == {True, False}:
+                raise Unconvertible(f"{{{{{variable}}}}} is written both inside quotes and without")
+            if quoted == {True}:  # '{{n}}' is a text for the database, '07' is not 7
+                ftype = FieldType.STRING
+                default = None if default is None else str(default)
+                notes.append(f"{name}: written inside quotes, so bound as text")
+            elif re.search(rf"(?i)\b(?:limit|offset)\s+:{name}\b", sql):
+                ftype = FieldType.INTEGER
+                if default not in (None, "") and not whole:
+                    notes.append(f"{name}: the default {default!r} is not kept (not a whole number)")
+                    default = None
+            elif whole:
+                ftype = FieldType.INTEGER
+                notes.append(f"{name}: a whole number, as its default: decimals are now refused")
+            else:
+                notes.append(f"{name}: a decimal number: `/` by it divides as decimals, and a number past 2^53 (a long "
+                             "id) loses digits; make it `integer` if it is whole")
+        parameter: dict[str, Any] = {"name": name, "type": ftype.value, "label": known.label, "required": True}
         if default not in (None, ""):
             try:
                 value = coerce(ftype, default)
+                if isinstance(value, float) and not math.isfinite(value):
+                    raise ValueError("not finite")
                 parameter["default"] = value.isoformat(sep="T") if ftype is FieldType.TIMESTAMP else \
                     value.isoformat() if ftype is FieldType.DATE else value
             except (TypeError, ValueError):
                 notes.append(f"{name}: the default {default!r} is not kept (not a fixed {ftype.value})")
-        elif known.default not in (None, "", []):
+        elif isinstance(known.default, list) and known.default:
             notes.append(f"{name}: its default of several values is not kept")
         if known.note:
             notes.append(f"{name}: {known.note}")
@@ -384,7 +485,11 @@ def _report(query: Query, datasource: str, run: Callable[[str, str, dict], list]
         try:
             columns = run(datasource, sql, {p["name"]: p.get("default") for p in parameters})
         except Exception as e:  # noqa: BLE001 — any driver's error: the other queries still run
-            notes.append(f"not run on the database: {str(e).splitlines()[0]}")
+            said = str(e).strip().splitlines()
+            notes.append(f"not run on the database: {said[0] if said else type(e).__name__}")
+        if any(t is None for _, t in columns):
+            notes.append("columns with no value in the rows read, typed as text: set their types")
+            columns = [(n, t or FieldType.STRING) for n, t in columns]
     if not columns:
         columns = [(n, FieldType.STRING) for n in select_names(sql)]
         if columns:
@@ -398,10 +503,12 @@ def _report(query: Query, datasource: str, run: Callable[[str, str, dict], list]
                               "datasource": datasource}
     if parameters:
         report["parameters"] = parameters
-    for name in names.values():  # a Redash range: its two ends are entered as one period
-        other = f"{name[:-len('_start')]}_end"
-        if name.endswith("_start") and other in names.values():
-            report.setdefault("ranges", []).append({"start": name, "end": other})
+    ends: dict[str, dict[str, str]] = {}  # a Redash range: its two ends are entered as one period
+    for variable, name in names.items():
+        if period := query.variables[variable].period:
+            ends.setdefault(period, {})[variable.rpartition(".")[2]] = name
+    if periods := [{"start": e["start"], "end": e["end"]} for e in ends.values() if len(e) == 2]:
+        report["ranges"] = periods
     report["sql"] = sql
     report["result_columns"] = [discover.draft_field(n, t) for n, t in columns]
     return discover.with_opening(report), notes
@@ -414,16 +521,17 @@ def draft(source: str, documents: list[Any], datasource: str = "default",
     by its id or name. ``run(datasource, sql, values)``: the result's columns and types, from the database."""
     databases = databases or {}
     out = Draft()
-    found = queries(source, documents)
-    titles = [discover._slug(q.title) for q in found if isinstance(q, Query)]
-    elsewhere = {q.database for q in found if isinstance(q, Query) and q.database not in databases}
+    found = queries(source, documents, out.skipped)
+
+    def slug(title: str) -> str:
+        return discover._slug(title)[:80].strip("-") or "report"  # a file's name has a limit
+
+    titles = [slug(q.title) for q in found]
+    elsewhere = {q.database for q in found if q.database not in databases}
     for query in found:
-        if isinstance(query, tuple):
-            out.skipped[query[0]] = query[1]
-            continue
-        report_id = discover._slug(query.title)
+        report_id = slug(query.title)
         if titles.count(report_id) > 1:
-            report_id += f"-{discover._slug(query.number)}"
+            report_id += f"-{discover._slug(query.number)[:20]}"
         if report_id in _RESERVED:
             report_id += "-report"
         while report_id in out.reports:
@@ -432,11 +540,18 @@ def draft(source: str, documents: list[Any], datasource: str = "default",
             report, notes = _report(query, databases.get(query.database, datasource), run)
             report["id"] = report_id
             Report.model_validate(report)
+            try:
+                json.dumps(report, ensure_ascii=False, default=str).encode("utf-8")
+            except UnicodeEncodeError:  # a lone surrogate, from a JSON escape: no database takes it
+                raise Unconvertible("holds a character that is not text (half of a surrogate pair)") from None
         except Unconvertible as e:
-            out.skipped[query.key] = str(e)
+            out.skipped.append((query.key, str(e)))
             continue
         except ValidationError as e:
-            out.skipped[query.key] = f"does not make a valid report: {e.errors()[0]['msg']}"
+            out.skipped.append((query.key, f"does not make a valid report: {e.errors()[0]['msg']}"))
+            continue
+        except Exception as e:  # noqa: BLE001 — one odd query leaves the others
+            out.skipped.append((query.key, f"not in the shape expected ({type(e).__name__})"))
             continue
         if len(elsewhere - {""}) > 1 and query.database and query.database not in databases:
             notes.append(f"was on {source}'s database {query.database}, drafted on {datasource!r}: "
@@ -447,6 +562,13 @@ def draft(source: str, documents: list[Any], datasource: str = "default",
 
 
 # --- the command ------------------------------------------------------------
+
+def _print(text: str, stream=None) -> None:
+    """``text`` on one line, its control characters escaped: a query's name is not ours."""
+    lead = "\n" if text.startswith("\n") else ""
+    _say(lead + "".join(c if c.isprintable() else c.encode("unicode_escape", "backslashreplace").decode("ascii")
+                        for c in text[len(lead):]), stream)
+
 
 def database_runner(folder: Path) -> Callable[[str, str, dict], list]:
     """``draft``'s ``run`` on the databases of ``folder``'s datasources.yml: a query's first rows, read for their
@@ -461,7 +583,7 @@ def database_runner(folder: Path) -> Callable[[str, str, dict], list]:
         if url is None or isinstance(url, ApiSource):
             raise ValueError(f"no database named {name!r} in {folder / 'datasources.yml'}")
         frame = discover.preview(engines.engine_for(url), sql, values)
-        return [(str(c), discover.infer_type(frame[c])) for c in frame.columns]
+        return [(str(c), None if frame[c].isna().all() else discover.infer_type(frame[c])) for c in frame.columns]
 
     return run
 
@@ -484,31 +606,38 @@ def command(args: argparse.Namespace) -> int:
     try:
         databases = dict(pair.split("=", 1) for pair in args.database)
     except ValueError:
-        print("yamlboard: --database takes ID=NAME", file=sys.stderr)
+        _print("yamlboard: --database takes ID=NAME", sys.stderr)
         return 2
     try:
         run = database_runner(out) if args.run else None
         drafted = draft(args.source, read(args.files), args.datasource, databases, run)
         out.mkdir(parents=True, exist_ok=True)
         there = load_reports(out)[0]
-        for report_id, report in drafted.reports.items():
-            path = out / f"{report_id}.yml"
-            if path.exists() or report_id in there:
-                print(f"kept   {there[report_id].path if report_id in there else path}  (already there)")
-                continue
-            with open(path, "x", encoding="utf-8") as f:
-                f.write("# A draft imported by `yamlboard import`: review it before publishing.\n"
-                        + discover.to_yaml(report))
-            print(f"wrote  {path}")
-            for note in drafted.notes[report_id]:
-                print(f"         {note}")
     except (OSError, ValueError) as e:
-        print(f"yamlboard: {e}", file=sys.stderr)
+        _print(f"yamlboard: {e}", sys.stderr)
         return 1
+    failed = 0
+    for report_id, report in drafted.reports.items():
+        path = out / f"{report_id}.yml"
+        try:
+            if path.exists() or report_id in there:
+                _print(f"kept   {there[report_id].path if report_id in there else path}  (already there)")
+                continue
+            text = "# A draft imported by `yamlboard import`: review it before publishing.\n" + discover.to_yaml(report)
+            data = text.encode("utf-8")  # before the file is made: a lone surrogate cannot be written
+            with open(path, "xb") as f:
+                f.write(data)
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            failed += 1
+            _print(f"failed {path}  ({type(e).__name__}: {getattr(e, 'strerror', None) or 'cannot be written'})",
+                   sys.stderr)
+            continue
+        _print(f"wrote  {path}")
+        for note in drafted.notes[report_id]:
+            _print(f"         {note}")
     if drafted.skipped:
-        print(f"\nNot converted ({len(drafted.skipped)}):")
-        for name, why in drafted.skipped.items():
-            print(f"  {name}: {why}")
-    print(f"\n{len(drafted.reports)} drafted, {len(drafted.skipped)} not converted. "
-          f"Then: yamlboard check {args.out}")
-    return 0 if drafted.reports else 1
+        _print(f"\nNot converted ({len(drafted.skipped)}):")
+        for name, why in drafted.skipped:
+            _print(f"  {name}: {why}")
+    _print(f"\n{len(drafted.reports)} drafted, {len(drafted.skipped)} not converted. Then: yamlboard check {args.out}")
+    return 0 if drafted.reports and not failed else 1

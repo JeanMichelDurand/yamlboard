@@ -6,12 +6,16 @@ The documents are written after the tools' own serializers and schemas, not take
 from __future__ import annotations
 
 import json
+import os
 
 import duckdb
 import pytest
 import yaml
+from sqlalchemy import text
 
-from yamlboard import cli, import_cmd
+from yamlboard import cli, discover, import_cmd
+from yamlboard import engine as engines
+from yamlboard import query as q
 from yamlboard.import_cmd import Unconvertible, Variable, convert_sql, select_names
 from yamlboard.schema import FieldType, load_reports
 
@@ -57,7 +61,7 @@ def test_a_variable_becomes_a_bound_parameter(sql, variable, converted):
     ("select a from t where a = :a and b = {{x}}", PLAIN, "read as a parameter"),
     ("delete from t where a = {{x}}", PLAIN, "not a SELECT"),
     ("select [{{x}}] from t", PLAIN, "glued"),
-    ("select $${{x}}$$ from t", PLAIN, "glued"),
+    ("select $${{x}}$$ from t", PLAIN, r"\$\$"),
     ("select a from t; drop table t", PLAIN, "several statements"),
     ("select 'it\\'s' from t where a = {{x}}", PLAIN, "quotes"),
 ])
@@ -176,8 +180,12 @@ def test_redash_queries_run_and_what_they_lost_is_said(shop, capsys):
         assert note in said
     by = reports["by-product"]
     assert [(r.start, r.end) for r in by.ranges] == [("period_start", "period_end")]
-    assert cli.main(["check", str(out / "by-product.yml")]) == 0, capsys.readouterr().err
-    assert cli.main(["check", str(out / "many.yml"), "-p", "p=Book", "-p", "d=2026-12-02"]) == 0
+    for name, values in (("by-product", ()), ("many", ("-p", "p=Book", "-p", "d=2026-12-02"))):
+        alone = shop / name  # a folder of its own: its parameters are its own
+        alone.mkdir()
+        for file in ("datasources.yml", f"{name}.yml"):
+            (alone / file).write_text((out / file).read_text("utf-8"), "utf-8")
+        assert cli.main(["check", str(alone), *values]) == 0, capsys.readouterr().err
 
 
 def test_a_file_already_there_is_kept(shop, capsys):
@@ -222,4 +230,191 @@ def test_a_query_of_another_shape_is_listed_and_the_others_are_read():
     documents = [[{"id": 1, "name": "odd", "query": "select 1 as n", "options": {"parameters": ["x"]}},
                   {"id": 2, "name": "good", "query": "select 1 as n"}]]
     drafted = import_cmd.draft("redash", documents)
-    assert set(drafted.reports) == {"good"} and "shape" in drafted.skipped["1 (odd)"]
+    assert set(drafted.reports) == {"good"} and "shape" in dict(drafted.skipped)["1 (odd)"]
+
+
+# --- what the review found ---------------------------------------------------
+
+def number(value, **more):
+    return {"name": "n", "type": "number", "value": value, **more}
+
+
+def redash(name, sql, *parameters, **more):
+    return {"id": name, "name": name, "query": sql, "options": {"parameters": list(parameters)}, **more}
+
+
+def only(*queries, **options):
+    drafted = import_cmd.draft("redash", [list(queries)], **options)
+    assert not drafted.skipped, drafted.skipped
+    return drafted
+
+
+@pytest.mark.parametrize("kind", ["sqlite", "duckdb", "postgresql"])
+def test_a_number_gives_what_it_gave_in_the_original(kind, tmp_path, request):
+    if kind == "postgresql":
+        url = os.environ.get("YAMLBOARD_TEST_PG_URL") or pytest.skip("no PostgreSQL")
+    else:
+        url = f"{kind}:///{(tmp_path / 'x.db').as_posix()}"
+    engine = engines.engine_for(url)
+    table = f"yb_import_{os.getpid()}"
+    with engine.begin() as db:
+        db.execute(text(f"create table {table}(id bigint, zip varchar(9), total integer)"))
+        db.execute(text(f"insert into {table} values (9007199254740993, '7', 7), (9007199254740992, '07', 9)"))
+    try:
+        for sql, value, original in (
+                ("select total / {{n}} as a from T order by a", 2, "select total / 2 as a from T order by a"),
+                ("select id as a from T where id = {{n}}", 9007199254740993,
+                 "select id as a from T where id = 9007199254740993"),
+                ("select zip as a from T where zip = '{{n}}'", 7, "select zip as a from T where zip = '7'")):
+            report = only(redash("q", sql.replace("T", table), number(value)),
+                          run=lambda *a: [("a", FieldType.STRING)]).reports["q"]
+            values = {p["name"]: q.coerce(FieldType(p["type"]), p.get("default")) for p in report["parameters"]}
+            got = discover.preview(engine, report["sql"], values).values.tolist()
+            assert got == discover.preview(engine, original.replace("T", table)).values.tolist(), sql
+    finally:
+        with engine.begin() as db:
+            db.execute(text(f"drop table {table}"))
+
+
+@pytest.mark.parametrize(("value", "kind", "note"), [
+    (2, "integer", "decimals are now refused"), ("50", "integer", "decimals are now refused"),
+    (2.0, "number", "loses digits"), (2.5, "number", "loses digits"), (None, "number", "loses digits"),
+])
+def test_a_number_is_an_integer_only_when_its_default_is_whole(value, kind, note):
+    drafted = only(redash("q", "select a from t where a = {{n}}", number(value)))
+    assert drafted.reports["q"]["parameters"][0]["type"] == kind and note in " ".join(drafted.notes["q"])
+
+
+@pytest.mark.parametrize("value", [2.7, "inf"])
+def test_a_limit_drops_a_default_that_is_not_whole(value):
+    drafted = only(redash("q", "select a from t limit {{n}}", number(value)))
+    parameter = drafted.reports["q"]["parameters"][0]
+    assert parameter["type"] == "integer" and "default" not in parameter
+
+
+def test_only_a_redash_range_becomes_a_period():
+    pair = redash("pair", "select a from t where a between {{p_start}} and {{p_end}}",
+                  {"name": "p_start", "type": "number", "value": 1}, {"name": "p_end", "type": "number", "value": 9})
+    period = redash("period", "select a from t where d between '{{p.start}}' and '{{p.end}}'",
+                    {"name": "p", "type": "date-range", "value": None})
+    reports = only(pair, period).reports
+    assert "ranges" not in reports["pair"]
+    assert reports["period"]["ranges"] == [{"start": "p_start", "end": "p_end"}]
+
+
+GOOD = {"id": 99, "name": "good", "query": "select 1 as n"}
+
+
+@pytest.mark.parametrize("odd", [
+    {"query_result": {"data": {"columns": []}}},
+    {"query_result": {"id": 3, "data": [1]}},
+    {"query_result": {"id": [1], "data": {"columns": []}}},
+    {"id": 1, "name": "x", "query": "select 1 as n", "latest_query_data_id": [1]},
+    {"id": 1, "name": "x", "query": "select 1 as n", "options": []},
+    {"id": 1, "name": "x", "query": "select 1 as n", "options": {"parameters": 5}},
+])
+def test_one_odd_item_leaves_the_others(odd):
+    assert "good" in import_cmd.draft("redash", [[odd, GOOD]]).reports
+
+
+def test_a_long_title_and_a_name_that_cannot_be_written_leave_the_others(tmp_path, capsys):
+    (tmp_path / "x.json").write_text(json.dumps([
+        redash("x" * 300, "select 1 as n"), redash("bad", "select '\ud800' as a"), GOOD]), "utf-8")
+    assert cli.main(["import", "redash", str(tmp_path / "x.json"), "--out", str(tmp_path / "out")]) == 0
+    said = capsys.readouterr().out
+    assert {p.name for p in (tmp_path / "out").iterdir()} == {"x" * 80 + ".yml", "good.yml"}
+    assert "surrogate" in said and "2 drafted, 1 not converted" in said
+
+
+def test_a_file_that_cannot_be_written_leaves_the_others_and_the_listing(tmp_path, monkeypatch, capsys):
+    (tmp_path / "x.json").write_text(json.dumps([redash("first", "select 1 as n"), GOOD, redash("no", "delete")]),
+                                     "utf-8")
+
+    def full(path, *args, **kwargs):
+        if path.name == "first.yml":
+            raise OSError(28, "No space left on device")
+        return open(path, *args, **kwargs)
+
+    monkeypatch.setattr(import_cmd, "open", full, raising=False)
+    assert cli.main(["import", "redash", str(tmp_path / "x.json"), "--out", str(tmp_path / "out")]) == 1
+    said = capsys.readouterr()
+    assert "failed " in said.err and "No space left" in said.err and (tmp_path / "out" / "good.yml").is_file() and "Not converted (1)" in said.out
+
+
+def test_a_driver_error_without_a_message_is_named():
+    def run(*args):
+        raise TimeoutError
+
+    assert "TimeoutError" in " ".join(only(GOOD, run=run).notes["good"])
+
+
+@pytest.mark.parametrize(("name", "content"), [
+    ("x.txt", '{"results": [{"api_key": "SECRET123", "query": "select 1" "x": 2}]}'),
+    ("x.yaml", '{"api_key": "SECRET123" "x": 2}'),
+    ("y.yaml", 'api_key: SECRET123\n\tquery: x\n'),
+    ("z.yaml", 'query: x\napi_key: *SECRET123\n'),
+    ("w.yml", 'api_key: !!python/name:SECRET123 x\n'),
+])
+def test_an_unreadable_file_never_quotes_its_text(name, content, tmp_path, capsys):
+    (tmp_path / name).write_text(content, "utf-8")
+    assert cli.main(["import", "redash", str(tmp_path / name), "--out", str(tmp_path / "out")]) == 1
+    said = "".join(capsys.readouterr())
+    assert "SECRET123" not in said and name in said
+
+
+def test_json_is_read_whatever_the_file_is_called(tmp_path):
+    (tmp_path / "queries.txt").write_text(json.dumps([GOOD]), "utf-8")
+    assert import_cmd.read([str(tmp_path / "queries.txt")]) == [[GOOD]]
+
+
+def test_a_run_that_reads_no_row_says_its_columns_are_text(shop):
+    run = import_cmd.database_runner(shop / "reports")
+    drafted = only(redash("none", "select id, \"day\" from orders where product = '{{x}}'",
+                          {"name": "x", "type": "text", "value": "nothing"}), run=run)
+    assert [f["type"] for f in drafted.reports["none"]["result_columns"]] == ["string", "string"]
+    assert "no value in the rows read" in " ".join(drafted.notes["none"])
+
+
+def test_an_unknown_metabase_variable_is_refused():
+    drafted = import_cmd.draft("metabase", [[card(1, "q", "select 1 as n from t where a = {{x}}",
+                                                  {"x": tag("x", "brand-new")})]])
+    assert not drafted.reports and "unknown type 'brand-new'" in drafted.skipped[0][1]
+
+
+def test_two_of_one_name_are_counted_twice_and_names_are_escaped(tmp_path, capsys):
+    hostile = "a\x1b[31m\nwrote /etc"
+    documents = [{"name": hostile, "query": "delete"}, {"name": hostile, "query": "delete"}, GOOD]
+    (tmp_path / "x.json").write_text(json.dumps(documents), "utf-8")
+    assert cli.main(["import", "redash", str(tmp_path / "x.json"), "--out", str(tmp_path / "out")]) == 0
+    said = capsys.readouterr().out
+    assert "2 not converted" in said and "\x1b" not in said and "\nwrote /etc" not in said
+    assert said.count("a\\x1b[31m\\nwrote /etc") == 2
+
+
+@pytest.mark.parametrize(("sql", "variable", "why"), [
+    ("select $$ {{x}} $$ as a", PLAIN, r"\$\$"),
+    ("select $q$ it's '{{x}}' $q$ as a", TEXT, r"\$\$"),
+    ("select a from t /* a /* b */ {{x}} */", PLAIN, "comment inside"),
+    ("select to_date('{{x}}', 'YYYY-MM-DD') as d", Variable(FieldType.DATE, "d", quoted=True), "takes text"),
+    ("select a from u, {{x}}", PLAIN, "','"),
+    ("select a from t order by a {{x}}", PLAIN, "stands for SQL"),
+    ("select a from t where a {{x}} 5", PLAIN, "stands for SQL"),
+    ("select a from t where time '{{x}}' < b", TEXT, "stands for SQL"),
+    ("select a from t where a = 1 collate {{x}}", PLAIN, "stands for SQL"),
+    ("select {{x}}(a) as z from t", PLAIN, "stands for SQL"),
+    ("select a from t left join lateral {{x}} on 1=1", PLAIN, "stands for SQL"),
+    ("select a::{{x}} from t", PLAIN, "'::'"),
+    ("select {'a':{{x}}} as a from t", PLAIN, "':'"),
+])
+def test_a_variable_where_no_value_can_be_is_refused(sql, variable, why):
+    with pytest.raises(Unconvertible, match=why):
+        convert_sql(sql, {"x": variable})
+
+
+@pytest.mark.parametrize("sql", [
+    "select a from t where a in (1, {{x}}) order by coalesce(a, {{x}})",
+    "select case when a > 1 then {{x}} else {{x}} end as v from t where (b, c) = (1, {{x}})",
+    "select sum(a) over (partition by b) + {{x}} as v from t where d between {{x}} and {{x}} or a not like {{x}}",
+])
+def test_the_places_of_a_value_are_still_converted(sql):
+    assert "{{" not in convert_sql(sql, {"x": NUMBER})[0]

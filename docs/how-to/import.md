@@ -56,12 +56,20 @@ login: the queries are yours, and they run as written.
 SQL's text. Its type, label and fixed default are kept. A Redash date range becomes two parameters entered as one
 period.
 
+**Numbers.** A variable whose default is a whole number is an `integer`: it divides and compares as it did, a long id
+keeps every digit, and a decimal typed by a reader is refused. With no default, or a decimal one, it is a `number`:
+change it to `integer` if it is whole, as `/` by a `number` divides as decimals and an id past 2^53 loses digits. A
+Redash number written inside quotes is bound as text.
+
 What a bound value cannot mean is not converted. The query gets no report, and is listed with its reason:
 
 - Metabase's query-builder questions, and archived questions and queries;
 - optional `[[ ]]` clauses;
 - field filters, time groupings, table variables, snippets and references to other questions;
-- a variable inside a longer text (`'%{{q}}%'`), in a name (`sales_{{year}}`), as a table or an `ORDER BY`;
+- a variable inside a longer text (`'%{{q}}%'`), in a name (`sales_{{year}}`), as a table, an `ORDER BY`, a direction
+  or an operator;
+- a variable in a query with `$$` quoted text or a comment inside a comment; a date read by a function such as
+  `to_date`;
 - a Redash text variable without quotes: Redash puts it in the SQL as it is, so it may be a list or SQL;
 - anything that is not one `SELECT`.
 
