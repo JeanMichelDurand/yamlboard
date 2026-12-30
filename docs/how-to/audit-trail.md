@@ -62,7 +62,7 @@ the reader saw, which can quote what they typed.
 | `read` `ok` | A result is about to be shown. Once a tab for the same result: a click that shows it again adds nothing, new rows do. A view that asks the database several things (its rows, their count, the dates they span) adds a line for each |
 | `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in), a dashboard that draws only such reports (the same codes, with its name in `dashboard`), or no report at all (`unknown_report`, with `report` at `null`: the address is the reader's text, and is not copied); or asks for something the report does not allow (`request`) |
 | `read` `failed` | The `database` failed: a query, or the look at the report's columns before the first one |
-| `export` `ok` | A file is built, just before the browser gets it or `yamlboard export` writes it. A dashboard's HTML page is a line per chart drawn |
+| `export` `ok` | A file is built, just before the browser gets it or `yamlboard export` writes it. A dashboard's HTML page is a line per chart drawn on the board, and a line per query with `yamlboard export`: a chart may take several |
 | `export` `refused`, `failed` | `yamlboard export` only: `rights`, `reader_values`; `configuration`, `database`, `write`, `error` |
 | `dashboard_create`, `dashboard_change` | A dashboard is saved: a new one (or a copy), or over the one it was |
 | `dashboard_share`, `dashboard_unshare` | It is shared with everyone, or no longer is |

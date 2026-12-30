@@ -937,7 +937,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             return later(functools.partial(
                 source.html, report, dict(params), list(filters), drawn_as, df, rows, columns, chosen, fmt,
                 chart_df=chart_df if charted else None, totals=totals, was=was if kind and kind.cards else None,
-                colors=picked.get(dim or charts.SERIES), measure_colors=picked.get(charts.MEASURE), notes=said, truncated=truncated, drawn=charted or drawn_as.cards))
+                colors=picked.get(dim or charts.SERIES), measure_colors=picked.get(charts.MEASURE), notes=said,
+                truncated=truncated, drawn=charted, hidden=hidden, unfilled=unfilled))
 
         with st.container(border=True):
             card_header(heading, joined(

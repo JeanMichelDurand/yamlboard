@@ -131,11 +131,18 @@ def specification(df: pd.DataFrame, kind: ChartType, report: Report, x: q.Group,
 
 
 def _numbers(values: pd.Series) -> list[str]:
-    """A measure's numbers, with the same decimals: none when they are all whole, else two, and more for one that two would
-    make a zero. Without a value: empty."""
+    """A measure's numbers: without decimals when they are all whole, else two, and as many as three significant digits take
+    below 1. Without a value: empty."""
     whole = all(float(v).is_integer() for v in values if not pd.isna(v))
-    return ["" if pd.isna(v) else f"{v:,.0f}" if whole else f"{v:.3g}" if 0 < abs(v) < 0.005 else f"{v:,.2f}"
-            for v in values.astype(float)]
+
+    def said(v: float) -> str:
+        if pd.isna(v):
+            return ""
+        v += 0.0  # -0.0 is 0
+        two = f"{v:,.0f}" if whole else f"{v:,.2f}"
+        return max(two, f"{v:.3g}", key=len) if 0 < abs(v) < 1 else two
+
+    return [said(v) for v in values.astype(float)]
 
 
 def _cell(v: float) -> str:
@@ -212,20 +219,22 @@ def card(report: Report, kind: ChartType, df: pd.DataFrame, rows: Sequence[q.Gro
          measures: Sequence[q.Measure], fmt: ChartFormat, *, chart_df: pd.DataFrame | None = None,
          totals: pd.DataFrame | None = None, was: kpi.Compared | None = None, colors: Mapping[str, str] | None = None,
          measure_colors: Mapping[str, str] | None = None, notes: Sequence[str] = (), truncated: bool = False,
-         drawn: bool = True, limit: int = MAX_ROWS) -> Card:
+         drawn: bool = True, limit: int = MAX_ROWS, hidden: int = 0, unfilled: bool = False) -> Card:
     """A result as the board draws it: ``kind`` and ``fmt`` are those of ``charts.instead``, and ``notes`` has what it says.
     ``df``: its rows, by ``rows`` and ``columns``; ``chart_df``: with their empty cells
     (``charts.fill``), None to draw ``df``; ``totals``: the measures over a split first one, by row group; ``was``: a KPI
-    card's period before; ``truncated``: the result itself was cut; ``drawn``: False for the numbers alone."""
+    card's period before; ``truncated``: the result itself was cut; ``drawn``: False for the numbers alone;
+    ``hidden``: the partial groups left out; ``unfilled``: ``chart_df`` lacks its empty cells, which are too many."""
     shown = measures[:1] if kind.one_dimension else measures
     x, color = (rows[0] if rows else None), (columns[0] if columns else None)
     heading = charts.title(report, measures, x and x.field, x and x.grain, color and color.field, color and color.grain)
-    notes = [*notes, *([tr("More than {n} groups: these are the first {n}.", n=number(q.MAX_GROUPS))] if truncated else [])]
-    if kind.cards or not (rows or columns):
+    notes = [*notes, *([tr("More than {n} groups: these are the first {n}.", n=number(q.MAX_GROUPS))] if truncated else []),
+             *([trn("{n} partial hidden", "{n} partial hidden", hidden)] if hidden else [])]
+    if not (rows or columns):  # one line; a pivot has several, in a report whose chart is KPI cards too
         found = kpi.cards(report, measures, kpi.values(df, measures), was or kpi.Compared(), fmt)
         return Card(heading, numbers=[Number(c.label, c.value, c.change, c.good, c.said) for c in found],
                     notes=[*notes, *([was.note] if was and was.note else [])])
-    numbers = table(report, df, totals, rows, columns, measures, limit)
+    numbers, drawn = table(report, df, totals, rows, columns, measures, limit), drawn and not kind.cards
     if why := charts.adds_up(
             report, kind, measures, color and color.field, fmt, x and x.field, x and x.grain, color and color.grain) if drawn else None:
         notes.append(why)
@@ -235,6 +244,9 @@ def card(report: Report, kind: ChartType, df: pd.DataFrame, rows: Sequence[q.Gro
                          colors, fmt, measure_colors)
     if any(np.isinf(f[m.alias].astype(float)).any() for f in (df, totals) if f is not None for m in shown if m.alias in f):
         notes.append(known(INFINITE))
+    if unfilled:
+        notes.append(tr("With its empty cells, the chart would pass {n} groups: they are not drawn. Use a coarser grain.",
+                        n=number(q.MAX_GROUPS)))
     return Card(heading, chart=spec, alternative=alternative(report, kind, df, totals, rows, columns, shown, heading),
                 table=numbers, notes=notes)
 
@@ -277,7 +289,15 @@ def planned(report: Report, plan: Plan, params: Mapping[str, Any], got: Read, li
     truncated = len(got.df) > q.MAX_GROUPS
     df = q.numbers(report, got.df.head(q.MAX_GROUPS), plan.shown)
     totals = None if got.totals is None else q.numbers(report, got.totals, plan.shown)
-    chart_df, said, over, mine = None, [], None, None
+    chart_df, said, over, mine, hidden, unfilled = None, [], None, None, 0, False
+
+    def whole(frame: pd.DataFrame) -> pd.DataFrame:
+        keep = pd.Series(True, index=frame.index)
+        for g, data in got.spans.items():
+            if g.field in frame:
+                keep &= q.complete_periods(frame[g.field], report, g.field, g.grain, params, plan.filters, spans=data)
+        return frame[keep]
+
     if rows and not plan.kind.cards:
         x, color = rows[0], columns[0] if columns else None
         split = color and color.field
@@ -286,27 +306,21 @@ def planned(report: Report, plan: Plan, params: Mapping[str, Any], got: Read, li
         chart_df, said = charts.add_share(df, plan.kind, report, x.field, plan.shown, split, plan.fmt, truncated)
         span = q.timeframe(report, x.field, params, plan.filters) if x.grain else None
         if plan.kept:
-            chart_df, _ = charts.fill_split(chart_df, totals, plan.kind, report, x.field, plan.shown, split, x.grain,
-                                            plan.fmt.empty, span, trim=plan.fmt.trim_empty)
+            chart_df, filled = charts.fill_split(chart_df, totals, plan.kind, report, x.field, plan.shown, split, x.grain,
+                                                 plan.fmt.empty, span, trim=plan.fmt.trim_empty)
+            unfilled = not filled
         else:
             full = charts.fill(chart_df, plan.kind, report, x.field, plan.shown, split, x.grain, plan.fmt.empty, span,
                                trim=plan.fmt.trim_empty)
-            chart_df = chart_df if full is None else full
-
+            chart_df, unfilled = (chart_df, True) if full is None else (full, False)
         said = [why, *said] if why else said
-
-        def whole(frame: pd.DataFrame) -> pd.DataFrame:
-            keep = pd.Series(True, index=frame.index)
-            for g, data in got.spans.items():
-                if g.field in frame:
-                    keep &= q.complete_periods(frame[g.field], report, g.field, g.grain, params, plan.filters, spans=data)
-            return frame[keep]
-
-        df, chart_df, totals = whole(df), whole(chart_df), None if totals is None else whole(totals)
+        chart_df = whole(chart_df)
         dim, _ = charts.legend(chart_df, plan.kind, report, x.field, split, x.grain, color and color.grain, plan.shown)
         mine, over = plan.colors.get(dim or charts.SERIES), plan.colors.get(charts.MEASURE)
+    hidden, df, totals = len(df) - len(whole(df)), whole(df), None if totals is None else whole(totals)
     return card(report, plan.kind, df, rows, columns, plan.shown, plan.fmt, chart_df=chart_df, totals=totals, was=got.was,
-                colors=mine, measure_colors=over, notes=said, truncated=truncated, limit=limit)
+                colors=mine, measure_colors=over, notes=said, truncated=truncated, limit=limit,
+                hidden=hidden, unfilled=unfilled)
 
 
 def about(report: Report, plan: Plan, params: Mapping[str, Any], read: float | None) -> str:

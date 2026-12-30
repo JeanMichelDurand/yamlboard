@@ -199,8 +199,10 @@ def test_a_long_table_is_cut_and_says_so():
 
 
 @pytest.mark.parametrize(("values", "said"), [([1.0, 2000.0, None], ["1", "2,000", ""]), ([1.0, 2.345], ["1.00", "2.35"]),
-                                              ([0.00123, 0.0], ["0.00123", "0.00"])])
-def test_a_measures_numbers_have_the_same_decimals(values, said):
+                                              ([0.00123, 0.0], ["0.00123", "0.00"]),
+                                              ([0.00529, -0.00543, 0.00557, 0.5, 0.9996], ["0.00529", "-0.00543", "0.00557", "0.50", "1.00"]),
+                                              ([-0.0, 1.5], ["0.00", "1.50"]), ([-0.0, 1.0], ["0", "1"])])
+def test_a_measures_numbers_in_the_table(values, said):
     assert html_report._numbers(pd.Series(values)) == said
 
 
@@ -319,6 +321,74 @@ def test_the_page_offers_it_with_the_chart_not_with_the_rows(folder, monkeypatch
     board._workspace.clear()
     at.run()
     assert not at.exception and "Download" not in popovers(at), "a menu with nothing in it"
+
+
+def pivot_page(folder, monkeypatch, row):
+    """The page of the Pivot view alone, by ``row``, as the board offers it."""
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board, ui
+
+    built = {}
+    on_click = ui.on_click
+    monkeypatch.setattr(ui, "on_click", lambda shown, name, build: on_click(shown, name, built.setdefault(name, build)))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    board._workspace.clear()
+    at = AppTest.from_file(str(Path(export.__file__).parent / "app.py"), default_timeout=60)
+    at.session_state["advanced"] = True
+    at.run()
+    built.clear()
+    at.segmented_control(key="r:mode:advanced").set_value(["Pivot"]).run()
+    if at.selectbox(key="r:row").value is None:
+        built.clear()
+        at.selectbox(key="r:row").set_value(row).run()
+    assert not at.exception
+    return Parsed(built["aggregate.HTML"]())
+
+
+@pytest.mark.parametrize("kind", list(ChartType))
+def test_a_pivot_has_each_groups_number(folder, monkeypatch, kind):
+    """In a report whose chart is KPI cards too, which have no group: the file had the first one's number alone."""
+    write(folder, **{**OPEN, "sql": "select * from (values ('a', 925), ('b', 950), ('c', 975)) t(v, n)"},
+          fields=[YAML["fields"][1], YAML["fields"][2]],
+          view={"rows": ["v"], "chart": kind.value, "measures": [{"field": "n", "aggregation": "sum"}]})
+    page = pivot_page(folder, monkeypatch, "v")
+    assert len(page.all("table")) == 1
+    cells = [t for t in page.texts if t in ("a", "b", "c", "925", "950", "975", "2,850")]
+    assert cells == ["a", "925", "b", "950", "c", "975"]
+
+
+def periods(folder, **view):
+    """75 days from 2026-01-10, one row each: February alone is whole."""
+    write(folder, sql="select d::date as d, 1.0 as n from range(date '2026-01-10', date '2026-03-26', interval 1 day) t(d) "
+                      "where d between :a and :b", parameters=YAML["parameters"][1:],
+          fields=[YAML["fields"][0] | {"grains": ["month"]}, YAML["fields"][2]],
+          view={"rows": ["d"], "grains": {"d": "month"}, "chart": "column", "hide_partial": True,
+                "measures": [{"field": "n", "aggregation": "sum"}], **view})
+    return ["-p", "a=2026-01-10", "-p", "b=2026-03-25"]
+
+
+def test_the_partial_periods_left_out_are_said(folder, monkeypatch):
+    dates = periods(folder)
+    page = Parsed(exported(folder, *dates))
+    assert "2 partial hidden" in page.texts and {"2026-02", "28"} <= set(page.texts) and "2026-01" not in page.texts
+    dashboard(folder, {"report": "r"}, settings={"period": "custom", "start": "2026-01-10", "end": "2026-03-25"})
+    assert "2 partial hidden" in Parsed(exported_dashboard(folder)).texts
+    r = yaml.safe_load((folder / "r.yml").read_text())
+    write(folder, **{**r, **OPEN, "sql": r["sql"].split(" where")[0]})
+    assert "2 partial hidden" in pivot_page(folder, monkeypatch, "d").texts
+    periods(folder, hide_partial=False)
+    assert not any("partial" in t for t in Parsed(exported(folder, *dates)).texts)
+
+
+@pytest.mark.parametrize("split_first", [False, True])
+def test_empty_cells_not_drawn_are_said(folder, monkeypatch, split_first):
+    said = "With its empty cells, the chart would pass 10,000 groups: they are not drawn. Use a coarser grain."
+    view = {**YAML["view"], "chart": "line", "split_first": split_first, "measures": YAML["view"]["measures"][:1 + split_first]}
+    write(folder, view=view)
+    assert said not in Parsed(exported(folder)).texts
+    monkeypatch.setattr(charts, "fill", lambda *_, **__: None)
+    assert said in Parsed(exported(folder)).texts
 
 
 # --- a dashboard ------------------------------------------------------------------------------------------------------

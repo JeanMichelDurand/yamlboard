@@ -9,6 +9,8 @@
   list. See `docs/how-to/export.md`.
 
 ### Fixed
+- Two KPI cards whose measures have the same label had the same title, on the board and in an emailed dashboard: each now has
+  its field's name after the label.
 - With Vega-Lite, the tooltip of a line by hour or by minute has the time, and so has a timestamp without a grain, whose
   labels under columns are no longer cut before the seconds.
 - With Vega-Lite, a chart whose field label has a backslash before a quote or at its end, or a line break, was not drawn.

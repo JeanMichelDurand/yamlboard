@@ -204,13 +204,13 @@ def _number(plan: Plan, m: q.Measure, v: Any) -> str:
 
 
 def _cards(title: str, about: str, report: Report, plan: Plan, now: dict[str, Any], was: kpi.Compared) -> Panel:
-    rows = []
+    rows, names = [], charts.series_names(report, plan.shown)
     for m in plan.shown:
         old = (was.values or {}).get(m.alias)
         axis = plan.fmt.axis(plan.fmt.axis_of(m.alias))
         change = () if was.values is None else (
             "–" if old is None or now[m.alias] is None else kpi.change(now[m.alias], old, axis),)
-        rows.append((charts.measure_label(report, m), _number(plan, m, now[m.alias]), *change))
+        rows.append((names[m.alias], _number(plan, m, now[m.alias]), *change))
     header = ("", tr("Value")) if was.values is None else ("", tr("Value"), tr("Change"))
     return Panel(title, about, header, tuple(rows), was.note.replace("`", ""))
 
