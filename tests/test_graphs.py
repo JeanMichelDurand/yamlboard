@@ -192,6 +192,12 @@ def test_a_chain_of_four_blocked_sessions_is_whole_in_half_a_dashboard():
     assert graphs.scale(graphs._steps(edges), "LR", 2, HALF, 15) >= graphs.READABLE
 
 
+def test_the_dba_pack_s_chain_is_whole_with_a_table_on_each_link():
+    edges = links([(f"{n} postgres", f"{n + 1} postgres") for n in range(14215, 14218)])
+    shown, graph = graphs.readable(edges, graph_of(), HALF, ["public.orders_demo"] * 3)
+    assert len(shown) == 3 and graph.wrap == 2   # was the first link alone, a link too many counted on each line
+
+
 def test_a_graph_that_fits_keeps_the_report_s_lines():
     edges = links([("a", "b"), ("b", "c")])
     assert graphs.readable(edges, graph_of(), HALF)[1].wrap is None
