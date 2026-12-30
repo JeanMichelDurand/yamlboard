@@ -33,7 +33,14 @@
   it in its CI. Without `--strict` nothing changes. See `docs/how-to/ci.md`.
 
 ### Changed
+- `yamlboard run` and `dev` start the app 0.9 s sooner, and the command that waits for it takes about 15 MB in place of 215:
+  30 with a `theme.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
 - `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
+
+### Fixed
+- A file of the reports folder that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
+  the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and
+  `yamlboard dev --yaml` on such a file, or one that is not there, say so in one line, as `sql` does of a `-p` or `-r` without `=`.
 
 ## 1.12.0 (2026-12-30)
 
@@ -139,19 +146,12 @@
   stopped the whole report page or dashboard. The chart, pivot, KPI card, map or graph that needs the numbers now names
   the field and what to change in the YAML, never the value, and the rest is drawn. So do an export and an alert, and
   `yamlboard check` fails for such a measure of the default view: before, it said `ok`. See `docs/concepts/fields.md`.
-- A file of the reports folder that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
-  the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and
-  `yamlboard dev --yaml` on such a file, or one that is not there, say so in one line, as `sql` does of a `-p` or `-r` without `=`.
 - `yamlboard validate`, `check` and `test` on a folder that is not there passed and said nothing. They now say so and return 1.
   `yamlboard run` warns, and starts as before.
 - In the project and support pack with the GitHub adapter, an issue opened more than 180 days ago was *without an answer* even if
   somebody had answered it, as older comments are not read, and a later comment could pass for its first answer. These issues are
   left out of the first answers, and a new report, *Open, answer not known*, lists the open ones that may be waiting. Copy `examples/work` and the
   adapter again to have it. An adapter of your own needs no change.
-
-### Changed
-- `yamlboard run` and `dev` start the app 0.9 s sooner, and the command that waits for it takes about 15 MB in place of 215:
-  30 with a `theme.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
 
 ## 1.11.0 (2026-12-30)
 
