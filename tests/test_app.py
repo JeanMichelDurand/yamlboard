@@ -422,6 +422,17 @@ def test_the_chart_format_puts_a_measure_on_the_secondary_axis(app):
 
 
 
+def test_sort_by_value_is_offered_for_bars_of_a_category(app):
+    app.run()
+    assert "sales:sort_by_value" not in [c.key for c in app.checkbox]   # columns by month: dates keep their order
+    app.session_state["sales:row"], app.session_state["sales:col"] = "region", None
+    app.session_state["sales:chart"] = ChartType.BAR
+    app.run()
+    app.checkbox(key="sales:sort_by_value").check().run()
+    assert not app.exception and not app.error
+    assert len(json.loads(charts_of(app)[0].proto.spec)["encoding"]["y"]["scale"]["domain"]) == 4
+
+
 def test_trim_empty_periods_is_a_chart_format_option(app):
     app.run()
     app.checkbox(key="sales:trim_empty").check().run()   # what it trims: test_charts' fill tests

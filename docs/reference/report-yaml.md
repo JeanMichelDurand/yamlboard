@@ -290,6 +290,7 @@ The view a report opens on.
 | `hide_partial` | boolean | `false` | Leave out the periods the result holds only part of |
 | `empty` | one of [empty cells](#empty-cells) | `gaps` | How the chart shows an empty cell |
 | `trim_empty` | boolean | `false` | The time axis runs from the first period with data to the last, not over the whole range |
+| `sort_by_value` | boolean | `false` | A bar or column chart on a field that is no date: its bars from the highest first measure to the lowest, not in the field's order |
 | `axes` | mapping of one of [axis sides](#axis-sides) to [view.axes.primary, view.axes.secondary](#viewaxes) | none | The format of each value axis, by side |
 | `share` | [view.share](#viewshare) | none | A line over the columns: the share of some values of the split field |
 

@@ -84,6 +84,28 @@ drawn, a line breaks), `zero` (a count or a sum reads 0; an average, min, max or
 `connect` (a line runs from one point to the next). `trim_empty: true` runs the time axis from the first period with
 data to the last. The pivot and the downloads hold the result's rows only.
 
+## Bars by value
+
+`view.sort_by_value: true` orders the bars or columns of a category from the highest to the lowest, by the first measure,
+in place of the field's own order:
+
+```yaml
+view:
+  rows: [region]
+  measures: [{field: amount, aggregation: sum}]
+  chart: bar
+  sort_by_value: true
+```
+
+- With a split, a bar counts for all its parts: their sum for a row count, a count or a sum, else the highest of them.
+- Equal bars keep the field's order. Those with no value go last. Empty values, `(empty)`, are placed by their value as any
+  other.
+- It applies to bar and column charts. Dates keep their order, and a line, an area or a pie is not sorted.
+- On the page, *Sort by value* is in the chart's format, and in a dashboard chart's settings (`settings.sort_by_value`).
+
+A chart whose bars run across (`bar`, `bar-stacked`, `bar-percent`) shows the label of every bar. When its height is too
+small for them, the chart is made taller and scrolls in its place. Past 200 bars, some labels are left out.
+
 ## Axes
 
 `view.axes.primary` and `view.axes.secondary` take `min` and `max`, `log: true`, `units` (`thousands`, `millions`,

@@ -408,6 +408,25 @@ def fill(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Se
     return out
 
 
+def can_sort(report: Report, kind: ChartType, x: str | None) -> bool:
+    """Whether the bars of a ``kind`` chart by field ``x`` can go by value: a date keeps its order."""
+    return kind in BANDED and x in report.field_map and not report.field_map[x].type.temporal
+
+
+def by_value(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
+             fmt: ChartFormat) -> list[str] | None:
+    """The row groups, as text, from the highest ``measure`` to the lowest; None: the chart keeps the field's order.
+    With a split, a row group's value is its parts' sum, or the highest of them for a measure that does not add up (an
+    average, a distinct count). Equal ones stay in the field's order, those with no value go last."""
+    if not fmt.sort_by_value or not can_sort(report, kind, x):
+        return None
+    y = pd.to_numeric(df[measure.alias]).astype(float)
+    groups = y.groupby(df[x], dropna=False, sort=True)  # the field's order, the empty group last
+    whole = groups.sum(min_count=1) if measure.aggregation in SUMMED else groups.max()
+    whole = whole.sort_values(ascending=False, kind="stable", na_position="last")
+    return _text(whole.index.to_series(), False, None).drop_duplicates().tolist()
+
+
 def label_expr(a: AxisDef) -> str | None:
     """The Vega expression of a value axis's labels: in its units, with its decimals, its text before and after;
     None: the axis's own labels."""
@@ -463,10 +482,13 @@ def _positive(values: pd.Series) -> pd.Series:
 
 
 def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded: bool,
-       channel: type[alt.X | alt.Y] = alt.X) -> alt.X | alt.Y:
+       channel: type[alt.X | alt.Y] = alt.X, order: Sequence[str] | None = None) -> alt.X | alt.Y:
     """The row group's channel: a band per value or per period, or a time axis in UTC (not the browser's zone).
-    Every period of the data has its band, an empty one too (Vega-Lite drops a band whose bars have no value)."""
+    Every period of the data has its band, an empty one too (Vega-Lite drops a band whose bars have no value).
+    ``order``: the bands in this order (``by_value``)."""
     field = report.field_map[x]
+    if order is not None:
+        return channel(f"{x}:N", title=field.title, scale=alt.Scale(domain=list(order)))
     if field.type.temporal and not banded:
         axis = alt.Axis(format=AXIS_FORMATS[x_grain], labelAngle=0) if x_grain else alt.Axis()
         if x_grain and data[x].nunique() <= MAX_TICKS:
@@ -492,6 +514,24 @@ def fit_legend(labels: Sequence[str], width: int = LEGEND_WIDTH) -> alt.Legend:
     return alt.Legend(orient="top", title=None, columns=columns, labelLimit=int(longest) + 12)
 
 
+# A chart of bars that run across names one a line. Streamlit's theme writes the labels 12 px high; its axis below and
+# that axis's title take 80 px (Vega-Lite) or 85 (Plotly) of the chart's height (Chromium, 2026-12-30).
+BAR_PX, AXIS_PX, LEGEND_ROW_PX = 14, 85, 22
+MAX_LABELS = 200  # past that, 2,800 px of bars: the chart keeps its height, and leaves labels out
+
+
+def bars_height(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure],
+                color: str | None = None, width: int = LEGEND_WIDTH) -> int | None:
+    """The least height, in pixels, at which every bar of a chart that runs across has its label; None: another chart,
+    or too many bars."""
+    bars = df[x].nunique(dropna=False)
+    if kind not in BARS or bars > MAX_LABELS:
+        return None
+    dim, values = legend(df, kind, report, x, color, measures=measures)
+    rows = -(-len(values) // fit_legend(values, width).columns) if dim else 0
+    return bars * BAR_PX + AXIS_PX + rows * LEGEND_ROW_PX
+
+
 def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
           color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
           colors: Mapping[str, str] | None = None, selectable: bool = False,
@@ -506,17 +546,20 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     """
     measures = _measures(measure)
     fmt = fmt or ChartFormat()
+    order = by_value(df, kind, report, x, measures[0], fmt)
+    if order is not None:  # by its text, as the order names it: ``picked`` reads it back
+        df = df.assign(**{x: _text(df[x], False, None)})
     if several(kind, measures):
-        return _combo(df, kind, report, x, measures, x_grain, colors, selectable, fmt, legend_width)
+        return _combo(df, kind, report, x, measures, x_grain, colors, selectable, fmt, legend_width, order)
     df, line = split_share(df, x)
-    chart = _build(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt, legend_width)
+    chart = _build(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt, legend_width, order)
     if line is not None:
         _, values = legend(df, kind, report, x, color, x_grain, color_grain)
         name, *_ = share_titles(report, measures[0], line)
         widths = [min(len(str(v)) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, name)]
         beside = max(widths[:-1], default=0) * len(values) + widths[-1] <= legend_width
         return _over(chart, line, kind, report, x, measures[0], color, x_grain, selectable, fmt,
-                     "top" if beside else "bottom", legend_width)
+                     "top" if beside else "bottom", legend_width, order)
     if not selectable:
         return chart
     params = [alt.selection_point(name=name, fields=fields, bind="legend") if name == LEGEND
@@ -527,7 +570,7 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
 
 def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
           color: str, x_grain: Grain | None, selectable: bool, fmt: ChartFormat, orient: str,
-          legend_width: int) -> alt.LayerChart:
+          legend_width: int, order: Sequence[str] | None = None) -> alt.LayerChart:
     """The share ``line`` over the columns of ``chart``: on the right, or on the one axis of a 100% chart. Its legend
     is its own (a stroke's), so a click on it is not one on a split value: at ``orient``, under the chart where the
     values' leaves no room beside it (Vega would cut it). The clicks are the columns'."""
@@ -545,7 +588,7 @@ def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report,
         axis, lo, hi = share_axis(fmt.axis(AxisSide.SECONDARY))
         y = alt.Y(f"{LINE}:Q", title=label, scale=alt.Scale(domain=[lo, hi], nice=False),
                   axis=alt.Axis(labelExpr=label_expr(axis), grid=False, orient="right"))
-    category = _x(data, report, x, x_grain, True)
+    category = _x(data, report, x, x_grain, True, order=order)
     over = alt.Chart(data).mark_line(clip=True, strokeWidth=2.5, point={"filled": True, "color": LINE_COLOR, "size": 45}
                                      if len(data) < 60 else False).encode(
         x=category, y=y,
@@ -572,7 +615,7 @@ def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report,
 
 def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure, color: str | None,
            x_grain: Grain | None, color_grain: Grain | None, colors: Mapping[str, str] | None,
-           fmt: ChartFormat, legend_width: int = LEGEND_WIDTH) -> alt.Chart:
+           fmt: ChartFormat, legend_width: int = LEGEND_WIDTH, order: Sequence[str] | None = None) -> alt.Chart:
     fields = report.field_map
     y = measure.alias
     y_title = measure_label(report, measure)
@@ -605,7 +648,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     if (kind.stacked or kind is ChartType.AREA) and color:  # a value's share of its column, bar or period
         base, tooltip = _with_share(base, y, y_title, tooltip, [x])
 
-    x_enc = _x(data, report, x, x_grain, banded, alt.Y if kind in BARS else alt.X)
+    x_enc = _x(data, report, x, x_grain, banded, alt.Y if kind in BARS else alt.X, order)
     stack = "normalize" if percent else (True if kind.stacked else None)
     y_label = f"Share of {y_title[0].lower()}{y_title[1:]}" if percent else y_title
     value = _value(axis, percent)
@@ -633,7 +676,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
 
 def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: list[q.Measure],
            x_grain: Grain | None, colors: Mapping[str, str] | None, selectable: bool,
-           fmt: ChartFormat, legend_width: int = LEGEND_WIDTH) -> alt.LayerChart:
+           fmt: ChartFormat, legend_width: int = LEGEND_WIDTH, order: Sequence[str] | None = None) -> alt.LayerChart:
     """Several measures over ``x``, each a series in one legend: one layer per mark and axis. The measures on the
     secondary axis get their own scale, on the other side; columns of several measures stand side by side, or
     stacked in a stacked chart."""
@@ -659,7 +702,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
             data[VALUE] = data[VALUE].where(~on, _positive(data[VALUE]))
     data[MEASURE] = data[MEASURE].map(names)
 
-    category = _x(data, report, x, x_grain, banded, alt.Y if across else alt.X)
+    category = _x(data, report, x, x_grain, banded, alt.Y if across else alt.X, order)
     x_type = category.shorthand.rsplit(":", 1)[1]
     columns = [names[a] for a, mk in drawn.items() if mk in (ChartType.COLUMN, ChartType.BAR)]
     side_by_side = len(columns) > 1 and not kind.stacked
