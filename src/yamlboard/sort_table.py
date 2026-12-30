@@ -51,8 +51,7 @@ th input { display: block; margin-top: 4px; width: 100%; min-width: 120px; box-s
            background: var(--st-background-color); border: 1px solid var(--st-widget-border-color, #ccc);
            border-radius: 4px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-td a { color: var(--st-link-color, var(--st-primary-color)); text-decoration: none; }
-td a:hover, td a:focus-visible { text-decoration: underline; }
+td a { color: var(--st-link-color, var(--st-primary-color)); text-decoration: underline; }  /* not told by its colour alone */
 td.empty { color: var(--st-gray-color, #999); }
 """
 

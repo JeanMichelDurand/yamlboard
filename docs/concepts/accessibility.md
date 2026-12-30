@@ -45,6 +45,7 @@ the map itself (its table was), the dev app, yamlboard lite, and the page of the
 - A chart had no equivalent but its download, and a Vega chart was named "Vega visualization" (1.1.1).
 - A button with an icon alone was named by it: "filter_alt icon" (4.1.2, 2.4.6).
 - Every page had the same title in the browser (2.4.2).
+- A value that is a link was told from the others by its colour alone, in the detail (1.4.1).
 - Under 4.5:1 (1.4.3): the axes' labels in light, and the green, red, yellow and orange texts of messages in the sidebar; in
   dark, the red and blue ones, and a link in a warning.
 
