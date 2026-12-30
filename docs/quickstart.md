@@ -18,7 +18,7 @@ pip install yamlboard                    # or: uv tool install yamlboard
 ```
 
 Other databases need their driver, an extra of the package: `pip install "yamlboard[postgres]"` (also `snowflake`,
-`oracle`, `mariadb`). No Python? Each [release](https://github.com/JeanMichelDurand/yamlboard/releases) carries a
+`oracle`, `mariadb`, `clickhouse`, `trino`). No Python? Each [release](https://github.com/JeanMichelDurand/yamlboard/releases) carries a
 standalone executable, and there is a [Docker image](how-to/docker.md).
 
 ## 2. Open the dev app on your data

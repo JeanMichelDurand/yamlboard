@@ -375,3 +375,39 @@ def test_the_streamlit_floor_has_the_widget_arguments_the_board_uses():
     assert floor >= (1, 61)
     assert "persist_state" in inspect.signature(st.selectbox).parameters
     assert "horizontal" in inspect.signature(st.container).parameters
+
+
+@pytest.mark.parametrize("name", ["access.yml", "access.yaml"])
+@pytest.mark.parametrize("make", [lambda p: p.mkdir(), lambda p: p.symlink_to(p.parent / "missing")], ids=["folder", "dead link"])
+def test_access_rules_that_are_not_a_file_never_open_the_board(tmp_path, monkeypatch, capsys, name, make):
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board, cli, editing
+
+    shutil.copy(EXAMPLES / "sales.yml", tmp_path)
+    make(tmp_path / name)
+    with pytest.raises(AccessError, match="not a file"):
+        access.load(tmp_path)
+    assert editing.has_access_rules(tmp_path)
+    assert cli.main(["validate", str(tmp_path)]) == 1
+    assert "not a file" in "".join(capsys.readouterr())
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    board._access.clear()
+    page = AppTest.from_file(str(Path(cli.__file__).parent / "app.py"), default_timeout=30).run()
+    assert "it shows nothing" in page.error[0].value
+    assert not page.exception
+    assert not page.title
+
+
+def test_access_rules_in_another_encoding_are_an_error_that_names_the_file(tmp_path):
+    (tmp_path / "access.yml").write_bytes("# r\xe8gles\nproviders: [google]\n".encode("latin-1"))
+    with pytest.raises(AccessError, match="access.yml"):
+        access.load(tmp_path)
+
+
+def test_datasources_in_another_encoding_are_an_error_that_names_the_file(tmp_path):
+    from yamlboard.engine import read_datasources
+
+    (tmp_path / "datasources.yml").write_bytes("# donn\xe9es\ndefault: sqlite://\n".encode("latin-1"))
+    with pytest.raises(ValueError, match="datasources.yml: cannot be read"):
+        read_datasources(tmp_path / "datasources.yml")

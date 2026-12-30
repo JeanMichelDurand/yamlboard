@@ -120,9 +120,19 @@ def test_an_alert_on_a_drafted_report(tmp_path, monkeypatch, capsys):
     assert "High sales" in out and "FR" in out and "DE" not in out
 
 
+def test_redshift_is_not_drafted_as_postgresql():
+    data = manifest(model("m", {"tag": {"data_type": "int"}, "orderDate": {"data_type": "date"}}), adapter="redshift")
+    assert '  "tag",\n  orderDate\n' in dbt.draft(data).reports["m"]["sql"]  # `tag` is a word Redshift reserves
+
+
 def test_adapter_without_median():
     data = manifest(model("m", {"x": {"data_type": "int"}}), adapter="bigquery")
     assert "measures" not in dbt.draft(data).reports["m"]["result_columns"][0]  # ``dialects.as_offered`` trims them
+
+
+def test_clickhouse_quotes_with_backticks():
+    data = manifest(model("m", {"Unit Price": {"data_type": "Float64", "quote": True}}, relation_name="`marts`.`m`"), adapter="clickhouse")
+    assert dbt.draft(data).reports["m"]["sql"] == "SELECT\n  `Unit Price`\nFROM `marts`.`m`\n"
 
 
 def test_existing_files_and_reports_are_kept(tmp_path, capsys):

@@ -2,11 +2,60 @@
 
 ## Unreleased
 
+### Security
+- **An `access.yml` that is not a file opened the board to everyone.** When `access.yml` was a folder (Docker makes one when the
+  file to mount is missing) or a link to nothing, the board took it for no file at all: every report showed, without sign-in and
+  without a warning. The board now shows nothing and says why, and every command that reads the rules stops. Check that yours
+  asks readers to sign in.
+- A password in the address of a proxy, given as an option of a datasource's URL (`https_proxy=http://user:PASSWORD@proxy`), was
+  written in the run log with that URL, and shown by `yamlboard dev`. The option is now `***`. A password that comes from a
+  `${VAR}` was not concerned. If yours was typed there, change it, and clear the old logs.
+
 ### Added
+- **ClickHouse datasource.** `pip install "yamlboard[clickhouse]"` and a `clickhousedb://` URL: filters, periods in UTC,
+  exact medians, row-level security, `timeout` and joined sources, as on the other databases. ClickHouse has no
+  transactions, so give it a read-only account. Tested on ClickHouse 26.8 and 25.8, not on ClickHouse Cloud nor on a cluster.
+  See `docs/how-to/clickhouse.md`.
+- **Trino datasource.** `pip install "yamlboard[trino]"` and a `trino://` URL, with the same filters, UTC periods, exact
+  medians, row-level security, `timeout` and joined sources. Trino commits each statement, so give it a read-only account.
+  Tested on Trino 484 and 443 with the `memory` catalog, not on Hive, Iceberg nor a cluster. See `docs/how-to/trino.md`.
+- **Amazon Redshift datasource.** `pip install "yamlboard[redshift]"` and a `redshift+redshift_connector://` URL. **Never run on
+  Redshift**: written from what its documentation says, checked as text, and its driver tried on PostgreSQL. Tell us what
+  fails. See `docs/how-to/redshift.md`.
+- **Reports on your dbt runs**, `examples/dbt-runs`: what failed and since when, how long the runs take, the slowest models, those
+  slower than usual, and a graph of what depends on what, with a dashboard. They read the files dbt writes, whatever the
+  warehouse. Tested on the files of dbt 1.8 and 1.12. See `docs/how-to/dbt-runs.md`.
+- **Reports on what a data warehouse costs**, `examples/warehouse-costs`, for Snowflake, BigQuery and Databricks: cost per day and
+  per warehouse, idle time, what grew in a week, the costliest queries and people, with a dashboard. **Never run on a real
+  account**: the queries ran on small tables with the documented columns. See `docs/how-to/warehouse-costs.md`.
 - **Which reports are read, and which can go.** `examples/usage`, reports and a dashboard on your board's run log: readings and
   readers per report and per week, reports nobody opened in 90 days, the slowest ones, failures. They show numbers of readers,
   never who, nor a chosen value or the SQL. The log cannot count visits: a reading is one person on one day. See
   `docs/how-to/usage.md`.
+- **Guides to run the board in Databricks and Snowflake**, as a Databricks App and in Snowpark Container Services. Written from the
+  vendors' documentation, **never run there**. See `docs/how-to/databricks-apps.md` and `docs/how-to/snowflake-services.md`.
+- **`yamlboard import metabase|redash`** drafts a report per saved SQL question, from the tool's JSON files. Variables
+  become bound parameters; what cannot be converted (query-builder questions, `[[ ]]` clauses, field filters, SQL or
+  names in a variable) is listed with its reason. See `docs/how-to/import.md`.
+- **Instructions for AI assistants.** `yamlboard assistant --for claude` (or `codex`, `copilot`, `kiro`, `coco`, `coco-workspace`,
+  `genie`) writes into your project how to install yamlboard, connect a database, write reports and dashboards, check them, and move from
+  another BI tool. One text, in the open Agent Skills format; a file you changed is kept. `yamlboard init --for` does it with a new project.
+  Tried with Claude only. See `docs/how-to/ai-assistants.md`.
+- **`yamlboard validate --strict`** also refuses what loads without an error: a key of a report that yamlboard does not know (it
+  names the nearest one), and a dashboard that does not load or whose charts would leave something out. The project of `yamlboard init` uses
+  it in its CI. Without `--strict` nothing changes. See `docs/how-to/ci.md`.
+
+### Changed
+- `yamlboard run` and `dev` start the app 0.9 s sooner, and the command that waits for it takes about 15 MB in place of 215:
+  30 with a `theme.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
+- `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
+
+### Fixed
+- `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
+- A report file that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
+  the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and
+  `yamlboard dev --yaml` on such a file, or one that is not there, say so in one line, as `sql` does of a `-p` or `-r` without `=`.
+  An `access.yml` or a `datasources.yml` that is not in UTF-8 is an error that names the file, not a traceback.
 
 ## 1.12.0 (2026-12-30)
 

@@ -1,4 +1,4 @@
-"""Databricks, BigQuery and SQL Server: no CI job runs them, so their SQL is checked as text, parsed by sqlglot in
+"""Databricks, BigQuery, SQL Server and Redshift: no CI job runs them, so their SQL is checked as text, parsed by sqlglot in
 each database's dialect, and sent through a mocked connection (a fake SQLAlchemy dialect and DB-API driver
 registered under the database's name: no credentials, no network)."""
 
@@ -21,7 +21,7 @@ from yamlboard.schema import Aggregation as A
 from yamlboard.schema import Grain
 
 # yamlboard's dialect name -> sqlglot's
-SQLGLOT = {"databricks": "databricks", "bigquery": "bigquery", "mssql": "tsql"}
+SQLGLOT = {"databricks": "databricks", "bigquery": "bigquery", "mssql": "tsql", "redshift": "redshift"}
 
 
 def test_names_and_fragments():
@@ -76,6 +76,50 @@ def test_a_percentile_is_refused_where_there_is_no_median(tmp_path, name):
     (tmp_path / "datasources.yml").write_text(f'db: "{url}"\n', encoding="utf-8")
     ws = Workspace.open(tmp_path)
     assert f"p90 is not available on {name} (fields v)" in ws.errors["r"]
+
+
+def test_redshift_is_not_quite_postgresql():
+    d = for_name("redshift")
+    assert d.ref("tag") == '"tag"' and d.ref("orderDate") == "orderDate" and d.ref("Top") == "Top"
+    assert d.aggregate(A.AVG, "x") == "avg(CAST(x AS DOUBLE PRECISION))" and d.aggregate(A.SUM, "x") == "sum(x)"
+    for made, share in ((d.median("x"), 0.5), (d.aggregate(A.P95, "x"), 0.95)):
+        assert made == f"percentile_cont({share}) WITHIN GROUP (ORDER BY CAST(x AS DOUBLE PRECISION))"
+    assert d.contains("x", ":p") == "CAST(x AS VARCHAR(65535)) ILIKE :p"  # VARCHAR alone would cut at 256
+    assert "svv_tables" in d.tables_sql() and "svv_columns" in d.columns_sql()
+
+
+def test_a_percent_sign_reaches_redshift_once():
+    """SQLAlchemy doubles each one; the driver halves those outside literals, quoted names and comments only."""
+    sql = """SELECT '100%%', 'it''s %%s', "rate %%", a %% 2, %s -- 5%%\nFROM t"""
+    assert for_name("redshift").placeholders(sql, {})[0] == """SELECT '100%', 'it''s %s', "rate %", a %% 2, %s -- 5%\nFROM t"""
+
+
+def test_redshifts_error_is_its_message():
+    error = Exception({"S": "ERROR", "C": "42P01", "M": 'relation "nowhere" does not exist'})
+    assert yb_engine.error_text(error) == 'relation "nowhere" does not exist'
+
+
+def test_the_log_keeps_redshifts_code_not_its_message():
+    error = Exception({"S": "ERROR", "C": "22P02", "M": "invalid input syntax for integer: \"O'Ne"})
+    there = types.SimpleNamespace(dialect=types.SimpleNamespace(name="redshift"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(yb_engine, "_HOLDS_READER", ())
+        assert yb_engine._for_log(error, there, {"yb_r_m_0": "O'Neil"}).startswith("redshift error Exception 22P02. Its text is left out")
+        assert "invalid input syntax" in yb_engine._for_log(error, there, {})
+    assert for_name("redshift").error_codes(Exception({"C": "O'Neil"})) == [] == for_name("redshift").error_codes(Exception())
+
+
+@pytest.mark.parametrize(("current", "sets"), [("0", True), ("10000", False), ("60000", True), ("10s", False), ("2min", True)])
+def test_redshifts_lower_limit_is_left_alone(current, sets):
+    sent = []
+
+    class Cursor(_Cursor):
+        def execute(self, sql, params=None):
+            sent.append(sql)
+            self.description, self._rows = (([("statement_timeout",)], [(current,)]) if sql.startswith("SHOW") else (None, []))
+
+    for_name("redshift").limit_connection(types.SimpleNamespace(cursor=lambda: Cursor([])), 30)
+    assert sent == ["SHOW statement_timeout", *(["SET statement_timeout TO 30000"] if sets else [])]
 
 
 def _statements(name: str) -> list[q.Statement]:
@@ -236,7 +280,8 @@ def fake_database(monkeypatch):
     yb_engine._engine.cache_clear()
 
 
-@pytest.mark.parametrize("name, utc", [("databricks", "SET TIME ZONE 'UTC'"), ("bigquery", None), ("mssql", None)])
+@pytest.mark.parametrize("name, utc", [("databricks", "SET TIME ZONE 'UTC'"), ("bigquery", None), ("mssql", None),
+                                       ("redshift", "SET timezone TO 'UTC'")])
 def test_a_statement_through_a_mocked_connection(fake_database, name, utc):
     log = fake_database(name)
     engine = engine_for(f"{name}+fake://user:secret@host/db")
@@ -254,6 +299,7 @@ def test_a_statement_through_a_mocked_connection(fake_database, name, utc):
         assert sent[at + 1] == "commit" and at < next(i for i, s in enumerate(sent) if "FROM (" in s)
     else:
         assert not any(s.upper().startswith(("SET ", "ALTER ")) for s in sent)
+    assert ("SET enable_case_sensitive_identifier TO true" in sent) is (name == "redshift")
     report_sql = next((s, b) for s, b in log if "FROM (" in s)
     t = report_sql[1].pop("yb_t")
     assert report_sql[1] == {"since": date(2026, 1, 1)}

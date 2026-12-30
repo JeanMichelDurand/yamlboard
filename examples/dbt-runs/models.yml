@@ -1,0 +1,40 @@
+id: dbt_models
+title: Time per model
+description: How long each model, seed, snapshot and test took in each run, and which ones got slower
+tags: [dbt]
+sql: |
+  select run_at, name, kind, target, status, seconds, rows_affected, usual_seconds,
+    seconds - usual_seconds as extra_seconds,
+    case when usual_seconds is null then 'Too few runs' when seconds > 1.5 * usual_seconds and seconds - usual_seconds > 5 then 'Slower'
+         else 'As usual' end as pace,
+    nth = 1 as last_run
+  from (
+    select r.*, row_number() over (partition by node, target order by run_at desc) as nth,
+      -- the median of the runs before it, 20 at most, once there are five
+      case when count(*) over earlier >= 5 then median(seconds) over earlier end as usual_seconds
+    from ({{ snippet('results') }}) r
+    where status not in ('skipped', 'error')
+    window earlier as (partition by node, target order by run_at rows between 20 preceding and 1 preceding)
+  ) t
+result_columns:
+  - {name: name, label: Name, filterable: true, groupable: true}
+  - {name: kind, label: Kind, filterable: true, groupable: true}
+  - {name: run_at, label: Run ended at, type: timestamp, filterable: true, groupable: true, grains: [day, week, month]}
+  - {name: seconds, label: Seconds, type: number, filterable: true, measures: [median, avg, max, sum]}
+  - {name: usual_seconds, label: Usual seconds, type: number, filterable: true, measures: [max]}
+  - {name: extra_seconds, label: Seconds above usual, type: number, filterable: true, measures: [max]}
+  - {name: pace, label: Pace, filterable: true, groupable: true, colors: {As usual: "#7a8794", Slower: "#c02800", Too few runs: "#b8c0c8"}}
+  - {name: rows_affected, label: Rows written, type: integer, filterable: true, measures: [max, sum]}
+  - {name: last_run, label: Last run, type: boolean, filterable: true}
+  - {name: target, label: Target, filterable: true, groupable: true}
+  - {name: status, label: Status, filterable: true, groupable: true}
+view:
+  rows: [name]
+  chart: bar
+  sort_by_value: true
+  measures: [{field: seconds, aggregation: median}]
+  filters: [{field: kind, values: [model]}]
+readme: |
+  <p>One row per node and run. <b>Usual</b> is the median of the 20 runs before; <b>Slower</b> is half as much again, and five
+  seconds at least. Group on <i>Run ended at</i> to see a model grow. Models that failed or were skipped are left out: their time
+  says nothing. Not every adapter gives <i>Rows written</i>, and none does for a view.</p>

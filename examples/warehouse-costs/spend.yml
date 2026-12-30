@@ -1,0 +1,31 @@
+id: cost_spend
+title: What we spend
+description: The cost of each day, by service and by warehouse, and the part paid while nothing ran
+tags: [costs]
+parameters:
+  - {name: start, label: From, type: date, required: true}
+  - {name: end, label: To, type: date, required: true}
+ranges:
+  - {start: start, end: end}
+rules:
+  - {param: start, other: end, rule: max_days, value: 366}
+sources: shared
+sql: select day, service, resource, units, cost, idle_cost from spend
+result_columns:
+  - {name: day, label: Day, type: date, filterable: true, groupable: true, grains: [day, week, month]}
+  - {name: service, label: Service, filterable: true, groupable: true}
+  - {name: resource, label: Warehouse, filterable: true, groupable: true}
+  - {name: cost, label: Cost, type: number, filterable: true, measures: [sum]}
+  - {name: idle_cost, label: Idle cost, type: number, filterable: true, measures: [sum]}
+  - {name: units, label: Units, type: number, filterable: true, measures: [sum]}
+view:
+  rows: [day]
+  columns: [resource]
+  chart: column-stacked
+  measures: [{field: cost, aggregation: sum}]
+  axes:
+    primary: {decimals: 0}
+readme: |
+  <p>One row per day, service and warehouse. <b>Idle cost</b> is what was paid for a warehouse while no query ran on it: a shorter
+  auto-suspend, or one warehouse for two teams, brings it down. Only Snowflake tells it. <b>Units</b> are what the warehouse
+  counts: credits, TiB read, DBU.</p>

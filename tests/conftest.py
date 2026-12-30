@@ -19,6 +19,8 @@ DB_URLS = {"postgres": "YAMLBOARD_TEST_PG_URL", "mariadb": "YAMLBOARD_TEST_MARIA
            "oracle": "YAMLBOARD_TEST_ORACLE_URL", "snowflake": "YAMLBOARD_TEST_SNOWFLAKE_URL",
            "timescale": "YAMLBOARD_TEST_TIMESCALE_URL",
            "influxdb3": "YAMLBOARD_TEST_INFLUXDB3_URL", "influxdb2": "YAMLBOARD_TEST_INFLUXDB2_URL",
+           "clickhouse": "YAMLBOARD_TEST_CLICKHOUSE_URL",
+           "trino": "YAMLBOARD_TEST_TRINO_URL",
            "replicas": "YAMLBOARD_TEST_REPLICAS_URL"}  # not a database: two boards and a proxy, tests/test_replicas.py
 # ``@pytest.mark.browser``: the test drives a browser with Playwright, and runs only when this names one (chromium,
 # firefox, webkit). ``browser`` in YAMLBOARD_TEST_REQUIRE does as for a database.

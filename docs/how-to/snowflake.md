@@ -20,6 +20,8 @@ The URL is `account/database/schema`, with the warehouse and role as query param
 - a key pair: `?private_key_file=…`;
 - single sign-on: `?authenticator=externalbrowser`.
 
+To run the board itself in Snowflake, see [Run in Snowflake](snowflake-services.md).
+
 Use a role that can only `select`, on a small warehouse set to suspend itself.
 
 Unquoted names fold to upper case in Snowflake. A field `name` still matches its column ignoring case, so

@@ -1,4 +1,4 @@
-/* The board's colours (cli.THEME): navy for what is selected, blue-grey for the side panels. */
+/* The board's colours (names.OWN_THEME): navy for what is selected, blue-grey for the side panels. */
 :root {
   --md-primary-fg-color: #174D98;
   --md-primary-fg-color--light: #2a78d6;

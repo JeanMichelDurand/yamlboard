@@ -1,6 +1,6 @@
 ---
 title: "Datasources"
-description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite: datasources.yml, SQLAlchemy URLs, drivers and what differs between databases."
+description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino and SQLite: datasources.yml, SQLAlchemy URLs, drivers and what differs between databases."
 ---
 
 # Datasources
@@ -19,9 +19,12 @@ pg: "postgresql+psycopg://reporting:${PGPASSWORD}@db:5432/warehouse"
 sf: "snowflake://reporting:${SF_PASSWORD}@myorg-myaccount/SALES/PUBLIC?warehouse=REPORTING_WH&role=REPORTER"
 dbx: "databricks://token:${DATABRICKS_TOKEN}@adb-123.7.azuredatabricks.net?http_path=/sql/1.0/warehouses/abc&catalog=sales&schema=reporting"
 bq: "bigquery://my-project/sales"
+rs: "redshift+redshift_connector://reporting:${REDSHIFT_PASSWORD}@my-cluster.abc123.eu-west-1.redshift.amazonaws.com:5439/dev"
 sqlsrv: "mssql+pyodbc://reporting:${MSSQL_PASSWORD}@db:1433/warehouse?driver=ODBC+Driver+18+for+SQL+Server"
 ora: "oracle+oracledb://reporting:${ORA_PASSWORD}@db:1521/?service_name=ORCLPDB1"
 maria: "mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/warehouse"   # mysql+pymysql:// for MySQL
+ch: "clickhousedb://reporting:${CLICKHOUSE_PASSWORD}@clickhouse:8123/sales"
+trino: "trino://reporting:${TRINO_PASSWORD}@trino.example.com:443/hive/sales"
 lite: "sqlite:///data/app.sqlite"
 ```
 
@@ -70,7 +73,7 @@ crm:
 ## Databases
 
 Each database but DuckDB and SQLite needs its driver, an extra of the package. Connect with a **read-only
-account**: yamlboard rolls back every transaction, but the report SQL runs as written.
+account**: yamlboard rolls back every statement, except on ClickHouse and Trino, which commit each one, and the report SQL runs as written.
 
 | Database | Extra | How-to | What differs | Tested on |
 |---|---|---|---|---|
@@ -79,9 +82,12 @@ account**: yamlboard rolls back every transaction, but the report SQL runs as wr
 | Snowflake | `snowflake` | [Snowflake](../how-to/snowflake.md) | Unquoted names fold to upper case | **Not on a real account**: SQL checked as text |
 | Databricks SQL | `databricks` | [Databricks SQL](../how-to/databricks.md) | Unity Catalog | **Not on a real account**: text and a mocked connection |
 | BigQuery | `bigquery` | [BigQuery](../how-to/bigquery.md) | No `median`; grains are UTC timestamps | **Not on a real account**: text and a mocked connection |
+| Amazon Redshift | `redshift` | [Amazon Redshift](../how-to/redshift.md) | One `median` a query | **Not on a real service**: text, a mocked connection, and the driver on PostgreSQL |
 | SQL Server, Azure SQL | `mssql` | [SQL Server and Azure SQL](../how-to/sql-server.md) | 2022 or later; no `median`; no `WITH` in the report SQL | **Not on a real server**: text and a mocked connection |
 | Oracle | `oracle` | [Oracle](../how-to/oracle.md) | 12c or later; unquoted names fold to upper case | Real, in CI: 23ai Free. Not on 19c |
 | MariaDB, MySQL | `mariadb` | [MariaDB and MySQL](../how-to/mariadb.md) | No `median` | Real, in CI: MariaDB 11.4, MySQL 8.4 |
+| ClickHouse | `clickhouse` | [ClickHouse](../how-to/clickhouse.md) | No transactions: the account must be read-only | Real, in CI: 26.8. Not on ClickHouse Cloud or a cluster |
+| Trino | `trino` | [Trino](../how-to/trino.md) | Each statement is committed: the account must be read-only | Real, in CI: 484, its `memory` catalog. Not on Hive, Iceberg or a cluster |
 | SQLite | none | [SQLite](../how-to/sqlite.md) | Dates are text; `median` needs SQLite 3.47 | Real, in CI |
 | Excel (.xlsx) | none | [Excel workbooks](../how-to/excel.md) | `excel:///path/book.xlsx`: a table per sheet, read as DuckDB does | Real, in CI |
 | REST APIs | none | [REST APIs](../how-to/rest-api.md), [ServiceNow](../how-to/servicenow.md), [GraphQL](../how-to/graphql.md) | An entry with `api`, read through `sources` | **Not on a real service**: a stand-in server |
@@ -91,7 +97,7 @@ A report can also [join several datasources](../how-to/join-datasources.md): a q
 
 A new database means one small class in `dialects.py`, the SQL fragments that differ.
 
-PostgreSQL, MySQL, MariaDB, Oracle and SQL Server connections stay open between queries. Each is checked before it is used
+PostgreSQL, MySQL, MariaDB, Oracle, SQL Server and Redshift connections stay open between queries. Each is checked before it is used
 again, one round trip to the server, and opened anew if the server closed it. A query cut while it runs fails, and is
 not run twice.
 

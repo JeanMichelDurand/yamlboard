@@ -1,0 +1,64 @@
+# The conda-forge recipe, filled in by packaging/make_packages.py: the version, the sha256 and the dependencies, which are
+# pyproject.toml's. It is not a valid recipe before. The lines below are what the result holds.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/prefix-dev/recipe-format/main/schema.json
+schema_version: 1
+
+context:
+  version: "@VERSION@"
+
+package:
+  name: yamlboard
+  version: ${{ version }}
+
+source:
+  url: https://pypi.org/packages/source/y/yamlboard/yamlboard-${{ version }}.tar.gz
+  sha256: @SHA256@
+
+build:
+  number: 0
+  noarch: python
+  script: ${{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
+  python:
+    entry_points:
+      - yamlboard = yamlboard.cli:main
+
+requirements:
+  host:
+    - python ${{ python_min }}.*
+    - hatchling
+    - pip
+  run:
+    - python >=${{ python_min }}
+    - @DEPENDENCIES@
+
+tests:
+  - python:
+      imports:
+        - yamlboard
+        - yamlboard.cli
+      python_version:
+        - ${{ python_min }}.*
+        - "*"
+      pip_check: true
+  - script:
+      - yamlboard --version
+      - yamlboard init project
+      - yamlboard validate project
+      - yamlboard check project
+
+about:
+  homepage: https://github.com/JeanMichelDurand/yamlboard
+  documentation: https://jeanmicheldurand.github.io/yamlboard/docs/
+  repository: https://github.com/JeanMichelDurand/yamlboard
+  license: MIT
+  license_file: LICENSE
+  summary: "@SUMMARY@"
+  description: |
+    A report is a YAML file: a SQL query and, per result column, what a reader may do with it. yamlboard serves
+    those reports as a Streamlit board. DuckDB and SQLite work as installed; for another database, add its driver:
+    psycopg (PostgreSQL), oracledb, pymysql (MySQL, MariaDB), pyodbc (SQL Server), snowflake-sqlalchemy,
+    databricks-sqlalchemy or sqlalchemy-bigquery.
+
+extra:
+  recipe-maintainers:
+    - JeanMichelDurand
