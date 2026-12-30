@@ -50,6 +50,7 @@ from yamlboard.board import (
     fetch,
     hidden_reports,
     reader_values,
+    refused_dashboard,
     resolved_columns,
     shown_errors,
     workspace,
@@ -99,6 +100,9 @@ if editing.enabled():  # whoever edits the files reads them: a chart left out he
     hidden = set()
 # A dashboard drawing only such reports is not listed: it would show its name and an empty grid.
 by_label = {d.label: d for d in found if not d.cells or any(c.report not in hidden for c in d.cells)}
+for d in found:
+    if d.label not in by_label and d.label == st.query_params.get("dashboard"):
+        refused_dashboard(d.label)
 state = st.session_state
 
 
@@ -434,7 +438,9 @@ def values_of(name: str) -> list[Any]:
                                      [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
                                      limit=VALUES_LIMIT,
                                      columns_map=resolved_columns(place, report.model_dump_json(), params))
-            found |= {v for v in fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist() if not pd.isna(v)}
+            with logs.context(report=report.id, dashboard=dashboard.name):
+                values = fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist()
+            found |= {v for v in values if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
             continue
     found |= set(state.get(P + f"var:{name}") or ())  # a value picked stays, though no longer in the data

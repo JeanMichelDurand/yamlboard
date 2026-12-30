@@ -57,7 +57,7 @@ the reader saw, which can quote what they typed.
 | `sign_in` `refused` | `access.yml` keeps out a reader the provider signed in: `tenant` (another organisation), `account` (not in `allow`), `no_identity` (no address the provider vouches for) |
 | `sign_out` | The reader presses *Sign out* |
 | `read` `ok` | A result is about to be shown. Once a tab for the same result: a click that shows it again adds nothing, new rows do. A view that asks the database several things (its rows, their count, the dates they span) adds a line for each |
-| `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in), or no report at all (`unknown_report`, with `report` at `null`: the address is the reader's text, and is not copied); or asks for something the report does not allow (`request`) |
+| `read` `refused` | An address names a report that the reader may not see (`rights`, or `reader_values` when nobody is signed in), a dashboard that draws only such reports (the same codes, with its name in `dashboard`), or no report at all (`unknown_report`, with `report` at `null`: the address is the reader's text, and is not copied); or asks for something the report does not allow (`request`) |
 | `read` `failed` | The `database` failed |
 | `export` `ok` | A file is built, just before the browser gets it or `yamlboard export` writes it |
 | `export` `refused`, `failed` | `yamlboard export` only: `rights`, `reader_values`; `configuration`, `database`, `write`, `error` |

@@ -297,6 +297,32 @@ def test_a_dashboard_s_reads_name_it(board, trail):
     assert len({e["session"] for e in events(trail)}) == 1
 
 
+def test_a_dashboard_of_hidden_reports_named_in_an_address_is_a_refusal(board, trail, folder):
+    (folder / "dashboards" / "hidden.json").write_text(json.dumps(
+        {"yamlboard_dashboard": 1, "name": "Hidden", "cells": [{"report": "ash-activity", "view": {"chart": "line"}}]}))
+    at = board(BOB)
+    at.query_params["dashboard"] = "Hidden"
+    at.switch_page("board_pages/dashboard.py").run()
+    assert not at.exception
+    refused = [e for e in events(trail) if e["outcome"] == "refused"]
+    assert [(e["report"], e["dashboard"], e["reason"], e["sub"]) for e in refused] == [(None, "Hidden", "rights", "bob-1")]
+
+
+def test_a_variable_s_values_name_their_report_and_dashboard(board, trail, folder):
+    for path in (folder / "dashboards").glob("*.json"):
+        path.unlink()
+    (folder / "dashboards" / "v.json").write_text(json.dumps(
+        {"yamlboard_dashboard": 1, "name": "V", "variables": [{"field": "region"}],
+         "cells": [{"report": "sales", "view": {"chart": "line"}}]}))
+    at = board(BOB)
+    trail.unlink()
+    at.switch_page("board_pages/dashboard.py").run()
+    assert not at.exception
+    reads = events(trail)
+    assert None in {e["view"] for e in reads}, reads
+    assert {(e["report"], e["dashboard"]) for e in reads} == {("sales", "V")}
+
+
 def test_nothing_is_shown_that_cannot_be_recorded(board, trail, monkeypatch):
     real = audit.write
 

@@ -154,6 +154,12 @@ def audited(event: str, outcome: str = "ok", key: tuple = (), **known: Any) -> N
         seen.add(once)  # after: one that could not be written is tried again
 
 
+def refused_dashboard(name: str) -> None:
+    """An address naming a dashboard that is not listed. The page opens another one, so this need not stop it."""
+    with contextlib.suppress(NotAudited), logged_reader():
+        audited("read", "refused", dashboard=name, reason="rights" if RIGHTS in st.session_state else "reader_values")
+
+
 def _refused_request(e: q.NotAllowed) -> None:
     """A request the report does not allow. Nothing is shown, so a trail that cannot be written changes nothing."""
     if not isinstance(e, NotAudited):
