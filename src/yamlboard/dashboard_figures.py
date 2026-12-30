@@ -11,8 +11,10 @@ Pure: no Streamlit.
 from __future__ import annotations
 
 import logging
+import traceback
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -99,6 +101,7 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
     title = cell.title or (report.title if report else cell.report) or "Chart"
     if report is None or not report.active or cell.error:
         return Panel(title, note="This chart cannot be shown.", failed=True)
+    opened = False
     try:
         plan = dashboards.plan(cell, report, cell.settings.over(d.settings), d.variables)
         params = q.coerce_parameters(report, plan.raw_params, values)
@@ -109,7 +112,10 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
             what = {"Map": "map", "Gantt": "schedule", "Graph": "graph"}[plan.mode]
             return Panel(title, about, note=f"This {what} shows on the board only.")
         with logs.context(report=report.id, view="Dashboard", dashboard=d.label):
-            return _table(title, about, report, plan, params, ws, read)
+            place = q.place(report, ws.url(report), params)
+            dialect = dialect_of(engine_at(place))
+            opened = True
+            return _table(title, about, report, plan, params, place, dialect, ws, read)
     except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch) as e:
         log.warning("report %s of the dashboard %s: %s", report.id, d.label, e)
         return Panel(title, note="This chart cannot be shown.", failed=True)
@@ -118,16 +124,18 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
         log.warning("report %s of the dashboard %s: %s, run %s", report.id, d.label, type(e).__name__, getattr(e, "run_id", "-"))
         return Panel(title, note="This chart could not be read from its database.", failed=True)
     except Exception as e:  # noqa: BLE001 — a datasource that cannot be opened (a variable not set, a driver missing) is this chart's
-        # An error met while reading rows can quote one: only what comes before any run is written.
-        said = f"{type(e).__name__}, run {e.run_id}" if hasattr(e, "run_id") else redact(error_text(e))
+        # An error met while reading rows, or while computing with them, can quote one: its text is written only when
+        # the datasource was not open yet, else where it was.
+        at = traceback.extract_tb(e.__traceback__)[-1]
+        said = (f"{type(e).__name__}, run {e.run_id}" if hasattr(e, "run_id") else
+                f"{type(e).__name__} at {Path(at.filename).name}:{at.lineno}" if opened else redact(error_text(e)))
         log.warning("report %s of the dashboard %s: %s", report.id, d.label, said)
         return Panel(title, note="This chart could not be read from its database.", failed=True)
 
 
-def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str, Any], ws: Workspace,
-           read: Reads) -> Panel:
-    place = q.place(report, ws.url(report), params)
-    dialect, cmap = dialect_of(engine_at(place)), read.columns(place, report, params)
+def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str, Any], place: q.Place, dialect: Dialect,
+           ws: Workspace, read: Reads) -> Panel:
+    cmap = read.columns(place, report, params)
     rows, columns = plan.groups()
     noted = _Noted(read)
     df = noted(place, q.aggregate(report, dialect, params, plan.filters, rows, columns, plan.shown[:1] if plan.kept else

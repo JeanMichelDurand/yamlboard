@@ -589,7 +589,7 @@ def test_a_row_level_value_is_not_in_the_output_of_a_query_that_fails(world, smt
     said = "".join(capfd.readouterr())
     assert "could not be read" in said and "North" not in said
     logged = (world.folder.parent / "logs" / "yamlboard-send.log").read_text()
-    assert "failed after" in logged and "cannot read <reader value>" in logged and "North" not in logged
+    assert "failed after" in logged and "Its text is left out" in logged and "North" not in logged
 
 
 @pg
