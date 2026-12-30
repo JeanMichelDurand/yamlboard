@@ -167,9 +167,13 @@ def test_a_parameter_the_query_does_not_use_is_refused(aql):
         Request(aql=aql, params=params)
 
 
+LIMITED = "FOR s IN service FILTER s.tags ANY == @a // one is enough.\n LIMIT @a, @a RETURN s"
 # ArangoDB 3.11 and 3.12 take the name of a graph or of an edge collection from @a for each one (test_real_named_by_a_value).
 NAMED = [
     ("FOR v IN 1 OUTBOUND 'service/shop' GRAPH @a RETURN v", "g"), ("FOR v IN 1 OUTBOUND 'service/shop' graph/* */@a RETURN v", "g"),
+    ("FOR v IN 1 OUTBOUND 'service/shop' // all of it.\n GRAPH @a RETURN v", "g"),
+    ("FOR v IN 1..2 // up to two.\n OUTBOUND 'service/shop' @a RETURN v", "calls"),
+    ("FOR v IN 1..2 /* up to two. */ OUTBOUND 'service/shop' @a RETURN v", "calls"),
     ("FOR v IN 1 OUTBOUND 'service/shop' @a RETURN v", "calls"), ("FOR v IN 1..2 ANY @s calls, @a RETURN v", "calls"),
     ("FOR v IN 1..1 OUTBOUND CONCAT('service/', 'shop') @a RETURN v", "calls"),
     ("FOR s IN service FOR v IN 1 OUTBOUND s._id @a RETURN v", "calls"),
@@ -189,6 +193,7 @@ def test_a_value_does_not_choose_what_is_read(aql):
     "FOR v IN 1 OUTBOUND CONCAT('service/', @a) calls OPTIONS {order: @a} LIMIT @a, @a RETURN DISTINCT @a",
     "FOR v IN OUTBOUND SHORTEST_PATH @a TO @a calls RETURN v", "FOR v IN 1 OUTBOUND (FOR s IN service FILTER s.x == @a RETURN s)[0] calls RETURN v",
     "FOR s IN service FILTER s.tags ANY == @a && s.graph != @a RETURN [s.outbound, @a, s.`GRAPH`, @a]",
+    LIMITED, "FOR s IN service FILTER s./* the edge. */graph != @a && s . // its own.\n outbound == @a RETURN s",
     "FOR s IN service FILTER s.x IN @a OR s.y LIKE @a SORT s.any DESC, @a RETURN s[@a]",
     "FOR v IN 1 OUTBOUND @a `calls`, 'other' /* , @b */ LET n = @a RETURN n"])
 def test_a_value_beside_the_names(aql):
@@ -457,6 +462,13 @@ def test_real_named_by_a_value(real):
             assert json.loads(call(real, "POST", "/_api/cursor", {"query": aql, "bindVars": params}))["result"], aql
     finally:
         call(real, "DELETE", "/_api/gharial/g")
+
+
+@pytest.mark.db("arangodb")
+def test_real_comment_before_a_keyword(real):
+    aql = LIMITED.replace("s.tags ANY == @a", "[s.team] ANY == @t").replace("LIMIT @a, @a", "SORT s.name LIMIT @a, @b")
+    rows = real_ask(real, aql, {"t": "web", "a": 1, "b": 1}, fields={"name": "name"})
+    assert rows == [{"name": "shop"}]
 
 
 @pytest.mark.db("arangodb")

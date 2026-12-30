@@ -132,6 +132,9 @@ APOC_FETCHES = [
     "CALL apoc.cypher.run('LOAD CSV FROM $u AS l RETURN l', {u: $a}) YIELD value RETURN value",
     "CALL apoc.cypher.run('LOAD CSV FROM u AS l RETURN l', {u: $a}) YIELD value RETURN value",
     "CALL apoc.cypher.run('LOAD\\nCSV\\tFROM u AS l RETURN l', {u: $a}) YIELD value RETURN value",
+    "CALL apoc.cypher.run('LO\\\\u0041D CSV FROM x AS l RETURN l', {x: $a}) YIELD value RETURN value",
+    "CALL apoc.cypher.run('LO\\u005cu0041D CSV FROM x AS l RETURN l', {x: $a}) YIELD value RETURN value",
+    "CALL apoc.cypher.run('CALL apoc.cypher.run(\\'LO\\\\\\\\u0041D CSV FROM x AS l RETURN l\\', {x: $x}) YIELD value RETURN value', {x: $a})",
     "CALL apoc.when(true, 'LOAD CSV FROM $u AS l RETURN l', '', {u: $a}) YIELD value RETURN value"]
 
 
@@ -143,12 +146,26 @@ def test_a_value_does_not_choose_what_the_server_fetches(cypher):
 
 @pytest.mark.parametrize("cypher", [
     "LOAD CSV FROM 'file:///a.csv' AS l WITH l WHERE l[0] = $a RETURN l",
+    "LOAD CSV WITH HEADERS FROM ( 'file:///a.csv' ) AS l WITH l WHERE l.a = $a RETURN l",
     "CALL apoc.load.jsonParams('https://example.com/', {}, $a) YIELD value RETURN value",
     'CALL `apoc`.load.json("https://example.com/\\"x\\"") YIELD value WHERE value.a = $a RETURN value',
     "CALL apoc.cypher.run('MATCH (s) WHERE s.a = $b RETURN s', {b: $a}) YIELD value RETURN value",
     "MATCH (s) WHERE s.name IN ['LOAD CSV FROM u', 'apoc.load.json(u)', $a] RETURN s.load AS csv // LOAD CSV FROM $a"])
 def test_a_value_beside_a_fixed_address(cypher):
     assert Request(cypher=cypher, params={"a": ":a"}).parameters == {"a"}
+
+
+@pytest.mark.parametrize(("args", "good"), [
+    ("'key', 'select a from t where b = ?', [$a]", True), ("'key', 'table'", True), ("'key', $a", False), ("'key', 'select ' + $a", False),
+    ("'key', q, [$a]", False), ("$a, 'select 1'", False), ("'key'", False)])
+@pytest.mark.parametrize("name", ["apoc.load.jdbc", "apoc.load.jdbcUpdate", "apoc.load.`jdbcParams`", "apoc . load . jdbc "])
+def test_a_value_is_not_the_sql_of_another_database(name, args, good):
+    cypher = f"WITH $a AS q CALL {name}({args}) YIELD row RETURN row"
+    if good:
+        assert Request(cypher=cypher, params={"a": ":a"}).parameters == {"a"}
+    else:
+        with pytest.raises(ValidationError, match="must not choose what the server fetches"):
+            Request(cypher=cypher, params={"a": ":a"})
 
 
 def test_without_a_parameter_the_author_writes_what_they_want():

@@ -26,8 +26,10 @@ _NOT_CODE = re.compile(r"""(?P<text>'(?:[^'\\]|\\.)*' | "(?:[^"\\]|\\.)*") | `(?
 _PARAMETER = re.compile(r"\$\s*([^\W\d]\w*)")
 # What has the server fetch an address or read a file, and what takes a query as a text: read access lets both through.
 # `right` when the address, or the query, is one text of the query (a number between quotes: ``_code``).
-_LOAD_CSV = re.compile(r"\bLOAD\s+CSV\b(?P<right>(?:\s+WITH\s+HEADERS)?\s+FROM\s*'\d+'\s*AS\b)?", re.IGNORECASE)
-_APOC = re.compile(r"\bapoc\s*\.\s*(?P<which>load|cypher)\b(?:\s*\.\s*\w+)*(?P<right>\s*\(\s*'\d+'\s*[,)])?", re.IGNORECASE)
+_LOAD_CSV = re.compile(r"\bLOAD\s+CSV\b(?P<right>(?:\s+WITH\s+HEADERS)?\s+FROM\s*(?:'\d+'|\(\s*'\d+'\s*\))\s*AS\b)?", re.IGNORECASE)
+# apoc.load.jdbc takes the SQL second: it is no value either.
+_APOC = re.compile(r"""\bapoc\s*\.\s*(?P<which>load|cypher)\b (?:\s*\.\s*(?P<sql>jdbc)?\w*)*
+                       (?P<right>\s*\(\s*'\d+'\s* (?(sql),\s*'\d+'\s*) [,)])?""", re.IGNORECASE | re.VERBOSE)
 _LONGITUDE_LATITUDE = (4326, 4979)  # WGS 84, without and with a height
 _POINT = re.compile(r"SRID=([0-9]+);\s*POINT(?: Z)?\s*\(([^()]*)\)")
 _MOMENT = re.compile(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(:\d\d)?(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d(?::\d\d)?)?", re.ASCII)
@@ -42,9 +44,7 @@ def parameters(cypher: str) -> set[str]:
     """The names of the parameters the statement uses, ``$name``: not those in its texts, quoted names and comments.
     ``ValueError`` when it has one and a value could choose the address of a ``LOAD CSV`` or an ``apoc.load``, or the query of
     an ``apoc.cypher``: a value reaches them through a variable or a function too, so each must be one text of the query."""
-    # 5.26 and 2026.11 read `\u0061poc` as `apoc`, and `\u0027` as the end of a text. As written too, for a version that does not.
-    for said in {cypher, _spelt(cypher, r""), _spelt(cypher, r"(?<!\\)")}:
-        _check_fetches(said, "$" in _code(said)[0])
+    _check_fetches(cypher)
     return set(_PARAMETER.findall(_code(cypher)[0]))
 
 
@@ -56,9 +56,12 @@ def _code(cypher: str) -> tuple[str, list[str]]:
     """The statement without its comments, its quoted names bare, and in place of each text its number in the list."""
     texts: list[str] = []
 
+    def plain(m: re.Match[str]) -> str:  # `\\u` stays: a text that is run as a query is read again
+        return " " if m[1] in "ntrbf" else m[0] if m[1] == "u" else m[1]
+
     def bare(m: re.Match[str]) -> str:
         if m["text"] is not None:
-            texts.append(re.sub(r"\\(.)", lambda e: " " if e[1] in "ntrbf" else e[1], m["text"][1:-1], flags=re.DOTALL))
+            texts.append(re.sub(r"\\(.)", plain, m["text"][1:-1], flags=re.DOTALL))
             return f"'{len(texts) - 1}'"
         if m["name"] is not None:
             return m["name"] if re.fullmatch(r"\w+", m["name"]) else "_"
@@ -67,21 +70,23 @@ def _code(cypher: str) -> tuple[str, list[str]]:
     return _NOT_CODE.sub(bare, cypher), texts
 
 
-def _check_fetches(cypher: str, values: bool) -> None:
-    """``values``: the statement is given some."""
-    if not values:
-        return
-    code, texts = _code(cypher)
-    if any(m["right"] is None for m in _LOAD_CSV.finditer(code)):
-        raise ValueError(_ADDRESS)
-    for m in _APOC.finditer(code):
-        if m["right"] is None:
-            raise ValueError(_ADDRESS if m["which"].lower() == "load" else
-                             "cypher: write the query given to apoc.cypher as one text, since this one has parameters: a value must "
-                             "not be read as Cypher")
-    if re.search(r"\bapoc\b", code, re.IGNORECASE):  # it can run a text as a query, with the values: apoc.cypher.run, apoc.when
-        for text in texts:
-            _check_fetches(text, True)
+def _check_fetches(cypher: str, values: bool = False) -> None:
+    """``values``: the statement is given some, even if it does not name them."""
+    # 5.26 and 2026.11 read `\u0061poc` as `apoc`, and `\u0027` as the end of a text. As written too, for a version that does not.
+    for said in {cypher, _spelt(cypher, r""), _spelt(cypher, r"(?<!\\)")}:
+        code, texts = _code(said)
+        if not values and "$" not in code:
+            continue
+        if any(m["right"] is None for m in _LOAD_CSV.finditer(code)):
+            raise ValueError(_ADDRESS)
+        for m in _APOC.finditer(code):
+            if m["right"] is None:
+                raise ValueError(_ADDRESS if m["which"].lower() == "load" else
+                                 "cypher: write the query given to apoc.cypher as one text, since this one has parameters: a value "
+                                 "must not be read as Cypher")
+        if re.search(r"\bapoc\b", code, re.IGNORECASE):  # it can run a text as a query, with the values: apoc.cypher.run, apoc.when
+            for text in texts:
+                _check_fetches(text, True)
 
 
 _ADDRESS = ("cypher: write the address of LOAD CSV or apoc.load as one text, since the query has parameters: a value must not choose "

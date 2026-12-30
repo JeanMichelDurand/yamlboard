@@ -48,11 +48,13 @@ def parameters(aql: str) -> set[str]:
     # Where the token is: "start", the start of a traversal; "edge", where one of its collections is due; "edges", after one.
     where, ended, graph = "", False, False  # `ended`: the token before ends a value, so another one now is a collection
     outer: list[str] = []
+    before = ""  # the token before, comments left out: after a `.`, a keyword is an attribute
     for m in _TOKEN.finditer(aql):
         kind, token = m.lastgroup, m[0]
         if kind == "space":
             continue
-        word = token.upper() if kind == "word" and aql[:m.start()].rstrip()[-1:] != "." else ""
+        word = token.upper() if kind == "word" and before != "." else ""
+        before = token
         if kind == "value":
             if token.startswith("@@") or graph or where == "edge" or (where == "start" and ended):
                 raise ValueError(f"aql: write the name of the collection or of the graph in the query, not {token}: a value must not "

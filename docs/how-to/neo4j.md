@@ -120,8 +120,9 @@ A reader's value must become neither an address nor a query. So, in a query that
 when what follows is **one text between quotes**, not a variable, a function or a sum of texts:
 
 - the address of `LOAD CSV FROM '...'` and of `apoc.load.json('...')`, or of any other `apoc.load`;
+- the SQL of `apoc.load.jdbc('...', '...', [$a])`, whose list is the place for values;
 - the query of `apoc.cypher.run('...', {})`, or of any other `apoc.cypher`. The rule holds inside that text too, and inside the
-  texts of a query that calls any part of APOC.
+  texts of a query that calls any part of APOC: there, even a text that only mentions `LOAD CSV` is refused.
 
 An address that changes with a parameter needs a report for each address. A query without parameters may write what it wants.
 
