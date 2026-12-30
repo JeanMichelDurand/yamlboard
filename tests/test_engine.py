@@ -235,6 +235,8 @@ def test_no_part_of_a_password_that_is_not_encoded_shows(monkeypatch, caplog, dr
     ("mssql+pyodbc:///?odbc_connect=SERVER%3Dh%3BPWD%3DS3cr", "mssql+pyodbc:///?odbc_connect=***"),
     ("clickhousedb://u@h/d?https_proxy=http://a:S3cr@p", "clickhousedb://u@h/d?https_proxy=***"),
     ("clickhousedb://u@h/d?https_proxy=http%3A%2F%2Fa%3AS3%2540cr%40p%3A80&x=1", "clickhousedb://u@h/d?https_proxy=***&x=1"),
+    *((f"clickhousedb://u@h/d?https_proxy={write(p)}", "clickhousedb://u@h/d?https_proxy=***")  # an e-mail, a domain's user
+      for p in ("http://me@corp.com:S3cr@p:80", "http://DOM/u:S3cr@p", "me@corp.com:S3cr@p:80") for write in (str, quote_plus)),
     ("trino://u@h/c?proxy_url=a:S3cr@p:80", "trino://u@h/c?proxy_url=***"),
     ("postgresql://u:S3cr@h/d?proxy_url=http://:S3cr@p", "postgresql://***"),
     ("clickhousedb://u@h/d?http_proxy=http://a:S3cr&9@p", "clickhousedb://u@h/d?http_proxy=***"),

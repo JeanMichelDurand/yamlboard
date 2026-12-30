@@ -96,7 +96,7 @@ def expired(manifest: dict[str, Any], at: datetime | None = None) -> bool:
 def cases(base: Path | None = None) -> list[tuple[Path, dict[str, Any] | None]]:
     """Every case folder of the root, with its manifest (None when unreadable), by name."""
     base = base or root()
-    if not base.is_dir():
+    if not os.path.isdir(base):  # False too where the home folder cannot be read
         return []
     out = []
     for d in sorted(p for p in base.iterdir() if p.is_dir()):

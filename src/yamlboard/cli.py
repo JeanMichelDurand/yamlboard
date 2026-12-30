@@ -770,7 +770,7 @@ def _address(extra: list[str]) -> str | None:
 
 def _in_config_file(option: str) -> bool:
     """Whether a config.toml that Streamlit reads sets ``option``."""
-    if not any((folder / ".streamlit" / "config.toml").exists() for folder in (Path.cwd(), Path.home())):
+    if not any(os.path.exists(folder / ".streamlit" / "config.toml") for folder in (Path.cwd(), Path.home())):
         return False  # without loading Streamlit, which this process would keep for as long as it waits for the board
 
     from streamlit import config

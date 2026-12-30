@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Security
+- **An `access.yml` that is not a file opened the board to everyone.** When `access.yml` was a folder (Docker makes one when the
+  file to mount is missing) or a link to nothing, the board took it for no file at all: every report showed, without sign-in and
+  without a warning. The board now shows nothing and says why, and every command that reads the rules stops. Check that yours
+  asks readers to sign in.
 - A password in the address of a proxy, given as an option of a datasource's URL (`https_proxy=http://user:PASSWORD@proxy`), was
   written in the run log with that URL, and shown by `yamlboard dev`. The option is now `***`. A password that comes from a
   `${VAR}` was not concerned. If yours was typed there, change it, and clear the old logs.
@@ -44,9 +48,10 @@
 
 ### Fixed
 - `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
-- A file of the reports folder that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
+- A report file that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
   the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and
   `yamlboard dev --yaml` on such a file, or one that is not there, say so in one line, as `sql` does of a `-p` or `-r` without `=`.
+  An `access.yml` or a `datasources.yml` that is not in UTF-8 is an error that names the file, not a traceback.
 
 ## 1.12.0 (2026-12-30)
 

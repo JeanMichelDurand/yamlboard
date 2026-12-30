@@ -235,6 +235,7 @@ def test_an_api_beside_it_is_left_alone(tmp_path):
     ("mssql+pyodbc:///?odbc_connect=DRIVER%3Dx%3BPWD%3Dabc123", "abc123"),
     ("postgresql+psycopg://u@h/db?password=abc123", "abc123"),
     ("clickhousedb://u@h/db?https_proxy=http://a:abc123@p:80", "abc123"),
+    ("clickhousedb://u@h/db?https_proxy=http%3A%2F%2Fme%40corp.com%3Aabc123%40p%3A80", "abc123"),
     ("postgresql+psycopg://u:abc123${X}@h/db", "abc123"),
     ("postgresql+psycopg://u@h/db?password=abc123&password=abc123", "abc123"),
     ("duckdb:///x.db?encryption_key=abc123", "abc123"),
