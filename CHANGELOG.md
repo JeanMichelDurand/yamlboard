@@ -28,6 +28,9 @@
   existing reports are drawn as before, unsplit. See `docs/concepts/views.md`.
 
 ### Fixed
+- Vega-Lite, for a reader outside UTC: the tooltip on a time axis could show the day before (*Jun 15* for 16 June in New
+  York), and a click on a column of a date without a `grain` filtered another day than its own. Both are in UTC now, as the
+  axis is. Plotly was right.
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
 - Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
   crossed back over itself.
