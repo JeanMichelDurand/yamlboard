@@ -1,0 +1,17 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "Support",
+  "description": "Hours and days are calendar ones: nights and weekends count. Set the project to your support desk's.",
+  "grid": {"columns": 2, "height": 320},
+  "variables": [{"field": "project", "values": ["Support"]}],
+  "cells": [
+    {"report": "support_open", "title": "Open tickets, by age and priority"},
+    {"report": "support_unanswered", "title": "Oldest without an answer"},
+    {"report": "support_times", "title": "Time to first answer (calendar hours)", "settings": {"period": "last_3_months"}, "view": {"chart": "bar", "row": "priority", "column": null, "measures": ["max_answer_median", "max_answer_p90"]}},
+    {"report": "support_times", "title": "Time to resolution (calendar hours)", "settings": {"period": "last_3_months"}},
+    {"report": "support_targets", "title": "First answer within the target", "view": {"chart": "bar-percent", "row": "priority", "column": "outcome", "measures": ["count"], "filters": [{"field": "target", "op": "in", "values": ["First answer"]}]}},
+    {"report": "support_targets", "title": "Resolution within the target"},
+    {"report": "support_reopened", "title": "Reopened, by category"},
+    {"report": "support_volume", "title": "Created each day, by category"}
+  ]
+}

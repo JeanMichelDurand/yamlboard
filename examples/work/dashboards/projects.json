@@ -1,0 +1,17 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "Projects",
+  "description": "By project and team. Only the list of late tickets names people, so that somebody acts on it.",
+  "grid": {"columns": 2, "height": 320},
+  "variables": [{"field": "project", "values": ["Data platform", "Website"]}, {"field": "team", "values": []}],
+  "cells": [
+    {"report": "work_progress", "title": "Progress by status"},
+    {"report": "work_progress", "title": "Resolved each week", "view": {"chart": "column", "row": "resolved_on", "column": null, "measures": ["count"], "grains": {"resolved_on": "week"}, "filters": [{"field": "resolved_on", "op": "not_null"}]}},
+    {"report": "work_late", "title": "Late and at risk"},
+    {"report": "work_flow", "title": "Created against resolved, and open"},
+    {"report": "work_cycle_time", "title": "Cycle time, by team (calendar days)", "settings": {"period": "last_3_months"}},
+    {"report": "work_load", "title": "Open tickets by team"},
+    {"report": "work_time", "title": "Time against estimate", "width": 2},
+    {"report": "work_schedule", "title": "Schedule", "width": 2, "height": 400}
+  ]
+}

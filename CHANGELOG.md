@@ -13,6 +13,10 @@
   `docs/concepts/views.md`.
 - **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
   editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
+- **Reports for projects and support, whatever the tool**, `examples/work`: progress, late tickets, created against
+  resolved, cycle time, workload, time against estimate, schedule; open tickets by age, times to answer and to resolve,
+  share within the target, reopened, oldest without an answer, volume; a dashboard for each. They read four standard
+  tables, and only the folder `snippets/` describes your tool. See `docs/how-to/work-pack.md`.
 - **Sources shared by the reports of a folder.** `sources: shared` in a report reads the sources written once in
   `snippets/sources.yml`, databases and APIs alike: the reports of a dashboard then share one load. See
   `docs/how-to/join-datasources.md`.

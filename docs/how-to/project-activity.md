@@ -23,6 +23,8 @@ The dashboard *Project activity* shows them together, filtered by team or projec
 its author selects one: the three others add up the time per task before anything reaches the board. A reader who may
 not see names needs more than that: give the timesheets report its own [`rights`](../concepts/sign-in.md).
 
+For reports on tickets, projects and support, whatever the tool, see the [project and support pack](work-pack.md).
+
 ## Point it at your database
 
 The made-up data is in the files of `snippets/`, one per table. Each report reads them with
