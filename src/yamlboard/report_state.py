@@ -21,6 +21,7 @@ from typing import Any
 import streamlit as st
 
 from yamlboard import board, local_settings, settings
+from yamlboard.i18n import tr
 from yamlboard.schema import Report
 from yamlboard.store import Preferences, Store, StoreError
 
@@ -109,7 +110,7 @@ def kept(report: Report) -> Iterator[None]:
     storage, rid = board.storage(), report.id
     if storage is None:
         if st.session_state.pop(local_settings.NOTICE, False) and rid in st.session_state.get(local_settings.RESTORED, []):
-            _opened("in this browser")
+            _opened(browser=True)
         yield
         return
     entry, advanced = _all().get(_key(rid)), bool(st.session_state.get("advanced"))
@@ -228,21 +229,21 @@ def _write(storage: Store, entry: _Kept) -> None:
     state[local_settings.RESTORED] = sorted(others if entry.text is None else {*others, rid})
 
 
-def _opened(where: str = "") -> None:
-    st.toast(f"Opened as you left it{where and ' ' + where}. *Report's own view* goes back to the report as its file "
-             "sets it.", icon=":material/history:")
+def _opened(browser: bool = False) -> None:
+    st.toast((tr("Opened as you left it in this browser.") if browser else tr("Opened as you left it.")) + " "
+             + tr("*Report's own view* goes back to the report as its file sets it."), icon=":material/history:")
 
 
 def _say(entry: _Kept) -> None:
     """One line when what the reader does here is not kept."""
     if entry.older:
         line = st.container(horizontal=True, vertical_alignment="center")
-        line.caption(":material/cloud_off: The view you had left could not be read when this report opened, so what you "
-                     "change here is not kept.")
-        line.button("Open it as I had left it", key=f"yb:reopen:{entry.report.id}", type="tertiary",
+        line.caption(tr(":material/cloud_off: The view you had left could not be read when this report opened, so what you "
+                     "change here is not kept."))
+        line.button(tr("Open it as I had left it"), key=f"yb:reopen:{entry.report.id}", type="tertiary",
                     on_click=_reopen, args=(entry.report.id,))
     elif entry.problem and not entry.read:
-        st.caption(f":material/cloud_off: {entry.problem} This report opens as its file sets it, and what you change "
-                   "is not kept.")
+        st.caption(tr(":material/cloud_off: {why} This report opens as its file sets it, and what you "
+                      "change is not kept.", why=entry.problem))
     elif entry.problem:
-        st.caption(f":material/cloud_off: {entry.problem} Your last changes to this report are not kept yet.")
+        st.caption(tr(":material/cloud_off: {why} Your last changes to this report are not kept yet.", why=entry.problem))

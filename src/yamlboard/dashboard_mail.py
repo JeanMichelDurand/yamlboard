@@ -6,12 +6,14 @@ its only link is the board's own address. No image and nothing loaded from elsew
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from html import escape
 
 from yamlboard.channels import Message
 from yamlboard.dashboard_figures import Panel
+from yamlboard.i18n import language, tr
 
 _FONT = "font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif"
 _CELL = "padding:4px 10px;border-bottom:1px solid #dde4ec"
@@ -30,15 +32,15 @@ class DashboardMail(Message):
         return f"[test for {self.test_for}] {self.title}" if self.test_for else self.title
 
     def _foot(self) -> str:
-        return f"{self.why} The figures are those your own rights on the board let you see." + (
-            " To stop these messages, open any dashboard there, then *Send this dashboard*." if self.repeats else "")
+        return f"{self.why} " + tr("The figures are those your own rights on the board let you see.") + (
+            " " + tr("To stop these messages, open any dashboard there, then *Send this dashboard*.") if self.repeats else "")
 
     def text(self) -> str:
         out = [self.title, *([self.description] if self.description else [])]
         for p in self.panels:
             out.append("\n".join(x for x in (p.title, p.about, _aligned(p), p.note) if x))
         if self.link:
-            out.append(f"Open the dashboard: {self.link}")
+            out.append(tr("Open the dashboard: {link}", link=self.link))
         out.append(self._foot().replace("*", '"'))
         return "\n\n".join(out)
 
@@ -48,11 +50,11 @@ class DashboardMail(Message):
             parts.append(f'<p style="margin:0 0 8px;color:#4a5563">{escape(self.description)}</p>')
         parts += [_section(p) for p in self.panels]
         if self.link:
-            parts.append(f'<p style="margin:24px 0"><a href="{escape(self.link)}" style="color:#174d98">Open the dashboard'
-                         "</a></p>")
-        foot = escape(self._foot()).replace("*Send this dashboard*", "<em>Send this dashboard</em>")
+            parts.append(f'<p style="margin:24px 0"><a href="{escape(self.link)}" style="color:#174d98">'
+                         f"{escape(tr('Open the dashboard'))}</a></p>")
+        foot = re.sub(r"\*([^*]+)\*(?=[^*]*$)", r"<em>\1</em>", escape(self._foot())) if self.repeats else escape(self._foot())
         parts.append(f'<p style="margin:24px 0 0;font-size:12px;color:#4a5563">{foot}</p>')
-        return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{escape(self.title)}</title></head>'
+        return (f'<!doctype html><html lang="{language()}"><head><meta charset="utf-8"><title>{escape(self.title)}</title></head>'
                 f'<body style="margin:0;padding:16px;background:#ffffff;color:#0b0b0b;font-size:14px;{_FONT}">'
                 + "\n".join(parts) + "</body></html>")
 
@@ -66,7 +68,7 @@ class DashboardPost(Message):
         return self.title
 
     def text(self) -> str:
-        return "\n".join(x for x in (self.title, self.note, f"Open the dashboard: {self.link}") if x)
+        return "\n".join(x for x in (self.title, self.note, tr("Open the dashboard: {link}", link=self.link)) if x)
 
 
 def _section(p: Panel) -> str:

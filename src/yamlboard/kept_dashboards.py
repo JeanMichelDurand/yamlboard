@@ -16,6 +16,7 @@ from dataclasses import replace
 
 from yamlboard import charts, dashboards, settings
 from yamlboard.dashboards import Dashboard
+from yamlboard.i18n import tr
 from yamlboard.schema import Report
 from yamlboard.store import Entry, Person, Profile, Stored
 
@@ -58,10 +59,10 @@ def _name(e: Entry) -> str:
 def about(e: Entry) -> str:
     """Whose it is and who sees it, as text."""
     if e.mine:
-        said = "Yours, shared with everyone who may open the board" if e.shared else "Yours: only you see it"
+        said = tr("Yours, shared with everyone who may open the board") if e.shared else tr("Yours: only you see it")
     else:
-        said = f"Shared by {e.owner}" if e.owner else "Shared by someone the board no longer knows"
-    return said + (f". Last changed by {e.updated_by}" if e.updated_by and e.updated_by != e.owner else "")
+        said = tr("Shared by {owner}", owner=e.owner) if e.owner else tr("Shared by someone the board no longer knows")
+    return said + (tr(". Last changed by {owner}", owner=e.updated_by) if e.updated_by and e.updated_by != e.owner else "")
 
 
 def load(stored: Stored) -> Dashboard:
@@ -78,7 +79,7 @@ def without(d: Dashboard, hidden: Collection[str], reports: Mapping[str, Report]
     left = {f for c in cells if (r := reports.get(c.report or "")) is not None for f in r.field_map} | {charts.MEASURE}
     fields = frozenset({v.field for v in d.variables} | set(d.colors)) - left
     colors = {f: c for f, c in d.colors.items() if f not in fields}
-    known = {"Row count"} | {charts.measure_label(r, m) for c in cells if (r := reports.get(c.report or "")) is not None
+    known = {"Row count"} | {charts.measure_key(r, m) for c in cells if (r := reports.get(c.report or "")) is not None
                              for m in settings.measures(r).values()}
     measures = colors.pop(charts.MEASURE, {})
     if shown := {m: c for m, c in measures.items() if m in known}:

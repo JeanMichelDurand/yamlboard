@@ -18,6 +18,7 @@ import altair as alt
 import pandas as pd
 
 from yamlboard import charts, theme
+from yamlboard.i18n import known, mark, number, tr, trn
 from yamlboard.schema import EMPTY, FieldType, Report
 
 LINE, AXIS, LEGEND_ROW = 26, 50, 22  # pixels: a line's height, the time axis's with its margins, a legend row's
@@ -26,7 +27,7 @@ PLANNED = "#c9d0d8"  # the bar of what was planned, behind
 FOREVER = 9999
 DAY = pd.Timedelta(days=1)
 # The columns of ``Bars.rows`` a tooltip shows, with their titles; the label's and the colour's are the fields'.
-TIPS = {"from": "Start", "to": "End", "lasts": "Duration", "planned": "Planned"}
+TIPS = {"from": mark("Start"), "to": mark("End"), "lasts": mark("Duration"), "planned": mark("Planned")}
 
 
 @dataclass(frozen=True)
@@ -64,9 +65,9 @@ def _said(value: Any, day: bool) -> str:
 def _lasts(span: pd.Timedelta, days: bool) -> str:
     """``5 days`` between two dates, ``1 d 4 h``, ``2 h 30 min`` between two times."""
     if days:
-        return f"{span.days:,} day{'s' if span.days != 1 else ''}"
+        return trn("{n} day", "{n} days", span.days)
     minutes = int(span.total_seconds() // 60)
-    parts = [(minutes // 1440, "d"), (minutes // 60 % 24, "h"), (minutes % 60, "min")]
+    parts = [(minutes // 1440, tr("d")), (minutes // 60 % 24, "h"), (minutes % 60, "min")]
     return " ".join([f"{n:,} {unit}" for n, unit in parts if n][:2]) or "0 min"
 
 
@@ -105,12 +106,13 @@ def bars(df: pd.DataFrame, report: Report, now: datetime) -> Bars:
                                                  ongoing, strict=True):
         begun = not pd.isna(start)
         said["from"].append(_said(start, whole["start"]) if begun else "–")
-        said["to"].append("–" if not begun else "no end yet" if open_ else
+        said["to"].append("–" if not begun else tr("no end yet") if open_ else
                           _said(end - DAY if whole["end"] else end, whole["end"]))
         said["lasts"].append("–" if not begun or (open_ and start > today) else
                              _lasts(end.ceil("D") - start if days else end - start, days))
-        said["planned"].append("–" if pd.isna(p_start) else f"{_said(p_start, whole['planned_start'])} to "
-                               + _said(p_end - DAY if whole["planned_end"] else p_end, whole["planned_end"]))
+        said["planned"].append("–" if pd.isna(p_start) else tr(
+            "{start} to {end}", start=_said(p_start, whole["planned_start"]),
+            end=_said(p_end - DAY if whole["planned_end"] else p_end, whole["planned_end"])))
     return Bars(out.assign(**said), today, refused, int(ongoing.sum()))
 
 
@@ -120,7 +122,7 @@ def tips(report: Report) -> dict[str, str]:
     out = {"line": fields[g.label].title}
     if g.color:
         out["kind"] = fields[g.color].title
-    return out | {k: t for k, t in TIPS.items() if k != "planned" or g.planned_start}
+    return out | {k: known(t) for k, t in TIPS.items() if k != "planned" or g.planned_start}
 
 
 def kinds(b: Bars, report: Report, colors: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -157,13 +159,13 @@ def caption(b: Bars, report: Report) -> str:
     """What the page says under the chart."""
     said = []
     if report.gantt.planned_start:
-        said.append("Grey, behind: what was planned.")
+        said.append(tr("Grey, behind: what was planned."))
     if b.ongoing:
-        said.append(f"{b.ongoing:,} with no end yet.")
+        said.append(tr("{n} with no end yet.", n=number(b.ongoing)))
     if b.refused:
-        said.append(f"{b.refused:,} not drawn: no start, or an end before the start.")
+        said.append(tr("{n} not drawn: no start, or an end before the start.", n=number(b.refused)))
     if b.shows_now:
-        said.append(f"The dashed line is now ({b.now:%Y-%m-%d %H:%M} UTC).")
+        said.append(tr("The dashed line is now ({time} UTC).", time=f"{b.now:%Y-%m-%d %H:%M}"))
     return " ".join(said)
 
 

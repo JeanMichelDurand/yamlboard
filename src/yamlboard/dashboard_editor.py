@@ -19,7 +19,9 @@ from typing import Any
 
 import streamlit as st
 
+from yamlboard import charts
 from yamlboard.dashboards import DEFAULT_HEIGHT, HEIGHTS
+from yamlboard.i18n import SPEAK_JS, words
 from yamlboard.schema import ChartType
 
 
@@ -100,16 +102,14 @@ def read(sent: Any, layout: Layout, reports: Sequence[Card], worklist: Sequence[
 HTML = """
 <div class="editor">
   <div class="lists">
-    <section><h2 id="reports">Reports</h2><input class="find" type="search" placeholder="Find a report"
-      aria-label="Find a report" hidden><ul class="reports" aria-labelledby="reports"></ul></section>
-    <section class="worklist"><h2 id="worklist">Your worklist</h2><ul aria-labelledby="worklist"></ul></section>
+    <section><h2 id="reports"></h2><input class="find" type="search" hidden><ul class="reports" aria-labelledby="reports"></ul></section>
+    <section class="worklist"><h2 id="worklist"></h2><ul aria-labelledby="worklist"></ul></section>
   </div>
   <div class="board">
-    <div class="tools" role="toolbar" aria-label="The selected chart"></div>
-    <div class="area"><div class="grid" role="list" aria-label="The dashboard's charts"></div>
+    <div class="tools" role="toolbar"></div>
+    <div class="area"><div class="grid" role="list"></div>
       <div class="marker" hidden></div><p class="none"></p></div>
-    <p class="help" id="help">Drag, or use the keyboard: arrows move the selected chart, Shift and arrows resize it,
-      Delete removes it.</p>
+    <p class="help" id="help"></p>
     <p class="help full" hidden></p>
   </div>
   <div class="live" role="status" aria-live="polite"></div>
@@ -175,7 +175,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 """
 
-JS = r"""
+JS = SPEAK_JS + r"""
 // The only markup set as HTML: constants, never data.
 const ICONS = {
   grip: '<circle cx="6" cy="4" r="1.3"/><circle cx="10" cy="4" r="1.3"/><circle cx="6" cy="8" r="1.3"/>' +
@@ -230,14 +230,15 @@ function makeEditor(root) {
   const $ = (q) => root.querySelector(q)
   const grid = $(".grid"), area = $(".area"), marker = $(".marker"), live = $(".live"), find = $(".find")
   const ed = { n: 0, cards: [], data: null, selected: null, drag: null, waiting: false }
-  let send = () => {}
+  let send = () => {}, spoken = null
 
   const at = (key) => ed.cards.findIndex((c) => c.key === key)
   const heightOf = (c) => c.height ?? ed.data.height
   const widthOf = (c) => between(c.width, 1, ed.data.columns)
-  const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s")
   const named = (c) => c.title + (c.note ? ", " + c.note : "")
-  const size = (c) => plural(widthOf(c), "column") + " wide, " + heightOf(c) + " pixels high"
+  const size = (c) => widthOf(c) === 1 ? t("1 column wide, {h} pixels high", { h: heightOf(c) })
+    : t("{n} columns wide, {h} pixels high", { n: widthOf(c), h: heightOf(c) })
+  const box = (w, h) => t("{w} of {columns}", { w, columns: ed.data.columns }) + " \u00b7 " + h + " px"
 
   // --- the changes: each one redraws, is sent, and is said to a screen reader
   function change(cards, selected, said, focus) {
@@ -261,7 +262,7 @@ function makeEditor(root) {
     const c = { ...entry, key: ed.data.prefix + id, source: entry.key }
     const cards = [...ed.cards]
     cards.splice(index, 0, c)
-    change(cards, c.key, c.title + " added, chart " + (index + 1) + " of " + cards.length, focus)
+    change(cards, c.key, t("{chart} added, chart {i} of {n}", { chart: c.title, i: index + 1, n: cards.length }), focus)
   }
   function move(key, index, focus) {  // index: its place once taken out
     const from = at(key)
@@ -270,7 +271,7 @@ function makeEditor(root) {
     index = between(index, 0, cards.length)
     if (index === from) return
     cards.splice(index, 0, c)
-    change(cards, key, c.title + " moved, chart " + (index + 1) + " of " + cards.length, focus)
+    change(cards, key, t("{chart} moved, chart {i} of {n}", { chart: c.title, i: index + 1, n: cards.length }), focus)
   }
   function resize(key, width, height, focus) {
     const c = ed.cards[at(key)]
@@ -282,7 +283,7 @@ function makeEditor(root) {
   function remove(key, focus) {
     const i = at(key), c = ed.cards[i]
     const cards = ed.cards.filter((x) => x !== c)
-    change(cards, (cards[i] || cards[i - 1])?.key ?? null, c.title + " removed", focus)
+    change(cards, (cards[i] || cards[i - 1])?.key ?? null, t("{chart} removed", { chart: c.title }), focus)
   }
 
   // --- drawing
@@ -304,10 +305,10 @@ function makeEditor(root) {
       tool: active.closest(".tools") && active.getAttribute("aria-label") }
     if (at(ed.selected) < 0) ed.selected = null
     drawList($(".reports"), ed.data.reports.filter((r) =>
-      named(r).toLowerCase().includes(find.value.trim().toLowerCase())), "No report.")
+      named(r).toLowerCase().includes(find.value.trim().toLowerCase())), t("No report."))
     const used = new Set(ed.cards.map((c) => c.source))
     drawList($(".worklist ul"), ed.data.worklist.filter((w) => !used.has(w.key)),
-      "All on the dashboard.")
+      t("All on the dashboard."))
     $(".worklist").hidden = !ed.data.worklist.length
     find.hidden = ed.data.reports.length <= 8
     grid.style.gridTemplateColumns = "repeat(" + ed.data.columns + ", minmax(0, 1fr))"
@@ -315,8 +316,8 @@ function makeEditor(root) {
       grid.replaceChildren(...ed.cards.map(drawCard))
     }
     for (const el of grid.children) el.classList.toggle("on", el.dataset.key === ed.selected)
-    $(".none").textContent = ed.cards.length ? "" : "Drag a report here, or press + beside it."
-    $(".full").textContent = "A dashboard has " + ed.data.max + " charts at most: remove one to add another."
+    $(".none").textContent = ed.cards.length ? "" : t("Drag a report here, or press + beside it.")
+    $(".full").textContent = t("A dashboard has {n} charts at most: remove one to add another.", { n: ed.data.max })
     $(".full").hidden = ed.cards.length < ed.data.max
     drawTools()
     if (held) {
@@ -339,7 +340,7 @@ function makeEditor(root) {
       const grip = svg("grip")
       grip.classList.add("grip")
       li.append(grip, icon(entry.kind), names(entry),
-        button("Add " + named(entry), "+", () => add(entry, ed.cards.length, false)))
+        button(t("Add {report}", { report: named(entry) }), "+", () => add(entry, ed.cards.length, false)))
       li.onpointerdown = (e) => press(e, { entry, el: li, title: entry.title })
       return li
     }))
@@ -362,18 +363,17 @@ function makeEditor(root) {
     el.tabIndex = 0
     el.setAttribute("role", "listitem")
     el.setAttribute("aria-describedby", "help")
-    const kind = ed.data.kinds[c.kind] || "The report's chart"
-    el.setAttribute("aria-label", named(c) + ", " + kind + ", " + size(c) + ", chart " + (i + 1) + " of " +
-      ed.cards.length)
+    const kind = ed.data.kinds[c.kind] || t("The report's chart")
+    el.setAttribute("aria-label", named(c) + ", " + kind + ", " + size(c) + ", " +
+      t("chart {i} of {n}", { i: i + 1, n: ed.cards.length }))
     el.style.gridColumn = "span " + widthOf(c)
     el.style.minHeight = heightOf(c) * SCALE + "px"  // more when its words need it
     const grip = svg("grip")
     grip.classList.add("grip")
     const corner = text("span", "corner", "")
-    corner.title = "Drag to resize"
+    corner.title = t("Drag to resize")
     corner.onpointerdown = (e) => { e.stopPropagation(); press(e, { key: c.key, el, corner: true }) }
-    el.append(grip, icon(c.kind), names(c), text("div", "size", kind + " \u00b7 " + widthOf(c) + " of " +
-      ed.data.columns + " \u00b7 " + heightOf(c) + " px"), corner)
+    el.append(grip, icon(c.kind), names(c), text("div", "size", kind + " \u00b7 " + box(widthOf(c), heightOf(c))), corner)
     el.onpointerdown = (e) => press(e, { key: c.key, el, title: c.title })
     el.onfocus = () => select(c.key)
     el.onkeydown = (e) => keys(e, c.key)
@@ -397,14 +397,14 @@ function makeEditor(root) {
       b.disabled = !c || off()
       return b
     }
-    $(".tools").replaceChildren(text("span", "name", c ? named(c) : ed.cards.length ? "Select a chart" : ""),
-      tool("Move earlier", "\u2190", () => i === 0, () => move(key, i - 1)),
-      tool("Move later", "\u2192", () => i === ed.cards.length - 1, () => move(key, i + 1)),
-      tool("Narrower", "Narrower", () => widthOf(c) === 1, () => resize(key, widthOf(c) - 1, heightOf(c))),
-      tool("Wider", "Wider", () => widthOf(c) === ed.data.columns, () => resize(key, widthOf(c) + 1, heightOf(c))),
-      tool("Shorter", "Shorter", () => heightOf(c) === ed.data.heights[0], () => step(key, 0, -1)),
-      tool("Taller", "Taller", () => heightOf(c) === ed.data.heights[1], () => step(key, 0, 1)),
-      tool("Remove", "Remove", () => false, () => remove(key)))
+    $(".tools").replaceChildren(text("span", "name", c ? named(c) : ed.cards.length ? t("Select a chart") : ""),
+      tool(t("Move earlier"), "\u2190", () => i === 0, () => move(key, i - 1)),
+      tool(t("Move later"), "\u2192", () => i === ed.cards.length - 1, () => move(key, i + 1)),
+      tool(t("Narrower"), t("Narrower"), () => widthOf(c) === 1, () => resize(key, widthOf(c) - 1, heightOf(c))),
+      tool(t("Wider"), t("Wider"), () => widthOf(c) === ed.data.columns, () => resize(key, widthOf(c) + 1, heightOf(c))),
+      tool(t("Shorter"), t("Shorter"), () => heightOf(c) === ed.data.heights[0], () => step(key, 0, -1)),
+      tool(t("Taller"), t("Taller"), () => heightOf(c) === ed.data.heights[1], () => step(key, 0, 1)),
+      tool(t("Remove"), t("Remove"), () => false, () => remove(key)))
   }
 
   // --- the keyboard
@@ -490,7 +490,7 @@ function makeEditor(root) {
     d.size = [w, h]
     d.el.style.gridColumn = "span " + w
     d.el.style.minHeight = h * SCALE + "px"
-    d.el.querySelector(".size").textContent = w + " of " + ed.data.columns + " \u00b7 " + h + " px"
+    d.el.querySelector(".size").textContent = box(w, h)
   }
   // Where the card would go: in the row the pointer is in, before the first chart it is left of the middle of. The
   // charts stay still meanwhile, and a line shows the place.
@@ -552,7 +552,7 @@ function makeEditor(root) {
     if (e?.type === "blur" && e.target !== window) return  // an element's, not the window's
     const d = end()
     if (d.on || ed.waiting) draw()
-    if (d.on) live.textContent = "Cancelled"
+    if (d.on) live.textContent = t("Cancelled")
   }
   function dropped(e) {
     if (!ed.drag || e.pointerId !== ed.drag.id) return
@@ -569,7 +569,7 @@ function makeEditor(root) {
       return move(d.key, d.index > at(d.key) ? d.index - 1 : d.index)
     }
     if (d.on || ed.waiting) draw()
-    if (d.on) live.textContent = "Cancelled"
+    if (d.on) live.textContent = t("Cancelled")
   }
 
   find.oninput = () => draw()
@@ -578,6 +578,17 @@ function makeEditor(root) {
     send = set
     const first = ed.data === null
     ed.data = data
+    if (JSON.stringify(words) !== spoken) {
+      spoken = JSON.stringify(words)
+      drawn = {}
+      $("#reports").textContent = t("Reports")
+      $("#worklist").textContent = t("Your worklist")
+      find.placeholder = t("Find a report")
+      find.setAttribute("aria-label", t("Find a report"))
+      $(".tools").setAttribute("aria-label", t("The selected chart"))
+      grid.setAttribute("aria-label", t("The dashboard's charts"))
+      $("#help").textContent = t("Drag, or use the keyboard: arrows move the selected chart, Shift and arrows resize it, Delete removes it.")
+    }
     // An answer to an older copy than the last one sent: the lists count, not its cards.
     if (first || data.n >= ed.n) { ed.n = data.n; ed.cards = data.cards; ed.selected = data.selected }
     draw()
@@ -588,6 +599,7 @@ function makeEditor(root) {
 export default function (component) {
   const { data, parentElement, setStateValue } = component
   if (!data || !parentElement.querySelector(".editor")) return
+  words = data.words
   if (!editors.has(parentElement)) editors.set(parentElement, makeEditor(parentElement))
   editors.get(parentElement).update(data, setStateValue)
 }
@@ -596,12 +608,7 @@ export default function (component) {
 
 def _kinds() -> dict[str, str]:
     """The charts' names, as the dashboards page writes them."""
-    before = {"stacked": "Stacked ", "percent": "100% stacked "}
-    out = {}
-    for c in ChartType:
-        shape, _, stack = c.value.partition("-")
-        out[c.value] = "KPI cards" if c.cards else before[stack] + shape if stack else shape.capitalize()
-    return out
+    return {c.value: charts.chart_name(c) for c in ChartType}
 
 
 def edit(layout: Layout, reports: Sequence[Card], worklist: Sequence[Card], key: str) -> Layout | None:
@@ -629,5 +636,5 @@ def edit(layout: Layout, reports: Sequence[Card], worklist: Sequence[Card], key:
         "n": state.get(seen, 0), "columns": layout.columns, "height": layout.height, "heights": list(HEIGHTS),
         "selected": layout.selected,
         "cards": [asdict(c) for c in layout.cards], "reports": [asdict(c) for c in reports],
-        "worklist": [asdict(c) for c in worklist], "prefix": NEW, "max": MAX_CARDS, "kinds": _kinds()})
+        "worklist": [asdict(c) for c in worklist], "prefix": NEW, "max": MAX_CARDS, "kinds": _kinds(), "words": words(JS)})
     return changed

@@ -14,6 +14,7 @@ from enum import Enum
 from typing import Any, Protocol
 
 from yamlboard import access
+from yamlboard.i18n import known, mark, tr
 from yamlboard.store import SHARERS, Person, Refused
 
 MAX_MAILINGS = 20  # a person's: a runaway's limit, not a use's
@@ -34,7 +35,7 @@ class Every(str, Enum):
     MONTH = "month"
 
 
-DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+DAYS = (mark("Monday"), mark("Tuesday"), mark("Wednesday"), mark("Thursday"), mark("Friday"), mark("Saturday"), mark("Sunday"))
 
 
 @dataclass(frozen=True)
@@ -48,13 +49,14 @@ class When:
     def __post_init__(self) -> None:
         days = {Every.WEEK: range(7), Every.MONTH: range(1, 29)}.get(self.every, range(1))
         if self.hour not in range(24) or self.day not in days:
-            raise Refused("This is not a time to send at.")
+            raise Refused(tr("This is not a time to send at."))
 
     def text(self) -> str:
-        at = f"at {self.hour:02d}:00 UTC"
-        return {Every.ONCE: "once", Every.DAY: f"every day {at}", Every.WEEKDAY: f"Monday to Friday {at}",
-                Every.WEEK: f"every {DAYS[self.day % 7]} {at}",
-                Every.MONTH: f"on day {self.day} of each month {at}"}[self.every]
+        at = {"time": f"{self.hour:02d}:00"}
+        return {Every.ONCE: tr("once"), Every.DAY: tr("every day at {time} UTC", **at),
+                Every.WEEKDAY: tr("Monday to Friday at {time} UTC", **at),
+                Every.WEEK: tr("every {day} at {time} UTC", day=known(DAYS[self.day % 7]), **at),
+                Every.MONTH: tr("on day {day} of each month at {time} UTC", day=self.day, **at)}[self.every]
 
     def next(self, after: datetime) -> datetime | None:
         """The first time later than ``after`` (naive UTC); None: it was for once."""
@@ -178,9 +180,9 @@ def may_send(who: Person, to: Iterable[str], shared: bool) -> str | None:
     if not others:
         return None
     if who.profile not in SHARERS:
-        return f"Your profile ({who.profile.value}) lets you send a dashboard to yourself only."
+        return tr("Your profile ({profile}) lets you send a dashboard to yourself only.", profile=who.profile.value)
     if not shared:
-        return "Only you can open this dashboard: share it before you send it to others."
+        return tr("Only you can open this dashboard: share it before you send it to others.")
     return None
 
 
@@ -188,11 +190,11 @@ def checked(who: Person, name: str, to: Iterable[str]) -> tuple[str, ...]:
     """The addresses, each once, in lower case. That each is one the operator allows is ``channels.People.allowed``'s."""
     found = tuple(dict.fromkeys(t if t.startswith(CHANNEL) else t.lower() for t in map(str.strip, to) if t))
     if not found:
-        raise Refused("Say who it goes to.")
+        raise Refused(tr("Say who it goes to."))
     if not who.email and not all(t.startswith(CHANNEL) for t in found):
-        raise Refused("Your sign-in vouches for no email address: nothing can be sent for you.")
+        raise Refused(tr("Your sign-in vouches for no email address: nothing can be sent for you."))
     if len(found) > MAX_TO:
-        raise Refused(f"{len(found)} addresses: {MAX_TO} at most.")
+        raise Refused(tr("{n} addresses: {most} at most.", n=len(found), most=MAX_TO))
     return found
 
 

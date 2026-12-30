@@ -19,6 +19,8 @@ from typing import Any
 
 import pandas as pd
 
+from yamlboard.i18n import known, mark, tr
+
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TIMESTAMP = re.compile(
     r"(?P<day>\d{4}-\d{2}-\d{2})T(?P<hm>\d{2}:\d{2})(?P<s>:\d{2})?(?:\.(?P<frac>\d{1,6}))?(?P<zone>Z|[+-]\d{2}:\d{2})"
@@ -218,14 +220,19 @@ def auto_grain(first: datetime, last: datetime, grains: Iterable[Any]) -> Any:
 # Periods ending now: the UI keeps the name and resolves it on every run (``period_bounds``), so a period
 # picked an hour ago still ends now. Two dates would go stale.
 PERIODS: dict[str, tuple[str, pd.DateOffset]] = {
-    "last_hour": ("Last hour", pd.DateOffset(hours=1)),
-    "last_day": ("Last day", pd.DateOffset(days=1)),
-    "last_7_days": ("Last 7 days", pd.DateOffset(days=7)),
-    "last_month": ("Last month", pd.DateOffset(months=1)),
-    "last_3_months": ("Last 3 months", pd.DateOffset(months=3)),
-    "last_year": ("Last year", pd.DateOffset(years=1)),
+    "last_hour": (mark("Last hour"), pd.DateOffset(hours=1)),
+    "last_day": (mark("Last day"), pd.DateOffset(days=1)),
+    "last_7_days": (mark("Last 7 days"), pd.DateOffset(days=7)),
+    "last_month": (mark("Last month"), pd.DateOffset(months=1)),
+    "last_3_months": (mark("Last 3 months"), pd.DateOffset(months=3)),
+    "last_year": (mark("Last year"), pd.DateOffset(years=1)),
 }
 DAY_PERIODS = tuple(p for p in PERIODS if p != "last_hour")  # a date parameter has no hour
+
+
+def period_name(name: str) -> str:
+    """``Last 7 days``."""
+    return known(PERIODS[name][0])
 
 
 def now() -> datetime:
@@ -242,7 +249,7 @@ def as_of(when: float | None) -> str:
     if not when:
         return ""
     at, current = (datetime.fromtimestamp(t, timezone.utc) for t in (when, time.time()))
-    return f"as of {at:%H:%M} UTC" if at.date() == current.date() else f"as of {at:%Y-%m-%d %H:%M} UTC"
+    return tr("as of {time} UTC", time=f"{at:%H:%M}" if at.date() == current.date() else f"{at:%Y-%m-%d %H:%M}")
 
 
 def period_bounds(name: str, days: bool, at: datetime | None = None) -> tuple[Any, Any]:

@@ -19,13 +19,13 @@ import streamlit as st
 from yamlboard import board, dashboards, editing, kept_dashboards, settings
 from yamlboard.board import dashboards_dir, hidden_reports, person
 from yamlboard.dashboards import Dashboard
+from yamlboard.i18n import tr
 from yamlboard.schema import Report
 from yamlboard.store import Action, Entry, Store, Stored, StoreError, may
 
 DRAFT = "dash:draft"
 INCOMING = "dash:incoming"  # what a report page sent, until the Dashboards page places it: report, title, view, settings
 DASHBOARD_PAGE = "board_pages/dashboard.py"  # for st.switch_page, relative to app.py
-NEW_NAME = "My dashboard"
 _NEW = "\0new"
 
 
@@ -47,8 +47,12 @@ def stop() -> None:
     st.session_state.pop(DRAFT, None)
 
 
-def new(name: str = NEW_NAME) -> None:
-    st.session_state[DRAFT] = Draft(Dashboard(name, [], sig=uuid.uuid4().hex[:12]))
+def new_name() -> str:
+    return tr("My dashboard")
+
+
+def new() -> None:
+    st.session_state[DRAFT] = Draft(Dashboard(new_name(), [], sig=uuid.uuid4().hex[:12]))
 
 
 def take(d: Dashboard) -> None:
@@ -100,7 +104,7 @@ def save(draft: Draft, name: str, text: str, copy: bool = False) -> str:
     the dashboards' directory. Raises ``editing.EditError`` (``Changed``) or ``OSError``; the draft is still there then."""
     folder = dashboards_dir()
     if folder is None:
-        raise editing.EditError("no folder of reports")
+        raise editing.EditError(tr("no folder of reports"))
     if draft.version is not None and not copy:
         editing.save((folder / draft.dashboard.file).resolve(), text, draft.version)
         return draft.dashboard.file
@@ -128,14 +132,14 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
     exists, which opens for the reader to place it. Nothing is written before they save."""
     state = st.session_state
     key = f"yb:send:{report.id}"
-    with slot.popover("Send to dashboard", icon=":material/dashboard_customize:", type="tertiary",
-                      help="Put this chart, as shown, on a dashboard"):
+    with slot.popover(tr("Send to dashboard"), icon=":material/dashboard_customize:", type="tertiary",
+                      help=tr("Put this chart, as shown, on a dashboard")):
         draft, folder = current(), dashboards_dir()
         found: dict[str, Dashboard] = {}
         kept: dict[str, Entry] = {}
         if draft is not None:
             name = state.get(f"dash:{draft.dashboard.label}:{draft.dashboard.sig}:name", draft.dashboard.name)
-            st.markdown(f"To **{kept_dashboards.as_text(name)}**, the dashboard you are editing.")
+            st.markdown(tr("To **{name}**, the dashboard you are editing.", name=kept_dashboards.as_text(name)))
             target = None
         else:
             hidden = set() if editing.enabled() else hidden_reports()
@@ -147,11 +151,11 @@ def send_to_dashboard(slot: Any, report: Report) -> None:
                                 store.dashboards(person()), person(), hidden, board.workspace().reports, found).items()
                             if may(person(), Action.CHANGE, e)}
                 except StoreError as e:
-                    st.caption(f":material/cloud_off: {e} Your own dashboards are not listed.")
-            target = st.selectbox("Dashboard", [_NEW, *kept, *found], key=key + ":to",
-                                  format_func=lambda o: "A new dashboard" if o == _NEW else o)
-        title = st.text_input("Title of the chart", report.title, key=key + ":title")
-        if st.button("Add this chart", icon=":material/add:", type="primary", key=key + ":add"):
+                    st.caption(tr(":material/cloud_off: {why} Your own dashboards are not listed.", why=e))
+            target = st.selectbox(tr("Dashboard"), [_NEW, *kept, *found], key=key + ":to",
+                                  format_func=lambda o: tr("A new dashboard") if o == _NEW else o)
+        title = st.text_input(tr("Title of the chart"), report.title, key=key + ":title")
+        if st.button(tr("Add this chart"), icon=":material/add:", type="primary", key=key + ":add"):
             view, own = view_shown(report)
             try:
                 if target == _NEW:

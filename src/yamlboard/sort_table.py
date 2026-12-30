@@ -21,10 +21,11 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from yamlboard.i18n import SPEAK_JS, words
 from yamlboard.settings import NUMBER_STYLES
 
 HTML = """
-<div class="wrap" tabindex="0" role="region" aria-label="The rows"><table><thead></thead><tbody></tbody></table></div>
+<div class="wrap" tabindex="0" role="region"><table><thead></thead><tbody></tbody></table></div>
 """
 
 CSS = """
@@ -55,7 +56,7 @@ td a { color: var(--st-link-color, var(--st-primary-color)); text-decoration: un
 td.empty { color: var(--st-gray-color, #999); }
 """
 
-JS = """
+JS = SPEAK_JS + """
 const ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
   'stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>'
 
@@ -69,7 +70,7 @@ export default function (component) {
     icon.setAttribute("aria-expanded", "false")
     icon.className = "search"
     icon.innerHTML = ICON  // a constant, never data
-    icon.title = "Filter every row on " + col.title
+    icon.title = t("Filter every row on {column}", { column: col.title })
     icon.setAttribute("aria-label", icon.title)
     const close = () => { th.querySelector("input").remove(); icon.classList.remove("open"); icon.setAttribute("aria-expanded", "false") }
     icon.onclick = (e) => {
@@ -97,6 +98,8 @@ export default function (component) {
   const body = parentElement.querySelector("tbody")
   if (!head || !body || !data) return
 
+  words = data.words
+  parentElement.querySelector(".wrap").setAttribute("aria-label", t("The rows"))
   parentElement.querySelector(".wrap").style.maxHeight = data.height
   // A click sorts by this column alone; with Shift (or Ctrl, Cmd) it adds the column to the sort.
   const sort = (e, name, desc) => {
@@ -114,17 +117,19 @@ export default function (component) {
     name.className = "name"
     name.textContent = col.title
     th.appendChild(name)
-    th.title = "Sort every row by " + col.title + " (Shift+click: add it to the sort)"
+    th.title = t("Sort every row by {column} (Shift+click: add it to the sort)", { column: col.title })
     if (col.numeric) th.className = "num"
     const at = data.order.findIndex(([name]) => name === col.name)
     const arrows = document.createElement("span")
     arrows.className = "arrows"
     arrows.setAttribute("aria-hidden", "true")  // the title says it: aria-sort
     if (at >= 0) th.setAttribute("aria-sort", data.order[at][1] ? "descending" : "ascending")
-    for (const [desc, glyph, word] of [[false, "\\u2191", "ascending"], [true, "\\u2193", "descending"]]) {
+    for (const [desc, glyph, does] of [
+      [false, "\\u2191", t("Sort ascending (Shift+click: add it to the sort)")],
+      [true, "\\u2193", t("Sort descending (Shift+click: add it to the sort)")]]) {
       const arrow = document.createElement("span")
       arrow.textContent = glyph
-      arrow.title = "Sort " + word + " (Shift+click: add it to the sort)"
+      arrow.title = does
       if (at >= 0 && data.order[at][1] === desc) arrow.className = "on"
       arrow.onclick = (e) => sort(e, col.name, desc)
       arrows.appendChild(arrow)
@@ -135,7 +140,7 @@ export default function (component) {
       rank.className = "rank"
       rank.textContent = String(at + 1)
       rank.setAttribute("aria-hidden", "true")
-      name.setAttribute("aria-label", col.title + ", number " + (at + 1) + " of the sort")
+      name.setAttribute("aria-label", t("{column}, number {n} of the sort", { column: col.title, n: at + 1 }))
       th.appendChild(rank)
     }
     th.onclick = (e) => sort(e, col.name, null)
@@ -277,5 +282,5 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
     table = st.components.v2.component("yamlboard_sort_table", html=HTML, css=CSS, js=JS)
     linked = [{"title": links[c][0], "hrefs": list(links[c][1])} if links and c in links else None for c in df.columns]
     table(data={"columns": columns, "links": linked, "rows": cells(df, number, integers), "order": [list(o) for o in order],
-                "height": height}, key=key,
+                "height": height, "words": words(JS)}, key=key,
            on_clicked_change=clicked, on_search_change=searched)

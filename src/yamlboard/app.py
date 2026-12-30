@@ -11,6 +11,7 @@ from pathlib import Path
 import streamlit as st
 
 from yamlboard import audit, board, logs, theme, ui
+from yamlboard.i18n import tr
 
 ASSETS = Path(__file__).with_name("assets")
 PAGES = Path(__file__).with_name("board_pages")
@@ -23,16 +24,18 @@ ui.follow_theme(look)
 try:
     logs.setup("yamlboard.log")
 except logs.LogDirError as e:  # logging is compulsory: no log, no app
-    st.error(f"{e}. Fix it, or set another directory with `--log-dir`.", icon=":material/error:")
+    st.error(tr("{why}. Fix it, or set another directory with `--log-dir`.", why=e), icon=":material/error:")
     st.stop()
 try:
     audit.start()
 except audit.AuditError as e:  # asked for and not writable: no trail, no app
-    st.error(f"{e}. Fix it, or start without `--audit`.", icon=":material/error:")
+    st.error(tr("{why}. Fix it, or start without `--audit`.", why=e), icon=":material/error:")
     st.stop()
 board.gate()  # access.yml in the reports' folder: sign the reader in, or stop here
+with st.sidebar:  # out of the page's own flow
+    ui.speak()
 
 st.navigation([
-    st.Page(PAGES / "report.py", title="Reports", icon=":material/table_chart:", default=True),
-    st.Page(PAGES / "dashboard.py", title="Dashboards", icon=":material/dashboard:"),
+    st.Page(PAGES / "report.py", title=tr("Reports"), icon=":material/table_chart:", default=True),
+    st.Page(PAGES / "dashboard.py", title=tr("Dashboards"), icon=":material/dashboard:"),
 ], position="top").run()

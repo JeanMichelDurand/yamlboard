@@ -25,6 +25,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, metrics, refs, snippets, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
+from yamlboard.i18n import tr
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.schema import (
@@ -497,6 +498,9 @@ def error_text(e: BaseException) -> str:
 
 def reader_text(e: BaseException) -> str:
     """``error_text`` as the board shows it: a time limit without where it is set."""
+    if isinstance(e, TimeLimit):
+        return tr("stopped after {seconds} s, the longest a query may take here: a shorter period or more filters may make it "
+                  "faster", seconds=e.seconds)
     return error_text(e).replace(_WHERE_SET, "")
 
 

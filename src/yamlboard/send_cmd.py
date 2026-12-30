@@ -27,6 +27,7 @@ from yamlboard.dashboard_figures import Reads, panels, seen_by
 from yamlboard.dashboard_mail import DashboardMail, DashboardPost
 from yamlboard.dashboards import Dashboard, DashboardError
 from yamlboard.engine import Workspace, redact
+from yamlboard.i18n import mailed, spoken, tr
 from yamlboard.mailings import Mailing, Rights
 from yamlboard.schema import CHANNELS_FILE
 
@@ -149,7 +150,9 @@ class Run:
             if email in m.done and self.test_to is None:
                 continue
             if email.startswith(mailings.CHANNEL):
-                if self.test_to is None and not self.post(m, email, sender, shown):
+                with spoken(mailed()):
+                    posted = self.test_to is not None or self.post(m, email, sender, shown)
+                if not posted:
                     self.unposted.add(m.id)
                 continue
             if allowed is None:
@@ -177,9 +180,10 @@ class Run:
             self.left(m, f"the channel {name!r}", why)
             self.deal(m, to)
             return True
-        by = f"Shared by {sender.person.shown}" + ("" if m.when.every is mailings.Every.ONCE else f", {m.when.text()}")
+        by = tr("Shared by {owner}", owner=sender.person.shown) + (
+            "" if m.when.every is mailings.Every.ONCE else f", {m.when.text()}")
         message = DashboardPost("dashboard", "", shown.dashboard.name, "", (), link=self.link(shown), note="\n".join(
-            x for x in (" ".join(shown.dashboard.description.split()), f"{by}. Each person sees what their own rights allow.") if x))
+            x for x in (" ".join(shown.dashboard.description.split()), f"{by}. " + tr("Each person sees what their own rights allow.")) if x))
         if self.dry_run:
             print(f"would post to {name}: {message.subject()}")
             print("".join(f"    {line}\n" for line in message.text().splitlines()), end="")
@@ -226,7 +230,8 @@ class Run:
         if len(failed) == len(found):
             return None
         d, mine = shown.dashboard, email == (m.owner.email or "").lower()
-        why = f"{'You asked' if mine else m.owner.shown + ' asked'} for this dashboard to be sent to you, {m.when.text()}."
+        why = (tr("You asked for this dashboard to be sent to you, {when}.", when=m.when.text()) if mine else
+               tr("{owner} asked for this dashboard to be sent to you, {when}.", owner=m.owner.shown, when=m.when.text()))
         return DashboardMail("dashboard", "", d.name, "", (), to=self.test_to or email, test_for=email if self.test_to else "",
                              link=self.link(shown),
                              description=d.description, why=why, repeats=m.when.every is not mailings.Every.ONCE,
@@ -240,7 +245,8 @@ class Run:
                 return False
             self.trying(m, email)
             try:
-                whole &= self.write(m, email, who, read)
+                with spoken(mailed()):
+                    whole &= self.write(m, email, who, read)
             except (store.StoreError, audit.AuditError):
                 raise
             except Exception as e:  # noqa: BLE001 — whatever it is, it is this message's: the others still leave

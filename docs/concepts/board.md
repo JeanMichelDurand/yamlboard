@@ -51,6 +51,8 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   its datasource can set its own `cache:`, which wins over any value but `0` ([Cache query results](../how-to/cache.md)).
 - **Clock.** `--today 2026-08-17` (or `YAMLBOARD_TODAY`) sets the board's today for data that stops on a known day,
   such as an export.
+- **Language.** The board's buttons, labels and messages are in English, in French (`--language fr`), or in the language of
+  each reader's browser (`--language auto`). Your reports stay as you wrote them ([The board's language](../how-to/language.md)).
 - **Theme.** The board starts on a light theme, navy for selected controls. A `theme.yml` puts your logo and colours on
   it, light and dark ([Your logo and colours](../how-to/theme.md)). A `STREAMLIT_THEME_*` variable or a `--theme.*`
   option wins.

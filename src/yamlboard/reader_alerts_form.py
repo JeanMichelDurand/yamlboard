@@ -12,13 +12,13 @@ from streamlit.delta_generator import DeltaGenerator
 from yamlboard import board, charts, kept_dashboards, reader_alerts, settings, ui
 from yamlboard import query as q
 from yamlboard.channels import People
+from yamlboard.i18n import known, mark, tr
 from yamlboard.reader_alerts import PERIODS, REMINDERS, Kept, ReaderAlerts
 from yamlboard.schema import Alert, FieldType, Report
 from yamlboard.store import Person, StoreError
 
 K = "alert:"
-WHEN = {"above": "is above", "below": "is below", "up": "rises by more than (%)", "down": "falls by more than (%)"}
-_PERIODS = {None: "The whole report", **{p: p.replace("_", " ").capitalize() for p in PERIODS}}
+WHEN = {"above": mark("is above"), "below": mark("is below"), "up": mark("rises by more than (%)"), "down": mark("falls by more than (%)")}
 
 
 def _said(text: str, failed: bool = False) -> None:
@@ -34,7 +34,7 @@ def _asked(report: Report) -> Alert:
     state = st.session_state
     m, how, limit = settings.measures(report)[state[K + "measure"]], state[K + "when"], state[K + "limit"]
     if limit is None:
-        raise ValueError("give the limit")
+        raise ValueError(tr("give the limit"))
     when = {how: float(limit)} if how in ("above", "below") else {"change": {"above" if how == "up" else "below": float(limit)}}
     period = state.get(K + "period")
     raw = {"name": "alert", "measure": {"field": m.field, "aggregation": m.aggregation.value}, "when": when,
@@ -51,13 +51,13 @@ def _add(kept: ReaderAlerts, who: Person, report: Report, values: Mapping[str, t
         reader_alerts.load(report, doc, values)  # what the report does not allow is said now, not in a log
         board.asked("alert_create", lambda: kept.add(who, report.id, alert.name, doc), report=report.id)
     except ValueError as e:
-        _said(f"Not possible: {kept_dashboards.as_text(str(e))}", True)
+        _said(tr("Not possible: {why}", why=kept_dashboards.as_text(str(e))), True)
         return
     except StoreError as e:
         _said(str(e), True)
         return
     st.session_state[K + "name"] = ""
-    _said("You will get an email when it happens.")
+    _said(tr("You will get an email when it happens."))
 
 
 def _remove(kept: ReaderAlerts, who: Person, a: Kept) -> None:
@@ -69,35 +69,34 @@ def _remove(kept: ReaderAlerts, who: Person, a: Kept) -> None:
 
 def show(slot: DeltaGenerator, kept: ReaderAlerts, who: Person, report: Report, values: Mapping[str, tuple[Any, ...]] | None,
          people: People) -> None:
-    with slot.popover(ui.icon("notifications", "Alert me"), type="tertiary", help="Alert me"):
-        st.markdown("**Alert me by email**")
+    with slot.popover(ui.icon("notifications", tr("Alert me")), type="tertiary", help=tr("Alert me")):
+        st.markdown(tr("**Alert me by email**"))
         try:
             to = people.allowed(who.email or "")
         except ValueError:
-            st.caption("This board cannot write to you: " + (
-                f"it writes to addresses of {', '.join(people.domains)} only." if who.email else
-                "your sign-in vouches for no email address."))
+            st.caption(tr("This board cannot write to you: it writes to addresses of {domains} only.", domains=", ".join(people.domains))
+                       if who.email else tr("This board cannot write to you: your sign-in vouches for no email address."))
             return
         _form(report)
-        st.button("Create the alert", key=K + "add", type="primary", on_click=_add, args=(kept, who, report, values))
+        st.button(tr("Create the alert"), key=K + "add", type="primary", on_click=_add, args=(kept, who, report, values))
         if said := st.session_state.pop(K + "said", None):
             (st.error if said[1] else st.success)(said[0])
-        st.caption(f"To {kept_dashboards.as_text(to)}, once when it starts. It is checked with your own rights, as long as you sign in "
-                   f"to this board every {people.sign_in_days} days.")
+        st.caption(tr("To {address}, once when it starts. It is checked with your own rights, as long as you sign in"
+                      " to this board every {days} days.", address=kept_dashboards.as_text(to), days=people.sign_in_days))
         try:
             mine = kept.mine(who)
         except StoreError as e:
             st.caption(str(e))
             return
         if mine:
-            st.markdown("**Your alerts**")
+            st.markdown(tr("**Your alerts**"))
         for a in sorted(mine, key=lambda a: a.report != report.id):  # this report's first
             line = st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
             stopped = a.unchecked
             of = "" if a.report == report.id or stopped and stopped.kind == reader_alerts.GONE else f" ({a.report})"
-            text = kept_dashboards.as_text(a.name + of + (" · now on" if a.told and not stopped else ""))
+            text = kept_dashboards.as_text(a.name + of + (" · " + tr("now on") if a.told and not stopped else ""))
             line.markdown(text + (f"  \n:orange[{kept_dashboards.as_text(stopped.text())}]" if stopped else ""))
-            line.button("Delete", key=f"{K}delete:{a.id}", on_click=_remove, args=(kept, who, a))
+            line.button(tr("Delete"), key=f"{K}delete:{a.id}", on_click=_remove, args=(kept, who, a))
 
 
 def _offered(report: Report, dates: list[str]) -> list[str | None]:
@@ -119,24 +118,24 @@ def _form(report: Report) -> None:
             state.pop(K + key, None)
         state[K + "report"] = report.id
     row = st.container(horizontal=True, vertical_alignment="bottom")
-    row.selectbox("When", list(offered), key=K + "measure", format_func=lambda a: charts.measure_label(report, offered[a]),
+    row.selectbox(tr("When"), list(offered), key=K + "measure", format_func=lambda a: charts.measure_label(report, offered[a]),
                   width=220)
     offered_periods = _offered(report, dates)
-    how = row.selectbox("Condition", list(WHEN) if len(offered_periods) > 1 else ["above", "below"], key=K + "when", format_func=WHEN.get, width=200)
-    row.number_input("Limit", value=None, key=K + "limit", width=120, min_value=0.0 if how in ("up", "down") else None)
+    how = row.selectbox(tr("Condition"), list(WHEN) if len(offered_periods) > 1 else ["above", "below"], key=K + "when", format_func=lambda w: known(WHEN[w]), width=200)
+    row.number_input(tr("Limit"), value=None, key=K + "limit", width=120, min_value=0.0 if how in ("up", "down") else None)
     row = st.container(horizontal=True, vertical_alignment="bottom")
     periods = [p for p in offered_periods if p or how not in ("up", "down")]  # a change is from one period to the next
     if state.get(K + "period") not in periods:
         state.pop(K + "period", None)
-    period = row.selectbox("Period", periods, key=K + "period", format_func=_PERIODS.get, width=180,
-                           help="The last complete one, in UTC.")
+    period = row.selectbox(tr("Period"), periods, key=K + "period", format_func=lambda p: tr("The whole report") if p is None else reader_alerts.period_name(p).capitalize(), width=180,
+                           help=tr("The last complete one, in UTC."))
     if period and len(dates) > 1:
-        row.selectbox("Date", dates, key=K + "date", format_func=title.get, width=160)
+        row.selectbox(tr("Date"), dates, key=K + "date", format_func=title.get, width=160)
     if fields:
-        row.selectbox("For each", [None, *fields], key=K + "by", width=180,
-                      format_func=lambda f: "All together" if f is None else title[f])
-    row.selectbox("Then remind me", list(REMINDERS), key=K + "remind", format_func=REMINDERS.get, width=160)
-    st.text_input("Name", key=K + "name", placeholder="Optional: the subject of the email", max_chars=200)
+        row.selectbox(tr("For each"), [None, *fields], key=K + "by", width=180,
+                      format_func=lambda f: tr("All together") if f is None else title[f])
+    row.selectbox(tr("Then remind me"), list(REMINDERS), key=K + "remind", format_func=lambda r: known(REMINDERS[r]), width=160)
+    st.text_input(tr("Name"), key=K + "name", placeholder=tr("Optional: the subject of the email"), max_chars=200)
     filters = reader_alerts.filter_texts(report, _filters(report))
-    st.caption(kept_dashboards.as_text("With the filters now on the page: " + " · ".join(filters) if filters else
-                                       "On all your rows: filter the page first to watch some of them."))
+    st.caption(kept_dashboards.as_text(tr("With the filters now on the page: {filters}", filters=" · ".join(filters)) if filters else
+                                       tr("On all your rows: filter the page first to watch some of them.")))

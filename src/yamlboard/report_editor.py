@@ -19,10 +19,11 @@ import pandas as pd
 import streamlit as st
 from streamlit.errors import StreamlitAPIException
 
-from yamlboard import board, discover, editing, page_parts, report_page, settings, snippets, ui, yaml_edit
+from yamlboard import board, charts, discover, editing, page_parts, report_page, settings, snippets, ui, yaml_edit
 from yamlboard import query as q
 from yamlboard import report_forms as forms
 from yamlboard.engine import Workspace, columns_for, error_text, refusal
+from yamlboard.i18n import known, mark, tr, trn
 from yamlboard.report_forms import CHART, FIELDS, SETTINGS, SQL, TABS, YAML
 from yamlboard.schema import FieldType, Report, ReportError, parse_report, sql_binds
 from yamlboard.sources import engine_at
@@ -37,12 +38,12 @@ log = logging.getLogger("yamlboard")
 # --- on the page ------------------------------------------------------------------------------------------------------
 
 def edit_button(slot: Any, report: Report) -> None:
-    slot.button("Edit", icon=":material/edit:", key="yb:edit_open", type="tertiary", on_click=_open, args=(report,),
-                help="Change this report: its fields, its opening chart, its settings, its SQL")
+    slot.button(tr("Edit"), icon=":material/edit:", key="yb:edit_open", type="tertiary", on_click=_open, args=(report,),
+                help=tr("Change this report: its fields, its opening chart, its settings, its SQL"))
 
 
 def new_button(slot: Any) -> None:
-    slot.button("New report", icon=":material/add:", key="yb:edit_new", width="stretch",
+    slot.button(tr("New report"), icon=":material/add:", key="yb:edit_new", width="stretch",
                 on_click=lambda: st.session_state.update({STATE: {"draft": False, "id": None}}))
 
 
@@ -51,7 +52,7 @@ def _open(report: Report) -> None:
     try:
         text, version = editing.read(path)
     except (editing.EditError, OSError) as e:
-        st.session_state["settings_msg"] = ("error", f"This report cannot be edited here: {e}")
+        st.session_state["settings_msg"] = ("error", tr("This report cannot be edited here: {why}", why=e))
         return
     st.session_state[STATE] = _state(report.id, path, text, text, version)
 
@@ -78,7 +79,7 @@ def after_save(reports: Mapping[str, Report]) -> None:
     for name in ("row", "col", "measures"):  # set again, or the browser keeps showing a field's old label
         if (key := f"{rid}:{name}") in state:
             state[key] = state[key]
-    st.toast(f"Saved in {saved['file']}", icon=":material/check_circle:")
+    st.toast(tr("Saved in {file}", file=saved["file"]), icon=":material/check_circle:")
 
 
 def dialog(ws: Workspace, report: Report | None) -> None:
@@ -91,9 +92,9 @@ def dialog(ws: Workspace, report: Report | None) -> None:
         del st.session_state[STATE]  # another report was opened
         return
     if not edit["draft"]:
-        st.dialog("New report", width="large", dismissible=False)(_guarded)(_start, ws)
+        st.dialog(tr("New report"), width="large", dismissible=False)(_guarded)(_start, ws)
         return
-    title = f"Edit {report.title}" if edit["id"] and report else "New report"
+    title = tr("Edit {report}", report=report.title) if edit["id"] and report else tr("New report")
     st.dialog(title, width="large", dismissible=False)(_guarded)(_editor, ws, report if edit["id"] else None)
 
 
@@ -106,9 +107,9 @@ def _guarded(form: Callable[..., None], *args: Any) -> None:
         form(*args)
     except Exception as e:
         log.exception("the report editor")
-        st.error(f"This report cannot be edited here: the form met something it does not know ({type(e).__name__}: {e}). "
-                 "Its file is as it was. *Cancel*, then change the file itself.", icon=":material/error:")
-        if st.button("Cancel", key="yb:edit_cancel"):
+        st.error(tr("This report cannot be edited here: the form met something it does not know ({name}: "
+                    "{why}). Its file is as it was. *Cancel*, then change the file itself.", name=type(e).__name__, why=e), icon=":material/error:")
+        if st.button(tr("Cancel"), key="yb:edit_cancel"):
             _close()
 
 
@@ -136,13 +137,13 @@ def _editor(ws: Workspace, page: Report | None) -> None:
     edit, shared = st.session_state[STATE], snippets.shared(editing.root() or Path())
     base, doc = edit["base"], forms.load(edit["base"])
     drawn = _parsed(base, shared)[0] or forms.without_view(doc, shared)  # what the forms show
-    st.caption(f"`{Path(edit['path']).name}` · nothing is written before *Save*.")
-    tabs = dict(zip(TABS, st.tabs([f":material/{i}: {t}" for i, t in zip(
+    st.caption(tr("`{file}` · nothing is written before *Save*.", file=Path(edit['path']).name))
+    tabs = dict(zip(TABS, st.tabs([f":material/{i}: {known(t)}" for i, t in zip(
         ("table_rows", "bar_chart", "tune", "terminal", "code"), TABS, strict=True)]), strict=True))
     new, problems = dict(doc or {}), []
     if drawn is None or doc is None:
         for name in (FIELDS, CHART, SETTINGS, SQL):
-            tabs[name].info("The YAML has a mistake: correct it in the YAML tab first.", icon=":material/code:")
+            tabs[name].info(tr("The YAML has a mistake: correct it in the YAML tab first."), icon=":material/code:")
     else:
         with tabs[FIELDS]:
             _fields(new, drawn, edit)
@@ -176,7 +177,7 @@ def _editor(ws: Workspace, page: Report | None) -> None:
         turn(text, [*lost, *yaml_edit.lost_comments(draft, text)])
 
     with tabs[YAML]:
-        st.caption("The whole file. What the other tabs do not show is here: colours, tests, alerts, a map…")
+        st.caption(tr("The whole file. What the other tabs do not show is here: colours, tests, alerts, a map…"))
         typed = st.text_area("YAML", value=draft, height=460, key=f"yb:edit:yaml:{edit['turn']}:{hash(draft)}",
                              label_visibility="collapsed")
         slots[YAML] = st.container()
@@ -197,18 +198,18 @@ def _editor(ws: Workspace, page: Report | None) -> None:
 
     changed = draft != edit["saved"]
     if lost and changed:
-        st.warning("Saving takes these comments out of the file, their lines being written again:\n"
-                   + "\n".join(f"- `{c}`" for c in dict.fromkeys(lost)), icon=":material/comments_disabled:")
+        st.warning(tr("Saving takes these comments out of the file, their lines being written again:")
+                   + "\n" + "\n".join(f"- `{c}`" for c in dict.fromkeys(lost)), icon=":material/comments_disabled:")
     if where:
-        named = " and ".join(f"**{tab}**" for tab in TABS if tab in where.values())
-        st.error(f"Not ready to save: see what to correct in {named}.", icon=":material/error:")
+        named = charts._and([f"**{known(tab)}**" for tab in TABS if tab in where.values()])
+        st.error(tr("Not ready to save: see what to correct in {tabs}.", tabs=named), icon=":material/error:")
     said = st.container()
     row = st.container(horizontal=True, vertical_alignment="center")
     # Never disabled, and kept over a redraw: the click that leaves a text box is the one that saves what it holds.
-    row.button("Save", type="primary", icon=":material/save:", key="yb:edit_save",
+    row.button(tr("Save"), type="primary", icon=":material/save:", key="yb:edit_save",
                on_click=lambda: edit.update(saving=True, leaving=False))
     # Asked below, not in a popover of its own: a button that changes under the click that leaves a text box loses it
-    row.button("Cancel", key="yb:edit_cancel", on_click=lambda: edit.update(leaving=True))
+    row.button(tr("Cancel"), key="yb:edit_cancel", on_click=lambda: edit.update(leaving=True))
     if edit["leaving"] == "asked" and not (changed or unwritten):
         edit["leaving"] = False  # the change was undone by hand while it was asked
     if edit["leaving"]:
@@ -216,20 +217,20 @@ def _editor(ws: Workspace, page: Report | None) -> None:
             _close()
         edit["leaving"] = "asked"
         with said.container(border=True):
-            st.markdown("Your changes are not saved. The report stays as its file is." if edit["id"] else
-                        "This report is not saved.")
+            st.markdown(tr("Your changes are not saved. The report stays as its file is.") if edit["id"] else
+                        tr("This report is not saved."))
             ask = st.container(horizontal=True)
-            if ask.button("Yes, discard them" if edit["id"] else "Yes, discard it", type="primary", key="yb:edit_discard"):
+            if ask.button(tr("Yes, discard them") if edit["id"] else tr("Yes, discard it"), type="primary", key="yb:edit_discard"):
                 _close()
-            ask.button("Keep editing", key="yb:edit_keep", on_click=lambda: edit.update(leaving=False))
+            ask.button(tr("Keep editing"), key="yb:edit_keep", on_click=lambda: edit.update(leaving=False))
     if not where:
-        row.caption("Unsaved changes" if changed else "No change yet")
+        row.caption(tr("Unsaved changes") if changed else tr("No change yet"))
     if edit["redraw"]:
         edit["redraw"] = False
         _again()
     saving, edit["saving"] = edit["saving"], False
     if saving and not changed:
-        said.info("Nothing to save: nothing was changed.", icon=":material/info:")
+        said.info(tr("Nothing to save: nothing was changed."), icon=":material/info:")
     elif saving and report is not None and not problems:
         _save(draft, report, page, ws, params, edit, said)
 
@@ -245,9 +246,9 @@ def _on_board(report: Report, ws: Workspace, edit: Mapping[str, Any]) -> list[st
     """What the file alone does not tell: the report would load, and the board not show it."""
     out = [why] if (why := refusal(report, ws.datasources)) else []
     if not report.title.strip():
-        out.append("title: give the report a title")
+        out.append(tr("title: give the report a title"))
     if report.id != edit["id"] and report.id in ws.files:
-        out.append(f"id: {report.id!r} is another report's, in {Path(ws.files[report.id]).name}")
+        out.append(tr("id: {report} is another report's, in {file}", report=repr(report.id), file=Path(ws.files[report.id]).name))
     return out
 
 
@@ -255,25 +256,26 @@ def _plain(problem: str) -> str:
     """A mistake in the words of the forms."""
     if problem.startswith(("view.rows", "view.columns")):
         name = problem.split("'")[1] if "'" in problem else "a field"
-        tick = "Group by" if problem.startswith("view.rows") else "Split by"
-        return f"The opening chart uses `{name}`: keep *{tick}* ticked for it in Fields, or change the opening chart."
+        tick = tr("Group by") if problem.startswith("view.rows") else tr("Split by")
+        return tr("The opening chart uses `{field}`: keep *{tick}* ticked for it in Fields, or change the opening chart.", field=name,
+                  tick=tick)
     if problem.startswith("sql uses undeclared parameters"):
-        return problem.replace("sql uses undeclared parameters", "The SQL uses parameters the report does not declare")
+        return problem.replace("sql uses undeclared parameters", tr("The SQL uses parameters the report does not declare"))
     if problem.startswith("parameters never used in sql"):
-        return problem.replace("parameters never used in sql", "The SQL does not use these parameters")
+        return problem.replace("parameters never used in sql", tr("The SQL does not use these parameters"))
     if re.match(r"(ranges|customParametersFormType)\.\d+\.(start|end|paramsId|optionalParamsId): Field required", problem):
-        return "A period needs both its start and its end: choose the missing one in Periods."
+        return tr("A period needs both its start and its end: choose the missing one in Periods.")
     if m := re.match(r"ranges: unknown parameter '(.*)'", problem):
-        return (f"A period uses `{m[1]}`, which is not the name of a parameter (renamed or removed?): choose another in "
-                "Periods, or delete the period.")
+        return tr("A period uses `{name}`, which is not the name of a parameter (renamed or removed?): choose another in "
+                  "Periods, or delete the period.", name=m[1])
     if re.match(r"(parameters|customParameters)\.\d+\.(name|mapping): Field required", problem):
-        return "A parameter has no name: type it in Parameters, as in the SQL, without the colon."
+        return tr("A parameter has no name: type it in Parameters, as in the SQL, without the colon.")
     return problem
 
 
 def _fields(new: dict[str, Any], report: Report, edit: Mapping[str, Any]) -> None:
-    st.caption("One line for each column of the SQL. Tick what readers may do with it. Double-click a label, a type "
-               "or a list to change it.")
+    st.caption(tr("One line for each column of the SQL. Tick what readers may do with it. Double-click a label, a type "
+               "or a list to change it."))
     before = page_parts.field_edits(page_parts.field_frame(report))
     after = page_parts.field_edits(page_parts.fields_table(report, f"yb:edit:fields:{edit['turn']}"))
     if after != before:
@@ -283,25 +285,25 @@ def _fields(new: dict[str, Any], report: Report, edit: Mapping[str, Any]) -> Non
 
 def _settings(new: dict[str, Any], doc: Mapping[str, Any], report: Report, edit: dict[str, Any]) -> None:
     turn = edit["turn"]
-    title = st.text_input("Title", value=report.title, key=f"yb:edit:title:{turn}").strip()
-    about = st.text_area("Description", value=report.description, height=80, key=f"yb:edit:description:{turn}",
-                         help="The line under the title")
+    title = st.text_input(tr("Title"), value=report.title, key=f"yb:edit:title:{turn}").strip()
+    about = st.text_area(tr("Description"), value=report.description, height=80, key=f"yb:edit:description:{turn}",
+                         help=tr("The line under the title"))
     if title != report.title:
         new["title"] = title
     if about != report.description:
         new["description"] = about
-    st.markdown("**Parameters**", help="The values readers give before the SQL runs, written `:name` in it")
+    st.markdown(tr("**Parameters**"), help=tr("The values readers give before the SQL runs, written `:name` in it"))
     before, key = forms.parameter_frame(report), forms.parameters_key(doc)
     after = st.data_editor(before, num_rows="dynamic", hide_index=True, key=f"yb:edit:parameters:{turn}", column_config={
-        "name": st.column_config.TextColumn("Name", help="As in the SQL, without the colon"),
-        "label": st.column_config.TextColumn("Label"),
-        "type": st.column_config.SelectboxColumn("Type", options=KINDS, format_func=page_parts.type_words),
-        "required": st.column_config.CheckboxColumn("Required"),
-        "default": st.column_config.TextColumn("Default", help="A date: YYYY-MM-DD")})
+        "name": st.column_config.TextColumn(tr("Name"), help=tr("As in the SQL, without the colon")),
+        "label": st.column_config.TextColumn(tr("Label")),
+        "type": st.column_config.SelectboxColumn(tr("Type"), options=KINDS, format_func=page_parts.type_words),
+        "required": st.column_config.CheckboxColumn(tr("Required")),
+        "default": st.column_config.TextColumn(tr("Default"), help=tr("A date: YYYY-MM-DD"))})
     if (now := forms.with_parameters(doc.get(key) or [], before, after)) != list(doc.get(key) or []):
         _set(new, key, now)
-    st.markdown("**Periods**", help="Two date parameters readers pick as one period, such as *Last 7 days*. With a "
-                                    "field, yamlboard applies the period to it: the SQL does not name the two")
+    st.markdown(tr("**Periods**"), help=tr("Two date parameters readers pick as one period, such as *Last 7 days*. With a "
+                                    "field, yamlboard applies the period to it: the SQL does not name the two"))
     names = [n for p in now if isinstance(n := p.get(forms.key_of(p, "name", "mapping")), str)]
     before, table = forms.range_frame(report), edit["periods"]
     if table is None or table["turn"] != turn:
@@ -310,9 +312,9 @@ def _settings(new: dict[str, Any], doc: Mapping[str, Any], report: Report, edit:
     # with the new ones, from its rows as they are now.
     after = st.data_editor(table["rows"], num_rows="dynamic", hide_index=True,
                            key=f"yb:edit:ranges:{turn}:{table['drawn']}", column_config={
-        "start": st.column_config.SelectboxColumn("Start", options=table["names"]),
-        "end": st.column_config.SelectboxColumn("End", options=table["names"]),
-        "field": st.column_config.SelectboxColumn("Applied to the field", options=[
+        "start": st.column_config.SelectboxColumn(tr("Start"), options=table["names"]),
+        "end": st.column_config.SelectboxColumn(tr("End"), options=table["names"]),
+        "field": st.column_config.SelectboxColumn(tr("Applied to the field"), options=[
             f.name for f in report.fields if f.type.temporal])})
     after.index = [table["places"][i] if i < len(table["places"]) else -1 - i for i in after.index]  # those in the file
     if not after.equals(before):
@@ -334,28 +336,28 @@ def _set(new: dict[str, Any], key: str, items: list[Any]) -> None:
 
 def _chart(new: Mapping[str, Any], report: Report | None, page: Report | None,
            apply: Callable[[Mapping[str, Any]], None], broken: bool) -> None:
-    st.caption("What readers see first. Set the chart on the page itself, then come here and keep it.")
+    st.caption(tr("What readers see first. Set the chart on the page itself, then come here and keep it."))
     if report is not None:
-        st.markdown(f"Opens on: {forms.view_words(report)}")
+        st.markdown(tr("Opens on: {view}", view=forms.view_words(report)))
     if page is not None:
         view = settings.view_of(st.session_state, page)
         shown = page.model_copy(update={"view": type(page.view).model_validate(view)})
-        st.markdown(f"The page shows: {forms.view_words(shown)}")
-        if st.button("Open on what the page shows now", icon=":material/push_pin:", type="primary",
+        st.markdown(tr("The page shows: {view}", view=forms.view_words(shown)))
+        if st.button(tr("Open on what the page shows now"), icon=":material/push_pin:", type="primary",
                      key="yb:edit_view", disabled=report is not None and report.view == shown.view,
-                     help="Chart, groups, measures, filters, colour and axes. Not the period nor the parameters."):
+                     help=tr("Chart, groups, measures, filters, colour and axes. Not the period nor the parameters.")):
             apply(forms.with_view(new, view))
     else:
-        st.info("Save the report, set its chart on its page, then *Edit*, *Chart* keeps it.", icon=":material/info:")
+        st.info(tr("Save the report, set its chart on its page, then *Edit*, *Chart* keeps it."), icon=":material/info:")
     if broken and (view := forms.suggested_view(new)) and st.button(
-            "Suggest an opening chart", icon=":material/auto_awesome:", key="yb:edit_suggest"):
+            tr("Suggest an opening chart"), icon=":material/auto_awesome:", key="yb:edit_suggest"):
         apply(forms.with_view(new, view))
 
 
 def _sql(doc: Mapping[str, Any], edit: Mapping[str, Any]) -> str:
     sql = str(doc.get("sql") or "")
     typed = st.text_area("SQL", value=sql, height=240, key=f"yb:edit:sql:{edit['turn']}",
-                         help="`:name` is a parameter. Write `cast(:name as date)`, not `:name::date`.")
+                         help=tr("`:name` is a parameter. Write `cast(:name as date)`, not `:name::date`."))
     if typed == sql:
         return sql
     if not typed.strip():
@@ -367,9 +369,9 @@ def _test(new: Mapping[str, Any], found: list[str], ws: Workspace, shared: Mappi
           edit: dict[str, Any], apply: Callable[[Mapping[str, Any]], None]) -> dict[str, Any]:
     """The test run and what it tells of the fields; the parameters' values, for *Save* to run the query too."""
     missing, unused = forms.parameter_gaps(found)
-    if (missing or unused) and st.button("Match the parameters to the SQL", icon=":material/sync_alt:", key="yb:edit_params",
-                                         help="Declares those the SQL uses, as text to change in Settings; takes out "
-                                              "those it no longer uses, with their period and rules"):
+    if (missing or unused) and st.button(tr("Match the parameters to the SQL"), icon=":material/sync_alt:", key="yb:edit_params",
+                                         help=tr("Declares those the SQL uses, as text to change in Settings; takes out "
+                                              "those it no longer uses, with their period and rules")):
         apply(forms.match_parameters(new, missing, unused))
     # Tested as they would be matched: a query is tried before the rest is made to follow it.
     report = forms.without_view(forms.match_parameters(new, missing, unused), shared)
@@ -377,7 +379,7 @@ def _test(new: Mapping[str, Any], found: list[str], ws: Workspace, shared: Mappi
         return {}
     with st.container(horizontal=True, vertical_alignment="bottom"):
         raw = {p.name: page_parts.param_widget(p, report, _page_values(edit["id"])) for p in report.parameters}
-        run = st.button("Test the SQL", icon=":material/play_arrow:", key="yb:edit_run")
+        run = st.button(tr("Test the SQL"), icon=":material/play_arrow:", key="yb:edit_run")
     if run:
         try:
             result = _preview(report, ws, raw)
@@ -393,12 +395,12 @@ def _test(new: Mapping[str, Any], found: list[str], ws: Workspace, shared: Mappi
     result: pd.DataFrame = test["result"]
     added, gone = forms.field_gaps(report, [str(c) for c in result.columns])
     if added or gone:
-        said = [f"new columns: {', '.join(f'`{c}`' for c in added)}"] * bool(added) + [
-            f"fields with no column left: {', '.join(f'`{c}`' for c in gone)}"] * bool(gone)
-        st.warning("The SQL and the fields differ: " + "; ".join(said), icon=":material/difference:")
-        if st.button("Match the fields to the SQL", icon=":material/sync_alt:", key="yb:edit_columns"):
+        said = [tr("new columns: {names}", names=", ".join(f"`{c}`" for c in added))] * bool(added) + [
+            tr("fields with no column left: {names}", names=", ".join(f"`{c}`" for c in gone))] * bool(gone)
+        st.warning(tr("The SQL and the fields differ: {what}", what="; ".join(said)), icon=":material/difference:")
+        if st.button(tr("Match the fields to the SQL"), icon=":material/sync_alt:", key="yb:edit_columns"):
             apply(forms.match_fields(new, result, added, gone))
-    st.caption(f"The first {len(result)} rows" if len(result) == TEST_ROWS else f"{len(result)} rows")
+    st.caption(tr("The first {n} rows", n=len(result)) if len(result) == TEST_ROWS else trn("{n} row", "{n} rows", len(result)))
     st.html(ui.NO_CSV_BUTTON)
     st.dataframe(result, hide_index=True, height=220)
     return raw
@@ -425,20 +427,20 @@ def _save(draft: str, report: Report, page: Report | None, ws: Workspace, raw: M
           said: Any) -> None:
     if forms.runs_differently(page, report):
         try:
-            with said, st.spinner("Running the query…"):
+            with said, st.spinner(tr("Running the query…")):
                 engine, params = _placed(report, ws, raw)
                 columns_for(engine, report, params)
         except Exception as e:  # noqa: BLE001 — as in `_test`
-            said.error(f"Not saved, the query does not run. **{SQL}**: {_failed(e)}", icon=":material/error:")
+            said.error(tr("Not saved, the query does not run. **SQL**: {why}", why=_failed(e)), icon=":material/error:")
             return
     try:
         editing.save(edit["path"], draft, edit["version"])
     except editing.Changed as e:
-        said.error(f"Not saved: {e}. Copy your text from the YAML tab, *Cancel*, then edit it again.",
+        said.error(tr("Not saved: {why}. Copy your text from the YAML tab, *Cancel*, then edit it again.", why=e),
                    icon=":material/error:")
         return
     except (editing.EditError, OSError) as e:
-        said.error(f"Not saved: {e}", icon=":material/error:")
+        said.error(tr("Not saved: {why}", why=e), icon=":material/error:")
         return
     st.session_state[SAVED] = {"id": report.id, "file": Path(edit["path"]).name,
                                "view": report_page.view_signature(page) if page and page.id == report.id else None}
@@ -448,7 +450,7 @@ def _save(draft: str, report: Report, page: Report | None, ws: Workspace, raw: M
 
 # --- a new report -----------------------------------------------------------------------------------------------------
 
-@st.cache_data(ttl=60, max_entries=16, show_spinner="Reading the tables…")
+@st.cache_data(ttl=60, max_entries=16, show_spinner=False)
 def _tables(url: str) -> pd.DataFrame:
     from yamlboard.engine import engine_for
     return discover.tables(engine_for(url))
@@ -459,14 +461,14 @@ def _start(ws: Workspace) -> None:
     from yamlboard.engine import engine_for
     sources = {k: v for k, v in ws.datasources.items() if isinstance(v, str)}
     if not sources:
-        st.info("The folder has no database yet: name one in its `datasources.yml`.", icon=":material/link_off:")
-        if st.button("Cancel", key="yb:edit_cancel"):
+        st.info(tr("The folder has no database yet: name one in its `datasources.yml`."), icon=":material/link_off:")
+        if st.button(tr("Cancel"), key="yb:edit_cancel"):
             _close()
         return
-    title = st.text_input("Title", key="yb:edit_title", placeholder="Sales by region")
+    title = st.text_input(tr("Title"), key="yb:edit_title", placeholder=tr("Sales by region"))
     row = st.container(horizontal=True, vertical_alignment="bottom")
-    name = row.selectbox("Datasource", list(sources), key="yb:edit_datasource", width=240)
-    kind = row.segmented_control("From", ["A table", "A query"], default="A table", key="yb:edit_from")
+    name = row.selectbox(tr("Datasource"), list(sources), key="yb:edit_datasource", width=240)
+    kind = row.segmented_control(tr("From"), [mark("A table"), mark("A query")], default="A table", key="yb:edit_from", format_func=known)
     sql, raw, types = "", {}, {}
     try:
         if kind == "A query":
@@ -474,18 +476,19 @@ def _start(ws: Workspace) -> None:
                                placeholder="SELECT order_date, region, amount FROM sales.orders")
             raw, types = _binds(sql)
         else:
-            tables = _tables(sources[name])
+            with st.spinner(tr("Reading the tables…")):
+                tables = _tables(sources[name])
             places = list(tables[["schema", "table"]].itertuples(index=False, name=None))
-            picked = st.selectbox("Table", places, index=None, format_func=lambda t: f"{t[0]}.{t[1]}" if t[0] else t[1],
-                                  placeholder="Type to search", key=f"yb:edit_table:{name}")
+            picked = st.selectbox(tr("Table"), places, index=None, format_func=lambda t: f"{t[0]}.{t[1]}" if t[0] else t[1],
+                                  placeholder=tr("Type to search"), key=f"yb:edit_table:{name}")
             if picked:
                 sql = discover.select_all(engine_for(sources[name]), *picked)
     except Exception as e:  # noqa: BLE001 — a database that does not answer
         st.error(_failed(e), icon=":material/error:")
     said, row = st.container(), st.container(horizontal=True)
-    if row.button("Continue", type="primary", key="yb:edit_continue"):
+    if row.button(tr("Continue"), type="primary", key="yb:edit_continue"):
         if not (title.strip() and sql.strip()):
-            said.info("Give the report a title, and choose a table or write a query.", icon=":material/info:")
+            said.info(tr("Give the report a title, and choose a table or write a query."), icon=":material/info:")
             return
         try:
             params = {n: q.coerce(types[n], raw[n]) for n in raw}
@@ -497,7 +500,7 @@ def _start(ws: Workspace) -> None:
             text = discover.to_yaml(discover.draft_report(sql, result, title.strip(), types, name, rid))
             st.session_state[STATE] = _state(None, file, text, "", None)
             st.rerun()
-    if row.button("Cancel", key="yb:edit_cancel"):
+    if row.button(tr("Cancel"), key="yb:edit_cancel"):
         _close()
 
 
@@ -506,7 +509,7 @@ def _binds(sql: str) -> tuple[dict[str, str], dict[str, FieldType]]:
     raw, types = {}, {}
     for name in sorted(sql_binds(sql)):
         row = st.container(horizontal=True)
-        types[name] = FieldType(row.selectbox(f":{name} type", KINDS, format_func=page_parts.type_words, key=f"yb:edit_bind_type:{name}"))
-        raw[name] = row.text_input(f":{name} value", key=f"yb:edit_bind:{name}",
+        types[name] = FieldType(row.selectbox(tr(":{name} type", name=name), KINDS, format_func=page_parts.type_words, key=f"yb:edit_bind_type:{name}"))
+        raw[name] = row.text_input(tr(":{name} value", name=name), key=f"yb:edit_bind:{name}",
                                    placeholder="YYYY-MM-DD" if types[name].temporal else None)
     return raw, types

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **The board in French, or in each reader's language.** `yamlboard run --language fr`, or `auto` for the language of the reader's
+  browser (`YAMLBOARD_LANGUAGE`; default `en`, as before): the pages, the sign-in, the editors, and the emails of `yamlboard send`
+  and of readers' alerts. Titles, labels and data stay as they are written, and downloads keep their column names. A link
+  made in one language opens in the other. See `docs/how-to/language.md`.
+
+### Changed
+- A few English messages count properly: *1 filter* in place of *1 filters*, *1 report not loaded* in place of *1 report(s) not
+  loaded*.
+
 ## 1.12.0 (2026-12-30)
 
 ### Security

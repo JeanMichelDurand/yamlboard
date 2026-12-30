@@ -17,6 +17,7 @@ import plotly.graph_objects as go
 from yamlboard import charts, theme, times
 from yamlboard import gantt as gantt_view
 from yamlboard import query as q
+from yamlboard.i18n import tr, within
 from yamlboard.schema import EMPTY, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Units
 
 HEIGHT = 350  # pixels: Vega-Lite's chart on the page is about as high; Plotly's own default is 450
@@ -208,7 +209,7 @@ def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: 
     y = pd.to_numeric(rows[measure.alias])
     x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain)
     split = charts._text(rows[color], fields[color].type.temporal, color_grain) if color else None
-    title = f"Share of {y_title[0].lower()}{y_title[1:]}" if percent else y_title
+    title = tr("Share of {what}", what=within(y_title)) if percent else y_title
     value, divisor = _value_axis(axis, title, percent)
     drawn = _shares(y, x_labels) if percent else y / divisor
     if axis.log and not percent:
@@ -269,7 +270,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         drawn_y = charts._positive(y) if fmt.axis(side).log else y
         options: dict[str, Any] = second if side is AxisSide.SECONDARY else {}
         figure.add_trace(_trace(
-            mark, across, positions, _numbers(drawn_y / axes[side][1]), _escape(name), hues[name], fmt.empty,
+            mark, across, positions, _numbers(drawn_y / axes[side][1]), _escape(name), hues[charts.measure_key(report, m)], fmt.empty,
             len(rows) < MARKERS_BELOW, legendrank=len(values) + len(figure.data) + 1, showlegend=True,
             customdata=_custom(x_labels, [None] * len(rows), [[_escape(v) for v in x_labels], _shown(y)]),
             hovertemplate=_hover([report.field_map[x].title, name]), **options))
@@ -314,7 +315,8 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     across = kind in charts.BARS
     percent = kind in charts.PERCENT
     names = {m.alias: charts.measure_label(report, m) for m in measures}
-    hues = charts.palette(report, charts.MEASURE, list(names.values()), colors)
+    hues = dict(zip(names, charts.palette(report, charts.MEASURE, [charts.measure_key(report, m) for m in measures],
+                                          colors).values(), strict=True))
     drawn = charts.marks(kind, measures, fmt)
     sides = {a: fmt.axis_of(a) for a in names}
     if len(set(sides.values())) < 2:  # a secondary axis needs a primary one
@@ -338,7 +340,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
         shares = percent and all(drawn[a] in bars for a in on_side)
         title = charts._and([names[a] for a in on_side])
         if shares:
-            title = f"Share of {title[0].lower()}{title[1:]}"
+            title = tr("Share of {what}", what=within(title))
         axes[side], divisors[side] = _value_axis(fmt.axis(side), title, shares)
 
     figure = go.Figure()
@@ -358,14 +360,14 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
         pick = x_labels if mark in bars else nothing
         options: dict[str, Any] = {
             "customdata": _custom(pick, nothing, [x_shown, [_escape(name)] * len(rows), _shown(y)]),
-            "hovertemplate": _hover([fields[x].title, "Measure", "Value"]), "legendrank": ranks[alias]}
+            "hovertemplate": _hover([fields[x].title, tr("Measure"), tr("Value")]), "legendrank": ranks[alias]}
         if side is AxisSide.SECONDARY:
             options["xaxis" if across else "yaxis"] = "x2" if across else "y2"
         if mark in bars and not kind.stacked:
             options["offsetgroup"] = alias  # side by side even across the two axes
         if mark is ChartType.AREA:  # measures of different things: overlaid, not stacked
             options["opacity"] = 0.5
-        figure.add_trace(_trace(mark, across, positions, _numbers(values), _escape(name), hues[name], fmt.empty,
+        figure.add_trace(_trace(mark, across, positions, _numbers(values), _escape(name), hues[alias], fmt.empty,
                                 len(df) < MARKERS_BELOW, **options))
 
     value = "xaxis" if across else "yaxis"

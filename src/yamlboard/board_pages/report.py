@@ -9,6 +9,7 @@ import streamlit as st
 
 from yamlboard import board, drafts, editing, reader_alerts_form, report_editor, report_state, report_view, theme
 from yamlboard.board import reports_dir, workspace
+from yamlboard.i18n import tr, trn
 from yamlboard.schema import Report
 
 ws = workspace()
@@ -28,8 +29,8 @@ def _tagged(offered: list[Report]) -> list[Report]:
         return offered
     if gone := [t for t in st.session_state.get(TAGS, []) if t not in known]:  # a tag whose last report went
         st.session_state[TAGS] = [t for t in st.session_state[TAGS] if t not in gone]
-    picked = set(st.multiselect("Tags", sorted(known), format_func=lambda t: known.get(t, t), key=TAGS,
-                                placeholder="All", **report_view.KEEP))
+    picked = set(st.multiselect(tr("Tags"), sorted(known), format_func=lambda t: known.get(t, t), key=TAGS,
+                                placeholder=tr("All"), **report_view.KEEP))
     now = st.session_state.get("report")
     return [r for r in offered if not picked or r.id == now or picked & {t.casefold() for t in r.tags}]
 
@@ -42,7 +43,7 @@ report_editor.after_save(ws.reports)
 with st.sidebar:
     st.header(board.title(), anchor=False)
     if ws.errors:
-        with st.expander(f"{len(ws.errors)} report(s) not loaded", icon=":material/error:"):
+        with st.expander(trn("{n} report not loaded", "{n} reports not loaded", len(ws.errors)), icon=":material/error:"):
             for err in ws.errors.values():
                 st.caption(err)
     folder = reports_dir()
@@ -50,21 +51,21 @@ with st.sidebar:
         report_editor.new_button(st.container())
     if not reports:
         report_editor.dialog(ws, None)
-        st.info(f"No report to show in `{folder}`." if folder is not None
-                else "Import a folder of reports to start." if board.can_import()
-                else "No folder of reports: start with `yamlboard run FOLDER`.")
+        st.info(tr("No report to show in `{folder}`.", folder=folder) if folder is not None
+                else tr("Import a folder of reports to start.") if board.can_import()
+                else tr("No folder of reports: start with `yamlboard run FOLDER`."))
         board.import_folder()
         st.stop()
     # Its label is in the page address: a "(deprecated)" in it would break the links to the report.
     by_id = {r.id: r for r in _tagged(reports)}
     rid = st.selectbox(
-        "Report", list(by_id), format_func=lambda i: by_id[i].name, key="report", bind="query-params",
+        tr("Report"), list(by_id), format_func=lambda i: by_id[i].name, key="report", bind="query-params",
     )
     report: Report = by_id[rid]
-    advanced = st.toggle("Advanced mode", key="advanced",
-                         help="Adds the pivot view and the SQL of each result.")
+    advanced = st.toggle(tr("Advanced mode"), key="advanced",
+                         help=tr("Adds the pivot view and the SQL of each result."))
     if board.can_import():
-        with st.expander("Import another folder", icon=":material/folder_open:"):
+        with st.expander(tr("Import another folder"), icon=":material/folder_open:"):
             board.import_folder()
     report_state.follow(ws.reports, rid, advanced, str(folder))
 

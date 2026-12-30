@@ -18,6 +18,7 @@ import pandas as pd
 from yamlboard import charts, times
 from yamlboard import query as q
 from yamlboard.dialects import Dialect
+from yamlboard.i18n import tr
 from yamlboard.rest import ApiSource
 from yamlboard.schema import AxisDef, ChartFormat, Compare, FieldType, Good, Grain, Report, Units
 
@@ -124,8 +125,8 @@ def span_text(span: tuple[datetime, datetime]) -> str:
     """``2026-03-01 to 2026-03-31``, one day alone, or with the times when it is not whole days."""
     lo, hi = span
     if _whole_days(lo, hi):
-        return lo.date().isoformat() if lo.date() == hi.date() else f"{lo.date()} to {hi.date()}"
-    return f"{lo:%Y-%m-%d %H:%M} to {hi:%Y-%m-%d %H:%M}"
+        return lo.date().isoformat() if lo.date() == hi.date() else tr("{start} to {end}", start=lo.date(), end=hi.date())
+    return tr("{start} to {end}", start=f"{lo:%Y-%m-%d %H:%M}", end=f"{hi:%Y-%m-%d %H:%M}")
 
 
 # --- its numbers --------------------------------------------------------------
@@ -157,21 +158,23 @@ def compare(report: Report, dialect: Dialect, url: str | Mapping[str, str | ApiS
         return Compared()
     if (b := before(report, params, filters)) is None:
         return Compared()
-    dates = f"{span_text(b.now)}, compared with {span_text(b.was)}"
+    dates = tr("{now}, compared with {before}", now=span_text(b.now), before=span_text(b.was))
     try:
         place = q.place(report, url, b.params)
         stmt = q.aggregate(report, dialect, b.params, b.filters, measures=measures, columns_map=columns_map)
     except (q.InvalidParameters, q.NotAllowed):
-        return Compared(note=f"{span_text(b.now)}. No comparison: this report does not go back to {span_text(b.was)}.")
+        return Compared(note=tr(
+            "{now}. No comparison: this report does not go back to {before}.", now=span_text(b.now), before=span_text(b.was)))
     try:
         return Compared(values(q.numbers(report, run(place, stmt), measures), measures), dates)
     except q.ColumnMismatch as e:
         log.warning("no comparison with the period before: %s", e)  # for the report's author: the note is the reader's
-        return Compared(note=f"{span_text(b.now)}. No comparison: {span_text(b.was)} holds a value that is not a number.")
+        return Compared(note=tr(
+            "{now}. No comparison: {before} holds a value that is not a number.", now=span_text(b.now), before=span_text(b.was)))
     except errors as e:
-        run_id = getattr(e, "run_id", None)
-        return Compared(note=f"{span_text(b.now)}. No comparison: {span_text(b.was)} could not be read"
-                             + (f" (run `{run_id}` in the log)." if run_id else "."))
+        run_id, spans = getattr(e, "run_id", None), {"now": span_text(b.now), "before": span_text(b.was)}
+        return Compared(note=tr("{now}. No comparison: {before} could not be read (run `{run}` in the log).", run=run_id, **spans)
+                        if run_id else tr("{now}. No comparison: {before} could not be read.", **spans))
 
 
 def number(v: float, axis: AxisDef) -> str:
@@ -196,7 +199,7 @@ def change(now: float, was: float, axis: AxisDef) -> str:
         return "0 (0%)" if was else "0"
     sign = "+" if diff > 0 else "-"
     if axis.units is Units.PERCENT:  # a difference of percentages is in points
-        text = f"{abs(diff) * 100:,.{2 if axis.decimals is None else axis.decimals}f} pts"
+        text = f"{abs(diff) * 100:,.{2 if axis.decimals is None else axis.decimals}f} {tr('pts')}"
     else:
         text = number(abs(diff), axis)
     return f"{sign}{text}" + (f" ({sign}{abs(diff) / abs(was) * 100:,.1f}%)" if was else "")
@@ -219,7 +222,7 @@ def show(report: Report, measures: Sequence[q.Measure], now: Mapping[str, Any], 
         if was.values is not None and value is not None:
             old = was.values.get(m.alias)
             delta = None if old is None else change(value, old, axis)
-            said = "No data in the period before" if old is None else f"Before: {number(old, axis)}"
+            said = tr("No data in the period before") if old is None else tr("Before: {value}", value=number(old, axis))
         flat = delta is not None and delta[0] == "0"
         color = {Good.UP: "normal", Good.DOWN: "inverse"}.get(good.get(m.alias), "off")
         card.metric(charts.measure_label(report, m), "–" if value is None else _plain(number(value, axis)),

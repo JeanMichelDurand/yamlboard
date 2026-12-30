@@ -17,6 +17,7 @@ from yamlboard import access, alerts, audit, mailings, reader_alerts, snippets, 
 from yamlboard import query as q
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
 from yamlboard.engine import TimeLimit, Workspace, error_text, redact
+from yamlboard.i18n import mailed, spoken, tr
 from yamlboard.mailings import Rights
 from yamlboard.reader_alerts import ABSENT, CHANGED, GONE, LASTING, UNREAD, AlertMail, Kept, StoppedMail, Unchecked
 from yamlboard.schema import Report
@@ -64,12 +65,15 @@ class Run:
             if key not in known:
                 known[key] = self.rights(a.owner, now, days)
             seen.append(a)
-            if (found := self.check(a, known[key], at)) is not None:
+            with spoken(mailed()):
+                found = self.check(a, known[key], at)
+            if found is not None:
                 due.append(found)
             if self.notes and a.unchecked != (now_ := self.stopped.get(a.id)):
                 self.kept.note(a, now_)
         self.tell_operations(seen)
-        self.send(due)
+        with spoken(mailed()):
+            self.send(due)
 
     def rights(self, owner: Person, now: datetime, days: int) -> Rights | str:
         """With what ``owner``'s alerts are checked, or why not. Their address can be someone else's by now, who must not get
@@ -83,7 +87,7 @@ class Run:
         self.stopped[a.id] = new
         if kind not in LASTING or new.mailed or not to:
             return None
-        return _Due(a, to, StoppedMail("alert", "", "", f"Not checked any more: {a.name}", (), note=why, link=self.channels.url,
+        return _Due(a, to, StoppedMail("alert", "", "", tr("Not checked any more: {alert}", alert=a.name), (), note=why, link=self.channels.url,
                                        to=self.test_to or to, test_for=to if self.test_to else ""))
 
     def tell_operations(self, seen: list[Kept]) -> None:
@@ -135,29 +139,28 @@ class Run:
         if isinstance(who, str):
             print(f"skip   {self._name(a)}: {who}")
             if who == mailings.PASSED_ON:
-                return self.stop(a, ABSENT, "another account signed in with your address since. Sign in again with this one", at)
-            return self.stop(a, ABSENT, f"your rights were not known. Sign in to the board at least every {people.sign_in_days} "
-                             "days", at)
+                return self.stop(a, ABSENT, reader_alerts.OTHER_ACCOUNT, at)
+            return self.stop(a, ABSENT, reader_alerts.NO_SIGN_IN.replace("{days}", str(people.sign_in_days)), at)
         try:
             to = people.allowed(who.known.reader.email or "")
         except ValueError as e:
             print(f"skip   {self._name(a)}: their address: {e}")
-            return self.stop(a, ABSENT, "this board cannot write to your address", at)
+            return self.stop(a, ABSENT, reader_alerts.NO_ADDRESS, at)
         if report is None and _may_be(a.report, self.ws):
             print(f"FAIL   {self._name(a)}: its report does not load", file=sys.stderr)
             self.check_failed = True
             self.unloaded.add(a.report)
-            return self.stop(a, UNREAD, "its report could not be read", at)
+            return self.stop(a, UNREAD, reader_alerts.NO_REPORT, at)
         if report is None or not report.active or not access.can_see(report.rights, who.held):
             print(f"skip   {self._name(a)}: the report is gone, or is not one they may see")
-            return self.stop(a, GONE, "its report is gone, or is not one you may see", at, to)
+            return self.stop(a, GONE, reader_alerts.NO_LONGER_SEEN, at, to)
         try:
             alert, asker = reader_alerts.load(report, a.doc, who.values)
         except ValueError as e:
             print(f"FAIL   {self._name(a)}: {redact(str(e))}", file=sys.stderr)
             self.check_failed = True
             return self.stop(a, CHANGED, str(e) if isinstance(e, reader_alerts.NotAllowed) else
-                             "the report does not allow what it watches", at, to)
+                             reader_alerts.NOT_ALLOWED, at, to)
         try:
             told = {} if self.test_to else dict(a.told)  # a test sends what was told already
             # Not the groups told before, as for a channel: one that neither period returns may be one they lost the right to.
@@ -169,7 +172,8 @@ class Run:
             url = self.channels.url
             lines = tuple(Line(e, alerts._Run._label(report, alert, readings[k].group), readings[k].value, "")
                           for k, e in events.items())
-            message = AlertMail("alert", report.id, report.title, a.name, lines, alerts.limit_text(alert), period,
+            message = AlertMail("alert", report.id, report.title, a.name, lines, alerts.limit_text(alert),
+                                tr("{start} to {end}", start=period.split(" to ")[0], end=period.split(" to ")[1]) if " to " in period else period,
                                 link=alerts.link(report, alert, url, window, asker=asker),
                                 to=self.test_to or to, test_for=to if self.test_to else "",
                                 filters=reader_alerts.filter_texts(report, asker.filters),
@@ -177,7 +181,7 @@ class Run:
         except Exception as e:  # noqa: BLE001 — any failure is this alert's; the others still run
             print(f"FAIL   {self._name(a)}: {_reason(e, report)}", file=sys.stderr)
             self.check_failed = True
-            return self.stop(a, UNREAD, "its figures could not be read", at)
+            return self.stop(a, UNREAD, reader_alerts.NO_FIGURES, at)
         print(f"ok     {self._name(a)}: {sum(bool(r.on) for r in readings.values())} of {len(readings)} on")
         told = {k: v for k, v in told.items() if k not in over}
         if not events:

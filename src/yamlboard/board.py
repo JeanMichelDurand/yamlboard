@@ -36,6 +36,7 @@ from yamlboard import (
 )
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
+from yamlboard.i18n import known, tr
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
@@ -155,8 +156,8 @@ def _write_audit(event: str, outcome: str = "ok", **known: Any) -> None:
         audit.write(event, outcome, channel="board", **known)
     except audit.AuditError as e:
         logging.getLogger(logs.LOGGER).error("%s", e)
-        raise NotAudited("This board records who reads what, and its record cannot be written: nothing is shown. "
-                         "Tell the person who runs it.") from e
+        raise NotAudited(tr("This board records who reads what, and its record cannot be written: nothing is shown. "
+                            "Tell the person who runs it.")) from e
 
 
 def audited(event: str, outcome: str = "ok", key: tuple = (), **known: Any) -> None:
@@ -223,8 +224,8 @@ def _around(event: str, about: Mapping[str, Any], do: Callable[[], T], ended: Ca
         try:
             _write_audit(event, "started", **known)
         except NotAudited:
-            raise store.StoreError("This board records who changes what, and its record cannot be written. Tell the "
-                                   "person who runs it.") from None
+            raise store.StoreError(tr("This board records who changes what, and its record cannot be written. Tell the "
+                                      "person who runs it.")) from None
         try:
             done = do()
         except store.Refused:
@@ -443,32 +444,32 @@ def _gate() -> None:
     try:
         rules = _access(str(folder)) if folder is not None else None
     except access.AccessError as e:
-        st.error(f"The board's access rules do not load, so it shows nothing. {e}", icon=":material/lock:")
+        st.error(tr("The board's access rules do not load, so it shows nothing. {why}", why=e), icon=":material/lock:")
         st.stop()
     if rules is None:
         _signed_out()
         if folder is not None and (named := reader_without_access(folder)):
-            st.sidebar.warning(f"{len(named)} report(s) show each signed-in reader their own rows, but the folder has "
-                               f"no `{access.ACCESS_FILE}`: nobody signs in, so they are not offered "
-                               f"({', '.join(named)}). See the README, § Row-level security.", icon=":material/lock:")
+            st.sidebar.warning(tr("{n} report(s) show each signed-in reader their own rows, but the folder has no "
+                                  "`{access_file}`: nobody signs in, so they are not offered ({names}). See the README, § "
+                                  "Row-level security.", n=len(named), access_file=access.ACCESS_FILE, names=', '.join(named)), icon=":material/lock:")
         if folder is not None and (named := rights_without_access(folder)):
-            st.sidebar.warning(f"{len(named)} report(s) name `rights` but the folder has no `{access.ACCESS_FILE}`: "
-                               f"every reader sees them ({', '.join(named)}). See {SIGN_IN_DOCS}",
+            st.sidebar.warning(tr("{n} report(s) name `rights` but the folder has no `{access_file}`: every reader sees "
+                                  "them ({names}). See {sign_in_docs}", n=len(named), access_file=access.ACCESS_FILE, names=', '.join(named), sign_in_docs=SIGN_IN_DOCS),
                                icon=":material/lock_open:")
         return
     if missing := missing_auth_packages():
-        st.error(f"`access.yml` asks readers to sign in, but {', '.join(missing)} is not installed: "
-                 '`pip install "yamlboard[auth]"`.', icon=":material/lock:")
+        st.error(tr("`access.yml` asks readers to sign in, but {names} is not installed: `pip install "
+                    "\"yamlboard[auth]\"`.", names=', '.join(missing)), icon=":material/lock:")
         st.stop()
     if unbound := rules.unbound_microsoft(microsoft_providers(list(rules.providers))):
-        st.error(f"`access.yml` lists the Microsoft Entra ID provider(s) {', '.join(unbound)} without `tenants`: "
-                 "any organisation's accounts would sign in, with the app roles their own admin gives them. "
-                 f"Add `tenants: [<your tenant id>]`. See {SIGN_IN_DOCS}", icon=":material/lock:")
+        st.error(tr("`access.yml` lists the Microsoft Entra ID provider(s) {names} without `tenants`: any "
+                    "organisation's accounts would sign in, with the app roles their own admin gives them. "
+                    "Add `tenants: [<your tenant id>]`. See {sign_in_docs}", names=', '.join(unbound), sign_in_docs=SIGN_IN_DOCS), icon=":material/lock:")
         st.stop()
     if missing := missing_providers(list(rules.providers)):
-        st.error("`access.yml` asks readers to sign in, but `.streamlit/secrets.toml` does not configure "
-                 f"`[auth]` (redirect_uri, cookie_secret) and `[auth.<name>]` for: {', '.join(missing)}. "
-                 f"See {SIGN_IN_DOCS}", icon=":material/lock:")
+        st.error(tr("`access.yml` asks readers to sign in, but `.streamlit/secrets.toml` does not configure "
+                    "`[auth]` (redirect_uri, cookie_secret) and `[auth.<name>]` for: {names}. See "
+                    "{sign_in_docs}", names=', '.join(missing), sign_in_docs=SIGN_IN_DOCS), icon=":material/lock:")
         st.stop()
     signed = claims()
     if signed is None:
@@ -479,8 +480,8 @@ def _gate() -> None:
     if why := rules.refusal(who):
         _signed_out()
         audited("sign_in", "refused", reason=rules.refusal_code(who), **audit.reader(signed, who.email))
-        st.warning(f"Signed in as {who.name or 'an unknown account'}, but {why}.", icon=":material/block:")
-        st.button("Sign out", on_click=_sign_out, icon=":material/logout:")
+        st.warning(tr("Signed in as {name}, but {why}.", name=who.name or tr("an unknown account"), why=known(why)), icon=":material/block:")
+        st.button(tr("Sign out"), on_click=_sign_out, icon=":material/logout:")
         st.stop()
     st.session_state[RIGHTS] = rules.rights_of(who)
     st.session_state[READER] = rules.reader_values(who)
@@ -490,20 +491,20 @@ def _gate() -> None:
     with st.sidebar:
         row = st.container(horizontal=True, vertical_alignment="center")
         row.caption(who.name)
-        row.button("Sign out", on_click=_sign_out, icon=":material/logout:", type="tertiary", key="yb:sign_out")
+        row.button(tr("Sign out"), on_click=_sign_out, icon=":material/logout:", type="tertiary", key="yb:sign_out")
         if storage() is not None:
             _own_data(row)
 
 
 def _own_data(slot: DeltaGenerator) -> None:
     """*Your data*, in ``slot``: what the storage keeps of this person, and the button that deletes it."""
-    with slot.popover(ui.icon("manage_accounts", "Your data"), type="tertiary", help="Your data on this board"):
-        st.markdown("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
-                    "last visit." + (" To send dashboards and alerts, also those you ask for, to whom, and the domain, "
-                                     "organisation, groups and roles of your last sign-in." if sends_dashboards() is not None or posts_to() else ""))
-        st.checkbox("Also delete the dashboards I shared", key="yb:forget_shared",
-                    help="Otherwise they stay for the others, without your name.")
-        st.button("Delete my data and sign out", key="yb:forget", on_click=_forget)
+    with slot.popover(ui.icon("manage_accounts", tr("Your data")), type="tertiary", help=tr("Your data on this board")):
+        st.markdown(tr("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
+                    "last visit.") + (" " + tr("To send dashboards and alerts, also those you ask for, to whom, and the domain, "
+                                                 "organisation, groups and roles of your last sign-in.") if sends_dashboards() is not None or posts_to() else ""))
+        st.checkbox(tr("Also delete the dashboards I shared"), key="yb:forget_shared",
+                    help=tr("Otherwise they stay for the others, without your name."))
+        st.button(tr("Delete my data and sign out"), key="yb:forget", on_click=_forget)
         if why := st.session_state.pop("yb:forget_failed", None):
             st.error(why, icon=":material/error:")
 
@@ -514,7 +515,7 @@ def _forget() -> None:
         gone = [e for e in kept.dashboards(who) if e.mine and (shared_too or not e.shared)] if audit.active() else []
         changed(None, lambda: kept.forget(who, shared_too), also=gone)
     except store.StoreError as e:
-        st.session_state["yb:forget_failed"] = f"Not deleted: {e}"
+        st.session_state["yb:forget_failed"] = tr("Not deleted: {why}", why=e)
         return
     _sign_out()  # a session that went on would be a visit again
 
@@ -553,11 +554,12 @@ def title() -> str:
 def _sign_in(rules: access.Access) -> None:
     _, middle, _ = st.columns([1, 2, 1])
     with middle.container(border=True):
-        st.subheader(f"Sign in to {title()}", anchor=False)
-        st.caption("This board shows each reader the reports their account allows.")
+        st.subheader(tr("Sign in to {title}", title=title()), anchor=False)
+        st.caption(tr("This board shows each reader the reports their account allows."))
         for name, label in rules.providers.items():
-            st.button(f"Sign in with {label}", key=f"yb:login:{name}", on_click=st.login, args=(name,),
+            st.button(tr("Sign in with {label}", label=label), key=f"yb:login:{name}", on_click=st.login, args=(name,),
                       icon=":material/login:", width="stretch")
+        ui.speak()
 
 
 def can_import() -> bool:
@@ -577,11 +579,11 @@ def import_folder() -> None:
     if not can_import():
         return
     files = st.file_uploader(
-        "Import a folder of reports", accept_multiple_files="directory",
+        tr("Import a folder of reports"), accept_multiple_files="directory",
         key=f"yb:folder{st.session_state.get(IMPORTS, 0)}",
-        help="The reports' YAML files, with their datasources.yml and dashboards/, as in `yamlboard run FOLDER`. "
+        help=tr("The reports' YAML files, with their datasources.yml and dashboards/, as in `yamlboard run FOLDER`. "
              "They are copied into a temporary folder of the machine running yamlboard, deleted when it stops: "
-             "a dashboard saved there goes with it. A datasources.yml path is read from where yamlboard was started.")
+             "a dashboard saved there goes with it. A datasources.yml path is read from where yamlboard was started."))
     if not files:
         return
     try:
@@ -735,8 +737,8 @@ def auto_refresh(key: str, every: float | None) -> None:
 def db_error(e: Exception) -> None:
     """The driver's message and the run in the log, not a traceback quoting the SQL to the report's readers."""
     run_id = getattr(e, "run_id", None)
-    st.error(f"The database could not run this report: {reader_text(e)}"
-             + (f"\n\nRun `{run_id}` in the log." if run_id else ""), icon=":material/error:")
+    st.error(tr("The database could not run this report: {why}", why=reader_text(e))
+             + ("\n\n" + tr("Run `{run}` in the log.", run=run_id) if run_id else ""), icon=":material/error:")
 
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,

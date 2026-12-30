@@ -21,6 +21,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from yamlboard.i18n import SPEAK_JS, mark, tr, words
 from yamlboard.schema import Aggregation, MapDef
 
 MAPLIBRE = "https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl"  # .js and .css
@@ -41,7 +42,7 @@ CSS = """
 .maplibregl-popup-content b { font-weight: 600; }
 """
 
-JS = """
+JS = SPEAK_JS + """
 // MapLibre once per page: a script tag in the document, its stylesheet in each component's shadow root.
 function loadMaplibre(base, integrity) {
   if (!window.__ybMaplibre) {
@@ -218,15 +219,15 @@ function popupHtml(d, p, others) {
   if (p.label !== undefined) lines.push("<b>" + esc(p.label) + "</b>")
   if (d.points) {
     if (d.kind === "count") {
-      if (!lines.length) lines.push("1 row")
+      if (!lines.length) lines.push(t("1 row"))
     } else if (d.kind === "count_field") lines.push(esc(d.measure_label) + ": " + fmt(p.c))
     else lines.push(esc(d.value_label) + ": " + fmt(p.v))
-    if (others > 0) lines.push("<i>and " + others + " more here</i>")
+    if (others > 0) lines.push("<i>" + esc(t("and {n} more here", { n: others })) + "</i>")
     return lines.join("<br>")
   }
   lines.push(esc(d.rows_label) + ": " + fmt(p.n))
   if (d.kind !== "count") lines.push(esc(d.measure_label) + ": " + fmt(featureValue(d.kind, p)))
-  if (p.cluster) lines.push("<i>Click to zoom in</i>")
+  if (p.cluster) lines.push("<i>" + esc(t("Click to zoom in")) + "</i>")
   return lines.join("<br>")
 }
 
@@ -234,6 +235,7 @@ export default function (component) {
   const { data, parentElement } = component
   const box = parentElement.querySelector(".map")
   if (!box || !data) return
+  words = data.words
   if (box.style.height !== data.height) {  // full screen and back
     box.style.height = data.height
     maps.get(parentElement)?.map.resize()
@@ -290,17 +292,17 @@ export default function (component) {
       const zoom = await map.getSource("cells").getClusterExpansionZoom(f.properties.cluster_id)
       map.easeTo({ center: f.geometry.coordinates, zoom })
     })
-  }).catch((err) => { box.textContent = "The map library could not be loaded: " + err.message })
+  }).catch((err) => { box.textContent = t("The map library could not be loaded: {why}", { why: err.message }) })
 }
 """
 
 ADDITIVE = (Aggregation.COUNT, Aggregation.SUM)
 RAMP = ("#c6dbef", "#08306b")  # a colour scale's low and high ends
 # The columns of a map's places, as its table titles them.
-TABLE = {"yb_lat": "Latitude", "yb_lon": "Longitude", "yb_label": "Label", "yb_n": "Rows", "yb_s": "Sum", "yb_c": "Count",
-         "yb_min": "Min", "yb_max": "Max"}
+TABLE = {"yb_lat": mark("Latitude"), "yb_lon": mark("Longitude"), "yb_label": mark("Label"), "yb_n": mark("Rows"),
+         "yb_s": mark("Sum"), "yb_c": mark("Count"), "yb_min": mark("Min"), "yb_max": mark("Max")}
 # A point's sum below zero, named in the caption: the first far enough from the circles' own colour.
-NEGATIVES = (("#e8590c", "orange"), ("#6a3d9a", "purple"))
+NEGATIVES = (("#e8590c", mark("orange")), ("#6a3d9a", mark("purple")))
 POINTS_RAMP = ("#fd8d3c", "#7f0000")  # for points, a few pixels wide: the blues' low end is lost on the tiles' water
 
 
@@ -395,7 +397,7 @@ def value_range(cells: pd.DataFrame, measure: MapMeasure) -> list[float]:
     return [lo, hi if hi > lo else lo + 1.0]
 
 
-def map_chart(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, *, key: str, rows_label: str = "Rows",
+def map_chart(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, *, key: str, rows_label: str | None = None,
               color: str = "#2A78D6", signature: str = "", height: int | str = HEIGHT,
               points: bool = False, value_label: str = "") -> None:
     """``cells`` (``query.map_cells``' result) on a map, clustered by zoom; with ``points``, ``query.map_points``'
@@ -404,6 +406,6 @@ def map_chart(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, *, key: st
     (``calc(100vh - 200px)``)."""
     # Registered on each call, as sort_table: the registry is the runtime's (each AppTest has its own).
     component = st.components.v2.component("yamlboard_map", html=HTML, css=CSS, js=JS)
-    data = payload(cells, spec, measure, rows_label, color, signature, points, value_label) | {
-        "height": f"{height}px" if isinstance(height, int) else height}
+    data = payload(cells, spec, measure, rows_label or tr("Rows"), color, signature, points, value_label) | {
+        "height": f"{height}px" if isinstance(height, int) else height, "words": words(JS)}
     component(data=data, key=key, height=height if isinstance(height, int) else "content")

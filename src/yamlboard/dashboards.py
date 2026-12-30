@@ -50,6 +50,7 @@ from typing import Any
 
 from yamlboard import charts, settings, times
 from yamlboard import query as q
+from yamlboard.i18n import known, mark, tr
 from yamlboard.schema import ChartFormat, ChartType, FieldDef, Grain, Report, color_hex, value_key
 
 VERSION = 1
@@ -454,18 +455,18 @@ def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[
             continue
         f = fields.get(v.field)
         if f is None or not f.filterable:
-            unapplied.append(f"filter on {v.field}: the report has no such filter")
+            unapplied.append(tr("filter on {field}: the report has no such filter", field=v.field))
             continue
         try:
             values = tuple(None if x is None else settings._typed(f, x) for x in v.values)
         except ValueError as e:
-            unapplied.append(f"filter on {v.field}: {e}")
+            unapplied.append(tr("filter on {field}: {why}", field=v.field, why=e))
             continue
         if f.type.temporal and len(values) != 2:
-            unapplied.append(f"filter on {v.field}: a date field takes two days, from and to")
+            unapplied.append(tr("filter on {field}: a date field takes two days, from and to", field=v.field))
             continue
         if f.type.temporal and None not in values and values[0] > values[1]:
-            unapplied.append(f"filter on {v.field}: the first day is after the last")
+            unapplied.append(tr("filter on {field}: the first day is after the last", field=v.field))
             continue
         kept = [x for x in keys.get(f"{rid}:filters", settings.view_filters(report)) if x.field != v.field]
         keys[f"{rid}:filters"] = [*kept, q.Filter(v.field, "between" if f.type.temporal else "in", values)]
@@ -484,18 +485,19 @@ def _period_filter(report: Report, over: Settings, groups: Sequence[str | None],
     """The filter ``over``'s period means on a report without a range; None, and why, when there is none."""
     if over.period is None or (over.period == settings.CUSTOM and not over.dates):
         return None
-    label = (f"dates {over.dates[0]} to {over.dates[1]}" if over.period == settings.CUSTOM
-             else f"period {times.PERIODS[over.period][0]}")
+    label = (tr("dates {start} to {end}", start=over.dates[0], end=over.dates[1]) if over.period == settings.CUSTOM
+             else tr("period {name}", name=times.period_name(over.period)))
     field = period_field(report, *groups)
     if field is None:
         several = [f.title for f in report.fields if f.filterable and f.type.temporal]
-        unapplied.append(f"{label}: the report has several dates ({', '.join(several)}) and the chart is grouped by none "
-                         "of them" if several else f"{label}: the report has no date that can be filtered")
+        unapplied.append(tr("{label}: the report has several dates ({fields}) and the chart is grouped by none of them", label=label,
+                            fields=", ".join(several)) if several else
+                         tr("{label}: the report has no date that can be filtered", label=label))
         return None
     if over.period == settings.CUSTOM:
         return q.Filter(field.name, "between", over.dates)
     if over.period not in q.period_names(field.type):
-        unapplied.append(f"{label}: {field.title} has no time of day")
+        unapplied.append(tr("{label}: {field} has no time of day", label=label, field=field.title))
         return None
     return q.Filter(field.name, "period", (over.period,))
 
@@ -572,24 +574,24 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
         dates = None
         if over.period == settings.CUSTOM and over.dates:
             if problems := q.check_rules(report, dict(zip((rg.start, rg.end), over.dates, strict=True))):
-                unapplied.append(f"dates {over.dates[0]} to {over.dates[1]}: {'; '.join(problems)}")
+                unapplied.append(tr("dates {start} to {end}", start=over.dates[0], end=over.dates[1]) + f": {'; '.join(problems)}")
             else:
                 name, dates = settings.CUSTOM, over.dates
         elif over.period in offered:
             name = over.period
         elif over.period not in (None, settings.CUSTOM):
-            unapplied.append(f"period {times.PERIODS[over.period][0]}: the report does not allow it")
+            unapplied.append(tr("period {name}: the report does not allow it", name=times.period_name(over.period)))
         if name == settings.CUSTOM and dates is None:  # its dates are not saved: the period the report opens on
             name = settings.default_period(report, rg, offered)
         if dates is not None:
             bounds = dates
             keys[f"{rid}:range:{rg.start}"] = dates  # the Reports page opens on them
-            period = period or f"{dates[0]} to {dates[1]}"
+            period = period or tr("{start} to {end}", start=dates[0], end=dates[1])
         elif name == settings.CUSTOM:
             bounds = settings.default_range(report, params[rg.start])
         else:
             bounds = times.period_bounds(name, days)
-            period = period or times.PERIODS[name][0]
+            period = period or times.period_name(name)
         keys[f"{rid}:period:{rg.start}"] = name
         raw[rg.start], raw[rg.end] = bounds
         in_range |= {rg.start, rg.end}
@@ -621,7 +623,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
             if over.grain in report.field_map[f].grains:
                 keys[f"{rid}:grain:{f}"] = over.grain
             else:
-                unapplied.append(f"grain {over.grain.value} on {report.field_map[f].title}: not offered")
+                unapplied.append(tr("grain {grain} on {field}: not offered", grain=charts.grain_name(over.grain), field=report.field_map[f].title))
     grains = {f: setting(f"grain:{f}", None) for f in dated}
     fmt, problems = settings.format_of(keys, report)
     return Plan(raw, filters, kind, row, column, measures, grains, setting("colors", {}), keys,
@@ -655,7 +657,8 @@ def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
     return replace(p, grains=grains)
 
 
-_OP_WORDS = {"not_in": "not", "contains": "contains", "not_contains": "does not contain"}
+_OP_WORDS = {"not_in": mark("{field} not {values}"), "contains": mark("{field} contains {values}"),
+             "not_contains": mark("{field} does not contain {values}")}
 MAX_FILTER_VALUES = 4  # a filter on a long list reads "A, B, C, D +7"
 
 
@@ -670,31 +673,32 @@ def filter_text(f: q.Filter, report: Report) -> str:
     """One filter as a cell's caption says it: ``Region: North, South``, ``Amount: 10 to 50``, ``City is empty``."""
     title = report.field_map[f.field].title if f.field in report.field_map else f.field
     if f.op == "is_null":
-        return f"{title} is empty"
+        return tr("{field} is empty", field=title)
     if f.op == "not_null":
-        return f"{title} is not empty"
+        return tr("{field} is not empty", field=title)
     if f.op == "period":
         day = times.frozen()
-        return f"{title}: {times.PERIODS[f.values[0]][0]}" + (f" to {day}" if day else "")
+        name = times.period_name(f.values[0])
+        return f"{title}: " + (tr("{start} to {end}", start=name, end=day) if day else name)
     if f.op in ("between", "not_between") and len(f.values) == 2:
         lo, hi = f.values
-        span = (f"{_bound(lo)} to {_bound(hi)}" if lo is not None and hi is not None else
-                f"from {_bound(lo)}" if lo is not None else f"up to {_bound(hi)}")
-        return f"{title}{' not' if f.op == 'not_between' else ''}: {span}"
+        span = (tr("{start} to {end}", start=_bound(lo), end=_bound(hi)) if lo is not None and hi is not None else
+                tr("from {start}", start=_bound(lo)) if lo is not None else tr("up to {end}", end=_bound(hi)))
+        return tr("{field} not: {span}", field=title, span=span) if f.op == "not_between" else f"{title}: {span}"
     values = [_bound(v) for v in f.values]
     shown = ", ".join(values[:MAX_FILTER_VALUES]) + (f" +{len(values) - MAX_FILTER_VALUES}" if len(values) > MAX_FILTER_VALUES else "")
     word = _OP_WORDS.get(f.op)
-    return f"{title}: {shown}" if word is None else f"{title} {word} {shown}"
+    return f"{title}: {shown}" if word is None else known(word).replace("{field}", title).replace("{values}", shown)
 
 
 def chart_title(p: Plan, report: Report) -> str:
     if p.mode == "Gantt":
-        return f"Schedule by {report.field_map[report.gantt.label].title}"
+        return tr("Schedule by {field}", field=report.field_map[report.gantt.label].title)
     if p.mode == "Map":
-        label = charts.measure_label(report, p.measures[0]) if p.measures else "Rows"
-        return f"{label} by place"
+        label = charts.measure_label(report, p.measures[0]) if p.measures else tr("Rows")
+        return tr("{measure} by place", measure=label)
     if p.mode == "Graph":
-        return f"{charts.measure_label(report, p.measures[0]) if p.measures else 'Row count'} by link"
+        return tr("{measure} by link", measure=charts.measure_label(report, p.measures[0]) if p.measures else tr("Row count"))
     return charts.title(report, p.shown, p.row, p.grains.get(p.row), p.column, p.grains.get(p.column))
 
 

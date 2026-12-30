@@ -12,14 +12,15 @@ import streamlit as st
 
 from yamlboard import charts, times
 from yamlboard import query as q
+from yamlboard.i18n import known, mark, tr
 from yamlboard.schema import Aggregation, FieldType, Grain, Parameter, Report
 
-TYPE_WORDS = {"string": "Text", "integer": "Whole number", "number": "Number", "date": "Date",
-              "timestamp": "Date and time", "boolean": "Yes or no"}
+TYPE_WORDS = {"string": mark("Text"), "integer": mark("Whole number"), "number": mark("Number"), "date": mark("Date"),
+              "timestamp": mark("Date and time"), "boolean": mark("Yes or no")}
 
 
 def type_words(name: str) -> str:
-    return TYPE_WORDS[name]
+    return known(TYPE_WORDS[name])
 
 
 def param_widget(p: Parameter, report: Report, values: Mapping[str, Any] | None = None) -> Any:
@@ -59,27 +60,28 @@ def fields_table(report: Report, key: str | None = None) -> pd.DataFrame:
     df = field_frame(report)
     # Plain words for who never wrote the YAML; the help names its key.
     config = {
-        "field": st.column_config.TextColumn("Field", help="The SQL's column (`name`)"),
-        "label": st.column_config.TextColumn("Label", help="What the board shows; empty: the field's name (`label`)"),
-        "type": st.column_config.SelectboxColumn("Type", width=130, options=list(TYPE_WORDS), required=True,
-                                                 format_func=type_words, help="What its values are (`type`)"),
-        "visible": st.column_config.CheckboxColumn("Shown", help="A column of the detail table, before the reader "
-                                                                 "picks any (`visible`)"),
-        "filter": st.column_config.CheckboxColumn("Filter by", help="Readers may filter on it (`filterable`)"),
-        "rows": st.column_config.CheckboxColumn("Group by", help="One bar, one point or one row for each value "
-                                                                 "(`groupable_rows`)"),
-        "columns": st.column_config.CheckboxColumn("Split by", help="One colour, or one column of the pivot, for each "
-                                                                    "value (`groupable_columns`)"),
+        "field": st.column_config.TextColumn(tr("Field"), help=tr("The SQL's column (`name`)")),
+        "label": st.column_config.TextColumn(tr("Label"), help=tr("What the board shows; empty: the field's name (`label`)")),
+        "type": st.column_config.SelectboxColumn(tr("Type"), width=130, options=list(TYPE_WORDS), required=True,
+                                                 format_func=type_words, help=tr("What its values are (`type`)")),
+        "visible": st.column_config.CheckboxColumn(tr("Shown"), help=tr("A column of the detail table, before the reader "
+                                                                       "picks any (`visible`)")),
+        "filter": st.column_config.CheckboxColumn(tr("Filter by"), help=tr("Readers may filter on it (`filterable`)")),
+        "rows": st.column_config.CheckboxColumn(tr("Group by"), help=tr("One bar, one point or one row for each value "
+                                                                       "(`groupable_rows`)")),
+        "columns": st.column_config.CheckboxColumn(tr("Split by"), help=tr("One colour, or one column of the pivot, for each "
+                                                                          "value (`groupable_columns`)")),
         "grains": st.column_config.MultiselectColumn(
-            "Date steps", width="medium", options=[g.value for g in Grain], format_func=lambda g: f"By {g}",
-            help="How dates are grouped. A date: day to year; a date and time: minute to year (`grains`)"),
+            tr("Date steps"), width="medium", options=[g.value for g in Grain],
+            format_func=lambda g: tr("By {grain}", grain=charts.grain_name(Grain(g))),
+            help=tr("How dates are grouped. A date: day to year; a date and time: minute to year (`grains`)")),
         "measures": st.column_config.MultiselectColumn(
-            "Calculations", options=[*(a.value for a in Aggregation), *report.aggregations],
+            tr("Calculations"), options=[*(a.value for a in Aggregation), *report.aggregations],
             format_func=lambda a: (report.aggregations[a].label or a if a in report.aggregations
-                                   else charts.AGG_LABELS[Aggregation(a)]),
-            help="What readers may compute from it. Sum, average, min, max, median, percentiles: numbers only (`measures`)"),
-        "colors": st.column_config.TextColumn("Colours", width="small",
-                                              help="Its values' colours in a chart, set in the YAML (`colors`)"),
+                                   else known(charts.AGG_LABELS[Aggregation(a)])),
+            help=tr("What readers may compute from it. Sum, average, min, max, median, percentiles: numbers only (`measures`)")),
+        "colors": st.column_config.TextColumn(tr("Colours"), width="small",
+                                              help=tr("Its values' colours in a chart, set in the YAML (`colors`)")),
     }
     if key is None:  # lists as text, no type picker: the lite app runs on stlite, whose Arrow is a stub
         st.dataframe(df.assign(grains=df["grains"].str.join(", "), measures=df["measures"].str.join(", ")),

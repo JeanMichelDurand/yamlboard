@@ -21,6 +21,7 @@ import pandas as pd
 
 from yamlboard import query as q
 from yamlboard import settings, times, url_state
+from yamlboard.i18n import tr
 from yamlboard.schema import READER_PREFIX, FieldDef, FieldType, LinkDef, Report
 
 # A longer address makes no link: nginx refuses a request line past 8 kB as it comes (large_client_header_buffers), and
@@ -206,7 +207,7 @@ def hrefs(report: Report, name: str, target: Report, df: pd.DataFrame) -> list[s
 
 def words(report: Report, name: str, target: Report) -> str:
     """What the link of field ``name`` says: its label, or the report it opens."""
-    return report.field_map[name].link.label or f"Open {target.title}"
+    return report.field_map[name].link.label or tr("Open {report}", report=target.title)
 
 
 SHOWN = r"#v=(.*)$"  # what a pivot's cell shows of the address ``as_links`` puts in it

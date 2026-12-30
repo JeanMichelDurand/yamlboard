@@ -191,7 +191,7 @@ def test_saving_keeps_the_charts_its_author_was_not_shown(page, told):
     store = MemoryStore()
     entry = shared(store, SECRET, SALES, SECRET | {"title": "Last"})
     at = click(page(store, ADA, show="Team (shared)"), "dashboard:edit")
-    assert [c.title for c in told["given"].cards] == ["Mine"] and "2 chart(s) of reports you may not open" in text(at)
+    assert [c.title for c in told["given"].cards] == ["Mine"] and "2 charts of reports you may not open" in text(at)
     told["to"] = lambda layout: replace(layout, cards=(replace(layout.cards[0], height=500),))
     at.run()
     click(at, "dashboard:write")
@@ -208,7 +208,7 @@ def test_a_report_that_stops_loading_is_not_named(page, folder):
     at = page(store, BEN, show="Team (shared)")
     assert "Payroll (shared)" not in names(at) and "Payroll" not in text(at) and "planning" not in text(at)
     click(at, "dashboard:edit")
-    assert "1 chart(s) of the shared dashboard are not in your copy" in text(at) and "planning" not in text(at)
+    assert "1 chart of the shared dashboard is not in your copy" in text(at) and "planning" not in text(at)
     for who in (ANA, ADA):   # its owner and an admin can mend it
         at = page(store, who, show="Team (shared)")
         assert "Payroll (shared)" in names(at) and "No report 'planning'" in text(at)

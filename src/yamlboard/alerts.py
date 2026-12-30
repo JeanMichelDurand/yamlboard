@@ -26,6 +26,7 @@ from yamlboard import settings, times, url_state
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message, People, address
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, error_text, redact, run
+from yamlboard.i18n import tr
 from yamlboard.schema import Aggregation, Alert, FieldType, Report
 from yamlboard.sources import engine_at
 
@@ -273,16 +274,19 @@ def judge(alert: Alert, now: tuple[float | None, int], before: tuple[float | Non
 def limit_text(alert: Alert) -> str:
     when = alert.when
     if when.no_data:
-        return "no data"
+        return tr("no data")
     if when.above is not None:
-        return f"above {_number(when.above)}"
+        return tr("above {value}", value=_number(when.above))
     if when.below is not None:
-        return f"below {_number(when.below)}"
+        return tr("below {value}", value=_number(when.below))
     if when.outside is not None:
-        return f"outside {_number(when.outside[0])} to {_number(when.outside[1])}"
-    parts = [f"{word} more than {_number(v)}%" for word, v in
-             (("up", when.change.above), ("down", when.change.below)) if v is not None]
-    return "change " + " or ".join(parts)
+        return tr("outside {low} to {high}", low=_number(when.outside[0]), high=_number(when.outside[1]))
+    up, down = (None if v is None else _number(v) for v in (when.change.above, when.change.below))
+    if down is None:
+        return tr("change up more than {value}%", value=up)
+    if up is None:
+        return tr("change down more than {value}%", value=down)
+    return tr("change up more than {up}% or down more than {down}%", up=up, down=down)
 
 
 def _groups(alert: Alert, df: pd.DataFrame) -> dict[str, tuple[Any, float | None, int]]:
