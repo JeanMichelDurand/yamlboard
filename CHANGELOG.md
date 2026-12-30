@@ -34,7 +34,9 @@
 - **A text from the database could run as a formula in a downloaded file.** A value such as `=HYPERLINK(…)` was a live
   formula in an Excel download or export; it is now a text, unchanged. In a CSV file, a text that starts with `=`, `+`,
   `-`, `@`, a tab or a line break gets an apostrophe in front, column names and `yamlboard log --format csv` included;
-  numbers and phone numbers do not. JSON is unchanged. If a program reads your CSV files, check that it accepts it.
+  numbers and phone numbers do not. The same goes for a formula after a `;`, a tab or a line break inside a text,
+  where some spreadsheets start another cell. JSON is unchanged. The table of the *Pivot* view no longer has a CSV
+  button of its own, which wrote the file without this: use *Download*. If a program reads your CSV files, check that it accepts it.
 
 ### Fixed
 - With `--charts plotly`, a dashboard with the same chart twice stopped with an error.

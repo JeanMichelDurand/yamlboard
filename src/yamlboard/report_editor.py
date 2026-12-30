@@ -19,7 +19,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.errors import StreamlitAPIException
 
-from yamlboard import board, discover, editing, page_parts, report_page, settings, snippets, yaml_edit
+from yamlboard import board, discover, editing, page_parts, report_page, settings, snippets, ui, yaml_edit
 from yamlboard import query as q
 from yamlboard import report_forms as forms
 from yamlboard.engine import Workspace, columns_for, error_text, refusal
@@ -206,9 +206,12 @@ def _editor(ws: Workspace, page: Report | None) -> None:
                on_click=lambda: edit.update(saving=True, leaving=False))
     # Asked below, not in a popover of its own: a button that changes under the click that leaves a text box loses it
     row.button("Cancel", key="yb:edit_cancel", on_click=lambda: edit.update(leaving=True))
-    if edit["leaving"] and not (changed or unwritten):
-        _close()
+    if edit["leaving"] == "asked" and not (changed or unwritten):
+        edit["leaving"] = False  # the change was undone by hand while it was asked
     if edit["leaving"]:
+        if not (changed or unwritten):
+            _close()
+        edit["leaving"] = "asked"
         with said.container(border=True):
             st.markdown("Your changes are not saved. The report stays as its file is." if edit["id"] else
                         "This report is not saved.")
@@ -352,6 +355,8 @@ def _sql(doc: Mapping[str, Any], edit: Mapping[str, Any]) -> str:
                          help="`:name` is a parameter. Write `cast(:name as date)`, not `:name::date`.")
     if typed == sql:
         return sql
+    if not typed.strip():
+        return ""
     return typed.rstrip() + "\n" * (not sql or sql.endswith("\n"))  # blank lines pasted at the end are not the query's
 
 
@@ -391,6 +396,7 @@ def _test(new: Mapping[str, Any], found: list[str], ws: Workspace, shared: Mappi
         if st.button("Match the fields to the SQL", icon=":material/sync_alt:", key="yb:edit_columns"):
             apply(forms.match_fields(new, result, added, gone))
     st.caption(f"The first {len(result)} rows" if len(result) == TEST_ROWS else f"{len(result)} rows")
+    st.html(ui.NO_CSV_BUTTON)
     st.dataframe(result, hide_index=True, height=220)
     return raw
 

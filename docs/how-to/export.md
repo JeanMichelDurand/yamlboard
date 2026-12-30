@@ -23,7 +23,10 @@ with every value bound, the parameters coerced and checked by the report's `rule
   in UTC. The extension must match `--format` (`.csv`, `.xlsx`).
 - No text runs as a formula when the file is opened. In Excel files it is written as text, unchanged. In CSV files, a
   text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets an apostrophe in front (`'=1+1`), unless it is
-  a signed number or a phone number: a program that reads the file sees that apostrophe.
+  a signed number or a phone number. So does a formula after a `;`, a tab or a line break inside a text, where some
+  spreadsheets start another cell. A program that reads the file sees that apostrophe.
+- The tables of `yamlboard dev` and of yamlboard lite's *Query* and *File* pages have a CSV button of their own, which
+  writes the values as they are: these pages are for whoever writes the reports.
 - The file is written whole under a temporary name, then renamed: a reader never sees half of one. A failed run
   leaves the file of the last good run where it was, so let the scheduler's exit code, not the file, say whether
   today's run worked.

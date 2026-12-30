@@ -222,6 +222,17 @@ def test_cancel_writes_nothing(app, folder):
     app.button(key="yb:edit_open").click().run()
     app.button(key="yb:edit_cancel").click().run()
     assert "yb:edit_save" not in keys(app)  # nothing changed: nothing asked
+    app.button(key="yb:edit_open").click().run()
+    app.text_input(key="yb:edit:title:0").input("Other").run()
+    app.button(key="yb:edit_cancel").click().run()
+    app.text_input(key="yb:edit:title:0").input("Sales").run()  # undone by hand: the dialog does not close by itself
+    assert "yb:edit_save" in keys(app) and "yb:edit_discard" not in keys(app)
+
+
+def test_an_emptied_sql_says_what_is_wrong(app):
+    app.button(key="yb:edit_open").click().run()
+    app.text_area(key="yb:edit:sql:0").input("").run()
+    assert not app.exception and app.error and not any("only its YAML" in e.value for e in app.error)
 
 
 def test_blank_lines_after_the_sql_are_left_out(app, folder):

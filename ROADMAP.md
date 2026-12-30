@@ -100,14 +100,14 @@ month or more); sizes are estimates.
 
 ## 1.10: reports and dashboards edited in the browser
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
-| Edit a report from its own page, in a popup of `yamlboard dev`, with forms for its fields and chart | Change a report where it is read, without going to its YAML | P1 | L |
-| "Send to dashboard" on a report | Collect charts while exploring, arrange them later | P1 | M |
-| `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M |
-| Run log to standard output only | Replicas cannot share one rotating log file | P1 | S |
-| No text from the database runs as a formula in an Excel or CSV download | A value typed by anyone in the source system could run on the reader's machine | P1 | S |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL | Merged |
+| Edit a report from its own page, in a popup of `yamlboard dev`, with forms for its fields and chart | Change a report where it is read, without going to its YAML | P1 | L | Merged |
+| "Send to dashboard" on a report | Collect charts while exploring, arrange them later | P1 | M | Merged |
+| `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M | Merged |
+| Run log to standard output only | Replicas cannot share one rotating log file | P1 | S | Merged |
+| No text from the database runs as a formula in an Excel or CSV download | A value typed by anyone in the source system could run on the reader's machine | P1 | S | Merged |
 
 - Creating and setting up reports and dashboards by hand was the weakest part of yamlboard, so this version is about it.
 - Reports stay files in Git: the editor writes the same files, and only where the board is started with `--edit`.
@@ -126,7 +126,7 @@ of the README run on a real server. It comes before any feature that is not star
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
-| Optional storage in PostgreSQL | What the rest of this version needs. Without it, the board works as today | P1 | L |
+| Optional storage in PostgreSQL | What saved states, personal dashboards and profiles need. Without it, the board works as today | P1 | L |
 | Each report reopens as its reader left it, on any machine | Today the state stays in one browser | P1 | M |
 | Personal and shared dashboards | People build their own, and share the good ones | P1 | L |
 | Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |

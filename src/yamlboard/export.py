@@ -29,13 +29,20 @@ _FORMULA = re.compile(r"[=+\-@\t\r\n＝＋－＠]")
 # A signed number or a phone number, "-12.50" or "+33 6 12 34 56 78": left as it is.
 _SIGNED_NUMBER = re.compile(r"[+-] ?[0-9][0-9 .,]*(?:[eE][+-]?[0-9]+)?%?")
 
+# Inside a text, where a spreadsheet that splits on `;` or tabs (Excel in most of Europe) starts another cell. What is
+# not after an `=` runs only with a call, a DDE link or another sheet: "- item" on its own line stays as it is.
+_INNER_FORMULA = re.compile(r"([;\t\r\n][\"]*)(?=[=＝]|[+\-@＋－＠][^;\t\r\n]*[(|!])")
+
 
 def csv_text(value: object) -> object:
-    """``value`` for a CSV cell: a text a spreadsheet would run as a formula gets an apostrophe in front, since a
+    """``value`` for a CSV cell: a text a spreadsheet would run as a formula gets an apostrophe in front of it, since a
     CSV file cannot say that a cell is text. Anything that is not a text is returned as it is."""
-    if isinstance(value, str) and _FORMULA.match(value) and value != "-" and not _SIGNED_NUMBER.fullmatch(value):
-        return "'" + value
-    return value
+    if not isinstance(value, str):
+        return value
+    safe = _INNER_FORMULA.sub(r"\1'", value)
+    if _FORMULA.match(value) and value != "-" and not _SIGNED_NUMBER.fullmatch(value):
+        safe = "'" + safe
+    return safe
 
 
 def _csv_safe(df: pd.DataFrame) -> pd.DataFrame:
@@ -43,7 +50,7 @@ def _csv_safe(df: pd.DataFrame) -> pd.DataFrame:
     for i, dtype in enumerate(df.dtypes):
         if not (pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_datetime64_any_dtype(dtype)):
             col = df.iloc[:, i]
-            if any(csv_text(v) is not v for v in col):
+            if any(isinstance(v, str) and csv_text(v) != v for v in col):
                 out.isetitem(i, col.astype(object).map(csv_text))
     return out.set_axis([csv_text(c) for c in df.columns], axis=1)
 

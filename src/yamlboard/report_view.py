@@ -27,6 +27,7 @@ from yamlboard import (
     maps,
     settings,
     times,
+    ui,
     url_state,
 )
 from yamlboard import query as q
@@ -847,6 +848,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     for note in said:
                         st.caption(note)
             if "Pivot" in modes:
+                st.html(ui.NO_CSV_BUTTON)  # the card has its Download
                 index = [g.field for g in rows]
                 if columns and index:  # one measure: several are never split
                     # One row per group already; pivot_table would drop the NULL groups the chart shows.
