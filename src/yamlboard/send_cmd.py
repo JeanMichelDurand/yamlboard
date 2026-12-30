@@ -262,15 +262,16 @@ class Run:
         return True
 
     def recorded(self, m: Mailing, who: Rights, message: DashboardMail) -> bool:
-        """Deliver ``message`` once the audit trail has it, a line for each report in it: ``AuditError``, and nothing is sent,
+        """Deliver ``message`` once the audit trail has it, a line for each query of each report in it: ``AuditError``, and nothing is sent,
         when it cannot be written."""
         if self.dry_run or not audit.active():
             return self.deliver(message)
         to = {"email": message.to} if message.test_for else {
             "sub": who.person.subject, "tid": who.known.reader.tenant or None, "email": message.to}
         about = {**to, **_about(m, message.title), "view": "Dashboard", "format": "email"}
-        for p in [p for p in message.panels if p.report] or [None]:
-            audit.write("send", channel="command", **about, **({"report": p.report, "rows": p.read, "run_id": p.run_id} if p else {}))
+        read = [{"report": p.report, "rows": rows, "run_id": run} for p in message.panels if p.report for run, rows in p.runs]
+        for known in read or [{}]:
+            audit.write("send", channel="command", **about, **known)
         if self.deliver(message):
             return True
         audit.write("send", "failed", reason="delivery", channel="command", **about)

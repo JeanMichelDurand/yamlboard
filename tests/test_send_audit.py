@@ -2,6 +2,7 @@
 percentiles become in an email. On a real PostgreSQL (YAMLBOARD_TEST_PG_URL) with a fake SMTP server."""
 
 import json
+import re
 
 import duckdb
 import pytest
@@ -26,7 +27,7 @@ from tests.test_send import (  # noqa: F401 — fixtures
     world,
 )
 from tests.test_send_chat import SLACK, chat, posts  # noqa: F401 — fixtures
-from yamlboard import alerts, audit, board, metrics, reader_alerts
+from yamlboard import alerts, audit, board, metrics, reader_alerts, times
 from yamlboard.engine import Workspace
 from yamlboard.mailings import Every, When
 from yamlboard.store import Person
@@ -125,6 +126,62 @@ def test_an_alert_is_recorded_or_not_sent(mine, world, smtp, trail, monkeypatch,
     assert lines(trail, "event", "outcome", "channel", "sub", "email", "report", "view", "format") == [
         ("send", "ok", "command", "ana", "ana@example.com", "sales", "Alert", "email")]
     assert "North" not in trail.read_text()
+
+
+def logged(path):
+    """The runs that returned a report's rows, from the run log: not those that look its columns up."""
+    said = path.read_text()
+    asked = {run: text for run, text in re.findall(r"run ([0-9a-f-]{36}) on (.*?)\n-- binds", said, re.DOTALL)}
+    return {run for run, text in asked.items() if "WHERE 1 = 0" not in text}
+
+
+@pg
+def test_every_query_of_a_message_is_recorded(own, world, smtp, trail):  # noqa: F811
+    raw = yaml.safe_load((own / "mine.yml").read_text())
+    raw["view"] = {"rows": ["day"], "grains": {"day": "month"}, "columns": ["region"], "split_first": True, "hide_partial": True,
+                   "measures": [{"field": "amount", "aggregation": "sum"}, {"field": "amount", "aggregation": "p90"}]}
+    (own / "mine.yml").write_text(yaml.safe_dump(raw))
+    raw = yaml.safe_load((own / "sales.yml").read_text())
+    raw["view"] = {"chart": "kpi", "measures": [{"field": "amount", "aggregation": "sum"}],
+                   "filters": [{"field": "day", "op": "between", "values": ["2026-02-01", "2026-02-28"]}]}
+    (own / "sales.yml").write_text(yaml.safe_dump(raw))
+    (own / "dashboards" / "all.json").write_text(dashboard({"report": "mine"}, {"report": "sales"}, name="All"))
+    ana = world.sign_in(person("ana", "g-all"))
+    world.kept.ask(ana, "file:all.json", "All", ["ana@example.com"], When())
+    assert world.send("--audit", str(trail)) == 0 and "Change" in smtp.sent[0].get_body(("html",)).get_content()
+    got = lines(trail, "event", "outcome", "report", "rows", "run_id")
+    assert {g[:2] for g in got} == {("send", "ok")} and all(g[3] for g in got)
+    assert sum(g[2] == "sales" for g in got) == 2 and sum(g[2] == "mine" for g in got) >= 3  # the split, the whole, the dates
+    assert {g[4] for g in got} == logged(own.parent / "logs" / "yamlboard-send.log")
+
+
+@pg
+def test_every_query_of_an_alert_is_recorded(mine, world, smtp, trail, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(times.TODAY_VAR, "2026-03-01")
+    ana = world.sign_in(person("ana", "g-all"))
+    mine.kept.add(ana, "sales", "Up", doc(when={"change": {"above": 1}}, period="last_month", date="day"))
+    assert mine.run("--audit", str(trail)) == 0 and to(smtp) == ["ana@example.com"]
+    got = lines(trail, "report", "view", "rows", "run_id")
+    assert len({g[3] for g in got} - {None}) == 2 and [g[:3] for g in got] == [("sales", "Alert", 1)] * 2
+
+
+@pg
+def test_a_claim_is_let_go_when_nothing_can_be_written(mine, world, smtp, trail, monkeypatch):  # noqa: F811
+    """The mail server is down, and the disk fills up after the first line: the next run must not find it taken."""
+    ana = world.sign_in(person("ana", "g-all"))
+    mine.kept.add(ana, "sales", "A", doc())
+    real = audit.write
+
+    def write(event, outcome="ok", **known):
+        if outcome == "failed":
+            raise audit.AuditError("the disk is full")
+        real(event, outcome, **known)
+    smtp.down = True
+    with monkeypatch.context() as m:
+        m.setattr(audit, "write", write)
+        assert mine.run("--audit", str(trail)) == 3
+    smtp.down = False
+    assert mine.run("--audit", str(trail)) == 0 and to(smtp) == ["ana@example.com"]
 
 
 # --- what people ask for on the board ------------------------------------------------------------------------------

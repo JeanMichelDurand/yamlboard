@@ -30,7 +30,7 @@ Every line has all of them, in this order; a key that does not apply is `null`.
 
 | Key | Meaning |
 |---|---|
-| `v` | The version of this list, `1`. It changes when a key or a value changes its meaning or goes; a new key alone does not change it |
+| `v` | The version of this list, `1`. It changes when a key or a value changes its meaning or goes; a new key or a new value alone does not change it |
 | `time` | UTC, ISO 8601 with its offset |
 | `event` | `sign_in`, `sign_out`, `read`, `export`, `data_delete`, `send`, `mailing_` or `alert_` and `create` or `delete`, or `dashboard_` and `create`, `change`, `share`, `unshare` or `delete` |
 | `outcome` | `ok`, `refused` or `failed`; `started` before a change to what the storage keeps |
@@ -70,7 +70,7 @@ the reader saw, which can quote what they typed.
 | `data_delete` | A reader presses *Delete my data and sign out*. A `dashboard_delete` for each dashboard that goes with it comes just before its `ok`. Their mailings and alerts go too, without a line of their own |
 | `mailing_create`, `mailing_delete` | Someone asks for a dashboard [to be sent](send-dashboards.md), or stops it. `own` is `false` when they take themselves out of someone else's. To whom is on the `send` lines |
 | `alert_create`, `alert_delete` | Someone sets an [alert of theirs](reader-alerts.md), or deletes it. `report` says on what, not the limit nor the filters |
-| `send` `ok` | An email with figures, or a post to Slack or Teams, is about to leave. An emailed dashboard has a line for each report in it, with its rows and its run; a post has one line, with no reader and no report, as it holds a link only |
+| `send` `ok` | An email with figures, or a post to Slack or Teams, is about to leave. An emailed dashboard has a line for each query of each report in it, with its rows and its run, and an alert one for each of its queries; a post has one line, with no reader and no report, as it holds a link only |
 | `send` `failed` | `delivery`: the mail server or the channel did not take it, after the `ok` that came before |
 
 The events about a dashboard, a mailing, an alert or someone's data come in two lines: `started`, before anything is changed, then what came of it: `ok`; `refused`

@@ -33,6 +33,7 @@ class _Due:
     message: AlertMail | StoppedMail
     told: dict[str, dict[str, Any]] = field(default_factory=dict)  # what they know once it is delivered
     tenant: str | None = None  # theirs, for the audit trail
+    runs: tuple[tuple[str | None, int], ...] = ()  # its queries: the run's id, and the rows
 
 
 @dataclass
@@ -152,7 +153,8 @@ class Run:
         try:
             told = {} if self.test_to else dict(a.told)  # a test sends what was told already
             # Not the groups told before, as for a channel: one that neither period returns may be one they lost the right to.
-            readings = alerts.evaluate(report, alert, self.ws.url(report), {}, asker)
+            runs: list[tuple[str | None, int]] = []
+            readings = alerts.evaluate(report, alert, self.ws.url(report), {}, asker, runs)
             window = alerts.windows(alert.period)[0] if alert.period else None
             period = window.text() if window else ""
             events, over = alerts.people_changes({k: r.on for k, r in readings.items()}, told, alert, period, at)
@@ -179,14 +181,15 @@ class Run:
             told[k] = {"since": before.get("since", times.iso(at)), "sent": alerts._sent(event, before, alert.remind, at),
                        "period": period, "reminders": before.get("reminders", 0) + (event == "reminder"),
                        "group": times.iso(readings[k].group)}
-        return _Due(a, to, message, told, who.known.reader.tenant or None)
+        return _Due(a, to, message, told, who.known.reader.tenant or None, tuple(runs))
 
     def record(self, d: _Due, outcome: str = "ok", reason: str | None = None) -> None:
         """What holds figures is in the audit trail before it leaves; ``AuditError`` when it cannot be."""
         if isinstance(d.message, AlertMail):
             person = {} if d.message.test_for else {"sub": d.alert.owner.subject, "tid": d.tenant}
-            audit.write("send", outcome, reason=reason, channel="command", **person, email=d.message.to, report=d.alert.report,
-                        view="Alert", format="email")
+            about = {**person, "email": d.message.to, "report": d.alert.report, "view": "Alert", "format": "email"}
+            for run, rows in (d.runs if outcome == "ok" else ()) or [(None, None)]:
+                audit.write("send", outcome, reason=reason, channel="command", **about, run_id=run, rows=rows)
 
     @property
     def notes(self) -> bool:
@@ -220,12 +223,12 @@ class Run:
             try:
                 self.channels.deliver(self.channels.send_with, d.message)
             except DeliveryError as e:
-                self.record(d, "failed", "delivery")
                 print(f"FAIL   {d.to}: {e}", file=sys.stderr)
                 self.delivery_failed = True
                 in_a_row = 0 if isinstance(e, AddressRefused) else in_a_row + 1
                 if self.notes:
                     self.kept.release(d.alert)
+                self.record(d, "failed", "delivery")  # after: one that cannot be written stops the run
                 continue
             in_a_row = 0
             print(f"sent   {d.message.to}: {d.message.subject()}")

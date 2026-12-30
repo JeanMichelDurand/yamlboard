@@ -70,7 +70,7 @@ One alert that fails does not stop the others. They are checked one after the ot
 [`timeout`](query-timeout.md) applies, and without one nothing stops it.
 
 With an [audit trail](audit-trail.md), give `yamlboard alert` its file too (`--audit FILE`, or `YAMLBOARD_AUDIT`): each email with
-figures has its line, or is not sent.
+figures has its lines, or is not sent.
 
 ## Personal data
 

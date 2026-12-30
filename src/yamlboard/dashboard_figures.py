@@ -42,8 +42,7 @@ class Panel:
     note: str = ""
     failed: bool = False
     report: str = ""  # whose figures it holds, for the audit trail; "" when it holds none
-    read: int = 0  # the rows its query returned
-    run_id: str | None = None
+    runs: tuple[tuple[str | None, int], ...] = ()  # each query it was made with: its run's id, and the rows it returned
 
 
 @dataclass
@@ -66,6 +65,19 @@ class Reads:
         if key not in self.kept:
             self.kept[key] = make()
         return self.kept[key]
+
+
+@dataclass
+class _Noted:
+    """``read`` for one chart, which keeps what each query returned."""
+
+    read: Reads
+    runs: list[tuple[str | None, int]] = field(default_factory=list)
+
+    def __call__(self, place: q.Place, statement: q.Statement) -> pd.DataFrame:
+        df = self.read(place, statement)
+        self.runs.append((df.attrs.get("run_id"), len(df)))
+        return df
 
 
 def _typed(binds: Mapping[str, Any]) -> tuple[str, ...]:
@@ -117,15 +129,16 @@ def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str,
     place = q.place(report, ws.url(report), params)
     dialect, cmap = dialect_of(engine_at(place)), read.columns(place, report, params)
     rows, columns = plan.groups()
-    df = read(place, q.aggregate(report, dialect, params, plan.filters, rows, columns, plan.shown[:1] if plan.kept else
+    noted = _Noted(read)
+    df = noted(place, q.aggregate(report, dialect, params, plan.filters, rows, columns, plan.shown[:1] if plan.kept else
                                  plan.shown, limit=q.MAX_GROUPS + 1, columns_map=cmap))
     about = " · ".join(x for x in (about, times.as_of(df.attrs.get("read_at"))) if x)
-    made = _drawn(title, about, report, plan, params, place, ws.url(report), dialect, cmap, df, read)
-    return replace(made, report=report.id, read=len(df), run_id=df.attrs.get("run_id"))
+    made = _drawn(title, about, report, plan, params, place, ws.url(report), dialect, cmap, df, noted)
+    return replace(made, report=report.id, runs=tuple(noted.runs))
 
 
 def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str, Any], place: q.Place, url: Any,
-           dialect: Dialect, cmap: dict[str, str], df: pd.DataFrame, read: Reads) -> Panel:
+           dialect: Dialect, cmap: dict[str, str], df: pd.DataFrame, read: _Noted) -> Panel:
     rows, columns = plan.groups()
     if plan.kind.cards or not rows + columns:
         was = kpi.compare(report, dialect, url, params, plan.filters, plan.shown, cmap, read,

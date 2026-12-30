@@ -313,10 +313,11 @@ def _key(group: Any) -> str:
 
 
 def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: Mapping[str, Any],
-             asker: Asker = NO_ONE) -> dict[str, Reading]:
+             asker: Asker = NO_ONE, runs: list[tuple[str | None, int]] | None = None) -> dict[str, Reading]:
     """Each group's reading. The groups are those of the period, of the one before it, and ``known`` (key -> value,
     those a channel was told are on): a group with no row left is read as none, not forgotten. A person is the
-    exception: whoever the result no longer lists has left or is away, and is not written to."""
+    exception: whoever the result no longer lists has left or is away, and is not written to. ``runs`` is given each query's
+    run id and rows."""
     spans = windows(alert.period) if alert.period else (None,)
     if not (alert.when.change or alert.by and not alert.send_to):
         spans = spans[:1]
@@ -326,7 +327,10 @@ def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: 
         engine = engine_at(q.place(report, url, at.params))  # a joined report's sources, loaded for this period
         if columns_map is None:
             columns_map = columns_for(engine, report, q.coerce_parameters(report, at.params))
-        results.append(_groups(alert, run(engine, _statement(report, alert, dialect_of(engine), at, columns_map))))
+        df = run(engine, _statement(report, alert, dialect_of(engine), at, columns_map))
+        if runs is not None:
+            runs.append((df.attrs.get("run_id"), len(df)))
+        results.append(_groups(alert, df))
     now, before = results[0], results[1] if len(results) > 1 else {}
     groups = {k: v[0] for k, v in {**before, **now}.items()} if alert.by else {_key(None): None}
     groups = {**{k: v for k, v in known.items() if alert.by}, **groups}
