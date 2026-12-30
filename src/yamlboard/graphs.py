@@ -111,28 +111,30 @@ def _steps(edges: pd.DataFrame) -> dict[str, int]:
     return step
 
 
-def auto_wrap(step: Mapping[str, int], direction: str, card: tuple[float, float] = CARD) -> int | None:
+def auto_wrap(step: Mapping[str, int], direction: str, card: tuple[float, float] = CARD, link_label: int | None = None) -> int | None:
     """The steps a line holds that draw the graph largest in a ``card`` (width, height in inches); None: one line.
     A drawing too big for the card is scaled down to fit it: of the line lengths, the one that scales it down least,
-    the longest of equals, so a graph that fits on one line stays on it."""
+    the longest of equals, so a graph that fits on one line stays on it. ``link_label``: see ``scale``."""
     if not step:
         return None
     length = max(step.values()) + 1
-    best = max(range(2, length + 1), key=lambda n: (scale(step, direction, n, card), n), default=length)
+    best = max(range(2, length + 1), key=lambda n: (scale(step, direction, n, card, link_label), n), default=length)
     return best if best < length else None
 
 
 def scale(step: Mapping[str, int], direction: str, per_line: int | None, card: tuple[float, float],
-          link_label: int = 0) -> float:
+          link_label: int | None = None) -> float:
     """The scale a drawing of ``per_line`` steps a line (None: one line) takes to fit the ``card``, 1 at most (its own
-    size). ``link_label``: the characters of the longest one, which a link that runs across makes room for."""
+    size). ``link_label``, in a dashboard's cell: the characters of the longest one, which a link that runs across makes
+    room for; and a line then ends on its last name. The Reports page counts one link more: its lines stay as they were."""
     length = max(step.values()) + 1
     per_line = per_line or length
     breadth = max(pd.Series(list(step.values())).value_counts())   # the most nodes at one step
     width = max(MIN_NODE_WIDTH, sum(len(n) for n in step) / len(step) * CHAR_WIDTH + LABEL_MARGIN)
-    along, across = (width + RANK_SEP + link_label * LINK_CHAR_WIDTH, breadth * (NODE_HEIGHT + NODE_SEP)) \
-        if direction == "LR" else (NODE_HEIGHT + RANK_SEP, breadth * (width + NODE_SEP))
-    long, deep = per_line * along, -(-length // per_line) * across     # a line's length, the lines' depth
+    along, gap, across = (width, RANK_SEP + (link_label or 0) * LINK_CHAR_WIDTH, breadth * (NODE_HEIGHT + NODE_SEP)) \
+        if direction == "LR" else (NODE_HEIGHT, RANK_SEP, breadth * (width + NODE_SEP))
+    long = per_line * (along + gap) - (0 if link_label is None else gap)
+    deep = -(-length // per_line) * across     # a line's length, the lines' depth
     w, h = (long, deep) if direction == "LR" else (deep, long)
     return min(card[0] / w, card[1] / h, 1.0)
 
@@ -147,8 +149,8 @@ def readable(edges: pd.DataFrame, graph: GraphDef, card: tuple[float, float],
     def fits(n: int) -> int | None:
         """The steps a line holds (0: one line) that draw the first ``n`` links large enough; None: none does."""
         step = _steps(edges.head(n))
-        own = auto_wrap(step, graph.direction, card) if graph.wrap == "auto" else graph.wrap
-        for wrap in dict.fromkeys((own, auto_wrap(step, graph.direction, card))):
+        auto = auto_wrap(step, graph.direction, card, longest[n])
+        for wrap in dict.fromkeys((auto if graph.wrap == "auto" else graph.wrap, auto)):
             if scale(step, graph.direction, wrap, card, longest[n]) >= READABLE:
                 return wrap or ONE_LINE
         return None
