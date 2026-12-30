@@ -918,6 +918,7 @@ def _theme_check(args: argparse.Namespace, extra: list[str]) -> int:
     if _address(extra) is None:
         env["STREAMLIT_SERVER_ADDRESS"] = "localhost"
     _theme(env, args)
+    env.pop(i18n.VAR, None)  # the board's: this page is in English
     if THEME_VAR not in env:
         print(f"yamlboard: no {THEME_FILES[0]} in {args.reports}: these are yamlboard's own colours", file=sys.stderr)
     env[chart_engine.VAR] = chart_engine.VEGA  # the page draws Plotly's beside

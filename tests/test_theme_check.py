@@ -3,7 +3,7 @@
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from yamlboard import cli, theme
+from yamlboard import cli, i18n, theme
 
 PAGE = cli.Path(cli.__file__).with_name("theme_check.py")
 
@@ -48,6 +48,12 @@ def test_every_check_is_a_warning_when_it_is_low():
     said = theme.warnings(theme.Theme(light={"primary": "#ffd400", "charts": ["#ffee00"]}, dark={}))
     assert len(said) == 3 and {c.mode for c in found} == {"light", "dark"}
     assert all(any(c.what in w and c.shown in w for w in said) for c in found if c.low and ("primary" in c.what or c.color == "#ffee00"))
+
+
+def test_the_page_is_in_english_whatever_the_board_s_language(started, tmp_path, monkeypatch):
+    monkeypatch.setenv(i18n.VAR, "fr")
+    cli.main(["theme", str(tmp_path)])
+    assert i18n.VAR not in started[0][1]
 
 
 @pytest.fixture

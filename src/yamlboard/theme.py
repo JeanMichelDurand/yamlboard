@@ -520,7 +520,8 @@ def _readings(name: str) -> set[str]:
 
 def _count(root: ET.Element) -> None:
     """Refuses a drawing whose copies of copies would keep a browser busy for ever, from the references written on its
-    elements (not those of a stylesheet)."""
+    elements. It is for a heavy file given in good faith, not a guard against the one who gives it: a stylesheet's
+    references are not counted, and one that the shapes inside inherit is counted once, not for each of them."""
     named: dict[str, ET.Element] = {}
     for element in root.iter():
         named.setdefault(element.get("id", ""), element)
