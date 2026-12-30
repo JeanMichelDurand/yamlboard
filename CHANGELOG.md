@@ -40,6 +40,8 @@
   accepts the apostrophe.
 
 ### Fixed
+- On Python 3.10, a text holding a carriage return alone cut its row in two in a CSV file; it is written as a line
+  break.
 - With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
 - `yamlboard log` could list a run that never happened, under any reader's name, when a database error quoted a value
   holding a carriage return. Logs already written are read safely too.
