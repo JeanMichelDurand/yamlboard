@@ -23,6 +23,7 @@ from yamlboard import (
     gantt,
     graphs,
     kpi,
+    links,
     local_settings,
     logs,
     maps,
@@ -128,20 +129,21 @@ def key_class(key: str) -> str:
 
 def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
          defaults: Mapping[str, Any] | None = None, on_address: Callable[[], None] | None = None,
-         actions: Callable[[Any], None] | None = None) -> None:
+         actions: Callable[[Any], None] | None = None, linked: bool = False) -> None:
     """``report`` on the database at ``url`` (each source's with ``sources``: ``Workspace.url``), its
     queries run by ``source``; ``reports``: those an opened view may name. Its parameters go in the sidebar, the rest in the main area. ``defaults``: parameter values over the
     report's own (the dev app's, tested on its Query page); one that does not fit its parameter is ignored.
     ``on_address``: called once the page address holds this run's filters, periods and parameters.
+    ``linked``: a field's ``link`` makes its values links to the reports of ``reports``, as addresses of this page.
     ``actions``: draws the page's own buttons in the row of tools beside the title, which it is given.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
     with logs.context(report=report.id):
-        _show(report, url, reports, advanced, source, defaults, on_address, actions)
+        _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
 
 
 def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
           defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None,
-          actions: Callable[[Any], None] | None) -> None:
+          actions: Callable[[Any], None] | None, linked: bool) -> None:
     rid, given = report.id, report
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
@@ -872,11 +874,23 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     # One row per group already; pivot_table would drop the NULL groups the chart shows.
                     pivot = df.set_index([*index, columns[0].field])[chosen[0].alias].unstack(columns[0].field)
                     pivot.columns = ["(empty)" if pd.isna(c) else str(c) for c in pivot.columns]
+                    names: dict[str, Any] = {}
+                else:
+                    pivot, index = df, index[:1]
+                    names = {f: fields[f].title for f in df.columns if f in fields} | {
+                        m.alias: measure_label(report, m) for m in chosen}
+                # A group's value as a link, where it is a value of the field and not a period.
+                to = links.targets(report, reports, index) if linked and rows and not rows[0].grain else {}
+                flat = pivot.reset_index() if columns and index else pivot
+                shown_links = links.as_links(report, index[0], to[index[0]], flat) if to and index[0] in flat else None
+                if shown_links is not None:
+                    st.dataframe(shown_links, hide_index=True, column_config=names | {
+                        index[0]: st.column_config.LinkColumn(fields[index[0]].title, display_text=links.SHOWN,
+                                                              help=links.words(report, index[0], to[index[0]]))})
+                elif columns and index:
                     st.dataframe(pivot)
                 else:
-                    st.dataframe(df, hide_index=True,
-                                 column_config={f: fields[f].title for f in df.columns if f in fields}
-                                 | {m.alias: measure_label(report, m) for m in chosen})
+                    st.dataframe(df, hide_index=True, column_config=names)
             show_sql(stmt, df)
 
 
@@ -1129,6 +1143,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                     width=160, help="None on an integer column", **KEEP)
                 return df[picked or shown]
 
+            page_rows = df  # with the columns not shown: a link may read them
             df = card_header("Detail", f"{len(filters)} filters" if filters else "", df, "detail", header, detail_tools,
                              view="Detail")
             number = NumberFormat(st.session_state.get(f"{rid}:decimals", NumberFormat.decimals),
@@ -1148,7 +1163,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                        height=FOCUS_TABLE_HEIGHT if focus else "560px",
                        number=number, integers={f.name for f in fields.values() if f.type is FieldType.INTEGER},
                        searches={c: SEARCH_HINTS[fields[c].type] for c in df.columns
-                                 if c in fields and fields[c].filterable}, on_search=search)
+                                 if c in fields and fields[c].filterable}, on_search=search,
+                       links={c: (links.words(report, c, to), links.hrefs(report, c, to, page_rows))
+                              for c, to in links.targets(report, reports, df.columns).items()} if linked else None)
             pager = st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="center")
             pager.selectbox("Rows per page", PAGE_SIZES, index=PAGE_SIZES.index(DEFAULT_PAGE_SIZE), width=130,
                             format_func=lambda n: f"{n} / page", label_visibility="collapsed",

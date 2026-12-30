@@ -1,0 +1,28 @@
+id: work_progress
+title: Progress by status
+description: Tickets by project and status, and when they were created and resolved
+sources: shared
+sql: |
+  select key, title, project, team, type, priority, status, status_group,
+         cast(created as date) as created_on, cast(resolved as date) as resolved_on
+  from ({{ snippet('work') }}) w
+result_columns:
+  - {name: key, label: Ticket, filterable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: status, label: Status in the tool, filterable: true, groupable: true}
+  - {name: status_group, label: Status, filterable: true, groupable: true, colors: {To do: "#EDA100", In progress: "#2A78D6", Done: "#1BAF7A"}}
+  - {name: created_on, label: Created, type: date, filterable: true, groupable: true, grains: [week, month, day]}
+  - {name: resolved_on, label: Resolved, type: date, filterable: true, groupable: true, grains: [week, month, day]}
+view: {chart: bar-stacked, rows: [project], columns: [status_group], measures: [{field: "*", aggregation: count}]}
+tests:
+  - unique: [key]
+  - not_null: [key, title, status, status_group, created_on]
+  - accepted_values: {status_group: [To do, In progress, Done]}
+  - name: a ticket is resolved when it is done, and only then
+    expression: (status_group = 'Done') = (resolved_on is not null)
+readme: |
+  <p>Reads <code>tickets</code>: its required columns. The tickets are those still open, or changed in the last 180 days.</p>

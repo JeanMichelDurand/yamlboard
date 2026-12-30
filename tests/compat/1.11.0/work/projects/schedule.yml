@@ -1,0 +1,25 @@
+id: work_schedule
+title: Schedule
+description: Each ticket that has a due date, planned against done
+sources: shared
+sql: |
+  select key || ' ' || title as ticket, project, team, type, status_group, start as planned_start, due as planned_end,
+         coalesce(start, cast(created as date)) as start_date,
+         coalesce(cast(resolved as date), greatest(due, cast(now_utc as date), start)) as end_date
+  from ({{ snippet('work') }}) w
+  where due is not null
+result_columns:
+  - {name: ticket, label: Ticket, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: status_group, label: Status, filterable: true, groupable: true, colors: {To do: "#EDA100", In progress: "#2A78D6", Done: "#1BAF7A"}}
+  - {name: planned_start, label: Planned start, type: date, filterable: true}
+  - {name: planned_end, label: Due, type: date, filterable: true}
+  - {name: start_date, label: From, type: date, filterable: true}
+  - {name: end_date, label: To, type: date, filterable: true}
+gantt: {start: start_date, end: end_date, label: ticket, color: status_group, planned_start: planned_start, planned_end: planned_end}
+readme: |
+  <p>Needs <code>due</code>: a ticket without it is left out. Without <code>start</code>, a bar starts on the day the ticket was
+  created. A bar ends on the day it was resolved. While the ticket is
+  open, it ends on the due date, or today once that is past.</p>

@@ -1,0 +1,40 @@
+id: support_times
+title: Time to answer and to resolve
+description: Calendar hours from the creation, by priority, for tickets created in the period
+sources: shared
+parameters:
+  - {name: start, label: From, type: date}
+  - {name: end, label: To, type: date}
+ranges: [{start: start, end: end}]
+sql: |
+  with t as (
+    select project, priority, date_diff('second', created, first_answered) / 3600.0 as answer,
+           date_diff('second', created, resolved) / 3600.0 as resolution
+    from ({{ snippet('work') }}) w
+    where cast(created as date) between coalesce(cast(:start as date), cast(now_utc as date) - 90)
+          and coalesce(cast(:end as date), cast(now_utc as date))   -- no period given, on the command line: 90 days
+  )
+  select project, priority, count(*) as tickets, count(answer) as answered, count(resolution) as resolved,
+         round(median(answer), 1) as answer_median, round(quantile_cont(answer, 0.9), 1) as answer_p90,
+         round(median(resolution), 1) as resolution_median, round(quantile_cont(resolution, 0.9), 1) as resolution_p90
+  from t group by project, priority
+result_columns:
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: answer_median, label: Median answer (cal. h), type: number, measures: [max]}
+  - {name: answer_p90, label: P90 answer (cal. h), type: number, measures: [max]}
+  - {name: resolution_median, label: Median resolution (cal. h), type: number, measures: [max]}
+  - {name: resolution_p90, label: P90 resolution (cal. h), type: number, measures: [max]}
+  - {name: tickets, label: Tickets, type: integer, measures: [sum]}
+  - {name: answered, label: Answered, type: integer, measures: [sum]}
+  - {name: resolved, label: Resolved, type: integer, measures: [sum]}
+view:
+  chart: bar
+  rows: [priority]
+  measures: [{field: resolution_median, aggregation: max}, {field: resolution_p90, aggregation: max}]
+readme: |
+  <p>P90 is the 90th percentile: nine tickets in ten took less. The first answer needs <code>first_answered</code>: without it, its columns are empty. A ticket not answered, or not
+  resolved, is in neither figure: read them with <i>Oldest without an answer</i>. Hours are calendar hours: nights and
+  weekends count.</p>
+  <p>The figures are worked out for each project and priority. Medians cannot be added or averaged: with several projects,
+  a priority shows the highest of theirs until you filter on one.</p>

@@ -40,10 +40,12 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/sources.py` | Reports with `sources:`: loads each one's rows, typed and limited, into the DuckDB that joins them; `engine_at(query.place(…))` is how a page or a command gets its engine (`docs/design/sources.md`); server-only |
 | `src/yamlboard/rest.py` | The HTTP client of API datasources (`api:` in `datasources.yml`, a source's `request:`): sign-in, values encoded in the request, paging, limits, secrets kept out of errors. Knows nothing of reports; standard library only |
+| `src/yamlboard/flux.py` | InfluxDB 2 for `rest.py`: a Flux query's values as syntax-tree literals (never text), and annotated CSV as rows |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `gantt.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, Altair, a CCv2 table) |
 | `src/yamlboard/dashboard_editor.py`, `drafts.py` | The drag-and-drop editor of a dashboard's grid (a CCv2 component; browser tests: `YAMLBOARD_TEST_BROWSER=chromium`, the `browser` group); the dashboard being edited: opened, saved, sent from a report |
 | `src/yamlboard/kpi.py` | KPI cards (`chart: kpi`): the period before, its statement, the change; drawn by neither chart engine |
+| `src/yamlboard/links.py` | A field's `link`: the address of another report filtered on the row's values, or none when it would not filter on exactly them; what `validate` refuses |
 | `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build` and `gantt.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/alerts.py`, `channels.py`, `senders/` | `yamlboard alert`: conditions, state, `channels.yml` and the sender interface (`docs/design/alerts-delivery.md`); server-only |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
@@ -59,6 +61,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
 | `examples/reports/` | Example reports, datasources and dashboards; CI validates them (and `examples/rls/`, row-level security; `examples/sources/`, several datasources joined; `examples/api/`, REST and GraphQL, placeholders that are only validated) |
 | `examples/project-activity/` | The report pack of a project leader (four reports, a dashboard, alerts) on made-up data in `snippets/`; `tests/test_project_activity.py` checks its figures and runs `docs/how-to/project-activity.md`'s joined report |
+| `examples/work/` | The project and support pack: 13 reports, two dashboards that read a standard model (`snippets/`, `sources: shared`) whatever the tool; `tests/test_work_pack.py` checks its figures and what each report does without the optional columns |
+| `examples/work-adapters/` | One folder per tool, copied over the pack: its data turned into the model. `tests/test_work_adapters.py` holds each to the sample's columns and types, on made-up data |
 | `examples/dba/` | The DBA report pack, a folder per database with its `setup.sql` (the account and its grants); `tests/test_dba_pack.py` runs each report with that account on made-up situations. A report must not wait for a table's lock, nor read a user table |
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |

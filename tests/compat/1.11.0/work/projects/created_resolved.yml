@@ -1,0 +1,36 @@
+id: work_flow
+title: Created against resolved
+description: Tickets created and resolved each week, and those open at the end of it, over 24 weeks
+sources: shared
+sql: |
+  with t as (select project, team, type, priority, created, resolved, now_utc from ({{ snippet('work') }}) w),
+  weeks as (
+    select cast(date_trunc('week', now_utc) as date) - 7 * cast(i as integer) as week
+    from (select cast(now() at time zone 'UTC' as timestamp) as now_utc) n, range(24) r(i)
+  )
+  select week, project, team, type, priority,
+         count(*) filter (where cast(created as date) between week and week + 6) as created,
+         count(*) filter (where cast(resolved as date) between week and week + 6) as resolved,
+         count(*) filter (where resolved is null or cast(resolved as date) > week + 6) as open_at_end
+  from weeks join t on cast(t.created as date) <= week + 6 and (t.resolved is null or cast(t.resolved as date) >= week)
+  group by all
+result_columns:
+  - {name: week, label: Week of, type: date, filterable: true, groupable: true, grains: [week]}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: created, label: Created, type: integer, measures: [sum]}
+  - {name: resolved, label: Resolved, type: integer, measures: [sum]}
+  - {name: open_at_end, label: Open at the end of the week, type: integer, measures: [sum]}
+view:
+  chart: column
+  rows: [week]
+  measures:
+    - {field: created, aggregation: sum}
+    - {field: resolved, aggregation: sum}
+    - {field: open_at_end, aggregation: sum, chart: line, axis: secondary}
+readme: |
+  <p>Reads <code>created</code> and <code>resolved</code>. <b>Read the open tickets one week at a time</b>: added over several
+  weeks, they count twice. A ticket opened again counts as open since it was created, and as resolved on its last date. The
+  current week is not over.</p>

@@ -120,62 +120,61 @@ report pack is built first, because it is part of the proof:
 
 - Databricks, BigQuery, SQL Server and Snowflake on a real account; ServiceNow and a GraphQL API on a real instance;
   an alert sent for real by email, Slack and Teams.
-- The DBA report pack (1.11) used by a DBA on a company's own Oracle 19c, which the automatic tests do not cover, and
+- The DBA report pack used by a DBA on a company's own Oracle 19c, which the automatic tests do not cover, and
   PostgreSQL: every report opens with a read-only account, and its figures match what the DBA already trusts.
 - 5 people who have never seen yamlboard, timed, and what stopped them fixed.
 - [Datasources](docs/concepts/datasources.md) says for each one what it has been tested on.
 
 ## 1.11: full mode, several replicas
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| Optional storage in PostgreSQL | What saved states, personal dashboards and profiles need. Without it, the board works as today | P1 | L |
-| Each report reopens as its reader left it, on any machine | Today the state stays in one browser | P1 | M |
-| Personal and shared dashboards | People build their own, and share the good ones | P1 | L |
-| Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
-| Several board replicas behind a load balancer: supported, tested in CI, with a Kubernetes example | Many readers at once, and no outage when one replica stops | P1 | L |
-| Load test, published: readers and queries per replica | A company sizes its cluster from a measure | P1 | M |
-| Compatibility promise: what a 1.x upgrade never breaks, with a test that loads the reports of older versions | A company upgrades without rereading its reports | P1 | M |
-| Time limit on a query, for each datasource | One slow report cannot hold a database | P1 | M |
-| KPI cards: one number, and its change since the period before | What a manager reads first | P1 | M |
-| "Data as of": when the result shown was read from the database | A reader knows how old a cached number is | P1 | S |
-| Links from a value to another report, filtered on it | From a total to what it is made of | P1 | M |
-| InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
-| InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
-| Report pack for DBAs, Oracle and PostgreSQL: sessions, a graph of who blocks whom, indexes, foreign keys without an index, CPU, space to reclaim, heaviest queries, and a dashboard for each | A DBA has something useful on the first day, and it tests yamlboard on real servers. Starts from the activity examples. On Oracle, the reports that need the Diagnostics Pack licence are kept apart, so the others run without it | P1 | M |
-| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
-| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
-| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
-| Prometheus metrics, which Datadog's Agent also reads; Datadog events for alerts | Watch yamlboard with the tools that watch everything else | P2 | M |
-| Amazon Redshift datasource | A common warehouse still missing | P2 | M |
-| JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
-| Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
-| Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
-| Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| Optional storage in PostgreSQL | What saved states, personal dashboards and profiles need. Without it, the board works as today | P1 | L | Merged; not tried on a managed PostgreSQL |
+| Each report reopens as its reader left it, on any machine | Today the state stays in one browser | P1 | M | Merged |
+| Personal and shared dashboards | People build their own, and share the good ones | P1 | L | Merged |
+| Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M | Merged |
+| Several board replicas behind a load balancer: supported, tested in CI, with a Kubernetes example | Many readers at once, and no outage when one replica stops | P1 | L | Merged; tested on two replicas, not on a company's cluster |
+| Load test, published: readers and queries per replica | A company sizes its cluster from a measure | P1 | M | Merged |
+| Compatibility promise: what a 1.x upgrade never breaks, with a test that loads the reports of older versions | A company upgrades without rereading its reports | P1 | M | Merged |
+| Time limit on a query, for each datasource | One slow report cannot hold a database | P1 | M | Merged; not tried on Snowflake, Databricks, BigQuery and SQL Server |
+| KPI cards: one number, and its change since the period before | What a manager reads first | P1 | M | Merged |
+| "Data as of": when the result shown was read from the database | A reader knows how old a cached number is | P1 | S | Merged |
+| Links from a value to another report, filtered on it | From a total to what it is made of | P1 | M | Merged |
+| InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M | Merged; run on InfluxDB 3 Core, not on the Cloud |
+| InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M | Merged; run on InfluxDB OSS 2, not on the Cloud |
+| Report pack for DBAs, Oracle and PostgreSQL: sessions, a graph of who blocks whom, indexes, foreign keys without an index, CPU, space to reclaim, heaviest queries, and a dashboard for each | A DBA has something useful on the first day, and it tests yamlboard on real servers. Starts from the activity examples. On Oracle, the reports that need the Diagnostics Pack licence are kept apart, so the others run without it | P1 | M | Merged; run on PostgreSQL 14, 17, 18 and Oracle 18c, 21c, 23, not yet on 19c |
+| Report pack for project management and support that does not depend on the tool, with a template for a SQL database and an adapter for GitHub issues | Each company's tracker stores its data differently | P1 | L | Merged; the template was run on PostgreSQL and DuckDB |
+| Signed releases and image, with a list of their components (SBOM) | Companies check what they install | P1 | M | Merged; this release is the first to carry them |
+| Security guide: threat model, hardening, answers to the usual review questions | A security team finds its answers without asking us | P1 | S | Merged |
+| Row-level security tested in CI: `yamlboard test` run as a given reader | A mistake in who sees which rows is caught before it is published | P1 | M | Merged |
+| Owner, tags and "deprecated" on a report | Readers know whom to ask, and what to stop using | P2 | S | Merged |
+| Secrets from mounted files | Many companies forbid passwords in environment variables | P2 | S | Merged |
 
 - The storage holds people's states and dashboards, never a report's SQL or its results.
 - A shared dashboard shows each reader only the reports and rows they may see.
 - Storage and datasources are separate work: neither waits for the other.
 - A Streamlit session lives in one process, so the load balancer must keep a reader on the same replica. With storage
   on, a reader whose replica stops finds their saved state on another.
-- A shared dashboard, or an alert a reader sets, is computed with the rights of the person who receives it. If that cannot be done, it is not
-  sent.
 
-## 1.12: security and governance
+## 1.12: security, governance and sharing
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
+| ServiceNow and Jira adapters of the project and support pack | The reports exist; Jira's database cannot be relied on, its API can | P1 | M |
 | Audit trail: sign-ins, refusals, reports read and exported, as JSON lines | A security team feeds it to its own tools | P1 | M |
-| Signed releases and image, with a list of their components (SBOM) | Companies check what they install | P1 | M |
-| Security guide: threat model, hardening, answers to the usual review questions | A security team finds its answers without asking us | P1 | S |
-| Secrets from files and from the main cloud vaults | Many companies forbid passwords in environment variables | P2 | M |
 | Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L |
 | Theming: logo and colours | Company branding | P2 | S |
-| Row-level security tested in CI: `yamlboard test` run as a given reader | A mistake in who sees which rows is caught before it is published | P1 | M |
-| Owner, tags and "deprecated" on a report | Readers know whom to ask, and what to stop using | P2 | S |
 | Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
-| Report packs for project management and support that do not depend on the tool: the same reports on Jira, ServiceNow, GitHub issues or your own tables, through one small file per tool | Each company's tracker stores its data differently, and Jira's database cannot be relied on | P1 | L |
+| A split and a second measure on one chart: the first measure split by a field, as stacked columns, the others as lines of the total, on a second scale if wanted | Today a second measure drops the split | P1 | M |
 | User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
+| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
+| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
+| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
+| Prometheus metrics, which Datadog's Agent also reads; Datadog events for alerts | Watch yamlboard with the tools that watch everything else | P2 | M |
+| Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
+
+- A shared dashboard, or an alert a reader sets, is computed with the rights of the person who receives it. If that cannot be done, it is not
+  sent.
 
 ## 1.13: easy to adopt
 
@@ -186,6 +185,11 @@ report pack is built first, because it is part of the proof:
 | Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
 | UI translations, French first | Readers are not all English speakers | P2 | M |
 | ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
+| Amazon Redshift datasource | A common warehouse still missing | P2 | M |
+| JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
+| Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
+| Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
+| Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
 
 ## 1.14: beyond SQL
 

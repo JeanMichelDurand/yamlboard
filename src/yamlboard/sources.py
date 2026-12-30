@@ -260,7 +260,7 @@ def _load(place: Joined) -> tuple[Engine, int]:
             return ConnectionWrapper(root.cursor())  # a connection of its own to the same database
 
     # As many connections as threads, as for any in-memory DuckDB (``engine._engine``).
-    engine = create_engine("duckdb:///:memory:", creator=connection, poolclass=QueuePool, max_overflow=-1)
+    engine = create_engine("duckdb:///:memory:", hide_parameters=True, creator=connection, poolclass=QueuePool, max_overflow=-1)
     describe(engine, f"duckdb joining {', '.join(runs)}")
     # The join is no datasource: the longest limit of those it reads, if one has any.
     if limit := max((getattr(s.url, "timeout", None) or 0 for s in place.sources if isinstance(s, SourceQuery)), default=0):

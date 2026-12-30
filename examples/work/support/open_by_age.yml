@@ -1,0 +1,23 @@
+id: support_open
+title: Open tickets by age
+description: How long the tickets still open have been waiting, by priority
+sources: shared
+sql: |
+  select key, title, project, team, type, priority, status, status_group, age_days,
+         case when age_days < 2 then '0 to 1 day' when age_days <= 7 then '2 to 7 days' when age_days <= 30 then '8 to 30 days'
+              else 'Over 30 days' end as age
+  from (select *, date_diff('hour', created, now_utc) // 24 as age_days from ({{ snippet('work') }}) w where is_open) t
+result_columns:
+  - {name: key, label: Ticket, filterable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: age, label: Age, filterable: true, groupable: true}
+  - {name: age_days, label: Age (calendar days), type: integer, filterable: true, measures: [median, max]}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: status_group, label: Status, filterable: true, groupable: true, colors: {To do: "#EDA100", In progress: "#2A78D6", Done: "#1BAF7A"}}
+  - {name: status, label: Status in the tool}
+view: {chart: column-stacked, rows: [age], columns: [priority], measures: [{field: "*", aggregation: count}]}
+readme: |
+  <p>Reads the required columns of <code>tickets</code>. The age is in calendar days: nights and weekends count.</p>

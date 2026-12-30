@@ -1,11 +1,22 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 (2026-12-30)
 
 ### Added
+- **InfluxDB 3** as a datasource, over HTTP and with no new dependency: a source's `request` has the query in
+  `influx_sql`, its `database`, and its `params`, which InfluxDB receives apart from the text. A value of `params` the
+  query does not use is refused. Times are kept to the microsecond. Tried on InfluxDB 3 Core 3.12, not on the Cloud or
+  Enterprise editions. See `docs/how-to/influxdb.md`.
+- **InfluxDB 2** as a datasource, in Flux: a source's `request` has the query in `flux`, its `org`, and its `params`, which
+  are sent apart from the text. The tables of an answer are put one after the other; an error in the middle of an answer
+  is an error, not a shorter table. Tried on InfluxDB OSS 2.10, not on InfluxDB Cloud. See `docs/how-to/influxdb.md`.
 - **KPI cards.** `chart: kpi` shows each measure as one number over the whole period, and its change since the period
   before, on a report and in a dashboard cell. A measure's `good: up` or `good: down` colours its change. See
   `docs/concepts/views.md`.
+- **Links from a value to another report, filtered on it.** A field's `link` names the report, and which of its filters
+  or parameters take the row's values; its values are links in the detail table and in the pivot. The target applies its
+  own rights and row-level security, and a reader who may not open it sees no link. A field that already had a `link` key
+  for another tool no longer loads unless it has this form. See `docs/how-to/link-reports.md`.
 - **When a result was read.** Each result on a report's page, and each chart of a dashboard, says when the database was
   asked for it (*as of 14:32 UTC*), a cached one too. See `docs/how-to/cache.md`.
 - **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
@@ -13,6 +24,11 @@
   `docs/concepts/views.md`.
 - **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
   editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
+- **Reports for projects and support, whatever the tool**, `examples/work`: progress, late tickets, created against
+  resolved, cycle time, workload, time against estimate, schedule; open tickets by age, times to answer and to resolve,
+  share within the target, reopened, oldest without an answer, volume; a dashboard for each. They read four standard
+  tables, and only the folder `snippets/` describes your tool: `examples/work-adapters` has one for a SQL database and one
+  for GitHub issues. See `docs/how-to/work-pack.md`.
 - **Sources shared by the reports of a folder.** `sources: shared` in a report reads the sources written once in
   `snippets/sources.yml`, databases and APIs alike: the reports of a dashboard then share one load. See
   `docs/how-to/join-datasources.md`.
@@ -57,8 +73,14 @@
   `docs/how-to/verify-release.md`. The wheel and the source archive are attached to the GitHub release again.
 
 ### Fixed
+- A link with a filter, a period or a parameter opened the report mixed with the other filters and periods that the browser
+  had kept from an earlier visit. It now opens as the person who copied it saw it.
+- `yamlboard validate`, `check` and `test` say that nothing was checked when they are given a report's file in place of its
+  folder. They ended with no error and no word.
 - On a board with rights, a dashboard's filters and colours on a field that only charts hidden from the reader have are
   hidden too: they named the field and its values.
+- A report's chart with columns on both axes was blank when a click on it filters. It is drawn, and a click on a column of
+  either axis filters.
 - A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is
   made taller when they do not fit, scrolling in its place. Past 200 bars it keeps its height and leaves labels out.
 - After the database server closed idle connections (a restart, a timeout, a firewall), the next queries failed with
@@ -66,6 +88,9 @@
   MariaDB, Oracle and SQL Server: one more round trip a query. A query cut while it runs still fails, and is not run twice.
 
 ### Security
+- **When a query failed, the run log held the reader's row-level security values**, such as their region or an email
+  bound in the SQL, in the text of the error; they are written `<reader value>` there too, and in what `yamlboard test` prints. What the reader sees was not affected. Logs written by
+  older versions still hold them: who reads those logs, or a copy made with `yamlboard fetch`, can see them.
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
 
 ## 1.10.0 (2026-12-30)

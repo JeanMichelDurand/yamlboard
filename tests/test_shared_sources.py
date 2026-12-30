@@ -86,8 +86,7 @@ def loads(monkeypatch):
 def test_a_report_is_the_one_that_lists_the_same_sources(folder):
     mine = load_report(folder / "count.yml")
     own = parse_report(yaml.safe_dump(document("count", mine.sql, sources=SHARED), sort_keys=False), "r")
-    assert mine.shares_sources and not own.shares_sources
-    assert mine.model_dump() == own.model_dump()
+    assert mine == own
     assert place(folder).key == q.place(own, Workspace.open(folder).url(own), {}).key
 
 
@@ -236,7 +235,7 @@ def test_the_editor_writes_back_the_word_and_not_the_sources(folder, monkeypatch
     text = (folder / "count.yml").read_text()
     new = yaml_edit.rewrite(text, forms.load(text) | {"title": "Tickets"})
     assert yaml.safe_load(new) == yaml.safe_load(text) | {"title": "Tickets"}
-    assert forms.without_view(forms.load(text), shared(folder)).shares_sources
+    assert set(forms.without_view(forms.load(text), shared(folder)).sources) == set(SHARED)
 
     monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
     monkeypatch.setenv("YAMLBOARD_EDIT", "1")

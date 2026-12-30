@@ -140,8 +140,10 @@ rights.
 **Does it run offline?** Yes, with a database it can reach, without maps, and with the DuckDB extensions installed.
 Sign-in needs its provider.
 
-**Which ports?** One, 8501 by default, HTTP and WebSocket. `/_stcore/health` answers without sign-in and says only that
-the server is up.
+**Which ports?** One, 8501 by default, HTTP and WebSocket. Streamlit, which serves the pages, answers some addresses under
+`/_stcore/` without sign-in: `health` says only that the server is up; `metrics` gives usage counts, such as the open sessions
+and the size of the caches, without a report's name, a reader's name or a row. If your board is on the internet, block
+`/_stcore/metrics` at your proxy or load balancer. Leave the other addresses open: the pages need them.
 
 **How are vulnerabilities handled?** Reported privately and fixed in the latest minor release, with a published advisory:
 [SECURITY.md](https://github.com/JeanMichelDurand/yamlboard/blob/main/SECURITY.md). Dependencies are locked in `uv.lock`,

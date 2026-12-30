@@ -1,0 +1,51 @@
+# What is read from GitHub, once for all the reports. Write your repository in the four paths, and the date from which
+# closed issues count in the two `since`: at least 180 days ago, moved forward now and then. A page is 100 rows and one
+# request; each list stops with an error past 200 pages.
+open_issues:
+  datasource: github
+  request: &issues
+    path: /repos/OWNER/REPOSITORY/issues
+    query: {state: open, per_page: 100, sort: created, direction: asc}
+    fields: &columns
+      number: {path: number, type: integer}
+      title: title
+      state: state
+      created_at: {path: created_at, type: timestamp}
+      closed_at: {path: closed_at, type: timestamp}
+      assignee: assignee.login
+      author: user.login
+      labels: {path: labels, type: string}          # a list, as JSON
+      due_on: {path: milestone.due_on, type: timestamp}
+      parent: parent_issue_url
+      url: html_url
+      pull_request: pull_request.url
+    paging: {type: link_header}
+changed_issues:
+  datasource: github
+  request:
+    <<: *issues
+    query: {state: all, since: "2026-06-01T00:00:00Z", per_page: 100, sort: created, direction: asc}
+events:                       # closed, reopened, labelled: the whole history of the repository, GitHub has no filter
+  datasource: github
+  request:
+    path: /repos/OWNER/REPOSITORY/issues/events
+    query: {per_page: 100}
+    fields:
+      id: {path: id, type: integer}
+      number: {path: issue.number, type: integer}
+      event: event
+      label: label.name
+      created_at: {path: created_at, type: timestamp}
+    paging: {type: link_header}
+comments:
+  datasource: github
+  request:
+    path: /repos/OWNER/REPOSITORY/issues/comments
+    query: {since: "2026-06-01T00:00:00Z", per_page: 100, sort: created, direction: asc}
+    fields:
+      issue_url: issue_url
+      author: user.login
+      association: author_association
+      kind: user.type
+      created_at: {path: created_at, type: timestamp}
+    paging: {type: link_header}

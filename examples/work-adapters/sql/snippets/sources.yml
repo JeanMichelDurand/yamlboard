@@ -1,0 +1,30 @@
+# What is read from your database, once for all the reports. Change the table and column names to yours. This SQL is your
+# database's own (here PostgreSQL's); the .sql files beside it are DuckDB's, and turn these rows into the model.
+# Keep the window: the tickets still open, and those changed in the last 180 days. `current_date - 180` is written
+# `dateadd(day, -180, getdate())` on SQL Server, `sysdate - 180` on Oracle, `current_date - interval 180 day` on MySQL.
+issues:
+  datasource: default
+  sql: |
+    select i.id, i.issue_key, i.title, p.name as project, i.team, i.kind, i.priority, i.status,
+           a.name as assignee, r.name as requester, i.created_at, i.closed_at, i.first_reply_at,
+           i.planned_start, i.due_date, i.estimate_hours, i.parent_id
+    from issue i
+    join project p on p.id = i.project_id
+    left join app_user a on a.id = i.assignee_id
+    left join app_user r on r.id = i.reporter_id
+    where i.closed_at is null or i.updated_at >= current_date - 180
+history:                      # no such table: delete it, and see status_changes.sql
+  datasource: default
+  sql: |
+    select h.issue_id, h.changed_at, h.old_status, h.new_status
+    from issue_status_history h
+    join issue i on i.id = h.issue_id
+    where i.closed_at is null or i.updated_at >= current_date - 180
+hours:                        # no such table: delete it, and see time_logged.sql
+  datasource: default
+  sql: |
+    select e.issue_id, e.spent_on, e.hours, u.name as person
+    from time_entry e
+    join app_user u on u.id = e.user_id
+    join issue i on i.id = e.issue_id
+    where i.closed_at is null or i.updated_at >= current_date - 180

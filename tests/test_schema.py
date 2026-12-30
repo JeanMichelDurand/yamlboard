@@ -226,7 +226,7 @@ def test_a_bad_chart_format_is_refused(view, message):
 
 
 @pytest.mark.parametrize("path", sorted(p for p in EXAMPLES.parent.rglob("*.yml")
-                                        if p.name != "datasources.yml" and "sql:" in p.read_text()
+                                        if p.name not in ("datasources.yml", "sources.yml") and "sql:" in p.read_text()
                                         and p.parent.name != "redash"),
                          ids=lambda p: f"{p.parent.name}/{p.name}")
 def test_a_report_comes_back_from_json(path):

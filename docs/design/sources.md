@@ -127,6 +127,12 @@ A source has `sql` or a `request`, never both. `rest.py` is the client: it knows
   only: `engine.redact` reads every datasource's errors, and would garble them.
 - **Exit code.** Settings that cannot be used (`rest.SetupError`: a `${VAR}` without a value) are a `SourceSetupError`, as
   for a database: `export` exits 2.
+- **InfluxDB is the same client.** `influx_sql` sets the address, the body and the rows' path; signing in, limits,
+  retries and errors are those of any API. InfluxDB 3 takes parameters apart from the text, but no list, and says nothing
+  of one the text does not use: a list becomes numbered names in `in ($name)`, and a `$name` or a value alone is refused
+  when the report loads. For InfluxDB 2, `flux.py` writes the values as nodes of Flux's syntax tree (`extern`), never as
+  text, and reads the annotated CSV: InfluxDB OSS ignores the `params` key that InfluxDB Cloud has, and that key takes no
+  list, boolean or time. InfluxDB 3's JSON names no type: only `time`, its own column, is taken for an instant without `fields`.
 - **The run log** has one run per source: the request as the author wrote it, its binds as for SQL.
 
 ## What differs from the first contract

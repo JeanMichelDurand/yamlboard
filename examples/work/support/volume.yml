@@ -1,0 +1,21 @@
+id: support_volume
+title: Volume by day and category
+description: Tickets created each day, by type
+sources: shared
+sql: |
+  select key, title, project, team, type, priority, cast(created as date) as created_on, dayname(created) as weekday
+  from ({{ snippet('work') }}) w
+  where cast(created as date) >= cast(now_utc as date) - 179
+result_columns:
+  - {name: created_on, label: Created, type: date, filterable: true, groupable: true, grains: [day, week, month]}
+  - {name: type, label: Category, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: weekday, label: Weekday (UTC), filterable: true, groupable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: key, label: Ticket, filterable: true}
+  - {name: title, label: Title, filterable: true}
+view: {chart: column-stacked, rows: [created_on], columns: [type], measures: [{field: "*", aggregation: count}]}
+readme: |
+  <p>Reads the required columns of <code>tickets</code>, and <code>type</code> for the category. A day is a day in UTC. It covers 180
+  days: a ticket closed and unchanged for longer is not in <code>tickets</code>.</p>

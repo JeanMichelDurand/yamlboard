@@ -45,10 +45,12 @@ def restored_keys(text: str, reports: Mapping[str, Report], held: set[str]) -> t
         keys, _ = settings.restore(text, reports)
     except settings.SettingsError:
         return {}, []
-    # A link's filters, periods and parameters hold their own keys only: the report's stored chart, sort and
-    # columns still apply (a filtered report reloaded keeps them).
+    # A link's filters, periods and parameters leave the report's stored chart, sort and columns (a filtered report
+    # reloaded keeps them), but none of its stored filters, periods and parameters: an address does not write those at
+    # their default (``url_state.write``), so what it leaves out is the report's own, not what the browser kept.
     taken = {k.split(":", 1)[0] for k in held if ":" in k and not url_state.is_link_key(k)}
-    keys = {k: v for k, v in keys.items() if k not in held and k.split(":", 1)[0] not in taken}
+    linked = {k.split(":", 1)[0] for k in held if url_state.is_link_key(k)}
+    keys = {k: v for k, v in keys.items() if k not in held and not (url_state.is_link_key(k) and k.split(":", 1)[0] in linked) and k.split(":", 1)[0] not in taken}
     return keys, sorted({k.split(":", 1)[0] for k in keys if ":" in k and k.split(":", 1)[0] in reports})
 
 

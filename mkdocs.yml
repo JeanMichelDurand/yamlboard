@@ -78,6 +78,7 @@ nav:
       - REST APIs: how-to/rest-api.md
       - GraphQL APIs: how-to/graphql.md
       - ServiceNow: how-to/servicenow.md
+      - InfluxDB: how-to/influxdb.md
       - Reports from a dbt project: how-to/dbt.md
       - Run in Docker: how-to/docker.md
       - Verify a release: how-to/verify-release.md
@@ -90,7 +91,9 @@ nav:
       - Draw charts with Plotly: how-to/plotly.md
       - Join several datasources: how-to/join-datasources.md
       - Project activity report pack: how-to/project-activity.md
+      - Project and support report pack: how-to/work-pack.md
       - Reports for a DBA: how-to/dba.md
+      - Link a value to another report: how-to/link-reports.md
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md

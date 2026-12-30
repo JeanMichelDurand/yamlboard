@@ -1,0 +1,29 @@
+id: support_reopened
+title: Reopened tickets
+description: Tickets that were done once, and whether they were opened again
+sources: shared
+sql: |
+  with c as (
+    select ticket_id, count(*) filter (where to_group = 'Done') as times_done,
+           count(*) filter (where from_group = 'Done' and to_group <> 'Done') as times_reopened,
+           min(changed_at) filter (where to_group = 'Done') as first_done
+    from ({{ snippet('status_changes') }}) s group by ticket_id
+  )
+  select w.key, w.title, w.project, w.team, w.type, w.priority, w.status, cast(c.first_done as date) as first_done_on, c.times_reopened,
+         case when c.times_reopened > 0 then 'Reopened' else 'Done once' end as outcome
+  from ({{ snippet('work') }}) w join c on c.ticket_id = w.id
+  where c.times_done > 0 or c.times_reopened > 0
+result_columns:
+  - {name: key, label: Ticket, filterable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: outcome, label: Outcome, filterable: true, groupable: true, colors: {Reopened: "#C02800", Done once: "#1BAF7A"}}
+  - {name: times_reopened, label: Times reopened, type: integer, measures: [sum, max]}
+  - {name: first_done_on, label: First done, type: date, filterable: true, groupable: true, grains: [month, week]}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: status, label: Status in the tool}
+view: {chart: bar-percent, rows: [type], columns: [outcome], measures: [{field: "*", aggregation: count}]}
+readme: |
+  <p>Needs <code>status_changes</code>: without them this report is empty.</p>
