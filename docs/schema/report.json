@@ -3504,11 +3504,14 @@
           "type": "object"
         },
         {
+          "const": "shared"
+        },
+        {
           "type": "null"
         }
       ],
       "default": {},
-      "description": "Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table",
+      "description": "Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table. Or the word `shared`: all those of `snippets/sources.yml` in the reports folder",
       "title": "Sources"
     },
     "sql": {

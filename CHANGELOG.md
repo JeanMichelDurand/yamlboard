@@ -6,11 +6,16 @@
 - **KPI cards.** `chart: kpi` shows each measure as one number over the whole period, and its change since the period
   before, on a report and in a dashboard cell. A measure's `good: up` or `good: down` colours its change. See
   `docs/concepts/views.md`.
+- **When a result was read.** Each result on a report's page, and each chart of a dashboard, says when the database was
+  asked for it (*as of 14:32 UTC*), a cached one too. See `docs/how-to/cache.md`.
 - **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
   lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
   `docs/concepts/views.md`.
 - **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
   editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
+- **Sources shared by the reports of a folder.** `sources: shared` in a report reads the sources written once in
+  `snippets/sources.yml`, databases and APIs alike: the reports of a dashboard then share one load. See
+  `docs/how-to/join-datasources.md`.
 - **Each person's reports reopen as they left them, on any machine.** `yamlboard run DIR --store URL` keeps it in
   PostgreSQL, for a board with sign-in: chart, grouping, filters, colours, period, the last report and the mode.
   `yamlboard store upgrade|status|downgrade|purge|forget` manages the tables, which will also hold personal and shared

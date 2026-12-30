@@ -23,7 +23,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, refs, times, xlsx
+from yamlboard import logs, refs, snippets, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import ApiSource, held, hide
@@ -123,6 +123,10 @@ EXCEL_SCHEME = "excel"
 # away (2026-12-30). A statement cut while it runs still fails: nothing runs it again. Not the warehouses reached by HTTP
 # (Snowflake, Databricks, BigQuery), where a check is a query of its own.
 _PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql")
+
+
+# When the rows of an engine were read, for one that holds a copy of them (``sources``): seconds since the epoch.
+_READ_AT: weakref.WeakKeyDictionary[Engine, float] = weakref.WeakKeyDictionary()
 
 
 class Abandoned(Exception):
@@ -643,12 +647,25 @@ def execute(engine: Engine, statement: Statement,
     return result, run_id
 
 
+def read_at(engine: Engine, when: float) -> None:
+    """The rows ``engine`` holds were read from their databases at ``when``: what ``run`` says of its results."""
+    _READ_AT[engine] = when
+
+
 def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     """Run a statement (``execute``). Timestamps come back in UTC, and the run's id in the result's
-    ``attrs["run_id"]``, so that a run on screen can be found in the log."""
-    df, run_id = execute(engine, statement,
-                         lambda con, sql, binds: times.to_utc(pd.read_sql(sql, con, params=binds)))
+    ``attrs["run_id"]``, so that a run on screen can be found in the log. ``attrs["read_at"]``: when the
+    database was asked, in seconds since the epoch, which a result kept in a cache keeps."""
+    asked = 0.0
+
+    def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pd.DataFrame:
+        nonlocal asked
+        asked = time.time()  # not before: a statement may wait for another one
+        return times.to_utc(pd.read_sql(sql, con, params=binds))
+
+    df, run_id = execute(engine, statement, read)
     df.attrs["run_id"] = run_id
+    df.attrs["read_at"] = _READ_AT.get(engine, asked)
     return df
 
 
@@ -721,11 +738,18 @@ class Workspace:
         # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
         reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
                    for k, r in reports.items()}
+        refused, unshared = set(), []
         for report in reports.values():
-            if problem := refusal(report, datasources):
+            if not (problem := refusal(report, datasources)):
+                continue
+            refused.add(report.id)
+            if report.shares_sources:  # the same for each of them: said once, of their file
+                file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
+                errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"
+            else:
                 errors[report.id] = f"report {report.id!r}: {problem}"
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
-                    if k not in errors}, errors, datasources, {k: r.path for k, r in reports.items()})
+                    if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()})
 
     def file_of(self, key: str | None) -> str | None:
         """The file behind an error key: a report id, a file that did not load, or None."""

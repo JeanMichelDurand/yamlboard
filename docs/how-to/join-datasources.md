@@ -49,6 +49,38 @@ that runs without a server.
 A source can also be a [REST API](rest-api.md), [ServiceNow](servicenow.md) or [GraphQL](graphql.md): it has a `request`
 in place of `sql`. The rest of this page holds for it too, except that its columns are typed in the request's `fields`.
 
+## Share them between reports
+
+When several reports read the same sources, write these once, in `snippets/sources.yml`, by table name as under
+`sources:`:
+
+```yaml
+# reports/snippets/sources.yml
+tickets:
+  datasource: tracker
+  request: {path: /tickets, fields: [id, title, team]}
+logged:
+  datasource: timelog
+  sql: select ticket, sum(hours) as hours from entry group by ticket
+```
+
+```yaml
+# reports/open_tickets.yml
+sources: shared
+sql: select team, count(*) as tickets from tickets group by team
+```
+
+The report is then the same as one that lists all these sources itself: limits, cache, parameters and reader values work
+alike. A parameter that a shared source binds must be declared by each report that shares them.
+
+- **Every shared source is loaded, even by a report that reads one of them.** So the reports of a dashboard share one
+  load, and an API is asked once for all of them, as long as they have the same `cache` and parameter values. It also
+  means that **one source that is down stops all these reports**. Keep there what most of them need.
+- A report takes all the shared sources, or lists its own: not both.
+- A source's `sql` may call the [snippets](snippets.md) of the folder, not those of a report.
+- A mistake in the file is reported once, under its name, with the reports it stops.
+- The dev app and yamlboard lite open a report without its folder: they refuse it, and say so.
+
 ## Aggregate in the source, not after
 
 Every row a source returns is loaded into the board's memory. Filter and group in its `sql`, where the database does it
