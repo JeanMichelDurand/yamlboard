@@ -28,6 +28,7 @@ from yamlboard import (
     data_tests,
     discover,
     editing,
+    links,
     logs,
     rest,
     store_cmd,
@@ -97,6 +98,7 @@ def _validate(args: argparse.Namespace) -> int:
         elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
             msg = f"report {report.id!r}: reader values not defined in {access.ACCESS_FILE} `reader`: {', '.join(unknown)}"
             errors.append((report.path, msg))
+    errors += [(r.path, f"report {r.id!r}: {p}") for r in ws.reports.values() for p in links.problems(r, ws.reports)]
     _validate_alerts(ws, args, errors, warnings)
     if rules:
         print(f"ok     {access.ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")

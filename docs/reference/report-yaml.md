@@ -233,6 +233,18 @@ A column of the report's SQL result, and what users may do with it.
 | `measures` | list of one of [aggregations](#aggregations) | none | The aggregations readers may pick; sum, avg, min, max and median need an integer or number field. Not given: all the type allows, except on a `visible: false` field, which gets none. `[]`: none |
 | `exclude` | boolean | `false` | Left out of the report: the board neither shows nor uses it |
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
+| `link` | [result_columns[].link](#link) | none | Makes its values links to another report, filtered on them |
+
+## result_columns[].link {#link}
+
+A link from a field's values to another report, filtered on them. The target applies its own rights: a reader who may not open it sees no link.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `report` | text | required | The `id` of the report it opens |
+| `filters` | mapping of text to text | none | The target's filterable fields, each with the field of this report whose value on the row it is filtered on: `{customer_id: customer_id}` |
+| `parameters` | mapping of text to text | none | The target's parameters, each with the field of this report that gives its value |
+| `label` | text | none | What the link says when pointed at; default: `Open` and the target's title |
 
 ## alerts[] {#alerts}
 

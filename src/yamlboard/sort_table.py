@@ -11,7 +11,7 @@ A custom component (Streamlit's v2), inline, no JavaScript library.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -47,6 +47,8 @@ th input { display: block; margin-top: 4px; width: 100%; min-width: 120px; box-s
            background: var(--st-background-color); border: 1px solid var(--st-widget-border-color, #ccc);
            border-radius: 4px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
+td a { color: var(--st-link-color, var(--st-primary-color)); text-decoration: none; }
+td a:hover, td a:focus-visible { text-decoration: underline; }
 td.empty { color: var(--st-gray-color, #999); }
 """
 
@@ -123,11 +125,20 @@ export default function (component) {
   }
   head.replaceChildren(row)
 
-  const rows = data.rows.map((values) => {
+  const rows = data.rows.map((values, r) => {
     const tr = document.createElement("tr")
     values.forEach((v, i) => {
       const td = document.createElement("td")
-      td.textContent = v ?? ""
+      const link = data.links[i]
+      if (link && link.hrefs[r]) {  // an address of this board, never one from the data
+        const a = document.createElement("a")
+        a.href = link.hrefs[r]
+        a.title = link.title
+        a.textContent = v
+        td.appendChild(a)
+      } else {
+        td.textContent = v ?? ""
+      }
       td.className = (data.columns[i].numeric ? "num" : "") + (v === null ? " empty" : "")
       tr.appendChild(td)
     })
@@ -217,13 +228,15 @@ DEFAULT_NUMBER = NumberFormat()  # frozen: one shared default is safe
 def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key: str,
                on_sort: Callable[[Order], None], number: NumberFormat = DEFAULT_NUMBER,
                integers: Collection[str] = (), searches: Mapping[str, str] | None = None,
-               on_search: Callable[[str, str], None] | None = None, height: str = "560px") -> None:
+               on_search: Callable[[str, str], None] | None = None, height: str = "560px",
+               links: Mapping[str, tuple[str, Sequence[str | None]]] | None = None) -> None:
     """``df`` with its columns titled by ``titles`` (else their name), the arrows of ``order`` lit, its numbers
     as ``number`` writes them (see ``cells``); at most ``height`` high (a CSS length), then it scrolls.
 
     A header click calls ``on_sort(order)`` with the next sort (see ``next_order``), before the rerun.
     ``searches``: the columns with a search icon, each with the hint of its text box; Enter there calls
-    ``on_search(field, text)``.
+    ``on_search(field, text)``. ``links``: the columns whose values are links, each with what they say when pointed at
+    and the address of each row (None: that value is no link).
     """
     searches = searches or {}
 
@@ -242,6 +255,7 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
     # Registered on each call, not at import: the registry is the runtime's, and a module imported once outlives a
     # runtime (each AppTest has its own). The same definition again is a no-op, with no warning.
     table = st.components.v2.component("yamlboard_sort_table", html=HTML, css=CSS, js=JS)
-    table(data={"columns": columns, "rows": cells(df, number, integers), "order": [list(o) for o in order],
+    linked = [{"title": links[c][0], "hrefs": list(links[c][1])} if links and c in links else None for c in df.columns]
+    table(data={"columns": columns, "links": linked, "rows": cells(df, number, integers), "order": [list(o) for o in order],
                 "height": height}, key=key,
            on_clicked_change=clicked, on_search_change=searched)
