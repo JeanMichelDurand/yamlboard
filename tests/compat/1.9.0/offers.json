@@ -1,0 +1,141 @@
+{
+"reports/app-log": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"time": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": ["hour", "minute", "day"], "measures": ["count", "count_distinct"]},
+"level": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"logger": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"duration_ms": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["avg", "median", "max"]},
+"message": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["time", "level", "count"]
+},
+"reports/planning": {
+"parameters": {},
+"fields": {
+"task": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"planned_start": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"planned_end": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"start_date": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"end_date": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["count"]
+},
+"sources/project_costs": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"month": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": ["month", "quarter"], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"client": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"cost": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["project", "sum_cost"]
+},
+"api/open_issues": {
+"parameters": {
+"team": ["string", true]
+},
+"fields": {
+"id": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"assignee": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"created": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["minute", "hour", "day", "week", "month", "quarter", "year"], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"api/ticket_time": {
+"parameters": {
+"start": ["timestamp", true]
+},
+"fields": {
+"number": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"opened_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["minute", "hour", "day", "week", "month", "quarter", "year"], "measures": ["count", "count_distinct"]},
+"resolved_at": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum", "avg"]}
+},
+"view": null
+},
+"project-activity/backlog_progress": {
+"parameters": {},
+"fields": {
+"item": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"opened_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week", "month"], "measures": ["count", "count_distinct"]},
+"closed_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week", "month"], "measures": ["count", "count_distinct"]}
+},
+"view": ["project", "status", "count"]
+},
+"project-activity/missing_timesheets": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"email": {"type": "string", "visible": true, "filterable": false, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"expected_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"logged_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"missing_hours": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"leave_days_listed_twice": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]}
+},
+"view": ["name", "sum_missing_hours"]
+},
+"project-activity/schedule": {
+"parameters": {},
+"fields": {
+"task": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"planned_start": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"planned_end": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"start_date": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"end_date": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["count"]
+},
+"project-activity/time_vs_estimate": {
+"parameters": {},
+"fields": {
+"task_id": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"task": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"estimate_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"logged_estimated": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"logged_unestimated": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"logged_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"over_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"used_percent": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]}
+},
+"view": ["project", "sum_estimate_hours", "sum_logged_estimated", "sum_logged_unestimated"]
+},
+"timesheets/timesheets": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"email": {"type": "string", "visible": true, "filterable": false, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["name", "sum_hours"]
+}
+}

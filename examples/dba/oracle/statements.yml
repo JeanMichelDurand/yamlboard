@@ -1,0 +1,53 @@
+# From GV$SQLSTATS: what is still in the shared pool. It is not a history: a statement that was pushed out is not here.
+id: ora_statements
+title: Heaviest SQL (CPU and elapsed time)
+description: CPU, elapsed time and reads of the statements still in memory, since each was loaded
+rights: [dba]
+sql: |
+  select t.*,
+    row_number() over (order by t.cpu_seconds desc, t.sql_id, t.plan_hash, t.instance) as cpu_rank,
+    round(100 * t.cpu_seconds / nullif(sum(t.cpu_seconds) over (), 0), 2) as percent_of_cpu
+  from (
+    select s.inst_id as instance, s.sql_id, to_char(s.plan_hash_value) as plan_hash,
+      s.sql_id || ' ' || substr(regexp_replace(s.sql_text, '\s+', ' '), 1, 45) as statement,
+      s.executions,
+      round(s.cpu_time / 1000000, 2) as cpu_seconds,
+      round(s.elapsed_time / 1000000, 2) as elapsed_seconds,
+      round(s.elapsed_time / 1000 / nullif(s.executions, 0), 2) as mean_ms,
+      round(s.user_io_wait_time / 1000000, 2) as io_wait_seconds,
+      round(s.concurrency_wait_time / 1000000, 2) as concurrency_wait_seconds,
+      round(s.application_wait_time / 1000000, 2) as lock_wait_seconds,
+      s.buffer_gets, s.disk_reads, s.rows_processed,
+      cast(sys_extract_utc(systimestamp) as date) - (sysdate - s.last_active_time) as last_active_at,
+      s.sql_text
+    from gv$sqlstats s
+    where s.executions > 0 or s.elapsed_time > 0
+  ) t
+result_columns:
+  - {name: cpu_rank, label: Rank by CPU, type: integer, filterable: true, measures: []}
+  - {name: statement, label: Statement, filterable: true, groupable_rows: true}
+  - {name: cpu_seconds, label: CPU (s), type: number, filterable: true, measures: [sum]}
+  - {name: percent_of_cpu, label: Share of the CPU of these statements (%), type: number, filterable: true, measures: [sum]}
+  - {name: elapsed_seconds, label: Elapsed time (s), type: number, filterable: true, measures: [sum]}
+  - {name: executions, label: Executions, type: integer, filterable: true, measures: [sum]}
+  - {name: mean_ms, label: Mean elapsed time (ms), type: number, filterable: true, measures: [max]}
+  - {name: io_wait_seconds, label: Waited for reads (s), type: number, measures: [sum]}
+  - {name: concurrency_wait_seconds, label: Waited for concurrency (s), type: number, measures: [sum]}
+  - {name: lock_wait_seconds, label: Waited for locks (s), type: number, measures: [sum]}
+  - {name: buffer_gets, label: Blocks read in memory, type: integer, filterable: true, measures: [sum]}
+  - {name: disk_reads, label: Blocks read from disk, type: integer, filterable: true, measures: [sum]}
+  - {name: rows_processed, label: Rows, type: integer, measures: [sum]}
+  - {name: last_active_at, label: Last active, type: timestamp, filterable: true}
+  - {name: sql_id, label: SQL id, filterable: true, groupable_rows: true}
+  - {name: plan_hash, label: Plan, filterable: true, groupable: true}
+  - {name: instance, label: Instance, type: integer, filterable: true, groupable: true, measures: []}
+  - {name: sql_text, label: SQL text (first 1000 characters)}
+view:
+  rows: [statement]
+  measures: [{field: cpu_seconds, aggregation: sum}]
+  chart: bar
+  filters:
+    - {field: cpu_rank, op: between, values: [1, 20]}   # the 20 heaviest; remove it to see all
+readme: |
+  <p>Totals since each statement was loaded in the shared pool, not over a period. Statements that differ only by a value written in
+  their text count apart. The time of a parallel statement adds up its processes, so it can pass the time on the clock.</p>

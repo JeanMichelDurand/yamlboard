@@ -23,7 +23,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, times, xlsx
+from yamlboard import logs, refs, snippets, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import ApiSource, held, hide
@@ -38,6 +38,7 @@ from yamlboard.schema import (
     Report,
     cache_seconds,
     load_reports,
+    timeout_seconds,
 )
 
 log = logging.getLogger("yamlboard")
@@ -52,10 +53,36 @@ class SourceSetupError(SourceError):
     """A source whose connection cannot be made as written: a ``${VAR}`` with no value, a bad URL, a missing driver."""
 
 
+_WHERE_SET = f" (`timeout` in {DATASOURCES_FILE})"  # for whoever writes the report, not for its readers
+
+
+class TimeLimit(SQLAlchemyError):
+    """A statement stopped at its datasource's ``timeout``."""
+
+    def __init__(self, seconds: int) -> None:
+        super().__init__(f"stopped after {seconds} s, the longest a query may take here{_WHERE_SET}: a shorter period "
+                         "or more filters may make it faster")
+        self.seconds = seconds
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (self.seconds,), self.__dict__  # copied for the threads that share a load (sources._again)
+
+
+class LimitedUrl(str):
+    """A datasource's URL, and its ``timeout`` in seconds: it goes wherever a URL goes, down to ``engine_for``."""
+
+    timeout: int | None
+
+    def __new__(cls, url: str, timeout: int | None = None):
+        self = super().__new__(cls, url)
+        self.timeout = timeout
+        return self
+
+
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement, a source.
 DB_ERRORS = (SQLAlchemyError, pd.errors.DatabaseError, SourceError)
 T = TypeVar("T")
-_ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ENV, _placeholders, _restore = refs.REF, refs.mask, refs.restore
 # A URL's password (``scheme://user:PW@``) and query string (``?Q``): where its secrets go.
 _SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
 # A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
@@ -79,7 +106,9 @@ _ONE_AT_A_TIME: weakref.WeakKeyDictionary[Engine, threading.Lock] = weakref.Weak
 _FILE_LOCKS: dict[str, threading.Lock] = {}
 # Each engine's URL as datasources.yml writes it, password hidden: what a log line shows, never the expanded one.
 _SHOWN: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
-# Every value a ``${VAR}`` expanded to, and its name: ``redact`` takes them out of a message.
+# The seconds a statement may take on an engine (``timeout``), of those that have a limit.
+_LIMITS: weakref.WeakKeyDictionary[Engine, int] = weakref.WeakKeyDictionary()
+# Every value a ``${VAR}`` or a ``${file:}`` expanded to, and its name: ``redact`` takes them out of a message.
 _SECRETS: dict[str, str] = {}
 _WANTED = threading.local()
 # An Excel datasource's sheets as ``xlsx.open_steps`` found them, for the file as it was (path, mtime, size): checking
@@ -88,6 +117,16 @@ _WANTED = threading.local()
 _BOOKS: dict[tuple[str, int, int], xlsx.Workbook | xlsx.XlsxError] = {}
 _BOOK_LOCKS: dict[str, threading.Lock] = {}  # one a file: reading one workbook does not hold up another's datasource
 EXCEL_SCHEME = "excel"
+# Servers whose connections wait open in the pool, where a restart, a firewall or an idle timeout cuts them: each is
+# checked before a statement, and opened again if need be. Otherwise the next statement of each one failed ("terminating
+# connection"). It costs a round trip: 0.21 to 0.28 ms a ``SELECT 1`` on a local PostgreSQL 16, 32 to 43 ms on one 10 ms
+# away (2026-12-30). A statement cut while it runs still fails: nothing runs it again. Not the warehouses reached by HTTP
+# (Snowflake, Databricks, BigQuery), where a check is a query of its own.
+_PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql")
+
+
+# When the rows of an engine were read, for one that holds a copy of them (``sources``): seconds since the epoch.
+_READ_AT: weakref.WeakKeyDictionary[Engine, float] = weakref.WeakKeyDictionary()
 
 
 class Abandoned(Exception):
@@ -125,16 +164,10 @@ def sql_text(sql: str) -> TextClause:
     return text("".join([*out, code(sql[last:])]))
 
 
-def expand_env(url: str) -> str:
-    """Replace ``${VAR}`` with the environment variable, so credentials stay out of the file."""
-
-    def sub(m: re.Match[str]) -> str:
-        try:
-            return os.environ[m.group(1)]
-        except KeyError:
-            raise ValueError(f"environment variable {m.group(1)} is not set") from None
-
-    return _ENV.sub(sub, url)
+def expand_env(url: str, seen: dict[str, str] | None = None) -> str:
+    """Replace ``${VAR}`` and ``${file:/path}`` with their values (``refs``), so credentials stay out of the file.
+    ``seen`` gets each value."""
+    return refs.expand(url, seen)
 
 
 def redact(message: str) -> str:
@@ -151,23 +184,6 @@ def redact(message: str) -> str:
         if value in api:
             message = hide(message, {value: api[value]})
     return message
-
-
-def _placeholders(url: str) -> tuple[str, dict[str, str]]:
-    """``url`` with each ``${VAR}`` as a plain token that URL parsing and encoding leave as is, and the way back."""
-    back: dict[str, str] = {}
-
-    def token(m: re.Match[str]) -> str:
-        back[f"ybvar{len(back)}x{m.group(1)}"] = m.group(0)
-        return f"ybvar{len(back) - 1}x{m.group(1)}"
-
-    return _ENV.sub(token, url), back
-
-
-def _restore(text_: str, back: dict[str, str]) -> str:
-    for tok in sorted(back, key=len, reverse=True):
-        text_ = text_.replace(tok, back[tok])
-    return text_
 
 
 def _misread_password(url: str) -> bool:
@@ -206,8 +222,8 @@ def load_datasources(path: str | Path) -> dict[str, str | ApiSource]:
 
 def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict[str, int]]:
     """Each datasource's URL or API, and the ``cache`` of those that set one (seconds). An entry is ``name: url``,
-    ``name: {url: ..., cache: 10m}`` (the cache its reports use unless they set their own), or, with ``api`` in place
-    of ``url``, an ``ApiSource``."""
+    ``name: {url: ..., cache: 10m, timeout: 30s}`` (the cache its reports use unless they set their own; the time a
+    statement may take, which makes the URL a ``LimitedUrl``), or, with ``api`` in place of ``url``, an ``ApiSource``."""
     path = Path(path)
     if not path.exists():
         return {"default": "duckdb:///:memory:"}, {}
@@ -221,10 +237,12 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
     caches: dict[str, int] = {}
     for name, entry in data.items():
         api = isinstance(entry, dict) and "api" in entry
-        if api or (isinstance(entry, dict) and isinstance(entry.get("url"), str) and set(entry) <= {"url", "cache"}):
+        if api or (isinstance(entry, dict) and isinstance(entry.get("url"), str)
+                       and set(entry) <= {"url", "cache", "timeout"}):
             try:
                 if (seconds := cache_seconds(entry.get("cache"))) is not None:
                     caches[str(name)] = seconds
+                limit = None if api else timeout_seconds(entry.get("timeout"))
             except ValueError as e:
                 raise ValueError(f"{path}: datasource {name!r}: {e}") from None
             if api:
@@ -233,10 +251,10 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
                 except ValueError as e:
                     raise ValueError(f"{path}: {e}") from None
                 continue
-            entry = entry["url"]
+            entry = LimitedUrl(entry["url"], limit) if limit else entry["url"]
         if not isinstance(entry, str):
-            raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:' and 'cache:', "  # noqa: TRY004
-                             "or with 'api:'")
+            raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:', 'cache:' and "  # noqa: TRY004
+                             "'timeout:', or with 'api:'")
         urls[str(name)] = entry
     return urls, caches
 
@@ -245,32 +263,43 @@ def _secret_names(url: str) -> set[str]:
     """The ``${VAR}`` names in the URL's password or query string: a host, a port or a path is no secret, and
     redacting those would rewrite unrelated text (a port 1 in "LINE 1"). Read from the text, as a ``${VAR}``
     port would not parse."""
-    m = _SECRET_PARTS.match(url)
-    return set(_ENV.findall((m.group("pw") or "") + "?" + (m.group("q") or ""))) if m else set(_ENV.findall(url))
+    masked, back = _placeholders(url)  # a file's path has a / and a : of its own
+    m = _SECRET_PARTS.match(masked)
+    parts = (m.group("pw") or "") + "?" + (m.group("q") or "") if m else masked
+    return {ref[2:-1] for token, ref in back.items() if token in parts}
 
 
-def _remember_secrets(url: str | ApiSource) -> None:
-    """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded."""
+def _remember_secrets(url: str | ApiSource, values: Mapping[str, str] | None = None) -> None:
+    """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded. One that is
+    a whole URL: its password too. ``values``: what the URL was expanded with; none, they are read."""
     if isinstance(url, ApiSource):
         url.remember()
         return
     for name in _secret_names(url):
-        if value := os.environ.get(name):
-            for form in {value, unquote(value), unquote_plus(value), quote(value, safe=""), quote_plus(value)}:
+        if not (value := refs.get(name) if values is None else values.get(name)):
+            continue
+        found = {value}
+        if "://" in value:
+            with suppress(Exception):  # not a URL after all
+                found.add(str(make_url(value).password or value))
+        for text_ in found:
+            for form in {text_, unquote(text_), unquote_plus(text_), quote(text_, safe=""), quote_plus(text_)}:
                 _SECRETS[form] = name
 
 
 def engine_for(url: str) -> Engine:
-    """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded.
+    """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded, and per ``timeout``
+    (``LimitedUrl``).
 
-    Cached on the expanded URL: a variable changed since the last call builds a new engine. An error while
+    Cached on the expanded URL: a variable or a file changed since the last call builds a new engine. An error while
     building it quotes no secret (``redact``) and chains no exception that did; its type stays. Nor does an error
     while connecting quote a part of a password that is not percent-encoded (``_misread_password``).
     """
-    _remember_secrets(url)
-    full = expand_env(url)
+    values: dict[str, str] = {}
+    full = expand_env(url, values)
+    _remember_secrets(url, values)  # the values used: a file may change before it is read again
     try:
-        engine = _engine(full)
+        engine = _engine(full, limit) if (limit := getattr(url, "timeout", None)) else _engine(full)
     except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
         if _misread_password(full) and not isinstance(e, ImportError | NoSuchModuleError):  # a missing driver says so
             e.args = (_NOT_ENCODED,)
@@ -281,8 +310,8 @@ def engine_for(url: str) -> Engine:
 
 
 @lru_cache(maxsize=16)
-def _engine(full: str) -> Engine:
-    """``engine_for``'s engine for an expanded URL.
+def _engine(full: str, limit: int | None = None) -> Engine:
+    """``engine_for``'s engine for an expanded URL; ``limit``: the seconds a statement may take.
 
     A DuckDB file is opened per statement and closed after it (no pool): an open connection locks the file
     against every other process, so a pooled one would block a writer for as long as the app runs. Its
@@ -302,7 +331,7 @@ def _engine(full: str) -> Engine:
     # An Excel file's sheets are views on a connection's own memory database: one a statement (no pool), so that a
     # file saved again shows at once, its views made in about 10 ms (``_workbook`` keeps what took a pass over the cells).
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
-            if duck else {})
+            if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
     engine = create_engine("duckdb:///:memory:" if excel else full, **pool)
     if excel:
         _excel_sheets(engine, parsed.database)
@@ -316,7 +345,15 @@ def _engine(full: str) -> Engine:
     engine.dialect.requires_name_normalize = False
     if engine.dialect.name == "sqlite":
         _sqlite_dates()
-    utc = for_name(engine.dialect.name).utc_session()
+    dialect = for_name(engine.dialect.name)
+    if limit:
+        limit_statements(engine, limit)
+
+        @event.listens_for(engine, "connect")
+        def _limit(dbapi_connection, _record) -> None:
+            dialect.limit_connection(dbapi_connection, limit)  # rolled back or not, a session's setting stays
+
+    utc = dialect.utc_session()
     if utc is None:
         return engine
 
@@ -438,6 +475,11 @@ def error_text(e: BaseException) -> str:
     return text_.splitlines()[0] if text_ else type(e).__name__
 
 
+def reader_text(e: BaseException) -> str:
+    """``error_text`` as the board shows it: a time limit without where it is set."""
+    return error_text(e).replace(_WHERE_SET, "")
+
+
 def _url_dialect(url: str) -> Dialect | None:
     """The dialect of a datasource, read from its URL (nothing connects)."""
     try:
@@ -481,6 +523,70 @@ def check_wanted(what: str) -> None:
     if (gone := getattr(_WANTED, "gone", None)) is not None and gone.is_set():
         log.info("%s dropped: the page that asked for it was rerun", what)
         raise Abandoned(what)
+
+
+def limit_statements(engine: Engine, seconds: int) -> None:
+    """``execute`` stops a statement on ``engine`` past ``seconds``."""
+    _LIMITS[engine] = seconds
+
+
+@contextmanager
+def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
+    """The statements of the block, stopped at the engine's limit, if it has one: ``TimeLimit``. The time is the
+    block's: not the wait for another statement (``_ONE_AT_A_TIME``), nor the connection's opening.
+
+    A connection that was stopped is closed, not pooled: it may be unusable, and an interrupt that came just after its
+    statement ended would stop its next one."""
+    if not (seconds := _LIMITS.get(con.engine)):
+        yield
+        return
+    timer, stopped = None, threading.Event()
+    start = time.perf_counter()  # before the timer's: what it stops has always lasted `seconds`
+    if dialect.interrupts:
+        interrupt = con.connection.dbapi_connection.interrupt  # type: ignore[union-attr]
+
+        def stop() -> None:
+            stopped.set()
+            interrupt()
+
+        timer = threading.Timer(seconds, stop)
+        timer.daemon = True
+        timer.start()
+    try:
+        if sql := dialect.limit_transaction(seconds):
+            con.exec_driver_sql(sql).close()
+        yield
+    except TimeLimit:
+        raise
+    except Exception as e:
+        cause = getattr(e, "orig", None) or e.__cause__ or e
+        while (inner := getattr(cause, "orig", None) or cause.__cause__) is not None:
+            cause = inner
+        said = f"{cause} {cause.args} {getattr(cause, 'sqlstate', '')}"
+        if time.perf_counter() - start < seconds or (
+                dialect.timeout_codes and not any(c in said for c in dialect.timeout_codes)):
+            raise
+        log.info("the database said: %s", redact(str(cause)))
+        stopped.set()
+        raise TimeLimit(seconds) from None
+    finally:
+        if timer:
+            timer.cancel()
+            timer.join()  # one that is interrupting
+        if stopped.is_set():
+            con.invalidate()
+
+
+def deadline(engine: Engine) -> Callable[[], None]:
+    """To call between the batches of a result read as it comes, which some databases time one by one: ``TimeLimit``
+    once they took the engine's limit together."""
+    seconds, start = _LIMITS.get(engine), time.perf_counter()
+
+    def check() -> None:
+        if seconds and time.perf_counter() - start >= seconds:
+            raise TimeLimit(seconds)
+
+    return check
 
 
 def describe(engine: Engine, text_: str) -> None:
@@ -529,7 +635,8 @@ def execute(engine: Engine, statement: Statement,
                 try:
                     d = for_name(engine.dialect.name)
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
-                    result = read(con, sql_text(statement.sql), binds)
+                    with _limited(con, d):
+                        result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
         except Exception as e:
@@ -540,12 +647,25 @@ def execute(engine: Engine, statement: Statement,
     return result, run_id
 
 
+def read_at(engine: Engine, when: float) -> None:
+    """The rows ``engine`` holds were read from their databases at ``when``: what ``run`` says of its results."""
+    _READ_AT[engine] = when
+
+
 def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     """Run a statement (``execute``). Timestamps come back in UTC, and the run's id in the result's
-    ``attrs["run_id"]``, so that a run on screen can be found in the log."""
-    df, run_id = execute(engine, statement,
-                         lambda con, sql, binds: times.to_utc(pd.read_sql(sql, con, params=binds)))
+    ``attrs["run_id"]``, so that a run on screen can be found in the log. ``attrs["read_at"]``: when the
+    database was asked, in seconds since the epoch, which a result kept in a cache keeps."""
+    asked = 0.0
+
+    def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pd.DataFrame:
+        nonlocal asked
+        asked = time.time()  # not before: a statement may wait for another one
+        return times.to_utc(pd.read_sql(sql, con, params=binds))
+
+    df, run_id = execute(engine, statement, read)
     df.attrs["run_id"] = run_id
+    df.attrs["read_at"] = _READ_AT.get(engine, asked)
     return df
 
 
@@ -577,6 +697,19 @@ def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> d
     return {name: datasources[s.datasource] for name, s in report.sources.items()}
 
 
+def refusal(report: Report, datasources: Mapping[str, str | ApiSource]) -> str | None:
+    """Why a report that loads cannot run on these datasources; None: it can."""
+    try:
+        url = source_urls(report, datasources) if report.sources else datasources[report.datasource]
+    except KeyError as e:
+        return f"unknown datasource {e.args[0]!r}"
+    except ValueError as e:
+        return str(e)
+    if isinstance(url, ApiSource):
+        return f"the datasource {report.datasource!r} is an API: read it with `sources` and a `request`"
+    return None if report.sources else _unsupported(report, url)  # DuckDB, which joins, lacks nothing
+
+
 def _cache_of(report: Report, caches: dict[str, int]) -> int | None:
     """The ``cache`` a report that sets none takes from its datasource; from several, the shortest, the board's own
     counting for each that sets none: no source's rows are kept longer than its datasource allows."""
@@ -605,23 +738,18 @@ class Workspace:
         # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
         reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
                    for k, r in reports.items()}
+        refused, unshared = set(), []
         for report in reports.values():
-            try:
-                url = source_urls(report, datasources) if report.sources else datasources[report.datasource]
-            except KeyError as e:
-                errors[report.id] = f"report {report.id!r}: unknown datasource {e.args[0]!r}"
+            if not (problem := refusal(report, datasources)):
                 continue
-            except ValueError as e:
-                errors[report.id] = f"report {report.id!r}: {e}"
-                continue
-            if isinstance(url, ApiSource):
-                errors[report.id] = (f"report {report.id!r}: the datasource {report.datasource!r} is an API: read it with "
-                                     "`sources` and a `request`")
-                continue
-            if not report.sources and (problem := _unsupported(report, url)):  # DuckDB, which joins, lacks nothing
+            refused.add(report.id)
+            if report.shares_sources:  # the same for each of them: said once, of their file
+                file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
+                errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"
+            else:
                 errors[report.id] = f"report {report.id!r}: {problem}"
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
-                    if k not in errors}, errors, datasources, {k: r.path for k, r in reports.items()})
+                    if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()})
 
     def file_of(self, key: str | None) -> str | None:
         """The file behind an error key: a report id, a file that did not load, or None."""

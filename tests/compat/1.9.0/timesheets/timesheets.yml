@@ -1,0 +1,50 @@
+# Reminders to the people who have not filled in their timesheet, and the list to their project leader:
+#   yamlboard alert examples/timesheets --dry-run
+# The SQL starts from the people expected, not from the time logged: someone who logged nothing is in no other table.
+# Whoever is on leave is left out here. The `with` tables stand for yours, so the example runs anywhere in DuckDB.
+id: timesheets
+title: Timesheets
+description: Hours logged in the period, for each person expected to log some
+parameters:
+  - {name: start, label: From, type: date, required: true}
+  - {name: end, label: To, type: date, required: true}
+ranges:
+  - {start: start, end: end}
+sql: |
+  with people(name, email, on_leave) as (values
+    ('Ana', 'ana@example.com', false), ('Bo', 'bo@example.com', false),
+    ('Chloe', 'chloe@example.com', false), ('Dev', 'dev@example.com', true)),
+  time_log(email, day, hours) as (
+    select 'ana@example.com', cast(d as date), 7.5
+    from range(current_date - 21, current_date, interval 1 day) t(d) where isodow(d) < 6
+    union all
+    select 'bo@example.com', cast(d as date), 7.5
+    from range(current_date - 21, current_date, interval 1 day) t(d) where isodow(d) < 3)
+  select p.name, p.email, coalesce(sum(t.hours), 0) as hours
+  from people p
+  left join time_log t on t.email = p.email and t.day between :start and :end
+  where not p.on_leave
+  group by p.name, p.email
+result_columns:
+  - {name: name, label: Name, filterable: true, groupable: true}
+  - {name: email, label: Email, groupable: true}
+  - {name: hours, label: Hours, type: number, measures: [sum]}
+view:
+  rows: [name]
+  measures: [{field: hours, aggregation: sum}]
+alerts:
+  - name: Timesheet to complete
+    send_to: email
+    measure: {field: hours, aggregation: sum}
+    period: last_week
+    when: {below: 35}
+    notify: [people]
+    remind: 1d
+    max_reminders: 3
+    message: "Please complete your timesheet: https://timesheet.example.com"
+  - name: Timesheets missing
+    by: name
+    measure: {field: hours, aggregation: sum}
+    period: last_week
+    when: {below: 35}
+    notify: [lead]

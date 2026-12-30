@@ -9,20 +9,25 @@ others, and it reads the measure, or the label of its single row.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from itertools import pairwise
 from typing import Any
 
 import pandas as pd
 
-from yamlboard.schema import GraphDef
+from yamlboard.charts import PALETTE
+from yamlboard.query import Measure
+from yamlboard.schema import GraphDef, Report
 
 HEIGHT = 560  # pixels: the card's graph, as a map's
+CAPTION = 32  # pixels of a dashboard's cell kept for the line under its graph
 # For ``wrap: auto``, the drawing's size in inches, as Graphviz lays it out with the attributes below: a node is
 # 0.5 high, and as wide as its label (11-point Helvetica, about 0.08 in a character, plus 0.2 a side), 0.75 at
 # least; nodes 0.25 apart, steps 0.6. The card, at 96 pixels an inch: about 1,100 pixels wide, HEIGHT high.
 NODE_HEIGHT, CHAR_WIDTH, LABEL_MARGIN, MIN_NODE_WIDTH = 0.5, 0.08, 0.4, 0.75
 NODE_SEP, RANK_SEP = 0.25, 0.6
+LINK_CHAR_WIDTH = 0.065  # a link's label, 9-point Helvetica
+READABLE = 0.7  # the smallest scale of a dashboard's graph: its names 10 px high, its links' labels 8
 CARD = (1100 / 96, HEIGHT / 96)
 NEUTRAL = "#9aa5b1"  # a node with no kind
 INK = "#1f2933"
@@ -106,25 +111,82 @@ def _steps(edges: pd.DataFrame) -> dict[str, int]:
     return step
 
 
-def auto_wrap(step: Mapping[str, int], direction: str, card: tuple[float, float] = CARD) -> int | None:
+def auto_wrap(step: Mapping[str, int], direction: str, card: tuple[float, float] = CARD, link_label: int | None = None) -> int | None:
     """The steps a line holds that draw the graph largest in a ``card`` (width, height in inches); None: one line.
     A drawing too big for the card is scaled down to fit it: of the line lengths, the one that scales it down least,
-    the longest of equals, so a graph that fits on one line stays on it."""
+    the longest of equals, so a graph that fits on one line stays on it. ``link_label``: see ``scale``."""
     if not step:
         return None
     length = max(step.values()) + 1
+    best = max(range(2, length + 1), key=lambda n: (scale(step, direction, n, card, link_label), n), default=length)
+    return best if best < length else None
+
+
+def scale(step: Mapping[str, int], direction: str, per_line: int | None, card: tuple[float, float],
+          link_label: int | None = None) -> float:
+    """The scale a drawing of ``per_line`` steps a line (None: one line) takes to fit the ``card``, 1 at most (its own
+    size). ``link_label``, in a dashboard's cell: the characters of the longest one, which a link that runs across makes
+    room for; and a line then ends on its last name. The Reports page counts one link more: its lines stay as they were."""
+    length = max(step.values()) + 1
+    per_line = per_line or length
     breadth = max(pd.Series(list(step.values())).value_counts())   # the most nodes at one step
     width = max(MIN_NODE_WIDTH, sum(len(n) for n in step) / len(step) * CHAR_WIDTH + LABEL_MARGIN)
+    along, gap, across = (width, RANK_SEP + (link_label or 0) * LINK_CHAR_WIDTH, breadth * (NODE_HEIGHT + NODE_SEP)) \
+        if direction == "LR" else (NODE_HEIGHT, RANK_SEP, breadth * (width + NODE_SEP))
+    long = per_line * (along + gap) - (0 if link_label is None else gap)
+    deep = -(-length // per_line) * across     # a line's length, the lines' depth
+    w, h = (long, deep) if direction == "LR" else (deep, long)
+    return min(card[0] / w, card[1] / h, 1.0)
 
-    def scale(per_line: int) -> float:          # the drawing's scale in the card, 1 at most (its own size)
-        along, across = (width + RANK_SEP, breadth * (NODE_HEIGHT + NODE_SEP)) if direction == "LR" else \
-                        (NODE_HEIGHT + RANK_SEP, breadth * (width + NODE_SEP))
-        long, deep = per_line * along, -(-length // per_line) * across     # a line's length, the lines' depth
-        w, h = (long, deep) if direction == "LR" else (deep, long)
-        return min(card[0] / w, card[1] / h, 1.0)
 
-    best = max(range(2, length + 1), key=lambda n: (scale(n), n), default=length)
-    return best if best < length else None
+def readable(edges: pd.DataFrame, graph: GraphDef, card: tuple[float, float],
+             texts: Sequence[str] = ()) -> tuple[pd.DataFrame, GraphDef]:
+    """What of ``edges``, the heaviest first, a small ``card`` (width, height in inches) shows with labels one can read,
+    and the graph that draws it: the report's lines, else, when they would be drawn too small, those of ``wrap: auto``
+    in this card; else fewer links, the heaviest. ``texts``: what each link reads."""
+    longest = [max(map(len, texts[:n]), default=0) for n in range(len(edges) + 1)] if texts else [0] * (len(edges) + 1)
+
+    def fits(n: int) -> int | None:
+        """The steps a line holds (0: one line) that draw the first ``n`` links large enough; None: none does."""
+        step = _steps(edges.head(n))
+        auto = auto_wrap(step, graph.direction, card, longest[n])
+        for wrap in dict.fromkeys((auto if graph.wrap == "auto" else graph.wrap, auto)):
+            if scale(step, graph.direction, wrap, card, longest[n]) >= READABLE:
+                return wrap or ONE_LINE
+        return None
+
+    kept = len(edges)
+    if kept > 1 and fits(kept) is None:  # about halved each time: a try reads every link
+        low, high = 1, kept
+        while high - low > 1:
+            middle = (low + high) // 2
+            low, high = (middle, high) if fits(middle) is not None else (low, middle)
+        kept = low
+    wrap = fits(kept) if kept else None
+    return edges.head(kept), graph.model_copy(update={"wrap": wrap or None})
+
+
+def link_texts(edges: pd.DataFrame, show_weight: bool, number: Callable[[Any, bool], str] | None = None) -> list[str]:
+    """What each link reads: the label of its one row, else its measure if shown."""
+    out = []
+    for e in edges.to_dict("records"):
+        label = e.get("yb_label") if int(e["yb_n"]) == 1 else None
+        out.append(str(label) if label is not None and not pd.isna(label) else _number(e["yb_m"], number) if show_weight else "")
+    return out
+
+
+def weighted(edges: pd.DataFrame, measure: Measure) -> bool:
+    """Whether the links read their measure: a row count of one each says nothing."""
+    return not (measure.field == "*" and (pd.to_numeric(edges["yb_n"]) == 1).all())
+
+
+def report_kinds(edges: pd.DataFrame, report: Report, colors: Mapping[str, Mapping[str, str]] | None = None) -> dict[str, str]:
+    """``kind_colors`` with the colours of the report's kind fields, under ``colors``'s (by field)."""
+    out: dict[str, str] = {}
+    for name in (report.graph.target_kind, report.graph.source_kind):
+        if name:
+            out |= {**report.field_map[name].colors, **(colors or {}).get(name, {})}
+    return kind_colors(edges, out, PALETTE)
 
 
 def dot(edges: pd.DataFrame, graph: GraphDef, kinds: Mapping[str, str], show_weight: bool,
@@ -156,16 +218,13 @@ def dot(edges: pd.DataFrame, graph: GraphDef, kinds: Mapping[str, str], show_wei
         fill = kinds.get(kind, NEUTRAL) if kind else NEUTRAL
         tip = f"{name} ({kind})" if kind else name
         lines.append(f"  {_quote(name)} [fillcolor={_quote(fill + '33')}, color={_quote(fill)}, tooltip={_quote(tip)}];")
-    for e, w in zip(rows, weights, strict=True):
+    for e, w, text in zip(rows, weights, link_texts(edges, show_weight, number), strict=True):
         width = 0.8 + (3.2 * math.log1p(w) / math.log1p(top) if top > 0 and pd.notna(w) else 0)
         attrs = [f"penwidth={width:.2f}"]
         if line and line[str(e["yb_source"])] != line[str(e["yb_target"])]:
             attrs.append("constraint=false")   # the link to the next line does not push it along this one
-        label = e.get("yb_label") if int(e["yb_n"]) == 1 else None
-        if label is not None and not pd.isna(label):
-            attrs.append(f"label={_quote(label)}")
-        elif show_weight:
-            attrs.append(f"label={_quote(_number(e['yb_m'], number))}")
+        if text or show_weight:
+            attrs.append(f"label={_quote(text)}")
         lines.append(f"  {_quote(e['yb_source'])} -> {_quote(e['yb_target'])} [{', '.join(attrs)}];")
     # The nodes of each line's first column, in one rank, linked unseen: Graphviz keeps a flat link's tail first, so
     # the lines stack in order (left to right, they are rows; top to bottom, columns), a line's branches together.

@@ -7,6 +7,8 @@ import pytest
 
 from yamlboard.engine import Workspace
 
+pytest.register_assert_rewrite("tests.store_contract")  # its asserts explain themselves, as a test file's do
+
 EXAMPLES = Path(__file__).parents[1] / "examples" / "reports"
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -15,7 +17,11 @@ FIXTURES = Path(__file__).parent / "fixtures"
 # into a failure: a CI job whose service is not wired must not go green on skips.
 DB_URLS = {"postgres": "YAMLBOARD_TEST_PG_URL", "mariadb": "YAMLBOARD_TEST_MARIADB_URL",
            "oracle": "YAMLBOARD_TEST_ORACLE_URL", "snowflake": "YAMLBOARD_TEST_SNOWFLAKE_URL",
-           "timescale": "YAMLBOARD_TEST_TIMESCALE_URL"}
+           "timescale": "YAMLBOARD_TEST_TIMESCALE_URL",
+           "replicas": "YAMLBOARD_TEST_REPLICAS_URL"}  # not a database: two boards and a proxy, tests/test_replicas.py
+# ``@pytest.mark.browser``: the test drives a browser with Playwright, and runs only when this names one (chromium,
+# firefox, webkit). ``browser`` in YAMLBOARD_TEST_REQUIRE does as for a database.
+BROWSER = "YAMLBOARD_TEST_BROWSER"
 
 
 def db_url(name: str) -> str | None:
@@ -23,10 +29,10 @@ def db_url(name: str) -> str | None:
 
 
 def pytest_configure(config):
-    unknown = set(_required()) - set(DB_URLS)
+    unknown = set(_required()) - set(DB_URLS) - {"browser"}
     if unknown:
         raise pytest.UsageError(f"YAMLBOARD_TEST_REQUIRE: unknown database {', '.join(sorted(unknown))}; "
-                                f"known: {', '.join(DB_URLS)}")
+                                f"known: {', '.join([*DB_URLS, 'browser'])}")
 
 
 def _required() -> list[str]:
@@ -34,6 +40,10 @@ def _required() -> list[str]:
 
 
 def pytest_runtest_setup(item):
+    if item.get_closest_marker("browser") and not os.environ.get(BROWSER):
+        if "browser" in _required():
+            pytest.fail(f"{BROWSER} not set, and YAMLBOARD_TEST_REQUIRE lists browser")
+        pytest.skip(f"{BROWSER} not set")
     for mark in item.iter_markers("db"):
         name = mark.args[0]
         if name not in DB_URLS:
@@ -117,3 +127,28 @@ def warehouse(warehouse_url):
     from yamlboard.engine import engine_for
 
     return engine_for(warehouse_url)
+
+
+@pytest.fixture
+def rerun_fragment(monkeypatch):
+    """``rerun(at, which=-1)``: what the browser sends for a click inside a fragment, a rerun of that fragment and not of
+    the page. AppTest always reruns the page: here its request is given the id of the page's fragment ``which``."""
+    import dataclasses
+
+    from streamlit.runtime.scriptrunner_utils.script_requests import ScriptRequests
+    from streamlit.testing.v1.local_script_runner import LocalScriptRunner
+
+    def rerun(at, which=-1):
+        ids = list(getattr(getattr(at, "_fragment_storage", None), "_fragments", {}))
+        if not ids:
+            pytest.skip("this Streamlit's AppTest keeps no fragment between runs")
+
+        def request(self, data):
+            self._requests = ScriptRequests()  # AppTest queued a run of the page, which would take this one in
+            return self._requests.request_rerun(dataclasses.replace(data, fragment_id=ids[which]))
+
+        with monkeypatch.context() as m:
+            m.setattr(LocalScriptRunner, "request_rerun", request)
+            return at.run()
+
+    return rerun

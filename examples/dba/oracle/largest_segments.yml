@@ -1,0 +1,48 @@
+# HEAVY on a database with hundreds of thousands of segments (DBA_SEGMENTS).
+id: ora_largest_segments
+title: Largest tables and indexes
+description: What takes the space now, by table with its indexes and long values
+rights: [dba]
+sql: |
+  select g.*, row_number() over (order by g.size_mb desc, g.segment_name) as size_rank
+  from (
+    select s.owner || '.' || s.segment_name as segment_name,
+      case when s.segment_type like 'TABLE%' then 'Table' when s.segment_type like 'LOB%' then 'Long values (LOB)'
+           when s.segment_type like '%INDEX%' then 'Index' when s.segment_type like '%CLUSTER%' then 'Cluster'
+           else initcap(s.segment_type) end as kind,
+      nvl(i.table_owner || nullif('.' || i.table_name, '.'), nvl(l.owner || nullif('.' || l.table_name, '.'),
+          s.owner || '.' || s.segment_name)) as table_name,
+      s.owner as schema_name,
+      max(s.tablespace_name) as tablespace_name,
+      round(sum(s.bytes) / 1048576, 1) as size_mb,
+      count(*) as segments
+    from dba_segments s
+    left join dba_indexes i on s.segment_type like '%INDEX%' and i.owner = s.owner and i.index_name = s.segment_name
+    left join dba_lobs l on s.segment_type like 'LOB%' and l.owner = s.owner and l.segment_name = s.segment_name
+    where s.owner in (select u.username from dba_users u where u.oracle_maintained = 'N') and s.segment_name not like 'BIN$%'
+    group by s.owner, s.segment_name,
+      case when s.segment_type like 'TABLE%' then 'Table' when s.segment_type like 'LOB%' then 'Long values (LOB)'
+           when s.segment_type like '%INDEX%' then 'Index' when s.segment_type like '%CLUSTER%' then 'Cluster'
+           else initcap(s.segment_type) end,
+      i.table_owner, i.table_name, l.owner, l.table_name
+  ) g
+result_columns:
+  - {name: segment_name, label: Object, filterable: true, groupable: true}
+  - {name: kind, label: Kind, filterable: true, groupable: true,
+     colors: {Table: "#2a78d6", Index: "#eb6834", Long values (LOB): "#1baf7a", Cluster: "#4a3aa7"}}
+  - {name: table_name, label: Table it belongs to, filterable: true, groupable: true}
+  - {name: schema_name, label: Schema, filterable: true, groupable: true}
+  - {name: tablespace_name, label: Tablespace, filterable: true, groupable: true}
+  - {name: size_mb, label: Size (MB), type: number, filterable: true, measures: [sum]}
+  - {name: segments, label: Segments (partitions), type: integer, measures: [sum]}
+  - {name: size_rank, label: Rank by size, type: integer, filterable: true, measures: []}
+view:
+  rows: [table_name]
+  columns: [kind]
+  measures: [{field: size_mb, aggregation: sum}]
+  chart: bar-stacked
+  filters:
+    - {field: size_rank, op: between, values: [1, 40]}   # the 40 largest objects
+readme: |
+  <p>The space allocated now, partitions added up. Oracle's own schemas are left out. An object spread over several tablespaces shows
+  one of them.</p>

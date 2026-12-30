@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: init, validate, check, sql, dbt, schema, run, dev, lite, log, export, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: init, validate, check, sql, dbt, schema, run, dev, lite, log, export, store, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -19,6 +19,7 @@ yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--sel
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
+              [--store URL] [--store-keep DAYS]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR] [--charts ENGINE]
 yamlboard schema [-o FILE]
@@ -31,6 +32,11 @@ yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv]
 yamlboard export REPORT --reports DIR --format csv|xlsx -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
                  [--datasources FILE] [--log-dir DIR]
+# the storage's tables
+yamlboard store upgrade|status [--store URL]
+yamlboard store downgrade --to N [--yes] [--store URL]
+yamlboard store purge [--store-keep DAYS] [--store URL]
+yamlboard store forget --email ADDRESS [--shared-too] [--yes] [--store URL]
 ```
 
 `--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. `run` and `dev` pass other options
@@ -54,17 +60,20 @@ to Streamlit.
 | `schema` | Prints the [JSON Schema](../how-to/editor.md) of a report file; `-o FILE` writes it |
 | `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
 | `export` | Runs a report headless and writes a CSV or Excel file: [scheduled exports](../how-to/export.md); exit codes there |
+| `store` | Makes, upgrades and empties the tables of the [storage](../how-to/storage.md); exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
 
 ## Options and environment
 
 | Option | Variable | Meaning |
 |---|---|---|
-| `--log-dir DIR` | `YAMLBOARD_LOG_DIR` | Where the [run log](../how-to/run-log.md) is written (default `logs/`) |
+| `--log-dir DIR` | `YAMLBOARD_LOG_DIR` | Where the [run log](../how-to/run-log.md) is written (default `logs/`); `-`: [standard output only](../how-to/run-log.md#in-a-container-standard-output-only), and for `log`, read from standard input |
 | | `YAMLBOARD_LOG_LEVEL` | `WARNING` keeps only the failures |
 | `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
 | `--charts ENGINE` | `YAMLBOARD_CHARTS` | What draws the charts: `vega` (default) or [`plotly`](../how-to/plotly.md), on `run` and `dev`; `lite` takes the option only |
+| `--store URL` | `YAMLBOARD_STORE` | The PostgreSQL [storage](../how-to/storage.md), on `run` and `store`: each person's reports reopen as they left them |
+| `--store-keep DAYS` | `YAMLBOARD_STORE_KEEP` | How long the storage keeps someone who no longer opens the board (default 365) |
 | `--datasources FILE` | | Default: `datasources.yml` in the reports folder |
 | | `YAMLBOARD_CASES` | Where `fetch` keeps its cases (default `~/yamlboard-cases`) |
 | `--server.address`, `--theme.*`, … | `STREAMLIT_*` | Streamlit's own options, passed through by `run` and `dev` |

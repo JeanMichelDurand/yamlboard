@@ -1,0 +1,123 @@
+# Two replicas of the board behind an Ingress that keeps each reader on one of them. Apply it with kustomization.yaml.
+# Change the image's tag, the host name (three places) and the TLS secret. docs/how-to/kubernetes.md explains each choice.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yamlboard
+  labels: &labels {app.kubernetes.io/name: yamlboard}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: *labels
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}      # a new pod answers before an old one stops
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false                # the board never calls Kubernetes
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001                                 # the image's user
+        runAsGroup: 10001
+        fsGroup: 10001                                   # so that it can read the secret's files
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:                         # on different nodes when there are several
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: *labels
+      containers:
+        - name: yamlboard
+          image: ghcr.io/jeanmicheldurand/yamlboard:1.10.0     # the first version with YAMLBOARD_LOG_DIR=-
+          ports:
+            - {name: http, containerPort: 8501}
+          env:
+            - {name: YAMLBOARD_LOG_DIR, value: "-"}      # the run log on standard output: kubectl logs, no file
+            - {name: STREAMLIT_BROWSER_SERVER_ADDRESS, value: board.example.com}
+          envFrom:
+            - secretRef:                                 # the ${VAR} of datasources.yml, such as PGPASSWORD
+                name: yamlboard-env
+                optional: true                           # the sample report needs none
+          volumeMounts:
+            - {name: reports, mountPath: /reports, readOnly: true}
+            - {name: signin, mountPath: /app/.streamlit, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          startupProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+          lifecycle:
+            preStop:                                     # leaves the load balancer time to stop sending readers here
+              exec: {command: [sleep, "5"]}
+          resources:                                     # a starting point: measure yours
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 2Gi}
+      volumes:
+        - name: reports
+          configMap: {name: yamlboard-reports}
+        - name: signin                                   # its key secrets.toml; the same cookie_secret for every replica
+          secret:
+            secretName: yamlboard-signin
+            optional: true                               # with an access.yml and no secret, the board lets nobody in
+            defaultMode: 0440
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yamlboard
+  annotations:                                           # Traefik's: another load balancer has its own
+    traefik.ingress.kubernetes.io/service.sticky.cookie: "true"
+    traefik.ingress.kubernetes.io/service.sticky.cookie.name: yamlboard_replica
+    traefik.ingress.kubernetes.io/service.sticky.cookie.httponly: "true"
+    traefik.ingress.kubernetes.io/service.sticky.cookie.secure: "true"    # sent over https only: see `tls` below
+    traefik.ingress.kubernetes.io/service.sticky.cookie.samesite: lax
+spec:
+  selector:
+    app.kubernetes.io/name: yamlboard
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: yamlboard
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [board.example.com]
+      secretName: yamlboard-tls
+  rules:
+    - host: board.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: yamlboard
+                port: {name: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget                                # a node being emptied stops one replica at a time
+metadata:
+  name: yamlboard
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: yamlboard

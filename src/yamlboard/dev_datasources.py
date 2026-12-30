@@ -20,6 +20,7 @@ import duckdb
 import yaml
 from sqlalchemy import make_url
 
+from yamlboard import refs
 from yamlboard.discover import _UNQUOTES_DATABASE, _sqlite_url
 from yamlboard.engine import (
     _ENV,
@@ -141,7 +142,7 @@ def absolute(url: str) -> str:
 def _parts(url: str) -> tuple[Any, dict[str, str]]:
     """What tells one connection from another, without its passwords nor how DuckDB opens the file; and its MotherDuck
     token when its value is known, as it says whose account it is."""
-    full = _ENV.sub(lambda m: os.environ.get(m.group(1), f"ybvar{m.group(1)}"), absolute(url))
+    full = refs.expand(absolute(url), value=lambda name: refs.get(name, "ybvar" + re.sub(r"\W", "_", name)))
     try:
         u = make_url(full)
     except Exception:  # noqa: BLE001 — unparsable (a ${PORT} that is not set): compared as written

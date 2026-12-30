@@ -1,0 +1,127 @@
+# HEAVY on a database with hundreds of thousands of segments: sizes come from DBA_SEGMENTS.
+id: ora_indexes
+title: Indexes
+description: Unusable, duplicate and redundant indexes, those with no use recorded, and the largest ones
+rights: [dba]
+sql: |
+  with app as (select /*+ materialize */ u.username from dba_users u where u.oracle_maintained = 'N'),
+  i as (
+    select /*+ materialize */ x.owner, x.index_name, x.table_owner, x.table_name, x.index_type, x.uniqueness, x.status,
+      x.visibility, x.partitioned, c.columns, c.column_count, x.leaf_blocks, x.last_analyzed
+    from dba_indexes x
+    join (
+      select c.index_owner, c.index_name, count(*) as column_count,
+        listagg(c.column_name || case when c.descend = 'DESC' then ' desc' end, ',' on overflow truncate)
+          within group (order by c.column_position) as columns
+      from dba_ind_columns c
+      where c.index_owner in (select username from app)
+      group by c.index_owner, c.index_name
+    ) c on c.index_owner = x.owner and c.index_name = x.index_name
+    where x.owner in (select username from app) and x.index_type not in ('LOB', 'DOMAIN') and x.temporary = 'N'
+      and x.table_name not like 'BIN$%'
+  ),
+  keys as (
+    select /*+ materialize */ distinct k.owner, k.table_name, nvl(k.index_owner, k.owner) as index_owner, k.index_name
+    from dba_constraints k
+    where k.owner in (select username from app) and k.constraint_type in ('P', 'U') and k.index_name is not null
+  ),
+  fk as (
+    select /*+ materialize */ k.owner, k.table_name, k.constraint_name, count(*) as n
+    from dba_constraints k join dba_cons_columns c on c.owner = k.owner and c.constraint_name = k.constraint_name
+    where k.owner in (select username from app) and k.constraint_type = 'R' and k.status = 'ENABLED'
+    group by k.owner, k.table_name, k.constraint_name
+  ),
+  fk_index as (
+    select /*+ materialize use_hash(c) use_hash(ic) */ distinct ic.index_owner, ic.index_name
+    from fk
+    join dba_cons_columns c on c.owner = fk.owner and c.constraint_name = fk.constraint_name
+    join dba_ind_columns ic on ic.table_owner = fk.owner and ic.table_name = fk.table_name
+      and ic.column_name = c.column_name and ic.column_position <= fk.n
+    group by fk.owner, fk.constraint_name, fk.n, ic.index_owner, ic.index_name
+    having count(*) = fk.n
+  ),
+  bad_parts as (
+    select /*+ materialize */ q.index_owner, q.index_name, count(*) as n
+    from (
+      select p.index_owner, p.index_name from dba_ind_partitions p where p.status = 'UNUSABLE'
+      union all
+      select p.index_owner, p.index_name from dba_ind_subpartitions p where p.status = 'UNUSABLE'
+    ) q
+    group by q.index_owner, q.index_name
+  ),
+  covered as (
+    select /*+ use_hash(j) */ i.owner, i.index_name,
+      min(case when j.columns = i.columns then j.index_name end) as same_as,
+      min(case when j.columns like replace(replace(i.columns, '\', '\\'), '_', '\_') || ',%' escape '\' then j.index_name end)
+        as covered_by
+    from i join i j on j.table_owner = i.table_owner and j.table_name = i.table_name and j.index_name <> i.index_name
+      and j.visibility = 'VISIBLE' and j.status <> 'UNUSABLE'
+      and case when j.index_type like '%BITMAP%' then 1 else 0 end = case when i.index_type like '%BITMAP%' then 1 else 0 end
+    group by i.owner, i.index_name
+  ),
+  sizes as (
+    select /*+ materialize */ s.owner, s.segment_name, sum(s.bytes) as bytes
+    from dba_segments s
+    where s.owner in (select username from app) and s.segment_type like 'INDEX%'
+    group by s.owner, s.segment_name
+  )
+  select t.*, row_number() over (order by t.size_mb desc nulls last, t.index_name) as size_rank
+  from (
+    -- hash joins, whatever the optimizer guesses of these lists: a plan without them took 55 s in fk_without_index.yml
+    select /*+ use_hash(c) use_hash(k) use_hash(f) use_hash(b) use_hash(s) use_hash(u) */
+      i.table_owner || '.' || i.table_name as table_name,
+      i.owner || '.' || i.index_name as index_name,
+      case when i.status = 'UNUSABLE' or b.n > 0 then 'Unusable'
+           when c.same_as is not null and i.visibility = 'INVISIBLE' then 'Duplicate'
+           when c.covered_by is not null and k.index_name is null and i.uniqueness = 'NONUNIQUE' then 'Redundant'
+           when u.last_used is null and k.index_name is null and i.uniqueness = 'NONUNIQUE' then 'No use recorded'
+           else 'Nothing found' end as finding,
+      nvl(c.same_as, c.covered_by) as covered_by,
+      i.columns as index_columns,
+      round(s.bytes / 1048576, 1) as size_mb,
+      u.last_used as last_used_at,
+      u.total_access_count as recorded_uses,
+      case when i.uniqueness = 'UNIQUE' then 'Yes' else 'No' end as is_unique,
+      case when k.index_name is not null then 'Yes' else 'No' end as backs_constraint,
+      case when f.index_name is not null then 'Yes' else 'No' end as backs_foreign_key,
+      initcap(i.visibility) as visibility,
+      initcap(i.index_type) as index_type,
+      nvl(b.n, 0) as unusable_partitions
+    from i
+    left join covered c on c.owner = i.owner and c.index_name = i.index_name
+    left join keys k on k.index_owner = i.owner and k.index_name = i.index_name
+    left join fk_index f on f.index_owner = i.owner and f.index_name = i.index_name
+    left join bad_parts b on b.index_owner = i.owner and b.index_name = i.index_name
+    left join sizes s on s.owner = i.owner and s.segment_name = i.index_name
+    left join dba_index_usage u on u.owner = i.owner and u.name = i.index_name
+  ) t
+result_columns:
+  - {name: finding, label: Finding, filterable: true, groupable: true,
+     colors: {Unusable: "#c02800", Duplicate: "#eb6834", Redundant: "#eda100", No use recorded: "#2a78d6",
+              Nothing found: "#b8c0c8"}}
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: index_name, label: Index, filterable: true, groupable: true}
+  - {name: index_columns, label: Columns}
+  - {name: covered_by, label: Same or covered by}
+  - {name: size_mb, label: Size (MB), type: number, filterable: true, measures: [sum, max]}
+  - {name: last_used_at, label: Last use recorded (server's time), type: timestamp, filterable: true}
+  - {name: recorded_uses, label: Uses recorded, type: integer, filterable: true, measures: [sum]}
+  - {name: is_unique, label: Unique, filterable: true, groupable: true}
+  - {name: backs_constraint, label: Backs a key, filterable: true, groupable: true}
+  - {name: backs_foreign_key, label: Helps a foreign key, filterable: true, groupable: true}
+  - {name: visibility, label: Visibility, filterable: true, groupable: true}
+  - {name: index_type, label: Type, filterable: true, groupable: true}
+  - {name: unusable_partitions, label: Unusable partitions, type: integer, filterable: true, measures: [sum]}
+  - {name: size_rank, label: Rank by size, type: integer, filterable: true, measures: []}
+view:
+  rows: [finding]
+  measures: [{field: size_mb, aggregation: sum}, {field: "*", chart: line, axis: secondary}]
+  chart: column
+readme: |
+  <p><b>No use recorded</b>: Oracle (12.2 and later) records index use in <code>DBA_INDEX_USAGE</code>, by samples, written about
+  every 15 minutes. It can miss a rare use, and it does not say since when it records. So it is a hint: make the index invisible
+  for a full business cycle before you drop it. The checks of a foreign key are not counted: look at <i>Helps a foreign key</i>.</p>
+  <p><b>Redundant</b>: its columns are the first columns of another index. The narrower one can still be faster, so test.
+  <b>Duplicate</b>: an invisible index on the same columns as a visible one. <b>Unusable</b>: the index, or some of its partitions,
+  must be rebuilt before it serves again.</p>
+  <p>Unique indexes and those behind a key are never called unused: they enforce a rule. Do not rebuild a healthy index by habit.</p>

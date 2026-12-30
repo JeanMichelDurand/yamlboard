@@ -39,6 +39,15 @@ counting for a datasource that sets none. The rows it loaded are kept as long as
 least, because one page runs several queries on them. So with `cache: off` or `--cache-ttl 0`, the report's own SQL runs
 every time, on rows loaded up to 10 seconds before. The refresh button always loads them again.
 
+## When the result was read
+
+Each result says when the database was asked for it: *as of 14:32 UTC* beside its title, on a report's page and on each
+chart of a dashboard, with the day when that is not today. A result the cache serves keeps the time it was first read.
+For a report that joins several datasources, it is when the loading of its sources began. It is the time of the query,
+not of the data: a table loaded last night and read a minute ago says a minute ago.
+
+A download does not hold the time, and yamlboard lite does not show it.
+
 ## What keys a cached result
 
 A result is reused only for the same datasource, the same SQL and the same bound values: the report's parameters,

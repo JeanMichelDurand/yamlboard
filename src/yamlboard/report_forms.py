@@ -1,0 +1,265 @@
+"""The report editor's forms on a report's YAML (``report_editor`` draws them): what each one writes, and which of
+them a mistake is shown in. The YAML is a mapping here, ``yaml_edit.rewrite`` writes it. No Streamlit.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import yaml
+
+from yamlboard import discover
+from yamlboard import query as q
+from yamlboard.charts import chart_name, measure_label
+from yamlboard.schema import (
+    ACCESS_FILES,
+    CHANNELS_FILE,
+    DATASOURCES_FILE,
+    FieldType,
+    Report,
+    ReportError,
+    parse_report,
+)
+from yamlboard.snippets import Snippet
+
+FIELDS, CHART, SETTINGS, SQL, YAML = TABS = ("Fields", "Chart", "Settings", "SQL", "YAML")
+# What reads the fields: left out to draw the other forms, or to test the SQL, while one of these is wrong.
+_ON_FIELDS = ("view", "slice", "options", "map", "graph", "gantt", "tests", "alerts")
+Doc = dict[str, Any]
+
+
+def load(text: str) -> Doc | None:
+    """The YAML's mapping; None: it is not one."""
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def key_of(doc: Mapping[str, Any], *names: str) -> str:
+    """The key the file uses among those that mean the same, else the first, today's."""
+    return next((n for n in names if n in doc), names[0])
+
+
+def fields_key(doc: Mapping[str, Any]) -> str:
+    return key_of(doc, "result_columns", "fields")
+
+
+def parameters_key(doc: Mapping[str, Any]) -> str:
+    return key_of(doc, "parameters", "customParameters")
+
+
+def without_view(doc: Doc | None, shared: Mapping[str, Snippet]) -> Report | None:
+    """The report without what it draws from its fields: its query, its fields and its parameters. None: one of
+    those is wrong."""
+    if doc is None:
+        return None
+    try:
+        return parse_report(discover.to_yaml({k: v for k, v in doc.items() if k not in _ON_FIELDS}), "report", shared)
+    except ReportError:
+        return None
+
+
+# --- what the forms write ---------------------------------------------------------------------------------------------
+
+def with_fields(items: Sequence[Mapping[str, Any]], before: Mapping[str, Any], after: Mapping[str, Any]) -> list[Doc]:
+    """The fields with the cells changed from ``before`` to ``after`` (``page_parts.field_edits``), as
+    ``discover.with_fields`` writes them; a cell not touched leaves what the file says (``grains: all``), and a new
+    type offers its own measures."""
+    out = []
+    for item in items:
+        name = item.get(key_of(item, "name", "mapping"))
+        changed = {k for k, v in after.get(name, {}).items() if v != before.get(name, {}).get(k)}
+        if changed & {"groupable_rows", "groupable_columns"}:  # one key, `groupable`, may hold both
+            changed |= {"groupable_rows", "groupable_columns", "groupable"}
+        if changed:
+            gone = changed | {alias for k in changed for alias in discover._FIELD_KEYS.get(k, ())}
+            entry = discover._field_entry(item, after[name])
+            item = ({k: entry.get(k, v) if k in changed else v for k, v in item.items() if k not in gone or k in entry}
+                    | {k: v for k, v in entry.items() if k in changed})
+        out.append(dict(item))
+    return out
+
+
+def _put(item: Doc, names: Sequence[str], value: Any) -> None:
+    """``value`` under the key the file uses among ``names``; None or "" takes it out."""
+    key = key_of(item, *names)
+    if value is None or value == "":
+        item.pop(key, None)
+    else:
+        item[key] = value
+
+
+def _rows(frame: pd.DataFrame) -> list[tuple[Any, Doc]]:
+    """The table's rows with their place in the file, an empty cell as None."""
+    return [(i, {k: None if not isinstance(v, list) and pd.isna(v) else v for k, v in r.items()})
+            for i, r in zip(frame.index, frame.to_dict("records"), strict=True)]
+
+
+def parameter_frame(report: Report) -> pd.DataFrame:
+    rows = [{"name": p.name, "label": p.label, "type": p.type.value, "required": p.required,
+             "default": None if p.default is None else str(p.default)} for p in report.parameters]
+    return pd.DataFrame(rows, columns=["name", "label", "type", "required", "default"]).astype(
+        {"name": "string", "label": "string", "type": "string", "required": "boolean", "default": "string"})
+
+
+def with_parameters(items: Sequence[Mapping[str, Any]], before: pd.DataFrame, after: pd.DataFrame) -> list[Doc]:
+    """The parameters as the table has them; a cell not touched leaves what the file says."""
+    was, out = dict(_rows(before)), []
+    for i, row in _rows(after):
+        old = was.get(i, {})
+        if not old and not row["name"]:
+            continue  # a line added and left empty
+        item = dict(items[i]) if old else {}
+        for names in (("name", "mapping"), ("type",), ("label",), ("required",), ("default",)):
+            value = row[names[0]]
+            if value == old.get(names[0]):
+                continue
+            if names[0] == "default" and value is not None:
+                value = _typed(row["type"], value)
+            _put(item, names, None if names[0] == "required" and not value else value)
+        out.append(item)
+    return out
+
+
+def _typed(ftype: str | None, text: str) -> Any:
+    """A default as YAML writes it: 5, not "5", for a number."""
+    try:
+        kind = FieldType(ftype or "string")
+        return q.coerce(kind, text) if kind.numeric or kind is FieldType.BOOLEAN else text
+    except (TypeError, ValueError):
+        return text
+
+
+def range_frame(report: Report) -> pd.DataFrame:
+    return pd.DataFrame([{"start": r.start, "end": r.end, "field": r.field} for r in report.ranges],
+                        columns=["start", "end", "field"]).astype("string")
+
+
+def with_ranges(doc: Mapping[str, Any], before: pd.DataFrame, after: pd.DataFrame) -> Doc:
+    """``doc`` with the periods as the table has them, under the key the file uses: ``customParametersFormType``, the
+    older one, lists other things too, which stay."""
+    key = key_of(doc, "ranges", "customParametersFormType")
+    items, others = list(doc.get(key) or []), []
+    if key != "ranges":  # the rows are those `schema` reads
+        others = [r for r in items if str(r.get("type", "")).upper() != "DATE_RANGE"]
+        items = [r for r in items if r not in others]
+    was, out = dict(_rows(before)), []
+    for i, row in _rows(after):
+        if not any(row.values()):
+            continue
+        item = dict(items[i]) if i in was else {} if key == "ranges" else {"type": "DATE_RANGE"}
+        for names in (("start", "paramsId"), ("end", "optionalParamsId"), ("field",)):
+            if row[names[0]] != was.get(i, {}).get(names[0]):
+                _put(item, names, row[names[0]])
+        out.append(item)
+    out += others
+    return {**doc, key: out} if out else {k: v for k, v in doc.items() if k != key}
+
+
+def with_view(doc: Mapping[str, Any], view: Mapping[str, Any]) -> Doc:
+    """``doc`` opening on ``view``; the older keys that said it go."""
+    return {k: v for k, v in doc.items() if k not in ("slice", "options")} | {"view": dict(view)}
+
+
+def suggested_view(doc: Mapping[str, Any]) -> Doc | None:
+    """An opening view the report's fields allow, as for a new report."""
+    try:
+        return discover.with_opening({"result_columns": [{"type": "string", **f} for f in doc[fields_key(doc)]]}).get("view")
+    except (KeyError, TypeError, AttributeError, StopIteration):
+        return None
+
+
+# --- the SQL against the rest -----------------------------------------------------------------------------------------
+
+def parameter_gaps(problems: Sequence[str]) -> tuple[list[str], list[str]]:
+    """The parameters the SQL uses and the report does not declare, and those declared for nothing, as the checks
+    name them: they read the snippets and the sources too."""
+    def named(pattern: str) -> list[str]:
+        return [n.strip() for p in problems if (m := re.search(pattern, p)) for n in m[1].split(",")]
+    return named(r"uses undeclared parameters: (.*)"), named(r"parameters never used in sql: (.*)")
+
+
+def match_parameters(doc: Mapping[str, Any], missing: Sequence[str], unused: Sequence[str]) -> Doc:
+    """``doc`` declaring ``missing``, as text to fill in, without ``unused`` nor the periods and rules on them."""
+    key = parameters_key(doc)
+    items = [p for p in doc.get(key) or [] if p.get(key_of(p, "name", "mapping")) not in unused]
+    items += [{"name": n, "type": "string", "label": discover._label(n), "required": True} for n in missing]
+    out = {**doc, key: items}
+    for k in ("ranges", "rules", "customParametersFormType", "customParametersValidators"):
+        if out.get(k):
+            out[k] = [r for r in out[k] if not set(unused) & {v for v in r.values() if isinstance(v, str)}]
+    return {k: v for k, v in out.items() if v != [] or doc.get(k) == []}
+
+
+def field_gaps(report: Report, columns: Sequence[str]) -> tuple[list[str], list[str]]:
+    """The SQL's columns that are no field yet, and the fields that are no longer a column. Case does not count."""
+    have, now = {f.name.lower() for f in report.fields}, {c.lower() for c in columns}
+    return [c for c in columns if c.lower() not in have], [f.name for f in report.fields if f.name.lower() not in now]
+
+
+def match_fields(doc: Mapping[str, Any], result: pd.DataFrame, new: Sequence[str], gone: Sequence[str]) -> Doc:
+    """``doc`` with a field drafted for each ``new`` column of ``result``, without those ``gone``."""
+    key = fields_key(doc)
+    kept = [f for f in doc.get(key) or [] if f.get(key_of(f, "name", "mapping")) not in gone]
+    return {**doc, key: kept + [discover.draft_field(c, discover.infer_type(result[c])) for c in new]}
+
+
+def runs_differently(before: Report | None, after: Report) -> bool:
+    """The change can break the query: it is run before saving."""
+    def query(r: Report) -> Any:
+        return (r.model_dump(mode="json", include={"sql", "sources", "datasource", "parameters", "ranges"}),
+                [(f.name, f.type, f.exclude) for f in r.fields])
+    return before is None or query(before) != query(after)
+
+
+# --- mistakes ---------------------------------------------------------------------------------------------------------
+
+def problems_of(error: ReportError) -> list[str]:
+    """One sentence a mistake, as ``parse_report`` found them."""
+    text = str(error).removeprefix("report: ").removeprefix("report: ")
+    if text.startswith("invalid YAML"):
+        return [text]
+    return [p.removeprefix("Value error, ") for p in text.split("; ")]
+
+
+def tab_of(problem: str, fields_changed: bool = False) -> str:
+    """The tab that holds what causes ``problem``. A field the view needs, no longer allowed there, is the Fields
+    tab's when that is what changed."""
+    if problem.startswith("view"):
+        return FIELDS if fields_changed else CHART
+    if "undeclared parameters" in problem or "never used in sql" in problem or re.match(r"sql|snippets|sources", problem):
+        return SQL
+    if re.match(r"title|description|parameter|customParam|ranges|rules", problem) or "duplicate parameter" in problem:
+        return SETTINGS
+    if re.match(r"result_columns|fields|duplicate field", problem):
+        return FIELDS
+    return YAML
+
+
+def view_words(report: Report) -> str:
+    """The view the report opens on, in one line."""
+    v, title = report.view, lambda n: report.field_map[n].title if n in report.field_map else n
+    parts = [f"**{chart_name(v.chart)}**" if v.charted else "**No chart**",
+             " and ".join(measure_label(report, m) for m in q.view_measures(report))]
+    parts += [f"by {title(v.rows[0])}"] if v.rows and not v.chart.cards else []
+    parts += [f"split by {title(v.columns[0])}"] if v.columns and not v.chart.cards else []
+    parts += [f"{len(v.filters)} filter" + "s" * (len(v.filters) > 1)] if v.filters else []
+    return " · ".join(parts)
+
+
+def new_file(folder: Path, title: str, taken: set[str]) -> tuple[str, str]:
+    """An id for a new report, and its file's name: neither is in use."""
+    base = discover._slug(title)
+    names = (base if n == 1 else f"{base}-{n}" for n in range(1, 10_000))
+    # datasources.yml, access.yml and channels.yml are never read as reports (schema.load_reports)
+    reserved = {Path(f).stem for f in (DATASOURCES_FILE, *ACCESS_FILES, CHANNELS_FILE)}
+    rid = next(n for n in names if n not in taken and n not in reserved
+               and not any((folder / f"{n}{ext}").exists() for ext in (".yml", ".yaml")))
+    return rid, f"{rid}.yml"
+

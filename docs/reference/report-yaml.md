@@ -16,9 +16,12 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `id` | text | required | The report's identifier: dashboards and saved views name it |
 | `title` | text | required | Its name in the sidebar and on its page |
 | `description` | text | none | A line under the title |
+| `owner` | text | none | Who answers for the report, shown under its title to every reader who sees it |
+| `tags` | list of text | none | Words to find it by: the sidebar filters the reports on them, any case |
+| `deprecated` | boolean or text | `false` | `true`, or a text saying what to use instead: the report shows a warning and goes last in the list. It still opens |
 | `active` | boolean | `true` | `false` hides the report (also read as `actif`) |
 | `datasource` | text | `default` | A connection's name in `datasources.yml`; not with `sources` |
-| `sources` | mapping of text to [sources.NAME](#sources) | none | Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table |
+| `sources` | mapping of text to [sources.NAME](#sources) | none | Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table. Or the word `shared`: all those of `snippets/sources.yml` in the reports folder |
 | `sql` | text | required | The query: its columns are the result columns; `:name` binds a parameter (write `cast(:name as date)`, not `:name::date`), `{{ snippet('name') }}` inserts a snippet |
 | `snippets` | mapping of text to text | none | SQL to reuse in `sql`, by name: `{{ snippet('name', arg='…') }}` inserts it, `{{ arg }}` in its text is an argument. Those shared by every report are files, `snippets/<name>.sql` in the reports folder |
 | `parameters` | list of [parameters[]](#parameters) | none | The values bound into the SQL (also read as `customParameters`) |
@@ -187,8 +190,10 @@ An assertion on the report's SQL result, run by `yamlboard test`. Write one kind
 | `not_null` | list of text | none | Columns that hold no NULL: each is a test; it fails on a NULL row |
 | `unique` | list of text | none | Columns that together identify a row: fails on a value that appears more than once (NULLs are not compared) |
 | `accepted_values` | mapping of text to list of any | none | Per column, the values it may hold: fails on any other value. A NULL is not checked here, use `not_null` |
+| `sees` | mapping of text to list of any | none | Per column, exactly the values it holds: fails on any other value, and on a value listed that no row has. A NULL is another value, unless the list has `null` |
 | `row_count` | [tests[].row_count](#rowcount) | none | The least and the most rows the result has |
 | `expression` | text | none | A SQL condition true for every row, written on the report's columns (it may use `:parameters`): a NULL or false row fails |
+| `reader` | [tests[].reader](#asreader) | none | Run the test as this signed-in reader; without it, a report binding `:reader_` values skips the test |
 
 ## tests[].row_count {#rowcount}
 
@@ -198,6 +203,18 @@ The bounds of a result's row count.
 |---|---|---|---|
 | `min` | integer | none | At least this many rows |
 | `max` | integer | none | At most this many rows |
+
+## tests[].reader {#asreader}
+
+The signed-in reader a data test runs as: an account, whose rights and values `access.yml` gives, or the values themselves (`values`), as `yamlboard sql -r` takes them. What is written of an account is taken as vouched for by its provider.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `email` | text | none | The account's email address, any case |
+| `domain` | text | none | The account's domain; default: the email's |
+| `groups` | list of text | none | The group object ids of the account |
+| `roles` | list of text | none | The Entra ID app roles of the account |
+| `values` | mapping of text to list of text or integer or number | none | In place of an account: each reader value the report binds, by name without `reader_`; `[]` for none. `access.yml` is not read |
 
 ## result_columns[] {#result_columns}
 
@@ -273,8 +290,10 @@ The view a report opens on.
 | `hide_partial` | boolean | `false` | Leave out the periods the result holds only part of |
 | `empty` | one of [empty cells](#empty-cells) | `gaps` | How the chart shows an empty cell |
 | `trim_empty` | boolean | `false` | The time axis runs from the first period with data to the last, not over the whole range |
+| `sort_by_value` | boolean | `false` | A bar or column chart on a field that is no date: its bars from the highest first measure to the lowest, not in the field's order |
 | `axes` | mapping of one of [axis sides](#axis-sides) to [view.axes.primary, view.axes.secondary](#viewaxes) | none | The format of each value axis, by side |
 | `share` | [view.share](#viewshare) | none | A line over the columns: the share of some values of the split field |
+| `kpi` | [view.kpi](#viewkpi) | its keys' defaults | How KPI cards compare (`chart: kpi`) |
 
 ## view.measures[] {#viewmeasures}
 
@@ -286,6 +305,7 @@ A measure of the view; `chart` and `axis` place it in a chart of several measure
 | `aggregation` | one of [aggregations](#aggregations) | `count` | One of the field's `measures` |
 | `chart` | one of [charts](#charts) | none | Its own chart in a combo: column, line or area; none: the view's |
 | `axis` | one of [axis sides](#axis-sides) | `primary` | The value axis it is drawn on |
+| `good` | one of [good ways](#good-ways) | none | On a KPI card, the way that is good, `up` or `down`: its change is green that way, red the other; none: grey |
 
 ## view.filters[] {#viewfilters}
 
@@ -319,6 +339,14 @@ A line over the chart's columns: at each row group, the share in percent of the 
 |---|---|---|---|
 | `values` | list of text or integer or number or boolean | required | Values of the first `view.columns` field, added up; `null` for the empty ones |
 | `label` | text | none | The line's name; default: `Share of A, B` |
+
+## view.kpi {#viewkpi}
+
+How the KPI cards of a view compare their numbers (`chart: kpi`).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `compare` | one of [kpi comparisons](#kpi-comparisons) | `previous` | `previous`: the change since the period before; `none`: the numbers alone |
 
 ## map {#map}
 
@@ -466,7 +494,7 @@ One rule of a reader value: the readers it matches get `values`.
 
 ### Charts {#charts}
 
-`column`, `column-stacked`, `bar`, `bar-stacked`, `column-percent`, `bar-percent`, `line`, `area`, `pie`, `donut`
+`column`, `column-stacked`, `bar`, `bar-stacked`, `column-percent`, `bar-percent`, `line`, `area`, `pie`, `donut`, `kpi`
 
 ### Rules {#rule-values}
 
@@ -487,6 +515,14 @@ One rule of a reader value: the readers it matches get `values`.
 ### Units {#units}
 
 `none`, `thousands`, `millions`, `billions`, `percent`
+
+### KPI comparisons {#kpi-comparisons}
+
+`previous`, `none`
+
+### Good ways {#good-ways}
+
+`up`, `down`
 
 ### Filter operators {#filter-operators}
 

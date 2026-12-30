@@ -1008,15 +1008,15 @@ def default_plan(report: Report, params: Mapping[str, Any]) -> DefaultPlan:
     """The report's ``view`` as the app opens it.
 
     As in the app: the first row group, split by the first column field unless the chart has one
-    dimension (a pie), the field is already the row group or the view has several measures, measured by its
+    dimension (a pie) or shows cards, which have no group at all, the field is already the row group or the view has several measures, measured by its
     measures, with its filters.
     """
     view = report.view
     filters = [Filter(f.field, f.op, f.values) for f in view.filters]
     measures = view_measures(report)
-    rows = [Group(f, default_grain(report, f, params, filters)) for f in view.rows[:1]]
+    rows = [Group(f, default_grain(report, f, params, filters)) for f in view.rows[:1] if not view.chart.cards]
     columns = [Group(f, default_grain(report, f, params, filters)) for f in view.columns[:1]
-               if not view.chart.one_dimension and f not in view.rows[:1] and len(measures) == 1]
+               if not (view.chart.one_dimension or view.chart.cards) and f not in view.rows[:1] and len(measures) == 1]
     return DefaultPlan(filters, rows, columns, measures)
 
 

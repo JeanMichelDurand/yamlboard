@@ -1,0 +1,13 @@
+# Placeholders: `yamlboard validate examples/api` reads neither the network nor a variable. To run the reports, write
+# your own addresses and set the variables. See docs/how-to/rest-api.md.
+servicenow:
+  api: https://example.service-now.com
+  auth:
+    type: oauth2
+    token_url: https://example.service-now.com/oauth_token.do
+    client_id: ${SERVICENOW_CLIENT_ID}
+    client_secret: ${SERVICENOW_CLIENT_SECRET}
+tracker:
+  api: https://tracker.example.com
+  auth: {type: bearer, token: "${TRACKER_TOKEN}"}
+timelog: "duckdb:///:memory:"   # for real: "mariadb+pymysql://reporting:${TIMELOG_PASSWORD}@timelog.internal/timelog"

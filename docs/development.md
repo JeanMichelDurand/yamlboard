@@ -41,7 +41,18 @@ allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreS
 containers, MariaDB's again on MySQL 8.4, and on Oracle Free 23 in a job of its own; and `mkdocs build --strict` on these docs. Snowflake has no
 container: the `nightly` workflow runs its tests once a day on the account in the repository secret
 `YAMLBOARD_TEST_SNOWFLAKE_URL`, and passes without testing anything while that secret is not set. The tests drop and
-create a table `yb_orders` in the URL's schema: give them a scratch schema.
+create a table `yb_orders` in the URL's schema: give them a scratch schema. Those of the DBA pack (`tests/test_dba_pack.py`) go
+further, on a throwaway server only: they create a database or a schema and the user `yamlboard_dba`, and on Oracle sign in as
+SYS with the URL's password.
+
+The `replicas` tests need two containers of the image behind a proxy, and `YAMLBOARD_TEST_REPLICAS_URL`; CI runs them in a job of
+their own, which also checks `examples/kubernetes` against Kubernetes' schemas:
+
+```bash
+docker build -t yamlboard:test .
+docker compose -f tests/replicas/compose.yml up -d --wait
+YAMLBOARD_TEST_REPLICAS_URL=http://127.0.0.1:8600 uv run pytest tests/test_replicas.py
+```
 
 ## These docs
 
@@ -54,6 +65,17 @@ uv run python -m yamlboard.reference docs/reference/report-yaml.md     # after a
 The reference is written from the `Field(description=...)` of each key in `schema.py` and `access.py`;
 `tests/test_reference.py` fails when the page and the schema disagree. The `lite` workflow builds the docs into
 `site/docs/` before the lite app, so one GitHub Pages artifact holds both.
+
+## The compatibility promise
+
+[Compatibility](reference/compatibility.md) says what an upgrade within 1.x never breaks. `tests/test_compatibility.py`
+holds the code to it, from `tests/compat/`: the example files of each released version, what that version offered on
+them, and in `contract.json` every key and option of the last one. A test that fails there is a break, to undo in the
+code: do not edit the frozen files. On the commit of a release, once its version is set, freeze it:
+
+```bash
+uv run python -m tests.compat.freeze     # tests/compat/<version>/ (only the examples that changed) and contract.json
+```
 
 ## A release
 

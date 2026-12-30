@@ -257,9 +257,10 @@ def _expanded(value: Any, secrets: dict[str, str]) -> Any:
         return [_expanded(v, secrets) for v in value]
     if not isinstance(value, str):
         return value
-    out = expand_env(value)  # raises, naming the variable, when one is not set
-    for var in _ENV.findall(value):
-        for form in _forms(expand_env(f"${{{var}}}")):
+    values: dict[str, str] = {}
+    out = expand_env(value, values)  # raises, naming the variable or the file, when one has no value
+    for var, given in values.items():
+        for form in _forms(given):
             secrets[form] = var
     return out
 

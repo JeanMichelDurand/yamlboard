@@ -53,6 +53,14 @@ jobs:
             start=2026-01-01
             sales:end=2026-06-30
 
+  readers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./                  # row-level security: its data tests run as the readers of access.yml
+        with:
+          reports: examples/rls
+
   must-fail:
     runs-on: ubuntu-latest
     steps:

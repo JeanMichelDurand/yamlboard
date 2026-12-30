@@ -2,12 +2,8 @@
 
 ## Supported versions
 
-Security fixes go into the latest minor release, published as a new patch version.
-
-| Version | Supported |
-|---|---|
-| 1.8.x | Yes |
-| 1.7.x and older | No: upgrade with `pip install -U yamlboard` |
+Security fixes go into the latest minor release, published as a new patch version. Older ones get none: upgrade with
+`pip install -U yamlboard`.
 
 ## Reporting a vulnerability
 
@@ -39,3 +35,6 @@ Out of scope, by design:
 - The report's own SQL runs as written: it comes from the YAML file, which the deployer controls. Connect with a
   read-only account ([Datasources](docs/concepts/datasources.md)).
 - **yamlboard lite** runs entirely in the reader's browser, on files the reader opens.
+
+How to deploy the board safely, and what it does and does not protect: the
+[security guide](docs/concepts/security.md).

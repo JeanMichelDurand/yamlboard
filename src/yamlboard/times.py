@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -233,6 +234,15 @@ def now() -> datetime:
     if day := frozen():
         return datetime(day.year, day.month, day.day, 23, 59)
     return datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
+
+
+def as_of(when: float | None) -> str:
+    """``as of 14:32 UTC``, with its day when that is not today: when a result was read from the database, in seconds
+    since the epoch. Empty without one. The real clock's, whatever day the board's is set to."""
+    if not when:
+        return ""
+    at, current = (datetime.fromtimestamp(t, timezone.utc) for t in (when, time.time()))
+    return f"as of {at:%H:%M} UTC" if at.date() == current.date() else f"as of {at:%Y-%m-%d %H:%M} UTC"
 
 
 def period_bounds(name: str, days: bool, at: datetime | None = None) -> tuple[Any, Any]:

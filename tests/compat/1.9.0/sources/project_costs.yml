@@ -1,0 +1,54 @@
+# One report on two databases: the hours logged in one, the projects and their budgets in the other.
+# Each source runs on its own datasource, in that database's SQL; `sql` then joins their rows in DuckDB.
+id: project_costs
+title: Project costs
+description: Hours logged on each project, and their cost at its hourly rate
+parameters:
+  - {name: start, type: date, label: From, required: true}
+  - {name: end, type: date, label: To, required: true}
+ranges:
+  - {start: start, end: end}
+sources:
+  logged:
+    datasource: timelog
+    # Aggregated here, in the database: only these rows are loaded. The parameters are bound as in any report.
+    sql: |
+      select project_id, cast(date_trunc('month', day) as date) as month, sum(hours) as hours
+      from (
+        select current_date - cast(i % 365 as integer) as day,
+               1 + i % 5 as project_id,
+               cast(1 + hash(i) % 7 as decimal(6, 2)) as hours
+        from range(0, 5000) t(i)
+      )
+      where day between :start and :end
+      group by project_id, month
+  projects:
+    datasource: business
+    sql: |
+      select * from (values
+        (1, 'Website', 'Retail', 95.00, 60000.00),
+        (2, 'Mobile app', 'Retail', 110.00, 90000.00),
+        (3, 'Data platform', 'Bank', 120.00, 150000.00),
+        (4, 'Audit', 'Bank', 140.00, 40000.00),
+        (6, 'Not started', 'Public', 100.00, 30000.00)
+      ) t(id, name, client, hourly_rate, budget)
+sql: |
+  select l.month,
+         coalesce(p.name, 'Unknown project ' || l.project_id) as project,
+         coalesce(p.client, 'Unknown') as client,
+         l.hours,
+         l.hours * p.hourly_rate as cost
+  from logged l
+  left join projects p on p.id = l.project_id   -- project 5 has hours, but no line in the other database
+result_columns:
+  - {name: month, type: date, label: Month, filterable: true, groupable_rows: true, grains: [month, quarter]}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: client, label: Client, filterable: true, groupable: true}
+  - {name: hours, type: number, label: Hours, measures: [sum]}
+  - {name: cost, type: number, label: Cost, measures: [sum]}
+tests:
+  - not_null: [month, project, hours]
+view:
+  chart: stacked_bar
+  rows: [project]
+  measures: [{field: cost, aggregation: sum}]
