@@ -6,6 +6,7 @@ import time
 import types
 from pathlib import Path
 
+import duckdb
 import pytest
 import yaml
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,12 +23,14 @@ from yamlboard.engine import (
     deadline,
     engine_for,
     error_text,
+    execute,
     read_datasources,
     run,
 )
 from yamlboard.schema import timeout_seconds
 
-SAID = "stopped after 1 s, the time limit of this datasource (`timeout` in datasources.yml)"
+SAID = "stopped after 1 s, the longest a query may take here (`timeout` in datasources.yml)"
+READ = "stopped after 1 s, the longest a query may take here: a shorter period"
 _COUNT = "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < {n}) SELECT count(*) AS n FROM t{more}"
 _CROSS = "SELECT count(*) AS n FROM {t} a, {t} b, {t} c, {t} d, {t} e, {t} f WHERE a.{c} <> b.{c}"
 # For hours each, on its database, unless stopped.
@@ -39,6 +42,12 @@ SLOW = {
     "oracle": _CROSS.format(t="all_objects", c="object_id"),
 }
 QUICK = {"oracle": "SELECT 1 AS n FROM dual"}
+
+
+def _connection(engine):
+    """The driver's connection that the next statement gets."""
+    with engine.connect() as con:
+        return con.connection.dbapi_connection
 
 
 def _url(name, tmp_path):
@@ -66,6 +75,31 @@ def test_a_slow_statement_is_stopped_and_the_connection_serves_on(name, tmp_path
     with pytest.raises(DB_ERRORS) as failed:
         run(engine, q.Statement("SELECT * FROM yb_nowhere", {}))
     assert not isinstance(failed.value, TimeLimit)
+
+
+@pytest.mark.parametrize("name", ["duckdb", "sqlite", *(pytest.param(n, marks=pytest.mark.db(n))
+                                                        for n in ("postgres", "mariadb", "oracle"))])
+def test_a_stopped_connection_is_not_used_again(name, tmp_path):
+    engine = engine_for(LimitedUrl(_url(name, tmp_path), 1))
+    before = _connection(engine)
+    with pytest.raises(TimeLimit):
+        run(engine, q.Statement(SLOW[name], {}))
+    assert _connection(engine) is not before
+
+
+@pytest.mark.parametrize("name", ["duckdb", "sqlite"])
+def test_a_late_interrupt_stops_nothing_else(name, tmp_path, monkeypatch):
+    """The timer fires once the statement has ended, its result in hand: the result stands, the next one runs."""
+    engine = engine_for(LimitedUrl(_url(name, tmp_path), 1))
+    before = _connection(engine)
+
+    def read(con, sql, binds):
+        rows = con.execute(sql, binds).fetchall()
+        time.sleep(1.2)
+        return rows
+
+    assert execute(engine, q.Statement("SELECT 1 AS n", {}), read)[0] == [(1,)]
+    assert len(run(engine, q.Statement("SELECT 2 AS n", {}))) == 1 and _connection(engine) is not before
 
 
 @pytest.mark.db("postgres")
@@ -178,7 +212,8 @@ def test_datasources_yml(tmp_path):
     assert urls == {"db": memory, "free": memory} and caches == {"db": 300}
     assert urls["db"].timeout == 30 and copy.deepcopy(urls["db"]).timeout == 30
     assert type(urls["free"]) is str
-    assert engine_for(urls["db"]) is not engine_for(urls["free"])
+    engines = [engine_for(u) for u in (urls["db"], urls["free"], LimitedUrl(memory, 5))]
+    assert len(set(map(id, engines))) == 3 and engine_for(urls["db"]) is engines[0]
     _project(tmp_path, {"url": memory, "timeout": "off"})
     assert type(read_datasources(tmp_path / "datasources.yml")[0]["db"]) is str
     _project(tmp_path, {"url": memory, "timeout": "soon"})
@@ -214,7 +249,26 @@ def test_the_board(tmp_path, monkeypatch):
     monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
     at = AppTest.from_file(str(Path(cli.__file__).with_name("app.py")), default_timeout=30)
     at.run()
-    assert not at.exception and any(SAID in e.value for e in at.error)
+    assert not at.exception and any(READ in e.value for e in at.error)
+
+
+def test_a_stopped_result_is_not_cached(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    path = str(tmp_path / "w.duckdb")
+
+    def view(sql):
+        with duckdb.connect(path) as con:
+            con.execute(f"CREATE OR REPLACE VIEW v AS {sql}")
+
+    view(SLOW["duckdb"])
+    _project(tmp_path, {"url": f"duckdb:///{path}", "timeout": 1, "cache": "1h"}, {"sql": "select n from v"})
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    at = AppTest.from_file(str(Path(cli.__file__).with_name("app.py")), default_timeout=30).run()
+    assert any(READ in e.value for e in at.error)
+    view("SELECT 1 AS n")
+    at.run()
+    assert not at.exception and not at.error
 
 
 def test_a_source_and_the_join(tmp_path):

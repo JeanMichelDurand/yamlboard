@@ -24,10 +24,12 @@ The limit is for each query, not for a page: a report runs several. It applies o
 
 In place of the result, the reader sees:
 
-> The database could not run this report: stopped after 30 s, the time limit of this datasource (`timeout` in
-> datasources.yml): a shorter period or more filters may make it faster
+> The database could not run this report: stopped after 30 s, the longest a query may take here: a
+> shorter period or more filters may make it faster
 
-A command fails as it does for any query the database refuses, with the same exit code. The [run log](run-log.md) has the
+The failure is not cached: the next visit runs the query again. A command fails as it does for any query the database
+refuses, with the same exit code, and its message says where the limit is set. An alert's check counts as failed: what
+its channels were last told stays as it is. The [run log](run-log.md) has the
 query, under its run id, and what the database said.
 
 ## What each database does

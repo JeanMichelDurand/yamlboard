@@ -53,12 +53,15 @@ class SourceSetupError(SourceError):
     """A source whose connection cannot be made as written: a ``${VAR}`` with no value, a bad URL, a missing driver."""
 
 
+_WHERE_SET = f" (`timeout` in {DATASOURCES_FILE})"  # for whoever writes the report, not for its readers
+
+
 class TimeLimit(SQLAlchemyError):
     """A statement stopped at its datasource's ``timeout``."""
 
     def __init__(self, seconds: int) -> None:
-        super().__init__(f"stopped after {seconds} s, the time limit of this datasource (`timeout` in "
-                         f"{DATASOURCES_FILE}): a shorter period or more filters may make it faster")
+        super().__init__(f"stopped after {seconds} s, the longest a query may take here{_WHERE_SET}: a shorter period "
+                         "or more filters may make it faster")
         self.seconds = seconds
 
     def __reduce__(self) -> tuple[Any, ...]:
@@ -475,6 +478,11 @@ def error_text(e: BaseException) -> str:
     return text_.splitlines()[0] if text_ else type(e).__name__
 
 
+def reader_text(e: BaseException) -> str:
+    """``error_text`` as the board shows it: a time limit without where it is set."""
+    return error_text(e).replace(_WHERE_SET, "")
+
+
 def _url_dialect(url: str) -> Dialect | None:
     """The dialect of a datasource, read from its URL (nothing connects)."""
     try:
@@ -528,13 +536,22 @@ def limit_statements(engine: Engine, seconds: int) -> None:
 @contextmanager
 def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
     """The statements of the block, stopped at the engine's limit, if it has one: ``TimeLimit``. The time is the
-    block's: not the wait for another statement (``_ONE_AT_A_TIME``), nor the connection's opening."""
+    block's: not the wait for another statement (``_ONE_AT_A_TIME``), nor the connection's opening.
+
+    A connection that was stopped is closed, not pooled: it may be unusable, and an interrupt that came just after its
+    statement ended would stop its next one."""
     if not (seconds := _LIMITS.get(con.engine)):
         yield
         return
-    timer = None
+    timer, stopped = None, threading.Event()
     if dialect.interrupts:
-        timer = threading.Timer(seconds, con.connection.dbapi_connection.interrupt)  # type: ignore[union-attr]
+        interrupt = con.connection.dbapi_connection.interrupt  # type: ignore[union-attr]
+
+        def stop() -> None:
+            stopped.set()
+            interrupt()
+
+        timer = threading.Timer(seconds, stop)
         timer.daemon = True
         timer.start()
     start = time.perf_counter()
@@ -553,11 +570,14 @@ def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
                 dialect.timeout_codes and not any(c in said for c in dialect.timeout_codes)):
             raise
         log.info("the database said: %s", redact(str(cause)))
+        stopped.set()
         raise TimeLimit(seconds) from None
     finally:
         if timer:
             timer.cancel()
-            timer.join()  # one that is interrupting: the connection's next statement is not its own
+            timer.join()  # one that is interrupting
+        if stopped.is_set():
+            con.invalidate()
 
 
 def deadline(engine: Engine) -> Callable[[], None]:
