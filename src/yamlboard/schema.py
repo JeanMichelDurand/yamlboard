@@ -1251,6 +1251,9 @@ class Report(_Model):
                 problems += _rule_problems(r, by_name)
 
         problems += _source_problems(self.sources)
+        for n, s in self.sources.items():   # the request would get the day, and the SQL the reader's value
+            if both := sorted(params & set(s.request.dates if s.request else ())):
+                problems.append(f"sources.{n}.request.dates: {both[0]!r} is a parameter of the report too: give the date another name")
         used = {b for b in sql_binds(self.sql).union(*(s.binds for s in self.sources.values()))
                 if not b.startswith(READER_PREFIX)}
         for where, sql in (("", self.sql), *((f"sources.{n}: ", s.sql or "") for n, s in self.sources.items())):

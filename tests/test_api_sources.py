@@ -497,6 +497,13 @@ def test_a_wrong_day_says_what_is_wrong(folder, dates, message):
     assert message in Workspace.open(folder).errors[str(folder / "tickets.yml")]
 
 
+def test_a_day_has_not_the_name_of_a_parameter(folder):
+    """The request would get today, and the SQL the reader's value."""
+    write(folder, sql="select * from t where opened >= :since", parameters=[{"name": "since", "type": "date"}],
+          request={**REQUEST, "query": {"since": ":since"}, "dates": {"since": "today"}})
+    assert "sources.t.request.dates: 'since' is a parameter of the report too" in Workspace.open(folder).errors[str(folder / "tickets.yml")]
+
+
 def test_check_of_a_report_of_reader_values_asks_nothing(folder, server):
     write(folder, request=OWN)
     assert cli.main(["check", str(folder)]) == 0

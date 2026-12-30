@@ -105,7 +105,8 @@ request:
 ```
 
 `today`, `today-180d` or `today+7d` is a day in UTC. With ` 00:00`, as `today-180d 00:00`, it is a timestamp, written as `timestamps`
-says: `2026-07-03T00:00:00Z`. The name is then used as a parameter is, and is not one of the report's. The rows are asked for again
+says: `2026-07-03T00:00:00Z`. The name is then used as a parameter is, and is not one of the report's: a report
+with a parameter of the same name is refused. The rows are asked for again
 when the day changes.
 
 ### Columns
