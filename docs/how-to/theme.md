@@ -105,6 +105,40 @@ the text, the captions, the primary colour and the links, on the background and 
 the background; `states`, on the tint a message is written on; and that the two ends of `scale` differ. Not checked: your
 logo, `borders`, a colour set in a report, and whether two chart colours can be told apart.
 
+## A board for each client
+
+A board has one theme. For clients who each want their own look, run a board for each: its own process, on its own folder.
+
+```bash
+yamlboard run clients/north --server.port 8601 --server.baseUrlPath north
+yamlboard run clients/south --server.port 8602 --server.baseUrlPath south
+```
+
+| Each board has its own | They can share |
+|---|---|
+| Folder of reports, with its `theme.yml`, `access.yml` and `datasources.yml` | The machine and the installation of yamlboard |
+| Port, and host name or path | The proxy in front of them |
+| [Storage](storage.md) (`--store`) and log directory | Report packs, each copied into the folders that use it |
+| `.streamlit/secrets.toml`, with its own `cookie_secret`: start each board from its own directory | The sign-in provider, with a client id for each board |
+
+Give each board its own host name if you can: `north.example.com`, `south.example.com`. Otherwise, for a reader of two boards
+(tried in Chromium with Streamlit 1.64):
+
+| On one host name | The sign-in |
+|---|---|
+| Two paths (`/north`, `/south`) | Each board keeps its own: a reader stays signed in on both. `redirect_uri` has the path: `https://example.com/north/oauth2callback` |
+| Two ports, no path | One cookie for both: signing in on one board signs the reader out of the other |
+
+Two paths of one host name also share what the browser keeps of the boards, such as the filters of a saved view: host names
+do not.
+
+**Memory.** A board that nobody has opened takes about 290 MB, and about 520 MB with one reader or ten (Linux, Python 3.13,
+the sales example on DuckDB; the shared parts of the two processes of a board are counted twice). Query results kept in the
+[cache](cache.md) come on top.
+
+**A DuckDB file** that two boards query at once gives one of them an error, unless both open it
+[read-only](duckdb.md).
+
 ## What it does not do
 
 - No address for an image: each reader's browser would call that host. The files stay in the folder of `theme.yml` or

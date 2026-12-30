@@ -8,6 +8,7 @@
   and a help link at the foot of the sidebar. Without these keys nothing changes. See `docs/how-to/theme.md`.
 - **A page to check a theme.** `yamlboard theme FOLDER` shows every control, message, table and chart in the folder's theme, on
   made-up data, with the list of its contrasts. See `docs/how-to/theme.md`.
+- Guide: a board for each client, each with its theme, its sign-in and its storage. See `docs/how-to/theme.md`.
 
 ## 1.13.0 (2026-12-30)
 
