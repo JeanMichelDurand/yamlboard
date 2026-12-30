@@ -114,9 +114,13 @@ def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Me
     """Why a page draws no chart: it would add up a measure whose results do not add up (``query.adds_up``)."""
     if not (m := q.adds_up(report, kind, _measures(measures), color is not None, fmt)):
         return None
+    label = measure_label(report, m)
+    if q.own_area(kind, _measures(measures), color is not None, fmt):
+        return (f"The {label} is split and drawn as an area, which adds up its parts, and it cannot be added up: pick "
+                f"{'' if kind.stacked else 'a column or '}a line for it.")
     shape = {ChartType.PIE: "A pie", ChartType.DONUT: "A donut", ChartType.AREA: "A split area chart"}.get(
         kind, "A percent chart" if kind in PERCENT else "A stacked chart")
-    return (f"{shape} adds up its parts, and the {measure_label(report, m)} cannot be added up: pick a column, a bar or a "
+    return (f"{shape} adds up its parts, and the {label} cannot be added up: pick a column, a bar or a "
             "line chart.")
 
 
@@ -194,11 +198,6 @@ def keeps_split(kind: ChartType, measures: Sequence[q.Measure], color: str | Non
     return color is not None and several(kind, measures) and not kind.cards
 
 
-def split_kind(kind: ChartType, first: ChartType | None) -> ChartType:
-    """The chart of the split measure: ``kind``, unless that measure has a chart of its own of another family."""
-    return kind if first is None or kind not in COMBO or family(kind) is first else first
-
-
 def legend(df: pd.DataFrame, kind: ChartType, report: Report, x: str, color: str | None = None,
            x_grain: Grain | None = None, color_grain: Grain | None = None,
            measures: Sequence[q.Measure] = ()) -> tuple[str | None, list[str]]:
@@ -254,7 +253,7 @@ def marks(kind: ChartType, measures: Sequence[q.Measure], fmt: ChartFormat | Non
     fmt = fmt or ChartFormat()
     if color is not None:
         first, *others = measures
-        return {first.alias: family(split_kind(kind, fmt.chart_of(first.alias))),
+        return {first.alias: family(q.split_kind(kind, fmt.chart_of(first.alias))),
                 **{m.alias: ChartType.AREA if fmt.chart_of(m.alias) is ChartType.AREA else ChartType.LINE for m in others}}
     return {m.alias: family(kind, fmt.chart_of(m.alias)) for m in measures}
 
@@ -267,7 +266,7 @@ def selections(kind: ChartType, x: str, color: str | None,
     nothing else picks (a measure is no filter); with a split too (``keeps_split``), the split measure picks as it does
     alone, and a point of the others its row group."""
     if drawn and color:
-        return selections(split_kind(kind, next(iter(drawn.values()))), x, color) | {ROW_CLICK: [x]}
+        return selections(q.split_kind(kind, next(iter(drawn.values()))), x, color) | {ROW_CLICK: [x]}
     if drawn:
         return {CLICK: [x]} if any(m in (ChartType.COLUMN, ChartType.BAR) for m in drawn.values()) else {}
     color = None if kind.one_dimension else color
@@ -790,7 +789,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     for the other. A line's points, drawn on a short one, take the clicks: a line itself tells no row group."""
     first, *others = measures
     drawn = marks(kind, measures, fmt, color)
-    kind = split_kind(kind, drawn[first.alias])
+    kind = q.split_kind(kind, drawn[first.alias])
     fields, banded, across = report.field_map, kind in BANDED, kind in BARS
     sides = split_sides(kind, measures, fmt)
     titles = split_titles(kind, report, measures, sides)
@@ -803,6 +802,12 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     measured = "x" if across else "y"
     split.encoding[measured].title = titles[sides[first.alias]]
     split = split.properties(name="yb_pick")
+    # Vega-Lite lets the pointer through an area only in a chart that has a selection: a dashboard's gets one that hears
+    # nothing, and no hand over parts that take no click.
+    through = not selectable and ChartType.AREA in [drawn[m.alias] for m in others]
+    if through:
+        mark = {"type": split.mark} if isinstance(split.mark, str) else split.mark.to_dict()
+        split.mark = alt.MarkDef(**mark | {"cursor": "default"})
 
     data = df[[x, *names]].drop_duplicates(x)
     if fields[x].type.temporal and banded and x_grain:
@@ -822,16 +827,18 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         axis = fmt.axis(side)
         rows = data[[x, m.alias]].assign(**{WHOLE_ROW: name}, **({m.alias: _positive(data[m.alias])} if axis.log else {}))
         value = (alt.X if across else alt.Y)(f"{m.alias}:Q", title=titles[side], stack=None, **_value(axis, False))
-        base = alt.Chart(rows).encode(**({"x": value, "y": category} if across else {"x": category, "y": value}), tooltip=[
-            alt.Tooltip(category.shorthand, title=fields[x].title), alt.Tooltip(f"{m.alias}:Q", title=name, format=",.12~g")])
+        base = alt.Chart(rows).encode(**({"x": value, "y": category} if across else {"x": category, "y": value}))
+        tooltip = [alt.Tooltip(category.shorthand, title=fields[x].title),
+                   alt.Tooltip(f"{m.alias}:Q", title=name, format=",.12~g")]
         opts = _mark(drawn[m.alias], fmt.empty, axis)
         orient = {"orient": "horizontal"} if across else {}
         if drawn[m.alias] is ChartType.AREA:
+            # No tooltip: Vega-Lite then lets the pointer through to the parts under it. Its line and points have one.
             layers[side].append(base.mark_area(color=hues[name], opacity=0.25, **opts, **orient))
         layers[side].append(base.mark_line(strokeWidth=2.5, **opts, **orient).encode(
-            stroke=alt.Stroke(f"{WHOLE_ROW}:N", scale=scale, legend=stroke_legend)))
+            stroke=alt.Stroke(f"{WHOLE_ROW}:N", scale=scale, legend=stroke_legend), tooltip=tooltip))
         layers[side].append(base.mark_point(filled=True, color=hues[name], size=45, opacity=1 if len(data) < 60 else 0,
-                                            **{k: v for k, v in opts.items() if k == "clip"}).properties(name="yb_row"))
+                                            **{k: v for k, v in opts.items() if k == "clip"}).encode(tooltip=tooltip).properties(name="yb_row"))
     if under is AxisSide.SECONDARY:  # Vega-Lite puts the first axis on the left, with the grid: each keeps its place
         for side, group in layers.items():
             main = side is AxisSide.PRIMARY
@@ -860,6 +867,9 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
                 "clear": False, "on": f"click[{ours} && event.item.mark.marktype === 'symbol']" if n == ROW_CLICK
                 else f"click[!({ours})]"})))
             for n, fs in selections(kind, x, color, drawn).items()]
+    elif through:
+        out.params = [alt.TopLevelSelectionParameter(
+            name="through", views=views["yb_pick"][:1], select=alt.PointSelectionConfig(type="point", on="click[false]"))]
     return out
 
 

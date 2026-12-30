@@ -244,7 +244,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     split value and a line a measure."""
     first, *others = measures
     drawn = charts.marks(kind, measures, fmt, color)
-    kind = charts.split_kind(kind, drawn[first.alias])
+    kind = q.split_kind(kind, drawn[first.alias])
     across = kind in charts.BARS
     sides = charts.split_sides(kind, measures, fmt)
     titles = charts.split_titles(kind, report, measures, sides)
