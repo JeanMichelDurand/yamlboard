@@ -1421,7 +1421,7 @@ def shared_sources(shared: sn.Shared) -> dict[str, SourceDef]:
             raise SharedSourcesError(f"{path}: {'; '.join(problems)}")
         shared.read = found
         return found
-    except FileNotFoundError as e:
+    except (FileNotFoundError, NotADirectoryError) as e:
         raise ReportError(f"sources: shared reads {sn.SOURCES}, and there is none in {path.parents[1]}") from e
 
 

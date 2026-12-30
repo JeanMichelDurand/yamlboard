@@ -17,6 +17,14 @@ def test_validate_reports_errors(tmp_path, capsys):
     assert "grains need a date" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["validate", "check", "test"])
+def test_a_file_in_place_of_the_folder_is_said(command, tmp_path, capsys):
+    """Nothing was checked: not a crash, and not a success without a word."""
+    (tmp_path / "bad.yml").write_text("id: x\n")
+    assert main([command, str(tmp_path / "bad.yml")]) == 0   # as in 1.10.0: a script that does it keeps running
+    assert "bad.yml is a file, not a folder of reports: nothing was checked" in capsys.readouterr().err
+
+
 def test_sql(capsys):
     assert main(["sql", str(EXAMPLES / "sales.yml"), "-p", "start=2026-01-01", "-p", "end=2026-06-30",
                  "--dialect", "postgresql"]) == 0

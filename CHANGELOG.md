@@ -73,6 +73,8 @@
   `docs/how-to/verify-release.md`. The wheel and the source archive are attached to the GitHub release again.
 
 ### Fixed
+- `yamlboard validate`, `check` and `test` say that nothing was checked when they are given a report's file in place of its
+  folder. They ended with no error and no word.
 - On a board with rights, a dashboard's filters and colours on a field that only charts hidden from the reader have are
   hidden too: they named the field and its values.
 - A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is

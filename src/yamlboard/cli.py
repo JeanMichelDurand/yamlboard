@@ -979,6 +979,8 @@ def main(argv: list[str] | None = None) -> int:
         return _dev(args, extra)
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
+    if args.command in ("validate", "check", "test") and Path(args.reports).is_file():
+        print(f"warn   {args.reports} is a file, not a folder of reports: nothing was checked. Give its folder", file=sys.stderr)
     if args.command == "init":
         from yamlboard import init_cmd
 
