@@ -1,0 +1,68 @@
+"""packaging/make_packages.py: the conda recipe and the winget manifests of a release, from its files."""
+
+import hashlib
+import importlib.util
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("make_packages", ROOT / "packaging" / "make_packages.py")
+packages = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(packages)
+
+
+@pytest.fixture
+def release(tmp_path):
+    files = tmp_path / "release"
+    files.mkdir()
+    (files / "yamlboard-9.8.7.tar.gz").write_bytes(b"not really an sdist")
+    (files / "yamlboard-windows-x86_64.exe").write_bytes(b"MZ not really an executable")
+    return files
+
+
+def make(release, *more) -> Path:
+    out = release.parent / "out"
+    assert packages.main(["--version", "9.8.7", "--files", str(release), "--out", str(out), *more]) == 0
+    return out
+
+
+def test_the_recipe_and_the_manifests_have_the_release_s_version_and_sha256(release, capsys):
+    out = make(release)
+    text = (out / "conda" / "recipe.yaml").read_text("utf-8")
+    recipe = yaml.safe_load(text)
+    sdist, exe = (hashlib.sha256((release / n).read_bytes()).hexdigest() for n in ("yamlboard-9.8.7.tar.gz", "yamlboard-windows-x86_64.exe"))
+    assert recipe["context"]["version"] == "9.8.7" and recipe["source"]["sha256"] == sdist
+    assert not re.search(r"@[A-Z_0-9]+@", text)   # nothing left to fill in
+    [installer] = (out / "winget").rglob("9.8.7/*.installer.yaml")
+    assert yaml.safe_load(installer.read_text("utf-8"))["Installers"][0]["InstallerSha256"] == exe.upper()
+    said = capsys.readouterr()
+    assert sdist in said.out and exe in said.out and "git checkout v9.8.7 first" in said.err
+
+
+def test_the_recipe_has_the_dependencies_and_the_command_of_pyproject(release):
+    recipe = yaml.safe_load((make(release, "--only", "conda") / "conda" / "recipe.yaml").read_text("utf-8"))
+    run = recipe["requirements"]["run"]
+    given = packages.dependencies()
+    assert len(given) >= 11 and "duckdb>=1.5" in given
+    assert len(run) == len(given) + 1 and "python-duckdb >=1.5" in run and not any(r.startswith("duckdb ") for r in run)
+    pyproject = (ROOT / "pyproject.toml").read_text("utf-8")
+    assert recipe["build"]["python"]["entry_points"] == [re.search(r'^yamlboard = "(.*)"$', pyproject, re.MULTILINE).expand(r"yamlboard = \1")]
+    assert not (release.parent / "out" / "winget").exists()
+
+
+@pytest.mark.parametrize("requirement", ["streamlit[auth]>=1", "tomli>=2; python_version < '3.11'"])
+def test_a_dependency_that_conda_says_otherwise_stops_it(requirement):
+    with pytest.raises(SystemExit, match="write by hand"):
+        packages.conda_requirement(requirement)
+
+
+def test_a_missing_file_and_a_wrong_version_say_so(release, capsys):
+    (release / "yamlboard-9.8.7.tar.gz").unlink()
+    with pytest.raises(SystemExit, match="is not there"):
+        make(release)
+    with pytest.raises(SystemExit):
+        packages.main(["--version", "v9.8.7", "--files", str(release)])
+    assert "write it as 1.13.0" in capsys.readouterr().err
