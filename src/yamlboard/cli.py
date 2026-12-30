@@ -148,7 +148,9 @@ def _validate(args: argparse.Namespace) -> int:
         from yamlboard import strict
 
         unloaded = [f for f in map(ws.file_of, ws.errors) if f and f not in {r.path for r in ws.reports.values()}]
-        errors += strict.report_problems(dict.fromkeys([*(r.path for r in ws.reports.values()), *unloaded]))
+        said = dict(errors)  # of a file that does not load, what its own error does not say already
+        errors += [(p, x) for p, x in strict.report_problems(dict.fromkeys([*(r.path for r in ws.reports.values()), *unloaded]))
+                   if x.removeprefix(f"{p}: ") not in str(said.get(p, ""))]
         warnings += strict.missing_texts(ws.reports.values()) + strict.same_titles(ws.reports.values())
         wrong, notes, fine = strict.dashboard_problems(args.reports, ws.reports, unloaded)
         errors, warnings = errors + wrong, warnings + notes
@@ -662,9 +664,14 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
         return 2
     env["YAMLBOARD_LOG_DIR"] = str(d)
     given = _theme_given(env, extra)
+    env.pop("YAMLBOARD_THEME_SIDE", None)
     if given or env.get(THEME_VAR):
         from yamlboard import theme
 
+        # Their own background says the rest is theirs too: such a board keeps the colours it has.
+        if not env.get(THEME_VAR) and "STREAMLIT_THEME_BACKGROUND_COLOR" not in given and _theme_base(env, extra) == theme.DARK:
+            env[theme.SIDE] = theme.DARK  # all of yamlboard's colours on that side, the charts' too
+            given.discard("STREAMLIT_THEME_BASE")
         env.update(theme.variables(theme.current(env), given))
     else:
         env.update(OWN_THEME)
@@ -712,6 +719,15 @@ def _serve_metrics() -> int:
         print(f"yamlboard run --metrics: {metrics.url(host, port)}: {e.strerror or e}: not starting", file=sys.stderr)
         return 2
     return 0
+
+
+def _theme_base(env: dict[str, str], extra: list[str]) -> str | None:
+    """``--theme.base``, the last one, else its variable."""
+    base = env.get("STREAMLIT_THEME_BASE")
+    for a, after in zip(extra, [*extra[1:], ""], strict=False):
+        if a.partition("=")[0] == "--theme.base":
+            base = a.partition("=")[2] if "=" in a else after
+    return base
 
 
 def _theme_given(env: dict[str, str], extra: list[str]) -> set[str]:
@@ -1042,6 +1058,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     above = [folder / DATASOURCES_FILE for folder in Path(args.yaml).resolve().parents] if args.yaml else []
     if found := args.datasources or next((f for f in above if f.is_file()), None):
         env["YAMLBOARD_DEV_DATASOURCES"] = str(Path(found).expanduser().resolve())
+    env.setdefault("STREAMLIT_CLIENT_TOOLBAR_MODE", "viewer")  # no Deploy button: it would publish the page, and its connection
     return _streamlit("dev.py", env, extra, args.log_dir, "yamlboard-dev.log")
 
 

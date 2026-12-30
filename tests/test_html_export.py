@@ -430,6 +430,14 @@ def test_a_dashboard_is_one_page(week, tmp_path):
     assert all(x["run_id"] and x["rows"] for x in lines)
 
 
+def test_a_dashboards_chart_says_which_filter_it_cannot_take(week):
+    (week / "whole.yml").write_text(yaml.safe_dump({**YAML, **OPEN, "id": "whole", "fields": [
+        {**f, "filterable": False} for f in YAML["fields"]], "view": {"rows": ["v"], "measures": [{"field": "*"}]}}, allow_unicode=True), encoding="utf-8")
+    dashboard(week, {"report": "r"}, {"report": "whole"}, variables=[{"field": "v", "values": ["plain"]}])
+    texts = Parsed(exported_dashboard(week)).texts
+    assert sum("Not filtered by V <b>" in t for t in texts) == 1
+
+
 def test_a_dashboard_by_its_file(week):
     assert "Second" in exported_dashboard(week, name="week.json")
 

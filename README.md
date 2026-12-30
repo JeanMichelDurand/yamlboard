@@ -85,6 +85,7 @@ and *Save* it as `reports/orders.yml`: the folder is made if it is not there. Th
 ```bash
 yamlboard validate reports               # checks every file
 yamlboard run reports                    # the board, on http://localhost:8501
+yamlboard run reports --edit             # the same, to change reports and lay out dashboards in the browser
 ```
 
 Anyone who can reach this machine can open that board. Add `--server.address localhost` to keep it to this machine, or ask

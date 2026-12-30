@@ -327,9 +327,9 @@ def test_a_streamlit_option_value_is_not_the_folder(monkeypatch, tmp_path):
     assert seen["cmd"][-2:] == ["--server.port", "8600"] and seen["env"]["YAMLBOARD_REPORTS"] == str(EXAMPLES)
 
 
-def test_readers_get_the_viewer_toolbar_the_dev_app_keeps_its_own(monkeypatch, tmp_path):
+def test_no_page_has_the_deploy_button(monkeypatch, tmp_path):
     """The board is for readers: Streamlit's Deploy button and developer menu are hidden ("viewer"). A deployer's
-    variable or option wins, and the dev app, the report writer's tool, keeps Streamlit's default toolbar."""
+    variable or option wins. In the dev app too: *Deploy* would publish the page and its connection."""
     from yamlboard import cli
 
     seen = {}
@@ -340,7 +340,7 @@ def test_readers_get_the_viewer_toolbar_the_dev_app_keeps_its_own(monkeypatch, t
     assert main(["run", "--log-dir", str(tmp_path)]) == 0  # the empty board too
     assert seen["env"]["STREAMLIT_CLIENT_TOOLBAR_MODE"] == "viewer"
     assert main(["dev", "--log-dir", str(tmp_path)]) == 0
-    assert "STREAMLIT_CLIENT_TOOLBAR_MODE" not in seen["env"]
+    assert seen["env"]["STREAMLIT_CLIENT_TOOLBAR_MODE"] == "viewer"
 
     monkeypatch.setenv("STREAMLIT_CLIENT_TOOLBAR_MODE", "minimal")
     assert main(["run", str(EXAMPLES / "reports"), "--log-dir", str(tmp_path)]) == 0

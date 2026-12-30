@@ -29,6 +29,11 @@
 - After a connection that fails, the dev app's sidebar shows one message: the reason, and what the pages still use.
 - A report's error no longer starts with "Value error,". `yamlboard check` prints a database's error once, and `check` and `test` leave out
   SQLAlchemy's link.
+- On a chart, Streamlit's own table and its CSV, whose columns were named `__measure` and `__value`, are gone: ours is behind the *Table* icon.
+  On the Reports page, so is its second *Full screen*. The PNG stays.
+- The detail and the *Table* of a chart show a time to the second, without `+00:00`. Files keep the exact value.
+- In the dev app, *Draft the YAML* is beside *Run*, and runs the query when it has to. The *Deploy* button is gone.
+- An empty filter of a dashboard that no chart's report allows any more is not shown to readers. The editor says why.
 
 ### Fixed
 - `yamlboard import redash` drafts a report that opens on the dates saved with a date range. It opened on the last 7 days, and `check` and
@@ -36,6 +41,12 @@
 - *Save* in the dev app makes the folder of the file when it is not there, inside the directory the app was started in. It
   failed with "No such file or directory".
 - `yamlboard --help` no longer shows raw backquotes.
+- A dashboard's address always has its name: `/dashboard` alone opened another one, once one came first in the list.
+- A dashboard's chart that cannot take one of its filters says so under its title, *Not filtered by Region*, in emails and HTML files too.
+- On a board that does not write files, the editor of a dashboard says on the page that there is no *Save*, and what to do.
+- `STREAMLIT_THEME_BASE=dark` and `--theme.base=dark` make a board without a `theme.yml` dark, charts included. It stayed light, with
+  the links of a dark page. A board that also sets its background keeps its colours.
+- Where a required key is missing, the board and `validate` name the misspelt one: *unknown key titel: did you mean title?* It took `--strict`.
 
 ## 1.14.0 (2026-12-31)
 

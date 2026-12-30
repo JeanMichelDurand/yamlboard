@@ -206,6 +206,13 @@ def shown(folder, *cells, regions=("North",), hidden=(), **more) -> list[Panel]:
     return panels(d, ws, {"regions": regions, "email": ()}, Reads())
 
 
+def test_a_chart_says_which_filter_it_cannot_take(folder):
+    path = folder / "sales.yml"
+    path.write_text(path.read_text().replace("filterable: true", "filterable: false").replace("id: sales", "id: whole"))
+    here, whole = shown(folder, {"report": "mine"}, {"report": "whole"}, variables=[{"field": "region", "values": ["North"]}])
+    assert "Not filtered" not in here.about and "Not filtered by region" in whole.about
+
+
 def test_a_chart_as_a_table_with_the_reader_s_rows(folder):
     [p] = shown(folder, {"report": "mine"})
     assert (p.title, p.header, p.rows) == ("Mine", ("region", "Sum of amount"), (("North", "8,010"),))

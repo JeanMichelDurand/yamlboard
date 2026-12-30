@@ -45,7 +45,7 @@ error  dashboards/overview.json: chart 1 (sales): sales: row 'product' is not al
 
 The messages on dashboards name fields, never the values of a filter: they can be customers, and a CI log is read widely.
 
-It needs no database. Without `--strict`, `validate` does what it always did.
+It needs no database. Without `--strict`, `validate` names a misspelt key only when a required one is missing.
 
 ## check: on a staging database
 

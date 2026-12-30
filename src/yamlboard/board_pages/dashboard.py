@@ -16,6 +16,7 @@ comes. Drawn cell after cell, the page grew one chart at a time, each waiting fo
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import uuid
 from collections.abc import Callable, Sequence
@@ -28,6 +29,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
+from streamlit.errors import StreamlitAPIException
 from streamlit.runtime.scriptrunner import ScriptRunContext, add_script_run_ctx, get_script_run_ctx
 
 from yamlboard import (
@@ -202,11 +204,28 @@ with st.sidebar:  # not shown in a frame
     if kept_down:
         st.caption(tr(":material/cloud_off: {why} Personal and shared dashboards are not listed.", why=kept_down))
     options = [*by_label, *kept_by_name] + ([UPLOADED] if opened else [])
+    # Whether the draft can be saved: in the storage, or in a file. Else it is downloaded.
+    writes = draft is not None and (drafts.keeper(draft) is not None or editing.enabled())
     if draft:
-        st.caption(tr("Editing a dashboard: save it or close it to open another one."))
-    choice = named if FRAMED else None if draft else st.selectbox(tr("Dashboard"), options, key="dashboard", bind="query-params",
-                          format_func=lambda o: tr("{name} (not saved)", name=opened.name) if o == UPLOADED and opened else o,
-                          placeholder=tr("No dashboard yet")) if options else None
+        st.caption(tr("Editing a dashboard: save it or close it to open another one.") if writes else
+                   tr("Editing a dashboard: download it or close it to open another one."))
+
+    def listed(o: str) -> str:
+        return tr("{name} (not saved)", name=opened.name) if o == UPLOADED and opened else o
+
+    if options and not draft and not FRAMED and state.get("dashboard") not in options and (
+            st.query_params.get("dashboard") not in map(listed, options)):
+        state["dashboard"] = options[0]
+        with contextlib.suppress(StreamlitAPIException):  # already the list's to write: it does, as its choice changes
+            gone = "dashboard" in st.query_params
+            st.query_params["dashboard"] = listed(options[0])
+            if gone:  # the list reads the address as it was when the run began, and would clear the name it does not know
+                st.rerun()
+    # No option is the default: Streamlit leaves a default out of the address, which would open another dashboard once one
+    # comes before it in the list.
+    choice = named if FRAMED else None if draft else st.selectbox(
+        tr("Dashboard"), options, None, key="dashboard", bind="query-params", format_func=listed) if options else None
+    st.html('<style>.st-key-dashboard button[aria-label="Clear value"] { display: none; }</style>')  # there is always one open
 stored = draft.kept if draft else None  # the storage's dashboard on screen, as it was read
 unread = ""
 if choice in kept_by_name:
@@ -576,13 +595,7 @@ if draft and draft.left_out:
 
 def filter_fields() -> dict[str, str]:
     """The fields a variable can be on: those a chart's report filters on, by name, with their label."""
-    out: dict[str, str] = {}
-    for c in by_key.values():
-        if (report := cell_report(c)) is not None:
-            for f in report.field_map.values():
-                if f.filterable:
-                    out.setdefault(f.name, f.title)
-    return out
+    return dashboards.filter_titles(r for c in by_key.values() if (r := cell_report(c)) is not None)
 
 
 def values_of(name: str) -> list[Any]:
@@ -778,6 +791,7 @@ BESIDE = """<style>@media (min-width: 641px) { [data-testid="stColumn"]:has(> di
   position: sticky; top: 4rem; align-self: flex-start; max-height: calc(100vh - 5rem); overflow-y: auto; } }</style>"""
 
 if draft:
+    cannot = st.container()  # why there is no Save
     edit_head = st.container(horizontal=True, vertical_alignment="bottom", gap="small")
     state.setdefault(P + "name", dashboard.name)
     state.setdefault(P + "description", dashboard.description)
@@ -804,7 +818,7 @@ if draft:
             st.markdown(tr("Your changes are not saved. The dashboard goes back to what it was."))
             st.button(tr("Yes, discard them"), key="dashboard:discard", on_click=forget, type="primary")
     to_store = drafts.keeper(draft) is not None
-    if to_store or editing.enabled():
+    if writes:
         where = (tr("Writes the dashboard's file, in the reports folder") if not to_store else
                  tr("Everyone who has this shared dashboard sees the change") if stored and stored.entry.shared else
                  tr("Kept in your dashboards: only you see it"))
@@ -814,9 +828,10 @@ if draft:
         save_slot.download_button(tr("Download"), as_shown(), f"{state[P + 'name'] or dashboard.name}.json",
                                   "application/json", on_click="ignore", type="primary", key="dashboard:write",
                                   icon=":material/download:", disabled=not ready,
-                                  help=tr("This board does not write files: put this one in `{folder}/`, in the reports "
-                                          "folder, to list it here (or start it with `yamlboard run REPORTS --edit`).", folder=dashboards_dir().name)
-                                  + LEFT_OUT)
+                                  help=tr("Download this dashboard") + "." + LEFT_OUT)
+        cannot.info(tr("This board does not write files, so there is no *Save*. Download the dashboard, then put its file in "
+                       "`{folder}/`, in the reports folder, to list it here. Or start the board with `yamlboard run REPORTS "
+                       "--edit`, which saves it.", folder=dashboards_dir().name), icon=":material/download:")
     if why := state.get("dashboard_conflict"):
         with conflict.container(border=True):
             st.warning(tr("Not saved: {why}. Your changes are still here.", why=why), icon=":material/sync_problem:")
@@ -843,7 +858,13 @@ if state[P + "period"] == CUSTOM:
 bar.selectbox(tr("Grain"), [UNSET, *Grain], key=P + "grain", width=150, **KEEP,
               format_func=lambda g: grain_name(g, tr("Each chart's own")),
               help=tr("Of every chart's date fields, but those with a grain of their own (:material/tune:)."))
+unused = [f for f in state[P + "vars"] if f not in fields]  # a filter that no chart's report allows any more
+if draft and unused:
+    st.caption(tr(":material/filter_alt_off: Not shown to readers, as no chart's report can be filtered on it: {fields}. Remove it from "
+                  "*Dashboard filters*, or make the field `filterable` in a report.", fields=plain(", ".join(unused))))
 for name in state[P + "vars"]:
+    if name in unused:  # it would filter nothing; a chart says so when the file gives it a value
+        continue
     with shown_errors():
         if is_date(name):
             state.setdefault(P + f"var:{name}", ())
@@ -917,7 +938,7 @@ def frame(cell: Cell) -> Pending | None:
         st.markdown(f"**{plain(title_of(cell))}**")
         st.warning(plain(cell.error or tr("No report {report}.", report=repr(cell.report))), icon=":material/warning:")
         return None
-    plan = dashboards.plan(cell, report, own(cell).over(shared()), variables(), hues)
+    plan = dashboards.plan(cell, report, own(cell).over(shared()), variables(), hues, fields)
     try:
         params = q.coerce_parameters(report, plan.raw_params, reader_values())
     except (q.InvalidParameters, q.NotAllowed) as e:
@@ -938,7 +959,7 @@ def frame(cell: Cell) -> Pending | None:
     text = header.container(gap=None)
     text.markdown(f"**{plain(title_of(cell))}**")
     filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
-    said = plain(" · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *filtered) if x))
+    said = plain(" · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *filtered, dashboards.not_filtered(plan)) if x))
     line = text.empty()  # written again with when its rows were read, once they are there (``draw``)
     line.caption(said)
     icons = header.container(horizontal=True, width="content", gap="small")
@@ -947,9 +968,9 @@ def frame(cell: Cell) -> Pending | None:
     if plan.skipped:
         icons.badge(tr("{n} skipped", n=len(plan.skipped)), icon=":material/warning:", color="orange",
                     help=tr("Skipped, the report no longer allows it:") + "\n" + "\n".join(f"- {plain(s)}" for s in plan.skipped))
-    if plan.unapplied:
-        icons.badge(tr("{n} not applied", n=len(plan.unapplied)), icon=":material/info:", color="gray",
-                    help=tr("The dashboard's, not taken by this chart:") + "\n" + "\n".join(f"- {plain(s)}" for s in plan.unapplied))
+    if others := [s for s in plan.unapplied if s not in plan.unfiltered]:  # those are written under the title
+        icons.badge(tr("{n} not applied", n=len(others)), icon=":material/info:", color="gray",
+                    help=tr("The dashboard's, not taken by this chart:") + "\n" + "\n".join(f"- {plain(s)}" for s in others))
     mine = own(cell).to_dict(typed=True)
     if not draft:
         with icons.popover(ui.icon("tune", tr("This chart's settings")), type="tertiary",

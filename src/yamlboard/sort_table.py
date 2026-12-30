@@ -13,9 +13,10 @@ A custom component (Streamlit's v2), inline, no JavaScript library.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -218,8 +219,9 @@ def _cell(v: Any, number: NumberFormat | None, integer: bool, fm: Formats = PLAI
     day is written."""
     if v is None or (pd.api.types.is_scalar(v) and pd.isna(v)):
         return None
-    if isinstance(v, pd.Timestamp):
-        return fm.say(v.isoformat(sep=" "))
+    if isinstance(v, datetime):  # to the second, a file has the rest; no offset where all is in UTC
+        offset = "" if v.tzinfo is None or str(v.tzinfo) == "UTC" else re.sub(r"^.*T[\d:.]+", "", v.isoformat())
+        return fm.say(v.replace(tzinfo=None).isoformat(sep=" ", timespec="seconds") + offset)
     if isinstance(v, date):
         return fm.say(str(v))
     v = v.item() if hasattr(v, "item") else v

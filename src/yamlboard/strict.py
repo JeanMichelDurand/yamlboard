@@ -14,7 +14,7 @@ No message quotes a value of a filter, a colour or a share line: it can be a cus
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from difflib import get_close_matches
 from pathlib import Path
@@ -72,6 +72,27 @@ def unknown_keys(data: Any, node: Any, defs: Mapping[str, Any], where: str = "")
                 yield from unknown_keys(v, {"anyOf": known.get(k, free)}, defs, f"{where}{k}.")
             elif known:  # else the schema says nothing of this mapping's keys
                 yield _unknown(k, known, where)
+
+
+def misspelt(data: Any, places: Iterable[Sequence[Any]], model: str = "") -> Iterator[str]:
+    """What to say of the unknown keys that look like a known one, at the ``places`` of ``data`` where a key is missing: a report,
+    or the ``model`` it holds. For a file that is refused already: without ``--strict``, one that loads says nothing of them."""
+    schema = report_schema.build()
+    defs = schema.get("$defs", {})
+    for place in dict.fromkeys(map(tuple, places)):
+        shapes, held = list(_shapes(defs[model] if model else schema, defs)), data
+        for step in place:
+            nodes = [s["items"] for s in shapes if "items" in s] if isinstance(step, int) else [
+                found for s in shapes if (found := s.get("properties", {}).get(step, s.get("additionalProperties")))]
+            shapes = list(_shapes({"anyOf": nodes}, defs))
+            try:
+                held = held[step]
+            except (LookupError, TypeError):  # a name of pydantic's own in the place, not a key of the file
+                held = None
+        known = {k for s in shapes for k in s.get("properties", {})}
+        for k in held if isinstance(held, dict) else ():
+            if k not in known and k not in report_schema._INTERNAL and (near := get_close_matches(str(k), known - set(held), n=1)):
+                yield f"unknown key {''.join(f'{x}.' for x in place)}{yaml_text.key(k)}: did you mean {near[0]}?"
 
 
 def _twice(text: str) -> Iterator[str]:

@@ -23,10 +23,20 @@ NO_CSV_BUTTON = """<style>
 </style>"""
 
 
+# Beside our own *Full screen*, which leaves the title and the downloads around the chart.
+NO_FULL_SCREEN = """<style>
+[data-testid="stElementToolbarButton"]:has(button[aria-label="Fullscreen"]),
+.modebar-btn[data-title="Fullscreen"] { display: none !important; }
+</style>"""
+
+
 # A button that shows an icon alone still has a name: Streamlit reads out the icon's own ("filter_alt icon", 1.64.0) and
 # a tooltip is no name. ``icon`` writes the name after it in italics, which no other button uses, and this hides it from
 # the eye only; without the rule, the name shows.
+# Streamlit's own table of a Vega-Lite chart, and its CSV, have the columns the chart is drawn with (``__measure``): ours is behind
+# the *Table* icon. Its other buttons stay: the PNG, the specification, and the full screen of a dashboard's chart.
 NAME_CSS = """<style>
+[data-testid="stElementToolbarButton"]:has(button[aria-label="Show data"]) { display: none; }
 button [data-testid="stMarkdownContainer"] p > em { position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
 .yb-table { max-height: 24rem; overflow: auto; }

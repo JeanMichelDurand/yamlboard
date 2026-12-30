@@ -835,6 +835,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                    f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
                                    key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
         if view:  # rerun the whole page, from the detail's fragment too
+            st.html(ui.NO_FULL_SCREEN)
             full = st.session_state.get(focus_key) == view
             if icons.button(ui.icon("fullscreen_exit", tr("Leave full screen")) if full else ui.icon("fullscreen", tr("Full screen")), key=f"{rid}:focus:{name}",
                             help=tr("Leave full screen") if full else known(FOCUS_HELP[view]), type="tertiary"):
