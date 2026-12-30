@@ -7,7 +7,7 @@ description: "Rill is BI as code on fast engines such as DuckDB and ClickHouse, 
 
 [Rill](https://github.com/rilldata/rill/blob/main/README.md) is BI as code: SQL models, metrics and dashboards in SQL and YAML files, on
 engines made for analysis such as DuckDB and ClickHouse. Its [explore dashboards](https://github.com/rilldata/rill/blob/main/docs/docs/developers/build/dashboards/explore.md) let people
-slice, filter and compare the measures and dimensions that you defined: the same idea as yamlboard's reports.
+slice, filter and compare the measures and dimensions that you defined, and [pivot them](https://github.com/rilldata/rill/blob/main/docs/docs/guide/dashboards/explore/pivot.md): the same idea as yamlboard's reports.
 
 Read on 2026-12-30, in its public repository: each statement links the file it comes from. Tools change: check before you decide.
 
@@ -30,4 +30,4 @@ Read on 2026-12-30, in its public repository: each statement links the file it c
 
 - The data must stay on your servers, and so must the board.
 - Your reports read the database you already have, Oracle, SQL Server or PostgreSQL say, with nothing to copy.
-- You need a pivot on rows and columns, a [Gantt chart, a map or a graph](../concepts/views.md) from the same short file.
+- You need a [Gantt chart, a map or a graph](../concepts/views.md) from the same short file.

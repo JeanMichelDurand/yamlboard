@@ -14,7 +14,7 @@ when the other tool is the better choice. The tools change; check them before yo
 |---|---|---|---|
 | **yamlboard** | A YAML file per report: SQL, and per column what a reader may filter, group, bucket by time or aggregate | Readers, on the fields the YAML allows | A Streamlit board; queries run in your database |
 | [Metabase](metabase.md) | Questions and dashboards in its web interface, graphical or SQL | People using its query builder or SQL, within its permissions | A web application |
-| [Apache Superset](superset.md) | Charts and dashboards in its web interface, no-code or SQL | People building charts, within their roles | A web application |
+| [Apache Superset](superset.md) | Charts and dashboards in its web interface, no-code or SQL | People building charts, within their roles, and readers of the dashboards, with their filters | A web application |
 | [Lightdash](lightdash.md) | Metrics and dimensions, in dbt or its own YAML | People picking metrics and dimensions | A web application, hosted or your own |
 | [Grafana](grafana.md) | Panels in its web interface, or as code | Readers of the dashboards, with their variables | A web application for monitoring |
 | [Rill](rill.md) | SQL models, metrics and dashboards in YAML | Readers slicing those metrics | A local tool, and a hosted service to share |

@@ -22,7 +22,7 @@ Read on 2026-12-30, in its public repository: each statement links the file it c
 ## Choose Evidence when
 
 - You write the analysis as a story: text, charts and tables in a layout you control.
-- Readers need to read the result, not to explore it.
+- Readers mostly read the result.
 - You want a hosted service with an editor, scheduled reports and an AI agent.
 
 ## Choose yamlboard when
