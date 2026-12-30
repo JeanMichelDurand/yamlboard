@@ -7,6 +7,9 @@
   Excel export, a SQL query or another report: the same rows and totals, or the list of differences. It says what it did not compare, and never
   *same* for a result cut by a row limit. Exit code 0, 1, 2 or 3 for CI, and `--audit` as in
   `export`. The days and weeks are those of `board.yml`. See `docs/how-to/compare-reports.md`.
+- **Guides to move from Power BI, Tableau, Superset, and an in-house Dash or Streamlit app**: what to collect, one question to one report, the filters,
+  the charts and the rights, what does not carry over, the comparison, and turning the old tool off. The assistants' instructions
+  (`yamlboard assistant`) have the same text. No tool translates DAX or Tableau's calculations: they are rewritten in SQL. See `docs/how-to/migrate.md`.
 
 ## 1.14.0 (2026-12-31)
 

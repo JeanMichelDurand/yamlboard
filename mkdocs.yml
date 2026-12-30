@@ -77,6 +77,11 @@ nav:
   - How-to guides:
       - Start a project: how-to/new-project.md
       - Import from Metabase or Redash: how-to/import.md
+      - Move from another BI tool: how-to/migrate.md
+      - Move from Power BI: how-to/migrate-power-bi.md
+      - Move from Tableau: how-to/migrate-tableau.md
+      - Move from Superset: how-to/migrate-superset.md
+      - Move from a Dash or Streamlit app: how-to/migrate-python-app.md
       - Compare with the old report: how-to/compare-reports.md
       - Write reports with an AI assistant: how-to/ai-assistants.md
       - DuckDB and files: how-to/duckdb.md

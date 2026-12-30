@@ -74,7 +74,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/report_editor.py`, `report_forms.py`, `yaml_edit.py` | *Edit* and *New report* of `run --edit`: the dialog; what its forms write and the tab a mistake belongs to; a YAML text changed in place, its comments kept. The last two know no Streamlit |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
 | `src/yamlboard/init_cmd.py` | `yamlboard init`: the files of a new project, as texts in the module |
-| `src/yamlboard/assistant.py`, `skills/yamlboard/` | `yamlboard assistant`: the instructions for users' AI assistants, one text for every tool, and the folder each reads. A change to a command, a key or an error message they name changes them too: `tests/test_assistant.py` runs their commands and examples |
+| `src/yamlboard/assistant.py`, `skills/yamlboard/` | `yamlboard assistant`: the instructions for users' AI assistants, one text for every tool, and the folder each reads. A change to a command, a key or an error message they name changes them too: `tests/test_assistant.py` runs their commands and examples. `references/migrate*.md` are also pages of the docs: `packaging/migration_pages.py` writes these, never by hand |
 | `src/yamlboard/import_cmd.py` | `yamlboard import`: Metabase's and Redash's saved SQL to report drafts |
 | `src/yamlboard/compare.py`, `compare_cmd.py` | `yamlboard compare`: the old tool's file read as it was written and its rows paired with the report's (pure); the command. What can be read two ways is asked, what was not compared is said, and no value goes to a log |
 | `src/yamlboard/dbt.py` | `yamlboard dbt`: draft reports from a dbt `manifest.json` |

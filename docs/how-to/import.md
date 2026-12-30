@@ -5,6 +5,8 @@ description: "yamlboard import turns the saved SQL questions of Metabase and Red
 
 # Import from Metabase or Redash
 
+For the whole move, and for other tools, see [Move from another BI tool](migrate.md).
+
 `yamlboard import` reads the tool's JSON from files and writes a draft report per saved SQL question. It never
 connects to Metabase or Redash, and overwrites no file.
 
