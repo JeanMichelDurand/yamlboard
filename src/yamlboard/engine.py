@@ -335,7 +335,7 @@ def _engine(full: str, limit: int | None = None) -> Engine:
     # file saved again shows at once, its views made in about 10 ms (``_workbook`` keeps what took a pass over the cells).
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
             if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
-    engine = create_engine("duckdb:///:memory:" if excel else full, **pool)
+    engine = create_engine("duckdb:///:memory:" if excel else full, hide_parameters=True, **pool)  # as ``execute`` logs them
     if excel:
         _excel_sheets(engine, parsed.database)
     if on_file:
@@ -615,6 +615,14 @@ def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]
     return result, run_id
 
 
+def without_reader_values(said: str, binds: Mapping[str, Any]) -> str:
+    """A database's message without the reader values it quotes, for the run log."""
+    values = sorted({str(v) for k, v in binds.items() if k.startswith(READER_BIND) and str(v).strip()}, key=len, reverse=True)
+    if not values:
+        return said
+    return re.sub(rf"(?<!\w)(?:{'|'.join(map(re.escape, values))})(?!\w)", "<reader value>", said)
+
+
 def execute(engine: Engine, statement: Statement,
             read: Callable[[Connection, TextClause, dict[str, Any]], T]) -> tuple[T, str]:
     """What ``read(connection, SQL, binds)`` makes of a statement's rows, and the run's id. The statement is rolled
@@ -643,7 +651,8 @@ def execute(engine: Engine, statement: Statement,
                 finally:
                     con.rollback()
         except Exception as e:
-            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, redact(str(e)))
+            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start,
+                        without_reader_values(redact(str(e)), statement.binds))
             e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
             raise
     log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]

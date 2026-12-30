@@ -84,6 +84,9 @@
   MariaDB, Oracle and SQL Server: one more round trip a query. A query cut while it runs still fails, and is not run twice.
 
 ### Security
+- **When a query failed, the run log held the reader's row-level security values**, such as their email or their region,
+  in the text of the error; they are written `<reader value>` there too. What the reader sees was not affected. Logs written by
+  older versions still hold them: who reads those logs, or a copy made with `yamlboard fetch`, can see them.
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
 
 ## 1.10.0 (2026-12-30)
