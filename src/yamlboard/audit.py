@@ -1,4 +1,5 @@
-"""The audit trail: who signed in, who was refused, who read and exported which report, as JSON lines.
+"""The audit trail: who signed in, who was refused, who read and exported which report, who changed
+which dashboard of the storage, as JSON lines.
 
 Off unless ``yamlboard run|export --audit FILE|-`` or ``YAMLBOARD_AUDIT`` names a file, or ``-`` for standard output.
 One object a line with every key of ``KEYS``, null where it does not apply: they are a contract, documented in
@@ -25,12 +26,15 @@ VAR = "YAMLBOARD_AUDIT"
 STDOUT = "-"
 VERSION = 1
 KEYS = ("v", "time", "event", "outcome", "reason", "channel", "instance", "session", "sub", "tid", "email", "report",
-        "view", "dashboard", "format", "rows", "cached", "run_id")
-EVENTS = ("sign_in", "sign_out", "read", "export")
-OUTCOMES = ("ok", "refused", "failed")
+        "view", "dashboard", "dashboard_id", "own", "format", "rows", "cached", "run_id")
+EVENTS = ("sign_in", "sign_out", "read", "export",
+          "dashboard_create", "dashboard_change", "dashboard_share", "dashboard_unshare", "dashboard_delete",
+          "data_delete")
+OUTCOMES = ("started", "ok", "refused", "failed")  # started: a change to what the storage keeps, about to be made
 REASONS = ("tenant", "account", "no_identity",  # sign_in: access.REFUSALS
            "rights", "request", "reader_values",  # refused: the report is not theirs, or does not allow the request
            "unknown_report",  # refused: an address names none; what it says is the reader's text, never written
+           "conflict", "storage",  # failed: someone else changed or deleted it meanwhile; the storage did not answer
            "database", "write", "configuration", "error")  # failed
 MODE = 0o640  # the owner writes, a collector's group reads
 

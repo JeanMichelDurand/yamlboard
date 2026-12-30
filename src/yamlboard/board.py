@@ -9,11 +9,11 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 import pandas as pd
@@ -150,17 +150,67 @@ def audited(event: str, outcome: str = "ok", key: tuple = (), **known: Any) -> N
     if not audit.active():
         return
     known = {**audit.fields(), **known}
-    once = (event, outcome, *(known.get(k) for k in ("reason", "report", "view", "dashboard", "run_id")), *key)
+    told = ("reason", "report", "view", "dashboard", "dashboard_id", "run_id")
+    once = (event, outcome, *(known.get(k) for k in told), *key)
     seen = st.session_state.setdefault(AUDITED, set())
     if once not in seen:
         _write_audit(event, outcome, session=_audit_session(), **known)
         seen.add(once)  # after: one that could not be written is tried again
 
 
-def refused_dashboard(name: str) -> None:
+T = TypeVar("T")
+_CHANGES = {store.Action.BUILD: "create", store.Action.CHANGE: "change", store.Action.SHARE: "share",
+            store.Action.UNSHARE: "unshare", store.Action.DELETE: "delete"}
+
+
+def _note(event: str, outcome: str = "ok", **known: Any) -> None:
+    """``_write_audit`` of what is done already: one that cannot be written is in the run log only."""
+    with contextlib.suppress(NotAudited):
+        _write_audit(event, outcome, **known)
+
+
+def _about(entry: store.Entry) -> dict[str, Any]:
+    return {"dashboard": entry.name, "dashboard_id": entry.id, "own": entry.mine}
+
+
+def changed(action: store.Action | None, do: Callable[[], T], entry: store.Entry | None = None,
+            also: Sequence[store.Entry] = ()) -> T:
+    """``do()``, a change to what the storage keeps for this person, and its records: one before it (``started``), or it
+    is not made, and one of what came of it. So a disk that fills in between leaves a line all the same. ``action``:
+    None deletes all their data, and ``also`` the dashboards that go with it. Raises what ``do`` does, and
+    ``StoreError`` when the first record cannot be written."""
+    if not audit.active():
+        return do()
+    event = f"dashboard_{_CHANGES[action]}" if action else "data_delete"
+    known = {"own": True, **(_about(entry) if entry else {}), "session": _audit_session()}
+    with logged_reader():
+        known = {**{k: v for k, v in audit.fields().items() if k in ("sub", "tid", "email")}, **known}
+        try:
+            _write_audit(event, "started", **known)
+        except NotAudited:
+            raise store.StoreError("This board records who changes what, and its record cannot be written. Tell the "
+                                   "person who runs it.") from None
+        try:
+            done = do()
+        except store.Refused:
+            allowed = action is None or store.may(person(), action, entry)
+            _note(event, "refused", reason="request" if allowed else "rights", **known)
+            raise
+        except store.StoreError as e:
+            reason = "conflict" if isinstance(e, (store.Conflict, store.Missing)) else "storage"
+            _note(event, "failed", reason=reason, **known)
+            raise
+        for gone in also:
+            _note("dashboard_delete", **{**known, **_about(gone)})
+        _note(event, **{**known, **(_about(done.entry) if isinstance(done, store.Stored) else {})})
+    return done
+
+
+def refused_dashboard(name: str, id: str | None = None) -> None:
     """An address naming a dashboard that is not listed. The page opens another one, so this need not stop it."""
     with contextlib.suppress(NotAudited), logged_reader():
-        audited("read", "refused", dashboard=name, reason="rights" if RIGHTS in st.session_state else "reader_values")
+        audited("read", "refused", dashboard=name, dashboard_id=id,
+                reason="rights" if RIGHTS in st.session_state else "reader_values")
 
 
 def _refused_request(e: q.NotAllowed) -> None:
@@ -388,12 +438,14 @@ def _own_data(slot: DeltaGenerator) -> None:
 
 
 def _forget() -> None:
+    kept, who, shared_too = storage(), person(), bool(st.session_state.get("yb:forget_shared"))
     try:
-        storage().forget(person(), bool(st.session_state.get("yb:forget_shared")))
+        gone = [e for e in kept.dashboards(who) if e.mine and (shared_too or not e.shared)] if audit.active() else []
+        changed(None, lambda: kept.forget(who, shared_too), also=gone)
     except store.StoreError as e:
         st.session_state["yb:forget_failed"] = f"Not deleted: {e}"
         return
-    st.logout()  # a session that went on would be a visit again
+    _sign_out()  # a session that went on would be a visit again
 
 
 def recheck(report: Report) -> None:

@@ -9,7 +9,8 @@
   and returns a number. A chart that would add its results up (pie, percent, stacked with a split) says so in place of a
   wrong figure, unless the report declares the function `additive`. `yamlboard check` runs each one. See `docs/how-to/aggregations.md`.
 - **Audit trail.** `yamlboard run --audit FILE` (`-` for standard output, or `YAMLBOARD_AUDIT`) records sign-ins, refusals,
-  reports read and files exported as JSON lines, with who, which report and the run id, for a security team's own tools;
+  reports read, files exported, and dashboards of the storage saved, shared, changed or deleted, as JSON lines, with who,
+  which report and the run id, for a security team's own tools;
   `yamlboard export` too. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
   be recorded. See `docs/how-to/audit-trail.md`.
 - **90th and 95th percentiles.** `p90` and `p95` in a field's `measures`, exact, on the databases that have a median. A field

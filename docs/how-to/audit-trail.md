@@ -1,6 +1,6 @@
 ---
-title: "Audit trail: who signed in, read and exported"
-description: "yamlboard run --audit records sign-ins, refusals, reports read and files exported as JSON lines for a security team's own tools: the keys, the events, what is not seen, replicas and rotation."
+title: "Audit trail: who signed in, read, exported and shared"
+description: "yamlboard run --audit records sign-ins, refusals, reports read, files exported and dashboards shared as JSON lines for a security team's own tools: the keys, the events, what is not seen, replicas and rotation."
 ---
 
 # Record who read what
@@ -9,15 +9,15 @@ description: "yamlboard run --audit records sign-ins, refusals, reports read and
 yamlboard run reports --audit /var/log/yamlboard/audit.jsonl
 ```
 
-yamlboard then adds one JSON object a line to the file: each sign-in, each refusal, each report read and each file
-exported. It is off by default. `--audit -` writes to standard output, and `YAMLBOARD_AUDIT` does the same as the option,
+yamlboard then adds one JSON object a line to the file: each sign-in, each refusal, each report read, each file
+exported, and each change to a dashboard that the board's [storage](storage.md) keeps. It is off by default. `--audit -` writes to standard output, and `YAMLBOARD_AUDIT` does the same as the option,
 which wins. [`yamlboard export`](export.md) takes both. The dev app, a tool for the reports' authors, has no audit trail.
 
 It does not go with [`--edit`](edit-reports.md): a query's test run and a new report's preview show rows that the trail does
 not record, so `yamlboard run` exits with 2 when both are asked for. Edit on one board, and give readers another.
 
 ```json
-{"v":1,"time":"2026-12-29T19:54:45.617+00:00","event":"export","outcome":"ok","reason":null,"channel":"board","instance":"board-1","session":"7be84b3977194b6198c6585eb4cab9b8","sub":"Ab3x","tid":null,"email":"bob@example.com","report":"sales","view":"Chart","dashboard":null,"format":"csv","rows":212,"cached":null,"run_id":"8ca6d9e5-1f52-4457-958d-0ee6c6fc7ea8"}
+{"v":1,"time":"2026-12-29T19:54:45.617+00:00","event":"export","outcome":"ok","reason":null,"channel":"board","instance":"board-1","session":"7be84b3977194b6198c6585eb4cab9b8","sub":"Ab3x","tid":null,"email":"bob@example.com","report":"sales","view":"Chart","dashboard":null,"dashboard_id":null,"own":null,"format":"csv","rows":212,"cached":null,"run_id":"8ca6d9e5-1f52-4457-958d-0ee6c6fc7ea8"}
 ```
 
 The [run log](run-log.md) is something else: it is always on, holds the SQL, and is there to find out why a report is slow
@@ -31,8 +31,8 @@ Every line has all of them, in this order; a key that does not apply is `null`.
 |---|---|
 | `v` | The version of this list, `1`. It changes when a key or a value changes its meaning or goes; a new key alone does not change it |
 | `time` | UTC, ISO 8601 with its offset |
-| `event` | `sign_in`, `sign_out`, `read` or `export` |
-| `outcome` | `ok`, `refused` or `failed` |
+| `event` | `sign_in`, `sign_out`, `read`, `export`, `data_delete`, or `dashboard_` and `create`, `change`, `share`, `unshare` or `delete` |
+| `outcome` | `ok`, `refused` or `failed`; `started` before a change to what the storage keeps |
 | `reason` | Why it was refused or failed, one of the codes below |
 | `channel` | `board`, or `command` for `yamlboard export` |
 | `instance` | The host name: in a container its id, in Kubernetes the pod's name |
@@ -41,6 +41,8 @@ Every line has all of them, in this order; a key that does not apply is `null`.
 | `report` | The report's id |
 | `view` | What was shown: `Chart`, `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt`, `Detail`, `Dashboard`; for `yamlboard export`, `aggregate` or `detail`; `null` for a filter's list of values |
 | `dashboard` | The dashboard's name |
+| `dashboard_id` | The id of a dashboard the storage keeps, the same after it is renamed; `null` for one that is a file |
+| `own` | For a change to what the storage keeps: `true` when it is the reader's own, `false` when an admin changes someone else's |
 | `format` | The exported file's: `csv`, `json`, `xlsx` |
 | `rows` | How many rows the database returned, or the file holds |
 | `cached` | For a `read`: whether the result came from the cache |
@@ -61,6 +63,19 @@ the reader saw, which can quote what they typed.
 | `read` `failed` | The `database` failed |
 | `export` `ok` | A file is built, just before the browser gets it or `yamlboard export` writes it |
 | `export` `refused`, `failed` | `yamlboard export` only: `rights`, `reader_values`; `configuration`, `database`, `write`, `error` |
+| `dashboard_create`, `dashboard_change` | A dashboard is saved: a new one (or a copy), or over the one it was |
+| `dashboard_share`, `dashboard_unshare` | It is shared with everyone, or no longer is |
+| `dashboard_delete` | It is deleted, by its owner, by an admin, or with its owner's data |
+| `data_delete` | A reader presses *Delete my data and sign out*. A `dashboard_delete` for each dashboard that goes with it comes just before its `ok` |
+
+These last events come in two lines: `started`, before anything is changed, then what came of it: `ok`; `refused`
+(`rights`, or `request` when the storage does not take it, such as one dashboard too many); or `failed` (`conflict`,
+someone else changed or deleted it meanwhile; `storage`, which did not answer, so the change may have been made or not).
+A `started` with nothing after it is a change whose end could not be recorded. A `dashboard_create` has its id and its
+name on the `ok` line only.
+
+A dashboard's owner is on no line of an admin's change: find the `dashboard_create` with the same `dashboard_id`. What
+changed inside a dashboard is not recorded, nor that a reader downloaded one, which holds no rows.
 
 A refusal is written once a tab: a click adds nothing, but reloading the page opens a new tab's worth of lines, as does
 a sign-in. Watch the file's size, as you would a web server's access log.
@@ -72,6 +87,7 @@ An `export` `ok` followed by an `export` `failed` with `write` is a file that co
 - What the browser does with what it has: a chart saved as an image, a table copied or saved with the table's own
   download icon, a screenshot. The `read` before it is recorded.
 - A sign-in that the provider refuses: the board never hears of it. Your provider has its own log.
+- What the board's administrator does to the storage with `yamlboard store` (`forget`, `purge`), or in PostgreSQL itself.
 - [Alerts](alerts.md), which send figures on a schedule, and the files on disk read without yamlboard.
 
 ## When it cannot be written
@@ -80,7 +96,7 @@ yamlboard does not start: `run` and `export` exit with 2. The file's directory m
 mistyped path would hold a trail that nobody collects.
 
 Once the board runs, it refuses: a result that cannot be recorded is not shown, and a file is not given. The page says
-that the record cannot be written; a download just fails. The run log has the reason. `yamlboard export` writes no
+that the record cannot be written; a download just fails. A dashboard is not saved, shared or deleted either. The run log has the reason. `yamlboard export` writes no
 file and exits with 5. **A full disk stops the board from showing results**, until there is room again; no restart is
 needed. That is the choice: the trail is off unless
 someone needs it, and one with silent gaps proves nothing. Signing out always works.
