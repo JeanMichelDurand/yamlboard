@@ -22,7 +22,7 @@ uv run yamlboard dev --file some.csv      # the dev app on a file (or --url for 
 ## Before you open a pull request
 
 ```bash
-uv run pytest                                              # about 20 s, DuckDB and SQLite, no server needed
+uv run pytest -n 4                                         # about 90 s in 4 processes, DuckDB and SQLite, no server needed
 uvx ruff@0.16.10 check src tests packaging examples        # the lint CI runs
 uv run yamlboard validate examples/reports                 # every example still loads
 ```
