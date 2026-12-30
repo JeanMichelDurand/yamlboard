@@ -297,13 +297,31 @@ def test_rows_added_since_the_count_do_not_make_a_file_cut_without_a_word(page, 
     assert given["labels"][0] == "CSV, first 120 rows" and len(rows(given["CSV"]())) == 120
 
 
+@pytest.mark.parametrize("most, sql, n", [("", "select * from sale union all select 500, 'red', now()::timestamp, ''", 121),
+                                          ("100", "select * from sale where n <= 90", 90)])
+def test_another_number_of_rows_than_the_page_said_is_told(page, monkeypatch, most, sql, n):
+    monkeypatch.setenv(names.MAX_ROWS_VAR, most)
+    at, given = page()
+    real = board._query
+    monkeypatch.setattr(board, "_query", lambda place, asked, binds: real(place, asked.replace("from sale", f"from ({sql}) sale"), binds))
+    assert len(rows(given["CSV"]())) == n
+    at.run()
+    assert f"The file has {n} rows, not {most or 120}: they have changed since the page counted them." in captions(at)
+
+
 # --- how many at once ---------------------------------------------------------------------------------------------------
 
 def test_two_files_at_once_and_the_others_wait_then_are_told(page, monkeypatch):
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    monkeypatch.setattr(board, "_MAKING", threading.BoundedSemaphore(2))
+    class Places(threading.BoundedSemaphore):
+        def acquire(self, blocking=True, timeout=None):
+            waits.append(timeout)  # read already: the test may change it
+            return super().acquire(blocking, timeout)
+
+    waits = []
+    monkeypatch.setattr(board, "_MAKING", Places(2))
     _, given = page()
     real, go, inside, most = board._query, threading.Event(), [], []
 
@@ -320,7 +338,7 @@ def test_two_files_at_once_and_the_others_wait_then_are_told(page, monkeypatch):
     monkeypatch.setattr(board, "_MAKING_WAIT", 20)
     with ThreadPoolExecutor(4) as threads:
         asked = [threads.submit(given["CSV"]) for _ in range(4)]
-        while len(inside) < 2:
+        while len(inside) < 2 or len(waits) < 4:
             threading.Event().wait(0.01)
         monkeypatch.setattr(board, "_MAKING_WAIT", 0.05)
         with pytest.raises(ui.NoFile, match="Too many files"):

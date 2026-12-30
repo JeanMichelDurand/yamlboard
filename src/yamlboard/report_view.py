@@ -1410,7 +1410,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     label = (trn("{format}, first row", "{format}, first {n} rows", most, format=kind) if part else
                              trn("{format}, {n} row", "{format}, {n} rows", total, format=kind))
                     if source.whole:
-                        file_button("detail", fmt, data(name, source.whole(given, place, rows, report.cache, fmt, write)), label, part)
+                        file_button("detail", fmt, data(name, source.whole(given, place, rows, kept, report.cache, fmt, write)), label, part)
                         why, note = ui.last_click(rid, name)
                         if why:
                             st.error(why, icon=":material/error:")

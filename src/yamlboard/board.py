@@ -48,7 +48,7 @@ from yamlboard import (
 )
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reader_text, run
-from yamlboard.i18n import known, language, later, mark, tr
+from yamlboard.i18n import known, language, later, mark, tr, trn
 from yamlboard.names import RULED_VAR
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
@@ -474,12 +474,12 @@ _MAKING = threading.BoundedSemaphore(2)
 _MAKING_WAIT = 60  # seconds
 
 
-def whole(report: Report, place: q.Place, rows: q.EveryRow, ttl: int | None, fmt: str,
+def whole(report: Report, place: q.Place, rows: q.EveryRow, announced: int, ttl: int | None, fmt: str,
           write: Callable[[pd.DataFrame], str | bytes]) -> Callable[[], Any]:
     """What builds, on a click, a file of ``rows``: ``Source.whole``. Streamlit calls it in a thread of its own pool, long
     after the page: another one enters the reader's session, asks again whether they may still see ``report`` as the page was
     given it, runs the statement and records the file with the rows it has. The result is not kept in the cache, which every
-    reader shares. ``ui.NoFile``: none was built, and why."""
+    reader shares. ``announced``: the rows that the page says it has. ``ui.NoFile``: none was built, and why."""
     ctx, asker, about = get_script_run_ctx(), for_cells(), logs.current()
 
     def read() -> Any:
@@ -526,10 +526,15 @@ def whole(report: Report, place: q.Place, rows: q.EveryRow, ttl: int | None, fmt
             _export_audit("ok", fmt, rows=len(df), run_id=run_id)
         except NotAudited as e:
             raise ui.NoFile(str(e)) from None
+        notes = []
+        if len(df) != announced:
+            notes.append(trn("The file has {n} row, not {announced}: they have changed since the page counted them.",
+                             "The file has {n} rows, not {announced}: they have changed since the page counted them.",
+                             len(df), announced=i18n.number(announced)))
         if cut and unsorted:
-            return ui.Noted(content, tr("The database cannot sort {fields}: another download may have other rows.",
-                                        fields=", ".join(report.field_map[f].title for f in unsorted)))
-        return content
+            notes.append(tr("The database cannot sort {fields}: another download may have other rows.",
+                            fields=", ".join(report.field_map[f].title for f in unsorted)))
+        return ui.Noted(content, " ".join(notes)) if notes else content
 
     build = later(read)
 

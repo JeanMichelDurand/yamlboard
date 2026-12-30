@@ -58,6 +58,9 @@ The rows themselves come on top: 20 MB of memory for 100,000 of them there, more
 temporary folder (`TMPDIR`, else `/tmp`) before it is compressed, and removed at once: count about 0.8 GB for 1,000,000 such rows, twice
 that for two files. On [Kubernetes](kubernetes.md), `/tmp` is a volume of the pod: give it that room.
 
+The number in the menu can be as old as the [cache](cache.md). When the file has another one, the menu says so once the page is drawn again; when
+the rows have come to pass the limit meanwhile, there is no file, and the page counts them again.
+
 A board makes two of these files at a time, in each of its processes. The others wait, for a minute at most, and are then told to try again.
 
 A file that is cut is sorted by every field, after the page's sort, so that it has the same rows each time. A column that the database cannot sort,
