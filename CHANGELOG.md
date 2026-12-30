@@ -16,10 +16,6 @@
 - **Sources shared by the reports of a folder.** `sources: shared` in a report reads the sources written once in
   `snippets/sources.yml`, databases and APIs alike: the reports of a dashboard then share one load. See
   `docs/how-to/join-datasources.md`.
-- **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
-  tables that will keep each person's report settings and dashboards, and `yamlboard store
-  upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
-  on PostgreSQL 16 and 17 on one machine only. See `docs/how-to/storage.md`.
 - **Each person's reports reopen as they left them, on any machine.** `yamlboard run DIR --store URL` keeps it in
   PostgreSQL, for a board with sign-in: chart, grouping, filters, colours, period, the last report and the mode.
   `yamlboard store upgrade|status|downgrade|purge|forget` manages the tables, which will also hold personal and shared
