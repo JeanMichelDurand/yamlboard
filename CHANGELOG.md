@@ -7,6 +7,9 @@
   exact medians, row-level security, `timeout` and joined sources, as on the other databases. ClickHouse has no
   transactions, so give it a read-only account. Tested on ClickHouse 26.8 and 25.8, not on ClickHouse Cloud nor on a cluster.
   See `docs/how-to/clickhouse.md`.
+- **Trino datasource.** `pip install "yamlboard[trino]"` and a `trino://` URL, with the same filters, UTC periods, exact
+  medians, row-level security, `timeout` and joined sources. Trino commits each statement, so give it a read-only account.
+  Tested on Trino 484 and 443 with the `memory` catalog, not on Hive, Iceberg nor a cluster. See `docs/how-to/trino.md`.
 
 ## 1.12.0 (2026-12-30)
 

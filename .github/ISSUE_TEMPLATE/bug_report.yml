@@ -53,7 +53,7 @@ body:
     id: database
     attributes:
       label: Datasource
-      options: [DuckDB, "DuckDB on files (CSV, Parquet, JSON, Excel, logs)", PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server or Azure SQL, Oracle, MariaDB or MySQL, ClickHouse, SQLite, Other]
+      options: [DuckDB, "DuckDB on files (CSV, Parquet, JSON, Excel, logs)", PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server or Azure SQL, Oracle, MariaDB or MySQL, ClickHouse, Trino, SQLite, Other]
   - type: input
     id: system
     attributes:

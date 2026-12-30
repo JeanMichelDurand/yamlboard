@@ -622,8 +622,8 @@ _CONVERT: dict[FieldType, Callable[[Any], Any]] = {
 
 # --- the type of a column with no value --------------------------------------
 
-# By the driver's own code. Checked on PostgreSQL, MariaDB, Oracle, ClickHouse and DuckDB; Snowflake, Databricks, BigQuery and
-# SQL Server from their drivers' documentation, not on a server. A code not listed is text.
+# By the driver's own code. Checked on PostgreSQL, MariaDB, Oracle, ClickHouse, Trino and DuckDB; Snowflake, Databricks, BigQuery
+# and SQL Server from their drivers' documentation, not on a server. A code not listed is text.
 _POSTGRES = {16: _BOOL, 20: _INT, 21: _INT, 23: _INT, 26: _INT, 700: _FLOAT, 701: _FLOAT, 1700: _FLOAT, 1082: _DAY,
              1114: _INSTANT, 1184: _INSTANT, 1083: _CLOCK, 1186: _SPAN, 17: _BYTES}
 _MYSQL = {0: _FLOAT, 246: _FLOAT, 4: _FLOAT, 5: _FLOAT, 1: _INT, 2: _INT, 3: _INT, 8: _INT, 9: _INT, 13: _INT,
@@ -640,6 +640,8 @@ _NAMES = (  # by the start of the name, in lower case
 def _refuse_lost_zones(dialect: str, description: Iterable[Sequence[Any]]) -> None:
     """Oracle's driver reads a TIMESTAMP WITH TIME ZONE without its zone: hours off, and nothing says so. (WITH LOCAL
     TIME ZONE comes in the session's, UTC.)"""
+    if not for_name(dialect).drops_zones:
+        return
     if lost := [str(c[0]) for c in description if for_name(dialect).zoned(c[1])]:
         raise BadRows(f"column {', '.join(map(repr, lost))}: Oracle's driver drops the zone of a TIMESTAMP WITH TIME ZONE. "
                       f"Select it in UTC: sys_extract_utc({lost[0]}) as {lost[0]}")

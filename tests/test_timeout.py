@@ -41,6 +41,8 @@ SLOW = {
     "postgres": "SELECT count(*) AS n FROM generate_series(1, 1000000) a, generate_series(1, 1000000) b WHERE a + b = 7",
     "mariadb": _CROSS.format(t="information_schema.collations", c="id"),
     "clickhouse": "SELECT count() AS n FROM numbers(1000000000000000) WHERE number * number % 7 = 3",
+    "trino": "SELECT count(*) AS n FROM {0} a(x), {0} b(y), {0} c(z), {0} d(w) WHERE x * y + z * w = 7".format(
+        "UNNEST(sequence(1, 10000))"),
     "oracle": _CROSS.format(t="all_objects", c="object_id"),
 }
 QUICK = {"oracle": "SELECT 1 AS n FROM dual"}
@@ -59,7 +61,7 @@ def _url(name, tmp_path):
 
 
 @pytest.mark.parametrize("name", ["duckdb", "sqlite", *(pytest.param(n, marks=pytest.mark.db(n))
-                                                        for n in ("postgres", "mariadb", "oracle", "clickhouse"))])
+                                                        for n in ("postgres", "mariadb", "oracle", "clickhouse", "trino"))])
 def test_a_slow_statement_is_stopped_and_the_connection_serves_on(name, tmp_path, caplog):
     caplog.set_level("INFO", "yamlboard")
     engine = engine_for(LimitedUrl(_url(name, tmp_path), 1))
@@ -80,7 +82,7 @@ def test_a_slow_statement_is_stopped_and_the_connection_serves_on(name, tmp_path
 
 
 @pytest.mark.parametrize("name", ["duckdb", "sqlite", *(pytest.param(n, marks=pytest.mark.db(n))
-                                                        for n in ("postgres", "mariadb", "oracle", "clickhouse"))])
+                                                        for n in ("postgres", "mariadb", "oracle", "clickhouse", "trino"))])
 def test_a_stopped_connection_is_not_used_again(name, tmp_path):
     engine = engine_for(LimitedUrl(_url(name, tmp_path), 1))
     before = _connection(engine)

@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:                            # oldest supported Python (requires-python) and newest, on DuckDB 1.x;
           - {python: "3.10", duckdb: "<2"}  # DuckDB 2 needs Python 3.11+ (its PyPI requires_python, 2.0.1)
-          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
+          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,trino,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
           - {python: "3.13", duckdb: ">=2,<3"}
           - {python: "3.14", duckdb: "<2"}
     name: test (Python ${{ matrix.python }}, duckdb${{ matrix.duckdb }})
@@ -190,6 +190,24 @@ jobs:
       - run: python -m pip install ".[oracle]" pytest
       - run: python -m pytest -m db -rs
 
+  # Trino in its own job, for the memory its Java takes; its image has the `memory` catalog the tests write to.
+  trino:
+    runs-on: ubuntu-latest
+    services:
+      trino:
+        image: trinodb/trino:484       # with its own health check, which the job waits for
+        ports: ["8080:8080"]
+    env:
+      YAMLBOARD_TEST_TRINO_URL: trino://yb@127.0.0.1:8080/memory/default
+      YAMLBOARD_TEST_REQUIRE: trino
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ".[trino]" pytest
+      - run: python -m pytest -m db -rs
+
   # The dashboard editor's drag and drop, which AppTest cannot run: it runs no JavaScript.
   browser:
     runs-on: ubuntu-latest
@@ -232,7 +250,7 @@ jobs:
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test, floor, databases, oracle, browser, replicas, docs]
+    needs: [lint, test, floor, databases, oracle, trino, browser, replicas, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

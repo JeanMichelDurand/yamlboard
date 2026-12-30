@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from contextlib import closing
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -114,9 +115,12 @@ class Dialect:
         return ref
 
     def zoned(self, driver_type: Any) -> bool:
-        """Whether the driver hands over a column of this type (its code in ``cursor.description``) without its time
-        zone, hours off and with no error: its values are then read through ``in_utc``."""
+        """Whether a column of this type (its code in ``cursor.description``) is read through ``in_utc``: its driver drops
+        the time zone (``drops_zones``), or the database counts its periods in the zone of each value."""
         return False
+
+    # Whether the driver hands over a ``zoned`` column without its zone, hours off and with no error.
+    drops_zones = False
 
     def in_utc(self, expr: str) -> str:
         """A timestamp that has a zone, as one without, in UTC."""
@@ -158,6 +162,14 @@ class Dialect:
         """The server's codes for ``error``, one of the driver's or of SQLAlchemy's, where ``engine._for_log`` does not find
         them by itself. The log keeps them, never the error's text: nothing in them may come from a value."""
         return []
+
+    def connect_args(self, options: Mapping[str, Any]) -> dict[str, Any]:
+        """What to give the driver from the URL's ``options`` that its SQLAlchemy dialect does not read."""
+        return {}
+
+    def other_errors(self) -> tuple[type[Exception], ...]:
+        """What the driver raises besides its DB-API ``Error``, the only one SQLAlchemy takes for a database's."""
+        return ()
 
     # Whether ``placeholders`` rewrites each statement (``engine._engine``): a driver that would otherwise write the
     # values into the SQL itself.
@@ -496,6 +508,7 @@ class Oracle(Dialect):
     # 18c): the driver then drops the connection, as DPY-4011, which alone can be any network cut.
     timeout_codes = ("DPY-4024", "DPI-1067", "recovering from previous socket timeout")
     timed_dates = True
+    drops_zones = True
 
     def fold(self, ident: str) -> str:
         return ident.upper()
@@ -811,8 +824,80 @@ def _set_clickhouse(client: Any, name: str, value: str) -> None:
     client.set_client_setting(name, value)
 
 
+class Trino(Dialect):
+    """Trino, on one catalog. Names match ignoring case, quoted or not. The driver sends the values apart from the SQL
+    (``EXECUTE IMMEDIATE '...' USING``). Each statement is a transaction of its own, committed: a read-only account is
+    what keeps the board from writing."""
+
+    name = "trino"
+    timeout_codes = ("EXCEEDED_TIME_LIMIT",)
+    system_schemas = ("information_schema",)
+
+    def connect_args(self, options: Mapping[str, Any]) -> dict[str, Any]:
+        # Without it, the driver speaks HTTPS on port 443 only, and no URL can say otherwise.
+        return {"http_scheme": options["http_scheme"]} if "http_scheme" in options else {}
+
+    def other_errors(self) -> tuple[type[Exception], ...]:
+        from trino.exceptions import HttpError  # a refused login, a proxy's answer
+
+        return (HttpError,)
+
+    def ref(self, ident: str) -> str:
+        return self.quote(ident)
+
+    def zoned(self, driver_type: Any) -> bool:
+        return str(driver_type).endswith("with time zone")  # date_trunc counts in each value's own zone
+
+    def in_utc(self, expr: str) -> str:
+        return f"CAST({expr} AT TIME ZONE 'UTC' AS timestamp(6))"
+
+    def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
+        if agg is Aggregation.AVG:  # of a decimal(12, 2), it is rounded to two places too
+            return f"avg(CAST({expr} AS DOUBLE))"
+        return super().aggregate(agg, expr, integer)
+
+    def median(self, expr: str) -> str:
+        # approx_percentile is an estimate. The middle value, or the mean of the two, of the sorted values: 6 million rows in
+        # 7 groups, 2.6 s, and 1.2 s for the estimate (484, one node, 4 cores, 2026-12-30).
+        return self._of_sorted(expr, "(element_at(a, (cardinality(a) + 1) / 2) + element_at(a, cardinality(a) / 2 + 1)) / 2")
+
+    def percentile(self, share: float, expr: str) -> str:
+        # percentile_cont's: the value at (n - 1) * share, counted from 0, in proportion between the two around it.
+        at = f"((cardinality(a) - 1) * DOUBLE '{share}')"
+        low = f"element_at(a, CAST(floor{at} AS integer) + 1)"
+        high = f"element_at(a, CAST(ceiling{at} AS integer) + 1)"
+        return self._of_sorted(expr, f"{low} + ({high} - {low}) * ({at} - floor{at})")
+
+    @staticmethod
+    def _of_sorted(expr: str, value: str) -> str:
+        """``value``, an expression on ``a``, the array of the column's values in order, as DOUBLE, NULL left out."""
+        values = f"array_agg(CAST({expr} AS DOUBLE)) FILTER (WHERE {expr} IS NOT NULL)"
+        return f"element_at(transform(ARRAY[array_sort({values})], a -> {value}), 1)"
+
+    def error_codes(self, error: BaseException) -> list[str]:
+        name = getattr(error, "error_name", None)  # INVALID_CAST_ARGUMENT
+        return [name] if isinstance(name, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", name) else []
+
+    def utc_session(self) -> str:
+        return "SET TIME ZONE 'UTC'"  # the driver keeps it, and sends it with each statement; else the machine's
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        current = _run(connection, "SHOW SESSION LIKE 'query_max_run_time'")
+        if not (current and _trino_seconds(current[1]) < seconds):  # a lower one, of the server or the URL, stays
+            _run(connection, f"SET SESSION query_max_run_time = '{seconds}s'")
+
+    def limit(self, limit: int, offset: int = 0, ordered: bool = False) -> str:
+        return (f"OFFSET {int(offset)} ROWS " if offset else "") + f"LIMIT {int(limit)}"
+
+
+def _trino_seconds(duration: str) -> float:
+    """A duration as Trino writes it: ``100.00d``."""
+    number, unit = re.fullmatch(r"([\d.]+)\s*([a-z]+)", duration).groups()
+    return float(number) * {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+
+
 DIALECTS: dict[str, Dialect] = {n: d for d in (DuckDB(), Postgres(), Snowflake(), Databricks(), BigQuery(),
-                                          SQLServer(), Oracle(), MariaDB(), SQLite(), ClickHouse())
+                                          SQLServer(), Oracle(), MariaDB(), SQLite(), ClickHouse(), Trino())
                                 for n in (d.names or (d.name,))}
 
 

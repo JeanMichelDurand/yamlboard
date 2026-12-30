@@ -44,7 +44,7 @@ BLUE = "#174D98"  # the app's blue
 GREY = "#4A5A70"
 
 DATABASES = ["DuckDB", "PostgreSQL", "Snowflake", "Databricks SQL", "BigQuery", "SQL Server", "Oracle", "MariaDB",
-             "ClickHouse", "SQLite"]
+             "ClickHouse", "Trino", "SQLite"]
 
 PICTURE_LEFT, PICTURE_WIDTH = 660, 580
 RADIUS = 8

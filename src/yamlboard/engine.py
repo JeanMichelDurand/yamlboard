@@ -24,7 +24,7 @@ from sqlalchemy.exc import ArgumentError, NoSuchModuleError, OperationalError, S
 from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, metrics, refs, snippets, times, xlsx
-from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
+from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.schema import (
@@ -90,7 +90,8 @@ _ENV, _placeholders, _restore = refs.REF, refs.mask, refs.restore
 _SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
 # A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
 SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
-                        r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$", re.IGNORECASE)
+                        r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$|"
+                        r"extra_credential$|http_headers$", re.IGNORECASE)
 SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]", re.IGNORECASE)
 _OPTION = re.compile(r"([?&])([^=&]*)=([^&]*)")
 # A URL with a login that has a password, and one more ``@`` after what SQLAlchemy reads as its end, the first one; or
@@ -352,6 +353,8 @@ def _engine(full: str, limit: int | None = None) -> Engine:
     # file saved again shows at once, its views made in about 10 ms (``_workbook`` keeps what took a pass over the cells).
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
             if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
+    if known := DIALECTS.get(parsed.get_backend_name()):
+        pool["connect_args"] = known.connect_args(parsed.query)
     engine = create_engine("duckdb:///:memory:" if excel else full, hide_parameters=True, **pool)  # as ``execute`` logs them
     if excel:
         _excel_sheets(engine, parsed.database)
@@ -714,18 +717,21 @@ def execute(engine: Engine, statement: Statement,
         start = time.perf_counter()
         logs.ran(run_id)
         sent: Mapping[str, Any] = {}
+        d = for_name(engine.dialect.name)
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
             with engine.connect() as con:
                 sent = statement.binds
                 try:
-                    d = for_name(engine.dialect.name)
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
                     with _limited(con, d, sent):
                         result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
         except Exception as e:
-            _failed(run_id, start, e, _for_log(e, engine, sent))
+            failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
+            _failed(run_id, start, failure, _for_log(e, engine, sent))
+            if failure is not e:
+                raise failure from None
             raise
     _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
@@ -755,7 +761,7 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
 
 def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:
     """Each field's real column name in the report's SQL result (a query that returns no rows); a ``ZonedColumn`` for
-    one whose time zone the driver drops."""
+    one that is read in UTC (``Dialect.zoned``)."""
     dialect, names = dialect_of(engine), []
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> list[Any]:

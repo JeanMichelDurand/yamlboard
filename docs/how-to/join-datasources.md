@@ -169,6 +169,6 @@ In the [run log](run-log.md), each source has its own run, and the report's runs
 
 - [yamlboard lite](../concepts/lite.md) refuses these reports: a browser cannot reach the databases.
 - Sources load one after the other, and all of them again when a parameter one of them binds changes.
-- Tested with MariaDB, PostgreSQL, Oracle, ClickHouse, SQLite and DuckDB sources on real databases, and with a stand-in API on
+- Tested with MariaDB, PostgreSQL, Oracle, ClickHouse, Trino, SQLite and DuckDB sources on real databases, and with a stand-in API on
   the same machine. **Never tried on a real
   Snowflake, Databricks, BigQuery or SQL Server**: there, check the types of a source that returns no row.
