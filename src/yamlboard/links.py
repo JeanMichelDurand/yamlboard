@@ -151,13 +151,14 @@ def _parameter(ftype: FieldType, v: Any) -> Any:
     return float(v) if ftype is FieldType.NUMBER else v
 
 
-def href(report: Report, link: LinkDef, target: Report, row: Mapping[str, Any]) -> str | None:
+def href(report: Report, link: LinkDef, target: Report, row: Mapping[str, Any], framed: bool = False) -> str | None:
     """The address of ``target`` filtered on ``row``'s values, relative to the Reports page. None: a value is empty, or
     the target would refuse it or filter on another one, or a value the link needs is not in ``row``.
 
     The target keeps its view's filters on its other fields. What the address says is written whole, even where it is the
     target's default: the browser may hold other settings of that report, and one filter, period or parameter in the
-    address keeps all of those out (``local_settings.restored_keys``)."""
+    address keeps all of those out (``local_settings.restored_keys``). ``framed``: an address of the page for other
+    applications, which names a report by its id."""
     fields, params = target.field_map, target.param_map
     try:
         mine = [_filter(fields[name], _own(report.field_map[source], row[source]))
@@ -168,7 +169,7 @@ def href(report: Report, link: LinkDef, target: Report, row: Mapping[str, Any]) 
         return None
     if q.check_rules(target, dict(values)):
         return None
-    query = {"report": target.name}
+    query = {"report": target.id if framed else target.name}
     if mine:
         filters = [f for f in settings.view_filters(target) if f.field not in link.filters] + mine
         query[url_state.filters_key(target.id)] = json.dumps(settings.filter_entries(filters), separators=(",", ":"),
@@ -195,14 +196,14 @@ def targets(report: Report, reports: Mapping[str, Report], shown: Sequence[str])
     return out
 
 
-def hrefs(report: Report, name: str, target: Report, df: pd.DataFrame) -> list[str | None]:
+def hrefs(report: Report, name: str, target: Report, df: pd.DataFrame, framed: bool = False) -> list[str | None]:
     """The address behind each value of column ``name`` of ``df``."""
     link = report.field_map[name].link
     needed = list(dict.fromkeys([*link.filters.values(), *link.parameters.values()]))
     if any(n not in df.columns for n in needed):
         return [None] * len(df)
     rows = zip(*(df[n] for n in needed), strict=True)
-    return [href(report, link, target, dict(zip(needed, r, strict=True))) for r in rows]
+    return [href(report, link, target, dict(zip(needed, r, strict=True)), framed) for r in rows]
 
 
 def words(report: Report, name: str, target: Report) -> str:

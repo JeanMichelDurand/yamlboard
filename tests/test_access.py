@@ -1,3 +1,4 @@
+import contextlib
 import shutil
 from pathlib import Path
 
@@ -375,3 +376,95 @@ def test_the_streamlit_floor_has_the_widget_arguments_the_board_uses():
     assert floor >= (1, 61)
     assert "persist_state" in inspect.signature(st.selectbox).parameters
     assert "horizontal" in inspect.signature(st.container).parameters
+
+
+@pytest.mark.parametrize("name", ["access.yml", "access.yaml"])
+@pytest.mark.parametrize("make", [lambda p: p.mkdir(), lambda p: p.symlink_to(p.parent / "missing")], ids=["folder", "dead link"])
+def test_access_rules_that_are_not_a_file_never_open_the_board(tmp_path, monkeypatch, capsys, name, make):
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board, cli, editing
+
+    shutil.copy(EXAMPLES / "sales.yml", tmp_path)
+    make(tmp_path / name)
+    with pytest.raises(AccessError, match="not a file"):
+        access.load(tmp_path)
+    assert editing.has_access_rules(tmp_path)
+    assert cli.main(["validate", str(tmp_path)]) == 1
+    assert "not a file" in "".join(capsys.readouterr())
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    board._access.clear()
+    page = AppTest.from_file(str(Path(cli.__file__).parent / "app.py"), default_timeout=30).run()
+    assert "it shows nothing" in page.error[0].value
+    assert not page.exception
+    assert not page.title
+
+
+def test_access_rules_in_another_encoding_are_an_error_that_names_the_file(tmp_path):
+    (tmp_path / "access.yml").write_bytes("# r\xe8gles\nproviders: [google]\n".encode("latin-1"))
+    with pytest.raises(AccessError, match="access.yml"):
+        access.load(tmp_path)
+
+
+def test_datasources_in_another_encoding_are_an_error_that_names_the_file(tmp_path):
+    from yamlboard.engine import read_datasources
+
+    (tmp_path / "datasources.yml").write_bytes("# donn\xe9es\ndefault: sqlite://\n".encode("latin-1"))
+    with pytest.raises(ValueError, match="datasources.yml: cannot be read"):
+        read_datasources(tmp_path / "datasources.yml")
+
+
+@pytest.mark.parametrize("gone", ["the folder", "the rules", "broken rules"])
+def test_rules_that_go_away_while_the_board_runs_do_not_open_it(monkeypatch, folder, gone):
+    # Before the fix, the reports kept for a minute showed to a visitor nobody signed in.
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board as b
+
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    for cached in (b._access, b._workspace):
+        cached.clear()
+    rules = (folder / "access.yml").read_text(encoding="utf-8")
+    if gone == "broken rules":   # then removed, to be written again
+        (folder / "access.yml").write_text("allow: [", encoding="utf-8")
+    with contextlib.suppress(AccessError):
+        b._access(str(folder))
+    b._workspace(str(folder), None)   # as a signed-in reader's page keeps them
+    aside = folder.parent / "aside"
+    (folder if gone == "the folder" else folder / "access.yml").rename(aside)
+    b._access.clear()   # its minute ends first
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception and not at.selectbox and not at.sidebar.warning
+    assert "it shows nothing" in at.error[0].value
+    aside.rename(folder if gone == "the folder" else folder / "access.yml")   # back: no restart needed
+    (folder / "access.yml").write_text(rules, encoding="utf-8")
+    assert b._access(str(folder)) is not None
+
+
+@pytest.mark.parametrize("started_with_rules", [True, False])
+def test_rules_that_go_away_before_the_first_visit_do_not_open_the_board(monkeypatch, folder, started_with_rules):
+    from streamlit.testing.v1 import AppTest
+
+    from yamlboard import board as b
+
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    monkeypatch.setattr(b, "_RULED", set())
+    if started_with_rules:   # `yamlboard run` says so (test_only_embed_changes_how_the_board_starts)
+        monkeypatch.setenv("YAMLBOARD_RULED", "1")
+    (folder / "access.yml").unlink()
+    for cached in (b._access, b._workspace):
+        cached.clear()
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not at.exception and bool(at.error) is started_with_rules and bool(at.selectbox) is not started_with_rules
+
+
+@pytest.mark.parametrize("command", ["validate", "check", "test"])
+@pytest.mark.parametrize("content", [b"db: caf\xe9", b"db: [", None])
+def test_a_datasources_file_that_cannot_be_read_is_said_in_one_line(folder, capsys, command, content):
+    from yamlboard.cli import main
+
+    file = folder / "datasources.yml"
+    file.unlink(missing_ok=True)
+    file.mkdir() if content is None else file.write_bytes(content)
+    assert main([command, str(folder)]) == 1
+    assert "datasources.yml" in capsys.readouterr().err

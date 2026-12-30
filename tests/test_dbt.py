@@ -120,6 +120,11 @@ def test_an_alert_on_a_drafted_report(tmp_path, monkeypatch, capsys):
     assert "High sales" in out and "FR" in out and "DE" not in out
 
 
+def test_redshift_is_not_drafted_as_postgresql():
+    data = manifest(model("m", {"tag": {"data_type": "int"}, "orderDate": {"data_type": "date"}}), adapter="redshift")
+    assert '  "tag",\n  orderDate\n' in dbt.draft(data).reports["m"]["sql"]  # `tag` is a word Redshift reserves
+
+
 def test_adapter_without_median():
     data = manifest(model("m", {"x": {"data_type": "int"}}), adapter="bigquery")
     assert "measures" not in dbt.draft(data).reports["m"]["result_columns"][0]  # ``dialects.as_offered`` trims them

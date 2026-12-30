@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -45,7 +46,12 @@ def board(folder, **doc) -> None:
 
 
 @pytest.mark.parametrize("example", FOLDERS, ids=lambda p: p.relative_to(ROOT).as_posix())
-def test_every_example_passes(example, capsys):
+def test_every_example_passes(example, tmp_path, capsys):
+    if example == ROOT / "examples" / "embedding" / "reports":  # its keys are made by `portal.py`, as it starts
+        jwk = pytest.importorskip("joserfc.jwk")
+        example = shutil.copytree(example, tmp_path / "reports")
+        key = jwk.ECKey.generate_key("P-256", {"kid": "a"}).as_dict(private=False)
+        (example / "portal-keys.json").write_text(json.dumps({"keys": [key]}), "utf-8")
     code, said = strict(example, capsys)
     assert code == 0, said
 

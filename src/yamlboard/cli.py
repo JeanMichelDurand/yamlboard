@@ -22,10 +22,13 @@ from typing import TYPE_CHECKING
 from yamlboard import __version__, assistant, audit, cases, chart_engine, editing, i18n, logs, metrics, store_cmd, times
 from yamlboard.names import (
     ACCESS_FILE,
+    ACCESS_FILES,
     CHANNELS_FILE,
     DATASOURCES_FILE,
     DIALECT_NAMES,
+    EMBED_VAR,
     OWN_THEME,
+    RULED_VAR,
     THEME_FILES,
     THEME_VAR,
 )
@@ -72,14 +75,26 @@ def _missing(reports: str, fmt: str) -> bool:
     return True
 
 
+def _open(args: argparse.Namespace) -> Workspace | None:
+    """The folder of ``validate``, ``check`` and ``test``; None when its datasources file cannot be read, which is said."""
+    from yamlboard.engine import Workspace, redact
+
+    try:
+        return Workspace.open(args.reports, args.datasources)
+    except (OSError, ValueError) as e:
+        _problems([(None, redact(str(e)))], [], args.format)
+        return None
+
+
 def _validate(args: argparse.Namespace) -> int:
     from yamlboard import access, links, theme
     from yamlboard import query as q
-    from yamlboard.engine import Workspace
 
     if _missing(args.reports, args.format):
         return 1
-    ws = Workspace.open(args.reports, args.datasources)
+    ws = _open(args)
+    if ws is None:
+        return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     access_file = str(Path(args.reports) / ACCESS_FILE)
     broken = False
@@ -126,7 +141,16 @@ def _validate(args: argparse.Namespace) -> int:
         except theme.ThemeError as e:
             errors.append((str(look), str(e)))
     if rules:
-        print(f"ok     {ACCESS_FILE}: sign-in with {', '.join(rules.providers)}")
+        from yamlboard import embed_token
+
+        for host in rules.embed:
+            try:
+                embed_token.public_keys(Path(args.reports) / host.keys)
+            except embed_token.KeysError as e:
+                errors.append((access_file, f"embed {host.issuer!r}, keys: {e}"))
+        ways = [f"sign-in with {', '.join(rules.providers)}"] if rules.providers else []
+        ways += [f"embedded in {', '.join(h.issuer for h in rules.embed)}"] if rules.embed else []
+        print(f"ok     {ACCESS_FILE}: {'; '.join(ways)}")
     return _problems(errors, warnings, args.format)
 
 
@@ -310,13 +334,15 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
     from yamlboard import query as q
-    from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run, shared_sources_of
+    from yamlboard.engine import columns_for, dialect_of, redact, run, shared_sources_of
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import engine_at
 
     if _missing(args.reports, args.format):
         return 1
-    ws = Workspace.open(args.reports, args.datasources)
+    ws = _open(args)
+    if ws is None:
+        return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     warnings: list[Problem] = []
     shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
@@ -380,13 +406,15 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     """Run every report's data tests: each as one query on its datasource that counts the rows breaking it."""
     from yamlboard import access, data_tests
     from yamlboard import query as q
-    from yamlboard.engine import Workspace, dialect_of, run, shared_sources_of
+    from yamlboard.engine import dialect_of, run, shared_sources_of
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import engine_at
 
     if _missing(args.reports, args.format):
         return 1
-    ws = Workspace.open(args.reports, args.datasources)
+    ws = _open(args)
+    if ws is None:
+        return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
     warnings: list[Problem] = []
@@ -699,6 +727,28 @@ def _no_edit(reports: str | None) -> str | None:
     return None
 
 
+def _embeds(env: dict[str, str]) -> bool:
+    """Whether other applications may show the board: ``access.yml`` has ``embed``. The board then starts another way
+    (``serve.py``), so turning it on takes a restart. A file that does not load is said on the board, as before.
+    It also tells the board that there are rules, should they go away before the first visit."""
+    env.pop(EMBED_VAR, None)
+    env.pop(RULED_VAR, None)
+    folder = env.get("YAMLBOARD_REPORTS")
+    if not folder or not any(os.path.lexists(Path(folder) / name) for name in ACCESS_FILES):
+        return False
+    env[RULED_VAR] = "1"  # broken ones too
+    from yamlboard import access
+
+    try:
+        rules = access.load(folder)
+    except access.AccessError:
+        return False
+    if not (rules and rules.embed):
+        return False
+    env[EMBED_VAR] = "1"
+    return True
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
     if args.edit and (why := _no_edit(args.reports)):
         print(f"yamlboard run --edit: {why}", file=sys.stderr)
@@ -743,7 +793,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         env["YAMLBOARD_DATASOURCES"] = str(Path(args.datasources).resolve())
     # The board is for readers: no Deploy button, no developer menu. A variable or a --client.toolbarMode wins.
     env.setdefault("STREAMLIT_CLIENT_TOOLBAR_MODE", "viewer")
-    return _streamlit("app.py", env, extra, args.log_dir, "yamlboard.log")
+    return _streamlit("serve.py" if _embeds(env) else "app.py", env, extra, args.log_dir, "yamlboard.log")
 
 
 def _day(text: str) -> str:
@@ -779,7 +829,7 @@ def _address(extra: list[str]) -> str | None:
 
 def _in_config_file(option: str) -> bool:
     """Whether a config.toml that Streamlit reads sets ``option``."""
-    if not any((folder / ".streamlit" / "config.toml").exists() for folder in (Path.cwd(), Path.home())):
+    if not any(os.path.exists(folder / ".streamlit" / "config.toml") for folder in (Path.cwd(), Path.home())):
         return False  # without loading Streamlit, which this process would keep for as long as it waits for the board
 
     from streamlit import config

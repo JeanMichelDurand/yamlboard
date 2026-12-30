@@ -71,11 +71,18 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 - **Any OpenID Connect provider** (Okta, Auth0, Keycloak…): its `server_metadata_url`, and the `groups` claim if it
   sends one.
 
+## From another application
+
+An application that shows the board in a frame can say who its reader is, with `embed` in place of `providers`, or beside it:
+[Embed in your application](../how-to/embed.md).
+
 ## What the board trusts
 
 An email only when the provider vouches for it (`email_verified` on Google; on Entra ID the tenant's sign-in name,
 `preferred_username`, never the free `email` claim). A broken `access.yml` or a provider missing from `secrets.toml`
-stops the board: it never falls back to showing every report. The dev app and yamlboard lite have no sign-in.
+stops the board: it never falls back to showing every report. So does an `access.yml` that disappears while the board runs, or a
+reports folder it can no longer read: to open to everyone a board that had an `access.yml`, remove the file and restart the board.
+The dev app and yamlboard lite have no sign-in.
 
 A reader's ID token is read when they sign in and kept in Streamlit's sign-in cookie, valid 30 days (Streamlit 1.61 to 1.64). A change to
 `access.yml` applies within a minute to every reader; a change made in Entra ID (a group or an app role taken away)

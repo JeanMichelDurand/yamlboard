@@ -37,7 +37,8 @@ another day does not mix in. With `--store`, it comes back at a later visit unti
 link's choices replace it as soon as the link opens.
 
 The values are links in the detail table, and in the pivot for the field it groups rows by, without a time grain. A click
-opens the target in place in the detail table, in another tab from the pivot. Charts, maps, graphs, dashboards and
+opens the target in place in the detail table, in another tab from the pivot. In a [frame of your
+application](embed.md), it opens in the frame. Charts, maps, graphs, dashboards and
 downloads have no link, nor does a folder imported in the browser, `yamlboard dev` or yamlboard lite.
 
 ## Rights

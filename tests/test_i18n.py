@@ -200,7 +200,7 @@ def untranslated(source: str) -> list[str]:
         if not isinstance(node, ast.Call):
             continue
         name = getattr(node.func, "attr", getattr(node.func, "id", None))
-        if name in CALLS and getattr(getattr(node.func, "value", None), "id", None) != "log":
+        if name in CALLS and not ast.unparse(node.func).startswith(("log.", "embedding.log.")):
             shown = [*node.args[:1], *(k.value for k in node.keywords if k.arg in SHOWN or k.arg == "format_func")]
             found += [f"{c.lineno}: {c.value!r}" for a in shown for c in _bare(a)]
         elif name in ("tr", "trn"):  # a key that is not written there cannot be found, for French

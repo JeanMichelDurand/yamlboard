@@ -52,6 +52,11 @@ def test_a_theme_loads_what_reads_it_and_no_more(tmp_path):
     assert heavy == {"pydantic", "yaml", "yamlboard.schema"}
 
 
+def test_access_rules_load_what_reads_them_and_no_more(tmp_path):
+    (tmp_path / "access.yml").write_text("providers: [x]\n")
+    assert {*HEAVY} & {*loaded(tmp_path, "run", str(tmp_path))} <= {"pydantic", "yaml"}
+
+
 @pytest.mark.parametrize(("args", "variable", "address"), [
     ([], None, None), (["--server.port", "8600"], None, None), (["--server.address", "192.0.2.1"], None, "192.0.2.1"),
     (["--server.address=192.0.2.1"], None, "192.0.2.1"), ([], "192.0.2.1", "192.0.2.1"), (["--server.address=::1"], "192.0.2.1", "::1")])

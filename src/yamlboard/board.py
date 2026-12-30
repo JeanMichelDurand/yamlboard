@@ -9,21 +9,25 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import replace
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar
 from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
+from streamlit.runtime.scriptrunner import get_script_run_ctx
 
 from yamlboard import (
     access,
     audit,
     channels,
+    embed_token,
+    embedding,
     kept_dashboards,
     logs,
     mailings,
@@ -36,7 +40,8 @@ from yamlboard import (
 )
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
-from yamlboard.i18n import known, tr
+from yamlboard.i18n import known, mark, tr
+from yamlboard.names import RULED_VAR
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
@@ -83,7 +88,9 @@ def workspace() -> Workspace:
     if folder is None:
         return Workspace({}, {})
     ws = _every(folder)
-    held = st.session_state.get(RIGHTS)
+    held = held_rights()
+    if held is access.REFUSED:
+        return Workspace({}, {})
     if held is None:  # nobody signed in: a report of each reader's own rows has no reader, so it is not offered
         return Workspace({k: r for k, r in ws.reports.items() if not r.reader_values}, ws.errors, ws.datasources)
     return Workspace({k: r for k, r in ws.reports.items() if access.can_see(r.rights, held)}, {}, ws.datasources)
@@ -95,7 +102,7 @@ def hidden_reports() -> set[str]:
     """The ids of the folder's reports this reader may not see: a dashboard drops their cells rather than show a
     card naming a report the reader cannot open. Empty without access control."""
     folder = reports_dir()
-    held = st.session_state.get(RIGHTS)
+    held = held_rights()
     if folder is None:
         return set()
     if held is None:
@@ -103,7 +110,8 @@ def hidden_reports() -> set[str]:
     return {k for k, r in _every(folder).reports.items() if not access.can_see(r.rights, held)}
 
 
-RIGHTS = "yb:rights"  # the signed-in reader's rights; absent: the board has no access control
+RIGHTS = "yb:rights"  # the signed-in reader's rights, or ``access.REFUSED``; absent: the board has no access control
+RIGHTS_OF = "yb:rights_of"  # in a frame, the reader they were read for (``Identity.key``)
 PERSON = "yb:person"  # who signed in, for the storage (store.Person); absent: nobody
 VISITED = "yb:visited"  # the storage knows that this session's reader came
 GATED = "yb:gated"  # in the session of a page that ``gate`` guards: ``recheck`` checks it
@@ -112,24 +120,112 @@ READER = "yb:reader"  # the signed-in reader's values (access.yml `reader`), nam
 
 def reader_values() -> dict[str, tuple[Any, ...]] | None:
     """The signed-in reader's values, which the reports bind as ``:reader_<name>``; None: nobody signed in, and a
-    report binding one is refused (``query.coerce_parameters``)."""
+    report binding one is refused (``query.coerce_parameters``). ``NotAllowed`` for a reader who is refused."""
+    _check_let_in()
     return st.session_state.get(READER)
+
+
+_RULED: set[str] = set()  # the folders where this process has seen access rules, broken ones included
+
+
+def held_rights() -> access.Held:
+    """What this session's reader holds: the one place the pages and the queries ask. In a frame, never None: ``REFUSED``
+    as soon as the reader's time is over, or once a new token names them otherwise and until ``gate`` has read their
+    rights again. A part of a page that reruns alone does not go through ``gate``, but it comes here."""
+    held = st.session_state.get(RIGHTS)
+    if embedding.framed():
+        who = embedding.identity()
+        if who is None or held is None or st.session_state.get(RIGHTS_OF) != who.key:
+            return access.REFUSED
+    return held
+
+
+class NotLetIn(q.NotAllowed):
+    """This session's reader is refused, or not there any more."""
+
+
+@dataclass(frozen=True)
+class _Asker:
+    """Who a dashboard's cells were asked for, and the audit session they are recorded in."""
+
+    frame_key: tuple[str, str, str] | None  # ``Identity.key``; None outside a frame, where a session keeps its reader
+    session: str | None  # None: no audit trail
+    audited: set[tuple]
+
+
+_ASKER: ContextVar[_Asker | None] = ContextVar("yb_asker", default=None)
+
+
+def for_cells() -> Callable[[], AbstractContextManager[None]]:
+    """Called on the page, gives what each of its threads enters. Streamlit starts the page of a frame's next reader while the
+    threads of the one before still run, with the same session: these ask for nothing more, and are not recorded as the next."""
+    who = embedding.identity() if embedding.framed() else None
+    asker = _Asker(who.key if who else None, *((_audit_session(), st.session_state.setdefault(AUDITED, set()))
+                                               if audit.active() else (None, set())))
+
+    @contextlib.contextmanager
+    def entered() -> Iterator[None]:
+        token = _ASKER.set(asker)
+        try:
+            yield
+        finally:
+            _ASKER.reset(token)
+
+    return entered
+
+
+def _check_let_in() -> None:
+    asker, gone = _ASKER.get(), False
+    if asker is not None and embedding.framed():
+        who = embedding.identity()
+        gone = who is None or who.key != asker.frame_key
+    if gone or held_rights() is access.REFUSED:
+        raise NotLetIn(tr("Your session has ended in the application that shows this page.") if embedding.framed() else
+                       tr("You are not signed in any more: reload the page."))
 
 
 @st.cache_resource(ttl=60)
 def _access(folder: str) -> access.Access | None:
-    return access.load(folder)
+    """The folder's access rules, kept for a minute; None: it has none, and the board is open. The reports are kept apart, so
+    rules that go away while the board runs would open the reports it still holds: a folder that cannot be read (a volume
+    that is gone) is an error, and so are rules that were there before (a deployment that replaces the files)."""
+    try:
+        os.listdir(folder)
+    except OSError as e:
+        raise access.AccessError(f"{folder}: cannot be read: {e}") from e
+    try:
+        rules = access.load(folder)
+    except access.AccessError:  # broken, but there
+        _RULED.add(folder)
+        raise
+    if rules is not None:
+        _RULED.add(folder)
+    elif folder in _RULED or (os.environ.get(RULED_VAR) and folder == os.environ.get("YAMLBOARD_REPORTS")):
+        raise access.AccessError(f"{folder}: `{access.ACCESS_FILE}` was there and is gone. Put it back, or restart the board to "
+                                 "open it to everyone")
+    return rules
 
 
 def claims() -> dict[str, Any] | None:
-    """The signed-in reader's ID-token claims; None: nobody is signed in."""
+    """The signed-in reader's ID-token claims, in a frame those of the application's token; None: nobody is signed in."""
+    if embedding.framed():
+        who = embedding.identity()
+        return who.claims if who else None
     return st.user.to_dict() if st.user.is_logged_in else None
 
 
 def logged_reader() -> AbstractContextManager[None]:
-    """The runs in the block are logged with the reader ``gate`` signed in; without access control, with nobody.
-    The email is the one the access rules trust (``Access.reader``), never a claim taken as it is."""
-    signed = claims() if RIGHTS in st.session_state else None
+    """Around every query, one the cache answers too: its run is logged with the reader ``gate`` signed in (``_named``).
+    ``NotLetIn`` for a reader who is refused."""
+    named = _named()
+    _check_let_in()  # after: a frame's reader can change at any time under a dashboard's thread (``for_cells``)
+    return named
+
+
+def _named() -> AbstractContextManager[None]:
+    """The records of the block name the reader ``gate`` let in; without access control, or for one who is refused,
+    nobody. The email is the one the access rules trust (``Access.reader``), never a claim taken as it is."""
+    signed = claims() if held_rights() not in (None, access.REFUSED) else None
     try:  # a fragment rerun skips `gate`: a file broken since then fails the next full run, not this query
         rules = _access(str(reports_dir())) if signed else None
     except access.AccessError:
@@ -168,9 +264,10 @@ def audited(event: str, outcome: str = "ok", key: tuple = (), **known: Any) -> N
     known = {**audit.fields(), **known}
     told = ("reason", "report", "view", "dashboard", "dashboard_id", "run_id")
     once = (event, outcome, *(known.get(k) for k in told), *key)
-    seen = st.session_state.setdefault(AUDITED, set())
+    asker = _ASKER.get()
+    seen = asker.audited if asker else st.session_state.setdefault(AUDITED, set())
     if once not in seen:
-        _write_audit(event, outcome, session=_audit_session(), **known)
+        _write_audit(event, outcome, session=asker.session if asker else _audit_session(), **known)
         seen.add(once)  # after: one that could not be written is tried again
 
 
@@ -219,7 +316,7 @@ def _around(event: str, about: Mapping[str, Any], do: Callable[[], T], ended: Ca
             allowed: Callable[[], bool]) -> T:
     """``do()`` between its two records. ``allowed``: a refusal is the request's, not a right's."""
     known = {"own": True, **about, "session": _audit_session()}
-    with logged_reader():
+    with _named():
         known = {**{k: v for k, v in audit.fields().items() if k in ("sub", "tid", "email")}, **known}
         try:
             _write_audit(event, "started", **known)
@@ -241,15 +338,15 @@ def _around(event: str, about: Mapping[str, Any], do: Callable[[], T], ended: Ca
 
 def refused_dashboard(name: str, id: str | None = None) -> None:
     """An address naming a dashboard that is not listed. The page opens another one, so this need not stop it."""
-    with contextlib.suppress(NotAudited), logged_reader():
+    with contextlib.suppress(NotAudited), _named():
         audited("read", "refused", dashboard=name, dashboard_id=id,
-                reason="rights" if RIGHTS in st.session_state else "reader_values")
+                reason="rights" if held_rights() is not None else "reader_values")
 
 
 def refused_request(e: q.NotAllowed) -> None:
     """A request the report does not allow. Nothing is shown, so a trail that cannot be written changes nothing."""
-    if not isinstance(e, NotAudited):
-        with contextlib.suppress(NotAudited), logged_reader():
+    if not isinstance(e, (NotAudited, NotLetIn)):  # the second: `gate` records who it refuses
+        with contextlib.suppress(NotAudited), _named():
             audited("read", "refused", key=(str(e),), reason="request")
 
 
@@ -258,7 +355,7 @@ def _recorded(view: str, fmt: str, df: pd.DataFrame, build: Callable[[], Any]) -
     click, in a thread that knows no session: who and what are read now."""
     if not audit.active():
         return build
-    with logged_reader():
+    with _named():
         known = {"view": view, **audit.fields(), "session": _audit_session(), "format": fmt.lower(), "rows": len(df),
                  "run_id": df.attrs.get("run_id")}
 
@@ -277,23 +374,23 @@ def _audit_gate(folder: Path | None) -> None:
         return
     _audit_session()  # both made here: a dashboard's cells, each in its thread, would make their own
     st.session_state.setdefault(AUDITED, set())
-    with logged_reader():
-        if RIGHTS in st.session_state:
+    with _named():
+        if held_rights() is not None:
             audited("sign_in")
         asked = st.query_params.get("report")
-        if folder is None or not asked:
+        if folder is None or not asked or embedding.framed():  # a frame's page opens no other one: it says so (`not_here`)
             return
         named = [rid for rid, r in _every(folder).reports.items() if asked in (rid, r.name)]
         if not named:
             audited("read", "refused", reason="unknown_report")
         for rid in hidden_reports().intersection(named):
             audited("read", "refused", report=rid,
-                    reason="rights" if RIGHTS in st.session_state else "reader_values")
+                    reason="rights" if held_rights() is not None else "reader_values")
 
 
 def _sign_out() -> None:
     try:
-        with logged_reader():
+        with _named():
             audited("sign_out")
     except NotAudited:  # logged: a reader can always leave
         pass
@@ -337,8 +434,8 @@ def microsoft_providers(names: list[str]) -> list[str]:
 AUTH_PACKAGES = ("authlib", "httpx")  # what st.login imports: the `auth` extra (pyproject.toml)
 
 
-def missing_auth_packages() -> list[str]:
-    return [m for m in AUTH_PACKAGES if importlib.util.find_spec(m) is None]
+def missing_auth_packages(needed: tuple[str, ...] = AUTH_PACKAGES) -> list[str]:
+    return [m for m in needed if importlib.util.find_spec(m) is None]
 
 
 def reader_without_access(folder: Path) -> list[str]:
@@ -358,9 +455,10 @@ def person() -> store.Person:
 
 def storage() -> store.Store | None:
     """What keeps each person's report settings (``yamlboard run --store``). None without it, without a sign-in, or for
-    a sign-in no store could tell apart: the browser keeps them then, as before."""
+    a sign-in no store could tell apart: the browser keeps them then, as before. None in a frame: the application's page
+    decides what it opens on (docs/design/embedding.md, decision 8)."""
     who = person()
-    if not who.known or not os.environ.get("YAMLBOARD_STORE", "").strip():
+    if embedding.framed() or not who.known or not os.environ.get("YAMLBOARD_STORE", "").strip():
         return None
     from yamlboard import store_pg
 
@@ -420,34 +518,155 @@ def _visit(signed: Mapping[str, Any], who: access.Reader) -> None:
     st.session_state[VISITED] = person()
 
 
-def _signed_out() -> None:
-    for key in (RIGHTS, READER, PERSON):
+def _signed_out(rules: access.Access | None) -> None:
+    """Nobody is signed in: with ``rules``, nothing is theirs to see until someone is."""
+    if rules is not None or embedding.framed():  # first, and never absent in between: a thread would take the board for open
+        st.session_state[RIGHTS] = access.REFUSED
+    else:
+        st.session_state.pop(RIGHTS, None)
+    for key in (RIGHTS_OF, READER, PERSON):
         st.session_state.pop(key, None)
 
 
-def gate() -> None:
+def _refusal(rules: access.Access, who: access.Reader) -> str | None:
+    """Why ``who``, signed in, may not open the board; None: they may."""
+    if embedding.framed() and ((held := embedding.identity()) is None or not rules.vouched(held.issuer, held.email)):
+        return mark("the application may not say who you are any more")
+    return rules.refusal(who)
+
+
+def _let_in(rules: access.Access, who: access.Reader, signed: Mapping[str, Any]) -> None:
+    """What ``access.yml`` gives this reader now, into the session. In a frame they are a plain reader, whatever their
+    email holds elsewhere: a profile is not the application's to give."""
+    frame = embedding.identity()
+    st.session_state[RIGHTS] = rules.rights_of(who)
+    st.session_state[RIGHTS_OF] = frame.key if frame else None
+    st.session_state[READER] = rules.reader_values(who)
+    st.session_state[PERSON] = store.Person(str(signed.get("iss") or ""), str(signed.get("sub") or ""), who.email, who.name,
+                                            store.Profile.READER if embedding.framed() else rules.profile_of(who))
+
+
+def _frame_gate(folder: Path | None) -> None:
+    """``gate`` for a page inside another application: only its token lets a reader in. No reason is shown but in the
+    log: this page may be in anybody's frame."""
+    st.session_state[DRAWN_FOR] = _asked_about()
+    why = ""
+    try:
+        rules = _access(str(folder)) if folder is not None else None
+        why = "" if rules and rules.embed else "access.yml has no `embed`"
+    except access.AccessError as e:
+        rules, why = None, str(e)
+    if not why and (missing := missing_auth_packages(embed_token.PACKAGES)):
+        why = f"{', '.join(missing)} is not installed: pip install \"yamlboard[auth]\""
+    if why:
+        _signed_out(rules)
+        embedding.log.error("embedding is off: %s", why)
+        st.error(tr("This board does not open inside another application."), icon=":material/lock:")
+        st.stop()
+    signed = claims()
+    if signed is None:
+        _signed_out(rules)
+        if embedding.closed():
+            st.error(tr("The application did not prove who you are. Reload its page, or tell its team."), icon=":material/lock:")
+        else:
+            st.info(tr("This page opens inside its application, which says who you are."), icon=":material/lock:")
+        st.stop()
+    who = rules.reader(signed)
+    if why := _refusal(rules, who):
+        _signed_out(rules)
+        audited("sign_in", "refused", reason=rules.refusal_code(who) or "account", **audit.reader(signed, who.email))
+        st.warning(tr("This page does not open: {why}.", why=known(why)), icon=":material/block:")
+        st.stop()
+    _let_in(rules, who, signed)
+
+
+DRAWN_FOR = "yb:drawn_for"  # in a frame, what `gate` was last asked about (``_asked_about``)
+
+
+def _asked_about() -> tuple[tuple[str, str, str] | None, bool]:
+    """The reader of a frame, let in or not, None for nobody; and whether the application is still asked for one."""
+    who = embedding.identity()
+    return who.key if who else None, embedding.closed()
+
+
+def ask_application() -> None:
+    """In a frame, ask the application around it for its reader's token, now and before each one's end. In a fragment:
+    a renewal changes nothing on the page, which runs again only when its reader comes, leaves, or is given other rights."""
+    whole = [True]  # this run is the page's, and `gate` comes next
+
+    def given(token: object, rules: access.Access | None, folder: Path) -> None:
+        if not embedding.hand(token, rules, folder):
+            with contextlib.suppress(NotAudited):
+                audited("sign_in", "refused", reason="no_identity", key=("token",))  # by nobody: a bad token names no one
+
+    @st.fragment
+    def ask() -> None:
+        folder = reports_dir()
+        try:
+            rules = _access(str(folder)) if folder is not None else None
+        except access.AccessError:
+            rules = None
+        embedding.broker(sorted({o for h in rules.embed for o in h.origins}) if rules else [],
+                         lambda token: given(token, rules, folder))
+        if whole:
+            whole.clear()
+            return
+        if _asked_about() != st.session_state.get(DRAWN_FOR) or (
+                held_rights() is not access.REFUSED and not _as_drawn()):
+            st.rerun(scope="app")
+
+    ask()
+
+
+def while_here(build: Callable[[], Any]) -> Callable[[], Any]:
+    """``build``, a download's, for as long as the reader of this frame is there."""
+    return embedding.while_here(build, get_script_run_ctx().session_state)
+
+
+def not_here(what: str, report: str = "") -> NoReturn:
+    """A page of a frame that names nothing this reader may see. One sentence for both cases: which reports exist is not
+    everybody's to know. The audit trail has the ``report`` asked for, when there is one, never the address's own text."""
+    if report:
+        hidden = report in hidden_reports()
+        with contextlib.suppress(NotAudited), _named():
+            audited("read", "refused", report=report if hidden else None, reason="rights" if hidden else "unknown_report")
+    st.info(tr("This dashboard does not open: there is none of this name, or your account may not see it.") if what == "dashboard" else
+            tr("This report does not open: there is none of this name, or your account may not see it."), icon=":material/lock:")
+    st.stop()
+
+
+def gate(frame: bool = False) -> None:
     """``_gate``, then its record in the audit trail; one that cannot be written stops the page."""
     try:
-        _gate()
+        _gate(frame)
         _audit_gate(reports_dir())
     except NotAudited as e:
         st.error(str(e), icon=":material/lock:")
         st.stop()
 
 
-def _gate() -> None:
+def _gate(frame: bool) -> None:
     """Sign the reader in when the reports' folder holds ``access.yml``; stop the page for a reader it refuses.
     Without the file, nothing: every report shows, as before 1.3. A broken file or a provider missing from
-    ``secrets.toml`` stops the board: it never falls back to showing every report."""
+    ``secrets.toml`` stops the board: it never falls back to showing every report. ``frame``: the page is the one for
+    other applications (``embedding``), and a session of the one kind never opens the other's pages."""
     folder = reports_dir()
     st.session_state[GATED] = True
+    if not embedding.is_kind(frame):
+        st.session_state[RIGHTS] = access.REFUSED
+        st.error(tr("This page does not open here. Reload it."), icon=":material/lock:")
+        st.stop()
+    if frame:
+        _frame_gate(folder)
+        return
     try:
         rules = _access(str(folder)) if folder is not None else None
     except access.AccessError as e:
         st.error(tr("The board's access rules do not load, so it shows nothing. {why}", why=e), icon=":material/lock:")
+        st.session_state[RIGHTS] = access.REFUSED
         st.stop()
     if rules is None:
-        _signed_out()
+        _signed_out(None)
         if folder is not None and (named := reader_without_access(folder)):
             st.sidebar.warning(tr("{n} report(s) show each signed-in reader their own rows, but the folder has no "
                                   "`{access_file}`: nobody signs in, so they are not offered ({names}). See the README, § "
@@ -457,6 +676,10 @@ def _gate() -> None:
                                   "them ({names}). See {sign_in_docs}", n=len(named), access_file=access.ACCESS_FILE, names=', '.join(named), sign_in_docs=SIGN_IN_DOCS),
                                icon=":material/lock_open:")
         return
+    _signed_out(rules)  # until the end of this function: whatever stops it leaves nothing open
+    if not rules.providers:
+        st.info(tr("This board opens inside its application, which says who you are."), icon=":material/lock:")
+        st.stop()
     if missing := missing_auth_packages():
         st.error(tr("`access.yml` asks readers to sign in, but {names} is not installed: `pip install "
                     "\"yamlboard[auth]\"`.", names=', '.join(missing)), icon=":material/lock:")
@@ -473,20 +696,15 @@ def _gate() -> None:
         st.stop()
     signed = claims()
     if signed is None:
-        _signed_out()
         _sign_in(rules)
         st.stop()
     who = rules.reader(signed)
-    if why := rules.refusal(who):
-        _signed_out()
+    if why := _refusal(rules, who):
         audited("sign_in", "refused", reason=rules.refusal_code(who), **audit.reader(signed, who.email))
         st.warning(tr("Signed in as {name}, but {why}.", name=who.name or tr("an unknown account"), why=known(why)), icon=":material/block:")
         st.button(tr("Sign out"), on_click=_sign_out, icon=":material/logout:")
         st.stop()
-    st.session_state[RIGHTS] = rules.rights_of(who)
-    st.session_state[READER] = rules.reader_values(who)
-    st.session_state[PERSON] = store.Person(str(signed.get("iss") or ""), str(signed.get("sub") or ""), who.email, who.name,
-                                               rules.profile_of(who))
+    _let_in(rules, who, signed)
     _visit(signed, who)
     with st.sidebar:
         row = st.container(horizontal=True, vertical_alignment="center")
@@ -527,23 +745,24 @@ def recheck(report: Report) -> None:
     more. Nothing on a page ``gate`` does not guard (the dev app)."""
     if not st.session_state.get(GATED):
         return
-    held, given = st.session_state.get(RIGHTS), st.session_state.get(READER)
+    if held_rights() is access.REFUSED or not _as_drawn() or workspace().reports.get(report.id) != report:
+        st.rerun(scope="app")
+
+
+def _as_drawn() -> bool:
+    """Whether ``gate`` would give this reader what it gave them for the page on screen."""
+    held, given = held_rights(), st.session_state.get(READER)
     folder = reports_dir()
     try:
         rules = _access(str(folder)) if folder is not None else None
     except access.AccessError:
-        st.rerun(scope="app")
+        return False
     # Nobody was signed in: the page decides. Without `[auth]` in secrets.toml, which it checks first, `claims` raises.
     signed = claims() if rules and held is not None else None
-    if rules is None:
-        same = held is None
-    elif signed is None:
-        same = False
-    else:
-        who = rules.reader(signed)
-        same = not rules.refusal(who) and held == rules.rights_of(who) and given == rules.reader_values(who)
-    if not same or workspace().reports.get(report.id) != report:
-        st.rerun(scope="app")
+    if rules is None or signed is None:
+        return rules is None and held is None
+    who = rules.reader(signed)
+    return not _refusal(rules, who) and held == rules.rights_of(who) and given == rules.reader_values(who)
 
 
 def title() -> str:

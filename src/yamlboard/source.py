@@ -43,6 +43,10 @@ class Source:
     # its rows, what builds it), what builds it once recorded. None: no trail.
     refused: Callable[[q.NotAllowed], None] | None = None
     recorded: Callable[[str, str, pd.DataFrame, Callable[[], Any]], Callable[[], Any]] | None = None
+    # The report stands alone in another application's page: its parameters above it and not in a sidebar, no saved view.
+    framed: bool = False
+    # Around what builds a download's file, which runs outside the page: refuses it once the reader's time is over.
+    download: Callable[[Callable[[], Any]], Callable[[], Any]] | None = None
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:

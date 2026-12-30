@@ -39,7 +39,7 @@ def root() -> Path | None:
 
 
 def has_access_rules(folder: Path) -> bool:
-    return any((folder / name).exists() for name in ACCESS_FILES)
+    return any(os.path.lexists(folder / name) for name in ACCESS_FILES)
 
 
 def enabled() -> bool:

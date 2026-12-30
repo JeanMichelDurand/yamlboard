@@ -58,6 +58,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/strict.py` | `validate --strict`: a report's unknown keys, from the JSON Schema's model; what a dashboard would leave out, from `dashboards.plan`. A new key of a dashboard cell's view goes in `settings.KEYS` |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
+| `src/yamlboard/embed_token.py`, `embedding.py` | A board framed by another application (`docs/design/embedding.md`): its signed token, checked (pure); a frame's session, who and until when. `board.held_rights` is the one place that says what a reader holds |
+| `src/yamlboard/serve.py`, `board_pages/embed.py` | What `yamlboard run` starts in place of `app.py` when `access.yml` has `embed`: the same board and its `frame-ancestors` header; the report's page in a frame. `tests/test_embedding_browser.py` tries them in a real one |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
 | `src/yamlboard/editing.py` | `yamlboard run --edit`: reads and writes a file of the reports folder, atomic, over the version read only. Every write of the board goes through `save` |
 | `src/yamlboard/report_editor.py`, `report_forms.py`, `yaml_edit.py` | *Edit* and *New report* of `run --edit`: the dialog; what its forms write and the tab a mistake belongs to; a YAML text changed in place, its comments kept. The last two know no Streamlit |
@@ -77,6 +79,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `examples/dbt-runs/` | The report pack on dbt runs, on made-up data in `snippets/`; `from_dbt/` reads dbt's own files. `tests/test_dbt_runs.py` runs it on `tests/fixtures/dbt`, the files of a real dbt 1.12, cut down |
 | `examples/warehouse-costs/` | The report pack on warehouse costs, on made-up data; `snippets/sources-*.yml.example` read Snowflake, BigQuery and Databricks. `tests/test_warehouse_costs.py` runs these on stand-in tables, translated by sqlglot |
 | `examples/dba/` | The DBA report pack, a folder per database with its `setup.sql` (the account and its grants); `tests/test_dba_pack.py` runs each report with that account on made-up situations. A report must not wait for a table's lock, nor read a user table |
+| `examples/usage/` | The usage pack: which reports are read, from the run log, read as text by DuckDB. `tests/test_usage_pack.py` runs it on logs the board, an export and a sending write, against `logs.read`: a change to the log's lines (`logs.py`, `engine.py`) may need one there |
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |

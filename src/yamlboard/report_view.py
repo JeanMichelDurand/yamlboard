@@ -197,6 +197,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     def data(name: str, build: Callable[[], Any]) -> Any:
         """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""
+        build = source.download(build) if source.download else build
         if not source.deferred_downloads:
             return build()
         if st.session_state.get(FILES, ("",))[0] != rid:  # another report's results are let go
@@ -205,6 +206,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         file.build = build
         files[name] = (file, *files.get(name, ())[:1])  # and the run before's: its button may be clicked until this one shows
         return file.on_click()
+
+    aside = st.container() if source.framed else st.sidebar
+    bound = {} if source.framed else URL
 
     # The page address, read once a session per report: its filters, periods and parameters (``url_state``). Kept
     # in the session, so the widgets' first values stay the same on every run.
@@ -270,7 +274,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     raw_params: dict[str, Any] = {}
     if report.parameters:
-        st.sidebar.subheader(tr("Parameters"))
+        aside.subheader(tr("Parameters"))
         params = report.param_map
         # A range is a period ending now, kept by name and resolved on every run, or two dates (Custom). The period
         # choice sits outside the form, so Custom shows its dates at once.
@@ -280,7 +284,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             days = settings.day_range(report, rg)
             offered = settings.periods(report, rg)
             options = [*offered, CUSTOM]
-            period = st.sidebar.selectbox(
+            period = aside.selectbox(
                 f"{start.title} – {end.title}", options, index=options.index(link_periods.get(rg.start) or settings.default_period(report, rg, offered)),
                 format_func=period_label,
                 key=f"{rid}:period:{rg.start}", **KEEP,
@@ -291,12 +295,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 if day := times.frozen():
                     shown = tr("{start} to {end}", start=lo if days else f"{lo:%Y-%m-%d %H:%M}",
                                end=hi if days else f"{hi:%Y-%m-%d %H:%M}")
-                    st.sidebar.caption(tr("{period}, UTC: the board's clock is set to {day}", period=shown, day=day))
+                    aside.caption(tr("{period}, UTC: the board's clock is set to {day}", period=shown, day=day))
                 else:
-                    st.sidebar.caption(tr("{start} to today, UTC", start=lo) if days else
+                    aside.caption(tr("{start} to today, UTC", start=lo) if days else
                                        tr("{start} to now ({time}), UTC", start=f"{lo:%Y-%m-%d %H:%M}", time=f"{hi:%H:%M}"))
             chosen.append((rg, bounds))
-        with st.sidebar.form(f"{rid}:params", border=False):
+        with aside.form(f"{rid}:params", border=False):
             in_range = set()
             for rg, bounds in chosen:
                 start, end = params[rg.start], params[rg.end]
@@ -322,24 +326,25 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if report.readme:
         with tools.popover(ui.icon("info", tr("About this report")), help=tr("About this report"), type="tertiary"):
             st.html(report.readme)
-    # Save this view to a file, open one again. Built on click, so the file holds the view as it is then (a sort
-    # changed in the detail's fragment too); in lite, as the page last drew it. Streamlit builds it on a thread
-    # with no script context, where st.session_state is empty: read the session's own state, captured here.
-    session = get_script_run_ctx().session_state
-    tools.download_button(
-        ui.icon("bookmark", tr("Save this view")),
-        data("view", lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
-        f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
-        type="tertiary", help=tr("Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
-        "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened."),
-    )
-    kept = rid in st.session_state.get(local_settings.RESTORED, [])  # in words when the report is not as its YAML has it
-    tools.button(tr(":material/restart_alt: Report's own view") if kept else ui.icon("restart_alt", tr("Report's own view")), key=f"yb:defaults:{rid}",
-                 on_click=source.forget or local_settings.forget, args=(rid,),
-                 type="tertiary", help=tr("Back to the report's defaults: its view as its YAML sets it"))
-    with tools.popover(ui.icon("folder_open", tr("Open a saved view")), help=tr("Open a saved view"), type="tertiary"):
-        st.file_uploader(tr("Open a saved view"), type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
-                         on_change=import_settings)
+    if not source.framed:
+        # Save this view to a file, open one again. Built on click, so the file holds the view as it is then (a sort
+        # changed in the detail's fragment too); in lite, as the page last drew it. Streamlit builds it on a thread
+        # with no script context, where st.session_state is empty: read the session's own state, captured here.
+        session = get_script_run_ctx().session_state
+        tools.download_button(
+            ui.icon("bookmark", tr("Save this view")),
+            data("view", lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
+            f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
+            type="tertiary", help=tr("Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
+            "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened."),
+        )
+        kept = rid in st.session_state.get(local_settings.RESTORED, [])  # in words when the report is not as its YAML has it
+        tools.button(tr(":material/restart_alt: Report's own view") if kept else ui.icon("restart_alt", tr("Report's own view")), key=f"yb:defaults:{rid}",
+                     on_click=source.forget or local_settings.forget, args=(rid,),
+                     type="tertiary", help=tr("Back to the report's defaults: its view as its YAML sets it"))
+        with tools.popover(ui.icon("folder_open", tr("Open a saved view")), help=tr("Open a saved view"), type="tertiary"):
+            st.file_uploader(tr("Open a saved view"), type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
+                             on_change=import_settings)
     if actions:
         actions(tools)
     focus_key = f"{rid}:focus"  # the view shown full screen, if any
@@ -520,16 +525,21 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if skipped := st.session_state.pop(f"{rid}:link_skipped", None):
         st.warning(tr("Left out of the link, not valid for this report:")
                    + "\n" + "\n".join(f"- {s}" for s in skipped), icon=":material/link_off:")
-    # The page address follows the filters, periods and parameters: a copied link reopens this view.
-    periods = {rg.start: st.session_state.get(f"{rid}:period:{rg.start}") for rg in report.ranges}
-    wanted = url_state.write(report, filters, periods, raw_params, {p.name: first_value(p) for p in report.parameters})
-    for k in [k for k in st.query_params if url_state.is_link_key(k) and k not in wanted]:
-        del st.query_params[k]  # another report's, opened before: a copied link carries only this one's
-    for k, v in wanted.items():
-        if v is None:
-            st.query_params.pop(k, None)
-        elif st.query_params.get(k) != v:
-            st.query_params[k] = v
+    def write_address() -> None:
+        periods = {rg.start: st.session_state.get(f"{rid}:period:{rg.start}") for rg in report.ranges}
+        wanted = url_state.write(report, filters, periods, raw_params, {p.name: first_value(p) for p in report.parameters})
+        for k in [k for k in st.query_params if url_state.is_link_key(k) and k not in wanted]:
+            del st.query_params[k]  # another report's, opened before: a copied link carries only this one's
+        for k, v in wanted.items():
+            if v is None:
+                st.query_params.pop(k, None)
+            elif st.query_params.get(k) != v:
+                st.query_params[k] = v
+
+    # The page address follows the filters, periods and parameters: a copied link reopens this view. A frame's is only
+    # read: written, it would add to the history of the page around it, and keep what the reader picked.
+    if not source.framed:
+        write_address()
     if on_address:
         on_address()
 
@@ -558,7 +568,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     kind = None
     if "Chart" in modes:
         kind = top.selectbox(
-            tr("Chart"), list(ChartType), index=list(ChartType).index(view.chart), key=f"{rid}:chart", width=170, **URL,
+            tr("Chart"), list(ChartType), index=list(ChartType).index(view.chart), key=f"{rid}:chart", width=170, **bound,
             format_func=charts.chart_name,  # a selectbox shows no icon markup
         )
     aggregated = "Chart" in modes or "Pivot" in modes
@@ -567,7 +577,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def pick_measures() -> list[q.Measure]:
         return [measures[a] for a in top.multiselect(
             tr("Measures"), list(measures), default=settings.default_measures(report), placeholder=tr("Pick a measure"),
-            format_func=lambda a: measure_label(report, measures[a]), key=f"{rid}:measures", width=300, **URL,
+            format_func=lambda a: measure_label(report, measures[a]), key=f"{rid}:measures", width=300, **bound,
             help=tr("Several: one series each, unsplit, or the first one split and the others over it (*Split the first "
                  "measure*); the chart's format (:material/tune:) "
                  "puts each on its own chart and axis. A map shows the first."),
@@ -583,12 +593,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             row_picked = top.selectbox(
                 tr("Group rows by"), row_fields,
                 index=row_fields.index(view.rows[0]) if view.rows and view.rows[0] in row_fields else None,
-                format_func=title, placeholder=tr("None"), key=f"{rid}:row", width=200, **URL,
+                format_func=title, placeholder=tr("None"), key=f"{rid}:row", width=200, **bound,
             )
         if not (kind and (kind.one_dimension or kind.cards)):  # a pie's only dimension is its slices: no split, and none kept
             col_picked = top.selectbox(
                 tr("Split columns by"), col_fields, index=col_fields.index(view.columns[0]) if view.columns else None,
-                format_func=title, placeholder=tr("None"), key=f"{rid}:col", width=200, **URL,
+                format_func=title, placeholder=tr("None"), key=f"{rid}:col", width=200, **bound,
             )
         chosen = pick_measures()
         grains = {}
@@ -596,7 +606,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if row_picked and col_picked and col_picked != row_picked and len(chosen) > 1:
             split_key = f"{rid}:split_first"
             # The view's value as the default: the address then says a split turned off, and stays short otherwise.
-            kept = top.toggle(tr("Split the first measure"), view.split_first, key=split_key, **URL,
+            kept = top.toggle(tr("Split the first measure"), view.split_first, key=split_key, **bound,
                               help=tr("{measure} is split by {field}, and each other measure is a line over it, of the row group's "
                                       "own value. Off: no measure is split.", measure=measure_label(report, chosen[0]), field=title(col_picked)))
         split_field = col_picked if len(chosen) < 2 or kept else None
@@ -1296,7 +1306,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                        number=number, integers={f.name for f in fields.values() if f.type is FieldType.INTEGER},
                        searches={c: known(SEARCH_HINTS[fields[c].type]) for c in df.columns
                                  if c in fields and fields[c].filterable}, on_search=search,
-                       links={c: (links.words(report, c, to), links.hrefs(report, c, to, page_rows))
+                       links={c: (links.words(report, c, to), links.hrefs(report, c, to, page_rows, source.framed))
                               for c, to in links.targets(report, reports, df.columns).items()} if linked else None)
             pager = st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="center")
             pager.selectbox(tr("Rows per page"), PAGE_SIZES, index=PAGE_SIZES.index(DEFAULT_PAGE_SIZE), width=130,

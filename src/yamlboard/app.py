@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from yamlboard import audit, board, logs, theme, ui
+from yamlboard import audit, board, embedding, logs, theme, ui
 from yamlboard.i18n import tr
 
 ASSETS = Path(__file__).with_name("assets")
@@ -19,7 +19,18 @@ st.set_option("logger.enableRich", False)  # on where rich is installed: prints 
 logs.without_data()  # before anything that can fail; ``logs.setup`` asks for it too
 look = theme.current()
 st.set_page_config(page_title=look.title, page_icon=look.icon or str(ASSETS / "yamlboard.png"), layout="wide")
-ui.logo(look.logo_of(theme.mode()) or str(ASSETS / "yamlboard.svg"))
+REPORTS = st.Page(PAGES / "report.py", title=tr("Reports"), icon=":material/table_chart:", default=True)
+DASHBOARDS = st.Page(PAGES / "dashboard.py", title=tr("Dashboards"), icon=":material/dashboard:")
+frame = None  # the page for another application that this address asks for (docs/design/embedding.md)
+if embedding.offered():
+    frames = [st.Page(PAGES / "embed.py", title=tr("Report"), url_path="embed"),
+              st.Page(PAGES / "dashboard.py", title=tr("Dashboard"), url_path="embed-dashboard")]
+    asked = st.navigation([REPORTS, DASHBOARDS, *frames], position="hidden")
+    frame = asked if asked in frames else None
+if frame is None:
+    ui.logo(look.logo_of(theme.mode()) or str(ASSETS / "yamlboard.svg"))
+else:
+    st.html(ui.NAME_CSS + embedding.BARE)
 ui.follow_theme(look)
 try:
     logs.setup("yamlboard.log")
@@ -31,11 +42,13 @@ try:
 except audit.AuditError as e:  # asked for and not writable: no trail, no app
     st.error(tr("{why}. Fix it, or start without `--audit`.", why=e), icon=":material/error:")
     st.stop()
+if frame is not None:
+    board.ask_application()  # before `gate`, which stops the page of a reader it does not know yet
+    board.gate(frame=True)
+    frame.run()
+    st.stop()
 board.gate()  # access.yml in the reports' folder: sign the reader in, or stop here
 with st.sidebar:  # out of the page's own flow
     ui.speak()
 
-st.navigation([
-    st.Page(PAGES / "report.py", title=tr("Reports"), icon=":material/table_chart:", default=True),
-    st.Page(PAGES / "dashboard.py", title=tr("Dashboards"), icon=":material/dashboard:"),
-], position="top").run()
+st.navigation([REPORTS, DASHBOARDS], position="top").run()

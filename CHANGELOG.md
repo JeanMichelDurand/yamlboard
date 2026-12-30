@@ -2,11 +2,27 @@
 
 ## Unreleased
 
+### Security
+- **An `access.yml` that is not a file opened the board to everyone.** When `access.yml` was a folder (Docker makes one when the
+  file to mount is missing) or a link to nothing, the board took it for no file at all: every report showed, without sign-in and
+  without a warning. The board now shows nothing and says why, and every command that reads the rules reports it as an error.
+  Check that yours asks readers to sign in.
+- **A board whose reports folder went away while it ran could show every report to everyone, for up to a minute**: a volume no
+  longer mounted, a folder it may no longer read, or a deployment that removes `access.yml` before writing it again. It now
+  shows nothing until the rules are back. To open to everyone a board that had an `access.yml`, remove the file and restart it.
+- A password in the address of a proxy, given as an option of a datasource's URL (`https_proxy=http://user:PASSWORD@proxy`), was
+  written in the run log with that URL, and shown by `yamlboard dev`. The option is now `***`. A password that comes from a
+  `${VAR}` was not concerned. If yours was typed there, change it, and clear the old logs.
+
 ### Added
 - **The board in French, or in each reader's language.** `yamlboard run --language fr`, or `auto` for the language of the reader's
   browser (`YAMLBOARD_LANGUAGE`; default `en`, as before): the pages, the sign-in, the editors, and the emails of `yamlboard send`
   and of readers' alerts. Titles, labels and data stay as they are written, and downloads keep their column names. A link
   made in one language opens in the other. See `docs/how-to/language.md`.
+- **A report or a dashboard inside your own web application.** Its readers do not sign in again: the application's
+  server says who they are with a signed token of 5 minutes at most, and `access.yml` decides what they see, row-level
+  security included. A link to another report stays in the frame. Off unless `access.yml` has `embed`. Tested in
+  Chromium only, behind an HTTPS proxy and on two replicas too. See `docs/how-to/embed.md`.
 - **ClickHouse datasource.** `pip install "yamlboard[clickhouse]"` and a `clickhousedb://` URL: filters, periods in UTC,
   exact medians, row-level security, `timeout` and joined sources, as on the other databases. ClickHouse has no
   transactions, so give it a read-only account. Tested on ClickHouse 26.8 and 25.8, not on ClickHouse Cloud nor on a cluster.
@@ -23,6 +39,10 @@
 - **Reports on what a data warehouse costs**, `examples/warehouse-costs`, for Snowflake, BigQuery and Databricks: cost per day and
   per warehouse, idle time, what grew in a week, the costliest queries and people, with a dashboard. **Never run on a real
   account**: the queries ran on small tables with the documented columns. See `docs/how-to/warehouse-costs.md`.
+- **Which reports are read, and which can go.** `examples/usage`, reports and a dashboard on your board's run log: readings and
+  readers per report and per week, reports nobody opened in 90 days, the slowest ones, failures. They show numbers of readers,
+  never who, nor a chosen value or the SQL. The log cannot count visits: a reading is one person on one day. See
+  `docs/how-to/usage.md`.
 - **Guides to run the board in Databricks and Snowflake**, as a Databricks App and in Snowpark Container Services. Written from the
   vendors' documentation, **never run there**. See `docs/how-to/databricks-apps.md` and `docs/how-to/snowflake-services.md`.
 - **`yamlboard import metabase|redash`** drafts a report per saved SQL question, from the tool's JSON files. Variables
@@ -40,13 +60,16 @@
 - A few English messages count properly: *1 filter* in place of *1 filters*, *1 report not loaded* in place of *1 report(s) not
   loaded*.
 - `yamlboard run` and `dev` start the app 0.9 s sooner, and the command that waits for it takes about 15 MB in place of 215:
-  30 with a `theme.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
+  30 with a `theme.yml` or an `access.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
 - `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
 
 ### Fixed
-- A file of the reports folder that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
+- `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
+- A report file that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
   the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and
   `yamlboard dev --yaml` on such a file, or one that is not there, say so in one line, as `sql` does of a `-p` or `-r` without `=`.
+  An `access.yml` or a `datasources.yml` that is not in UTF-8 is an error that names the file, not a traceback, and so is
+  invalid YAML in `datasources.yml` for `validate`, `check` and `test`.
 
 ## 1.12.0 (2026-12-30)
 
