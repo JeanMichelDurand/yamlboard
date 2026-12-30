@@ -20,7 +20,6 @@ from pydantic import (
     AliasChoices,
     BaseModel,
     ConfigDict,
-    PrivateAttr,
     StrictFloat,
     ValidationError,
     ValidationInfo,
@@ -1062,12 +1061,6 @@ class Report(_Model):
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
-    _shares: bool = PrivateAttr(False)
-
-    @property
-    def shares_sources(self) -> bool:
-        """Its ``sources`` are the folder's (``sources: shared``)."""
-        return self._shares
 
     @field_validator("sources", mode="before")
     @classmethod
@@ -1439,8 +1432,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
         raise ReportError(f"{source}: invalid YAML: {e}") from e
     if not isinstance(data, dict):
         raise ReportError(f"{source}: expected a mapping at the top level")
-    shares = data.get("sources") == SHARED and isinstance(shared, sn.Shared)
-    if shares:
+    if data.get("sources") == SHARED and isinstance(shared, sn.Shared):
         try:
             data = {**data, "sources": shared_sources(shared)}
         except SharedSourcesError:
@@ -1449,9 +1441,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
             raise ReportError(f"{source}: {e}") from e
     data = _expand_snippets(data, text, source, shared or {})
     try:
-        report = Report.model_validate(data)
-        report._shares = shares
-        return report
+        return Report.model_validate(data)
     except ValidationError as e:
         details = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg']}" for err in e.errors())
         raise ReportError(f"{source}: {details}") from e

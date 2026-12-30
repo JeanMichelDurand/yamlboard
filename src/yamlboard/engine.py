@@ -36,8 +36,11 @@ from yamlboard.schema import (
     READER_PREFIX,
     Aggregation,
     Report,
+    ReportError,
+    SourceDef,
     cache_seconds,
     load_reports,
+    shared_sources,
     timeout_seconds,
 )
 
@@ -722,6 +725,14 @@ def _cache_of(report: Report, caches: dict[str, int]) -> int | None:
     return min(given, default=None)
 
 
+def _shared_sources(reports_dir: str | Path) -> dict[str, SourceDef]:
+    """What ``sources: shared`` stands for in this folder; nothing when its file does not load, which is said already."""
+    try:
+        return shared_sources(snippets.shared(Path(reports_dir)))
+    except ReportError:
+        return {}
+
+
 @dataclass
 class Workspace:
     """A directory of report files and the datasources they read."""
@@ -738,12 +749,13 @@ class Workspace:
         # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
         reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
                    for k, r in reports.items()}
-        refused, unshared = set(), []
+        refused, unshared, shared = set(), [], None
         for report in reports.values():
             if not (problem := refusal(report, datasources)):
                 continue
             refused.add(report.id)
-            if report.shares_sources:  # the same for each of them: said once, of their file
+            shared = _shared_sources(reports_dir) if shared is None else shared
+            if report.sources and report.sources == shared:  # the same for each of them: said once, of their file
                 file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
                 errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"
             else:
