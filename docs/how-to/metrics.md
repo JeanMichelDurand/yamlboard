@@ -35,7 +35,9 @@ curl http://127.0.0.1:9464/metrics
   report appears with its first query.
 - The metrics' names and labels are new in 1.12, and may still change: they are not part of the [compatibility
   promise](../reference/compatibility.md) yet.
-- `yamlboard alert` and `yamlboard export` are not counted: they end before anything could read them.
+- When the [audit trail](audit-trail.md) cannot be written, the reader sees nothing. The query is counted all the same, as it did run on
+  the datasource, but a cached result is not.
+- `yamlboard alert`, `yamlboard send` and `yamlboard export` are not counted: they end before anything could read them.
 
 ## Who can read it
 

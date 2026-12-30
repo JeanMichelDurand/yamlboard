@@ -12,7 +12,7 @@
 - **Audit trail.** `yamlboard run --audit FILE` (`-` for standard output, or `YAMLBOARD_AUDIT`) records sign-ins, refusals,
   reports read, files exported, and dashboards of the storage saved, shared, changed or deleted, as JSON lines, with who,
   which report and the run id, for a security team's own tools;
-  `yamlboard export` too. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
+  `yamlboard export` too, and what `yamlboard send` and the alerts that readers set send to whom. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
   be recorded. See `docs/how-to/audit-trail.md`.
 - **90th and 95th percentiles.** `p90` and `p95` in a field's `measures`, exact, on the databases that have a median. A field
   offers them only when it lists them, and a chart that would add them up (pie, donut, percent, stacked or area with a

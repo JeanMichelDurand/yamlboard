@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
-from yamlboard import access, channels, dashboards, kept_dashboards, logs, mailings, store
+from yamlboard import access, audit, channels, dashboards, kept_dashboards, logs, mailings, store
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
 from yamlboard.dashboard_figures import Reads, panels, seen_by
 from yamlboard.dashboard_mail import DashboardMail, DashboardPost
@@ -47,6 +47,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--channels", help="channels file (default: <reports>/channels.yml)")
     p.add_argument("--log-dir", help="directory of the run log, yamlboard-send.log (default: $YAMLBOARD_LOG_DIR, else logs/ here); "
                    "'-': standard output")
+    p.add_argument("--audit", metavar="FILE", help="record who is sent which report, as JSON lines added to FILE (- for standard "
+                   "output); default: $YAMLBOARD_AUDIT, else no record. Nothing is sent that it cannot record")
     p.add_argument("--dry-run", action="store_true", help="run the queries of what is due and show what would be sent: send "
                    "nothing, note nothing")
     p.add_argument("--send-people-to", metavar="ADDRESS", help="a test: send every message, due or not, to this address, "
@@ -55,6 +57,10 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
 
 class Stop(Exception):
     """Nothing can be sent; its text says why."""
+
+
+def _about(m: Mailing, name: str) -> dict[str, str | None]:
+    return {"dashboard": name, "dashboard_id": None if m.file else m.dashboard}
 
 
 @dataclass(frozen=True)
@@ -179,9 +185,12 @@ class Run:
         if not self.mailings.wanted(m, to):
             return True
         self.trying(m, to)
+        about = {**_about(m, message.title), "channel": "command", "format": self.channels.entries[name]["type"]}
+        audit.write("send", **about)
         try:
             self.channels.deliver(name, message)
         except DeliveryError as e:
+            audit.write("send", "failed", reason="delivery", **about)
             print(f"FAIL   {e}", file=sys.stderr)
             self.not_delivered = True
             return False
@@ -230,7 +239,7 @@ class Run:
             self.trying(m, email)
             try:
                 whole &= self.write(m, email, who, read)
-            except store.StoreError:
+            except (store.StoreError, audit.AuditError):
                 raise
             except Exception as e:  # noqa: BLE001 — whatever it is, it is this message's: the others still leave
                 self.broke(f"{m.name} to {email}", e)
@@ -247,10 +256,25 @@ class Run:
             self.left(m, email, message)
         elif self.notes and not self.mailings.wanted(m, email):
             return True  # stopped while the queries ran, or taken over by another run
-        elif not self.deliver(message):
+        elif not self.recorded(m, who, message):
             return False
         self.deal(m, email)
         return True
+
+    def recorded(self, m: Mailing, who: Rights, message: DashboardMail) -> bool:
+        """Deliver ``message`` once the audit trail has it, a line for each report in it: ``AuditError``, and nothing is sent,
+        when it cannot be written."""
+        if self.dry_run or not audit.active():
+            return self.deliver(message)
+        to = {"email": message.to} if message.test_for else {
+            "sub": who.person.subject, "tid": who.known.reader.tenant or None, "email": message.to}
+        about = {**to, **_about(m, message.title), "view": "Dashboard", "format": "email"}
+        for p in [p for p in message.panels if p.report] or [None]:
+            audit.write("send", channel="command", **about, **({"report": p.report, "rows": p.read, "run_id": p.run_id} if p else {}))
+        if self.deliver(message):
+            return True
+        audit.write("send", "failed", reason="delivery", channel="command", **about)
+        return False
 
     def broke(self, what: str, e: Exception) -> None:
         """An error nobody foresaw: where it was, not its text, which can hold a value of someone's rows."""
@@ -303,7 +327,7 @@ class Run:
         for id, m in taken.items():
             try:
                 todo[id] = self.pending(m)
-            except store.StoreError:
+            except (store.StoreError, audit.AuditError):
                 raise
             except Exception as e:  # noqa: BLE001 — as in ``one``: the other mailings still leave
                 self.broke(m.name, e)
@@ -366,7 +390,7 @@ class Run:
 
 
 def main(args: argparse.Namespace) -> int:
-    for option in ("store", "datasources", "channels", "send_people_to"):
+    for option in ("store", "datasources", "channels", "send_people_to", "audit"):
         given = getattr(args, option)  # as `yamlboard alert`: a script's variable that is not set is not "left out"
         if given is not None and not given.strip():
             return _error(f"--{option.replace('_', '-')} is empty: nothing was sent")
@@ -374,8 +398,9 @@ def main(args: argparse.Namespace) -> int:
         if args.log_dir:
             os.environ["YAMLBOARD_LOG_DIR"] = args.log_dir
         logs.setup("yamlboard-send.log", stderr=False)
+        audit.start(args.audit)
         return _run(args)
-    except (Stop, logs.LogDirError) as e:
+    except (Stop, logs.LogDirError, audit.AuditError) as e:
         return _error(redact(str(e)))
 
 

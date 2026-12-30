@@ -132,6 +132,11 @@ yamlboard send reports --send-people-to me@example.com    # every message, due o
   has the database's message without them.
 - Its [run log](run-log.md) is `yamlboard-send.log`, with whom each query was run for.
 
+## Audit trail
+
+With an [audit trail](audit-trail.md), give `yamlboard send` its file too (`--audit FILE`, or `YAMLBOARD_AUDIT`): each message has its
+lines, with who it is for and which reports it shows. What cannot be recorded is not sent.
+
 ## Personal data
 
 The storage then keeps, for each person, what their last sign-in said: email, domain, tenant, groups and roles, and its

@@ -9,7 +9,7 @@ from typing import Any
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import charts, kept_dashboards, reader_alerts, settings
+from yamlboard import board, charts, kept_dashboards, reader_alerts, settings
 from yamlboard import query as q
 from yamlboard.channels import People
 from yamlboard.reader_alerts import PERIODS, REMINDERS, Kept, ReaderAlerts
@@ -49,7 +49,7 @@ def _add(kept: ReaderAlerts, who: Person, report: Report, values: Mapping[str, t
         alert = _asked(report)
         doc = reader_alerts.dump(alert, _filters(report))
         reader_alerts.load(report, doc, values)  # what the report does not allow is said now, not in a log
-        kept.add(who, report.id, alert.name, doc)
+        board.asked("alert_create", lambda: kept.add(who, report.id, alert.name, doc), report=report.id)
     except ValueError as e:
         _said(f"Not possible: {kept_dashboards.as_text(str(e))}", True)
         return
@@ -62,7 +62,7 @@ def _add(kept: ReaderAlerts, who: Person, report: Report, values: Mapping[str, t
 
 def _remove(kept: ReaderAlerts, who: Person, a: Kept) -> None:
     try:
-        kept.remove(who, a.id)
+        board.asked("alert_delete", lambda: kept.remove(who, a.id), report=a.report)
     except StoreError as e:
         _said(str(e), True)
 

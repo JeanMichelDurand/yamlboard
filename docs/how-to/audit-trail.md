@@ -11,7 +11,8 @@ yamlboard run reports --audit /var/log/yamlboard/audit.jsonl
 
 yamlboard then adds one JSON object a line to the file: each sign-in, each refusal, each report read, each file
 exported, and each change to a dashboard that the board's [storage](storage.md) keeps. It is off by default. `--audit -` writes to standard output, and `YAMLBOARD_AUDIT` does the same as the option,
-which wins. [`yamlboard export`](export.md) takes both. The dev app, a tool for the reports' authors, has no audit trail.
+which wins. [`yamlboard export`](export.md), [`send`](send-dashboards.md) and [`alert`](reader-alerts.md) take both: give them the
+option or the variable too, as the board's does not reach them. The dev app, a tool for the reports' authors, has no audit trail.
 
 It does not go with [`--edit`](edit-reports.md): a query's test run and a new report's preview show rows that the trail does
 not record, so `yamlboard run` exits with 2 when both are asked for. Edit on one board, and give readers another.
@@ -31,19 +32,19 @@ Every line has all of them, in this order; a key that does not apply is `null`.
 |---|---|
 | `v` | The version of this list, `1`. It changes when a key or a value changes its meaning or goes; a new key alone does not change it |
 | `time` | UTC, ISO 8601 with its offset |
-| `event` | `sign_in`, `sign_out`, `read`, `export`, `data_delete`, or `dashboard_` and `create`, `change`, `share`, `unshare` or `delete` |
+| `event` | `sign_in`, `sign_out`, `read`, `export`, `data_delete`, `send`, `mailing_` or `alert_` and `create` or `delete`, or `dashboard_` and `create`, `change`, `share`, `unshare` or `delete` |
 | `outcome` | `ok`, `refused` or `failed`; `started` before a change to what the storage keeps |
 | `reason` | Why it was refused or failed, one of the codes below |
-| `channel` | `board`, or `command` for `yamlboard export` |
+| `channel` | `board`, or `command` for `yamlboard export`, `send` and `alert` |
 | `instance` | The host name: in a container its id, in Kubernetes the pod's name |
 | `session` | A random id for one browser tab, the same on all its lines |
-| `sub`, `tid`, `email` | The reader, as in the [run log](run-log.md#who-ran-what). `null` without [sign-in](../concepts/sign-in.md), and for `yamlboard export` |
+| `sub`, `tid`, `email` | The reader, as in the [run log](run-log.md#who-ran-what). `null` without [sign-in](../concepts/sign-in.md), and for `yamlboard export`. On a `send`, who it was sent to |
 | `report` | The report's id |
-| `view` | What was shown: `Chart`, `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt`, `Detail`, `Dashboard`; for `yamlboard export`, `aggregate` or `detail`; `null` for a filter's list of values, and for a report that failed or was refused before any view |
+| `view` | What was shown: `Chart`, `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt`, `Detail`, `Dashboard`; for `yamlboard export`, `aggregate` or `detail`; for a `send`, `Dashboard` or `Alert`; `null` for a filter's list of values, and for a report that failed or was refused before any view |
 | `dashboard` | The dashboard's name |
 | `dashboard_id` | The id of a dashboard the storage keeps, the same after it is renamed; `null` for one that is a file |
 | `own` | For a change to what the storage keeps: `true` when it is the reader's own, `false` when an admin changes someone else's |
-| `format` | The exported file's: `csv`, `json`, `xlsx` |
+| `format` | The exported file's: `csv`, `json`, `xlsx`. On a `send`: `email`, `slack`, `teams` |
 | `rows` | How many rows the database returned, or the file holds |
 | `cached` | For a `read`: whether the result came from the cache |
 | `run_id` | The run that produced the rows, as in the run log |
@@ -66,9 +67,13 @@ the reader saw, which can quote what they typed.
 | `dashboard_create`, `dashboard_change` | A dashboard is saved: a new one (or a copy), or over the one it was |
 | `dashboard_share`, `dashboard_unshare` | It is shared with everyone, or no longer is |
 | `dashboard_delete` | It is deleted, by its owner, by an admin, or with its owner's data |
-| `data_delete` | A reader presses *Delete my data and sign out*. A `dashboard_delete` for each dashboard that goes with it comes just before its `ok` |
+| `data_delete` | A reader presses *Delete my data and sign out*. A `dashboard_delete` for each dashboard that goes with it comes just before its `ok`. Their mailings and alerts go too, without a line of their own |
+| `mailing_create`, `mailing_delete` | Someone asks for a dashboard [to be sent](send-dashboards.md), or stops it. `own` is `false` when they take themselves out of someone else's. To whom is on the `send` lines |
+| `alert_create`, `alert_delete` | Someone sets an [alert of theirs](reader-alerts.md), or deletes it. `report` says on what, not the limit nor the filters |
+| `send` `ok` | An email with figures, or a post to Slack or Teams, is about to leave. An emailed dashboard has a line for each report in it, with its rows and its run; a post has one line, with no reader and no report, as it holds a link only |
+| `send` `failed` | `delivery`: the mail server or the channel did not take it, after the `ok` that came before |
 
-These last events come in two lines: `started`, before anything is changed, then what came of it: `ok`; `refused`
+The events about a dashboard, a mailing, an alert or someone's data come in two lines: `started`, before anything is changed, then what came of it: `ok`; `refused`
 (`rights`, or `request` when the storage does not take it, such as one dashboard too many); or `failed` (`conflict`,
 someone else changed or deleted it meanwhile; `storage`, which did not answer, so the change may have been made or not).
 A `started` with nothing after it is a change whose end could not be recorded. A `dashboard_create` has its id and its
@@ -90,8 +95,10 @@ An `export` `ok` followed by an `export` `failed` with `write` is a file that co
 - What the browser does with what it has: a chart saved as an image, a table copied or saved with the table's own
   download icon, a screenshot. The `read` before it is recorded.
 - A sign-in that the provider refuses: the board never hears of it. Your provider has its own log.
+- A dashboard deleted by its owner takes its mailings with it: only the `dashboard_delete` is written. An email that says that an alert
+  stopped has no figure, and no line. `yamlboard send --dry-run` prints figures on the terminal of whoever runs it.
 - What the board's administrator does to the storage with `yamlboard store` (`forget`, `purge`), or in PostgreSQL itself.
-- [Alerts](alerts.md), which send figures on a schedule, and the files on disk read without yamlboard.
+- [Alerts written in a report](alerts.md), which send figures on a schedule, and the files on disk read without yamlboard.
 
 ## When it cannot be written
 
@@ -100,7 +107,8 @@ mistyped path would hold a trail that nobody collects.
 
 Once the board runs, it refuses: a result that cannot be recorded is not shown, and a file is not given. The page says
 that the record cannot be written; a download just fails. A dashboard is not saved, shared or deleted either. The run log has the reason. `yamlboard export` writes no
-file and exits with 5. **A full disk stops the board from showing results**, until there is room again; no restart is
+file and exits with 5. `yamlboard send` sends nothing more and exits with 1, `yamlboard alert` leaves out the alerts of the
+storage and exits with an error: both send the rest at a next run. **A full disk stops the board from showing results**, until there is room again; no restart is
 needed. That is the choice: the trail is off unless
 someone needs it, and one with silent gaps proves nothing. Signing out always works.
 

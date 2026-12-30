@@ -184,7 +184,27 @@ def changed(action: store.Action | None, do: Callable[[], T], entry: store.Entry
     if not audit.active():
         return do()
     event = f"dashboard_{_CHANGES[action]}" if action else "data_delete"
-    known = {"own": True, **(_about(entry) if entry else {}), "session": _audit_session()}
+
+    def ended(done: T, known: dict[str, Any]) -> None:
+        for gone in also:
+            _note("dashboard_delete", **{**known, **_about(gone)})
+        _note(event, **{**known, **(_about(done.entry) if isinstance(done, store.Stored) else {})})
+
+    return _around(event, _about(entry) if entry else {}, do, ended,
+                   lambda: action is None or store.may(person(), action, entry))
+
+
+def asked(event: str, do: Callable[[], T], **about: Any) -> T:
+    """As ``changed``, for what a person asks to be sent: a mailing, an alert."""
+    if not audit.active():
+        return do()
+    return _around(event, about, do, lambda _done, known: _note(event, **known), lambda: True)
+
+
+def _around(event: str, about: Mapping[str, Any], do: Callable[[], T], ended: Callable[[T, dict[str, Any]], None],
+            allowed: Callable[[], bool]) -> T:
+    """``do()`` between its two records. ``allowed``: a refusal is the request's, not a right's."""
+    known = {"own": True, **about, "session": _audit_session()}
     with logged_reader():
         known = {**{k: v for k, v in audit.fields().items() if k in ("sub", "tid", "email")}, **known}
         try:
@@ -195,16 +215,13 @@ def changed(action: store.Action | None, do: Callable[[], T], entry: store.Entry
         try:
             done = do()
         except store.Refused:
-            allowed = action is None or store.may(person(), action, entry)
-            _note(event, "refused", reason="request" if allowed else "rights", **known)
+            _note(event, "refused", reason="request" if allowed() else "rights", **known)
             raise
         except store.StoreError as e:
             reason = "conflict" if isinstance(e, (store.Conflict, store.Missing)) else "storage"
             _note(event, "failed", reason=reason, **known)
             raise
-        for gone in also:
-            _note("dashboard_delete", **{**known, **_about(gone)})
-        _note(event, **{**known, **(_about(done.entry) if isinstance(done, store.Stored) else {})})
+        ended(done, known)
     return done
 
 

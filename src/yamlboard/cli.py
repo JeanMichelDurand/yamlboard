@@ -154,7 +154,7 @@ def _alert(args: argparse.Namespace) -> int:
         return alerts.CHECK_FAILED
     # An option left empty, as by a script's variable that is not set, is not the option left out: that would write to
     # everyone in place of a test address, or start from another state file and send everything again.
-    for option in ("send_people_to", "state", "channels", "datasources", "select", "store"):
+    for option in ("send_people_to", "state", "channels", "datasources", "select", "store", "audit"):
         given = getattr(args, option)
         if any(not x.strip() for x in ([given] if isinstance(given, str) else given or [])):
             print(f"error  --{option.replace('_', '-')} is empty: nothing was checked or sent", file=sys.stderr)
@@ -187,7 +187,8 @@ def _readers_alerts(args: argparse.Namespace, ws: Workspace, found: Channels, co
             print(f"warn   --store: {CHANNELS_FILE} has no `people`, so readers set no alert", file=sys.stderr)
         return code
     store_cmd._quiet()
-    check, delivery = reader_alerts_run.run(ws, found, args.reports, url, args.dry_run, args.select, args.send_people_to)
+    check, delivery = reader_alerts_run.run(ws, found, args.reports, url, args.dry_run, args.select, args.send_people_to,
+                                            args.audit)
     check |= code in (alerts.CHECK_FAILED, alerts.BOTH_FAILED)
     delivery |= code in (alerts.DELIVERY_FAILED, alerts.BOTH_FAILED)
     return alerts.BOTH_FAILED if check and delivery else alerts.CHECK_FAILED if check else (
@@ -935,6 +936,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="only this report's alerts; repeat it")
     p.add_argument("--store", metavar="URL", help="the board's storage, to check the alerts that people set on the board too "
                    "(default: $YAMLBOARD_STORE; needs `people` in the channels file)")
+    p.add_argument("--audit", metavar="FILE", help="record who is sent which report by the alerts of the storage, as JSON lines "
+                   "added to FILE (- for standard output); default: $YAMLBOARD_AUDIT, else no record. None of them is sent "
+                   "that it cannot record")
     p.add_argument("--dry-run", action="store_true",
                    help="run the checks and show what would be sent: send nothing, keep the state as it is")
     p.add_argument("--send-people-to", metavar="ADDRESS",

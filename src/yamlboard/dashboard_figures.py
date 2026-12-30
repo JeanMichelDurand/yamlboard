@@ -20,6 +20,7 @@ import pandas as pd
 from yamlboard import charts, dashboards, kept_dashboards, kpi, logs, times
 from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
+from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, dialect_of, error_text, redact, run
 from yamlboard.schema import ChartType, Report
 from yamlboard.sources import engine_at
@@ -40,6 +41,9 @@ class Panel:
     rows: tuple[tuple[str, ...], ...] = ()
     note: str = ""
     failed: bool = False
+    report: str = ""  # whose figures it holds, for the audit trail; "" when it holds none
+    read: int = 0  # the rows its query returned
+    run_id: str | None = None
 
 
 @dataclass
@@ -116,8 +120,15 @@ def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str,
     df = read(place, q.aggregate(report, dialect, params, plan.filters, rows, columns, plan.shown, limit=q.MAX_GROUPS + 1,
                                  columns_map=cmap))
     about = " · ".join(x for x in (about, times.as_of(df.attrs.get("read_at"))) if x)
+    made = _drawn(title, about, report, plan, params, place, ws.url(report), dialect, cmap, df, read)
+    return replace(made, report=report.id, read=len(df), run_id=df.attrs.get("run_id"))
+
+
+def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str, Any], place: q.Place, url: Any,
+           dialect: Dialect, cmap: dict[str, str], df: pd.DataFrame, read: Reads) -> Panel:
+    rows, columns = plan.groups()
     if plan.kind.cards or not rows + columns:
-        was = kpi.compare(report, dialect, ws.url(report), params, plan.filters, plan.shown, cmap, read,
+        was = kpi.compare(report, dialect, url, params, plan.filters, plan.shown, cmap, read,
                           DB_ERRORS) if plan.kind.cards else kpi.Compared()
         return _cards(title, about, report, plan, kpi.values(df, plan.shown), was)
     more = len(df) > q.MAX_GROUPS

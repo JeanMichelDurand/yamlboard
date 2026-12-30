@@ -69,6 +69,9 @@ to 1,600 queries an hour: choose the cron's interval with that in mind.
 One alert that fails does not stop the others. They are checked one after the other, so a slow one delays them: the datasource's
 [`timeout`](query-timeout.md) applies, and without one nothing stops it.
 
+With an [audit trail](audit-trail.md), give `yamlboard alert` its file too (`--audit FILE`, or `YAMLBOARD_AUDIT`): each email with
+figures has its line, or is not sent.
+
 ## Personal data
 
 The storage keeps each alert, with the values it filters on, what its person was last told, and why it is not

@@ -13,7 +13,7 @@ yamlboard validate DIR [--datasources FILE] [--channels FILE]
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only]
 yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]...
 yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--select REPORT_ID]...
-                [--store URL] [--dry-run] [--send-people-to ADDRESS]
+                [--store URL] [--audit FILE] [--dry-run] [--send-people-to ADDRESS]
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
@@ -36,7 +36,7 @@ yamlboard store downgrade --to N [--yes] [--store URL]
 yamlboard store purge [--store-keep DAYS] [--store URL]
 yamlboard store forget --email ADDRESS [--shared-too] [--yes] [--store URL]
 # the dashboards people asked for by email
-yamlboard send DIR [--store URL] [--datasources FILE] [--channels FILE] [--log-dir DIR]
+yamlboard send DIR [--store URL] [--datasources FILE] [--channels FILE] [--log-dir DIR] [--audit FILE]
                [--dry-run] [--send-people-to ADDRESS]
 ```
 

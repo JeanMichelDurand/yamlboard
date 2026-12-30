@@ -8,7 +8,7 @@ import re
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import kept_dashboards, mailings
+from yamlboard import board, kept_dashboards, mailings
 from yamlboard.channels import People
 from yamlboard.mailings import DAYS, Every, Mailing, Mailings, When
 from yamlboard.store import Person, StoreError
@@ -45,7 +45,8 @@ def _ask(kept: Mailings, who: Person, dashboard: str, name: str, shared: bool, a
             return
         day = state.get(K + "weekday", 0) if every is Every.WEEK else state.get(K + "day", 1) if every is Every.MONTH else 0
         when = When(every, 0 if every is Every.ONCE else state.get(K + "hour", 0), day)
-        asked = kept.ask(who, dashboard, name, to, when)
+        asked = board.asked("mailing_create", lambda: kept.ask(who, dashboard, name, to, when), dashboard=name,
+                            dashboard_id=None if dashboard.startswith(mailings.FILE) else dashboard)
     except StoreError as e:
         _said(str(e), True)
         return
@@ -55,7 +56,9 @@ def _ask(kept: Mailings, who: Person, dashboard: str, name: str, shared: bool, a
 
 def _stop(kept: Mailings, who: Person, m: Mailing) -> None:
     try:
-        kept.stop(who, m.id)
+        board.asked("mailing_delete", lambda: kept.stop(who, m.id), dashboard=m.name,
+                    dashboard_id=None if m.file else m.dashboard,
+                    own=(m.owner.issuer, m.owner.subject) == (who.issuer, who.subject))
     except StoreError as e:
         _said(str(e), True)
         return

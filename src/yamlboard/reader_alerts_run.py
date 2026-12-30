@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from yamlboard import access, alerts, mailings, reader_alerts, snippets, times
+from yamlboard import access, alerts, audit, mailings, reader_alerts, snippets, times
 from yamlboard import query as q
 from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
 from yamlboard.engine import TimeLimit, Workspace, error_text, redact
@@ -32,6 +32,7 @@ class _Due:
     to: str
     message: AlertMail | StoppedMail
     told: dict[str, dict[str, Any]] = field(default_factory=dict)  # what they know once it is delivered
+    tenant: str | None = None  # theirs, for the audit trail
 
 
 @dataclass
@@ -178,7 +179,14 @@ class Run:
             told[k] = {"since": before.get("since", times.iso(at)), "sent": alerts._sent(event, before, alert.remind, at),
                        "period": period, "reminders": before.get("reminders", 0) + (event == "reminder"),
                        "group": times.iso(readings[k].group)}
-        return _Due(a, to, message, told)
+        return _Due(a, to, message, told, who.known.reader.tenant or None)
+
+    def record(self, d: _Due, outcome: str = "ok", reason: str | None = None) -> None:
+        """What holds figures is in the audit trail before it leaves; ``AuditError`` when it cannot be."""
+        if isinstance(d.message, AlertMail):
+            person = {} if d.message.test_for else {"sub": d.alert.owner.subject, "tid": d.tenant}
+            audit.write("send", outcome, reason=reason, channel="command", **person, email=d.message.to, report=d.alert.report,
+                        view="Alert", format="email")
 
     @property
     def notes(self) -> bool:
@@ -204,8 +212,15 @@ class Run:
             if self.notes and not self.kept.claim(d.alert):
                 continue  # deleted meanwhile, or another run's
             try:
+                self.record(d)
+            except audit.AuditError:
+                if self.notes:
+                    self.kept.release(d.alert)
+                raise
+            try:
                 self.channels.deliver(self.channels.send_with, d.message)
             except DeliveryError as e:
+                self.record(d, "failed", "delivery")
                 print(f"FAIL   {d.to}: {e}", file=sys.stderr)
                 self.delivery_failed = True
                 in_a_row = 0 if isinstance(e, AddressRefused) else in_a_row + 1
@@ -249,10 +264,15 @@ def _reason(e: Exception, report: Report) -> str:
 
 
 def run(ws: Workspace, channels: Channels, folder: str, url: str, dry_run: bool = False,
-        selected: Collection[str] = (), test_to: str | None = None) -> tuple[bool, bool]:
+        selected: Collection[str] = (), test_to: str | None = None, trail: str | None = None) -> tuple[bool, bool]:
     """Whether a check failed, and whether a delivery did."""
     from yamlboard import mailings_pg, reader_alerts_pg, store, store_pg
 
+    try:
+        audit.start(trail)
+    except audit.AuditError as e:
+        print(f"FAIL   readers' alerts: {e}", file=sys.stderr)
+        return True, False
     try:
         rules = access.load(folder)
         if rules is None:
@@ -266,6 +286,9 @@ def run(ws: Workspace, channels: Channels, folder: str, url: str, dry_run: bool 
         this = Run(ws, rules, channels, reader_alerts_pg.PostgresAlerts(kept), mailings_pg.PostgresMailings(kept), dry_run, test_to)
         this.all(selected)
         return this.check_failed, this.delivery_failed
+    except audit.AuditError as e:
+        print(f"FAIL   readers' alerts: {e}: the rest was not sent", file=sys.stderr)
+        return this.check_failed, True
     except store.StoreError as e:
         print(f"FAIL   readers' alerts: the storage: {getattr(e, 'why', e)}", file=sys.stderr)
         return True, False
