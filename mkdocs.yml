@@ -101,6 +101,7 @@ nav:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md
       - Python library: reference/library.md
+      - Load of one replica: reference/load.md
   - Compared with:
       - Overview: compare/index.md
       - Metabase: compare/metabase.md

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- A page says how many readers one replica holds, as measured: response times, CPU and memory from 1 to 60 readers. See
+  `docs/reference/load.md`; `tests/load/load.py` measures it on your machine.
+
 ## 1.10.0 (2026-12-30)
 
 ### Added
