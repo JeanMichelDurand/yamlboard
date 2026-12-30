@@ -1,3 +1,4 @@
+import gc
 import os
 import time
 from datetime import date, timedelta
@@ -22,6 +23,8 @@ DB_URLS = {"postgres": "YAMLBOARD_TEST_PG_URL", "mariadb": "YAMLBOARD_TEST_MARIA
            "influxdb3": "YAMLBOARD_TEST_INFLUXDB3_URL", "influxdb2": "YAMLBOARD_TEST_INFLUXDB2_URL",
            "clickhouse": "YAMLBOARD_TEST_CLICKHOUSE_URL",
            "trino": "YAMLBOARD_TEST_TRINO_URL",
+           "neo4j": "YAMLBOARD_TEST_NEO4J_URL",  # http://user:password@host:7474
+           "arangodb": "YAMLBOARD_TEST_ARANGODB_URL",  # http://user:password@host:8529
            "replicas": "YAMLBOARD_TEST_REPLICAS_URL"}  # not a database: two boards and a proxy, tests/test_replicas.py
 # ``@pytest.mark.browser``: the test drives a browser with Playwright, and runs only when this names one (chromium,
 # firefox, webkit). ``browser`` in YAMLBOARD_TEST_REQUIRE does as for a database.
@@ -33,6 +36,8 @@ def db_url(name: str) -> str | None:
 
 
 def pytest_configure(config):
+    if any(map(db_url, DB_URLS)) and config.getoption("dist", "no") == "load":
+        config.option.dist = "loadfile"  # with -n: the tests of a file share their tables of the server (yb_orders)
     unknown = set(_required()) - set(DB_URLS) - {"browser"}
     if unknown:
         raise pytest.UsageError(f"YAMLBOARD_TEST_REQUIRE: unknown database {', '.join(sorted(unknown))}; "
@@ -41,6 +46,17 @@ def pytest_configure(config):
 
 def _required() -> list[str]:
     return [n.strip() for n in os.environ.get("YAMLBOARD_TEST_REQUIRE", "").split(",") if n.strip()]
+
+
+def pytest_collection_finish():
+    """What the collection made stays to the end: the garbage collector no longer looks through it. ``sources.forget``
+    collects around hundreds of tests, whose set-up and clean-up took 147 s in all, 36 s so (4 cores, 2026-12-30)."""
+    gc.collect()
+    gc.freeze()
+
+
+def pytest_unconfigure():
+    gc.unfreeze()  # else Python 3.14 aborts at its exit once DuckDB is loaded (return code 134, after "passed")
 
 
 def pytest_runtest_setup(item):

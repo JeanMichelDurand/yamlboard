@@ -116,7 +116,8 @@ an address.
 
 ## What the reader sees
 
-The report alone, with its parameters, filters, chart choices and downloads (its `formats`). No menu, no *Advanced mode*, no
+The report alone, with its parameters, filters, chart choices and downloads (its `formats`, the
+[HTML page](export.md#an-html-file) included). No menu, no *Advanced mode*, no
 saved view, no dashboard editor. Nothing of what they choose is kept, on the board, in the browser or in the frame's address:
 the frame opens each time as the report's file says. Its address can add filters, periods and parameters, written as in
 [a link to a view](share-a-link.md).

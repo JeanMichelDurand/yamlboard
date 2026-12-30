@@ -193,6 +193,15 @@ def test_a_split_goes_across_and_long_lists_are_cut(folder):
 def test_cards_and_what_has_no_table(folder):
     [p] = shown(folder, {"report": "sales", "settings": {"chart": "kpi"}})
     assert p.header[:2] == ("", "Value") and p.rows[0][:2] == ("Sum of amount", "16,110")
+    report = yaml.safe_load((folder / "sales.yml").read_text())
+    twice = [f | {"label": "Same"} for f in report["result_columns"] if f["name"] == "amount"]
+    (folder / "sales.yml").write_text(yaml.safe_dump(report | {
+        "sql": "SELECT *, amount * 2 AS double FROM (" + report["sql"].rstrip("; \n") + ")",
+        "result_columns": [f for f in report["result_columns"] if f["name"] != "amount"] + twice + [f | {"name": "double"} for f in twice],
+        "view": {"chart": "kpi", "measures": [{"field": n, "aggregation": "sum"} for n in ("amount", "double")]}}))
+    [p] = shown(folder, {"report": "sales"})
+    assert [r[0] for r in p.rows] == ["Sum of Same (amount)", "Sum of Same (double)"]
+    (folder / "sales.yml").write_text(yaml.safe_dump(report))
     [a, b] = shown(folder, {"report": "gone"}, {"report": "sales"})
     assert (a.note, a.failed, b.failed) == ("This chart cannot be shown.", True, False)
 

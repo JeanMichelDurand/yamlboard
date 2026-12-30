@@ -44,9 +44,9 @@ Two smaller tools keep dashboards as code too (read on 2026-12-30):
 
 - A visual query builder: a report author writes the SQL.
 - A semantic layer: a measure belongs to one report. If every report must share one definition of revenue, look at Lightdash or Rill.
-- A tool for sources beyond DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server, Oracle, MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino, SQLite, InfluxDB, REST APIs and files
+- A tool for sources beyond DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server, Oracle, MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino, SQLite, InfluxDB, Neo4j, ArangoDB, REST APIs and files
   ([what was tested on each](../concepts/datasources.md)).
 - A publishing system: it serves reports to readers who can reach the board. [`yamlboard export`](../how-to/export.md)
-  writes CSV and Excel for a scheduler, and people can ask for [a dashboard by email](../how-to/send-dashboards.md), as tables: no PDF, no image.
+  writes CSV, Excel and HTML for a scheduler, and people can ask for [a dashboard by email](../how-to/send-dashboards.md), as tables: no PDF, no image.
 
 If those are what you need, the tools above may suit you better.

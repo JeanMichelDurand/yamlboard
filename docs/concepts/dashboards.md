@@ -71,7 +71,8 @@ variable with values on the same date field wins over the period.
 
 On the page, readers change the period, the grain and one filter per variable. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
 put the file in `dashboards/` to make it everyone's. Two dashboards of the same name are listed with their files' names. A cell that cannot be drawn (no such report, a missing view
-file) says why; the others are drawn. The cells' queries run four at a time. With sign-in, a dashboard drops the
+file) says why; the others are drawn. The cells' queries run four at a time.
+The *HTML page* icon writes the charts and their figures in [one file](../how-to/export.md#an-html-file) that opens without the board. With sign-in, a dashboard drops the
 charts of reports the reader may not see. The example is
 [`examples/reports/dashboards/overview.json`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/reports/dashboards/overview.json).
 
