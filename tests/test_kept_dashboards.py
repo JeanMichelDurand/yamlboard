@@ -15,6 +15,7 @@ from yamlboard.access import Access, AccessError, load
 from yamlboard.dashboard_editor import Card
 from yamlboard.dashboards import DashboardError
 from yamlboard.dashboards import load as load_dashboard
+from yamlboard.schema import Report
 from yamlboard.store import Profile
 
 PAGE = Path(board.__file__).with_name("board_pages") / "dashboard.py"
@@ -268,6 +269,17 @@ def test_the_measures_of_a_hidden_chart_are_not_named_by_its_colours_and_are_kep
                                                   doc(SALES, SECRET, colors=colors), {"planning"}, left))
     assert seen.colors == {charts.MEASURE: {"Row count": "#ff0000"}}
     assert back["colors"] == {charts.MEASURE: {"Sum of Severance": "#00ff00", "Row count": "#0000ff"}}
+
+
+def test_a_measure_of_the_reports_own_keeps_its_colour_beside_a_hidden_chart():
+    own = Report.model_validate({"id": "s", "title": "S", "datasource": "db", "sql": "select v from t",
+                                 "fields": [{"name": "v", "type": "number", "label": "V"}],
+                                 "aggregations": {"geo_mean": {"function": "geo_mean", "label": "Geo mean", "fields": ["v"]}}})
+    colors = {charts.MEASURE: {"Geo mean of V": "#ff0000", "Sum of V": "#00ff00", "Sum of Severance": "#0000ff"}}
+    d = load_dashboard(doc({"report": "s"}, SECRET, colors=colors))
+    seen, left = kept_dashboards.without(d, {"planning"}, {"s": own})
+    assert seen.colors == {charts.MEASURE: {"Geo mean of V": "#ff0000", "Sum of V": "#00ff00"}}
+    assert left == {f"{charts.MEASURE}:Sum of Severance"}
 
 
 @pytest.mark.parametrize("values", [[1, 2], ["2026-02-01", "2026-01-01"], [True, "x"]])
