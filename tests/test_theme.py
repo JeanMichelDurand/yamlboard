@@ -12,7 +12,7 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from tests.test_app import APP
-from yamlboard import charts, cli, gantt, graphs, theme
+from yamlboard import charts, cli, gantt, graphs, names, theme
 from yamlboard.schema import load_reports
 
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="{}"/></svg>'
@@ -363,11 +363,20 @@ def test_our_links_and_messages_are_for_our_backgrounds(started, tmp_path, monke
     assert not env.keys() & TINTED and {k: env[k] for k in DARK} == DARK
 
 
-def test_the_colours_of_config_toml_that_the_board_left_alone_still_win(started, tmp_path, monkeypatch):
+def test_a_board_without_a_theme_has_the_themes_own_colours():
+    """names.py repeats them, for a start that does not load theme.py."""
+    assert theme.variables(theme.Theme()) == names.OWN_THEME
+
+
+@pytest.mark.parametrize("home", [False, True])
+def test_the_colours_of_config_toml_that_the_board_left_alone_still_win(started, tmp_path, monkeypatch, home):
     from streamlit import config
 
     monkeypatch.delenv(theme.VAR, raising=False)
-    monkeypatch.chdir(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere" if home else tmp_path)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path if home else tmp_path / "elsewhere"))
     (tmp_path / ".streamlit").mkdir()
     (tmp_path / ".streamlit" / "config.toml").write_text('[theme]\nlinkColor = "#112233"\ntextColor = "#445566"\n')
     try:

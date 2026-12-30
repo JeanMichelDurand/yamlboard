@@ -38,23 +38,6 @@ QUERY_FAILED, NOT_DELIVERED, BOTH = 1, 3, 4
 FAILURES_IN_A_ROW = 3  # then the server is taken as down, and the rest waits for the next run
 
 
-def add_parser(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("send", help="send the dashboards people asked for on the board, by email, each with the rights of "
-                       "who receives it, or their link to Slack and Teams; exit 1 if a query failed, 3 if someone was not written to, 4 if both")
-    p.add_argument("reports", help="directory of report YAML files, with its access.yml")
-    p.add_argument("--store", metavar="URL", help="the board's storage (default: $YAMLBOARD_STORE)")
-    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
-    p.add_argument("--channels", help="channels file (default: <reports>/channels.yml)")
-    p.add_argument("--log-dir", help="directory of the run log, yamlboard-send.log (default: $YAMLBOARD_LOG_DIR, else logs/ here); "
-                   "'-': standard output")
-    p.add_argument("--audit", metavar="FILE", help="record who is sent which report, as JSON lines added to FILE (- for standard "
-                   "output); default: $YAMLBOARD_AUDIT, else no record. Nothing is sent that it cannot record")
-    p.add_argument("--dry-run", action="store_true", help="run the queries of what is due and show what would be sent: send "
-                   "nothing, note nothing")
-    p.add_argument("--send-people-to", metavar="ADDRESS", help="a test: send every message, due or not, to this address, "
-                   "and note nothing")
-
-
 class Stop(Exception):
     """Nothing can be sent; its text says why."""
 

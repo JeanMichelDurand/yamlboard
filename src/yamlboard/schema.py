@@ -32,6 +32,7 @@ from pydantic_core import CoreSchema, core_schema
 
 from yamlboard import rest, times
 from yamlboard import snippets as sn
+from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 
 
 class ReportError(ValueError):
@@ -1550,13 +1551,7 @@ def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
     return problems
 
 
-DATASOURCES_FILE = "datasources.yml"
 SHARED = "shared"  # `sources: shared`
-ACCESS_FILE = "access.yml"  # who may read what (access.py): not a report either
-ACCESS_FILES = (ACCESS_FILE, "access.yaml")  # access.py reads either, as the reports' loader skips either
-CHANNELS_FILE = "channels.yml"  # where alerts go (channels.py): not a report either
-THEME_FILE = "theme.yml"  # the logo and the colours (theme.py): not a report, unless it is one (is_theme)
-THEME_FILES = (THEME_FILE, "theme.yaml")
 
 
 def is_theme(path: Path) -> bool:

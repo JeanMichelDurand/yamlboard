@@ -33,6 +33,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | Path | What it does |
 |---|---|
 | `src/yamlboard/schema.py` | The report YAML schema (pydantic): fields, permissions, view, map, graph |
+| `src/yamlboard/names.py` | File names, database names and the default colours that a command needs before it loads what reads them |
 | `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads; where `sources: shared` reads its sources (`schema.shared_sources`) |
 | `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
 | `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
@@ -87,6 +88,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
   `files.literal` is only for paths and patterns the developer typed in the dev app, never for a reader's input.
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back: no `SELECT *`
   loaded into pandas to filter there.
+- **`run` and `dev` wait light.** The command stays in memory as long as its app: `cli.py`, `store_cmd.py` and `times.py` import
+  nothing heavy at module level, and a command imports what it alone needs (`tests/test_light_run.py`).
 - **UTC inside** (`times.py`): ISO-8601 in and out, naive datetimes are UTC.
 - **Pure modules stay pure.** `schema`, `query`, `dialects`, `discover`, `files`, `dbt`, `dashboards`, `settings`, `charts`
   import no Streamlit at module level and are tested without it. Streamlit code lives in the pages and `report_view`.
