@@ -146,6 +146,12 @@ PLACES = {
     "GanttDef": (lambda n: {**BASE, "gantt": n}, {"start": "a", "end": "a", "label": "a"}),
     "AggregationDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "type": "number"}], "aggregations": {"f": n}},
                        {"function": "f", "fields": ["a"]}),
+    "Translation": (lambda n: {**BASE, "translations": {"fr": n}}, {}),
+    "FieldTexts": (lambda n: {**BASE, "translations": {"fr": {"fields": {"a": n}}}}, {}),
+    "LinkTexts": (lambda n: {**BASE, "translations": {"fr": {"view": {"share": n}}}}, {}),
+    "ParameterTexts": (lambda n: {**BASE, "translations": {"fr": {"parameters": {"a": n}}}}, {}),
+    "AggregationTexts": (lambda n: {**BASE, "translations": {"fr": {"aggregations": {"a": n}}}}, {}),
+    "ViewTexts": (lambda n: {**BASE, "translations": {"fr": {"view": n}}}, {}),
     "Alert": (lambda n: {**BASE, "alerts": [n]}, {"name": "a", "when": {"above": 1}, "notify": ["a"]}),
     "Condition": (lambda n: {**BASE, "alerts": [{"name": "a", "when": n, "notify": ["a"]}]}, {"above": 1}),
     "Change": (lambda n: {**BASE, "alerts": [{"name": "a", "when": {"change": n}, "notify": ["a"]}]}, {"above": 1}),
@@ -274,4 +280,4 @@ def test_an_editor_is_offered_no_older_name():
         for rule in node.get("allOf", ()):  # the language server offers what a `then` names, too
             offered |= {k for k, p in rule.get("then", {}).get("properties", {}).items() if not p.get("doNotSuggest")}
         assert not offered & {"mapping", "filtrage", "paramsId", "uniqueName", "slice", "options", "right", "fields",
-                              "actif"} - ({"fields"} if name in ("Request", "AggregationDef") else set()), name
+                              "actif"} - ({"fields"} if name in ("Request", "AggregationDef", "Translation") else set()), name

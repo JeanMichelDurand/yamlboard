@@ -330,6 +330,7 @@ def test_a_field_the_page_shows_is_taken_out(app, folder):
     app.button(key="yb:edit_open").click().run()
     doc = yaml.safe_load(yaml_area(app).value)
     doc["result_columns"] = [f for f in doc["result_columns"] if f["name"] != "channel"]
+    del doc["translations"]["fr"]["fields"]["channel"]
     yaml_area(app).input(yaml_edit.rewrite(yaml_area(app).value, doc)).run()
     app.button(key="yb:edit_save").click().run()
     assert not errors(app) and app.session_state["sales:filters"] == [Filter("region", "in", ("North",))]

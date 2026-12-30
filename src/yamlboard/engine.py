@@ -836,6 +836,7 @@ class Workspace:
     errors: dict[str, str]
     datasources: dict[str, str | ApiSource] = field(default_factory=dict)
     files: dict[str, str] = field(default_factory=dict)  # every loaded report's file by id, refused ones included
+    _told: dict[str, Workspace] = field(default_factory=dict, repr=False, compare=False)  # by language: ``told``'s
 
     @classmethod
     def open(cls, reports_dir: str | Path, datasources_file: str | Path | None = None) -> Workspace:
@@ -857,6 +858,15 @@ class Workspace:
                 errors[report.id] = f"report {report.id!r}: {problem}"
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
                     if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()})
+
+    def told(self, lang: str) -> Workspace:
+        """The same reports, their texts in ``lang`` (``Report.told``). Another workspace, made once a language: this one,
+        which readers of every language share, does not change."""
+        if not any(r.translations for r in self.reports.values()):
+            return self
+        if lang not in self._told:
+            self._told[lang] = Workspace({k: r.told(lang) for k, r in self.reports.items()}, self.errors, self.datasources, self.files)
+        return self._told[lang]
 
     def file_of(self, key: str | None) -> str | None:
         """The file behind an error key: a report id, a file that did not load, or None."""

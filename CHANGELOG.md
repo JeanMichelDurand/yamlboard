@@ -13,8 +13,13 @@
   Enterprise or a cluster. See `docs/how-to/neo4j.md`.
 - **ArangoDB as a datasource.** The same with an `aql` query, which runs in a transaction that can only read: ArangoDB refuses
   what writes. Tested on ArangoDB 3.11 and 3.12; not on a cluster. See `docs/how-to/arangodb.md`.
+- **One report in several languages.** A report's `translations` hold its title, its description and its labels in English or in
+  French: each reader sees those of the board's language, on the board, in emails and in HTML files. Links, saved views, rights
+  and the columns of CSV, JSON and Excel files stay the same. `validate --strict` names the texts left out. See `docs/how-to/language.md`.
 
 ### Fixed
+- The link of an alert's message (`yamlboard alert`) opened the first report of the list when the report's title is not its `id`: it
+  opens its report.
 - A dashboard's chart, on the board and in an email, left partial periods out (`hide_partial`) without saying so: it now says
   how many groups are hidden. The Dashboards page also says when a chart's empty cells are too many to be drawn.
 - Two KPI cards whose measures have the same label had the same title, on the board and in an emailed dashboard: each now has

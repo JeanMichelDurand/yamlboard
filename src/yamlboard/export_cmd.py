@@ -44,7 +44,7 @@ from yamlboard import (
 )
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, run
-from yamlboard.i18n import mailed, spoken
+from yamlboard.i18n import language, mailed, spoken
 from yamlboard.schema import Report, ReportError, load_report
 from yamlboard.sources import engine_at
 
@@ -155,6 +155,7 @@ def _page(report: Report, engine, params: dict, cmap: dict, url: Any) -> tuple[p
     """The opening view as the board draws it, its first measure split where the view says so, and the page that shows it, in
     the board's language."""
     with spoken(mailed()):
+        report = report.told(language())
         plan = dashboards.with_grains(dashboards.plan(dashboards.Cell(report.id), report), report, params)
         got = html_report.fetch(report, plan, params, q.place(report, url, params), url, dialect_of(engine), cmap,
                                 lambda at, s: run(engine_at(at), s), DB_ERRORS)
@@ -296,7 +297,7 @@ def export_dashboard(folder: str, name: str, *, fmt: str, out: str, rights: Sequ
         for rid in dict.fromkeys(c.report for c in d.cells if c.report in ws.reports):
             check_access(ws.reports[rid], Path(folder), rights)
         with spoken(mailed()):  # the file's, not what the command prints
-            found = html_dashboard.made(d, ws, None, dashboard_figures.Reads())
+            found = html_dashboard.made(d, ws.told(language()), None, dashboard_figures.Reads())
             page = html_dashboard.page(d, [m.card for m in found])
             cut = any(map(html_report.is_cut, page.cards))
         if failed := [m.card.heading for m in found if m.failed]:

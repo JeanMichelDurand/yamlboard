@@ -7,7 +7,7 @@ description: "Every key of a yamlboard report file and of access.yml, with its t
 
 # Report YAML and access.yml reference
 
-Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
+Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources`, `aggregations`, `alerts` and `translations`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
 
 ## Report {#report}
 
@@ -39,6 +39,7 @@ Every key a report file and `access.yml` can hold. Keys not listed are ignored i
 | `formats` | list of text | none | The downloads offered: CSV, JSON, XLSX (or Excel), HTML (one file with the chart and its numbers); none: all |
 | `readme` | text | none | HTML shown under *About this report* |
 | `cache` | integer | none | How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes) |
+| `translations` | mapping of text to [translations.LANGUAGE](#translations) | none | The report's texts in other languages, by language (`fr`): who reads the board in that language sees them (`yamlboard run --language`) |
 
 ## sources.NAME {#sources}
 
@@ -423,6 +424,62 @@ The bars of the Gantt view: each row is a bar from its `start` to its `end`, on 
 | `color` | text | none | A field whose value colours the bar |
 | `planned_start` | text | none | The field of the planned start; with `planned_end`, draws the plan behind the bar |
 | `planned_end` | text | none | The field of the planned end |
+
+## translations.LANGUAGE {#translations}
+
+The report's texts in one language. A text left out is the report's own. Nothing else can be said here: names, SQL and settings are the same in every language.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `title` | text | none | The report's `title` |
+| `description` | text | none | Its `description` |
+| `deprecated` | text | none | Its `deprecated` text |
+| `readme` | text | none | Its `readme` |
+| `fields` | mapping of text to [translations.LANGUAGE.fields.NAME](#translationsfields) | none | Each field's texts, by the field's name |
+| `parameters` | mapping of text to [translations.LANGUAGE.parameters.NAME](#translationsparameters) | none | Each parameter's text, by the parameter's name |
+| `aggregations` | mapping of text to [translations.LANGUAGE.aggregations.NAME](#translationsaggregations) | none | The text of each of the report's `aggregations`, by its name |
+| `view` | [translations.LANGUAGE.view](#translationsview) | its keys' defaults | The view's text |
+
+## translations.LANGUAGE.fields.NAME {#translationsfields}
+
+A field's texts in another language.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `label` | text | none | What the board shows |
+| `link` | [translations.LANGUAGE.fields.NAME.link, .view.share](#translationslabel) | its keys' defaults | Its link's text |
+
+## translations.LANGUAGE.parameters.NAME {#translationsparameters}
+
+A parameter's text in another language.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `label` | text | none | What the board shows |
+
+## translations.LANGUAGE.aggregations.NAME {#translationsaggregations}
+
+The text of one of the report's own aggregations in another language.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `label` | text | none | What the board shows |
+
+## translations.LANGUAGE.view {#translationsview}
+
+The view's text in another language.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `share` | [translations.LANGUAGE.fields.NAME.link, .view.share](#translationslabel) | its keys' defaults | `label`: the share line's name |
+
+## translations.LANGUAGE.fields.NAME.link, .view.share {#translationslabel}
+
+A link's text in another language.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `label` | text | none | What the link says when pointed at |
 
 ## datasources.yml: NAME, an API {#api}
 

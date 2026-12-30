@@ -431,8 +431,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
             out["parts_add_up"] = True
     if fmt.share and "columns" in out:
         split = fields[col]
-        out["share"] = ({"values": [_share_value(split, x) for x in fmt.share.values]}
-                        | ({"label": fmt.share.label} if fmt.share.label else {}))
+        label = fmt.share.label and report.own.view.share.label  # the YAML's: the page has it in the reader's language
+        out["share"] = {"values": [_share_value(split, x) for x in fmt.share.values]} | ({"label": label} if label else {})
     return out
 
 

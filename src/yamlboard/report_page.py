@@ -15,6 +15,7 @@ from typing import Any
 import streamlit as st
 
 from yamlboard import discover, page_parts, report_view, settings
+from yamlboard.i18n import language
 from yamlboard.schema import Report, ReportError, parse_report
 from yamlboard.source import Source
 
@@ -180,5 +181,6 @@ def draw(set_yaml: Callable[[str], None], toolbar: Callable[[Report, str], None]
             shown = parse_report(discover.with_section(yaml_text, "map", placed), "report")
         except ReportError as e:
             st.error("Map not applied: " + str(e).removeprefix("report: "), icon=":material/error:")
+    shown = shown.told(language())  # as the board says it
     report_view.show(shown, url, {rid: shown}, advanced, source, defaults=state.tested_params,
                      on_address=on_address)

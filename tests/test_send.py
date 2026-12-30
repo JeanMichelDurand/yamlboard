@@ -347,6 +347,12 @@ def world(folder, address, monkeypatch, smtp, own_log):
     w.store.close()
 
 
+def with_french(folder):
+    path = folder / "mine.yml"
+    path.write_text(yaml.safe_dump(yaml.safe_load(path.read_text()) | {"translations": {"fr": {
+        "title": "Les miennes", "fields": {"region": {"label": "Région"}, "amount": {"label": "Montant"}}}}}))
+
+
 def body(mail) -> str:
     return mail.get_body(("plain",)).get_content()
 
@@ -357,6 +363,17 @@ def to(smtp) -> list[str]:
 
 pg = pytest.mark.db("postgres")
 FILE = "file:week.json"
+
+
+@pg
+@pytest.mark.parametrize("lang, label", [("fr", "Région"), ("en", "region")])
+def test_an_email_has_the_reports_texts_in_its_language(world, smtp, monkeypatch, lang, label):
+    with_french(world.folder)
+    monkeypatch.setenv(i18n.VAR, lang)
+    ana = world.sign_in(person("ana", "g-all"))
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
+    assert world.send() == 0
+    assert label in body(smtp.sent[0]) and ("Montant" in body(smtp.sent[0])) is (lang == "fr")
 
 
 @pg
