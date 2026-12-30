@@ -24,7 +24,7 @@ yamlboard run reports
 | `.docker/compose.yaml` | Runs that image on port 8501 of this machine only |
 | `.gitignore`, `README.md` | |
 
-It never overwrites a file: when one of these exists, it names it, writes nothing and exits 1. There is no `--force`.
+It never overwrites a file, nor writes through a link that leads out of the folder: it names what is in the way, writes nothing and exits 1. There is no `--force`.
 What a new repository already holds (`README.md`, `.gitignore`, `LICENSE`, `.git`) is kept as it is and listed, with
 the lines to add to your `.gitignore`. If writing fails partway, what `init` had made is removed.
 It writes no password or key.
@@ -34,6 +34,8 @@ reason, do not put another YAML file at the top of the folder.
 
 ## The next steps
 
+- **An AI assistant.** `yamlboard init reports --for claude`, or later `yamlboard assistant reports --for claude`, adds the instructions
+  your assistant needs to write reports. Start it in that folder: see [Write reports with an AI assistant](ai-assistants.md).
 - **Your database.** Set `default` in `datasources.yml`, with the password as `${VAR}`, and install its driver (such
   as `yamlboard[postgres]`), in the Dockerfile and the CI file too. In the CI job, give the variable from a secret, and
   use a read-only login: see [reports in CI](ci.md) before you give a job a password.

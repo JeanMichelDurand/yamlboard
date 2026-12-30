@@ -114,17 +114,17 @@ def board(request, tmp_path):
 def test_every_bar_of_a_dashboard_chart_has_its_label_highest_first(board):
     from playwright.sync_api import sync_playwright
 
+    highest_first = [[f"event {i:02}" for i in sorted(range(n), key=lambda i: -((i * 37) % 23 + 1))] for n in BARS]
     with sync_playwright() as p:
         browser = getattr(p, os.environ["YAMLBOARD_TEST_BROWSER"]).launch()
         page = browser.new_page()
         page.goto(f"{board}/dashboard")
         until, drawn = time.monotonic() + 30, []
-        while [len(names) for names in drawn] != list(BARS) and time.monotonic() < until:
+        while drawn != highest_first and time.monotonic() < until:  # Plotly draws the lowest first for a moment
             page.wait_for_timeout(100)
             drawn = page.evaluate(LABELS)
         browser.close()
-    for n, names in zip(BARS, drawn, strict=True):
-        assert names == [f"event {i:02}" for i in sorted(range(n), key=lambda i: -((i * 37) % 23 + 1))]
+    assert drawn == highest_first
 
 
 def test_columns_on_two_axes_are_drawn_and_one_of_the_second_filters(board):
