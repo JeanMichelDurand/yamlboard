@@ -34,6 +34,9 @@ Only the lines you change are written again. Comments, the order of the keys and
 If a comment must go with the lines it is on, the dialog says which before you save. If the file changed since you
 opened it, it is not overwritten.
 
+In a Git folder, *History* shows [who changed the report before you](report-history.md), and says when your own change is not
+committed yet.
+
 ## Start a report
 
 *New report*, in the sidebar, asks for a title and a table, or a query. *Continue* reads the first rows and drafts the

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **History of a report.** *History*, beside a report's title, says who changed it, when and why, from the Git history of its
+  folder. Always there with `--edit`; for readers, start the board with `--history`: they then read the names and the messages of
+  the report's commits. Email addresses are left out. See `docs/how-to/report-history.md`.
+
 ## 1.15.0 (2026-12-31)
 
 ### Added

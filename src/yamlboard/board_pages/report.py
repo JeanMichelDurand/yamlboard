@@ -11,6 +11,7 @@ from yamlboard import (
     board,
     drafts,
     editing,
+    history_dialog,
     reader_alerts_form,
     report_editor,
     report_state,
@@ -99,6 +100,8 @@ with st.sidebar:
 def _buttons(slot: Any) -> None:
     if editing.enabled():
         report_editor.edit_button(slot, report)
+    if history_dialog.offered():
+        history_dialog.button(slot, report)
     drafts.send_to_dashboard(slot, report)
     if (people := board.sends_dashboards()) is not None:
         reader_alerts_form.show(slot, board.asked_alerts(board.storage()), board.person(), report, board.reader_values(), people)

@@ -31,6 +31,7 @@ from yamlboard.names import (
     DATASOURCES_FILE,
     DIALECT_NAMES,
     EMBED_VAR,
+    HISTORY_VAR,
     MAX_ROWS_VAR,
     MOST_ROWS,
     OWN_THEME,
@@ -1049,8 +1050,10 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     except audit.AuditError as e:
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
-    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR):  # set from the arguments only, whatever the shell says
+    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
+    if args.history:
+        env[HISTORY_VAR] = "1"
     if args.reports:
         if not Path(args.reports).is_dir():  # said, not refused: a volume may come after the board
             print(f"warn   {args.reports} is not a folder: the board shows no report until it is", file=sys.stderr)
@@ -1691,6 +1694,8 @@ def _main(argv: list[str]) -> int:
                    f"address). Default: ${metrics.VAR}, else none")
     p.add_argument("--edit", action="store_true", help="edit the reports and dashboards from their pages. Whoever "
                    "opens the board then writes these files and runs SQL: it listens on this machine only")
+    p.add_argument("--history", action="store_true", help="show readers who changed each report, when and why, from the "
+                   "folder's Git history: the names and the messages of its commits. With --edit it is always shown")
 
     p = sub.add_parser("dev", help="open the dev app: browse a database or a file, test a query, draft a report YAML")
     source = p.add_mutually_exclusive_group()

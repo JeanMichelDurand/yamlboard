@@ -449,6 +449,20 @@
 "{n} not drawn: no start, or an end before the start.": "{n} non tracé(s) : pas de début, ou une fin avant le début."
 "{n} with no end yet.": "{n} sans fin pour l'instant."
 
+# history_dialog.py
+"*No message*": "*Sans message*"
+"Changes to the report's own file: not to the snippets it uses, nor to its data.": "Les modifications du fichier du rapport lui-même : ni celles des extraits SQL qu'il utilise, ni celles de ses données."
+"History": "Historique"
+"History of {report}": "Historique de {report}"
+"No change to this report is recorded yet.": "Aucune modification de ce rapport n'est encore enregistrée."
+"Reading the history…": "Lecture de l'historique…"
+"The file has changes that are not in the history yet.": "Le fichier a des modifications qui ne sont pas encore dans l'historique."
+"The history cannot be read. The board's log says why.": "L'historique ne peut pas être lu. Le journal du site dit pourquoi."
+"The last {n} changes: older ones are in Git.": "Les {n} dernières modifications : les plus anciennes sont dans Git."
+"This copy of the folder does not hold older changes.": "Cette copie du dossier ne contient pas les modifications plus anciennes."
+"Who changed this report, when and why": "Qui a modifié ce rapport, quand et pourquoi"
+"{who}, {when} {zone}": "{who}, {when} {zone}"
+
 # kept_dashboards.py
 ". Last changed by {owner}": ". Dernière modification par {owner}"
 "Shared by someone the board no longer knows": "Partagé par une personne qui n'est plus connue ici"
