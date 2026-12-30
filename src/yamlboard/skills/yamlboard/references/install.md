@@ -29,12 +29,14 @@ Sign-in needs the `auth` extra: `pip install "yamlboard[postgres,auth]"`. Withou
 
 ## Start a project
 
-In a new or empty folder:
+In a new or empty folder, which becomes the project's root and the reports folder at once:
 
 ```bash
-yamlboard init reports
-yamlboard check reports
+yamlboard init .
+yamlboard check .
 ```
+
+In such a project, write `.` where these pages say `reports`.
 
 `init` writes a report on made-up rows (`orders.yml`), `datasources.yml`, a CI workflow, Docker files and a sign-in example that
 is off. It overwrites nothing: if one of its files exists, it writes nothing and exits 1. The CI workflow works only when that

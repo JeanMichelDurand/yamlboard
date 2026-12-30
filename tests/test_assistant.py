@@ -258,6 +258,42 @@ def test_a_folder_that_is_none_writes_nothing(tmp_path, capsys):
     assert cli.main(["init", str(tmp_path), "--for", "copilot"]) == 1 and tree(tmp_path) == {".github": "mine"}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
+def test_a_linked_folder_is_followed_inside_the_project_only(tmp_path, capsys):
+    project, other = tmp_path / "proj", tmp_path / "else"
+    project.mkdir(), other.mkdir()
+    (project / ".claude").symlink_to(other)
+    assert cli.main(["assistant", str(project), "--for", "claude"]) == 1
+    assert "leads out of the project" in capsys.readouterr().err and not list(other.iterdir())
+    assert cli.main(["init", str(project), "--for", "claude"]) == 1 and [p.name for p in project.iterdir()] == [".claude"]
+    (project / ".claude").unlink()
+    (project / ".shared").mkdir()
+    (project / ".claude").symlink_to(project / ".shared")
+    assert cli.main(["assistant", str(project), "--for", "claude"]) == 0
+    assert (project / ".shared/skills/yamlboard/SKILL.md").is_file()
+    (tmp_path / "linked").symlink_to(project)  # the project itself may be reached through a link
+    assert cli.main(["assistant", str(tmp_path / "linked"), "--for", "codex"]) == 0
+
+
+def test_a_failure_halfway_says_what_is_written(tmp_path, monkeypatch, capsys):
+    put, calls = assistant._put, []
+
+    def full(path, text):
+        calls.append(path)
+        if len(calls) == 3:
+            raise OSError("No space left on device")
+        put(path, text)
+
+    monkeypatch.setattr(assistant, "_put", full)
+    assert cli.main(["init", str(tmp_path / "p"), "--for", "claude"]) == 1
+    out = capsys.readouterr()
+    assert out.out.count(".claude") == 2 and "Next:" not in out.out
+    assert "No space left" in out.err and "the project is written" in out.err
+    monkeypatch.undo()
+    assert cli.main(["assistant", str(tmp_path / "p"), "--for", "claude"]) == 0  # and the next run finishes it
+    assert capsys.readouterr().out.count("wrote") == len(FILES) - 2
+
+
 def test_init_writes_them_and_the_project_still_passes(tmp_path, capsys):
     assert cli.main(["init", str(tmp_path / "p"), "--for", "claude", "--for", "genie"]) == 0
     assert "yamlboard run" in capsys.readouterr().out.split("Next:")[1]

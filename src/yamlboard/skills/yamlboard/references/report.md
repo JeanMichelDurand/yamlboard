@@ -86,12 +86,12 @@ view:
 | `filterable: true` | A filter |
 | `groupable: true` | Grouping by it, in rows and as the split. `groupable_rows` and `groupable_columns` give one of them |
 | `grains` | For a date or a timestamp that is grouped: `day`, `week`, `month`, `quarter`, `year`, and for a timestamp `minute`, `hour` |
-| `measures` | What may be computed: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median`, `p90`, `p95` on `integer` and `number` only. `[]`: nothing |
+| `measures` | What may be computed: `count` and `count_distinct` on any field; `sum`, `avg`, `min`, `max`, `median`, `p90`, `p95` on `integer` and `number` only. `[]`: nothing. **Left out: all that the type allows**, but `p90` and `p95` |
 | `visible: false` | Not shown in the table. It is **not** a protection: a reader can still add it. `exclude: true` leaves it out |
 | `colors` | `{North: "#2a78d6"}`, in quotes |
 
 - A field without `type` is a text. `sum` on it is refused: give the type.
-- An identifier (`order_id`) gets `measures: [count_distinct]`, never `sum`.
+- An identifier (`order_id`) gets `measures: [count_distinct]`, never `sum`. A numeric one without `measures` offers its sum.
 - Personal data (a name, an email address) goes in a report only if the person asked for it.
 
 ## A period, and other values the reader gives
@@ -157,7 +157,7 @@ What the report opens on. Each field must allow what the view does with it.
 - **The time step** of a date follows the period shown: the finest of the field's `grains` that makes 60 steps at most, so weeks
   for six months. With a period, `view.grains` does not change that. To open on months, offer months only: `grains: [month]`. A
   dashboard cell can set its own ([dashboard.md](dashboard.md)).
-- Several measures: each may have its own `chart: line` and `axis: secondary`. They are then not split.
+- Several measures: each may have its own `chart: line` and `axis: secondary`. They are then not split, unless `split_first: true`: the first is split, and the others are lines over it.
 - Parts add up for `sum` and counts, not for `avg`, `min`, `max`, `median` or `count_distinct`: a stack or a pie of these is
   drawn as something else.
 - `hide_partial: true` leaves out the months, or weeks, that the period holds only part of. Use it for a share or an average over time:

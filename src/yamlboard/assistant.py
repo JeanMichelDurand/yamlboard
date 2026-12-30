@@ -18,7 +18,7 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 NAME = "yamlboard"
@@ -35,10 +35,11 @@ TOOLS = {
     "coco-workspace": ".snowflake/cortex/skills",   # CoCo in a Snowsight workspace, and CoCo Desktop
     "genie": ".assistant/skills",                   # Databricks Genie Code: a workspace folder, not a repository's
 }
-NOTES = {
-    "coco-workspace": "CoCo in Snowsight reads this folder in a workspace: upload it there if this is your own machine.",
-    "genie": "Genie Code reads .assistant/ in the Databricks workspace, in /Workspace for everyone or in /Users/<name> for one "
-             "person: upload it there if this is your own machine.",
+NOTES = {  # neither place was confirmed on the vendor's page (docs/how-to/ai-assistants.md)
+    "coco-workspace": "According to search results of Snowflake's documentation, CoCo in Snowsight reads this folder in a workspace: "
+                      "upload it there if this is your own machine. We have not tried it.",
+    "genie": "According to search results of Databricks' documentation, Genie Code reads .assistant/ in the workspace, in /Workspace for "
+             "everyone or in /Users/<name> for one person: upload it there if this is your own machine. We have not tried it.",
 }
 
 
@@ -57,9 +58,17 @@ def _targets(root: Path, tools: Sequence[str]) -> list[Path]:
 
 
 def blocked(root: Path, tools: Sequence[str]) -> list[str]:
-    """What is in the place of a folder to make, and is none."""
-    folders = {p for target in _targets(root, tools) for name in files() for p in (target / name).parents}
-    return sorted(str(p) for p in folders if os.path.lexists(p) and not p.is_dir())
+    """Why nothing can be written, one line each: a file in the place of a folder, or a link that leads out of the project,
+    where this would write without saying so."""
+    said, inside = [], root.resolve()
+    for p in sorted({p for target in _targets(root, tools) for name in files() for p in (target / name).parents}):
+        if not os.path.lexists(p):
+            continue
+        if not p.is_dir():
+            said.append(f"not a folder  {p}")
+        elif p != root and p.is_relative_to(root) and not p.resolve().is_relative_to(inside):
+            said.append(f"leads out of the project  {p} -> {p.resolve()}")
+    return said
 
 
 def _recorded(target: Path) -> dict[str, str]:
@@ -97,29 +106,28 @@ def _put(path: Path, text: str) -> None:
         raise
 
 
-def install(target: Path) -> list[tuple[str, Path]]:
-    """Write the skill into ``target``; what was done of each file: ``wrote``, ``updated``, ``same`` or ``kept``."""
-    before, after, done = _recorded(target), {}, []
-    for name, text in files().items():
-        path, new = target / name, digest(text)
-        now = _now(path)
-        if not os.path.lexists(path):
-            what = "wrote"
-        elif now == new:
-            what = "same"
-        else:
-            what = "updated" if now is not None and now == before.get(name) else "kept"
-        if what in ("wrote", "updated"):
-            _put(path, text)
-        if what != "kept":
-            after[name] = new
-        elif name in before:
-            after[name] = before[name]
-        done.append((what, path))
-    if after != before:
-        _put(target / RECORD, json.dumps({"about": "Written by yamlboard assistant: what it wrote, to keep what you change",
-                                          "files": after}, indent=2) + "\n")
-    return done
+def install(target: Path) -> Iterator[tuple[str, Path]]:
+    """Write the skill into ``target``; what was done of each file, once it is: ``wrote``, ``updated``, ``same`` or ``kept``."""
+    before, after = _recorded(target), {}
+    try:
+        for name, text in files().items():
+            path, new = target / name, digest(text)
+            now = _now(path)
+            if not os.path.lexists(path):
+                what = "wrote"
+            elif now == new:
+                what = "same"
+            else:
+                what = "updated" if now is not None and now == before.get(name) else "kept"
+            if what in ("wrote", "updated"):
+                _put(path, text)
+            if what != "kept":
+                after[name] = new
+            yield what, path
+    finally:  # a disk that fills up halfway: what is written is known as ours, for the next run
+        if (after := {**before, **after}) != before:
+            _put(target / RECORD, json.dumps({"about": "Written by yamlboard assistant: what it wrote, to keep what you change",
+                                              "files": after}, indent=2) + "\n")
 
 
 def write(root: Path, tools: Sequence[str]) -> int:
@@ -127,20 +135,19 @@ def write(root: Path, tools: Sequence[str]) -> int:
     from yamlboard.init_cmd import _say
 
     if wrong := blocked(root, tools):
-        for path in wrong:
-            _say(f"not a folder  {path}", sys.stderr)
+        for said in wrong:
+            _say(said, sys.stderr)
         _say("yamlboard assistant: nothing written", sys.stderr)
         return 1
     kept = False
-    for target in _targets(root, tools):
-        try:
-            done = install(target)
-        except OSError as e:
-            _say(f"yamlboard assistant: {e}", sys.stderr)
-            return 1
-        for what, path in done:
-            _say(f"{what:<7} {path}")
-            kept = kept or what == "kept"
+    try:
+        for target in _targets(root, tools):
+            for what, path in install(target):
+                _say(f"{what:<7} {path}")
+                kept = kept or what == "kept"
+    except OSError as e:
+        _say(f"yamlboard assistant: stopped, not every file is written: {e}", sys.stderr)
+        return 1
     if kept:
         _say("\nkept: changed since yamlboard wrote it, or not its own. To take yamlboard's text, move the file away and run this again.")
     for tool in dict.fromkeys(tools):
@@ -156,5 +163,5 @@ def main(folder: str, tools: Sequence[str]) -> int:
         return 1
     code = write(root, tools)
     if not code:
-        print("\nCommit the files, so that your team has them. Then ask your assistant for a report.")
+        print("\nCommit the files, so that your team has them. Start your assistant in this folder, and ask it for a report.")
     return code

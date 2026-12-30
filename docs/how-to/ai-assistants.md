@@ -10,7 +10,7 @@ them, and move from another BI tool. One command puts them where your assistant 
 
 ```bash
 pip install yamlboard
-yamlboard assistant --for claude        # in the project's folder
+yamlboard assistant --for claude        # in the folder where you start your assistant
 ```
 
 Commit the files, so that your team has them. Then ask, in your own words:
@@ -33,7 +33,7 @@ Commit the files, so that your team has them. Then ask, in your own words:
 
 - Repeat `--for` for several assistants. The text is the same for all, in the open
   [Agent Skills](https://agentskills.io/specification) format.
-- `yamlboard init reports --for claude` writes a new project and the instructions together.
+- `yamlboard init my-reports --for claude` writes a new project and the instructions together, in `my-reports`: start your assistant there.
 - **A file you changed is kept**, and named. Run the command again after an upgrade of yamlboard: it updates the files you did not change.
   It knows them from `.yamlboard.json`, beside them: commit that file too.
 - It never reads nor writes an `AGENTS.md` or a `CLAUDE.md`.
@@ -110,10 +110,10 @@ yamlboard assistant --for coco-workspace    # a Snowsight workspace, or CoCo Des
 yamlboard assistant --for genie
 ```
 
-- Genie Code reads the skills of the Databricks workspace, not those of a repository. Upload the folder `.assistant` to `/Workspace` for
-  everyone, or to `/Users/<your name>` for you alone. It uses them in *Agent mode* only.
+- According to search results of its documentation, Genie Code reads the skills of the Databricks workspace, not those of a repository. Upload the folder `.assistant` to `/Workspace` for
+  everyone, or to `/Users/<your name>` for you alone. According to the same search results, it uses them in *Agent mode* only.
 - We do not know that it can run yamlboard in the workspace: [check the files elsewhere](#check-files-written-in-a-data-platform).
-- Genie Code CLI, which runs on your machine, reads another folder, `.agents/skills`: use `--for codex`.
+- Genie Code CLI, which runs on your machine, is said to read another folder, `.agents/skills`: try `--for codex`. Not confirmed either.
 - The board connects to Databricks as a [datasource](databricks.md), with an account that can only read.
 
 ## Check files written in a data platform

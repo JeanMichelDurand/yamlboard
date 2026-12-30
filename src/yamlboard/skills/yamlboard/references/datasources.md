@@ -77,7 +77,8 @@ Propose this text; do not create accounts or grant rights yourself.
 ## What differs between databases
 
 - The report's SQL is in the database's own language. yamlboard adds the grouping, the filters and the limits around it.
-- `median`, `p90` and `p95` do not exist on MariaDB, MySQL, BigQuery and SQL Server: leave them out of `measures`.
+- `median`, `p90` and `p95` do not exist on MariaDB, MySQL, BigQuery and SQL Server: leave them out of `measures`. On SQLite,
+  `median` needs SQLite 3.47.
 - SQL Server does not accept a `with` at the start of a report's SQL: write sub-queries.
 - SQLite has no date type: keep dates as text `YYYY-MM-DD` and declare the field `type: date`.
 - Unquoted names are in upper case on Snowflake and Oracle. A field's `name` finds its column in any case.

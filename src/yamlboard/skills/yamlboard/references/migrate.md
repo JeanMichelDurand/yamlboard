@@ -89,7 +89,7 @@ step that suits the period.
 | A folder or a collection | A sub-folder of `reports` |
 
 `{{name}}` in another tool's SQL is replaced by text or by a value, as that tool decides. In yamlboard it means a snippet: none may
-stay. Quotes around it go too: `'{{day}}'` becomes `cast(:day as date)`.
+stay. `validate --strict` does not see one that does: search the reports for `{{` and `[[` before you check them. Quotes around it go too: `'{{day}}'` becomes `cast(:day as date)`.
 
 ## 4. Rights
 
