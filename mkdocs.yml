@@ -80,6 +80,7 @@ nav:
       - ServiceNow: how-to/servicenow.md
       - Reports from a dbt project: how-to/dbt.md
       - Run in Docker: how-to/docker.md
+      - Verify a release: how-to/verify-release.md
       - Run on Kubernetes: how-to/kubernetes.md
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md

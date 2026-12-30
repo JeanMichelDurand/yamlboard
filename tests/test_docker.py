@@ -100,7 +100,8 @@ def test_the_release_job_is_off_until_enabled_and_pushes_after_a_smoke_test():
     job = RELEASE["jobs"]["docker"]
     assert "vars.DOCKER_PUBLISH == 'true'" in job["if"]
     assert job["needs"] == "release"
-    assert job["permissions"] == {"contents": "read", "packages": "write"}
+    # the last two sign the image's provenance; not "contents: write": this job cannot change the release
+    assert job["permissions"] == {"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}
     assert job["env"]["IMAGE"] == IMAGE == IMAGE.lower()
     steps = job["steps"]
     builds = [s for s in steps if s.get("uses", "").startswith("docker/build-push-action@")]
@@ -108,6 +109,7 @@ def test_the_release_job_is_off_until_enabled_and_pushes_after_a_smoke_test():
     load, push = (steps.index(s) for s in builds)
     assert builds[0]["with"]["load"] is True and builds[1]["with"]["push"] is True
     assert load < smoke < push, "the image is tested before it is pushed"
+    assert "!steps.published.outputs.yes" in builds[1]["if"], "a rerun leaves a published version as it is"
     assert builds[1]["with"]["platforms"] == "linux/amd64,linux/arm64"
     tags = next(s["run"] for s in steps if s.get("id") == "tags")
     assert '$IMAGE:$version' in tags and '$IMAGE:latest' in tags

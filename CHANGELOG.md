@@ -44,6 +44,9 @@
   replicas behind a proxy that a reader who reconnects keeps their session.
 - A page says how many readers one replica holds, as measured: response times, CPU and memory from 1 to 60 readers. See
   `docs/reference/load.md`; `tests/load/load.py` measures it on your machine.
+- **Each release can be verified.** The wheel, the source archive, the executables and the container image carry a signed
+  proof of the workflow that built them, and a list of their components (CycloneDX, SPDX) for vulnerability scanners. See
+  `docs/how-to/verify-release.md`. The wheel and the source archive are attached to the GitHub release again.
 
 ### Fixed
 - A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is
