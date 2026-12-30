@@ -2,6 +2,7 @@
 name it, never its value, and what does not need it goes on."""
 
 import json
+import logging
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -142,7 +143,8 @@ def test_the_other_charts_of_a_dashboard_are_drawn(monkeypatch, tmp_path):
     assert [m.value for m in at.metric] == ["4"]
 
 
-def test_the_period_before_leaves_the_card_alone(monkeypatch, tmp_path):
+def test_the_period_before_leaves_the_card_alone(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(logging.getLogger("yamlboard"), "propagate", True)
     monkeypatch.setenv("YAMLBOARD_TODAY", "2026-01-07")
     params = [{"name": n, "type": "date", "required": True} for n in ("a", "b")]
     folder(tmp_path, {"measures": [AMOUNT], "chart": "kpi"}, parameters=params,
@@ -155,7 +157,9 @@ def test_the_period_before_leaves_the_card_alone(monkeypatch, tmp_path):
     assert not at.exception and not at.error
     assert [m.value for m in at.metric] == ["5"]
     said = [c.value for c in at.caption if "No comparison" in c.value]
-    assert len(said) == 1 and SAID in said[0] and "zorro" not in said[0]
+    assert len(said) == 1 and "holds a value that is not a number" in said[0] and "zorro" not in said[0]
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "no comparison" in r.getMessage()]
+    assert warned and SAID in warned[0] and "zorro" not in warned[0]
 
 
 @pytest.mark.parametrize("fmt", ["csv", "xlsx"])
