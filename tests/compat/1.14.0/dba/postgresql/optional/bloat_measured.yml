@@ -1,0 +1,37 @@
+# HEAVY: reads the table named, or the part of it that vacuum has not marked as clean. One table at a time, on purpose.
+# It is in this folder because it needs more than setup.sql gives. As a superuser, in the database:
+#   create extension pgstattuple;
+#   grant pg_stat_scan_tables to yamlboard_dba;     -- pg_monitor holds it already
+id: pg_bloat_measured
+title: Measured bloat of one table
+description: "Heavy: reads the pages of the table you name. Needs the pgstattuple extension"
+rights: [dba]
+cache: 1h
+parameters:
+  - {name: table_name, label: "Table (schema.name)", type: string, required: true}
+sql: |
+  select :table_name as table_name,
+    round(cast(m.table_len as numeric) / 1048576, 1) as table_mb,
+    round(cast(m.scanned_percent as numeric), 1) as pages_read_percent,
+    m.approx_tuple_count as live_rows,
+    m.dead_tuple_count as dead_rows,
+    round(cast(m.dead_tuple_len as numeric) / 1048576, 1) as dead_mb,
+    round(cast(m.approx_free_space as numeric) / 1048576, 1) as free_mb,
+    round(cast(m.approx_free_percent as numeric), 1) as free_percent
+  from pgstattuple_approx(cast(to_regclass(:table_name) as regclass)) m
+result_columns:
+  - {name: table_name, label: Table, groupable: true}
+  - {name: table_mb, label: Table size (MB), type: number, measures: [max]}
+  - {name: free_mb, label: Free space (MB), type: number, measures: [max]}
+  - {name: dead_mb, label: Dead rows (MB), type: number, measures: [max]}
+  - {name: free_percent, label: Free space (%), type: number, measures: [max]}
+  - {name: dead_rows, label: Dead rows, type: integer, measures: [max]}
+  - {name: live_rows, label: Live rows, type: integer, measures: [max]}
+  - {name: pages_read_percent, label: Pages read (%), type: number, measures: [max]}
+view:
+  rows: [table_name]
+  measures: [{field: table_mb, aggregation: max}, {field: free_mb, aggregation: max}, {field: dead_mb, aggregation: max}]
+  chart: column
+readme: |
+  <p>Pages that vacuum marked as clean are not read: their free space comes from PostgreSQL's free space map. The other pages
+  are read one by one.</p>

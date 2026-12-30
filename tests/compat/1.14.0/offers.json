@@ -1,0 +1,654 @@
+{
+"reports/planning": {
+"parameters": {},
+"fields": {
+"task": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"planned_start": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"planned_end": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"start_date": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"end_date": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["count"]
+},
+"reports/sales": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"order_date": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": ["day", "week", "month", "quarter", "year"], "measures": ["count", "count_distinct"]},
+"region": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"product": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"channel": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"quantity": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "avg", "min", "max"]},
+"amount": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "avg", "median", "max"]},
+"order_id": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]}
+},
+"view": ["order_date", "region", "sum_amount"]
+},
+"usage/usage_failures": {
+"parameters": {},
+"fields": {
+"logged_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"day": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week", "month", "day"], "measures": ["count", "count_distinct"]},
+"report": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"view": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"dashboard": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"error_class": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"seconds": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"run_id": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"usage/usage_log": {
+"parameters": {},
+"fields": {
+"written_by": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"meaning": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"files": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"first_line": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"last_line": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"queries": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"from_cache": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"failed": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"no_report": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": null
+},
+"usage/usage_not_opened": {
+"parameters": {
+"days": ["integer", true]
+},
+"fields": {
+"report": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"last_opened": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"days_ago": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"last_exported": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"last_sent": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"has_alerts": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"file": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"log_starts": {"type": "date", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"usage/usage_readers": {
+"parameters": {},
+"fields": {
+"reader": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"report": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"days_read": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"first_opened": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"last_opened": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"usage/usage_readings": {
+"parameters": {},
+"fields": {
+"day": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week", "month", "day"], "measures": ["count", "count_distinct"]},
+"report": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"opened_in": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"dashboard": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"reader_day": {"type": "string", "visible": false, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]},
+"reader_number": {"type": "integer", "visible": false, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]},
+"results": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"from_cache": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"queries": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": null
+},
+"usage/usage_speed": {
+"parameters": {},
+"fields": {
+"day": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week", "month", "day"], "measures": ["count", "count_distinct"]},
+"report": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"view": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"dashboard": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"seconds": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["p95", "median", "max"]},
+"rows_returned": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"run_id": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/postgresql/pg_bloat_estimate": {
+"parameters": {},
+"fields": {
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"wasted_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"wasted_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"table_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"table_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"last_analyze_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"hours_since_analyze": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"changed_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"fill_factor": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"waste_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/postgresql/pg_databases": {
+"parameters": {},
+"fields": {
+"database_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"size_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"sessions": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"cache_hit_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["min"]},
+"blocks_read": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"commits": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"rollbacks": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"deadlocks": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"temp_files": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"temp_mb": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"counted_since": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/postgresql/pg_fk_without_index": {
+"parameters": {},
+"fields": {
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"foreign_key": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"key_columns": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"parent_table": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"on_delete": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"table_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"parent_rows_deleted": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"parent_rows_updated": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"size_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []},
+"index_to_consider": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/postgresql/pg_indexes": {
+"parameters": {},
+"fields": {
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"index_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"covered_by": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"size_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"scans": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"counted_since": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"is_unique": {"type": "boolean", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"backs_constraint": {"type": "boolean", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"backs_foreign_key": {"type": "boolean", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"size_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []},
+"definition": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/postgresql/pg_largest_objects": {
+"parameters": {},
+"fields": {
+"object_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"schema_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"size_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"table_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"tablespace": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"size_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/postgresql/pg_locks": {
+"parameters": {},
+"fields": {
+"blocker_session": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocked_session": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"object_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"lock_on": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"mode_wanted": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"mode_held": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"waited_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max", "sum"]},
+"blocker_state": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_transaction_seconds": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"blocked_sql": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_sql": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_application": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocked_user": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_user": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocked_pid": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]},
+"blocker_pid": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]},
+"blocker_role": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocked_role": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/postgresql/pg_long_transactions": {
+"parameters": {},
+"fields": {
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"holder": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"open_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"xmin_age": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"state": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"started_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"database_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"user_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"application": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"last_sql": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"age_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/postgresql/pg_bloat_measured": {
+"parameters": {
+"table_name": ["string", true]
+},
+"fields": {
+"table_name": {"type": "string", "visible": true, "filterable": false, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_mb": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"free_mb": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"dead_mb": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"free_percent": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"dead_rows": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"live_rows": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"pages_read_percent": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]}
+},
+"view": null
+},
+"dba/postgresql/pg_replication_slots": {
+"parameters": {},
+"fields": {
+"slot_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"in_use": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"kept_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"slot_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"database_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"wal_status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"left_before_lost_mb": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]}
+},
+"view": null
+},
+"dba/postgresql/pg_sessions": {
+"parameters": {},
+"fields": {
+"pid": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count"]},
+"activity": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"user_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"application": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"client": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"database_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"wait_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"wait_event": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"backend_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"connected_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"state_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"transaction_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"last_sql": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/postgresql/pg_stale_statistics": {
+"parameters": {},
+"fields": {
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"changed_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"changed_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"live_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"autoanalyze_from": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"last_analyze_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"hours_since_analyze": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"change_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/postgresql/pg_statements": {
+"parameters": {},
+"fields": {
+"time_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []},
+"statement": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"total_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"percent_of_time": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"calls": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"mean_ms": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"max_ms": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"rows_returned": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"blocks_from_cache": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"blocks_read": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"temp_blocks_written": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"wal_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"database_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"user_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"counted_since": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"query_id": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"sql_text": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/postgresql/pg_vacuum": {
+"parameters": {},
+"fields": {
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"dead_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"live_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"dead_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"autovacuum_from": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"last_vacuum_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"hours_since_vacuum": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"vacuums": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"table_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"dead_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/postgresql/pg_wraparound": {
+"parameters": {},
+"fields": {
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"object_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"percent_of_limit": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"percent_of_autovacuum": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"xid_age": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"multixact_age": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"age_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/oracle/ora_backups": {
+"parameters": {},
+"fields": {
+"started_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["day", "week", "month"], "measures": ["count", "count_distinct"]},
+"backup_of": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"minutes": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"read_mb": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"written_mb": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"device": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/oracle/ora_cpu": {
+"parameters": {},
+"fields": {
+"used_by": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"percent_of_cpu": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"cpu_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"instance": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"cpus": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"load_now": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"started_at": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/oracle/ora_active_sessions": {
+"parameters": {},
+"fields": {
+"sample_time_utc": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["minute", "hour"], "measures": ["count", "count_distinct"]},
+"wait_class": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"wait_event": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"user_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"program": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"machine": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"module": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"sql_id": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"sid": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]},
+"blocker_sid": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]},
+"session_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"instance": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/oracle/ora_tablespace_growth": {
+"parameters": {},
+"fields": {
+"taken_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["day", "hour", "week"], "measures": ["count", "count_distinct"]},
+"tablespace_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"used_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"files_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]}
+},
+"view": null
+},
+"dba/oracle/ora_fk_without_index": {
+"parameters": {},
+"fields": {
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"foreign_key": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"key_columns": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"parent_table": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"on_delete": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"table_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"last_analyzed_at": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"parent_rows_deleted": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"parent_rows_updated": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"size_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []},
+"index_to_consider": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/oracle/ora_indexes": {
+"parameters": {},
+"fields": {
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"index_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"index_columns": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"covered_by": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"size_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"last_used_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"recorded_uses": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"is_unique": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"backs_constraint": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"backs_foreign_key": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"visibility": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"index_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"unusable_partitions": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"size_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/oracle/ora_invalid_objects": {
+"parameters": {},
+"fields": {
+"schema_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"object_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"object_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"changed_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/oracle/ora_largest_segments": {
+"parameters": {},
+"fields": {
+"segment_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"schema_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"tablespace_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"size_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"segments": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"size_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/oracle/ora_cpu_history": {
+"parameters": {},
+"fields": {
+"measured_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["minute"], "measures": ["count", "count_distinct"]},
+"used_by": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"cpu_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["avg", "max"]},
+"instance": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/oracle/ora_locks": {
+"parameters": {},
+"fields": {
+"blocker_session": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocked_session": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"object_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"lock_on": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"mode_wanted": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"mode_held": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"waited_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max", "sum"]},
+"blocker_state": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_transaction_seconds": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"blocked_sql": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_sql": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"wait_event": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_program": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_machine": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocked_user": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocker_user": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocked_instance": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"blocked_sid": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"blocker_instance": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"blocker_sid": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"blocker_serial_no": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"blocker_role": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"blocked_role": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/oracle/ora_log_switches": {
+"parameters": {},
+"fields": {
+"switched_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["hour", "day", "week"], "measures": ["count", "count_distinct"]},
+"thread_no": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"sequence_no": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]}
+},
+"view": null
+},
+"dba/oracle/ora_long_transactions": {
+"parameters": {},
+"fields": {
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"holder": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"open_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"undo_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"undo_records": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"state": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"started_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"user_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"program": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"last_sql": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"age_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/oracle/ora_ratios": {
+"parameters": {},
+"fields": {
+"ratio": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"percent_value": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max", "min"]},
+"part": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"whole": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"instance": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"started_at": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/oracle/ora_sessions": {
+"parameters": {},
+"fields": {
+"sid": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count"]},
+"serial_no": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"instance": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"activity": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"user_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"program": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"machine": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"wait_class": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"wait_event": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"os_user": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"module": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"service_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"session_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"cpu_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "max"]},
+"state_seconds": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"connected_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"sql_id": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"last_sql": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/oracle/ora_space_waste": {
+"parameters": {},
+"fields": {
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"allocated_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"needed_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"wasted_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"wasted_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"table_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"last_analyzed_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"days_since_statistics": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"changed_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"chained_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"extents": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"compressed": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"waste_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/oracle/ora_stale_statistics": {
+"parameters": {},
+"fields": {
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"changed_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"changed_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"table_rows": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"last_analyzed_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"days_since_statistics": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"is_locked": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"change_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+},
+"dba/oracle/ora_statements": {
+"parameters": {},
+"fields": {
+"cpu_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []},
+"statement": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"cpu_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"percent_of_cpu": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"elapsed_seconds": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"executions": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"mean_ms": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"io_wait_seconds": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"concurrency_wait_seconds": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"lock_wait_seconds": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"buffer_gets": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"disk_reads": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"rows_processed": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"last_active_at": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"sql_id": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"plan_hash": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"instance": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"sql_text": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"dba/oracle/ora_tablespaces": {
+"parameters": {},
+"fields": {
+"tablespace_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"used_percent": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"used_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"files_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"max_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"free_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"largest_free_mb": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"free_pieces": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"file_count": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"status": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"space_management": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"fill_rank": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": null
+}
+}

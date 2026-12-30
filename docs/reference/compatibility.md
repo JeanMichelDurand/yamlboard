@@ -64,6 +64,11 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.13.0 | Two measures with the same name on one chart are called *Average of Orders (web)* and *Average of Orders (shop)*, with the field's name. They had one name, and each showed the values of both. Links, saved views and dashboards made before still open them. | Give the two fields different labels |
 | 1.13.0 | An `access.yml` that is a folder, or a link to nothing, closes the board; `validate` returns 1 and `export` 2. It was taken for no file, which opened every report to everyone. Removing the file from a running board does not open it any more. | Put the file there; to open the board, remove it and restart |
 | 1.13.0 | `init` writes nothing and returns 1 when a folder it needs is a link that leads out of the project. It wrote there. | Replace the link with a folder |
+| 1.14.0 | A board in French writes its figures `1 234,56` and its days `31/12/2026`. It wrote them as in English. | `numbers` and `dates` in [`board.yml`](../how-to/region.md) |
+| 1.14.0 | `translations`, `numbers`, `dates` and `money` became keys of a report, `currency` and `local_time` keys of a field, `local_time` a key of a parameter, as above | Rename your key, or make it a comment |
+| 1.14.0 | Of two reports with the same title, an address made before with that title alone opens the first. It opened the last. | Give them different titles |
+| 1.14.0 | A `board.yml` in the reports folder that is not a report holds the board's regional settings, and the board shows nothing when they do not load. | Rename a file of yours that has this name |
+| 1.14.0 | On a board with an `access.yml`, a changed dashboard file shows within a minute. It showed at the next click. | |
 
 ## Before an upgrade
 

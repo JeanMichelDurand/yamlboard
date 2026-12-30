@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.14.0 (2026-12-31)
 
 ### Added
 - **HTML files.** `yamlboard export REPORT --format html`, and *HTML page* in a chart's *Download*, write one page with the
   chart, its tooltips and its numbers, that opens without the board or a network and prints to PDF. `--dashboard NAME`, and a
   button on a dashboard, write all its charts in one page. It has the board's theme, fonts included, its numbers, dates, currencies
-  and time zone. A report that lists its `formats` offers it once `HTML` is in the list. See `docs/how-to/export.md`.
+  and time zone. A report that lists its `formats` offers it once `HTML` is in the list; one that lists none offers it now. See `docs/how-to/export.md`.
 - **Neo4j as a datasource.** A source's `request` takes a `cypher` query and its `params`: the values travel apart from the
   query, with their type, and Neo4j is always asked for read access. Nodes, relationships, paths, dates and points have
   columns, and the Graph view draws the result. No driver to install. Tested on Neo4j Community 5.26 and 2026.11; not on Aura,
@@ -35,10 +35,14 @@
   French: each reader sees those of the board's language, on the board, in emails and in HTML files. Links, saved views, rights
   and the columns of CSV, JSON and Excel files stay the same. `validate --strict` names the texts left out, and two
   reports with one title. See `docs/how-to/language.md`.
+- **Emails with your brand.** Dashboards sent by email have the theme's colours, its footer and its logo, inside the message. A
+  logo in SVG, which mail programs do not show, is replaced by the board's title. See `docs/how-to/send-dashboards.md`.
 - Guide: a board for each client, each with its theme, its sign-in and its storage. See `docs/how-to/theme.md`.
 
 ### Changed
 - A board in French writes its figures `1 234,56` and its days `31/12/2026`, where `board.yml` says nothing.
+- Two reports with the same title are told apart by their `id` in the list, *Same (a)* and *Same (b)*. An old address that holds only
+  that title opens the first of them; it opened the last.
 - The *Separators* list has two more looks, `1.234,56` and `1'234.56`.
 
 ### Fixed
@@ -60,6 +64,7 @@
 - A folder's reports and access rules are read together, by the board, by `yamlboard send` and by the alerts readers set. On a
   board with `access.yml`, so are the files of its dashboards: a changed one shows within a minute.
 - A dashboard file that is not UTF-8 text is named among the files that do not load; it stopped the page before.
+- On a board in French, the notice of a `deprecated` report began in English.
 
 ## 1.13.0 (2026-12-30)
 

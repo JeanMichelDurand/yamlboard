@@ -1,0 +1,32 @@
+# A slot nobody reads keeps WAL files until the disk is full.
+id: pg_replication_slots
+title: Replication slots
+description: The WAL each replication slot keeps on disk. A slot that is not in use can fill the disk
+rights: [dba]
+cache: 1m
+sql: |
+  select s.slot_name, s.slot_type,
+    coalesce(s.database, '(all)') as database_name,
+    case when s.active then 'In use' else 'Not in use' end as in_use,
+    coalesce(s.wal_status, '(unknown)') as wal_status,
+    round(pg_wal_lsn_diff(case when pg_is_in_recovery() then pg_last_wal_replay_lsn() else pg_current_wal_lsn() end,
+                          s.restart_lsn) / 1048576, 1) as kept_mb,
+    round(cast(s.safe_wal_size as numeric) / 1048576, 1) as left_before_lost_mb
+  from pg_replication_slots s
+result_columns:
+  - {name: slot_name, label: Slot, filterable: true, groupable: true}
+  - {name: in_use, label: In use, filterable: true, groupable: true, colors: {In use: "#2a78d6", Not in use: "#c02800"}}
+  - {name: kept_mb, label: WAL kept (MB), type: number, filterable: true, measures: [sum, max]}
+  - {name: slot_type, label: Type, filterable: true, groupable: true}
+  - {name: database_name, label: Database, filterable: true, groupable: true}
+  - {name: wal_status, label: WAL status, filterable: true, groupable: true}
+  - {name: left_before_lost_mb, label: Left before the slot is lost (MB), type: number}
+view:
+  rows: [slot_name]
+  columns: [in_use]
+  measures: [{field: kept_mb, aggregation: max}]
+  chart: bar
+  sort_by_value: true
+readme: |
+  <p>No row: the server has no slot. The last column is empty when <code>max_slot_wal_keep_size</code> is not set: the slot then
+  has no limit.</p>

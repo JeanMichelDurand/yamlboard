@@ -205,18 +205,18 @@ report pack is built first, because it is part of the proof:
 
 ## 1.14: your brand, your country, files to send, and beyond SQL
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| Design system: fonts, corners, a palette for scales and one for states, on top of the logo and colours of 1.12 | A board that does not look like the company's own tools is not used | P1 | M |
-| Regional settings for a board: decimal and thousands separators, currency, order of day and month, first day of the week | *1,234* is not the same number in Paris and in New York, nor *03/04* the same day | P1 | M |
-| Time zone of a board: "today", days, weeks and hours are counted in it, in filters, charts, alerts and emails sent on a schedule. UTC stays the default | Today everything is in UTC: in New York, an evening's sales count for the next day | P1 | L |
-| A report's own texts in several languages: title, description, field names | One report for every country, instead of a copy per language | P2 | M |
-| The same brand in emails, exported files and embedded pages | One look wherever a figure is read | P1 | M |
-| HTML export of a report or a dashboard: one file that opens offline, with its charts and tables | A snapshot for people without access to the app | P1 | L |
-| A page to check a theme: every component and chart, light and dark, with its contrasts | A designer approves it without reading YAML | P2 | S |
-| Neo4j datasource (Cypher) | Explore a graph with the graph view that reports already have | P1 | L |
-| ArangoDB datasource (AQL) | The same, for ArangoDB users | P2 | M |
-| Prometheus and Datadog as datasources | Chart their metrics next to SQL data | P3 | M |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| Design system: fonts, corners, a palette for scales and one for states, on top of the logo and colours of 1.12 | A board that does not look like the company's own tools is not used | P1 | M | Merged |
+| Regional settings for a board: decimal and thousands separators, currency, order of day and month, first day of the week | *1,234* is not the same number in Paris and in New York, nor *03/04* the same day | P1 | M | Merged; the first day of the week is refused on Snowflake, Databricks, BigQuery, SQL Server, Redshift, ClickHouse and Trino |
+| Time zone of a board: "today", days, weeks and hours are counted in it, in filters, charts, alerts and emails sent on a schedule. UTC stays the default | Today everything is in UTC: in New York, an evening's sales count for the next day | P1 | L | Merged; refused on the same seven databases |
+| A report's own texts in several languages: title, description, field names | One report for every country, instead of a copy per language | P2 | M | Merged; English and French |
+| The same brand in emails, exported files and embedded pages | One look wherever a figure is read | P1 | M | Merged; not read in Outlook or Gmail. The messages of alerts keep yamlboard's look |
+| HTML export of a report or a dashboard: one file that opens offline, with its charts and tables | A snapshot for people without access to the app | P1 | L | Merged; the detail view, maps, graphs and Gantt charts have no HTML file yet |
+| A page to check a theme: every component and chart, light and dark, with its contrasts | A designer approves it without reading YAML | P2 | S | Merged |
+| Neo4j datasource (Cypher) | Explore a graph with the graph view that reports already have | P1 | L | Merged; not tried on Aura, Enterprise nor a cluster |
+| ArangoDB datasource (AQL) | The same, for ArangoDB users | P2 | M | Merged; not tried on a cluster |
+| Prometheus and Datadog as datasources | Chart their metrics next to SQL data | P3 | M | Not in 1.14.0 |
 
 - One board per client: a board has one brand, and each client has their own, with their own reports and rights.
 - Language, regional settings and time zone are three separate choices: a board can be in English, with French numbers, on New York

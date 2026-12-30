@@ -35,7 +35,7 @@ from pydantic_core import CoreSchema, core_schema
 from yamlboard import region, rest, times, yaml_text
 from yamlboard import snippets as sn
 from yamlboard.formats import DateStyle, MoneyStyle, NumberStyle
-from yamlboard.i18n import LANGUAGES, mark
+from yamlboard.i18n import LANGUAGES, mark, tr
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 
 
@@ -1672,7 +1672,7 @@ class Report(_Model):
         """What a deprecated report says of itself; empty when it is not."""
         if not self.deprecated:
             return ""
-        return "This report is deprecated." + (f" {self.deprecated}" if isinstance(self.deprecated, str) else "")
+        return tr("This report is deprecated.") + (f" {self.deprecated}" if isinstance(self.deprecated, str) else "")
 
     @property
     def name(self) -> str:

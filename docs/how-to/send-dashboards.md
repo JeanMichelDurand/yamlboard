@@ -119,6 +119,11 @@ that the provider disabled.
 
 The same rule and the same setting apply to the [alerts that readers set](reader-alerts.md).
 
+## Its look
+
+The emails have the [theme](theme.md) of the board: `theme.yml` in the reports folder, or the file that the `YAMLBOARD_THEME` variable names,
+the light side when there is one. A theme that does not load stops no email: the command says so, and yamlboard's colours are used.
+
 ## The command
 
 ```bash

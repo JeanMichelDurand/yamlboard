@@ -152,6 +152,9 @@ the sales example on DuckDB; the shared parts of the two processes of a board ar
   file, entities), and so is an image that does not read: `yamlboard validate` says why. Export it as a plain SVG. What
   Inkscape or Illustrator keep in it for themselves is left out.
 - No CSS of yours: it would break when Streamlit changes, and could hide what the board must show.
+- Dashboards [sent by email](send-dashboards.md) have your colours, your `footer` and your logo, which travels in the message.
+  Mail programs do not show an SVG: name a PNG, a JPEG or a GIF of 200 KB at most as `logo`, else your `title` takes its place. Your fonts are
+  not in emails.
 - `yamlboard dev`, `yamlboard lite` and the messages of alerts keep yamlboard's look.
 - Streamlit's own options still win: a `STREAMLIT_THEME_*` variable or a `--theme.*` option
   ([Streamlit's list](https://docs.streamlit.io/develop/concepts/configuration/theming)), which also set fonts and corners.

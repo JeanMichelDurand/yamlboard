@@ -1,0 +1,24 @@
+# How long the queries of each report took on their database. A result from the cache ran none and is not here. A report that
+# joins several datasources has a row for each source and one for the join: its page waits for them together.
+id: usage_speed
+title: Slowest reports
+description: Seconds of each query that ended well, on the board
+rights: [usage]
+cache: 10m
+sql: |
+  select day, report, coalesce(view, 'Before a view') as view, dashboard, seconds, rows as rows_returned, run_id
+  from ({{ snippet('readings') }}) r
+  where outcome = 'ok'
+result_columns:
+  - {name: day, label: Day, type: date, filterable: true, groupable: true, grains: [week, month, day]}
+  - {name: report, label: Report, filterable: true, groupable: true}
+  - {name: view, label: View, filterable: true, groupable: true}
+  - {name: dashboard, label: Dashboard, filterable: true, groupable: true}
+  - {name: seconds, label: Seconds, type: number, measures: [p95, median, max]}
+  - {name: rows_returned, label: Rows, type: integer, measures: [max]}
+  - {name: run_id, label: Run id}
+view:
+  chart: bar
+  rows: [report]
+  measures: [{field: seconds, aggregation: p95}, {field: seconds, aggregation: median}]
+  sort_by_value: true

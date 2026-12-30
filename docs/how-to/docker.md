@@ -19,7 +19,7 @@ docker run -d --name yamlboard -p 8501:8501 \
   -v "$PWD/.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro" \
   -v yamlboard-logs:/app/logs \
   -e PGPASSWORD \
-  ghcr.io/jeanmicheldurand/yamlboard:1.13.0
+  ghcr.io/jeanmicheldurand/yamlboard:1.14.0
 ```
 
 | In the container | What goes there |
@@ -33,7 +33,7 @@ docker run -d --name yamlboard -p 8501:8501 \
 ```yaml
 services:
   yamlboard:
-    image: ghcr.io/jeanmicheldurand/yamlboard:1.13.0
+    image: ghcr.io/jeanmicheldurand/yamlboard:1.14.0
     ports: ["8501:8501"]
     environment:
       PGPASSWORD: ${PGPASSWORD}

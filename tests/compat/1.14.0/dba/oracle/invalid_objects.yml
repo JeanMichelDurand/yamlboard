@@ -1,0 +1,22 @@
+# From DBA_OBJECTS.
+id: ora_invalid_objects
+title: Invalid objects
+description: Views, packages, triggers and others that no longer compile, or have not been compiled since a change
+rights: [dba]
+sql: |
+  select o.owner as schema_name, o.object_name, initcap(o.object_type) as object_type,
+    cast(sys_extract_utc(systimestamp) as date) - (sysdate - o.last_ddl_time) as changed_at
+  from dba_objects o
+  where o.status = 'INVALID' and o.object_name not like 'BIN$%'
+result_columns:
+  - {name: schema_name, label: Schema, filterable: true, groupable: true}
+  - {name: object_name, label: Object, filterable: true, groupable: true}
+  - {name: object_type, label: Type, filterable: true, groupable: true}
+  - {name: changed_at, label: Last changed, type: timestamp, filterable: true}
+view:
+  rows: [schema_name]
+  columns: [object_type]
+  chart: bar-stacked
+readme: |
+  <p>Oracle compiles an invalid object again when it is used, so some of these are harmless. Compare with the list from before a
+  release. An invalid object in <code>SYS</code> deserves a look.</p>

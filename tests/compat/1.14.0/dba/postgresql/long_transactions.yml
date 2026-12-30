@@ -1,0 +1,56 @@
+# What holds old row versions: open transactions, prepared ones, replication slots and replicas.
+id: pg_long_transactions
+title: Long transactions
+description: Everything that keeps dead rows from being removed, the oldest first. A picture of this moment
+rights: [dba]
+cache: off
+sql: |
+  select h.*, row_number() over (order by h.xmin_age desc nulls last, h.open_seconds desc nulls last) as age_rank
+  from (
+    select 'Transaction' as kind, concat_ws(' ', a.pid, a.usename) as holder, a.datname as database_name,
+      a.usename as user_name, a.application_name as application, a.state,
+      a.xact_start at time zone 'UTC' as started_at,
+      round(cast(greatest(extract(epoch from now() - a.xact_start), 0) as numeric)) as open_seconds,
+      cast(greatest(age(a.backend_xmin), age(a.backend_xid)) as bigint) as xmin_age,
+      left(a.query, 1000) as last_sql
+    from pg_stat_activity a
+    where a.usename is distinct from current_user and a.xact_start is not null and a.backend_type <> 'walsender'
+    union all
+    select 'Prepared transaction', p.gid, p.database, p.owner, null, 'prepared', p.prepared at time zone 'UTC',
+      round(cast(extract(epoch from now() - p.prepared) as numeric)), cast(age(p.transaction) as bigint), null
+    from pg_prepared_xacts p
+    union all
+    select 'Replication slot', s.slot_name, s.database, null, s.plugin, case when s.active then 'active' else 'not in use' end,
+      null, null, cast(greatest(age(s.xmin), age(s.catalog_xmin)) as bigint), null
+    from pg_replication_slots s
+    where s.xmin is not null or s.catalog_xmin is not null
+    union all
+    select 'Replica', concat_ws(' ', r.pid, r.application_name), null, r.usename, r.application_name, r.state, null, null,
+      cast(age(r.backend_xmin) as bigint), null
+    from pg_stat_replication r
+    where r.backend_xmin is not null
+  ) h
+result_columns:
+  - {name: kind, label: Kind, filterable: true, groupable: true,
+     colors: {Transaction: "#2a78d6", Prepared transaction: "#c02800", Replication slot: "#eda100", Replica: "#1baf7a"}}
+  - {name: holder, label: Held by, filterable: true, groupable: true}
+  - {name: open_seconds, label: Open for (s), type: number, filterable: true, measures: [max]}
+  - {name: xmin_age, label: Transactions started since, type: integer, filterable: true, measures: [max]}
+  - {name: state, label: State, filterable: true, groupable: true}
+  - {name: started_at, label: Started, type: timestamp, filterable: true}
+  - {name: database_name, label: Database, filterable: true, groupable: true}
+  - {name: user_name, label: User, filterable: true, groupable: true}
+  - {name: application, label: Application or plugin, filterable: true, groupable: true}
+  - {name: last_sql, label: SQL running or last run}
+  - {name: age_rank, label: Rank by age, type: integer, filterable: true, measures: []}
+view:
+  rows: [holder]
+  measures: [{field: open_seconds, aggregation: max}]
+  chart: bar
+  sort_by_value: true
+  filters:
+    - {field: age_rank, op: between, values: [1, 20]}
+readme: |
+  <p>Vacuum cannot remove a dead row that one of these may still need. <i>Transactions started since</i> says how far back it
+  holds them. Empty: it holds none. A replication slot or a replica has no start time, so it shows by that number only. The
+  board's own sessions are left out.</p>

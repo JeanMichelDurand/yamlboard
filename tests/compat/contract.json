@@ -1,4 +1,4 @@
-{"version": "1.13.0",
+{"version": "1.14.0",
 "keys": {
 "Report": {
 "Report": {
@@ -10,6 +10,8 @@
 "deprecated": {"types": ["boolean", "string"], "default": false},
 "folder": {"types": ["string"], "default": ""},
 "path": {"types": ["string"], "default": ""},
+"first_day": {"types": ["integer"], "default": 0},
+"time_zone": {"types": ["null", "string"], "default": null},
 "active": {"types": ["boolean"], "default": true},
 "datasource": {"types": ["string"], "default": "default"},
 "sources": {"types": ["additionalProperties:SourceDef", "object"], "default": {}},
@@ -28,8 +30,12 @@
 "gantt": {"types": ["GanttDef", "null"], "default": null},
 "rights": {"types": ["array", "items:string"], "default": []},
 "formats": {"types": ["array", "items:string"], "default": []},
+"numbers": {"types": ["null", "string"], "default": null},
+"dates": {"types": ["null", "string"], "default": null},
+"money": {"types": ["null", "string"], "default": null},
 "readme": {"types": ["string"], "default": ""},
 "cache": {"types": ["integer", "null"], "default": null},
+"translations": {"types": ["additionalProperties:Translation", "object"], "default": {}},
 "filename": {"types": ["null", "string"], "default": null}
 },
 "Aggregation": ["avg", "count", "count_distinct", "max", "median", "min", "p90", "p95", "sum"],
@@ -40,6 +46,9 @@
 "additive": {"types": ["boolean"], "default": false},
 "fields": {"types": ["array", "items:string"], "default": []},
 "types": {"types": ["array", "items:FieldType"], "default": []}
+},
+"AggregationTexts": {
+"label": {"types": ["null", "string"], "default": null, "limits": ["maxLength=60", "minLength=1"]}
 },
 "Alert": {
 "name": {"types": ["string"], "required": true, "limits": ["minLength=1"]},
@@ -121,7 +130,13 @@
 "measures": {"types": ["array", "items:Aggregation", "items:string"], "default": [], "limits": ["pattern=^[a-z][a-z0-9_]{0,29}$"]},
 "exclude": {"types": ["boolean"], "default": false},
 "colors": {"types": ["additionalProperties:string", "object"], "default": {}},
+"currency": {"types": ["null", "string"], "default": null, "limits": ["pattern=^[A-Za-z]{3}$"]},
+"local_time": {"types": ["boolean"], "default": false},
 "link": {"types": ["LinkDef", "null"], "default": null}
+},
+"FieldTexts": {
+"label": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]},
+"link": {"types": ["LinkTexts"], "default": {"label": null}}
 },
 "FieldType": ["boolean", "date", "integer", "number", "string", "timestamp"],
 "GanttDef": {
@@ -156,6 +171,9 @@
 "max_pages": {"types": ["integer"], "default": 200, "limits": ["maximum=10000", "minimum=1"]},
 "size": {"types": ["integer", "null"], "default": null, "limits": ["minimum=1"]},
 "type": {"types": ["=link_header", "string"], "required": true}
+},
+"LinkTexts": {
+"label": {"types": ["null", "string"], "default": null, "limits": ["maxLength=60", "minLength=1"]}
 },
 "MapDef": {
 "lat": {"types": ["string"], "required": true},
@@ -217,7 +235,11 @@
 "type": {"types": ["FieldType"], "default": "string"},
 "label": {"types": ["null", "string"], "default": null},
 "required": {"types": ["boolean"], "default": false},
-"default": {"types": [], "default": null}
+"default": {"types": [], "default": null},
+"local_time": {"types": ["boolean"], "default": false}
+},
+"ParameterTexts": {
+"label": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]}
 },
 "Request": {
 "path": {"types": ["string"], "default": ""},
@@ -227,9 +249,11 @@
 "graphql": {"types": ["null", "string"], "default": null},
 "variables": {"types": ["object"], "default": {}},
 "influx_sql": {"types": ["null", "string"], "default": null},
-"database": {"types": ["null", "string"], "default": null},
 "flux": {"types": ["null", "string"], "default": null},
 "org": {"types": ["null", "string"], "default": null},
+"cypher": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]},
+"aql": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]},
+"database": {"types": ["null", "string"], "default": null},
 "params": {"types": ["object"], "default": {}},
 "optional": {"types": ["array", "items:string"], "default": []},
 "allow_in_text": {"types": ["string"], "default": ""},
@@ -256,6 +280,16 @@
 "types": {"types": ["additionalProperties:FieldType", "object"], "default": {}},
 "max_rows": {"types": ["integer"], "default": 200000, "limits": ["exclusiveMinimum=0"]}
 },
+"Translation": {
+"title": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]},
+"description": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]},
+"deprecated": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]},
+"readme": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]},
+"fields": {"types": ["additionalProperties:FieldTexts", "object"], "default": {}},
+"parameters": {"types": ["additionalProperties:ParameterTexts", "object"], "default": {}},
+"aggregations": {"types": ["additionalProperties:AggregationTexts", "object"], "default": {}},
+"view": {"types": ["ViewTexts"], "default": {"share": {"label": null}}}
+},
 "Units": ["billions", "millions", "none", "percent", "thousands"],
 "View": {
 "rows": {"types": ["array", "items:string"], "default": []},
@@ -279,6 +313,9 @@
 "field": {"types": ["string"], "required": true},
 "op": {"types": ["string"], "default": "in"},
 "values": {"types": ["array"], "default": []}
+},
+"ViewTexts": {
+"share": {"types": ["LinkTexts"], "default": {"label": null}}
 }
 },
 "Access": {
@@ -375,8 +412,26 @@
 "title": {"types": ["string"], "default": "yamlboard"},
 "logo": {"types": ["null", "string"], "default": null},
 "icon": {"types": ["null", "string"], "default": null},
+"fonts": {"types": ["Fonts"], "default": {"text": [], "headings": [], "code": []}},
+"corners": {"types": ["null", "string"], "default": null},
+"footer": {"types": ["null", "string"], "default": null, "limits": ["maxLength=300"]},
+"help": {"types": ["Help", "null"], "default": null},
 "light": {"types": ["Side", "null"], "default": null},
 "dark": {"types": ["Side", "null"], "default": null}
+},
+"Face": {
+"file": {"types": ["string"], "required": true},
+"weight": {"types": ["string"], "default": "400"},
+"style": {"types": ["string"], "default": "normal"}
+},
+"Fonts": {
+"text": {"types": ["array", "items:Face"], "default": []},
+"headings": {"types": ["array", "items:Face"], "default": []},
+"code": {"types": ["array", "items:Face"], "default": []}
+},
+"Help": {
+"text": {"types": ["string"], "default": "Help", "limits": ["maxLength=40"]},
+"link": {"types": ["string"], "required": true}
 },
 "Side": {
 "logo": {"types": ["null", "string"], "default": null},
@@ -384,7 +439,25 @@
 "background": {"types": ["null", "string"], "default": null},
 "panels": {"types": ["null", "string"], "default": null},
 "text": {"types": ["null", "string"], "default": null},
-"charts": {"types": ["array", "items:string"], "default": []}
+"borders": {"types": ["null", "string"], "default": null},
+"charts": {"types": ["array", "items:string"], "default": []},
+"scale": {"types": ["array", "null"], "default": null, "limits": ["maxItems=2", "minItems=2"]},
+"states": {"types": ["States"], "default": {"good": null, "warning": null, "bad": null}}
+},
+"States": {
+"good": {"types": ["null", "string"], "default": null},
+"warning": {"types": ["null", "string"], "default": null},
+"bad": {"types": ["null", "string"], "default": null}
+}
+},
+"Board": {
+"Board": {
+"region": {"types": ["null", "string"], "default": null},
+"first_day": {"types": ["null", "string"], "default": null},
+"numbers": {"types": ["null", "string"], "default": null},
+"dates": {"types": ["null", "string"], "default": null},
+"money": {"types": ["null", "string"], "default": null},
+"time_zone": {"types": ["null", "string"], "default": null}
 }
 }
 },
@@ -528,13 +601,14 @@
 "--out": {"nargs": null, "default": null, "required": false, "choices": null}
 },
 "export": {
-"report": {"nargs": null, "default": null, "required": true, "choices": null},
+"report": {"nargs": "?", "default": null, "required": false, "choices": null},
+"--dashboard": {"nargs": null, "default": null, "required": false, "choices": null},
 "--reports": {"nargs": null, "default": null, "required": true, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
 "--view": {"nargs": null, "default": "aggregate", "required": false, "choices": null},
 "-p": {"nargs": null, "default": [], "required": false, "choices": null},
 "--param": {"nargs": null, "default": [], "required": false, "choices": null},
-"--format": {"nargs": null, "default": null, "required": true, "choices": ["csv", "xlsx"]},
+"--format": {"nargs": null, "default": null, "required": true, "choices": ["csv", "xlsx", "html"]},
 "-o": {"nargs": null, "default": null, "required": true, "choices": null},
 "--output": {"nargs": null, "default": null, "required": true, "choices": null},
 "--rights": {"nargs": null, "default": [], "required": false, "choices": null},
@@ -565,6 +639,10 @@
 "--cache-ttl": {"nargs": null, "default": null, "required": false, "choices": null},
 "--today": {"nargs": null, "default": null, "required": false, "choices": null},
 "--charts": {"nargs": null, "default": null, "required": false, "choices": ["vega", "plotly"]}
+},
+"theme": {
+"reports": {"nargs": null, "default": null, "required": true, "choices": null},
+"--theme": {"nargs": null, "default": null, "required": false, "choices": null}
 },
 "lite": {
 "out": {"nargs": null, "default": null, "required": true, "choices": null},

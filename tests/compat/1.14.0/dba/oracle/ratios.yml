@@ -1,0 +1,45 @@
+# Four ratios of the whole instance since it started, from GV$SYSSTAT. No history.
+id: ora_ratios
+title: Instance ratios
+description: Cache hits, chained rows, hard parses and sorts on disk, since the instance started
+rights: [dba]
+cache: 1m
+sql: |
+  with s as (
+    select y.inst_id, y.name, y.value from gv$sysstat y
+    where y.name in ('db block gets from cache', 'consistent gets from cache', 'physical reads cache',
+                     'table fetch by rowid', 'table fetch continued row', 'parse count (total)', 'parse count (hard)',
+                     'sorts (memory)', 'sorts (disk)')
+  ),
+  p as (
+    select * from s pivot (max(value) for name in (
+      'db block gets from cache' as block_gets, 'consistent gets from cache' as consistent_gets,
+      'physical reads cache' as disk_reads, 'table fetch by rowid' as by_rowid, 'table fetch continued row' as continued,
+      'parse count (total)' as parses, 'parse count (hard)' as hard_parses,
+      'sorts (memory)' as memory_sorts, 'sorts (disk)' as disk_sorts))
+  )
+  select r.inst_id as instance, r.ratio, round(100 * r.part / nullif(r.whole, 0), 2) as percent_value, r.part, r.whole,
+    cast(sys_extract_utc(systimestamp) as date) - (sysdate - i.startup_time) as started_at
+  from (
+    select p.inst_id, 'Buffer cache hits' as ratio, p.block_gets + p.consistent_gets - p.disk_reads as part,
+      p.block_gets + p.consistent_gets as whole from p
+    union all select p.inst_id, 'Rows read in several pieces (chained)', p.continued, p.by_rowid from p
+    union all select p.inst_id, 'Hard parses', p.hard_parses, p.parses from p
+    union all select p.inst_id, 'Sorts on disk', p.disk_sorts, p.memory_sorts + p.disk_sorts from p
+  ) r
+  join gv$instance i on i.inst_id = r.inst_id
+result_columns:
+  - {name: ratio, label: Ratio, filterable: true, groupable: true}
+  - {name: percent_value, label: Value (%), type: number, filterable: true, measures: [max, min]}
+  - {name: part, label: Counted, type: integer, measures: []}
+  - {name: whole, label: Out of, type: integer, measures: []}
+  - {name: instance, label: Instance, type: integer, filterable: true, groupable: true, measures: []}
+  - {name: started_at, label: Instance started, type: timestamp}
+view:
+  rows: [ratio]
+  measures: [{field: percent_value, aggregation: max}]
+  chart: bar
+readme: |
+  <p>Averages since the instance started. The cache hit ratio alone says little: a bad statement that reads the same blocks over and
+  over raises it. <b>Rows read in several pieces</b>: 1 % or more is worth finding the tables, with <code>ANALYZE TABLE ... LIST
+  CHAINED ROWS</code> on the suspects. Tables of more than 255 columns count here too.</p>

@@ -1,0 +1,30 @@
+# HEAVY when the control file holds a long history: this view is slow there.
+id: ora_backups
+title: RMAN backups
+description: The backup jobs in the control file, their result, length and size
+rights: [dba]
+sql: |
+  select r.input_type as backup_of, initcap(r.status) as status,
+    cast(sys_extract_utc(systimestamp) as date) - (sysdate - r.start_time) as started_at,
+    round(r.elapsed_seconds / 60, 1) as minutes,
+    round(r.input_bytes / 1048576, 1) as read_mb,
+    round(r.output_bytes / 1048576, 1) as written_mb,
+    r.output_device_type as device
+  from v$rman_backup_job_details r
+result_columns:
+  - {name: started_at, label: Started, type: timestamp, filterable: true, groupable: true, grains: [day, week, month]}
+  - {name: backup_of, label: Backup of, filterable: true, groupable: true}
+  - {name: status, label: Result, filterable: true, groupable: true,
+     colors: {Completed: "#008300", Completed With Warnings: "#eda100", Failed: "#c02800", Running: "#2a78d6"}}
+  - {name: minutes, label: Minutes, type: number, filterable: true, measures: [sum, max]}
+  - {name: read_mb, label: Read (MB), type: number, measures: [sum]}
+  - {name: written_mb, label: Written (MB), type: number, measures: [sum]}
+  - {name: device, label: Device, filterable: true, groupable: true}
+view:
+  rows: [started_at]
+  columns: [status]
+  grains: {started_at: day}
+  chart: column-stacked
+readme: |
+  <p>Only what the control file remembers, and only RMAN. No row does not prove that there is no backup: it can be made by the storage
+  or, in a container database, from the root. A backup is good once a restore was tested.</p>

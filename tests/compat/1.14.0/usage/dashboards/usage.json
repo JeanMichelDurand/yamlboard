@@ -1,0 +1,16 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "Usage of the reports",
+  "description": "Read from the run log. A reading is one person on one day, in UTC. The first chart says what the log can tell: its report explains each word.",
+  "grid": {"columns": 2, "height": 320},
+  "variables": [{"field": "report", "values": []}],
+  "cells": [
+    {"report": "usage_log", "title": "What the log holds (queries)"},
+    {"report": "usage_not_opened", "title": "Which reports were opened in the last 90 days"},
+    {"report": "usage_readings", "title": "Readings, by report", "view": {"chart": "bar", "row": "report", "column": null, "measures": ["count_distinct_reader_day"]}},
+    {"report": "usage_readings", "title": "Readers, by report (none without sign-in)", "view": {"chart": "bar", "row": "report", "column": null, "measures": ["count_distinct_reader_number"]}},
+    {"report": "usage_readings", "title": "Readings and readers per week", "width": 2, "height": 400, "view": {"chart": "column", "row": "day", "column": null, "measures": ["count_distinct_reader_day", "count_distinct_reader_number"], "grains": {"day": "week"}}},
+    {"report": "usage_speed", "title": "Slowest reports (seconds: 95th percentile, median)"},
+    {"report": "usage_failures", "title": "Failures, by report and error"}
+  ]
+}
