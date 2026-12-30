@@ -254,9 +254,10 @@ def test_the_data_tests_parse_and_name_their_subquery_columns(name):
     report = Report.model_validate({
         "id": "r", "title": "R", "sql": "select id, kind from t", "result_columns": [{"name": "id"}, {"name": "kind"}],
         "tests": [{"not_null": ["id"]}, {"unique": ["id", "kind"]}, {"accepted_values": {"kind": ["a", "b"]}},
-                  {"row_count": {"min": 1}}, {"expression": "id > 0"}]})
+                  {"row_count": {"min": 1}}, {"expression": "id > 0"},
+                  {"sees": {"kind": ["a", None]}}]})
     checks = data_tests.build(report, for_name(name), {})
-    assert len(checks) == 5
+    assert len(checks) == 7
     for check in checks:
         tree = sqlglot.parse_one(check.statement.sql, read=SQLGLOT[name])
         for sub in tree.find_all(sqlglot.exp.Subquery):

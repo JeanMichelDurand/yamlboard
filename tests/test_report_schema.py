@@ -137,6 +137,7 @@ PLACES = {
     "ShareDef": (lambda n: {**BASE, "result_columns": ["a"], "view": {"columns": ["a"], "share": n}}, {"values": ["x"]}),
     "MapDef": (lambda n: {**BASE, "map": n}, {"lat": "a", "lon": "a"}),
     "DataTest": (lambda n: {**BASE, "tests": [n]}, {"not_null": ["a"]}),
+    "AsReader": (lambda n: {**BASE, "tests": [{"row_count": {"max": 0}, "reader": n}]}, {"email": "a@example.com"}),
     "RowCount": (lambda n: {**BASE, "tests": [{"row_count": n}]}, {"min": 1}),
     "GraphDef": (lambda n: {**BASE, "graph": n}, {"source": "a", "target": "a"}),
     "GanttDef": (lambda n: {**BASE, "gantt": n}, {"start": "a", "end": "a", "label": "a"}),

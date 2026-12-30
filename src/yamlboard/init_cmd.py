@@ -183,6 +183,7 @@ A [yamlboard](https://jeanmicheldurand.github.io/yamlboard/docs/) project: this 
 
     yamlboard check .     # each report runs on its database
     yamlboard run .       # the board, on http://localhost:8501
+    yamlboard run . --edit    # the same, on this machine only, to edit reports and dashboards in the browser
 
 | File | What it is |
 |---|---|

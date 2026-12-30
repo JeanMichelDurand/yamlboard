@@ -14,6 +14,7 @@ import streamlit as st
 
 from yamlboard import query as q
 from yamlboard.dialects import Dialect
+from yamlboard.schema import Report
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,9 @@ class Source:
     # The signed-in reader's values (access.yml `reader`) for the reports binding them; None, or a None result:
     # nobody signed in, and such a report is refused. Only the board has sign-in.
     reader: Callable[[], dict[str, tuple[Any, ...]] | None] | None = None
+    # Called first in a fragment that shows rows: it reruns alone, without the page's sign-in. Given the report as the
+    # page was, it reruns the page if the reader may no longer see it so. None: no sign-in.
+    recheck: Callable[[Report], None] | None = None
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:

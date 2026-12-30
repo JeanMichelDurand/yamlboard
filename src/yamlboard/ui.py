@@ -9,6 +9,11 @@ import streamlit as st
 LOGO_CSS = """<style>
 [data-testid="stSidebarLogo"], [data-testid="stHeaderLogo"] { height: 2.67rem; max-width: 100%; }
 </style>"""
+# st.dataframe's own CSV button writes the file in the browser, past export.py: a text could run as a formula, and the
+# report's `formats` are not asked. Streamlit has no option to leave it out.
+NO_CSV_BUTTON = """<style>
+[data-testid="stElementToolbarButton"]:has(button[aria-label="Download as CSV"]) { display: none; }
+</style>"""
 
 
 def logo(path: str) -> None:
