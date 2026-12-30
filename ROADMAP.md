@@ -23,8 +23,8 @@ It comes in three modes, from one code base ([design](docs/design/modes.md)):
 - **Full**, for a company portal: a database keeps each person's state and dashboards, and several replicas share the
   load. Always optional.
 
-What does not change on the way: the MIT licence with no paid edition, reports as reviewed files, queries that run in
-the database, and readers who can do only what a report allows.
+What does not change on the way: the MIT licence with no paid edition, reports as plain SQL and YAML that a person approves,
+queries that run in the database, and readers who can do only what a report allows.
 
 ## Milestones
 
@@ -41,7 +41,8 @@ are merged.
 | 6. Easy to adopt | 1.13 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
 
 Then the target. 1.14 puts your brand on every page and file, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
-assistant, and 1.16 brings changes made in the browser into the Git review; what follows is planned from what those companies ask for.
+assistant, and 1.16 brings changes made in the browser into the Git review, or keeps
+reports in a database; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
@@ -151,7 +152,7 @@ report pack is built first, because it is part of the proof:
 | Owner, tags and "deprecated" on a report | Readers know whom to ask, and what to stop using | P2 | S | Merged |
 | Secrets from mounted files | Many companies forbid passwords in environment variables | P2 | S | Merged |
 
-- The storage holds people's states and dashboards, never a report's SQL or its results.
+- This storage holds people's states and dashboards, not a report's SQL (1.16 adds that as a choice) and never its results.
 - A shared dashboard shows each reader only the reports and rows they may see.
 - Storage and datasources are separate work: neither waits for the other.
 - A Streamlit session lives in one process, so the load balancer must keep a reader on the same replica. With storage
@@ -236,20 +237,29 @@ report pack is built first, because it is part of the proof:
   person's rights and row-level security.
 - An assistant drafts, a person reviews: its reports go through the same Git review and the same checks.
 
-## 1.16: change a report from the browser, reviewed in Git
+## 1.16: change a report from the browser, kept in Git or in your database
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
 | Propose a change from the board: the editor opens a pull request on GitHub or GitLab | People who do not use Git can contribute, and the review stays | P1 | L |
 | The board follows a Git branch: a merged change appears with no new deployment | From approved to visible in a minute | P1 | M |
+| Keep reports and dashboards in a database you already have, instead of files: PostgreSQL first, then Oracle and MySQL or MariaDB if asked for | A company without Git, or whose servers cannot reach it, still changes its reports from the board | P1 | XL |
 | Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection it was started with; any other is still written by hand | P1 | M |
 | First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What can stop a newcomer | P1 | M |
 | On a pull request, a comment with what changes: SQL, fields, and figures before and after | The reviewer sees the effect, not only the text | P2 | M |
 | History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S |
 | Run as a service on Linux and Windows, documented | A small team has a server, not a cluster | P2 | S |
 
-- Reports stay files in Git. A change proposed this way never goes to the main branch directly: the repository's own review rules
-  apply. `yamlboard run --edit` keeps writing to its folder, as today.
+- Files in Git stay the default, and what we advise. A change proposed as a pull request never goes to the main branch
+  directly: the repository's own review rules apply. `yamlboard run --edit` keeps writing to its folder, as today.
+- With reports in a database, each change is kept as a version, with who made it and when, and can be undone. A draft is seen by its
+  author only, until someone with the right to publish does so.
+- Whoever publishes a report writes SQL that runs with the board's access to the data. So it is a right given by name, and off by
+  default.
+- The same YAML in both places: a command copies reports and dashboards from files to the database and back, so nothing is locked in,
+  and `yamlboard validate` and `test` work on both.
+- Personal and shared dashboards can already be kept in PostgreSQL since 1.11. This adds the reports, and the dashboards that are
+  files today.
 - Figures in a pull request's comment can be read by everyone who can read the repository, so they are off by default.
 
 ## Later, on demand
