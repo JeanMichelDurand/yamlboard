@@ -135,8 +135,8 @@ everyone is a reader. A change to `access.yml` counts within a minute, as today 
   query builder. The store holds no result, so there is nothing to show someone by mistake.
 - A chart of a report the reader may not see is dropped, title included; so are the dashboard's filters and colours on
   a field none of the remaining charts has. A dashboard with no chart left is not listed.
-- A chart whose report is gone or does not load says "This chart is not available"; only its owner and admins read the
-  report's id.
+- A chart whose report is gone or does not load is dropped the same way, as nothing says any more who may see it. Only
+  the dashboard's owner and admins see the chart, with the report's id.
 - **Saving keeps what the editor cannot see.** Today's page saves only the cells it shows, which would delete the
   others' charts. The page says "2 charts you may not see are kept", and the save puts them back in their place. A copy
   leaves them out.
@@ -146,7 +146,8 @@ everyone is a reader. A change to `access.yml` counts within a minute, as today 
   As Markdown, one could load an image from another site and tell it who reads the page.
 - A stored document never points at a file: its views are written in (`load(base=None)`), and a copy of a file
   dashboard gets its view files' content.
-- The address holds the dashboard's id, not its name, since two can share one. An id gives no right either.
+- The address holds the name the list shows, with the dashboard's id when two have the same name. So renaming a dashboard
+  changes its address. Neither gives a right.
 - **Any dashboard can be downloaded as a file** and reviewed in Git, as today. Files stay read-only on the board.
 
 ## Two tabs, two people
