@@ -59,7 +59,8 @@ Once it is checked again, the note goes; if it stops later, there is a new email
 people set cannot be checked, and how many, then that it works again: not whose they are, nor what they watch.
 
 The [exit codes](alerts.md#run-it) are those of `yamlboard alert`, for both kinds of alerts. `--dry-run`, `--select` and
-`--send-people-to` apply to both too; the second sends every alert that is on, told already or not, and notes nothing. More people than the channel's `max_people` in one run: nobody is written to, exit code 3.
+`--send-people-to` apply to both too; the second sends every alert that is on, told already or not, and notes nothing. More people than the channel's `max_people` in
+one run: those written to the longest ago go first, the others wait for the next check, and the exit code is 3.
 
 **What it costs**: the queries of one run are the number of alerts, times 1, or times 2 for those that compare periods or have
 *For each* with a period, plus as many short ones that look up the report's columns. 200 alerts checked every 15 minutes are 800

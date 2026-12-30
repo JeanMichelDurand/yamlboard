@@ -185,12 +185,12 @@ class Run:
         return not self.dry_run and self.test_to is None
 
     def send(self, due: list[_Due]) -> None:
-        most, people = self.channels.sends_dashboards().max_people, {d.to for d in due}
-        if len(people) > most:
-            print(f"FAIL   readers' alerts: {len(people)} people to write to, more than `max_people` ({most}): nobody was",
-                  file=sys.stderr)
+        most, people = self.channels.sends_dashboards().max_people, list(dict.fromkeys(d.to.lower() for d in due))
+        if later := people[most:]:
+            print(f"FAIL   readers' alerts: {len(people)} people to write to, more than `max_people` ({most}): {len(later)} wait "
+                  "for the next check", file=sys.stderr)
             self.delivery_failed = True
-            return
+            due = [d for d in due if d.to.lower() not in later]
         in_a_row = 0
         for i, d in enumerate(due):
             if in_a_row == alerts._FAILURES_IN_A_ROW:

@@ -326,6 +326,18 @@ def test_a_report_that_is_gone_beside_one_that_does_not_load(mine, world, smtp, 
 
 
 @pg
+def test_more_people_than_allowed_each_have_a_turn(mine, world, smtp, capsys):  # noqa: F811
+    path = world.folder / "channels.yml"
+    path.write_text(path.read_text().replace("- example.com", "- example.com\n    max_people: 2", 1))
+    for n in ("ana", "ben", "cat", "dan", "eve"):
+        mine.kept.add(world.sign_in(person(n, "g-all")), "sales", "A", doc())
+    smtp.refuse = {"ana@example.com", "ben@example.com"}  # who always fails does not keep the others waiting
+    assert mine.run() == 3 and not smtp.sent and "5 people" in capsys.readouterr().err
+    assert mine.run() == 3 and to(smtp) == ["cat@example.com", "dan@example.com"]
+    assert mine.run() == 3 and to(smtp)[2:] == ["eve@example.com"]
+
+
+@pg
 def test_trying_it_and_the_limits(mine, world, smtp, monkeypatch, capsys):  # noqa: F811
     ana, ben = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
     mine.kept.add(ana, "sales", "A", doc())
@@ -335,7 +347,7 @@ def test_trying_it_and_the_limits(mine, world, smtp, monkeypatch, capsys):  # no
     assert smtp.sent[0]["Subject"] == "[test for ana@example.com] A"
     channels = (world.folder / "channels.yml").read_text()
     (world.folder / "channels.yml").write_text(channels.replace("- example.com", "- example.com\n    max_people: 1", 1))
-    assert mine.run() == 3 and len(smtp.sent) == 2
+    assert mine.run() == 3 and to(smtp)[2:] == ["ana@example.com"]
     assert mine.run("--select", "pay") == 0
     monkeypatch.setattr(reader_alerts, "MAX_ALERTS", 1)
     with pytest.raises(Refused, match="You have 1 alerts"):

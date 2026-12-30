@@ -105,6 +105,7 @@ STEPS = (
              doc json NOT NULL,
              told json NOT NULL DEFAULT '{}',
              unchecked json,
+             tried_at timestamptz,
              version integer NOT NULL DEFAULT 1,
              claimed_by uuid,
              claimed_at timestamptz,
