@@ -24,6 +24,7 @@ from yamlboard.schema import Report
 if TYPE_CHECKING:
     from yamlboard.mailings_pg import PostgresMailings
     from yamlboard.reader_alerts_pg import PostgresAlerts
+    from yamlboard.store import Person
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ class Run:
                 continue
             key = (a.owner.issuer, a.owner.subject)
             if key not in known:
-                known[key] = mailings.rights(self.rules, self.people.owner(a.owner), now, days)
+                known[key] = self.rights(a.owner, now, days)
             seen.append(a)
             if (found := self.check(a, known[key], at)) is not None:
                 due.append(found)
@@ -69,6 +70,17 @@ class Run:
                 self.kept.note(a, now_)
         self.tell_operations(seen)
         self.send(due)
+
+    def rights(self, owner: Person, now: datetime, days: int) -> Rights | str:
+        """With what ``owner``'s alerts are checked, or why not: their address can be someone else's by now, who must not
+        get their rows. As for a dashboard by email, it belongs to the last account that signed in with it."""
+        who = mailings.rights(self.rules, self.people.owner(owner), now, days)
+        if isinstance(who, str) or not (email := who.known.reader.email):
+            return who
+        holder = self.people.known(email)
+        if holder is None or (holder.person.issuer, holder.person.subject) != (owner.issuer, owner.subject):
+            return "another account signed in with their address after them"
+        return who
 
     def stop(self, a: Kept, kind: str, why: str, at: datetime, to: str = "") -> _Due | None:
         """Keep why ``a`` is not checked; the message its person gets the first time, at ``to``, when it will not pass."""

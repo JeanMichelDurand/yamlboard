@@ -159,6 +159,24 @@ def test_who_cannot_be_computed_for_is_not_checked(mine, world, smtp, capsys):  
     assert mine.run() == 0 and len(smtp.sent) == 3
 
 
+@pg
+def test_an_address_that_passed_to_someone_else_gets_nothing(mine, world, smtp, capsys):  # noqa: F811
+    """Dan left, and his address is a newcomer's: Dan's rows are not theirs."""
+    now, world.now = world.now, world.now - timedelta(days=10)
+    dan = world.sign_in(person("dan", "g-all"))
+    mine.kept.add(dan, "mine", "Dan's", doc(by="region"))
+    world.now = now
+    new = world.sign_in(person("dan2") | {"email": "Dan@example.com"})
+    mine.kept.add(new, "sales", "New", doc())
+    assert mine.run() == 0 and [(m["To"], m["Subject"]) for m in smtp.sent] == [("dan@example.com", "New")]
+    assert "another account" in capsys.readouterr().out
+    assert [a.unchecked.kind for a in mine.kept.mine(dan)] == [reader_alerts.ABSENT] and not mine.kept.mine(new)[0].unchecked
+    world.now = now + timedelta(minutes=1)
+    world.sign_in(person("dan", "g-all"))  # he is the last to sign in with it: his again
+    assert mine.run() == 0 and smtp.sent[1]["Subject"] == "Dan's" and "South: 8100" in body(smtp.sent[1])
+    assert mine.kept.mine(new)[0].unchecked and not mine.kept.mine(dan)[0].unchecked
+
+
 def change(world, id, **more) -> str:  # noqa: F811
     """Change a report's file; its text before."""
     path = world.folder / f"{id}.yml"

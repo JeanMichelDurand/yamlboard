@@ -40,7 +40,7 @@ and deletes them.
 
 An alert is left out of a check, and nothing is sent, when its person's rights cannot be known or no longer allow it:
 they have not signed in for 30 days (or [`sign_in_days`](send-dashboards.md#rights-can-be-out-of-date)), `access.yml` refuses
-them, or the report is not one they may see. The command says `skip`, and that is not a failure.
+them, another account has signed in with their address since, or the report is not one they may see. The command says `skip`, and that is not a failure.
 
 When the report changes and no longer allows what the alert asks (a filter, a field), the check fails: exit code 1. It is never
 judged on fewer filters than were saved.
