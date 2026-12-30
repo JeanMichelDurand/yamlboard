@@ -37,6 +37,7 @@ from yamlboard import (
     times,
 )
 from yamlboard import query as q
+from yamlboard.channels import Channels
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run, without_reader_values
 from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, FieldType, Report, ReportError, load_report, load_reports
@@ -141,7 +142,7 @@ def _alert(args: argparse.Namespace) -> int:
         return alerts.CHECK_FAILED
     # An option left empty, as by a script's variable that is not set, is not the option left out: that would write to
     # everyone in place of a test address, or start from another state file and send everything again.
-    for option in ("send_people_to", "state", "channels", "datasources", "select"):
+    for option in ("send_people_to", "state", "channels", "datasources", "select", "store"):
         given = getattr(args, option)
         if any(not x.strip() for x in ([given] if isinstance(given, str) else given or [])):
             print(f"error  --{option.replace('_', '-')} is empty: nothing was checked or sent", file=sys.stderr)
@@ -155,11 +156,30 @@ def _alert(args: argparse.Namespace) -> int:
         print(f"error  {redact(str(e))}", file=sys.stderr)
         return alerts.CHECK_FAILED
     try:
-        return alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select,
+        code = alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select,
                                  args.send_people_to)
     except OSError as e:
         print(f"error  the state file: {e}", file=sys.stderr)
-        return alerts.CHECK_FAILED
+        code = alerts.CHECK_FAILED
+    return _readers_alerts(args, ws, found, code)
+
+
+def _readers_alerts(args: argparse.Namespace, ws: Workspace, found: Channels, code: int) -> int:
+    """The alerts people set on the board, when this is given its storage and `people` in channels.yml; the exit code of
+    both. ``code``: that of the reports' alerts."""
+    from yamlboard import alerts, reader_alerts_run
+
+    url = (args.store or os.environ.get("YAMLBOARD_STORE", "")).strip()
+    if not url or found.sends_dashboards() is None:
+        if args.store:
+            print(f"warn   --store: {CHANNELS_FILE} has no `people`, so readers set no alert", file=sys.stderr)
+        return code
+    store_cmd._quiet()
+    check, delivery = reader_alerts_run.run(ws, found, args.reports, url, args.dry_run, args.select, args.send_people_to)
+    check |= code in (alerts.CHECK_FAILED, alerts.BOTH_FAILED)
+    delivery |= code in (alerts.DELIVERY_FAILED, alerts.BOTH_FAILED)
+    return alerts.BOTH_FAILED if check and delivery else alerts.CHECK_FAILED if check else (
+        alerts.DELIVERY_FAILED if delivery else 0)
 
 
 def _escape(text: str, prop: bool = False) -> str:
@@ -871,6 +891,8 @@ def main(argv: list[str] | None = None) -> int:
                    "here); keep it between runs")
     p.add_argument("--select", action="append", default=[], metavar="REPORT_ID",
                    help="only this report's alerts; repeat it")
+    p.add_argument("--store", metavar="URL", help="the board's storage, to check the alerts that people set on the board too "
+                   "(default: $YAMLBOARD_STORE; needs `people` in the channels file)")
     p.add_argument("--dry-run", action="store_true",
                    help="run the checks and show what would be sent: send nothing, keep the state as it is")
     p.add_argument("--send-people-to", metavar="ADDRESS",

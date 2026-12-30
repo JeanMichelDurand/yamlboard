@@ -17,7 +17,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import access, channels, logs, mailings, metrics, store, uploads
+from yamlboard import access, channels, logs, mailings, metrics, reader_alerts, store, uploads
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
@@ -192,7 +192,7 @@ def storage() -> store.Store | None:
 
 
 def sends_dashboards() -> channels.People | None:
-    """Who a dashboard may be emailed to (``people`` in channels.yml); None: this board sends none."""
+    """Who may be written to, a dashboard or an alert of theirs (``people`` in channels.yml); None: nobody."""
     folder = reports_dir()
     return _people(str(folder)) if folder is not None and storage() is not None else None
 
@@ -211,9 +211,15 @@ def asked_mailings(kept: store.Store) -> mailings.Mailings:
     return PostgresMailings(kept)
 
 
+def asked_alerts(kept: store.Store) -> reader_alerts.ReaderAlerts:
+    from yamlboard.reader_alerts_pg import PostgresAlerts
+
+    return PostgresAlerts(kept)
+
+
 def _visit(signed: Mapping[str, Any], who: access.Reader) -> None:
-    """Once a session: the storage keeps the date, to forget who no longer comes. On a board that emails dashboards, also
-    what ``yamlboard send`` finds their rights by."""
+    """Once a session: the storage keeps the date, to forget who no longer comes. On a board that writes to people, also
+    what ``yamlboard send`` and ``alert`` find their rights by."""
     if st.session_state.get(VISITED) == person() or (kept := storage()) is None:
         return
     try:
@@ -294,8 +300,8 @@ def _own_data(slot: DeltaGenerator) -> None:
     """*Your data*, in ``slot``: what the storage keeps of this person, and the button that deletes it."""
     with slot.popover(":material/manage_accounts:", type="tertiary", help="Your data on this board"):
         st.markdown("This board keeps your reports' settings, your dashboards, your name and email, and the date of your "
-                    "last visit." + (" To send dashboards by email, also who they go to, and the groups and roles of your "
-                                     "last sign-in." if sends_dashboards() is not None else ""))
+                    "last visit." + (" To write to you, also your alerts, the dashboards you send and to whom, and the "
+                                     "groups and roles of your last sign-in." if sends_dashboards() is not None else ""))
         st.checkbox("Also delete the dashboards I shared", key="yb:forget_shared",
                     help="Otherwise they stay for the others, without your name.")
         st.button("Delete my data and sign out", key="yb:forget", on_click=_forget)

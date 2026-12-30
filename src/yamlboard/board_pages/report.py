@@ -7,7 +7,7 @@ from typing import Any
 
 import streamlit as st
 
-from yamlboard import board, drafts, editing, report_editor, report_state, report_view
+from yamlboard import board, drafts, editing, reader_alerts_form, report_editor, report_state, report_view
 from yamlboard.board import reports_dir, workspace
 from yamlboard.schema import Report
 
@@ -73,6 +73,8 @@ def _buttons(slot: Any) -> None:
     if editing.enabled():
         report_editor.edit_button(slot, report)
     drafts.send_to_dashboard(slot, report)
+    if (people := board.sends_dashboards()) is not None:
+        reader_alerts_form.show(slot, board.asked_alerts(board.storage()), board.person(), report, board.reader_values(), people)
 
 
 report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown

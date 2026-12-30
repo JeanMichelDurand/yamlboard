@@ -1,0 +1,56 @@
+---
+title: "Alerts that readers set for themselves"
+description: "Let each reader of the board ask for an email when a number of a report crosses a limit, on their own rows: how to turn it on, what they can watch, and how yamlboard alert checks it with their rights."
+---
+
+# Alerts that readers set for themselves
+
+Someone who reads a report can ask to be told when one of its numbers crosses a limit. The email goes to them alone, and is
+computed with **their own** [rights](../concepts/sign-in.md) and [row-level security](../concepts/row-level-security.md). For
+alerts that a team shares, write them [in the report](alerts.md).
+
+## Turn it on
+
+It takes what [dashboards by email](send-dashboards.md#turn-it-on) take: sign-in, the [storage](storage.md), and an email
+channel named under `people` in `channels.yml`. Then give the storage to the command that checks the alerts:
+
+```text
+*/15 * * * * yamlboard alert /srv/reports --state /var/lib/yamlboard/alerts-state.json --store "$YAMLBOARD_STORE"
+```
+
+With `YAMLBOARD_STORE` set and `people` in `channels.yml`, `--store` can be left out. The alerts of the reports' files are
+checked as before.
+
+## On the board
+
+*Alert me* (the bell), beside a report's name:
+
+- **What to watch**: the row count, or a number the report lets readers measure; above or below a limit, or up or down by
+  more than a percentage since the period before.
+- **Period**: the last complete hour, day, week, month, quarter or year, in UTC, or the whole report on the dates it opens on.
+- **For each**: one alert per value of a field, such as a region.
+- **On which rows**: the filters on the page when the alert is created. The report's other parameters keep their defaults.
+- **A reminder** every day or every week while it lasts, 3 at most in a period.
+
+One email when it starts, none when it ends. A new period starts again. The same place lists the person's alerts, 20 at most,
+and deletes them.
+
+## What is not checked
+
+An alert is left out of a check, and nothing is sent, when its person's rights cannot be known or no longer allow it:
+they have not signed in for 30 days, `access.yml` refuses them, or the report is not one they may see. The command
+says `skip`, and that is not a failure. It is checked again once they sign in.
+
+When the report changes and no longer allows what the alert asks (a filter, a field), the check fails: exit code 1, and the
+command's output says why. The person is not told.
+
+The [exit codes](alerts.md#run-it) are those of `yamlboard alert`, for both kinds of alerts. `--dry-run`, `--select` and
+`--send-people-to` apply to both too. More people than the channel's `max_people` in one run: nobody is written to, exit code 3.
+
+Each alert is one query at each check, or two when it compares periods or has *For each*, on top of looking up the
+report's columns.
+
+## Personal data
+
+The storage keeps each alert, with the values it filters on, and what its person was last told. [Deleting a
+person](storage.md#personal-data) deletes them.

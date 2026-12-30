@@ -8,8 +8,11 @@
   own, this machine only unless you name an address; no label names a reader. See `docs/how-to/metrics.md`.
 - **Dashboards by email.** With the storage and `people` in `channels.yml`, *Send by email* on a dashboard sends it once, or
   every day, week or month. `yamlboard send`, which your cron starts, computes each message with the rights and the
-  row-level security of who receives it, or does not send it. The storage's tables move to version 2; an older version of
+  row-level security of who receives it, or does not send it. The storage's tables move to version 3; an older version of
   the board can still use them. See `docs/how-to/send-dashboards.md`.
+- **Alerts that readers set.** *Alert me* on a report asks for an email when one of its numbers crosses a limit, on the rows
+  filtered on the page. `yamlboard alert`, given the storage, checks it with the rights and the row-level security of whoever set
+  it. Off without `people` in `channels.yml`. See `docs/how-to/reader-alerts.md`.
 
 ## 1.11.0 (2026-12-30)
 

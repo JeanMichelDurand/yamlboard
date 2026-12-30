@@ -107,6 +107,7 @@ nav:
       - Edit with completion: how-to/editor.md
       - Data tests: how-to/data-tests.md
       - Alerts: how-to/alerts.md
+      - Alerts readers set: how-to/reader-alerts.md
       - Alert channels: how-to/alert-channels.md
   - Reference:
       - Report YAML: reference/report-yaml.md

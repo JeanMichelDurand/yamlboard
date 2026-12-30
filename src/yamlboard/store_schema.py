@@ -95,6 +95,20 @@ STEPS = (
         "CREATE INDEX yamlboard_mailings_owner ON yamlboard_mailings (owner_id)",
     ), down=("DROP TABLE yamlboard_mailings", "ALTER TABLE yamlboard_people DROP COLUMN identity, DROP COLUMN signed_in_at"),
          deletes="the dashboards to send by email, and what each person's last sign-in said of them"),
+    Step(3, 1, up=(
+        """CREATE TABLE yamlboard_alerts (
+             id uuid PRIMARY KEY,
+             person_id bigint NOT NULL REFERENCES yamlboard_people ON DELETE CASCADE,
+             report_id text NOT NULL,
+             name text NOT NULL,
+             doc json NOT NULL,
+             told json NOT NULL DEFAULT '{}',
+             version integer NOT NULL DEFAULT 1,
+             claimed_by uuid,
+             claimed_at timestamptz,
+             created_at timestamptz NOT NULL DEFAULT now())""",
+        "CREATE INDEX yamlboard_alerts_person ON yamlboard_alerts (person_id)",
+    ), down=("DROP TABLE yamlboard_alerts",), deletes="the alerts that people set on the board"),
 )
 LATEST = STEPS[-1].version
 
