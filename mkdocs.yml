@@ -135,6 +135,11 @@ nav:
   - Compared with:
       - Overview: compare/index.md
       - Metabase: compare/metabase.md
+      - Apache Superset: compare/superset.md
+      - Lightdash: compare/lightdash.md
+      - Grafana: compare/grafana.md
+      - Rill: compare/rill.md
+      - dbt Charts: compare/dbt-charts.md
       - Evidence: compare/evidence.md
       - Redash: compare/redash.md
       - Streamlit: compare/streamlit.md

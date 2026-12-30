@@ -35,7 +35,7 @@ fields the report allows, and nothing else. Open source (MIT), Python.
 | Connect your database | The how-to of [DuckDB](how-to/duckdb.md), [PostgreSQL](how-to/postgresql.md), [Snowflake](how-to/snowflake.md), [Databricks SQL](how-to/databricks.md), [BigQuery](how-to/bigquery.md), [SQL Server](how-to/sql-server.md), [Oracle](how-to/oracle.md), [MariaDB/MySQL](how-to/mariadb.md), [Amazon Redshift](how-to/redshift.md), [ClickHouse](how-to/clickhouse.md), [Trino](how-to/trino.md) or [SQLite](how-to/sqlite.md) |
 | Serve the board to others | [Run in Docker](how-to/docker.md), [Sign-in and rights](concepts/sign-in.md), [Security guide](concepts/security.md) |
 | Look up a key | [Report YAML reference](reference/report-yaml.md) |
-| Compare it with Metabase, Evidence, Redash or Streamlit | [Compared with](compare/index.md) |
+| Compare it with Superset, Metabase, Lightdash, Grafana, Rill, dbt Charts, Evidence, Redash or Streamlit | [Compared with](compare/index.md) |
 | Try a ready-made report pack | The [examples gallery](how-to/gallery.md), opened in one click from lite |
 | See what comes next | The [roadmap](https://github.com/JeanMichelDurand/yamlboard/blob/main/ROADMAP.md) |
 | Try it with nothing installed | [yamlboard lite](https://jeanmicheldurand.github.io/yamlboard/), in your browser: your file stays on your machine |
