@@ -12,7 +12,7 @@ A value the report does not allow now (a field gone, a value not of its type, an
 ``read`` says why. The signed-in reader's row-level security values are never read from here: they are not report
 parameters, and ``query.coerce_parameters`` trusts only those the board's sign-in gives.
 
-``report`` names the report by its title, as the list shows it. ``open`` names it by its id, once: the link of an alert,
+``report`` names the report as the list shows it (``labels``). ``open`` names it by its id, once: the link of an alert,
 which another report's title cannot take.
 
 Pure: no Streamlit here; ``report_view`` reads and writes ``st.query_params`` with it.
@@ -21,7 +21,8 @@ Pure: no Streamlit here; ``report_view`` reads and writes ``st.query_params`` wi
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,6 +32,19 @@ from yamlboard.i18n import tr
 from yamlboard.schema import FieldType, Report
 
 OPEN = "open"  # the address key that names a report by its id
+
+
+def labels(reports: Iterable[Report]) -> dict[str, str]:
+    """What the list calls each report, by its id: its name, with its id after it when another has that name. The list, as
+    the address, finds its choice again by this text."""
+    names = {r.id: r.name for r in reports}
+    held = Counter(names.values())
+    return {rid: name if held[name] == 1 else f"{name} ({rid})" for rid, name in names.items()}
+
+
+def named(report: Report, text: str) -> bool:
+    """Whether ``text`` is what the list calls ``report``, in any language."""
+    return any(text in (name, f"{name} ({report.id})") for name in report.names())
 
 BOOLEANS = {"true": True, "1": True, "yes": True, "false": False, "0": False, "no": False}
 

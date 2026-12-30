@@ -343,6 +343,9 @@ def test_a_title_that_is_also_a_hidden_reports_is_no_refusal(board, trail, folde
     (folder / "sales.yml").write_text(text.replace("title: Sales", "title: Database activity", 1), encoding="utf-8")
     board(BOB, report="Database activity")
     assert events(trail) and all(e["outcome"] == "ok" for e in events(trail))
+    trail.unlink()
+    board(BOB, report="Database activity (sales)")  # as the list calls it when they see both
+    assert events(trail) and all(e["outcome"] == "ok" for e in events(trail))
     at = board(BOB, open="ash-activity")
     refused = [e for e in events(trail) if e["outcome"] == "refused"]
     assert not at.exception and at.session_state["report"] != "ash-activity"
