@@ -105,7 +105,13 @@ def test_the_map_is_drawn_with_what_unpkg_serves(open_map):
     """A hash needs unpkg.com to allow other origins: without its header, no map at all."""
     page = open_map(None)
     assert page.locator(".maplibregl-canvas").count() == 1 and not page.get_by_text(FAILED).count()
-    assert page.locator(".maplibregl-ctrl-top-right").evaluate("e => getComputedStyle(e).position") == "absolute"
+    corner = page.locator(".maplibregl-ctrl-top-right")
+    for _ in range(100):  # the style sheet can come after the canvas
+        if corner.evaluate("e => getComputedStyle(e).position") == "absolute":
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError("maplibre-gl.css is not applied")
 
 
 def test_a_changed_script_is_refused(open_map, files):
