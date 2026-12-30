@@ -33,6 +33,7 @@ from yamlboard.rest import ApiSource, Request
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
+    LISTED_ONLY,
     QUANTILES,
     READER_PREFIX,
     Aggregation,
@@ -1124,9 +1125,9 @@ def additive(report: Report, aggregation: Aggregation | CustomAggregation) -> bo
 
 def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split: bool,
             fmt: ChartFormat | None = None) -> Measure | None:
-    """The first measure of the report's own ``aggregations`` that a ``kind`` chart would add up with others, as the
-    slices of a whole or the parts of a stack, when its author does not say that its results can be (``additive``).
-    None: none."""
+    """The first measure that a ``kind`` chart would add up with others, as the slices of a whole or the parts of a
+    stack, when its results do not add up: a percentile, or one of the report's own ``aggregations`` that its author does
+    not say is ``additive``. None: none."""
     if kind.one_dimension:
         parts = measures[:1]
     elif len(measures) > 1:  # each a series: the bars of a stacked chart are its parts, not its lines and areas
@@ -1140,22 +1141,30 @@ def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split:
 
 
 def _unsummable(report: Report, m: Measure) -> bool:
-    return not isinstance(m.aggregation, Aggregation) and not additive(report, m.aggregation)
+    """Not ``avg``, ``median`` and the like: they were drawn before, and still are."""
+    if isinstance(m.aggregation, Aggregation):
+        return m.aggregation in LISTED_ONLY
+    return not additive(report, m.aggregation)
+
+
+def _not_additive(m: Measure) -> str:
+    return "cannot be added up" if isinstance(m.aggregation, Aggregation) else "is not said to be additive"
 
 
 def view_problem(report: Report) -> str | None:
     """Why the report's view cannot open on its chart: it adds up a measure that cannot be."""
     view = report.view
-    if not view.rows or not report.aggregations:  # no row group: numbers, not a chart
+    if not view.rows:  # no row group: numbers, not a chart
         return None
     measures = view_measures(report)
     split = bool(view.columns) and view.columns[0] != view.rows[0] and len(measures) == 1
     if m := adds_up(report, view.chart, measures, split, view.chart_format()):
+        own = "" if isinstance(m.aggregation, Aggregation) else (
+            f", or set aggregations.{m.aggregation.value}.additive if its results add up")
         return (f"view.chart: a {view.chart.value} chart{' with a split' if split else ''} adds up its parts, and "
-                f"{m.aggregation.value} of {m.field!r} is not said to be additive: use column, bar or line, or set "
-                f"aggregations.{m.aggregation.value}.additive if its results add up")
+                f"{m.aggregation.value} of {m.field!r} {_not_additive(m)}: use column, bar or line{own}")
     if view.share and split and _unsummable(report, measures[0]):
-        return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} is not said to be additive"
+        return f"view.share: {measures[0].aggregation.value} of {measures[0].field!r} {_not_additive(measures[0])}"
     return None
 
 

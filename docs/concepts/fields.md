@@ -31,7 +31,8 @@ two, list them; `measures: []` offers none.
 - `p90` and `p95` are the 90th and 95th percentiles: 90% of the rows are at that value or below. They are exact, and
   computed in proportion between two rows, as the median is; a database without a median has neither, and a report that
   lists one there is refused. As a median, they cannot be added up from their parts: a total is computed from the rows
-  again, and the map does not draw them.
+  again, the map does not draw them, and [a pie, a percent chart or a stack](../how-to/aggregations.md#say-whether-its-results-add-up)
+  says so in place of the chart.
 - A report can add an aggregate function of its own database to these, under `aggregations`: see
   [Your database's own aggregates](../how-to/aggregations.md).
 

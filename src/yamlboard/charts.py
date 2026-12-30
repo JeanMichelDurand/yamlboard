@@ -108,7 +108,7 @@ def measure_label(report: Report, m: q.Measure) -> str:
 
 def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Measure], color: str | None,
             fmt: ChartFormat | None = None) -> str | None:
-    """Why a page draws no chart: it would add up a measure of the report's own ``aggregations`` (``query.adds_up``)."""
+    """Why a page draws no chart: it would add up a measure whose results do not add up (``query.adds_up``)."""
     if not (m := q.adds_up(report, kind, _measures(measures), color is not None, fmt)):
         return None
     shape = {ChartType.PIE: "A pie", ChartType.DONUT: "A donut", ChartType.AREA: "A split area chart"}.get(
