@@ -141,7 +141,7 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
 def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Report], advanced: bool, source: Source,
           defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None,
           actions: Callable[[Any], None] | None) -> None:
-    rid = report.id
+    rid, given = report.id, report
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
     def data(build: Callable[[], Any]) -> Any:
@@ -1025,6 +1025,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     @st.fragment  # the pager, the page size, the sort and the columns rerun this card only, not the chart above
     def detail_view() -> None:
+        if source.recheck:
+            source.recheck(given)
         with logs.context(report=rid, view="Detail"):  # a fragment rerun calls this alone, outside show's context
             detail_rows()
 

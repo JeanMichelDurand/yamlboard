@@ -469,3 +469,20 @@ def test_a_reminder_does_not_skip_a_day_for_a_run_that_starts_early():
     assert alerts._sent("reminder", told["k"], day, due - timedelta(minutes=5)) == alerts.times.iso(due)
     # Said for another reason, long before it is due: the next one is a full `remind` later.
     assert alerts._sent("reminder", told["k"], day, at + timedelta(hours=1)) == "2026-03-02T10:01:00Z"
+
+
+def test_a_check_stopped_by_the_time_limit_fails_and_ends_no_alert(folder):
+    folder.write("datasources.yml", {"db": {"url": f"duckdb:///{folder.db}", "timeout": 1}})
+    folder.orders("2026-03-01", North=1)
+    folder.run("2026-03-02")
+    assert events() == [("team", "alert", [("start", "region: North", "1")])]
+    folder.sql("alter table orders rename to kept")
+    folder.sql("create view orders as select 'North' as region, date '2026-03-01' as day, 1.0 as amount "
+               "from range(100000000) a, range(100000000) b where a.range + b.range = 7")
+    assert folder.run("2026-03-02") == alerts.CHECK_FAILED
+    assert [(box, m.kind, m.lines[0].event) for box, m in SENT] == [("ops", "failure", "start")]
+    assert "stopped after 1 s" in SENT[0][1].error
+    folder.sql("drop view orders")
+    folder.sql("alter table kept rename to orders")
+    assert folder.run("2026-03-02") == 0
+    assert [(box, m.lines[0].event) for box, m in SENT] == [("ops", "end")]  # still on, not said again

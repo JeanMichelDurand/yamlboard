@@ -282,6 +282,16 @@ def test_the_sql_is_tested_and_the_report_follows_it(app, folder):
     assert "extra" in names
 
 
+def test_the_dialog_closes_once_the_folder_has_access_rules(app, folder, rerun_fragment):
+    """It reruns alone, without the page's sign-in, and it runs SQL."""
+    app.button(key="yb:edit_open").click().run()
+    rerun_fragment(app, 0)
+    assert "yb:edit_save" in keys(app)
+    (folder / "access.yml").write_text("providers: [google]\n", encoding="utf-8")
+    rerun_fragment(app, 0)
+    assert "yb:edit_save" not in keys(app) and "yb:edit" not in app.session_state
+
+
 def test_an_invalid_yaml_is_never_saved(app, folder):
     before = (folder / "sales.yml").read_bytes()
     app.button(key="yb:edit_open").click().run()

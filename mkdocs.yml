@@ -88,6 +88,7 @@ nav:
       - Join several datasources: how-to/join-datasources.md
       - Project activity report pack: how-to/project-activity.md
       - Cache query results: how-to/cache.md
+      - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md

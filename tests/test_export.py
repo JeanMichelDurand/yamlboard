@@ -59,8 +59,15 @@ def test_csv_puts_an_apostrophe_before_a_formula(text):
     df = pd.DataFrame({"note": [text]})
     for col in (df["note"], df["note"].astype("category"), df["note"].astype("string")):
         back = next(iter(list(csv.reader(io.StringIO(export.render(col.to_frame(), "CSV"), newline="")))[1:]))
-        assert back[0][0] == "'" and back[0].replace("'", "") == text.replace("'", "")
+        assert back[0][0] == "'"
+        assert back[0].replace("'", "").replace("\r", "\n") == text.replace("'", "").replace("\r", "\n")
     assert json.loads(export.render(df, "JSON")) == [{"note": text}]  # no spreadsheet runs JSON
+
+
+def test_a_carriage_return_does_not_cut_a_csv_row():
+    df = pd.DataFrame({"a\rb": ["one\rtwo", "one\r\ntwo"], "n": [1, 2]})
+    rows = list(csv.reader(io.StringIO(export.render(df, "CSV"), newline="")))
+    assert [len(r) for r in rows] == [2, 2, 2] and [r[1] for r in rows] == ["n", "1", "2"]
 
 
 @pytest.mark.parametrize("text, safe", [

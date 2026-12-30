@@ -44,12 +44,14 @@ from yamlboard.engine import (
     abandoned_when,
     call,
     check_wanted,
+    deadline,
     describe,
     dialect_of,
     engine_for,
     error_text,
     execute,
     expand_env,
+    limit_statements,
     redact,
 )
 from yamlboard.query import ApiQuery, Joined, Place, SourceQuery, Statement
@@ -154,11 +156,12 @@ _SALT = os.urandom(32)
 
 def _address(url: str) -> bytes:
     """What tells the database a URL leads to from that of the same URL when a ``${VAR}`` had another value: a keyed
-    hash, so that no password is kept or shown."""
+    hash, so that no password is kept or shown. And its ``timeout``."""
     try:
         full = expand_env(url)
     except ValueError:  # no value: the load says so
         return b""
+    full += f"\0{getattr(url, 'timeout', None)}"
     return hashlib.blake2b(full.encode(), key=_SALT, digest_size=32).digest()
 
 
@@ -257,6 +260,9 @@ def _load(place: Joined) -> tuple[Engine, int]:
     # As many connections as threads, as for any in-memory DuckDB (``engine._engine``).
     engine = create_engine("duckdb:///:memory:", creator=connection, poolclass=QueuePool, max_overflow=-1)
     describe(engine, f"duckdb joining {', '.join(runs)}")
+    # The join is no datasource: the longest limit of those it reads, if one has any.
+    if limit := max((getattr(s.url, "timeout", None) or 0 for s in place.sources if isinstance(s, SourceQuery)), default=0):
+        limit_statements(engine, limit)
     _NOTES[engine] = notes
     return engine, size
 
@@ -271,6 +277,7 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         return error
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pa.Table:
+        in_time = deadline(con.engine)
         with con.execution_options(stream_results=True).execute(sql, binds) as result:
             description = result.cursor.description or ()
             _refuse_lost_zones(con.engine.dialect.name, description)
@@ -280,6 +287,7 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
             while batch := result.fetchmany(size):
                 before = rows.nbytes
                 rows.add(batch)
+                in_time()
                 widest = max(widest, (rows.nbytes - before) // len(batch))
                 size = max(1, min(size * 10, _FETCH_ROWS, _BATCH_BYTES // widest))
             return rows.table()

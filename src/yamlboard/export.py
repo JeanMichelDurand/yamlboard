@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import re
+import sys
 from collections.abc import Iterable
 from decimal import Decimal
 
@@ -41,6 +42,8 @@ def csv_text(value: object) -> object:
     CSV file cannot say that a cell is text. Anything that is not a text is returned as it is."""
     if not isinstance(value, str):
         return value
+    if sys.version_info < (3, 11) and "\r" in value and "\n" not in value:
+        value = value.replace("\r", "\n")  # Python 3.10's csv does not quote a carriage return: it would cut the row
     safe = _INNER_FORMULA.sub(r"\1'", value)
     if _FORMULA.match(value) and value != "-" and not _SIGNED_NUMBER.fullmatch(value):
         safe = "'" + safe

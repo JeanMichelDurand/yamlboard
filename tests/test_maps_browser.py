@@ -1,5 +1,6 @@
 """The Map view in a browser, MapLibre checked against its hashes: runs with YAMLBOARD_TEST_BROWSER set, as CI does.
-What unpkg.com serves is its npm package's files: they are read from npm's registry and given to the page in its place."""
+What unpkg.com serves is its npm package's files: they are read from npm's registry and given to the page in its place,
+but for one test on unpkg.com itself."""
 
 import base64
 import hashlib
@@ -61,19 +62,21 @@ def board(tmp_path_factory):
 
 @pytest.fixture
 def open_map(board):
-    """The example's page once its map is drawn or has failed, unpkg.com serving ``given``."""
+    """The example's page once its map is drawn or has failed, unpkg.com serving ``given`` (None: what it does serve)."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
         browser = getattr(p, os.environ["YAMLBOARD_TEST_BROWSER"]).launch()
 
-        def opened(given: dict[str, bytes]):
+        def opened(given: dict[str, bytes] | None):
             page = browser.new_page()
 
             def cdn(route):
+                if given is None:
+                    return route.continue_()
                 kind = route.request.url.rpartition(".")[2]
-                route.fulfill(body=given[kind], headers={"Access-Control-Allow-Origin": "*", "Content-Type":
-                              {"js": "text/javascript", "css": "text/css"}[kind]})
+                return route.fulfill(body=given[kind], headers={"Access-Control-Allow-Origin": "*", "Content-Type":
+                                     {"js": "text/javascript", "css": "text/css"}[kind]})
 
             page.route(lambda url: not url.startswith(board), lambda route: route.abort())  # the tiles
             page.route("https://unpkg.com/**", cdn)
@@ -95,6 +98,14 @@ def test_the_map_is_drawn_with_the_published_files(open_map, files):
     assert page.locator(".maplibregl-canvas").count() == 1 and not page.get_by_text(FAILED).count()
     styled = "e => getComputedStyle(e).position"   # maplibre-gl.css is applied in the component
     assert page.locator(".maplibregl-ctrl-top-right").evaluate(styled) == "absolute"
+
+
+@pytest.mark.skipif(not os.environ.get("CI"), reason="needs unpkg.com: run in CI")
+def test_the_map_is_drawn_with_what_unpkg_serves(open_map):
+    """A hash needs unpkg.com to allow other origins: without its header, no map at all."""
+    page = open_map(None)
+    assert page.locator(".maplibregl-canvas").count() == 1 and not page.get_by_text(FAILED).count()
+    assert page.locator(".maplibregl-ctrl-top-right").evaluate("e => getComputedStyle(e).position") == "absolute"
 
 
 def test_a_changed_script_is_refused(open_map, files):

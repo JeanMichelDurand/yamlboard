@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- **A time limit on queries, per datasource.** `timeout: 30s` on a database's entry of `datasources.yml` stops a query
+  past it, by the database itself where it can, and says so to the reader: on the board, and in `export`, `alert`,
+  `check` and `test`. Without it nothing changes. Tried on DuckDB, SQLite, PostgreSQL, MariaDB, MySQL and Oracle; not
+  on Snowflake, Databricks, BigQuery and SQL Server. See `docs/how-to/query-timeout.md`.
+
 ### Security
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
 
@@ -36,6 +42,9 @@
   now written `./-`. The log file stays the default.
 
 ### Security
+- A reader shut out by a change to `access.yml` or to a report's `rights`, or given other rows by it, could go on paging
+  and sorting the *Detail* they had open, with their former access, until something else reran the page. Each click there
+  now checks their access again, as the page does.
 - **A text from the database could run as a formula in a downloaded file.** A value such as `=HYPERLINK(…)` was a live
   formula in an Excel download or export; it is now a text, unchanged. In a CSV file, a text that starts with `=`, `+`,
   `-`, `@`, a tab or a line break gets an apostrophe in front, column names and `yamlboard log --format csv` included;
@@ -45,6 +54,8 @@
   accepts the apostrophe.
 
 ### Fixed
+- On Python 3.10, a text holding a carriage return alone cut its row in two in a CSV file; it is written as a line
+  break.
 - With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
 - `yamlboard log` could list a run that never happened, under any reader's name, when a database error quoted a value
   holding a carriage return. Logs already written are read safely too.
