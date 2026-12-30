@@ -72,14 +72,26 @@ def _missing(reports: str, fmt: str) -> bool:
     return True
 
 
+def _open(args: argparse.Namespace) -> Workspace | None:
+    """The folder of ``validate``, ``check`` and ``test``; None when its datasources file cannot be read, which is said."""
+    from yamlboard.engine import Workspace, redact
+
+    try:
+        return Workspace.open(args.reports, args.datasources)
+    except (OSError, ValueError) as e:
+        _problems([(None, redact(str(e)))], [], args.format)
+        return None
+
+
 def _validate(args: argparse.Namespace) -> int:
     from yamlboard import access, links, theme
     from yamlboard import query as q
-    from yamlboard.engine import Workspace
 
     if _missing(args.reports, args.format):
         return 1
-    ws = Workspace.open(args.reports, args.datasources)
+    ws = _open(args)
+    if ws is None:
+        return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     access_file = str(Path(args.reports) / ACCESS_FILE)
     broken = False
@@ -310,13 +322,15 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
     from yamlboard import query as q
-    from yamlboard.engine import Workspace, columns_for, dialect_of, redact, run, shared_sources_of
+    from yamlboard.engine import columns_for, dialect_of, redact, run, shared_sources_of
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import engine_at
 
     if _missing(args.reports, args.format):
         return 1
-    ws = Workspace.open(args.reports, args.datasources)
+    ws = _open(args)
+    if ws is None:
+        return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     warnings: list[Problem] = []
     shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
@@ -380,13 +394,15 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     """Run every report's data tests: each as one query on its datasource that counts the rows breaking it."""
     from yamlboard import access, data_tests
     from yamlboard import query as q
-    from yamlboard.engine import Workspace, dialect_of, run, shared_sources_of
+    from yamlboard.engine import dialect_of, run, shared_sources_of
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import engine_at
 
     if _missing(args.reports, args.format):
         return 1
-    ws = Workspace.open(args.reports, args.datasources)
+    ws = _open(args)
+    if ws is None:
+        return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
     warnings: list[Problem] = []

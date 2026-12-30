@@ -115,9 +115,25 @@ def reader_values() -> dict[str, tuple[Any, ...]] | None:
     return st.session_state.get(READER)
 
 
+_RULED: set[str] = set()  # the folders whose access rules this process has loaded
+
+
 @st.cache_resource(ttl=60)
 def _access(folder: str) -> access.Access | None:
-    return access.load(folder)
+    """The folder's access rules, kept for a minute; None: it has none, and the board is open. The reports are kept apart, so
+    rules that go away while the board runs would open the reports it still holds: a folder that cannot be read (a volume
+    that is gone) is an error, and so are rules that were there before (a deployment that replaces the files)."""
+    try:
+        os.listdir(folder)
+    except OSError as e:
+        raise access.AccessError(f"{folder}: cannot be read: {e}") from e
+    rules = access.load(folder)
+    if rules is not None:
+        _RULED.add(folder)
+    elif folder in _RULED:
+        raise access.AccessError(f"{folder}: `{access.ACCESS_FILE}` was there and is gone. Put it back, or restart the board to "
+                                 "open it to everyone")
+    return rules
 
 
 def claims() -> dict[str, Any] | None:
