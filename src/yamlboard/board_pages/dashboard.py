@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any
@@ -61,6 +62,7 @@ from yamlboard.board import (
     dashboards_dir,
     db_error,
     fetch,
+    for_cells,
     held_rights,
     hidden_reports,
     not_here,
@@ -955,12 +957,13 @@ def frame(cell: Cell) -> Pending | None:
                    cell_px, cell.key, table, line, said, stored.entry.id if stored else None)
 
 
-def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
+def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event,
+           asker: Callable[[], AbstractContextManager[None]]) -> tuple[pd.DataFrame, dict]:
     """The cell's rows, and the data's extent in each date period when partial periods are hidden: its columns
     probed, then its queries. Runs in a worker thread, given the page's context so that the cache and the
-    session's refresh count are the page's; dropped before it starts once ``gone``."""
+    session's refresh count are the page's; dropped before it starts once ``gone``. ``asker``: ``board.for_cells``."""
     add_script_run_ctx(threading.current_thread(), ctx)
-    with abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
+    with asker(), abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
                                            dashboard_id=p.dashboard_id):
         cmap = resolved_columns(p.place, p.report.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
@@ -1220,7 +1223,8 @@ pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="yamlboard-cel
 gone = threading.Event()
 try:
     ctx = get_script_run_ctx()
-    futures = {pool.submit(result, p, ctx, gone): p for p in pending}
+    asker = for_cells()
+    futures = {pool.submit(result, p, ctx, gone, asker): p for p in pending}
     legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
     for future in as_completed(futures):
         p = futures[future]

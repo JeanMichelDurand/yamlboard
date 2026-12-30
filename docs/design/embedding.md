@@ -88,6 +88,10 @@ request, two `postMessage` calls and a WebSocket frame. The board logs why a tok
 
 - **Who may frame the board:** `Content-Security-Policy: frame-ancestors` with the `origins`. Streamlit sends no such
   header. `st.App`, present in 1.61 and 1.64, accepts a middleware that adds it.
+  It decides on the address as the browser sent it, exactly the two pages' own: Streamlit's page in the browser reads the
+  address as written, and shows the ordinary board for one it does not know, `/x%2Fembed` for instance.
+- **A dashboard's threads** can outlive their reader: Streamlit starts the next reader's page beside them, in the same session.
+  Each carries who it was asked for (`board.for_cells`), asks nothing more once that reader is gone, and is recorded as theirs.
 - **Messages:** the board answers only its parent window, from a listed origin. The application's component checks the
   frame and its origin too.
 - **Cookies and XSRF:** identity does not rest on a cookie, so another site cannot borrow it. Streamlit's XSRF cookie

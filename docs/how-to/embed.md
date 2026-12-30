@@ -46,6 +46,12 @@ checks the file and the keys.
 `allow`, `rights` and `reader` work as with a sign-in, by email and by domain. A token gives no group and no role: rights stay
 in `access.yml`. With `providers` too, people can also sign in on the board itself; without, it opens in your application only.
 
+Two things `access.yml` does not do for a frame:
+
+- `tenants` does not limit its readers: a token names no Microsoft tenant. `domains` does; for fewer people, add `allow`.
+- The frame's address does not limit what its reader may open. Someone can write another report's id in it, and sees that report
+  unless its [`rights`](../concepts/sign-in.md) say otherwise: give `rights` to each report that is not for everyone.
+
 **Whoever has your application's private key can read as anyone in `domains`.** Keep that list short.
 
 ## 2. A route on your server
@@ -92,6 +98,8 @@ let each have the file before you sign with the new key. To shut everyone out, r
 |---|---|
 | `https://reports.example.com/embed?report=sales` | The report with the **id** `sales` |
 | `https://reports.example.com/embed-dashboard?dashboard=Regions` | The dashboard with that name in the board's list |
+
+Write the address as above, after the board's `--server.baseUrlPath` if it has one: no other may be shown in a frame. A proxy in front of the board must pass the address as the browser sent it, not decoded.
 
 The board sends your page `{type: "yamlboard:token-request", nonce}` when it opens and halfway through each token. Your page
 asks its server, and answers `{type: "yamlboard:token", nonce, token}`, or `{type: "yamlboard:end"}` when the reader is signed

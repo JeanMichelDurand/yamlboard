@@ -144,6 +144,10 @@ def _identity(claims: dict[str, Any], host: Embed, nonce: str, now: float) -> Id
     iat, exp, nbf = (claims.get(n) for n in ("iat", "exp", "nbf"))
     if not all(isinstance(t, int | float) and not isinstance(t, bool) for t in (iat, exp, 0 if nbf is None else nbf)):
         raise Refused("iat or exp")
+    try:
+        iat, exp = float(iat), float(exp)
+    except OverflowError:  # an integer of hundreds of digits
+        raise Refused("lifetime") from None
     if not 0 < exp - iat <= MAX_LIFETIME:  # NaN is refused here
         raise Refused("lifetime")
     if max(iat, iat if nbf is None else nbf) > now + LEEWAY:

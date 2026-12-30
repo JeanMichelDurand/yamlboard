@@ -28,8 +28,12 @@ class FrameAncestors:
         self.app, self.folder = app, folder
         self.read, self.sites = 0.0, "'none'"
 
-    def allowed(self, path: str) -> str:
-        if path.rstrip("/").rpartition("/")[2] not in FRAMES:
+    def allowed(self, sent: bytes | None) -> str:
+        """The sites that may frame the address ``sent``, its path as the browser wrote it. Not the decoded one: Streamlit's page
+        picks what it shows from the address as written, and shows the ordinary board for ``/x%2Fembed``."""
+        base = st.get_option("server.baseUrlPath").strip("/")
+        root = f"/{base}/" if base else "/"
+        if sent is None or b"%" in sent or sent not in {(root + page).encode() for page in FRAMES}:
             return "'self'"
         if time.monotonic() - self.read > _FRESH or not self.read:
             try:
@@ -44,7 +48,7 @@ class FrameAncestors:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        policy = f"frame-ancestors {self.allowed(scope['path'])}".encode()
+        policy = f"frame-ancestors {self.allowed(scope.get('raw_path'))}".encode()
 
         async def with_policy(message: Any) -> None:
             if message["type"] == "http.response.start":

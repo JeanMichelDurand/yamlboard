@@ -277,9 +277,25 @@ def test_another_site_cannot_frame_any_page(site, browser):
         server.server_close()
 
 
+def test_the_application_cannot_frame_the_board_itself(site, reader):
+    """Streamlit's page reads the address as written: ``x%2Fembed`` is no page it knows, so it shows the ordinary board."""
+    r = reader(site, "ana")
+    r.until(lambda: r.regions() == {"North"})
+    refused = []
+    r.page.on("console", lambda m: refused.append(m.text))
+    for path in ("x%2Fembed?report=sales", "%65mbed?report=sales", "x/embed?report=sales"):
+        refused.clear()
+        r.page.evaluate("src => { document.querySelector('#board').src = src }", f"{site.board}/{path}")
+        r.until(lambda: any("frame-ancestors" in m for m in refused))
+        r.page.wait_for_timeout(1000)
+        assert r.board.locator("[data-testid=stApp]").count() == 0, path
+
+
 def test_the_header_on_each_address(site):
     here, portal = "frame-ancestors 'self'", f"frame-ancestors {site.portal.origin}"
-    for path, policy in (("", here), ("dashboard", here), ("_stcore/health", here), ("embed", portal), ("embed/", portal),
+    for path, policy in (("", here), ("dashboard", here), ("_stcore/health", here), ("embed", portal),
+                         ("embed/", portal), ("embed%2F", portal),  # Streamlit redirects both to `embed`
+                         ("x%2Fembed?report=sales", here), ("%65mbed", here), ("x/embed", here),
                          ("embed-dashboard", portal), ("embed?x=/dashboard", portal), ("x?y=/embed", here)):
         with opened(f"{site.board}/{path}") as answer:
             assert answer.headers.get_all("Content-Security-Policy") == [policy], path

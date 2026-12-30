@@ -8,8 +8,10 @@ import hmac
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 import pytest
 from pydantic import ValidationError
@@ -81,6 +83,7 @@ def test_a_good_token_gives_the_email_and_nothing_that_grants_rights(keys, key):
     ({"iat": NOW - 200, "exp": NOW - 100}, "expired"), ({"iat": NOW - 60, "exp": NOW}, "expired"),
     ({"exp": None}, "iat or exp"), ({"iat": None}, "iat or exp"), ({"exp": str(NOW + 60)}, "iat or exp"), ({"iat": True}, "iat or exp"),
     ({"exp": NOW + 301}, "lifetime"), ({"exp": NOW - 1}, "lifetime"), ({"exp": 10**400}, "lifetime"),
+    ({"iat": 10**400, "exp": 1.5}, "lifetime"), ({"iat": 1.5, "exp": 10**400}, "lifetime"), ({"nbf": 10**400}, "not yet valid"),
     ({"exp": float("nan")}, "lifetime"), ({"iat": float("-inf")}, "lifetime"),
     ({"iat": NOW + 31, "exp": NOW + 90}, "not yet valid"), ({"nbf": NOW + 31}, "not yet valid"), ({"nbf": "x"}, "iat or exp"),
     ({"sub": None}, "sub"), ({"sub": ""}, "sub"), ({"sub": 1}, "sub"), ({"sub": "a\nb"}, "sub"), ({"sub": "a" * 256}, "sub"),
@@ -528,6 +531,53 @@ def test_what_ends_with_the_session_is_no_refused_request(frame, trail):
     assert trail()[-1]["email"] is None
 
 
+def in_a_thread(fn):
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(fn).result()
+
+
+def test_a_dashboard_s_thread_asks_nothing_for_the_next_reader(frame, trail):
+    """Ana's cells wait their turn when Bob comes: they hold her values, and must not run nor be recorded as his."""
+    frame.gate(), frame.hand(), frame.gate()
+    hers = frame.board.for_cells()
+    frame.hand(), frame.gate()  # her token renewed: she is still there
+
+    def cell(asker):
+        with asker():
+            return frame.board.fetch("duckdb:///:memory:", "select 1 as a", {})
+
+    assert len(in_a_thread(lambda: cell(hers))) == 1
+    frame.hand(sub="2", email="bob@example.com"), frame.gate()
+    ran, before = len(frame.ran), told(trail())
+    with pytest.raises(q.NotAllowed):
+        in_a_thread(lambda: cell(hers))
+    with pytest.raises(q.NotAllowed), hers():
+        frame.board.reader_values()
+    assert len(frame.ran) == ran and told(trail()) == before
+    assert len(in_a_thread(lambda: cell(frame.board.for_cells()))) == 1
+    assert told(trail())[-1] == ("read", "ok", None, "bob@example.com", None)
+
+
+def test_a_query_that_ends_after_its_reader_is_recorded_as_theirs(frame, trail, monkeypatch):
+    frame.gate(), frame.hand(), frame.gate()
+    hers, query = frame.board.for_cells(), frame.board._query
+
+    def slow(*a):  # the next reader's page runs in a thread of its own
+        in_a_thread(lambda: (frame.hand(sub="2", email="bob@example.com"), frame.gate()))
+        return query(*a)
+
+    monkeypatch.setattr(frame.board, "_query", slow)
+
+    def cell():
+        with hers():
+            frame.board.fetch("duckdb:///:memory:", "select 1 as a", {})
+
+    in_a_thread(cell)
+    ana, bob, read = trail()
+    assert (ana["email"], bob["email"], read["event"], read["email"]) == ("ana@example.com", "bob@example.com", "read", "ana@example.com")
+    assert read["session"] == ana["session"] != bob["session"]
+
+
 def test_a_frame_shows_nothing_that_cannot_be_recorded(frame, trail, monkeypatch, tmp_path):
     from yamlboard import audit
 
@@ -578,7 +628,7 @@ def test_every_caller_asks_held_rights():
 # --- the start, and what runs outside the page ---
 
 
-def served(app, path) -> dict:
+def served(app, path, raw=True) -> dict:
     """The headers ``app`` answers ``path`` with."""
     import asyncio
 
@@ -587,7 +637,7 @@ def served(app, path) -> dict:
     async def send(message):
         sent.append(message)
 
-    asyncio.run(app({"type": "http", "path": path}, None, send))
+    asyncio.run(app({"type": "http", "path": unquote(path), "raw_path": path.encode()} if raw else {"type": "http", "path": path}, None, send))
     return dict(sent[0]["headers"])
 
 
@@ -601,10 +651,20 @@ def test_only_the_applications_frame_only_their_pages(folder, monkeypatch):
     app = serve.FrameAncestors(page, str(folder))
     policy = lambda path: served(app, path)[b"content-security-policy"].decode()
     assert served(app, "/")[b"x"] == b"1"
-    for path in ("/", "/dashboard", "/embed/x", "/embedded", "/static/js/a.js"):
-        assert policy(path) == "frame-ancestors 'self'", path
-    for path in ("/embed", "/embed/", "/embed-dashboard", "/base/path/embed"):
-        assert policy(path) == f"frame-ancestors {PORTAL}", path
+    ours, theirs = "frame-ancestors 'self'", f"frame-ancestors {PORTAL}"
+    # Streamlit's page shows the ordinary board for an address it does not know, and reads it as written
+    for path in ("/x%2Fembed", "/%65mbed", "/x/embed", "/embed%2F", "/embed/", "//embed", "/embed%3Fx", "/x%2fembed-dashboard", "/", "/dashboard",
+                 "/embed/x", "/embedded", "/static/js/a.js", "/base/path/embed"):
+        assert policy(path) == ours, path
+    for path in ("/embed", "/embed-dashboard"):
+        assert policy(path) == theirs, path
+    assert served(app, "/embed", raw=False)[b"content-security-policy"].decode() == ours  # a server that does not say
+    with monkeypatch.context() as m:
+        m.setattr(serve.st, "get_option", {"server.baseUrlPath": "/base/path/"}.get)
+        for path in ("/base/path/embed", "/base/path/embed-dashboard"):
+            assert policy(path) == theirs, path
+        for path in ("/embed", "/base/embed", "/base/path%2Fembed", "/base%2Fpath/embed", "/base/path/x/embed", "/base/path"):
+            assert policy(path) == ours, path
     for text in ("a: [", json.dumps({"providers": ["google"]})):  # broken, or no application any more
         (folder / "access.yml").write_text(text)
         app.read = 0.0

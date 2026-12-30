@@ -9,9 +9,10 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import replace
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NoReturn, TypeVar
 from urllib.parse import urlsplit
@@ -138,8 +139,42 @@ class NotLetIn(q.NotAllowed):
     """This session's reader is refused, or not there any more."""
 
 
+@dataclass(frozen=True)
+class _Asker:
+    """Who a dashboard's cells were asked for, and the audit session they are recorded in."""
+
+    frame_key: tuple[str, str, str] | None  # ``Identity.key``; None outside a frame, where a session keeps its reader
+    session: str | None  # None: no audit trail
+    audited: set[tuple]
+
+
+_ASKER: ContextVar[_Asker | None] = ContextVar("yb_asker", default=None)
+
+
+def for_cells() -> Callable[[], AbstractContextManager[None]]:
+    """Called on the page, gives what each of its threads enters. Streamlit starts the page of a frame's next reader while the
+    threads of the one before still run, with the same session: these ask for nothing more, and are not recorded as the next."""
+    who = embedding.identity() if embedding.framed() else None
+    asker = _Asker(who.key if who else None, *((_audit_session(), st.session_state.setdefault(AUDITED, set()))
+                                               if audit.active() else (None, set())))
+
+    @contextlib.contextmanager
+    def entered() -> Iterator[None]:
+        token = _ASKER.set(asker)
+        try:
+            yield
+        finally:
+            _ASKER.reset(token)
+
+    return entered
+
+
 def _check_let_in() -> None:
-    if held_rights() is access.REFUSED:
+    asker, gone = _ASKER.get(), False
+    if asker is not None and embedding.framed():
+        who = embedding.identity()
+        gone = who is None or who.key != asker.frame_key
+    if gone or held_rights() is access.REFUSED:
         raise NotLetIn("Your session has ended in the application that shows this page." if embedding.framed() else
                        "You are not signed in any more: reload the page.")
 
@@ -160,8 +195,9 @@ def claims() -> dict[str, Any] | None:
 def logged_reader() -> AbstractContextManager[None]:
     """Around every query, one the cache answers too: its run is logged with the reader ``gate`` signed in (``_named``).
     ``NotLetIn`` for a reader who is refused."""
-    _check_let_in()
-    return _named()
+    named = _named()
+    _check_let_in()  # after: a frame's reader can change at any time under a dashboard's thread (``for_cells``)
+    return named
 
 
 def _named() -> AbstractContextManager[None]:
@@ -206,9 +242,10 @@ def audited(event: str, outcome: str = "ok", key: tuple = (), **known: Any) -> N
     known = {**audit.fields(), **known}
     told = ("reason", "report", "view", "dashboard", "dashboard_id", "run_id")
     once = (event, outcome, *(known.get(k) for k in told), *key)
-    seen = st.session_state.setdefault(AUDITED, set())
+    asker = _ASKER.get()
+    seen = asker.audited if asker else st.session_state.setdefault(AUDITED, set())
     if once not in seen:
-        _write_audit(event, outcome, session=_audit_session(), **known)
+        _write_audit(event, outcome, session=asker.session if asker else _audit_session(), **known)
         seen.add(once)  # after: one that could not be written is tried again
 
 
