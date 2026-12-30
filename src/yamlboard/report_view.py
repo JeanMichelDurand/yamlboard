@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import re
+import weakref
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -68,6 +69,27 @@ REFRESH_EVERY = [None, 30, 60, 300, 900]  # seconds; None: off
 # not the rows (export.to_xlsx on CPython, 2026-12-23): 0.24 s for 5,000 rows of 4 columns (20,000 cells), 0.35 s
 # for 200 rows of 241 columns, 4.8 s for 2,430 rows of 241; more on Pyodide. CSV and JSON take 0.07 s at 20,000 rows.
 EAGER_XLSX_CELLS = 20_000
+
+
+FILES = "yb:files"  # in the session: a report's id and what builds each of its downloads (``_File``)
+
+
+class _File:
+    """What builds a download, owned by the reader's session. Streamlit 1.64 keeps the function of a deferred download
+    once its reader has left, and one that holds the session keeps it for ever (through its file watcher): given
+    ``on_click``, it keeps neither the session nor the result's rows."""
+
+    build: Callable[[], Any]
+
+    def on_click(self) -> Callable[[], Any]:
+        held = weakref.ref(self)
+
+        def content() -> Any:
+            if (file := held()) is None:
+                raise RuntimeError("this download's session has ended")
+            return file.build()
+
+        return content
 
 
 def refresh_label(every: int | None) -> str:
@@ -149,9 +171,15 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     rid, given = report.id, report
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
-    def data(build: Callable[[], Any]) -> Any:
+    def data(name: str, build: Callable[[], Any]) -> Any:
         """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""
-        return build if source.deferred_downloads else build()
+        if not source.deferred_downloads:
+            return build()
+        if st.session_state.get(FILES, ("",))[0] != rid:  # another report's results are let go
+            st.session_state[FILES] = (rid, {})
+        file = st.session_state[FILES][1].setdefault(name, _File())
+        file.build = build
+        return file.on_click()
 
     # The page address, read once a session per report: its filters, periods and parameters (``url_state``). Kept
     # in the session, so the widgets' first values stay the same on every run.
@@ -273,7 +301,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     session = get_script_run_ctx().session_state
     tools.download_button(
         ui.icon("bookmark", "Save this view"),
-        data(lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
+        data("view", lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
         f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
         type="tertiary", help="Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
         "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened.",
@@ -638,7 +666,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 build = functools.partial(export.render, df, fmt, sheet=name)
                 if source.recorded:
                     build = source.recorded(name, fmt, df, build)
-                st.download_button(export.LABELS[fmt], data(build),
+                st.download_button(export.LABELS[fmt], data(f"{name}.{fmt}", build),
                                    f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
                                    key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
         if view:  # rerun the whole page, from the detail's fragment too
