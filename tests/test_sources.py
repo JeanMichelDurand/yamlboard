@@ -592,7 +592,7 @@ def test_a_load_that_outlasts_its_slot_serves_the_page(loads, monkeypatch, cache
     assert len(loads) == 2
 
 
-def test_a_refresh_loads_again_for_whoever_asks(loads, monkeypatch):
+def test_a_refresh_loads_again_for_whoever_asks(loads, monkeypatch, midday):
     """Two readers of the same rows: the second one's refresh does not get what the first one's found, with a cache
     or without, in a joined report as in any other."""
     board.st.cache_data.clear()

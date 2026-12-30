@@ -136,7 +136,7 @@ def test_a_refresh_separates_two_readers_for_the_slot_only(monkeypatch):
     assert look(a) == look(b) == "r3" and len(calls) == 3
 
 
-def test_the_cache_never_serves_one_reader_another_readers_rows(monkeypatch, caplog):
+def test_the_cache_never_serves_one_reader_another_readers_rows(monkeypatch, caplog, midday):
     calls = _counted(monkeypatch)
     sql = "select * from t where owner = :reader_email"
     with caplog.at_level("INFO", logger="yamlboard"):
@@ -147,7 +147,7 @@ def test_the_cache_never_serves_one_reader_another_readers_rows(monkeypatch, cap
     assert "run r1 served from the cache" in caplog.text and "run r2 served" not in caplog.text
 
 
-def test_cache_off_always_runs_and_two_ttls_keep_their_results(monkeypatch):
+def test_cache_off_always_runs_and_two_ttls_keep_their_results(monkeypatch, midday):
     calls = _counted(monkeypatch)
     for _ in range(2):
         board.fetch("x://", "select 1", {}, 0)

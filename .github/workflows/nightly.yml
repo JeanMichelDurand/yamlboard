@@ -3,7 +3,7 @@ name: nightly
 # The databases no container runs: Snowflake, on the account in the repository secret
 # YAMLBOARD_TEST_SNOWFLAKE_URL (snowflake://user:pw@account/db/schema?warehouse=wh). The tests drop and
 # create the table yb_orders in that schema: give it a scratch schema. Without the secret (a fork, or before it
-# is set), the job says so and passes: nothing is tested.
+# is set), the job shows as skipped, and the run's summary says that Snowflake was not tested.
 on:
   schedule:
     - cron: "17 3 * * *"        # 03:17 UTC, once a day, on the default branch
@@ -13,22 +13,36 @@ permissions:
   contents: read
 
 jobs:
+  # A job's `if` cannot read a secret: this one says whether it is there.
+  configured:
+    name: is Snowflake's secret set?
+    runs-on: ubuntu-latest
+    outputs:
+      snowflake: ${{ steps.secret.outputs.snowflake }}
+    steps:
+      - id: secret
+        env:
+          URL: ${{ secrets.YAMLBOARD_TEST_SNOWFLAKE_URL }}
+        run: |
+          if [ -n "$URL" ]; then
+            echo "snowflake=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "snowflake=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Snowflake not tested::YAMLBOARD_TEST_SNOWFLAKE_URL is not set in the repository secrets"
+            echo "**Snowflake: NOT TESTED.** \`YAMLBOARD_TEST_SNOWFLAKE_URL\` is not set in the repository secrets." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   snowflake:
+    needs: configured
+    if: needs.configured.outputs.snowflake == 'true'
     runs-on: ubuntu-latest
     env:
       YAMLBOARD_TEST_SNOWFLAKE_URL: ${{ secrets.YAMLBOARD_TEST_SNOWFLAKE_URL }}
+      YAMLBOARD_TEST_REQUIRE: snowflake
     steps:
-      - if: env.YAMLBOARD_TEST_SNOWFLAKE_URL == ''
-        run: echo "::notice::YAMLBOARD_TEST_SNOWFLAKE_URL is not set in the repository secrets; Snowflake not tested"
-      - if: env.YAMLBOARD_TEST_SNOWFLAKE_URL != ''
-        uses: actions/checkout@v7
-      - if: env.YAMLBOARD_TEST_SNOWFLAKE_URL != ''
-        uses: actions/setup-python@v7
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - if: env.YAMLBOARD_TEST_SNOWFLAKE_URL != ''
-        run: python -m pip install ".[snowflake]" pytest
-      - if: env.YAMLBOARD_TEST_SNOWFLAKE_URL != ''
-        run: python -m pytest -m db -rs
-        env:
-          YAMLBOARD_TEST_REQUIRE: snowflake
+      - run: python -m pip install ".[snowflake]" pytest
+      - run: python -m pytest -m db -rs

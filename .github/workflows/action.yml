@@ -45,13 +45,17 @@ jobs:
       - run: |
           mkdir ci-reports
           cp examples/reports/sales.yml examples/reports/places.yml examples/reports/datasources.yml ci-reports/
+      - id: period                # sales.yml makes up the last 365 days: a fixed period would run out of rows
+        run: |
+          echo "start=$(date -u -d '180 days ago' +%F)" >> "$GITHUB_OUTPUT"
+          echo "end=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: ./
         with:
           reports: ci-reports
           extras: ""
           params: |
-            start=2026-01-01
-            sales:end=2026-06-30
+            start=${{ steps.period.outputs.start }}
+            sales:end=${{ steps.period.outputs.end }}
 
   readers:
     runs-on: ubuntu-latest
