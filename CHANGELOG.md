@@ -10,6 +10,7 @@
   file and check a draft, then run it on its database once it is saved. It returns no rows, writes nothing, stays in the folder and opens
   no port. Needs `pip install "yamlboard[mcp]"`. Claude Code connects to it; no other
   assistant was tried. See `docs/how-to/mcp.md`.
+- The instructions for AI assistants (`yamlboard assistant`) use both. Run the command again to update yours.
 
 ## 1.14.0 (2026-12-31)
 

@@ -17,6 +17,35 @@ yamlboard check reports -p start=2026-01-01 -p end=2026-01-31 -p late-orders:day
 If this version of yamlboard does not know `--strict`, it cannot see a misspelt key nor read a dashboard: compare those by eye with
 [report.md](report.md) and [dashboard.md](dashboard.md), and say so.
 
+## In JSON
+
+```bash
+yamlboard validate reports --strict --format json
+yamlboard check reports --format json
+yamlboard test reports --format json
+```
+
+Each prints one document. `ok` is true when there is no error; else correct each entry of `problems`:
+
+- `file` and `line`: where. A key that is missing has the line of what should hold it.
+- `key`: the path of the key, such as `result_columns.2.type`. Positions in a list start at 0.
+- `allowed`: what may stand there. Take one of these. `null`: it is not a choice among a few, so read `message`.
+
+Values are left out on purpose: a customer's name, a cell that the database quotes. If the message says that a text is left out, look at the SQL and
+at the types first. The same command without `--format json` shows that text, which can hold data: run it only if the person agrees that you read data.
+If this version of yamlboard refuses `--format json`, read the usual lines.
+
+## With the MCP server
+
+The person may have connected you to `yamlboard mcp`. Its tools read the reports folder. They write nothing and return no rows:
+
+1. `list_reports`: the reports, those that do not load, the names of the datasources.
+2. `report_schema`: the keys that exist, a section at a time (`view`, `result_columns`). `read_report`: the fields of an existing report.
+3. `check_draft`: your YAML text, before you save it. Give `file`, the name it will have. Correct until `ok` is true.
+4. Save the file yourself, then `check_report`: it runs the report on its database.
+
+They do not check dashboards, nor run the `tests:`. For these, run the commands above, or say that they are not checked.
+
 ## Read an error
 
 | It says | It means |
@@ -56,7 +85,7 @@ hold data, are the labels words a reader knows?
 
 ## Without a shell
 
-Some assistants work inside a data platform and cannot run these commands. Then:
+Some assistants work inside a data platform and can neither run these commands nor call the MCP server. Then:
 
 1. Run the report's SQL there, with values in place of the parameters, and compare its columns with `result_columns`, name by name.
 2. Compare each key with the examples of [report.md](report.md) and with the
