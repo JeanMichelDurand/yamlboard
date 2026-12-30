@@ -132,7 +132,8 @@ def options() -> dict[str, Any]:
     finally:
         argparse.ArgumentParser.parse_known_args = real
     commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
-    return {command: {name: {"nargs": a.nargs, "default": a.default, "required": a.required,
+    return {command: {name: {"nargs": a.nargs, "default": a.default,
+                             "required": a.required and a.nargs != "*",  # Python 3.10 says so of a `*`, which may be empty
                              "choices": None if a.choices is None else list(a.choices)}
                       for a in p._actions if a.dest not in ("help", "gallery") for name in (a.option_strings or [a.dest])}
             for command, p in commands.items()}  # lite --gallery: its default depends on the folder it runs in

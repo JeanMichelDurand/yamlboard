@@ -18,6 +18,8 @@
   reports by tag, and a deprecated report shows a warning, with what to use instead, and goes last in the list. See
   `docs/concepts/reports.md`. A file that already had one of these keys for another tool now shows it, and does not load
   when it is of another type (`tags: finance` in place of `tags: [finance]`).
+- A page says what an upgrade within 1.x never breaks, what it may change, and what past versions did break: see
+  `docs/reference/compatibility.md`. Tests hold each version to it, on the example reports of the released ones.
 
 ### Security
 - The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
@@ -51,8 +53,6 @@
 - `--log-dir -` (or `YAMLBOARD_LOG_DIR=-`) for `run`, `dev` and `export`: the run log on standard output only, no file,
   for containers and replicas. `yamlboard log --log-dir -` reads such a log from standard input. A folder named `-` is
   now written `./-`. The log file stays the default.
-- A page says what an upgrade within 1.x never breaks, what it may change, and what past versions did break: see
-  `docs/reference/compatibility.md`. Tests hold each version to it, on the example reports of the released ones.
 
 ### Security
 - A reader shut out by a change to `access.yml` or to a report's `rights`, or given other rows by it, could go on paging

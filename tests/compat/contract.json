@@ -1,4 +1,4 @@
-{"version": "1.9.0",
+{"version": "1.10.0",
 "keys": {
 "Report": {
 "Report": {
@@ -386,6 +386,9 @@
 }
 },
 "options": {
+"init": {
+"folder": {"nargs": "?", "default": ".", "required": false, "choices": null}
+},
 "validate": {
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
@@ -454,7 +457,8 @@
 "--log-dir": {"nargs": null, "default": null, "required": false, "choices": null},
 "--cache-ttl": {"nargs": null, "default": null, "required": false, "choices": null},
 "--today": {"nargs": null, "default": null, "required": false, "choices": null},
-"--charts": {"nargs": null, "default": null, "required": false, "choices": ["vega", "plotly"]}
+"--charts": {"nargs": null, "default": null, "required": false, "choices": ["vega", "plotly"]},
+"--edit": {"nargs": 0, "default": false, "required": false, "choices": null}
 },
 "dev": {
 "--url": {"nargs": null, "default": null, "required": false, "choices": null},
