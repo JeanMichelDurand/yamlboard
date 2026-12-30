@@ -84,6 +84,7 @@ nav:
       - ServiceNow: how-to/servicenow.md
       - InfluxDB: how-to/influxdb.md
       - Reports from a dbt project: how-to/dbt.md
+      - Follow your dbt runs: how-to/dbt-runs.md
       - Run in Docker: how-to/docker.md
       - Verify a release: how-to/verify-release.md
       - Run on Kubernetes: how-to/kubernetes.md

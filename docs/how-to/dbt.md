@@ -22,6 +22,8 @@ Then name the database in `reports/datasources.yml`, under `default` or the name
 default: "postgresql+psycopg://reporting:${PGPASSWORD}@localhost:5432/warehouse"
 ```
 
+To follow the runs themselves, what failed and what got slower, see [Follow your dbt runs](dbt-runs.md).
+
 ## What a report takes from its model
 
 | dbt | Report |

@@ -51,6 +51,9 @@ jobs:
           yamlboard alert examples/project-activity --dry-run
           yamlboard validate examples/work               # projects and support on any tool: shared sources, then its data tests
           yamlboard test examples/work
+          yamlboard validate examples/dbt-runs            # the dbt pack on its made-up data
+          yamlboard check examples/dbt-runs
+          yamlboard test examples/dbt-runs
           yamlboard validate examples/dba/postgresql     # the DBA pack: its reports run in the databases and oracle jobs
           yamlboard validate examples/dba/oracle
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql

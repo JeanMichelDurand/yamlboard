@@ -1,0 +1,14 @@
+{"metadata": {"dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json", "dbt_version": "1.12.8", "adapter_type": "duckdb"},
+ "parent_map": {
+  "model.shop.orders": ["model.shop.stg_customers", "model.shop.stg_orders"],
+  "model.shop.best_customer": ["model.shop.customer_totals"],
+  "model.shop.customer_totals": ["model.shop.orders"],
+  "model.shop.stg_customers": ["seed.shop.raw_customers"],
+  "model.shop.stg_orders": ["seed.shop.raw_orders"],
+  "seed.shop.raw_customers": [],
+  "seed.shop.raw_orders": [],
+  "test.shop.unique_stg_customers_customer_id.c7614daada": ["model.shop.stg_customers"],
+  "test.shop.not_null_stg_customers_customer_id.e2cfb1f9aa": ["model.shop.stg_customers"],
+  "test.shop.not_null_stg_customers_email.d7cf761533": ["model.shop.stg_customers"],
+  "test.shop.relationships_orders_customer_id__customer_id__ref_stg_customers_.918495ce16": ["model.shop.orders", "model.shop.stg_customers"],
+  "source.shop.shopdb.raw_orders": []}}

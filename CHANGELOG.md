@@ -13,6 +13,9 @@
 - **Amazon Redshift datasource.** `pip install "yamlboard[redshift]"` and a `redshift+redshift_connector://` URL. **Never run on
   Redshift**: written from what its documentation says, checked as text, and its driver tried on PostgreSQL. Tell us what
   fails. See `docs/how-to/redshift.md`.
+- **Reports on your dbt runs**, `examples/dbt-runs`: what failed and since when, how long the runs take, the slowest models, those
+  slower than usual, and a graph of what depends on what, with a dashboard. They read the files dbt writes, whatever the
+  warehouse. Tested on the files of dbt 1.8 and 1.12. See `docs/how-to/dbt-runs.md`.
 
 ## 1.12.0 (2026-12-30)
 
