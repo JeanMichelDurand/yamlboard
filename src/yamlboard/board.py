@@ -115,7 +115,7 @@ def reader_values() -> dict[str, tuple[Any, ...]] | None:
     return st.session_state.get(READER)
 
 
-_RULED: set[str] = set()  # the folders whose access rules this process has loaded
+_RULED: set[str] = set()  # the folders where this process has seen access rules, broken ones included
 
 
 @st.cache_resource(ttl=60)
@@ -127,7 +127,11 @@ def _access(folder: str) -> access.Access | None:
         os.listdir(folder)
     except OSError as e:
         raise access.AccessError(f"{folder}: cannot be read: {e}") from e
-    rules = access.load(folder)
+    try:
+        rules = access.load(folder)
+    except access.AccessError:  # broken, but there
+        _RULED.add(folder)
+        raise
     if rules is not None:
         _RULED.add(folder)
     elif folder in _RULED:

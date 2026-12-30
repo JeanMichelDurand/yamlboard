@@ -1,3 +1,4 @@
+import contextlib
 import shutil
 from pathlib import Path
 
@@ -413,7 +414,7 @@ def test_datasources_in_another_encoding_are_an_error_that_names_the_file(tmp_pa
         read_datasources(tmp_path / "datasources.yml")
 
 
-@pytest.mark.parametrize("gone", ["the folder", "the rules"])
+@pytest.mark.parametrize("gone", ["the folder", "the rules", "broken rules"])
 def test_rules_that_go_away_while_the_board_runs_do_not_open_it(monkeypatch, folder, gone):
     # Before the fix, the reports kept for a minute showed to a visitor nobody signed in.
     from streamlit.testing.v1 import AppTest
@@ -423,7 +424,12 @@ def test_rules_that_go_away_while_the_board_runs_do_not_open_it(monkeypatch, fol
     monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
     for cached in (b._access, b._workspace):
         cached.clear()
-    b._access(str(folder)), b._workspace(str(folder), None)   # as a signed-in reader's page keeps them
+    rules = (folder / "access.yml").read_text(encoding="utf-8")
+    if gone == "broken rules":   # then removed, to be written again
+        (folder / "access.yml").write_text("allow: [", encoding="utf-8")
+    with contextlib.suppress(AccessError):
+        b._access(str(folder))
+    b._workspace(str(folder), None)   # as a signed-in reader's page keeps them
     aside = folder.parent / "aside"
     (folder if gone == "the folder" else folder / "access.yml").rename(aside)
     b._access.clear()   # its minute ends first
@@ -431,6 +437,7 @@ def test_rules_that_go_away_while_the_board_runs_do_not_open_it(monkeypatch, fol
     assert not at.exception and not at.selectbox and not at.sidebar.warning
     assert "it shows nothing" in at.error[0].value
     aside.rename(folder if gone == "the folder" else folder / "access.yml")   # back: no restart needed
+    (folder / "access.yml").write_text(rules, encoding="utf-8")
     assert b._access(str(folder)) is not None
 
 
