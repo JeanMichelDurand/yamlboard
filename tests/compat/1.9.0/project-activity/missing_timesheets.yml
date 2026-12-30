@@ -1,0 +1,84 @@
+# Who has not filled in their timesheet: the one report with figures per person, as the person is the point.
+# The data is in snippets/: people, working_days (your calendar), leave and time_log. The SQL below is portable.
+# The list starts from the people expected, so someone who logged nothing is in it (as in ../timesheets). A person is
+# expected weekly_hours / 5 for each working day of the period from their start_date to their end_date, less the
+# hours off that leave gives for those days, never under 0.
+#   yamlboard alert examples/project-activity --dry-run
+id: missing_timesheets
+title: Missing timesheets
+description: Hours expected and logged in the period, for each person expected to log
+parameters:
+  - {name: start, label: From, type: date, required: true}
+  - {name: end, label: To, type: date, required: true}
+ranges:
+  - {start: start, end: end}
+sql: |
+  select name, email, team,
+         case when owed_hours > 0 then owed_hours else 0 end as expected_hours, logged_hours,
+         case when owed_hours > logged_hours then owed_hours - logged_hours else 0 end as missing_hours,
+         leave_days_listed_twice
+  from (
+    select p.name, p.email, p.team,
+           p.weekly_hours * coalesce(x.days, 0) / 5.0 - coalesce(x.hours_off, 0) as owed_hours,
+           coalesce(t.hours, 0) as logged_hours, coalesce(x.listed_twice, 0) as leave_days_listed_twice
+    from ({{ snippet('people') }}) p
+    left join (
+      select email, count(*) as days, sum(hours_off) as hours_off,
+             sum(case when leave_rows > 1 then 1 else 0 end) as listed_twice
+      from (
+        -- one row per person and working day of theirs in the period, with the hours off that day
+        select lower(q.email) as email, d.day, count(o.email) as leave_rows,
+               max(case when o.email is null then 0 else coalesce(o.hours, q.weekly_hours / 5.0) end) as hours_off
+        from ({{ snippet('people') }}) q
+        join ({{ snippet('working_days') }}) d
+          on (q.start_date is null or d.day >= q.start_date) and (q.end_date is null or d.day <= q.end_date)
+        left join ({{ snippet('leave') }}) o on lower(o.email) = lower(q.email) and o.day = d.day
+        where d.day between :start and :end
+        group by lower(q.email), d.day, q.weekly_hours
+      ) per_day
+      group by email
+    ) x on x.email = lower(p.email)
+    left join (
+      select lower(e.email) as email, sum(e.hours) as hours
+      from ({{ snippet('time_log') }}) e
+      where e.day between :start and :end
+      group by lower(e.email)
+    ) t on t.email = lower(p.email)
+    where (p.start_date is null or p.start_date <= :end) and (p.end_date is null or p.end_date >= :start)
+  ) per_person
+result_columns:
+  - {name: name, label: Name, filterable: true, groupable: true}
+  - {name: email, label: Email, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: expected_hours, label: Expected hours, type: number, measures: [sum]}
+  - {name: logged_hours, label: Logged hours, type: number, measures: [sum]}
+  - {name: missing_hours, label: Missing hours, type: number, filterable: true, measures: [sum]}
+  - {name: leave_days_listed_twice, label: Days with two leave rows, type: integer}
+view:
+  chart: bar
+  rows: [name]
+  measures: [{field: missing_hours, aggregation: sum}]
+  filters:
+    - {field: missing_hours, op: between, values: [0.5, null]}   # remove it to see everyone
+tests:
+  - not_null: [email, team, expected_hours, logged_hours]
+  - unique: [email]
+  - expression: missing_hours >= 0
+  - name: leave has one row per person and day
+    expression: leave_days_listed_twice = 0
+alerts:
+  - name: Timesheet to complete
+    send_to: email
+    measure: {field: missing_hours, aggregation: sum}
+    period: last_week
+    when: {above: 2.5}
+    notify: [people]
+    remind: 1d
+    max_reminders: 3
+    message: "Please complete your timesheet: https://timesheet.example.com"
+  - name: Timesheets missing
+    by: name
+    measure: {field: missing_hours, aggregation: sum}
+    period: last_week
+    when: {above: 2.5}
+    notify: [lead]

@@ -33,15 +33,17 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | Path | What it does |
 |---|---|
 | `src/yamlboard/schema.py` | The report YAML schema (pydantic): fields, permissions, view, map, graph |
-| `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads |
+| `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads; where `sources: shared` reads its sources (`schema.shared_sources`) |
 | `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
 | `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
+| `src/yamlboard/refs.py` | `${VAR}` and `${file:/path}`: the one place that reads them; a new use goes through it, or the value is not redacted |
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/sources.py` | Reports with `sources:`: loads each one's rows, typed and limited, into the DuckDB that joins them; `engine_at(query.place(…))` is how a page or a command gets its engine (`docs/design/sources.md`); server-only |
 | `src/yamlboard/rest.py` | The HTTP client of API datasources (`api:` in `datasources.yml`, a source's `request:`): sign-in, values encoded in the request, paging, limits, secrets kept out of errors. Knows nothing of reports; standard library only |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `gantt.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, Altair, a CCv2 table) |
 | `src/yamlboard/dashboard_editor.py`, `drafts.py` | The drag-and-drop editor of a dashboard's grid (a CCv2 component; browser tests: `YAMLBOARD_TEST_BROWSER=chromium`, the `browser` group); the dashboard being edited: opened, saved, sent from a report |
+| `src/yamlboard/kpi.py` | KPI cards (`chart: kpi`): the period before, its statement, the change; drawn by neither chart engine |
 | `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build` and `gantt.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/alerts.py`, `channels.py`, `senders/` | `yamlboard alert`: conditions, state, `channels.yml` and the sender interface (`docs/design/alerts-delivery.md`); server-only |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |
@@ -58,6 +60,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `tests/` | One `test_<module>.py` per module; `conftest.py` builds a temporary DuckDB warehouse |
 | `examples/reports/` | Example reports, datasources and dashboards; CI validates them (and `examples/rls/`, row-level security; `examples/sources/`, several datasources joined; `examples/api/`, REST and GraphQL, placeholders that are only validated) |
 | `examples/project-activity/` | The report pack of a project leader (four reports, a dashboard, alerts) on made-up data in `snippets/`; `tests/test_project_activity.py` checks its figures and runs `docs/how-to/project-activity.md`'s joined report |
+| `examples/dba/` | The DBA report pack, a folder per database with its `setup.sql` (the account and its grants); `tests/test_dba_pack.py` runs each report with that account on made-up situations. A report must not wait for a table's lock, nor read a user table |
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |

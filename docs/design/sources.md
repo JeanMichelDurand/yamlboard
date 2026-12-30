@@ -16,6 +16,9 @@ route: see [API sources](#api-sources).
    a parameter that a source binds loads again.
 5. **The joining DuckDB reads nothing else**: no file, no network, no other database. Only the sources' rows.
 6. **Lite refuses** such a report: a browser cannot reach the databases.
+7. **`sources: shared` stands for all of `snippets/sources.yml`**, replaced when the report loads: the rest of the code
+   sees a report that lists them. All of them, not those its `sql` names: a load is kept per set of sources (decision
+   2), so a set per report would ask an API once for each report of a dashboard.
 
 ```yaml
 sources:

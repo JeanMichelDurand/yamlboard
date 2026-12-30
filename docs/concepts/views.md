@@ -25,10 +25,59 @@ remove them). `hide_partial: true` opens with *Hide partial periods* checked.
 
 ## Charts
 
-`column`, `column-stacked`, `column-percent`, `bar`, `bar-stacked`, `bar-percent`, `line`, `area`, `pie`, `donut`. A
+`column`, `column-stacked`, `column-percent`, `bar`, `bar-stacked`, `bar-percent`, `line`, `area`, `pie`, `donut`,
+[`kpi`](#kpi-cards). A
 percent chart stacks each column or bar to 100%. A pie or a donut has one dimension, its slices: the board hides
 *Split columns by*. Colours come from the field's `colors`, or `view.color` for a chart with one series; a value
 without one takes the palette's colour, which avoids red (kept for errors). Readers override colours on the board.
+
+## KPI cards
+
+`chart: kpi` shows one number per measure, over the whole period, and its change since the period before:
+
+```yaml
+view:
+  chart: kpi
+  measures:
+    - {field: elapsed_ms, aggregation: avg, good: down}   # a fall is green, a rise red
+    - {field: "*"}                                        # no `good`: the change is grey
+  axes:
+    primary: {decimals: 1, suffix: " ms"}                 # how the numbers are written
+```
+
+Each number is the measure's own aggregation of all the rows of the period: the average of the rows, not of the daily
+averages. The view's `rows` and `columns` are not used, and the board hides their controls. An arrow and a sign tell the
+way of the change, so it does not rest on the colour. A measure with `axis: secondary` is written as
+`axes.secondary` says: use it for a number in another unit. `kpi: {compare: none}` shows the numbers alone. The cards are the
+same with [Plotly](../how-to/plotly.md).
+
+The period shown is the report's range, narrowed by a filter on its date. Without a range, it is the one date field
+filtered on a period or between two dates. The period before it is:
+
+| The period shown | The one before |
+|---|---|
+| Whole calendar months: a month, a quarter, a year | As many calendar months: March is compared with February |
+| Other dates (*Last 7 days*, a week, custom dates) | As many days, just before |
+| With times (*Last hour*, *Last day* on a timestamp) | As long, just before |
+| One that is not over: it holds today or later days | The same part of the one before |
+
+*Last 7 days* on a range of dates is today and the 7 days before, so 8 days are compared with 8. Today counts up to the
+present hour in both, on a timestamp field that readers can filter, or when the range's parameters have a time. On other
+fields, today, which is not over, is compared with a whole day.
+
+| | What the card shows |
+|---|---|
+| No row in the period before | *No data in the period before*. A row count is 0, not empty: see the next line |
+| Zero before | The difference, without a percentage |
+| No row in the period shown | A dash, or 0 for a row count |
+| No period, one open on a side, or several dates at once: two ranges, or a range and a filter on another date | The number alone |
+| The report's rules refuse the period before (a first date, a longest period), or its query fails | The number, and why it is not compared |
+
+The second query has the same rules, reader's values, cache and time limits as the first. `yamlboard
+export` writes the numbers of the period shown, on one row, without the comparison.
+
+A yamlboard before 1.11 does not know `kpi`: it refuses a report whose `view` has it, and a dashboard whose `settings`
+have `chart: kpi`. From a saved view, or a dashboard cell's `view`, it skips the chart and draws the report's own.
 
 ## Several measures
 
@@ -83,6 +132,28 @@ A click on the line does nothing; a click on a column still filters.
 drawn, a line breaks), `zero` (a count or a sum reads 0; an average, min, max or median of no rows stays a gap),
 `connect` (a line runs from one point to the next). `trim_empty: true` runs the time axis from the first period with
 data to the last. The pivot and the downloads hold the result's rows only.
+
+## Bars by value
+
+`view.sort_by_value: true` orders the bars or columns of a category from the highest to the lowest, by the first measure,
+in place of the field's own order:
+
+```yaml
+view:
+  rows: [region]
+  measures: [{field: amount, aggregation: sum}]
+  chart: bar
+  sort_by_value: true
+```
+
+- With a split, a bar counts for all its parts: their sum for a row count, a count or a sum, else the highest of them.
+- Equal bars keep the field's order. Those with no value go last. Empty values, `(empty)`, are placed by their value as any
+  other.
+- It applies to bar and column charts. Dates keep their order, and a line, an area or a pie is not sorted.
+- On the page, *Sort by value* is in the chart's format, and in a dashboard chart's settings (`settings.sort_by_value`).
+
+A chart whose bars run across (`bar`, `bar-stacked`, `bar-percent`) shows the label of every bar. When its height is too
+small for them, the chart is made taller and scrolls in its place. Past 200 bars, some labels are left out.
 
 ## Axes
 

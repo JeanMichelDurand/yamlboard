@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from yamlboard import chart_engine, charts, settings, times
+from yamlboard import chart_engine, charts, kpi, settings, times
 from yamlboard import query as q
 from yamlboard.schema import Aggregation, FieldType, Grain, Parameter, Report
 
@@ -102,7 +102,9 @@ def view_chart(report: Report, df: pd.DataFrame, params: dict[str, Any]) -> None
     view = report.view
     measures = q.view_measures(report)
     shown = measures[:1] if view.chart.one_dimension else measures
-    if view.rows and len(df):  # the chart the board opens on
+    if view.chart.cards:
+        kpi.show(report, measures, kpi.values(df, measures), kpi.Compared(), view.chart_format())
+    elif view.rows and len(df):  # the chart the board opens on
         x = view.rows[0]
         split = [c for c in view.columns[:1] if not view.chart.one_dimension and c != x and len(measures) == 1]
         color = split[0] if split else None

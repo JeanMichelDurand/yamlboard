@@ -1,0 +1,49 @@
+# Sizes come from the catalog (pages at the last vacuum or analyze), not from pg_total_relation_size: that one opens each
+# table, so it would wait behind a VACUUM FULL or an ALTER TABLE.
+id: pg_largest_objects
+title: Largest tables and indexes
+description: What takes the space in the connected database. Sizes as of each object's last vacuum or analyze
+rights: [dba]
+sql: |
+  select o.*, row_number() over (order by o.size_mb desc, o.object_name) as size_rank
+  from (
+    select quote_ident(n.nspname) || '.' || quote_ident(c.relname) as object_name,
+      case c.relkind when 'r' then 'Table' when 'm' then 'Materialized view' when 'i' then 'Index' when 't' then 'TOAST' end
+        as kind,
+      case when t.oid is not null then quote_ident(tn.nspname) || '.' || quote_ident(t.relname) end as table_name,
+      n.nspname as schema_name,
+      round(cast(c.relpages as numeric) * cast(current_setting('block_size') as int) / 1048576, 1) as size_mb,
+      cast(case when c.relkind in ('r', 'm') then greatest(c.reltuples, 0) end as bigint) as table_rows,
+      coalesce(ts.spcname, '(database default)') as tablespace
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    left join pg_index i on i.indexrelid = c.oid
+    left join pg_class toast on toast.oid = i.indrelid and toast.relkind = 't'
+    left join pg_class owner on owner.reltoastrelid = coalesce(toast.oid, c.oid) and c.relkind in ('t', 'i')
+    left join pg_class t on t.oid = case when c.relkind in ('r', 'm') then c.oid
+      when c.relkind = 'i' and toast.oid is null then i.indrelid else owner.oid end
+    left join pg_namespace tn on tn.oid = t.relnamespace
+    left join pg_tablespace ts on ts.oid = c.reltablespace
+    where c.relkind in ('r', 'm', 'i', 't') and c.relpages > 0
+      and coalesce(tn.nspname, n.nspname) not in ('pg_catalog', 'information_schema')
+  ) o
+result_columns:
+  - {name: object_name, label: Object, filterable: true, groupable: true}
+  - {name: kind, label: Kind, filterable: true, groupable: true,
+     colors: {Table: "#2a78d6", Index: "#eb6834", TOAST: "#1baf7a", Materialized view: "#4a3aa7"}}
+  - {name: table_name, label: Table it belongs to, filterable: true, groupable: true}
+  - {name: schema_name, label: Schema, filterable: true, groupable: true}
+  - {name: size_mb, label: Size (MB), type: number, filterable: true, measures: [sum]}
+  - {name: table_rows, label: Rows (estimate), type: integer, filterable: true, measures: [sum]}
+  - {name: tablespace, label: Tablespace, filterable: true, groupable: true}
+  - {name: size_rank, label: Rank by size, type: integer, filterable: true, measures: []}
+view:
+  rows: [table_name]
+  columns: [kind]
+  measures: [{field: size_mb, aggregation: sum}]
+  chart: bar-stacked
+  filters:
+    - {field: size_rank, op: between, values: [1, 40]}   # the 40 largest objects
+readme: |
+  <p>TOAST holds the long values of a table, apart. An object that no vacuum or analyze has seen has no size yet and is not
+  listed. PostgreSQL keeps no history of sizes: to see growth, export this report every day (<code>yamlboard export</code>).</p>

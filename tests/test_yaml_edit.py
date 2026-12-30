@@ -99,7 +99,8 @@ def test_comments_are_the_yaml_s():
     assert yaml_edit.comments('a: "#fff" # c\nb: x#y\n') == ["# c"]
 
 
-FILES = sorted(p for p in (ROOT / "examples").rglob("*.y*ml") if "workflows" not in p.parts)
+# Not a CI workflow, nor Kubernetes' own file, which holds several documents.
+FILES = sorted(p for p in (ROOT / "examples").rglob("*.y*ml") if "workflows" not in p.parts and p.name != "board.yaml")
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: str(p.relative_to(ROOT / "examples")))

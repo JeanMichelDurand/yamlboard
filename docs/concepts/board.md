@@ -41,7 +41,8 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   period is saved by name, so *Last 7 days* ends when the view is opened.
 - **The page address** holds the report, the chart type, the row and column groups, the measures, the filters, the
   period and the parameters, so a shared link reopens them ([Share a filtered view](../how-to/share-a-link.md)). The board also keeps each report's choices in the browser's local storage, on the reader's
-  machine only; *Back to the report's defaults* drops them.
+  machine only; *Back to the report's defaults* drops them. With a [storage](../how-to/storage.md) and sign-in, it keeps
+  them there instead, for each person.
 
 ## Operating it
 

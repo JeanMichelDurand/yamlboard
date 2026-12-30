@@ -12,6 +12,65 @@
   reports read and files exported as JSON lines, with who, which report and the run id, for a security team's own tools;
   `yamlboard export` too. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
   be recorded. See `docs/how-to/audit-trail.md`.
+- **KPI cards.** `chart: kpi` shows each measure as one number over the whole period, and its change since the period
+  before, on a report and in a dashboard cell. A measure's `good: up` or `good: down` colours its change. See
+  `docs/concepts/views.md`.
+- **When a result was read.** Each result on a report's page, and each chart of a dashboard, says when the database was
+  asked for it (*as of 14:32 UTC*), a cached one too. See `docs/how-to/cache.md`.
+- **Bars by value.** `view.sort_by_value` orders a bar or column chart on a category from the highest first measure to the
+  lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
+  `docs/concepts/views.md`.
+- **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
+  editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
+- **Sources shared by the reports of a folder.** `sources: shared` in a report reads the sources written once in
+  `snippets/sources.yml`, databases and APIs alike: the reports of a dashboard then share one load. See
+  `docs/how-to/join-datasources.md`.
+- **Each person's reports reopen as they left them, on any machine.** `yamlboard run DIR --store URL` keeps it in
+  PostgreSQL, for a board with sign-in: chart, grouping, filters, colours, period, the last report and the mode.
+  `yamlboard store upgrade|status|downgrade|purge|forget` manages the tables, which will also hold personal and shared
+  dashboards. Without `--store`, nothing changes. Tried on PostgreSQL 16 and 17 on one machine only. See
+  `docs/how-to/storage.md`.
+- **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
+  foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
+  wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
+  `setup.sql` creates the account they need, which reads no table. The Oracle reports that need the Diagnostics Pack are in
+  a folder apart. Tested on PostgreSQL 14, 17 and 18, and on Oracle 18c, 21c and 23; written for 19c, **not run on a 19c
+  server yet**. See `docs/how-to/dba.md`.
+- **Row-level security can be tested.** A data test takes a `reader`, an account that `access.yml` resolves or the values
+  themselves, and the new kind `sees` says exactly which values a column shows them. `yamlboard test` and the GitHub Action
+  fail when the SQL or `access.yml` shows a reader too much or too little. See `docs/how-to/data-tests.md`.
+- **A time limit on queries, per datasource.** `timeout: 30s` on a database's entry of `datasources.yml` stops a query
+  past it, by the database itself where it can, and says so to the reader: on the board, and in `export`, `alert`,
+  `check` and `test`. Without it nothing changes. Tried on DuckDB, SQLite, PostgreSQL, MariaDB, MySQL and Oracle; not
+  on Snowflake, Databricks, BigQuery and SQL Server. See `docs/how-to/query-timeout.md`.
+- **A security guide**, `docs/concepts/security.md`: what the board protects and what it leaves to you, the steps to harden a
+  deployment, and answers to a security review's usual questions.
+- **Secrets from files.** `${file:/run/secrets/name}` reads a mounted file wherever `${VAR}` reads a variable: databases,
+  APIs and alert channels. A changed file applies from the next query. See `docs/concepts/datasources.md`.
+- **`owner`, `tags` and `deprecated` on a report.** The page shows the first two under the title, the sidebar filters the
+  reports by tag, and a deprecated report shows a warning, with what to use instead, and goes last in the list. See
+  `docs/concepts/reports.md`. A file that already had one of these keys for another tool now shows it, and does not load
+  when it is of another type (`tags: finance` in place of `tags: [finance]`).
+- A page says what an upgrade within 1.x never breaks, what it may change, and what past versions did break: see
+  `docs/reference/compatibility.md`. Tests hold each version to it, on the example reports of the released ones.
+- An example runs several replicas on Kubernetes, `examples/kubernetes`: sticky sessions, health checks, read-only file
+  system, secrets. See `docs/how-to/kubernetes.md`, which says what a reader sees when a replica stops. CI proves on two
+  replicas behind a proxy that a reader who reconnects keeps their session.
+- A page says how many readers one replica holds, as measured: response times, CPU and memory from 1 to 60 readers. See
+  `docs/reference/load.md`; `tests/load/load.py` measures it on your machine.
+- **Each release can be verified.** The wheel, the source archive, the executables and the container image carry a signed
+  proof of the workflow that built them, and a list of their components (CycloneDX, SPDX) for vulnerability scanners. See
+  `docs/how-to/verify-release.md`. The wheel and the source archive are attached to the GitHub release again.
+
+### Fixed
+- A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is
+  made taller when they do not fit, scrolling in its place. Past 200 bars it keeps its height and leaves labels out.
+- After the database server closed idle connections (a restart, a timeout, a firewall), the next queries failed with
+  "terminating connection" or "Can't reconnect". A connection is now checked before it is used again, on PostgreSQL, MySQL,
+  MariaDB, Oracle and SQL Server: one more round trip a query. A query cut while it runs still fails, and is not run twice.
+
+### Security
+- The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
 
 ## 1.10.0 (2026-12-30)
 

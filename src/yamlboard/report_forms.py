@@ -247,10 +247,10 @@ def tab_of(problem: str, fields_changed: bool = False) -> str:
 def view_words(report: Report) -> str:
     """The view the report opens on, in one line."""
     v, title = report.view, lambda n: report.field_map[n].title if n in report.field_map else n
-    parts = [f"**{chart_name(v.chart)}**" if v.rows else "**No chart**",
+    parts = [f"**{chart_name(v.chart)}**" if v.charted else "**No chart**",
              " and ".join(measure_label(report, m) for m in q.view_measures(report))]
-    parts += [f"by {title(v.rows[0])}"] if v.rows else []
-    parts += [f"split by {title(v.columns[0])}"] if v.columns else []
+    parts += [f"by {title(v.rows[0])}"] if v.rows and not v.chart.cards else []
+    parts += [f"split by {title(v.columns[0])}"] if v.columns and not v.chart.cards else []
     parts += [f"{len(v.filters)} filter" + "s" * (len(v.filters) > 1)] if v.filters else []
     return " · ".join(parts)
 

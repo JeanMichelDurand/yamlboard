@@ -1,0 +1,12 @@
+{
+"rls/regional_sales": {
+"parameters": {},
+"fields": {
+"order_date": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": ["month"], "measures": []},
+"region": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"product": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"amount": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["order_date", "region", "sum_amount"]
+}
+}

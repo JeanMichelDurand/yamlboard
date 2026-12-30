@@ -1,0 +1,41 @@
+# One row per database. HEAVY on a server with hundreds of thousands of tables: pg_database_size looks at every file.
+id: pg_databases
+title: Databases
+description: Size, cache hit ratio, connections, deadlocks and temporary files, for each database of the server
+rights: [dba]
+sql: |
+  select d.datname as database_name,
+    round(cast(pg_database_size(d.oid) as numeric) / 1048576, 1) as size_mb,
+    s.numbackends as sessions,
+    round(100.0 * s.blks_hit / nullif(s.blks_hit + s.blks_read, 0), 2) as cache_hit_percent,
+    s.blks_read as blocks_read,
+    s.xact_commit as commits,
+    s.xact_rollback as rollbacks,
+    s.deadlocks,
+    s.temp_files,
+    round(cast(s.temp_bytes as numeric) / 1048576, 1) as temp_mb,
+    s.stats_reset at time zone 'UTC' as counted_since
+  from pg_database d
+  left join pg_stat_database s on s.datid = d.oid
+  where not d.datistemplate and d.datallowconn
+result_columns:
+  - {name: database_name, label: Database, filterable: true, groupable: true}
+  - {name: size_mb, label: Size (MB), type: number, filterable: true, measures: [sum]}
+  - {name: sessions, label: Sessions now, type: integer, filterable: true, measures: [sum]}
+  - {name: cache_hit_percent, label: Cache hit ratio (%), type: number, filterable: true, measures: [min]}
+  - {name: blocks_read, label: Blocks read, type: integer, measures: [sum]}
+  - {name: commits, label: Commits, type: integer, measures: [sum]}
+  - {name: rollbacks, label: Rollbacks, type: integer, measures: [sum]}
+  - {name: deadlocks, label: Deadlocks, type: integer, filterable: true, measures: [sum]}
+  - {name: temp_files, label: Temporary files, type: integer, measures: [sum]}
+  - {name: temp_mb, label: Written to temporary files (MB), type: number, measures: [sum]}
+  - {name: counted_since, label: Counters last reset, type: timestamp}
+view:
+  rows: [database_name]
+  measures: [{field: size_mb, aggregation: sum}]
+  chart: bar
+readme: |
+  <p>Everything but the size and the sessions is a total since the counters were last reset (an empty date: never). PostgreSQL
+  keeps no history of the size: to see growth, export this report every day (<code>yamlboard export</code>).</p>
+  <p><b>Cache hit ratio</b>: blocks found in PostgreSQL's own cache. A block it asks the system for can still come from
+  memory. Low on a reporting database is normal; a sudden fall on a busy one is worth a look.</p>

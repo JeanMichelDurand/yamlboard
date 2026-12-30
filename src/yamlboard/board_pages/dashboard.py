@@ -36,8 +36,11 @@ from yamlboard import (
     drafts,
     editing,
     gantt,
+    graphs,
+    kpi,
     logs,
     maps,
+    report_state,
     settings,
     times,
 )
@@ -60,6 +63,7 @@ from yamlboard.dashboards import Cell, Dashboard, DashboardError, Plan, Settings
 from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when
 from yamlboard.schema import ChartType, Grain, Report
+from yamlboard.sort_table import NumberFormat
 from yamlboard.sources import dialect_at
 
 UPLOADED = "\0opened"  # the option of a dashboard opened from the reader's disk; no file is named so
@@ -69,7 +73,8 @@ CUSTOM = settings.CUSTOM
 HEIGHT_STEPS = (150, 200, 250, 320, 400, 500, 600, 800, 1000, 1200)  # within dashboards.HEIGHTS
 VALUES_LIMIT = 500  # the values a variable offers, from each report that has its field
 CHART_NAMES = {ChartType.COLUMN_STACKED: "Stacked column", ChartType.BAR_STACKED: "Stacked bar",
-               ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar"}
+               ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar",
+               ChartType.KPI: "KPI cards"}
 
 
 UNSET = "\0unset"  # a choice left to the next level down: a selectbox shows a None option as no choice at all
@@ -201,7 +206,7 @@ def title_of(c: Cell) -> str:
 
 
 def view_flag(c: Cell, report: Report, name: str) -> bool:
-    """A cell's hide_partial or trim_empty before its own settings: the dashboard's, else its view's."""
+    """One of a cell's ``dashboards.FLAGS`` before its own settings: the dashboard's, else its view's."""
     shared = getattr(dashboard.settings, name)
     if shared is not None:
         return shared
@@ -251,7 +256,7 @@ def init() -> None:
         state.setdefault(k + "grain", own.grain or UNSET)
         state.setdefault(k + "chart", own.chart or UNSET)
         if (report := cell_report(c)) is not None:
-            for flag in ("hide_partial", "trim_empty"):
+            for flag in dashboards.FLAGS:
                 mine = getattr(own, flag)
                 state.setdefault(k + flag, view_flag(c, report, flag) if mine is None else mine)
 
@@ -265,7 +270,7 @@ def shared() -> Settings:
     """The dashboard's settings as the page shows them."""
     period = unset(state[P + "period"])
     return Settings(period, dates_of(P + "dates") if period == CUSTOM else None, unset(state[P + "grain"]),
-                    *(getattr(dashboard.settings, k) for k in ("chart", "hide_partial", "trim_empty")))
+                    *(getattr(dashboard.settings, k) for k in ("chart", *dashboards.FLAGS)))
 
 
 def own(c: Cell) -> Settings:
@@ -275,12 +280,12 @@ def own(c: Cell) -> Settings:
         return c.settings
     k = P + f"c{c.key}:"
     period = unset(state.get(k + "period", UNSET))
-    flags = {f: getattr(c.settings, f) for f in ("hide_partial", "trim_empty")}
+    flags = {f: getattr(c.settings, f) for f in dashboards.FLAGS}
     for f, mine in flags.items():
         if (v := state.get(k + f)) is not None and v != mine:
             flags[f] = None if v == view_flag(c, report, f) else v
     return Settings(period, dates_of(k + "dates") if period == CUSTOM else None, unset(state.get(k + "grain", UNSET)),
-                    unset(state.get(k + "chart", UNSET)), flags.get("hide_partial"), flags.get("trim_empty"))
+                    unset(state.get(k + "chart", UNSET)), **flags)
 
 
 def variables() -> list[Variable]:
@@ -480,8 +485,8 @@ def arrange() -> None:
     """The editor, and what the reader did in it since the last run into the page's state."""
     cards = [dashboard_editor.Card(str(c.key), title_of(c), kind_of(c, r) if (r := cell_report(c)) else "", c.width,
                                    c.height, note=twin(r) if r else "") for c in layout()]
-    offered = [dashboard_editor.Card(f"report:{r.id}", r.title, r.view.chart.value if r.view.rows else "", note=twin(r))
-               for r in sorted(ws.reports.values(), key=lambda r: r.title.casefold()) if r.active]
+    offered = [dashboard_editor.Card(f"report:{r.id}", r.title, r.view.chart.value if r.view.charted else "", note=twin(r))
+               for r in sorted(ws.reports.values(), key=lambda r: (bool(r.deprecated), r.title.casefold())) if r.active]
     picked = state.get(P + "selected")
     given = dashboard_editor.Layout(state[P + "columns"], tuple(cards), state[P + "height"],
                                     None if picked is None else str(picked))
@@ -489,7 +494,7 @@ def arrange() -> None:
     if changed is None:
         return
     keys = {str(k): k for k in by_key}
-    added = {c.key: {"report": c.source.removeprefix("report:")} for c in changed.cards if c.key not in keys}
+    added = {c.key: dashboards.new_cell(ws.reports[c.source.removeprefix("report:")]) for c in changed.cards if c.key not in keys}
     state[P + "added"] = {**state.get(P + "added", {}), **added}
     state[P + "layout"] = [[keys.get(c.key, c.key), c.width, c.height or state[P + "height"]] for c in changed.cards]
     state[P + "selected"] = keys.get(changed.selected, changed.selected)
@@ -512,7 +517,7 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
             st.date_input("From – to (UTC)", key=k + "dates", **KEEP)
     offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
     grains = sorted(offered_grains, key=list(Grain).index)
-    if grains and plan.mode != "Gantt":  # its bars run from day to day
+    if grains and plan.mode not in ("Gantt", "Graph"):  # its bars run from day to day; links have no date
         if (now := state.get(k + "grain")) not in (UNSET, *grains):
             if now == cell.settings.grain:
                 grains = [*grains, now]
@@ -520,16 +525,18 @@ def tune(cell: Cell, report: Report, plan: Plan) -> None:
                 state[k + "grain"] = UNSET
         st.selectbox("Grain", [UNSET, *grains], key=k + "grain", **KEEP,
                      format_func=lambda g: grain_name(g, "The dashboard's"))
-    if plan.mode == "Chart":  # a map or a schedule has no periods to trim
+    if plan.mode == "Chart" and not plan.kind.cards:  # a map, a schedule or a KPI card has no periods to trim
         st.toggle("Hide partial periods", key=k + "hide_partial", **KEEP,
                   help="Leaves out the periods the result holds only part of: the first and the last, mostly.")
         st.toggle("Trim empty periods", key=k + "trim_empty", **KEEP,
                   help="The time axis runs from the first period with data to the last.")
+        if charts.can_sort(report, plan.kind, plan.row):
+            st.toggle("Sort by value", key=k + "sort_by_value", **KEEP, help="The highest first, by the first measure.")
 
     def clear() -> None:  # not popped: the page would put the file's own settings back
         for name in ("period", "grain", "chart"):
             state[k + name] = UNSET
-        for flag in ("hide_partial", "trim_empty"):
+        for flag in dashboards.FLAGS:
             state[k + flag] = view_flag(cell, report, flag)
 
     st.button("Back to the dashboard's", icon=":material/restart_alt:", key=k + "clear", type="tertiary", on_click=clear)
@@ -564,7 +571,8 @@ def chart_settings(cell: Cell) -> None:
         state[k + "e:title"] = cell.title or ""
         st.text_input("Title", key=k + "e:title", on_change=change_title, args=(cell, k + "e:title"),
                       placeholder=report.title)
-        modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else [])]
+        modes = ["Chart", *(["Map"] if report.map else []), *(["Gantt"] if report.gantt else []),
+                 *(["Graph"] if report.graph else [])]
         if len(modes) > 1:
             state[k + "e:views"] = plan.mode
             st.segmented_control("Show", modes, key=k + "e:views", on_change=change_view, args=(cell, "views", k + "e:views"))
@@ -588,7 +596,9 @@ def chart_settings(cell: Cell) -> None:
             st.multiselect("Values", list(offered), key=k + "e:measures", on_change=change_view,
                            args=(cell, "measures", k + "e:measures"), format_func=lambda a: measure_label(report, offered[a]),
                            help="A pie or a donut shows the first one.")
-        if plan.mode == "Chart":
+        if plan.mode == "Chart" and plan.kind.cards:
+            st.caption("One number per value, over the whole period, and its change since the period before.")
+        elif plan.mode == "Chart":
             pick("Group by", "row", plan.row, [f.name for f in report.fields if f.groupable_rows], "Nothing: the total")
             alone = plan.kind.one_dimension or len(plan.measures) > 1
             pick("Split by", "column", plan.column,
@@ -699,6 +709,7 @@ if draft:
 def open_in_board(report: Report, keys: dict) -> None:
     """The cell's view on the Reports page, as an opened view: chart, grouping, filters, colours, period."""
     state.update(settings.over_page(settings.given_by_author(keys, report), [report]))
+    report_state.opened(report.id)
     state["report"] = report.id
     # The Reports page's own URL: without query_params, switch_page clears them all, and raises on the bound `dashboard`
     st.switch_page(REPORT_PAGE, query_params={"report": report.id})
@@ -721,6 +732,8 @@ class Pending:
     dashboard: str  # its label, for the run log
     width: int = charts.LEGEND_WIDTH  # pixels its legend may take (see ``charts.fit_legend``)
     key: int = 0  # the cell's, which names its map across reruns
+    line: DeltaGenerator | None = None  # the caption under its title, which reads ``said``
+    said: str = ""
 
 
 def frame(cell: Cell) -> Pending | None:
@@ -750,8 +763,12 @@ def frame(cell: Cell) -> Pending | None:
     day = times.frozen()
     period = f"{plan.period} to {day}" if plan.period in {v[0] for v in times.PERIODS.values()} and day else plan.period
     filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
-    text.caption(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x))
+    said = " · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x)
+    line = text.empty()  # written again with when its rows were read, once they are there (``draw``)
+    line.caption(said)
     icons = header.container(horizontal=True, width="content", gap="small")
+    if report.deprecated:
+        icons.badge("deprecated", icon=":material/warning:", color="orange", help=report.deprecation)
     if plan.skipped:
         icons.badge(f"{len(plan.skipped)} skipped", icon=":material/warning:", color="orange",
                     help="Skipped, the report no longer allows it:\n" + "\n".join(f"- {s}" for s in plan.skipped))
@@ -770,7 +787,7 @@ def frame(cell: Cell) -> Pending | None:
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
     return Pending(slot, report, plan, params, q.place(report, ws.url(report), params), cell.height, dashboard.label,
-                   cell_px, cell.key)
+                   cell_px, cell.key, line, said)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -784,12 +801,19 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> t
         dialect = dialect_at(p.place)
         if p.plan.mode == "Map":
             return map_result(p, dialect, cmap)
+        if p.plan.mode == "Graph":
+            stmt = q.graph_edges(p.report, dialect, p.params, p.plan.filters, next(iter(p.plan.measures), None), columns_map=cmap)
+            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
         if p.plan.mode == "Gantt":
             stmt = q.gantt_rows(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
             return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns, p.plan.shown,
                            limit=q.MAX_GROUPS + 1, columns_map=cmap)
         df = fetch(p.place, stmt.sql, stmt.binds, p.report.cache)
+        if p.plan.kind.cards:
+            return df, {"was": kpi.compare(
+                p.report, dialect, ws.url(p.report), p.params, p.plan.filters, p.plan.shown, cmap,
+                lambda at, s: fetch(at, s.sql, s.binds, p.report.cache), DB_ERRORS)}
         spans = {}
         if p.plan.hide_partial:
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
@@ -849,6 +873,27 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
         st.caption(said)
 
 
+def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
+    """The links, as many as the cell shows large enough to read."""
+    if not len(edges):  # nobody waits for nobody: no fault, and nothing to frame
+        st.markdown(":material/check_circle: No links to show.")
+        return
+    m, rid = next(iter(p.plan.measures), q.Measure()), p.report.id
+    kept = {k: p.plan.keys.get(f"{rid}:graph_{k}") for k in ("wrap", "decimals", "number_style")}  # the saved view's
+    number = NumberFormat(NumberFormat.decimals if kept["decimals"] is None else kept["decimals"],
+                          kept["number_style"] or NumberFormat.style)
+    graph = p.report.graph if kept["wrap"] is None else p.report.graph.model_copy(update={"wrap": kept["wrap"] or None})
+    weighted = graphs.weighted(edges, m)
+    shown, graph = graphs.readable(edges.head(q.MAX_EDGES), graph, (p.width / 96, (p.height - graphs.CAPTION) / 96),
+                                   graphs.link_texts(edges.head(q.MAX_EDGES), weighted, number))
+    kinds = graphs.report_kinds(shown, p.report, p.plan.colors)
+    st.graphviz_chart(graphs.dot(shown, graph, kinds, weighted, number), width="stretch", height=p.height - graphs.CAPTION)
+    found = f"more than {q.MAX_EDGES:,}" if len(edges) > q.MAX_EDGES else f"{len(edges):,}"
+    left = f"The {len(shown):,} heaviest of {found} links: open the report for the rest." if len(shown) < len(edges) else ""
+    if said := " · ".join(x for x in (graphs.legend_html(kinds), left) if x):
+        st.caption(said, unsafe_allow_html=True)
+
+
 def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     """The cell's chart in its slot, or the error its query met; the field it colours by and its values, when
     the dashboard can colour them (not a single series)."""
@@ -861,8 +906,13 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     except DB_ERRORS as e:
         db_error(e)
         return None
+    if p.line is not None and (read := times.as_of(df.attrs.get("read_at"))):
+        p.line.caption(f"{p.said} · {read}")
     if plan.mode == "Map":
         draw_map(p, df, spans)
+        return None
+    if plan.mode == "Graph":
+        draw_graph(p, df)
         return None
     if plan.mode == "Gantt":
         draw_gantt(p, df)
@@ -873,6 +923,10 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
         st.caption(f":material/warning: The first {q.MAX_GROUPS:,} groups only: pick a coarser grain.")
     df = df.head(q.MAX_GROUPS)
     df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown})
+    if plan.kind.cards:
+        with st.container(height=p.height, border=False):
+            kpi.show(report, plan.shown, kpi.values(df, plan.shown), spans["was"], plan.fmt)
+        return None
     if not rows:
         if columns:
             st.info("This view has no row group: no chart.", icon=":material/bar_chart:")

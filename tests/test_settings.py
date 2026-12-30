@@ -142,12 +142,13 @@ def test_hide_partial_round_trips_and_a_bad_one_is_skipped(reports):
     assert not keys and len(skipped) == 1
 
 
-def test_trim_empty_round_trips_and_a_bad_one_is_skipped(reports):
-    doc = settings.export({"sales:trim_empty": True}, reports)
-    assert doc["reports"]["sales"] == {"trim_empty": True}
+@pytest.mark.parametrize("flag", ["trim_empty", "sort_by_value"])
+def test_a_chart_flag_round_trips_and_a_bad_one_is_skipped(reports, flag):
+    doc = settings.export({f"sales:{flag}": True}, reports)
+    assert doc["reports"]["sales"] == {flag: True}
     keys, skipped = settings.restore(settings.dumps(doc), reports)
-    assert keys == {"sales:trim_empty": True} and not skipped
-    bad = {"yamlboard_settings": 1, "reports": {"sales": {"trim_empty": 1}}}
+    assert keys == {f"sales:{flag}": True} and not skipped
+    bad = {"yamlboard_settings": 1, "reports": {"sales": {flag: 1}}}
     keys, skipped = settings.restore(json.dumps(bad), reports)
     assert not keys and len(skipped) == 1
 

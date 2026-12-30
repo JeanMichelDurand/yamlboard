@@ -274,7 +274,7 @@ def test_hide_partial_periods(app):
     before = int(groups().split()[0].replace(",", ""))
     box.check().run()
     assert not app.exception and not app.error
-    hidden = int(groups().split(" · ")[-1].split()[0])             # this week is not over: at least one
+    hidden = int(groups().split(" · ")[-2].split()[0])  # before when it was read. This week is not over: at least one
     assert hidden >= 1 and int(groups().split()[0].replace(",", "")) == before - hidden
     app.selectbox(key="sales:row").set_value("region").run()
     assert not app.exception and not [c for c in app.checkbox if c.key == "sales:hide_partial"]  # no date grain: no box
@@ -420,6 +420,17 @@ def test_the_chart_format_puts_a_measure_on_the_secondary_axis(app):
     assert spec["resolve"] == {"scale": {"y": "independent"}}
     assert [layer["mark"]["type"] for layer in spec["layer"]] == ["line", "line"]   # the chart is a line too
 
+
+
+def test_sort_by_value_is_offered_for_bars_of_a_category(app):
+    app.run()
+    assert "sales:sort_by_value" not in [c.key for c in app.checkbox]   # columns by month: dates keep their order
+    app.session_state["sales:row"], app.session_state["sales:col"] = "region", None
+    app.session_state["sales:chart"] = ChartType.BAR
+    app.run()
+    app.checkbox(key="sales:sort_by_value").check().run()
+    assert not app.exception and not app.error
+    assert len(json.loads(charts_of(app)[0].proto.spec)["encoding"]["y"]["scale"]["domain"]) == 4
 
 
 def test_trim_empty_periods_is_a_chart_format_option(app):

@@ -19,9 +19,9 @@ from urllib.parse import urlsplit
 import pandas as pd
 import streamlit as st
 
-from yamlboard import access, audit, logs, uploads
+from yamlboard import access, audit, logs, store, uploads
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, error_text, run
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
 from yamlboard.schema import CACHE_TTL, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
@@ -87,6 +87,8 @@ def hidden_reports() -> set[str]:
 
 
 RIGHTS = "yb:rights"  # the signed-in reader's rights; absent: the board has no access control
+PERSON = "yb:person"  # who signed in, for the storage (store.Person); absent: nobody
+VISITED = "yb:visited"  # the storage knows that this session's reader came
 GATED = "yb:gated"  # in the session of a page that ``gate`` guards: ``recheck`` checks it
 READER = "yb:reader"  # the signed-in reader's values (access.yml `reader`), name -> tuple; absent: nobody signed in
 
@@ -265,6 +267,42 @@ def rights_without_access(folder: Path) -> list[str]:
     return sorted(r.id for r in _every(folder).reports.values() if r.rights)
 
 
+def person() -> store.Person:
+    """Who ``gate`` signed in, as the storage knows them; ``store.NOBODY`` without a sign-in."""
+    return st.session_state.get(PERSON, store.NOBODY)
+
+
+def storage() -> store.Store | None:
+    """What keeps each person's report settings (``yamlboard run --store``). None without it, without a sign-in, or for
+    a sign-in no store could tell apart: the browser keeps them then, as before."""
+    who = person()
+    if not who.known or not os.environ.get("YAMLBOARD_STORE", "").strip():
+        return None
+    from yamlboard import store_pg
+
+    try:
+        store.storable(who)
+    except store.Refused:
+        return None
+    return store_pg.from_env()
+
+
+def _visit() -> None:
+    """Once a session: the storage keeps the date, to forget who no longer comes."""
+    if st.session_state.get(VISITED) == person() or (kept := storage()) is None:
+        return
+    try:
+        kept.visit(person())
+    except store.StoreError:
+        return  # the next run tries again; the page says what is not kept
+    st.session_state[VISITED] = person()
+
+
+def _signed_out() -> None:
+    for key in (RIGHTS, READER, PERSON):
+        st.session_state.pop(key, None)
+
+
 def gate() -> None:
     """``_gate``, then its record in the audit trail; one that cannot be written stops the page."""
     try:
@@ -287,8 +325,7 @@ def _gate() -> None:
         st.error(f"The board's access rules do not load, so it shows nothing. {e}", icon=":material/lock:")
         st.stop()
     if rules is None:
-        st.session_state.pop(RIGHTS, None)
-        st.session_state.pop(READER, None)
+        _signed_out()
         if folder is not None and (named := reader_without_access(folder)):
             st.sidebar.warning(f"{len(named)} report(s) show each signed-in reader their own rows, but the folder has "
                                f"no `{access.ACCESS_FILE}`: nobody signs in, so they are not offered "
@@ -314,20 +351,20 @@ def _gate() -> None:
         st.stop()
     signed = claims()
     if signed is None:
-        st.session_state.pop(RIGHTS, None)
-        st.session_state.pop(READER, None)
+        _signed_out()
         _sign_in(rules)
         st.stop()
     who = rules.reader(signed)
     if why := rules.refusal(who):
-        st.session_state.pop(RIGHTS, None)
-        st.session_state.pop(READER, None)
+        _signed_out()
         audited("sign_in", "refused", reason=rules.refusal_code(who), **audit.reader(signed, who.email))
         st.warning(f"Signed in as {who.name or 'an unknown account'}, but {why}.", icon=":material/block:")
         st.button("Sign out", on_click=_sign_out, icon=":material/logout:")
         st.stop()
     st.session_state[RIGHTS] = rules.rights_of(who)
     st.session_state[READER] = rules.reader_values(who)
+    st.session_state[PERSON] = store.Person(str(signed.get("iss") or ""), str(signed.get("sub") or ""), who.email, who.name)
+    _visit()
     with st.sidebar:
         row = st.container(horizontal=True, vertical_alignment="center")
         row.caption(who.name)
@@ -539,7 +576,7 @@ def auto_refresh(key: str, every: float | None) -> None:
 def db_error(e: Exception) -> None:
     """The driver's message and the run in the log, not a traceback quoting the SQL to the report's readers."""
     run_id = getattr(e, "run_id", None)
-    st.error(f"The database could not run this report: {error_text(e)}"
+    st.error(f"The database could not run this report: {reader_text(e)}"
              + (f"\n\nRun `{run_id}` in the log." if run_id else ""), icon=":material/error:")
 
 

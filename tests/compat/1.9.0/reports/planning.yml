@@ -1,0 +1,33 @@
+# The Gantt view: a `gantt` section names the fields that start, end and name a bar. The SQL fakes a project's tasks
+# around today in DuckDB, so the example runs anywhere; a task with no end yet is still going on.
+id: planning
+title: Project planning
+description: Each task against its plan
+sql: |
+  select task, team, status,
+         current_date + planned_from as planned_start, current_date + planned_to as planned_end,
+         current_date + begun as start_date, current_date + done as end_date
+  from (values
+    ('Scoping',        'Product', 'Done',        -40, -33, -40, -32),
+    ('Data model',     'Data',    'Done',        -32, -22, -31, -18),
+    ('Import of logs', 'Data',    'Done',        -21, -10, -17,  -5),
+    ('Reports',        'Web',     'In progress', -12,   2,  -8, null),
+    ('Alerts',         'Web',     'In progress',  -4,   6,  -3, null),
+    ('Security review','Product', 'To do',         4,   9, null, null),
+    ('Training',       'Product', 'To do',        10,  14, null, null)
+  ) t(task, team, status, planned_from, planned_to, begun, done)
+result_columns:
+  - {name: task, label: Task, filterable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: status, label: Status, filterable: true, groupable: true, colors: {Done: "#1BAF7A", In progress: "#2A78D6", To do: "#EDA100"}}
+  - {name: planned_start, label: Planned start, type: date, filterable: true}
+  - {name: planned_end, label: Planned end, type: date, filterable: true}
+  - {name: start_date, label: Start, type: date, filterable: true}
+  - {name: end_date, label: End, type: date, filterable: true}
+gantt:
+  start: start_date
+  end: end_date
+  label: task
+  color: status
+  planned_start: planned_start
+  planned_end: planned_end

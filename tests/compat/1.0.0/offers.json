@@ -1,0 +1,84 @@
+{
+"reports/ash-activity": {
+"parameters": {
+"datedeb": ["date", true],
+"datefin": ["date", true]
+},
+"fields": {
+"sample_time_utc": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["hour", "minute", "day"], "measures": []},
+"wait_class": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"event": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"top_level_sql_id": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"sql_id": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"sql_plan_hash_value": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"machine": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"program": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"sql_text": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": ["sample_time_utc", "wait_class", "count"]
+},
+"reports/duckdb-catalog": {
+"parameters": {},
+"fields": {
+"table_catalog": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"table_schema": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count_distinct"]},
+"table_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"column_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": [], "measures": []},
+"ordinal_position": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"data_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"is_nullable": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []}
+},
+"view": null
+},
+"reports/app-log": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"time": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": ["hour", "minute", "day"], "measures": []},
+"level": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"logger": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"duration_ms": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["avg", "median", "max"]},
+"message": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": [], "measures": []}
+},
+"view": ["time", "level", "count"]
+},
+"reports/pg-activity": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"sample_time_utc": {"type": "timestamp", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["hour", "minute", "day"], "measures": []},
+"wait_event_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"wait_event": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"queryid": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"cmdtype": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"datname": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"usename": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"application_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"client_addr": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"backend_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"query": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []}
+},
+"view": ["sample_time_utc", "wait_event_type", "count"]
+},
+"reports/sales": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"order_date": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": ["day", "week", "month", "quarter", "year"], "measures": []},
+"region": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"product": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"channel": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"quantity": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "avg", "min", "max"]},
+"amount": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "avg", "median", "max"]},
+"order_id": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]}
+},
+"view": ["order_date", "region", "sum_amount"]
+}
+}

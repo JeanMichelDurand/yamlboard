@@ -35,6 +35,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.ParamRule, "rules[]", "rules"),
     (schema.DataTest, "tests[]", "tests"),
     (schema.RowCount, "tests[].row_count", "rowcount"),
+    (schema.AsReader, "tests[].reader", "asreader"),
     (schema.FieldDef, "result_columns[]", "result_columns"),
     (schema.AggregationDef, "aggregations.NAME", "aggregation-functions"),
     (schema.Alert, "alerts[]", "alerts"),
@@ -45,6 +46,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.ViewFilter, "view.filters[]", "viewfilters"),
     (schema.AxisDef, "view.axes.primary, view.axes.secondary", "viewaxes"),
     (schema.ShareDef, "view.share", "viewshare"),
+    (schema.KpiDef, "view.kpi", "viewkpi"),
     (schema.MapDef, "map", "map"),
     (schema.GraphDef, "graph", "graph"),
     (schema.GanttDef, "gantt", "gantt"),
@@ -71,6 +73,8 @@ ENUMS: tuple[tuple[type[Enum], str, str], ...] = (
     (schema.Empty, "Empty cells", "empty-cells"),
     (schema.AxisSide, "Axis sides", "axis-sides"),
     (schema.Units, "Units", "units"),
+    (schema.Compare, "KPI comparisons", "kpi-comparisons"),
+    (schema.Good, "Good ways", "good-ways"),
 )
 _ENUM_LINKS = {e: f"one of [{title.lower()}](#{anchor})" for e, title, anchor in ENUMS}
 _NAMES = {schema.CustomAggregation: "a name of [`aggregations`](#aggregation-functions)"}

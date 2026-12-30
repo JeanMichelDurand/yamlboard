@@ -1,0 +1,31 @@
+# Two replicas of the image behind Traefik, for tests/test_replicas.py: each hardened as in examples/kubernetes.
+#   docker build -t yamlboard:test . && docker compose -f tests/replicas/compose.yml up -d --wait
+#   YAMLBOARD_TEST_REPLICAS_URL=http://127.0.0.1:8600 uv run pytest tests/test_replicas.py
+x-board: &board
+  image: ${YAMLBOARD_TEST_IMAGE:-yamlboard:test}
+  read_only: true
+  user: "10001:10001"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+  environment:
+    YAMLBOARD_LOG_DIR: "-"
+  volumes:
+    - ../../examples/kubernetes/reports:/reports:ro
+  healthcheck: {interval: 2s, start_period: 60s}
+
+services:
+  a:
+    <<: *board
+    ports: ["127.0.0.1:8602:8501"]
+  b:
+    <<: *board
+    ports: ["127.0.0.1:8603:8501"]
+  proxy:
+    image: traefik:v3.8.3
+    command: --entrypoints.sticky.address=:8600 --entrypoints.any.address=:8601 --providers.file.filename=/routes.yml
+    ports: ["127.0.0.1:8600:8600", "127.0.0.1:8601:8601"]
+    volumes: ["./routes.yml:/routes.yml:ro"]
+    depends_on:
+      a: {condition: service_healthy}
+      b: {condition: service_healthy}

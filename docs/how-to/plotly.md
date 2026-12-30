@@ -25,6 +25,7 @@ their own engines.
 |---|---|---|
 | Columns and bars: side by side, stacked, 100% | Yes | Yes |
 | Lines, areas, pies, donuts | Yes | Yes |
+| [KPI cards](../concepts/views.md#kpi-cards) | Yes, drawn by neither | Yes, the same |
 | Gantt charts, with the plan and now | Yes | Yes |
 | Several measures, each a column, a line or an area, on two axes | Yes | Yes |
 | A share line over columns | Yes | Yes |
