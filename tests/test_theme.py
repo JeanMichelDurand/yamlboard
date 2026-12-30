@@ -153,7 +153,18 @@ def inner(text):
     (r"<style>@\69mport 'a.css';</style>", "escaped"), ("<style>@IMPORT 'a.css';</style>", "outside"),
     ("<style>/* x */ a { fill: url( 'https://example.com/a' ) }</style>", "outside"),
     ("<style>a { fill: url('https://example.com/a }</style>", "broken"), ("<style>a { fill: url(data:text/html,x) }</style>", "outside"),
-    ("<style>a { width: expression(x) }</style>", "expression"), ("<style>@keyframes a { to { x: 1 } }</style>", "a rule"),
+    ("<style>a { width: expression(x) }</style>", "expression"),
+    # A comment within a string is none: what follows it is read, by a browser too.
+    ("""<style>a{font-family:"/*"} rect{fill:url(https://example.com/1)} b{font-family:"*/"}</style>""", "outside"),
+    ("""<rect style="font-family:'/*'; fill:url(https://example.com/1); font:'*/'"/>""", "outside"),
+    ("""<rect style="fill:/*'*/url(https://example.com/1)/*'*/"/>""", "outside"),
+    ("<style>a{}<g/>@import 'https://example.com/3';</style>", "holds an element"),
+    ("<style>a { fill: url(#a) } /* never closed</style>", "does not end"), ("<style>a { fill: url(#a); font-family: 'x }</style>", "does not end"),
+    ("<style>a { fill: local(x) }</style>", "local"), ("<style>a { fill: url(data:font/woff2;base64,eA==) }</style>", "outside"),
+    ("<style>@font-face { src: url(https://example.com/a.woff2) format('woff2') }</style>", "outside"),
+    ("<style>@font-face { font-family: a } a { fill: url(data:application/octet-stream;base64,eA==) }</style>", "outside"),
+    ("<style>a { fill: linear-gradient(red, blue) }</style>", "linear-gradient"),
+    ('<g id="a"><use href="#a"/></g>', "drawn with itself"), ("<style>@keyframes a { to { x: 1 } }</style>", "a rule"),
 ])
 def test_an_svg_that_does_more_than_draw_is_refused(write, tmp_path, text, why):
     path = write("logo: logo.svg")
@@ -161,6 +172,45 @@ def test_an_svg_that_does_more_than_draw_is_refused(write, tmp_path, text, why):
     with pytest.raises(theme.ThemeError) as e:
         theme.load(path)
     assert why in str(e.value) and "logo.svg" in str(e.value)
+
+
+@pytest.mark.parametrize(("text", "kept"), [
+    ('<text>Acme <x:a xmlns:x="urn:x">not shown</x:a>Corp</text>', ">Acme Corp</text>"),
+    ('<text><x:a xmlns:x="urn:x"/>Acme<tspan>Corp</tspan><x:a xmlns:x="urn:x"/> SA</text>', ">Acme<tspan>Corp</tspan> SA</text>"),
+    ('<rect transform-origin="4 4" transform="rotate(45)"/>', 'transform-origin="4 4"'),
+    ('<switch><g requiredExtensions="urn:none"/><g/></switch>', 'requiredExtensions="urn:none"'),
+    ("<style>@font-face { font-family: a; src: local('A'), url(data:application/octet-stream;base64,eA==) format('woff2') }</style>", "octet-stream"),
+    ("<style>g:nth-child(2) > :is(rect, path):not(.a) { fill: red }</style>", ":nth-child(2)"),
+    ("<style>/* it's a comment */ a { fill: url( '#g' ) }</style>", "url( '#g' )"),
+    ('<use href=""/><image xlink:href=" "/>', "<use /><image />")])
+def test_an_ordinary_svg_keeps_what_it_draws(write, tmp_path, text, kept):
+    path = write("logo: logo.svg")
+    (tmp_path / "logo.svg").write_bytes(inner(text))
+    assert kept in theme.load(path).logo_of("light")
+
+
+def test_a_logo_never_keeps_the_board_or_a_browser_busy(write, tmp_path):
+    path = write("logo: logo.svg")
+
+    def refused(data):
+        (tmp_path / "logo.svg").write_bytes(data)
+        started = time.monotonic()
+        with pytest.raises(theme.ThemeError) as e:
+            theme.load(path)
+        assert time.monotonic() - started < 5  # 12 s for the first, before
+        return str(e.value)
+
+    assert "broken url" in refused(inner("<style>" + "url(" + " " * 500_000 + "</style>"))
+    assert "broken url" in refused(inner("<style>" + ("url(" + " " * 2_000) * 100 + "</style>"))
+    assert "does not end" in refused(inner("<style>(" + "a" * 500_000 + "/*" * 100_000 + "</style>"))
+    assert "over 2,000,000" in refused(inner(" " * 2_000_000))
+    copies = '<g id="a0"><rect/></g>' + "".join(f'<g id="a{n}">' + f'<use href="#a{n - 1}"/>' * 10 + "</g>" for n in range(1, 10))
+    assert "more than 100,000 shapes" in refused(inner(copies))
+    patterns = '<pattern id="a0"><rect/></pattern>' + "".join(
+        f'<pattern id="a{n}">' + f'<rect style="fill:url(#a{n - 1})"/>' * 10 + "</pattern>" for n in range(1, 10))
+    assert "more than 100,000 shapes" in refused(inner(patterns))
+    (tmp_path / "logo.svg").write_bytes(inner('<g id="a"><rect/><rect/></g>' + '<use href="#a"/>' * 1_000))
+    assert theme.load(path)
 
 
 # Written as each tool writes them, their editors' data included.
