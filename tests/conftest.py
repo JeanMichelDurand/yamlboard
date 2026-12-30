@@ -33,6 +33,8 @@ def db_url(name: str) -> str | None:
 
 
 def pytest_configure(config):
+    if any(map(db_url, DB_URLS)) and config.getoption("dist", "no") == "load":
+        config.option.dist = "loadfile"  # with -n: the tests of a file share their tables of the server (yb_orders)
     unknown = set(_required()) - set(DB_URLS) - {"browser"}
     if unknown:
         raise pytest.UsageError(f"YAMLBOARD_TEST_REQUIRE: unknown database {', '.join(sorted(unknown))}; "

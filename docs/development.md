@@ -7,7 +7,7 @@ description: "Work on yamlboard: run the tests on DuckDB and SQLite, test the ot
 
 ```bash
 uv sync                                                    # the project's .venv (Python 3.10+)
-uv run pytest                                              # DuckDB and SQLite (temporary files), no server
+uv run pytest -n 4                                         # DuckDB and SQLite (temporary files), no server, in 4 processes
 uvx ruff@0.16.10 check src tests packaging examples        # the lint CI runs, pinned
 uv run yamlboard validate examples/reports
 ```
@@ -16,7 +16,8 @@ A test that needs a database server is marked `@pytest.mark.db("postgres")` (or 
 skips unless that server's URL is set: `YAMLBOARD_TEST_PG_URL`, `YAMLBOARD_TEST_TIMESCALE_URL`, `YAMLBOARD_TEST_MARIADB_URL`,
 `YAMLBOARD_TEST_ORACLE_URL`, `YAMLBOARD_TEST_CLICKHOUSE_URL`, `YAMLBOARD_TEST_TRINO_URL`, `YAMLBOARD_TEST_SNOWFLAKE_URL`. `tests/test_sql_databases.py` runs the same report on
 SQLite and on each of them; `-m db` selects the marked tests only. `YAMLBOARD_TEST_REQUIRE=postgres,mariadb` makes a
-missing URL a failure instead of a skip, as CI does. PostgreSQL, MariaDB, Oracle, ClickHouse and Trino run in
+missing URL a failure instead of a skip, as CI does. With `-n 4` and a URL set, the tests of a file stay in one process
+(`--dist loadfile`, which `tests/conftest.py` sets): they share their tables of the server. PostgreSQL, MariaDB, Oracle, ClickHouse and Trino run in
 containers (images measured 2026-12-23: MariaDB 0.5 GB, Oracle Free 6.5 GB; 2026-12-30: ClickHouse 1.2 GB):
 
 ```bash
