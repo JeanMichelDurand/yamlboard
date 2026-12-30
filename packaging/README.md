@@ -1,7 +1,7 @@
-# Packages: conda-forge and winget
+# Packages: conda-forge, winget and SchemaStore
 
-For the maintainer. PyPI, the GitHub release and the container image are made by `.github/workflows/release.yml`; the two here go
-through other projects' repositories, by a pull request that a person opens. **Neither has been submitted yet.** Nothing in this
+For the maintainer. PyPI, the GitHub release and the container image are made by `.github/workflows/release.yml`; the three here go
+through other projects' repositories, by a pull request that a person opens. **None has been submitted yet.** Nothing in this
 folder sends anything.
 
 ## Fill in a release
@@ -54,9 +54,28 @@ linter asks to leave it out.
 versions once you set `WINGET_TOKEN` and `WINGET_SUBMIT`. The manifests are in
 `packaging/out/winget/manifests/j/JeanMichelDurand/yamlboard/<version>/`.
 
+## SchemaStore: completion in editors, with nothing to set up
+
+Editors with the YAML Language Server read [SchemaStore](https://github.com/SchemaStore/schemastore)'s catalog to find the schema of a
+file by its name. Once yamlboard is in it, a report named `sales.yamlboard.yml` gets completion with no comment in the file and no
+setting. The board already loads such a file: it reads every `.yml` and `.yaml` of the folder.
+
+`packaging/schemastore/catalog-entry.json` is the entry. **Only files named `*.yamlboard.yml` or `*.yamlboard.yaml` match.** `reports/*.yml` would
+catch other tools' files, and SchemaStore refuses generic patterns. The other reports keep the comment or the setting of
+`docs/how-to/editor.md`.
+
+1. Open <https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json> in a browser: it must answer with the schema.
+2. Fork the repository, and on a branch add the entry to the `schemas` list of `src/api/json/catalog.json`. Change nothing else: the schema
+   stays on our site and follows each release. SchemaStore asks for test files only for the schemas it hosts itself.
+3. There, run `npm ci`, then `node cli.js check`, and open the pull request.
+4. Once it is merged, say in `docs/how-to/editor.md` that a report named `*.yamlboard.yml` needs nothing. Not before: it would not be true.
+
+The address is then in other people's editors: do not move the schema without changing the entry first.
+
 ## What was tried, on 1.10.0 (2026-12-30)
 
 | | Tried | Not tried |
 |---|---|---|
 | conda | Built with rattler-build 0.82 on Linux; its tests passed; installed in a new environment with Python 3.13, where the board started; conda-forge's own linter had nothing to say but that it could not reach GitHub to check the maintainer's account | Windows and macOS; conda-forge's own build; the submission |
 | winget | The three manifests are valid against Microsoft's schemas 1.10; the sha256 is the one that GitHub gives for the file | `winget validate` and `winget install`, which need Windows; the antivirus scan of the submission; the submission |
+| SchemaStore | The entry added to a copy of their catalog, valid against their schema of it; no other entry has its name or matches its files | `node cli.js check`; that the address answers, which the machine used could not reach; an editor; the submission |

@@ -2,11 +2,15 @@
 
 import hashlib
 import importlib.util
+import json
 import re
 from pathlib import Path
 
+import jsonschema
 import pytest
 import yaml
+
+from yamlboard import report_schema
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("make_packages", ROOT / "packaging" / "make_packages.py")
@@ -66,3 +70,16 @@ def test_a_missing_file_and_a_wrong_version_say_so(release, capsys):
     with pytest.raises(SystemExit):
         packages.main(["--version", "v9.8.7", "--files", str(release)])
     assert "write it as 1.13.0" in capsys.readouterr().err
+
+
+def test_the_schemastore_entry_names_our_schema_and_only_our_files():
+    entry = json.loads((ROOT / "packaging" / "schemastore" / "catalog-entry.json").read_text("utf-8"))
+    assert entry["url"] == report_schema.SCHEMA_URL == report_schema.build()["$id"]
+    assert all(m.startswith("*.yamlboard.") for m in entry["fileMatch"])
+    # What SchemaStore's own check refuses in a name or a description (its cli.js, 2026-12-30)
+    for text in (entry["name"], entry["description"]):
+        assert "schema" not in text.lower() and "\n" not in text and text[-1] not in ",. \t-"
+    # the properties of an entry in their schema-catalog.json
+    jsonschema.validate(entry, {"type": "object", "additionalProperties": False, "required": ["name", "url", "description"],
+                                "properties": {k: {"type": "string"} for k in ("name", "url", "description")}
+                                | {"fileMatch": {"type": "array", "uniqueItems": True}}})
