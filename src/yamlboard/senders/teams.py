@@ -25,7 +25,7 @@ def _body(subject: str, message: Message, left_out: int) -> bytes:
     body = [_paragraph(subject, weight="Bolder")]
     actions = []
     for text, url in _common.rows(message, left_out):
-        if text == "Open the report" and url:
+        if text in _common.OPEN and url:
             actions.append({"type": "Action.OpenUrl", "title": text, "url": url})
         else:
             body.append(_paragraph(text, url))

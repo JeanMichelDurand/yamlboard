@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import AliasChoices
 
-from yamlboard import schema
+from yamlboard import rest, schema
 from yamlboard.query import OPS
 
 SCHEMA_URL = "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json"
@@ -190,6 +190,8 @@ def _api_requests(defs: dict[str, Any]) -> None:
     request["variables"]["additionalProperties"] = True  # left out by pydantic 2.6, as the type of a `const`
     request["params"] |= {"additionalProperties": {"type": [*one, "null"]},
                           "propertyNames": {"pattern": "^(?!.*__)[A-Za-z_][A-Za-z0-9_]*$"}}
+    request["dates"]["additionalProperties"] = {"type": "string", "pattern": f"^{rest.RELATIVE}$",
+                                                "patternErrorMessage": "Write today, today-180d or today-180d 00:00"}
     path = {"type": "string", "minLength": 1}
     _retype(request["fields"], anyOf=[
         {"type": "array", "items": path, "minItems": 1, "uniqueItems": True},

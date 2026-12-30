@@ -26,7 +26,10 @@ from pydantic import Field as F
 
 from yamlboard.engine import _ENV, expand_env
 
-_KEYS = ("operations", "url", "channels")
+_KEYS = ("operations", "url", "people", "dashboards", "channels")
+
+
+CHATS = ("slack", "teams")  # the types that post to many people at once
 
 
 class ChannelError(ValueError):
@@ -38,7 +41,7 @@ class DeliveryError(RuntimeError):
 
 
 class AddressRefused(DeliveryError):
-    """The server refused this one address: the others may still be written to."""
+    """The server refused this one address, or this one message: the others may still be written to."""
 
 
 # One plain address: no display name, no list, no quoted part, ASCII as SMTP servers without SMTPUTF8 need. Nor what
@@ -73,6 +76,7 @@ class People(BaseModel):
 
     domains: list[Domain] = F(min_length=1)
     max_people: int = F(100, ge=1, strict=True)
+    sign_in_days: int = F(30, ge=1, le=30, strict=True)  # how old a sign-in may be to compute rights with: the board's own lasts 30
 
     def allowed(self, value: Any) -> str:
         """``value`` as an address of ``domains``; ValueError otherwise."""
@@ -109,6 +113,10 @@ class Message:
     error: str = ""  # a failed check's reason
     to: str = ""  # the person written to, for an alert with `send_to`; "" for a channel's own recipients
     test_for: str = ""  # in a test, the person `to` stands for
+
+    def html(self) -> str | None:
+        """The message as an HTML email shows it beside ``text()``; None: its text is all there is."""
+        return None
 
     def subject(self) -> str:
         name = self.alert or self.title
@@ -180,6 +188,8 @@ class Channels:
     entries: dict[str, dict[str, Any]] = field(default_factory=dict)
     operations: str | None = None  # the channel told when a check fails
     url: str | None = None  # the board's address, for links
+    send_with: str | None = None  # `people`: the channel that sends dashboards to the people of the board (`yamlboard send`)
+    posts: tuple[str, ...] = ()  # `dashboards`: the Slack and Teams channels a shared dashboard's link may be posted to
 
     def problems(self) -> list[str]:
         """What ``validate`` refuses, read without the environment's secrets."""
@@ -214,6 +224,12 @@ class Channels:
             out.append(f"operations: unknown channel {self.operations!r}")
         elif self.operations is not None and "domains" in self.entries[self.operations]:
             out.append(f"operations: channel {self.operations!r} has `domains`: it writes only to the people of an alert")
+        if self.send_with is not None and "domains" not in self.entries.get(self.send_with, {}):
+            out.append(f"people: {self.send_with!r} is not an email channel with `domains`")
+        out += [f"dashboards: {name!r} is not a slack or teams channel" for name in self.posts
+                if self.entries.get(name, {}).get("type") not in CHATS]
+        if self.posts and not self.url:
+            out.append("dashboards: `url`, the board's address, is missing: what is posted is a link")
         return out
 
     def people(self, name: str) -> People | None:
@@ -222,6 +238,14 @@ class Channels:
         if "domains" not in entry:
             return None
         return People.model_validate({k: entry[k] for k in People.model_fields if k in entry})
+
+    def sends_dashboards(self) -> People | None:
+        """Who a dashboard may be sent to; None: this board sends none."""
+        return None if self.send_with is None else self.people(self.send_with)
+
+    def posts_to(self) -> tuple[str, ...]:
+        """The channels a dashboard may be posted to; none when a link to it cannot be made."""
+        return tuple(n for n in self.posts if self.entries.get(n, {}).get("type") in CHATS) if self.url else ()
 
     def deliver(self, name: str, message: Message) -> None:
         """Send ``message`` to channel ``name``, its ``${VAR}`` replaced from the environment; DeliveryError if it
@@ -290,8 +314,12 @@ def load(path: str | Path) -> Channels:
     except yaml.YAMLError as e:
         raise ChannelError(f"{path}: invalid YAML: {e}") from e
     entries = data.get("channels", {}) if isinstance(data, dict) else None
+    posts = (data.get("dashboards") or []) if isinstance(data, dict) else []
     if (not isinstance(entries, dict) or set(data) - set(_KEYS)
             or not all(isinstance(v, dict) for v in entries.values())):
         raise ChannelError(f"{path}: expected the keys {', '.join(_KEYS)}, each of `channels` a mapping with a `type`")
-    return Channels({str(k): v for k, v in entries.items()}, data.get("operations"), data.get("url"))
+    if not isinstance(posts, list):
+        raise ChannelError(f"{path}: `dashboards` is a list of channels")
+    return Channels({str(k): v for k, v in entries.items()}, data.get("operations"), data.get("url"),
+                    data.get("people"), tuple(map(str, posts)))
 

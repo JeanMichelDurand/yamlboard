@@ -1,0 +1,67 @@
+# What is read from ServiceNow, once for all the reports: incidents still open, or changed in the last 180 days. NEVER RUN ON A REAL
+# INSTANCE: see docs/how-to/work-pack.md. For another table (sc_request, sn_customerservice_case), change `incident` in the path.
+# `sysparm_display_value: all` gives each value as it is kept and as it is shown: a time is read as kept, in UTC.
+# `\:` is a colon: a colon alone would start a parameter of yamlboard.
+incidents:
+  datasource: servicenow
+  request:
+    path: /api/now/table/incident
+    query:
+      sysparm_query: 'active=true^ORsys_updated_on>=javascript\:gs.daysAgoStart(180)^ORDERBYsys_id'
+      sysparm_fields: sys_id,number,short_description,state,priority,category,assignment_group,assigned_to,caller_id,opened_at,resolved_at,closed_at,due_date,parent_incident
+      sysparm_display_value: all
+      sysparm_exclude_reference_link: "true"
+    records: result
+    error: error
+    fields:
+      sys_id: sys_id.value
+      number: number.value
+      title: short_description.value
+      state: state.value
+      state_name: state.display_value
+      priority: priority.display_value
+      category: category.display_value
+      team: assignment_group.display_value
+      assignee: assigned_to.display_value
+      requester: caller_id.display_value
+      opened_at: {path: opened_at.value, type: timestamp}
+      resolved_at: {path: resolved_at.value, type: timestamp}
+      closed_at: {path: closed_at.value, type: timestamp}
+      due_date: {path: due_date.value, type: timestamp}
+      parent: parent_incident.value
+    paging: {type: offset, offset: sysparm_offset, limit: sysparm_limit, size: 1000, total_header: X-Total-Count, hidden_rows: true}
+states:                       # the time spent in each state, which ServiceNow's metric "Incident State Duration" records. Those
+                              # that ended earlier are not read: cut_short.sql finds the incidents that miss some
+  datasource: servicenow
+  request:
+    path: /api/now/table/metric_instance
+    query:
+      sysparm_query: 'definition.name=Incident State Duration^sys_updated_on>=javascript\:gs.daysAgoStart(180)^ORDERBYsys_id'
+      sysparm_fields: sys_id,id,value,start
+      sysparm_display_value: "false"
+      sysparm_exclude_reference_link: "true"
+    records: result
+    error: error
+    fields:
+      sys_id: sys_id
+      incident: id
+      state_name: value
+      started_at: {path: start, type: timestamp}
+    paging: {type: offset, offset: sysparm_offset, limit: sysparm_limit, size: 1000, total_header: X-Total-Count, hidden_rows: true}
+answers:                      # the SLAs of the first answer, those whose target is "Response", of the incidents read above, whatever
+                              # the age of the answer. `^OR` joins the two conditions beside it only: a and b and (c or d)
+  datasource: servicenow
+  request:
+    path: /api/now/table/task_sla
+    query:
+      sysparm_query: 'sla.target=response^stage=completed^task.active=true^ORtask.sys_updated_on>=javascript\:gs.daysAgoStart(180)^ORDERBYsys_id'
+      sysparm_fields: sys_id,task,end_time
+      sysparm_display_value: "false"
+      sysparm_exclude_reference_link: "true"
+    records: result
+    error: error
+    fields:
+      sys_id: sys_id
+      incident: task
+      answered_at: {path: end_time, type: timestamp}
+    paging: {type: offset, offset: sysparm_offset, limit: sysparm_limit, size: 1000, total_header: X-Total-Count, hidden_rows: true}

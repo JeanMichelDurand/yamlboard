@@ -1,4 +1,4 @@
-"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log | store``."""
+"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log | store | send``."""
 
 from __future__ import annotations
 
@@ -31,12 +31,15 @@ from yamlboard import (
     editing,
     links,
     logs,
+    metrics,
     rest,
+    send_cmd,
     store_cmd,
     theme,
     times,
 )
 from yamlboard import query as q
+from yamlboard.channels import Channels
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import (
     Workspace,
@@ -45,9 +48,20 @@ from yamlboard.engine import (
     error_text,
     redact,
     run,
+    shared_sources_of,
     without_reader_values,
 )
-from yamlboard.schema import CHANNELS_FILE, DATASOURCES_FILE, FieldType, Report, ReportError, load_report, load_reports
+from yamlboard.schema import (
+    CHANNELS_FILE,
+    DATASOURCES_FILE,
+    FieldType,
+    Report,
+    ReportError,
+    SourceDef,
+    load_report,
+    load_reports,
+)
+from yamlboard.snippets import SOURCES
 from yamlboard.sources import engine_at, notes_of
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
@@ -75,7 +89,18 @@ def _schema(args: argparse.Namespace) -> int:
     return 0
 
 
+def _missing(reports: str, fmt: str) -> bool:
+    """Say that ``reports`` is not there, if so: no report was found, so none was wrong. (A file in its place is said by
+    ``main`` and returns 0, as 1.11.0 does.)"""
+    if Path(reports).exists():
+        return False
+    _problems([(None, f"{reports} is not there: nothing was checked")], [], fmt)
+    return True
+
+
 def _validate(args: argparse.Namespace) -> int:
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     access_file = str(Path(args.reports) / access.ACCESS_FILE)
@@ -150,7 +175,7 @@ def _alert(args: argparse.Namespace) -> int:
         return alerts.CHECK_FAILED
     # An option left empty, as by a script's variable that is not set, is not the option left out: that would write to
     # everyone in place of a test address, or start from another state file and send everything again.
-    for option in ("send_people_to", "state", "channels", "datasources", "select"):
+    for option in ("send_people_to", "state", "channels", "datasources", "select", "store", "audit"):
         given = getattr(args, option)
         if any(not x.strip() for x in ([given] if isinstance(given, str) else given or [])):
             print(f"error  --{option.replace('_', '-')} is empty: nothing was checked or sent", file=sys.stderr)
@@ -164,11 +189,31 @@ def _alert(args: argparse.Namespace) -> int:
         print(f"error  {redact(str(e))}", file=sys.stderr)
         return alerts.CHECK_FAILED
     try:
-        return alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select,
+        code = alerts.run_alerts(ws, found, args.state or alerts.STATE_FILE, args.dry_run, args.select,
                                  args.send_people_to)
     except OSError as e:
         print(f"error  the state file: {e}", file=sys.stderr)
-        return alerts.CHECK_FAILED
+        code = alerts.CHECK_FAILED
+    return _readers_alerts(args, ws, found, code)
+
+
+def _readers_alerts(args: argparse.Namespace, ws: Workspace, found: Channels, code: int) -> int:
+    """The alerts people set on the board, when this is given its storage and `people` in channels.yml; the exit code of
+    both. ``code``: that of the reports' alerts."""
+    from yamlboard import alerts, reader_alerts_run
+
+    url = (args.store or os.environ.get("YAMLBOARD_STORE", "")).strip()
+    if not url or found.sends_dashboards() is None:
+        if args.store:
+            print(f"warn   --store: {CHANNELS_FILE} has no `people`, so readers set no alert", file=sys.stderr)
+        return code
+    store_cmd._quiet()
+    check, delivery = reader_alerts_run.run(ws, found, args.reports, url, args.dry_run, args.select, args.send_people_to,
+                                            args.audit)
+    check |= code in (alerts.CHECK_FAILED, alerts.BOTH_FAILED)
+    delivery |= code in (alerts.DELIVERY_FAILED, alerts.BOTH_FAILED)
+    return alerts.BOTH_FAILED if check and delivery else alerts.CHECK_FAILED if check else (
+        alerts.DELIVERY_FAILED if delivery else 0)
 
 
 def _escape(text: str, prop: bool = False) -> str:
@@ -238,6 +283,15 @@ def _param_values(report: Report, given: dict[str, str],
         raise q.InvalidParameters([*e.problems, f"add, with your values: {options}"]) from None
 
 
+def _notes(engine: Engine, report: Report, shared: tuple[str, Mapping[str, SourceDef]]) -> list[Problem]:
+    """What the report's sources say of themselves; of the folder's shared ones, as that file's: the same for each report
+    that reads them. ``shared``: that file, and what it holds."""
+    path, sources = shared
+    if report.sources and report.sources == sources:
+        return [(path, f"{SOURCES}: {n}") for n in notes_of(engine)]
+    return [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
+
+
 def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: bool) -> list[str]:
     """What is wrong with each of the report's own ``aggregations``, run once each: a missing one, or one the login may
     not run, would else show only when a reader picks it."""
@@ -256,9 +310,12 @@ def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: 
 def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
     there and each field must be a column of its result), then the default view unless ``--probe-only``."""
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     warnings: list[Problem] = []
+    shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
     errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
     for report in ws.reports.values():
@@ -270,7 +327,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
         try:
             values = _param_values(report, given)
             engine = engine_at(q.place(report, ws.url(report), values))
-            warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
+            warnings += [n for n in _notes(engine, report, shared) if n not in warnings]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if not args.probe_only:
                 run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
@@ -301,10 +358,13 @@ def _refused(engine: Engine, report: Report, check: data_tests.Check, who: data_
 
 def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
     """Run every report's data tests: each as one query on its datasource that counts the rows breaking it."""
+    if _missing(args.reports, args.format):
+        return 1
     ws = Workspace.open(args.reports, args.datasources)
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     errors += [(None, f"--select {rid!r}: no such report") for rid in args.select if rid not in ws.reports]
     warnings: list[Problem] = []
+    shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     ran = 0
     for report in ws.reports.values():
         if not report.tests or (args.select and report.id not in args.select):
@@ -321,8 +381,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                 who = data_tests.seen(reader, report, None if reader.values else access.load(args.reports)) if reader else None
                 values = _param_values(report, given, who.values if who else None)
                 engine = engine_at(q.place(report, ws.url(report), values))
-                notes = [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
-                warnings += [n for n in notes if n not in warnings]  # once, not per reader
+                warnings += [n for n in _notes(engine, report, shared) if n not in warnings]  # once, not per reader
                 checks = data_tests.build(report, dialect_of(engine), values, tests)
                 empty = (who is not None and who.refused is None and any(c.needs_rows for c in checks)
                          and not int(run(engine, data_tests.rows(report, dialect_of(engine), values)).iloc[0, 0]))
@@ -468,7 +527,40 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
         # Streamlit takes a package outside site-packages for a source checkout and serves its frontend
         # from a dev server on port 3000 instead of its bundled files.
         env.setdefault("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", "false")
-    return _call([*_streamlit_cmd(), "run", str(script), *extra], env=env)
+    cmd = _streamlit_cmd()
+    if env.get(metrics.VAR) and not FROZEN:  # Streamlit's process must count, and answer before anybody opens a page
+        cmd = [sys.executable, "-m", "yamlboard", STREAMLIT]
+    return _call([*cmd, "run", str(script), *extra], env=env)
+
+
+def _metrics(env: dict[str, str], given: str | None) -> int:
+    """``--metrics``, else ``$YAMLBOARD_METRICS``, into the board's environment. 2: not an address."""
+    text = env.pop(metrics.VAR, "").strip() if given is None else given
+    if given is None and not text:
+        return 0
+    try:
+        host, port = metrics.address(text)
+    except ValueError as e:
+        print(f"yamlboard run --metrics: {e}", file=sys.stderr)
+        return 2
+    env[metrics.VAR] = text
+    print(f"yamlboard: metrics on {metrics.url(host, port)}" + ("" if _is_loopback(host) else (
+        ", without sign-in: whoever reaches it reads the names of the reports and datasources, and how much they are "
+        "used")), file=sys.stderr)
+    return 0
+
+
+def _serve_metrics() -> int:
+    """In the board's process, before Streamlit starts. 2: the address cannot be listened on."""
+    if not (text := os.environ.get(metrics.VAR)):
+        return 0
+    host, port = metrics.address(text)
+    try:
+        metrics.serve(host, port)
+    except OSError as e:
+        print(f"yamlboard run --metrics: {metrics.url(host, port)}: {e.strerror or e}: not starting", file=sys.stderr)
+        return 2
+    return 0
 
 
 def _theme_given(env: dict[str, str], extra: list[str]) -> set[str]:
@@ -564,6 +656,8 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.reports:
+        if not Path(args.reports).is_dir():  # said, not refused: a volume may come after the board
+            print(f"warn   {args.reports} is not a folder: the board shows no report until it is", file=sys.stderr)
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
         if args.edit:
             env[editing.EDIT_VAR] = "1"
@@ -578,6 +672,8 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     _clock_and_cache(env, args)
     _chart_engine(env, args)
     _theme(env, args)
+    if code := _metrics(env, args.metrics):
+        return code
     if code := store_cmd.at_start(args, env):
         return code
     if args.datasources:
@@ -651,6 +747,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     """The dev app runs any SQL typed in, opens any file of this machine and reads ``${VAR}`` in a typed URL: it
     listens on this machine only, unless told otherwise."""
     env = dict(os.environ)
+    env.pop(metrics.VAR, None)  # the board's only
     _loopback_or_warn(env, extra, "the dev app")
     _clock_and_cache(env, args)
     _chart_engine(env, args)
@@ -879,8 +976,8 @@ def _log(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if FROZEN and argv[:1] == [STREAMLIT]:  # the executable calling itself back (_streamlit_cmd)
-        return _run_streamlit(argv[1:])
+    if argv[:1] == [STREAMLIT] and (FROZEN or os.environ.get(metrics.VAR)):  # yamlboard calling itself (_streamlit)
+        return _serve_metrics() or _run_streamlit(argv[1:])
     if FROZEN and not argv:  # double-clicked: the board, empty, in the browser; a folder is imported from it
         argv = ["run"]
     parser = argparse.ArgumentParser(prog="yamlboard", description=__doc__)
@@ -908,6 +1005,11 @@ def main(argv: list[str] | None = None) -> int:
                    "here); keep it between runs")
     p.add_argument("--select", action="append", default=[], metavar="REPORT_ID",
                    help="only this report's alerts; repeat it")
+    p.add_argument("--store", metavar="URL", help="the board's storage, to check the alerts that people set on the board too "
+                   "(default: $YAMLBOARD_STORE; needs `people` in the channels file)")
+    p.add_argument("--audit", metavar="FILE", help="record who is sent which report by the alerts of the storage, as JSON lines "
+                   "added to FILE (- for standard output); default: $YAMLBOARD_AUDIT, else no record. None of them is sent "
+                   "that it cannot record")
     p.add_argument("--dry-run", action="store_true",
                    help="run the checks and show what would be sent: send nothing, keep the state as it is")
     p.add_argument("--send-people-to", metavar="ADDRESS",
@@ -985,6 +1087,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--theme", metavar="FILE", help="the logo and the colours of the pages and the charts (default: "
                    "$YAMLBOARD_THEME, else <reports>/theme.yml, if any)")
     store_cmd.add_options(p)
+    p.add_argument("--metrics", metavar="[HOST:]PORT", help="serve Prometheus metrics on this port, apart from the "
+                   "board's and without sign-in: on this machine only, unless HOST says otherwise (0.0.0.0: every "
+                   f"address). Default: ${metrics.VAR}, else none")
     p.add_argument("--edit", action="store_true", help="edit the reports and dashboards from their pages. Whoever "
                    "opens the board then writes these files and runs SQL: it listens on this machine only")
 
@@ -1054,6 +1159,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--report", help="a report's id")
     p.add_argument("--format", choices=["table", "csv"], default="table", help="output format (default: table)")
     store_cmd.add_parser(sub)
+    send_cmd.add_parser(sub)
 
     args, extra = parser.parse_known_args(argv)
     for name in cases.purge():
@@ -1093,6 +1199,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cases(args)
     if args.command == "log":
         return _log(args)
+    if args.command == "send":
+        return send_cmd.main(args)
     if args.command == "store":
         return store_cmd.main(args)
     if args.command == "check":

@@ -170,7 +170,7 @@ report pack is built first, because it is part of the proof:
 | Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
 | Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
 | Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
-| Prometheus metrics, which Datadog's Agent also reads; Datadog events for alerts | Watch yamlboard with the tools that watch everything else | P2 | M |
+| Prometheus metrics, which Datadog's Agent also reads | Watch yamlboard with the tools that watch everything else | P2 | M |
 | Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
 
 - A shared dashboard, or an alert a reader sets, is computed with the rights of the person who receives it. If that cannot be done, it is not
@@ -212,6 +212,7 @@ report pack is built first, because it is part of the proof:
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
 | Static HTML and PDF export of a report | A snapshot for people without access to the app | P3 | L |
 | Result cache shared between replicas | Each replica has its own cache today; the load test says whether it is worth it | P3 | L |
+| Datadog events for alerts | An alert shows on the timeline of who watches everything else there. Its email, Slack or Teams message already reaches them | P3 | S |
 | Plugins for datasources and alert channels | Once outside contributors need it: a plugin interface has to be kept stable for years | P3 | L |
 | Sign-in from the headers of a reverse proxy | Only if a company cannot use OpenID Connect: a small mistake in the setup lets anyone pass for someone else | P3 | M |
 | Results computed ahead, on a schedule | Only if the load test shows the need | P3 | M |

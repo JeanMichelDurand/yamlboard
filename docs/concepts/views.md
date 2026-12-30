@@ -108,7 +108,8 @@ of the database in a second query, not worked out from the categories' averages.
 
 - Off by default. On the page, *Split the first measure* turns it on, and in a dashboard chart's settings *Split the first
   value*.
-- Another measure can be an `area`. A `column` is drawn as a line.
+- Another measure can be an `area`, which leaves the parts under it their tooltip and their clicks. A `column` is drawn as
+  a line.
 - In a 100% chart, the others are on the second axis whatever their `axis` says: the first one is a percentage.
 - A click on a part filters on its row group and its split value. A click on a point of a line filters on the row group.
 - The pivot and its download have a column per split value, then one per other measure.

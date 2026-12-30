@@ -225,7 +225,7 @@ def test_plotly_draws_the_others_over_a_split_on_the_second_axis(kind):
 def test_parts_that_do_not_add_up_are_refused_as_the_chart_would_draw_them(kind, own):
     p90 = q.Measure("hours", Aggregation.P90)
     fmt = ChartFormat(series={p90.alias: Series(own)})
-    shape = charts.split_kind(kind, own)
+    shape = q.split_kind(kind, own)
     adds = shape.stacked or shape is ChartType.AREA
     assert bool(charts.adds_up(REPORT, kind, [p90, PEOPLE], "cat", fmt)) is adds
     assert charts.adds_up(REPORT, kind, [ROWS, p90], "cat", fmt) is None  # a line over the stack: its own value
@@ -240,6 +240,47 @@ def test_a_report_that_opens_on_parts_that_do_not_add_up_is_refused():
         view(measures=[first, other])
     for fine in ({"measures": [other, first]}, {"measures": [first, other], "chart": "column"}):
         view(**fine)
+
+
+@pytest.mark.parametrize(("chart", "own", "said", "advice"), [
+    (ChartType.COLUMN, ChartType.AREA, True, "column or line"), (ChartType.LINE, ChartType.AREA, True, "column or line"),
+    (STACKED, ChartType.AREA, True, "line"), (ChartType.AREA, ChartType.AREA, False, ""), (STACKED, None, False, ""),
+    (STACKED, ChartType.COLUMN, False, ""), (ChartType.BAR_STACKED, ChartType.AREA, False, "")])
+def test_the_area_named_is_the_measures_own(chart, own, said, advice):
+    """With `chart: column`, the message said that a column chart adds up its parts, and to use a column."""
+    hours = {**YAML["fields"][2], "measures": ["p90"]}
+    first = {"field": "hours", "aggregation": "p90"} | ({"chart": own.value} if own else {})
+    view = {**YAML["view"], "chart": chart.value, "measures": [first, {"field": "*"}]}
+    with pytest.raises(ValueError, match="view") as e:
+        Report.model_validate({**YAML, "fields": [*YAML["fields"][:2], hours, YAML["fields"][3]], "view": view})
+    whole = str(e.value)
+    assert ("view.measures: p90 of 'hours' has chart: area" in whole) is said
+    assert (f"a {chart.value} chart with a split adds up its parts" in whole) is not said
+    assert f"use {advice} there" in whole or not said
+    p90 = q.Measure("hours", Aggregation.P90)
+    page = charts.adds_up(REPORT, chart, [p90, ROWS], "cat", ChartFormat(series={p90.alias: Series(own)}))
+    assert ("drawn as an area" in page) is said and "cannot be added up" in page
+    # What the message says to use is drawn.
+    for other in [ChartType(c) for c in advice.split(" or ")] if advice else ():
+        assert charts.adds_up(REPORT, chart, [p90, ROWS], "cat", ChartFormat(series={p90.alias: Series(other)})) is None
+
+
+@pytest.mark.parametrize("selectable", [True, False])
+@pytest.mark.parametrize("kind", [k for k in KINDS if k in charts.COMBO])
+def test_vega_lets_the_pointer_through_an_area_to_the_parts_under_it(kind, selectable):
+    """Vega-Lite leaves out of the pointer's way a mark with no tooltip, in a chart that has a selection; the area's line
+    and points keep their tooltip."""
+    fmt = ChartFormat(series={AVG.alias: Series(ChartType.AREA, AxisSide.SECONDARY)})
+    build = lambda f: charts.build(filled(kind)[0], kind, REPORT, "day", [ROWS, AVG], "cat", Grain.MONTH, selectable=selectable,
+                                   fmt=f).to_dict()
+    spec = build(fmt)
+    split, area, line, point = leaves(spec)
+    assert [leaf["mark"]["type"] for leaf in (area, line, point)] == ["area", "line", "point"]
+    assert "tooltip" not in area["encoding"] and all("tooltip" in leaf["encoding"] for leaf in (split, line, point))
+    names = [leaf["name"] for leaf in leaves(spec) if "name" in leaf]
+    assert spec["params"] and all(len(p["views"]) == 1 and p["views"][0] in names for p in spec["params"])
+    assert (split["mark"].get("cursor") == "default") is not selectable
+    assert ("params" in build(ChartFormat(series=SECOND))) is selectable  # no area: a dashboard's chart has none
 
 
 def test_what_a_plotly_click_picks():

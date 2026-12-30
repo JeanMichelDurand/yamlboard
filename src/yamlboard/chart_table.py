@@ -68,7 +68,7 @@ def _split(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measures
     column for each split value, in the legend's order, and the others' own value of the row group once."""
     (x, color), (first, *others) = groups, measures
     df = df.reset_index(drop=True)
-    drawn = charts.split_kind(kind, charts.marks(kind, measures, fmt, color.field)[first.alias])
+    drawn = q.split_kind(kind, charts.marks(kind, measures, fmt, color.field)[first.alias])
     parts = numbers(df, report, groups, [first], drawn, fmt)  # the row group, the split value, then the measure
     row, rows = pd.factorize(df[x.field], use_na_sentinel=False)
     whole = numbers(df.drop_duplicates(x.field), report, [x], others).reset_index(drop=True)

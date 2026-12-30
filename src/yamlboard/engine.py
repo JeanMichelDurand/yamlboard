@@ -23,7 +23,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, refs, snippets, times, xlsx
+from yamlboard import logs, metrics, refs, snippets, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import ApiSource, held, hide
@@ -599,6 +599,21 @@ def deadline(engine: Engine) -> Callable[[], None]:
     return check
 
 
+def _failed(run_id: str, start: float, e: Exception, binds: Mapping[str, Any]) -> None:
+    """Log and count a run that raised ``e``, which carries its id from now on. The log has no reader value of ``binds``."""
+    seconds = time.perf_counter() - start
+    log.warning("run %s failed after %.3f s: %s", run_id, seconds,
+                without_reader_values(redact(str(e)), binds))
+    metrics.ran(seconds, metrics.TIMEOUT if isinstance(e, TimeLimit) else metrics.ERROR)
+    e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
+
+
+def _done(run_id: str, start: float, rows: int) -> None:
+    seconds = time.perf_counter() - start
+    log.info("run %s: %d rows in %.3f s", run_id, rows, seconds)
+    metrics.ran(seconds)
+
+
 def describe(engine: Engine, text_: str) -> None:
     """What the run log calls ``engine``, in place of its URL."""
     _SHOWN[engine] = text_
@@ -615,10 +630,9 @@ def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]
     try:
         result = read()
     except Exception as e:
-        log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, redact(str(e)))
-        e.run_id = run_id  # type: ignore[attr-defined]
+        _failed(run_id, start, e, binds)
         raise
-    log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]
+    _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
 
 
@@ -658,11 +672,9 @@ def execute(engine: Engine, statement: Statement,
                 finally:
                     con.rollback()
         except Exception as e:
-            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start,
-                        without_reader_values(redact(str(e)), statement.binds))
-            e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
+            _failed(run_id, start, e, statement.binds)
             raise
-    log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]
+    _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
 
 
@@ -741,8 +753,8 @@ def _cache_of(report: Report, caches: dict[str, int]) -> int | None:
     return min(given, default=None)
 
 
-def _shared_sources(reports_dir: str | Path) -> dict[str, SourceDef]:
-    """What ``sources: shared`` stands for in this folder; nothing when its file does not load, which is said already."""
+def shared_sources_of(reports_dir: str | Path) -> dict[str, SourceDef]:
+    """What ``sources: shared`` stands for in this folder; nothing when there is none, or when it does not load, which is said already."""
     try:
         return shared_sources(snippets.shared(Path(reports_dir)))
     except ReportError:
@@ -770,7 +782,7 @@ class Workspace:
             if not (problem := refusal(report, datasources)):
                 continue
             refused.add(report.id)
-            shared = _shared_sources(reports_dir) if shared is None else shared
+            shared = shared_sources_of(reports_dir) if shared is None else shared
             if report.sources and report.sources == shared:  # the same for each of them: said once, of their file
                 file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
                 errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"

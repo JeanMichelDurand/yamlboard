@@ -2730,6 +2730,17 @@
           "title": "Timestamps",
           "type": "string"
         },
+        "dates": {
+          "additionalProperties": {
+            "pattern": "^today([+-][0-9]{1,4}d)?( 00:00)?$",
+            "patternErrorMessage": "Write today, today-180d or today-180d 00:00",
+            "type": "string"
+          },
+          "default": {},
+          "description": "Days counted from today, in UTC, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, `today-180d 00:00`, the timestamp of its first instant, written as `timestamps` says",
+          "title": "Dates",
+          "type": "object"
+        },
         "records": {
           "default": "",
           "description": "Path in the answer to its rows: `result`, `data.issues.nodes`. Without it, the answer itself",

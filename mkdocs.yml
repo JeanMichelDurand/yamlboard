@@ -94,13 +94,16 @@ nav:
       - Join several datasources: how-to/join-datasources.md
       - Project activity report pack: how-to/project-activity.md
       - Project and support report pack: how-to/work-pack.md
+      - Connect the pack to an unknown schema: how-to/work-pack-adapter.md
       - Reports for a DBA: how-to/dba.md
       - Link a value to another report: how-to/link-reports.md
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md
       - Audit trail: how-to/audit-trail.md
+      - Prometheus and Datadog: how-to/metrics.md
       - "Storage (being built)": how-to/storage.md
+      - Send dashboards: how-to/send-dashboards.md
       - Pull production logs: how-to/fetch.md
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md
@@ -109,6 +112,7 @@ nav:
       - Your database's own aggregates: how-to/aggregations.md
       - Data tests: how-to/data-tests.md
       - Alerts: how-to/alerts.md
+      - Alerts readers set: how-to/reader-alerts.md
       - Alert channels: how-to/alert-channels.md
   - Reference:
       - Report YAML: reference/report-yaml.md
