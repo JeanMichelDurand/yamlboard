@@ -1035,6 +1035,34 @@ def _embeds(env: dict[str, str]) -> bool:
     return True
 
 
+def _changes(args: argparse.Namespace) -> int:
+    import traceback
+
+    from yamlboard import changes
+
+    failed = None
+    try:
+        text = changes.text(args.reports, args.since)
+    except changes.ChangesError as e:
+        failed = str(e)
+    except Exception as e:  # noqa: BLE001 — any other may quote the files: its kind and its place only
+        at = traceback.extract_tb(e.__traceback__)[-1]
+        failed = f"the reports could not be compared ({type(e).__name__}, {Path(at.filename).name} line {at.lineno})"
+    if failed is not None:
+        print(f"yamlboard changes: {failed}", file=sys.stderr)
+        text = changes.FAILED  # over the comment of an earlier push, which no longer says what this one changes
+    else:
+        print(text or f"Nothing changes in the reports of {changes.code(args.reports)}.")
+    if args.post:
+        from yamlboard import comment, forge
+
+        try:
+            print(f"yamlboard changes: {comment.post(text)}", file=sys.stderr)
+        except forge.ForgeError as e:  # a request from a fork has a token that only reads: its job passes
+            print(f"yamlboard changes: warning: no comment on the request: {e}", file=sys.stderr)
+    return 0 if failed is None else 2
+
+
 def _proposals(args: argparse.Namespace) -> str | None:
     """Where the board proposes changes, for its environment; None: nowhere. ``ValueError`` says why it cannot."""
     if not args.propose:
@@ -1599,6 +1627,14 @@ def _main(argv: list[str]) -> int:
                    help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action); json: one JSON "
                    "document instead, with the file, the line, the key and what it takes")
 
+    p = sub.add_parser("changes", help="say in Markdown what a branch changes in the reports: who may read them, what they read, "
+                       "their fields and their SQL. Reads Git only, no database")
+    p.add_argument("reports", help="directory of report YAML files, in a Git repository")
+    p.add_argument("--from", dest="since", required=True, metavar="REF", help="the branch to compare with, such as origin/main: from where "
+                   "this one left it. What is not committed is not read")
+    p.add_argument("--post", action="store_true", help="in a CI job of GitHub or GitLab: also put the text in one comment of the pull or merge "
+                   "request, with $YAMLBOARD_COMMENT_TOKEN, or $GITHUB_TOKEN on GitHub. One that cannot be posted is a warning")
+
     p = sub.add_parser("test", help="run the data tests of the reports (their `tests:` lists) on their databases: one "
                        "line per test, PASS or FAIL with the failing rows; exit 1 if any fails")
     p.add_argument("reports", help="directory of report YAML files")
@@ -1842,6 +1878,8 @@ def _main(argv: list[str]) -> int:
         args.out = Output(args.command, args.format)
         if Path(args.reports).is_file():
             args.out.warn(f"{args.reports} is a file, not a folder of reports: nothing was checked. Give its folder")
+    if args.command == "changes":
+        return _changes(args)
     if args.command == "init":
         from yamlboard import init_cmd
 

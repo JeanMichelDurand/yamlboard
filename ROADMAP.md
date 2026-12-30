@@ -256,7 +256,7 @@ report pack is built first, because it is part of the proof:
 | Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection its page uses; from the board, the file is still written by hand | P1 | M |
 | A dashboard's filters in its address, and its pages used with the keyboard alone | A link opens what its sender saw | P2 | M |
 | First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What can stop a newcomer | P1 | M |
-| On a pull request, a comment with what changes: SQL, fields, and figures before and after | The reviewer sees the effect, not only the text | P2 | M |
+| On a pull request, a comment with what changes: who may read, what is read, fields and SQL ([design](docs/design/changes-comment.md)) | The reviewer sees the effect, not only the text | P2 | M |
 | History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S |
 | Run as a service on Linux and Windows, documented | A small team has a server, not a cluster | P2 | S |
 
@@ -270,7 +270,8 @@ report pack is built first, because it is part of the proof:
 - Whoever can write to that place can change what the board runs: only the job that runs after the merge has that account, never
   the one that checks a pull request. Passwords stay in variables, as in the files today.
 - The Action runs a yamlboard command, so GitLab CI or any other tool can do the same.
-- Figures in a pull request's comment can be read by everyone who can read the repository, so they are off by default.
+- A pull request's comment has no figures before and after: the job that can write on the request must not hold the database's
+  password, and everyone who can read the repository would read them.
 
 ## Later, on demand
 

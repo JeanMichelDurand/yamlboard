@@ -107,10 +107,10 @@ class Request:
     branch: str
 
 
-def token() -> str:
-    found = os.environ.get(TOKEN, "").strip()
+def token(variable: str = TOKEN) -> str:
+    found = os.environ.get(variable, "").strip()
     if not re.fullmatch(r"[!-~]+", found):
-        raise ForgeError("refused", f"{TOKEN} is {'not set' if not found else 'not a token: it holds spaces or unknown characters'}")
+        raise ForgeError("refused", f"{variable} is {'not set' if not found else 'not a token: it holds spaces or unknown characters'}")
     return found
 
 
@@ -119,8 +119,8 @@ class Forge:
 
     headers: ClassVar[dict[str, str]] = {}
 
-    def __init__(self, target: Target):
-        self.target = target
+    def __init__(self, target: Target, variable: str = TOKEN):
+        self.target, self.variable = target, variable
 
     def main(self) -> Main:
         raise NotImplementedError
@@ -175,7 +175,7 @@ class Forge:
 
     def _ask(self, method: str, path: str, body: Any = None, **query: Any) -> Any:
         """The answer's JSON. ``ForgeError`` for anything but a success."""
-        secret = token()
+        secret = token(self.variable)
         url = f"{self.target.api}{path}" + (f"?{urlencode(query)}" if query else "")
         data = None if body is None else json.dumps(body).encode()
         headers = {**self.headers, **self._auth(), "User-Agent": "yamlboard", "Content-Type": "application/json"}
@@ -249,12 +249,12 @@ def _content(answer: Any) -> bytes:
 class GitHub(Forge):
     headers: ClassVar[dict[str, str]] = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 
-    def __init__(self, target: Target):
-        super().__init__(target)
+    def __init__(self, target: Target, variable: str = TOKEN):
+        super().__init__(target, variable)
         self.repo = f"/repos/{target.repository}"
 
     def _auth(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {token()}"}
+        return {"Authorization": f"Bearer {token(self.variable)}"}
 
     def main(self) -> Main:
         try:
@@ -298,12 +298,12 @@ class GitHub(Forge):
 
 
 class GitLab(Forge):
-    def __init__(self, target: Target):
-        super().__init__(target)
+    def __init__(self, target: Target, variable: str = TOKEN):
+        super().__init__(target, variable)
         self.repo = f"/projects/{quote(target.repository, safe='')}"
 
     def _auth(self) -> dict[str, str]:
-        return {"PRIVATE-TOKEN": token()}
+        return {"PRIVATE-TOKEN": token(self.variable)}
 
     def main(self) -> Main:
         try:

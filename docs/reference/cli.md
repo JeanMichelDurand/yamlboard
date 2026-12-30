@@ -15,6 +15,7 @@ yamlboard import metabase|redash FILE [FILE …] [--out DIR] [--datasource NAME]
 # exit 1 if a file does not load
 yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE] [--strict] [--format text|github|json]
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only] [--format text|github|json]
+yamlboard changes DIR --from REF [--post]
 yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]... [--format text|github|json]
 # tools for an AI assistant, over MCP
 yamlboard mcp DIR [--datasources FILE] [--database]

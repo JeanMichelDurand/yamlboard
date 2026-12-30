@@ -36,6 +36,7 @@ A complete workflow, with the staging secret and the dates of the last seven day
 | `params` | none | `check`'s parameter values, one per line: `NAME=VALUE` for every report that declares `NAME`, `REPORT_ID:NAME=VALUE` for one report |
 | `tests` | `true` | `false` skips [`yamlboard test`](data-tests.md), which runs after `check` and does nothing when no report declares `tests:`, and is skipped with a notice on a yamlboard older than 1.6.0 |
 | `probe-only` | `false` | `true` runs only the SQL with no rows, not the default view's aggregate |
+| `comment` | `false` | `true` says [what the pull request changes](changes.md) in a comment, in a job of its own |
 
 `check` runs once `validate` passed, then `test`. The job fails when any of them finds an error.
 

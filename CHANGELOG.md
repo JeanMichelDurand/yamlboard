@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **What a pull request changes, in a comment.** `yamlboard changes DIR --from origin/main` says who may read each report now, what it reads,
+  its fields and its SQL, and the reports and dashboards that change through a snippet or a view. The Action's `comment: true` puts it on the
+  pull request, in a job that needs no database. No figure is shown. Tried on a server of our own, not on GitHub or GitLab. See
+  `docs/how-to/changes.md`.
 - **Propose a change from the board.** With `yamlboard run DIR --propose https://github.com/acme/bi`, an editor changes a report or a dashboard on
   its page, or makes a new dashboard, and the board opens a pull request on GitHub, or a merge request on GitLab. The main branch is never written to: the review stays. On a
   board with `access.yml`, no query is run from a draft, and people propose only on reports they may open; a dashboard

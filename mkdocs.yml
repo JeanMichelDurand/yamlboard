@@ -142,6 +142,7 @@ nav:
       - Share a report from lite: how-to/share-link.md
       - Edit reports on the board: how-to/edit-reports.md
       - Propose a change from the board: how-to/propose.md
+      - Say what a pull request changes: how-to/changes.md
       - History of a report: how-to/report-history.md
       - Edit with completion: how-to/editor.md
       - Your database's own aggregates: how-to/aggregations.md

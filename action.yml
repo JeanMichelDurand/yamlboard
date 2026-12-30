@@ -46,6 +46,11 @@ inputs:
   probe-only:
     description: true runs only the SQL with no rows (WHERE 1 = 0), not the default view's aggregate.
     default: "false"
+  comment:
+    description: >-
+      true says what a pull request changes in the reports, in one comment of the request and in the job's summary. Give it a job of its
+      own, with `check: "false"`, no database password, `pull-requests: write`, and `fetch-depth: 0` in actions/checkout.
+    default: "false"
 
 runs:
   using: composite
@@ -63,11 +68,34 @@ runs:
         VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
+        cd "$RUNNER_TEMP"   # `python -m` would import a pip.py of the pull request
         if [ -n "$VERSION" ]; then spec="yamlboard"; else spec="$ACTION_PATH"; fi
         if [ -n "$EXTRAS" ]; then spec="${spec}[${EXTRAS// /}]"; fi
         if [ -n "$VERSION" ]; then spec="${spec}==${VERSION}"; fi
         python -m pip install --disable-pip-version-check --quiet "$spec"
         python -c "import importlib.metadata as m; print('yamlboard', m.version('yamlboard'))"
+
+    # First, for a report that does not load is named there too. Never fails the job. Only this step sees the token.
+    - name: yamlboard changes
+      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        BASE: ${{ github.base_ref }}
+        CHECK: ${{ inputs.check }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -uo pipefail
+        if [ "$CHECK" = "true" ]; then
+          echo "::warning::comment and check in one job: the job that can write on the request also has the database's password. Give each its own job"
+        fi
+        if ! yamlboard changes --help > /dev/null 2>&1; then
+          echo "::notice::this yamlboard has no changes command (1.16.0 or later has): no comment"
+          exit 0
+        fi
+        yamlboard changes "$REPORTS" --from "origin/$BASE" --post >> "$GITHUB_STEP_SUMMARY" 2> "$RUNNER_TEMP/changes.err" \
+          || echo "::warning::yamlboard changes did not run: see this step's log"
+        cat "$RUNNER_TEMP/changes.err"
 
     - name: yamlboard validate
       shell: bash

@@ -86,7 +86,7 @@ time, Git merges the two, or the request shows a conflict: nothing is written ov
 
 ## Review a proposal
 
-The request says who asks, why, and what the change touches. Look twice at these, which it names first:
+The request says who asks, why, and what the change touches. A [comment](changes.md) can say more, for every pull request. Look twice at these, which it names first:
 
 - `rights`, and row-level security that is taken out: more people would see the report, or more rows;
 - `datasource`, `sources` and the SQL: what the report reads;

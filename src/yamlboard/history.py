@@ -67,12 +67,12 @@ def of(path: str | Path, report: str) -> History:
     """The changes of the report ``report``, which ``path`` holds."""
     file = Path(path).resolve()
     here = file.parent
-    top, prefix, shallow = _git(here, "rev-parse", "--show-toplevel", "--show-prefix", "--git-path", "shallow").decode(
+    top, prefix, shallow = git(here, "rev-parse", "--show-toplevel", "--show-prefix", "--git-path", "shallow").decode(
         "utf-8", "surrogateescape").split("\n")[:3]
     root, name = Path(top), prefix + file.name
     if "\n" in name:
         raise HistoryError("a file name on two lines")
-    state = _git(root, "-c", "core.fsmonitor=false", "status", "--porcelain", "--ignored", "-z", "--", name)
+    state = git(root, "-c", "core.fsmonitor=false", "status", "--porcelain", "--ignored", "-z", "--", name)
     try:
         cut = set((here / shallow).read_text().split())  # where a shallow copy stops: nothing says what changed there
     except FileNotFoundError:
@@ -110,7 +110,7 @@ def of(path: str | Path, report: str) -> History:
     return History(tuple(changes[:MOST]), more=len(changes) > MOST or looked >= LOOK, partial=partial, unsaved=bool(state))
 
 
-def _git(folder: Path, *args: str, given: bytes | None = None) -> bytes:
+def git(folder: Path, *args: str, given: bytes | None = None) -> bytes:
     env = {k: v for k, v in os.environ.items() if k not in _ELSEWHERE} | _ENV
     try:
         done = subprocess.run(["git", "--no-pager", *args], cwd=folder, env=env, input=given, capture_output=True, check=False,
@@ -127,14 +127,14 @@ def _git(folder: Path, *args: str, given: bytes | None = None) -> bytes:
 def _has_commit(root: Path) -> bool:
     """A repository just made has none, which ``git log`` takes for a mistake."""
     try:
-        return bool(_git(root, "rev-parse", "--verify", "HEAD"))
+        return bool(git(root, "rev-parse", "--verify", "HEAD"))
     except HistoryError:
         return False
 
 
 def _commits(root: Path, start: str, name: str, most: int, skip: int = 0) -> list[tuple[str, Change]]:
     """The commits that changed the file ``name``, from ``start`` back, the newest first."""
-    out = _git(root, "-c", "log.showSignature=false", "-c", "i18n.logOutputEncoding=UTF-8", "log", "-z", f"-n{most}", f"--skip={skip}", "--no-color",
+    out = git(root, "-c", "log.showSignature=false", "-c", "i18n.logOutputEncoding=UTF-8", "log", "-z", f"-n{most}", f"--skip={skip}", "--no-color",
                "--no-notes", "--format=tformat:%H%x00%aN%x00%cI%x00%s%x00%b", start, "--", name).decode("utf-8", "replace")
     parts = out.split("\0")
     return [(commit, Change(commit, datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone(timezone.utc), _name(who),
@@ -160,7 +160,7 @@ def _ids(root: Path, versions: list[str]) -> Iterator[Any]:
     """The ``id`` in each version of a file, ``commit:name``; None where there is no file."""
     if not versions:
         return iter(())
-    out = _git(root, "cat-file", "--batch", given="\n".join([*versions, ""]).encode("utf-8", "surrogateescape"))
+    out = git(root, "cat-file", "--batch", given="\n".join([*versions, ""]).encode("utf-8", "surrogateescape"))
     ids: list[Any] = []
     at = 0
     for _ in versions:
@@ -187,7 +187,7 @@ def _id(data: bytes) -> Any:
 
 def _renamed_from(root: Path, commit: str, name: str, report: str) -> str | None:
     """The name the report had before ``commit``, when that one renamed its file."""
-    out = _git(root, "-c", "log.showSignature=false", "show", "--format=", "--name-status", "--no-ext-diff", "--no-textconv",
+    out = git(root, "-c", "log.showSignature=false", "show", "--format=", "--name-status", "--no-ext-diff", "--no-textconv",
                "-z", "-M", "--diff-filter=R", commit).decode("utf-8", "surrogateescape").split("\0")
     for _, old, new in zip(*(iter(out),) * 3, strict=False):
         if new == name and "\n" not in old and next(_ids(root, [f"{commit}^:{old}"])) == report:
