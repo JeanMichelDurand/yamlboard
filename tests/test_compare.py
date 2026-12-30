@@ -141,6 +141,31 @@ def test_a_rounding_that_shows_is_said(old, new):
     assert any("last digits of a floating-point number, taken as the same: 1, by" in n for n in r.notes)
 
 
+@pytest.mark.parametrize("old, new", [
+    ("1234567890123456", Decimal("1234567890123456.51")), ("100000000000000.1", Decimal("100000000000000.12")),
+    ("100000000000000.1", 100000000000000), ("1234567890123460", Decimal("1234567890123456.51")),
+    ("12345678901234.5", Decimal("12345678901234.51")), ("1234567890123456.5", Decimal("1234567890123456.51"))])
+def test_long_numbers_are_compared_to_the_last_digit(old, new):
+    for before, after in ((old, new), (str(new), Decimal(old))):
+        for whole in (False, True):
+            assert cc.verdict(sides([("a", before)], [("a", after)], whole=whole))[0] == cc.DIFFERENT
+
+
+@pytest.mark.parametrize("old, new", [
+    ("12345.670000000002", Decimal("12345.67")), ("0.30000000000000004", Decimal("0.3")), ("3426.02842484248", Decimal("3426.0284248424842484")),
+    ("3426.0284248424843", Decimal("3426.0284248424842484"))])
+def test_only_a_file_can_have_passed_through_a_float(old, new):
+    assert "last digits" in cc.verdict(sides([("a", old)], [("a", new)]))[1]
+    names = ["region", "sum_amount"]  # an old query: the database's own decimals
+    exact = c.compare(Side(names, [("a", Decimal(old))]), Side(names, [("a", new)]), [REGION, AMOUNT])
+    assert cc.verdict(exact)[0] == cc.DIFFERENT
+
+
+def test_an_infinite_number_does_not_make_the_others_inexact():
+    old = [("a", "Infinity"), ("b", "1234567890123.51")]
+    assert cc.verdict(sides(old, [("a", float("inf")), ("b", Decimal("1234567890122.51"))]))[0] == cc.DIFFERENT
+
+
 def test_a_rounding_that_does_not_show_is_not():
     assert cc.verdict(sides([("a", "0.3"), ("b", "0.1")], [("a", 0.1 + 0.2), ("b", 0.1)]))[1] == "SAME: 2 rows, 2 columns"
     assert cc.verdict(sides([("a", 0.1 + 0.2)], [("a", Decimal("0.3"))]))[1] == "SAME: 1 row, 2 columns"  # an Excel file's number
@@ -632,7 +657,12 @@ def test_a_cut_that_was_read_is_not_settled_by_an_option(folder, warehouse_url, 
 @pytest.mark.parametrize("sql, limited", [
     ("select 1 limit 10", True), ("select 1\nLIMIT :n", True), ("select top 10 a from t", True), ("select top (:n) a from t", True),
     ("select 1 fetch first 5 rows only", True), ("select 1 where rownum <= 5", True), ("select a from t tablesample bernoulli (1)", True),
-    ("select 'limit 10' as a -- limit 5", False), ('select "limit", stop, topic from t', False), ("select unlimited from t", False)])
+    ("select 'limit 10' as a -- limit 5", False), ('select "limit", stop, topic from t', False), ("select unlimited from t", False),
+    ("select c.limit, c.top from c", False), ('select "c".limit from c', False), ("select 1 limit all", False), ("select 1 LIMIT NULL", False),
+    ("select 1 limit all offset 10", True), ("select 1 offset :n", True), ("select 1 offset 0", False), ("select c.limit from c limit 5", True),
+    ("select a from t sample (10)", True), ("select a from t sample row (:n rows)", True), ("select a from t sample block (0.5)", True),
+    ("select a from t SAMPLE 0.1", True), ("select sample, top from t", False), ("select sample::int, top::int from t", False),
+    ("select t.sample from t", False)])
 def test_row_limits_are_seen_in_sql(sql, limited):
     assert cc.has_limit(sql) is limited
 

@@ -646,13 +646,26 @@ def _to_15(v: Any) -> Decimal:
     return _exact(v).normalize(Context(prec=15))
 
 
-def same_number(a: Any, b: Any, tolerance: float = 0.0) -> str | None:
-    """How two numbers are the same: ``""``, as they are written; ``rounded``, but for the last digits of a floating-point number;
+def _through_a_float(old: Any, new: Any) -> bool:
+    """Whether ``old``, of a file, is what a program that counts in floating-point numbers writes for ``new``, an exact number.
+
+    One of up to 15 digits comes back with a tail (12345.670000000002 for 12345.67); a longer one within a few steps of
+    its nearest float (3426.0284248424843 for 3426.0284248424842484), or cut to 15 digits. Anything from a thousandth up is a difference: a cent of a large amount is one."""
+    if not (apart := gap(old, new)) or apart >= Decimal("0.001"):
+        return False
+    if _figures(new) <= 15:
+        return 16 <= _figures(old) <= 17 and _to_15(old) == _exact(new)
+    near = float(new)
+    return _exact(old) in (_to_15(new), Decimal(f"{near:.15g}")) or (16 <= _figures(old) <= 17 and apart <= 4 * Decimal(math.ulp(near)))
+
+
+def same_number(a: Any, b: Any, tolerance: float = 0.0, file: bool = False) -> str | None:
+    """How two numbers, the old one first, are the same: ``""``, as they are written; ``rounded``, but for the last digits of a floating-point number;
     ``tolerance``. None: they are not.
 
     A floating-point number holds 15 digits, and a sum of them is a little off. So two of them, or one beside a decimal, are the same
-    to 15 digits, and to ``NOISE`` with a word on it. Two decimals or whole numbers are compared digit by digit, but for one that
-    passed through a floating-point number on its way to the file: 3426.0284248424843 for 3426.0284248424842484."""
+    to 15 digits, and to ``NOISE`` with a word on it. Two decimals or whole numbers are compared digit by digit, but for one of a
+    ``file`` that passed through a floating-point number on its way there (``_through_a_float``)."""
     if a == b:
         return ""
     if (apart := gap(a, b)) is None:
@@ -665,17 +678,15 @@ def same_number(a: Any, b: Any, tolerance: float = 0.0) -> str | None:
             return "rounded"
     else:
         noise = Decimal(0)
-        if not (isinstance(a, int) and isinstance(b, int)) and _exact(a).as_tuple().exponent != _exact(b).as_tuple().exponent:
-            digits = sorted((_figures(a), _figures(b)))
-            if digits[0] <= 17 and digits[1] >= 16 and _to_15(a) == _to_15(b):
-                return "rounded"
+        if file and _through_a_float(a, b):
+            return "rounded"
     return "tolerance" if tolerance and apart <= Decimal(repr(tolerance)) + noise else None
 
 
-def _equal(kind: Kind | None, a: Any, b: Any, tolerance: float) -> bool:
+def _equal(kind: Kind | None, a: Any, b: Any, tolerance: float, file: bool) -> bool:
     if a == b:
         return type(a) is type(b) or kind is Kind.NUMBER
-    return kind is Kind.NUMBER and same_number(a, b, tolerance) is not None
+    return kind is Kind.NUMBER and same_number(a, b, tolerance, file) is not None
 
 
 def _as_floats(columns: Sequence[Column], a: list[tuple], b: list[tuple]) -> None:
@@ -687,7 +698,7 @@ def _as_floats(columns: Sequence[Column], a: list[tuple], b: list[tuple]) -> Non
         return v if math.isinf(near) or not near else near
 
     for i, c in enumerate(columns):
-        if c.kind is Kind.NUMBER and any(isinstance(r[i], float) for rows in (a, b) for r in rows):
+        if c.kind is Kind.NUMBER and any(isinstance(r[i], float) and not math.isinf(r[i]) for rows in (a, b) for r in rows):
             for rows in (a, b):
                 rows[:] = [(*r[:i], of(r[i]), *r[i + 1:]) for r in rows]
 
@@ -706,19 +717,19 @@ def _order(row: tuple) -> tuple:
 class _Pairs:
     """The rows of one key on each side, paired whatever their order."""
 
-    def __init__(self, columns: Sequence[Column], tolerance: float):
+    def __init__(self, columns: Sequence[Column], tolerance: float, file: bool):
         self.kinds = [c.kind for c in columns]
         self.numbers = [i for i, k in enumerate(self.kinds) if k is Kind.NUMBER]
-        self.tolerance = tolerance
+        self.tolerance, self.file = tolerance, file
         self.seen = {"rounded": [0, 0], "tolerance": [0, 0]}  # how many numbers, and by how much at most
 
     def differ(self, a: tuple, b: tuple) -> list[tuple[int, Any, Any]]:
         return [(i, x, y) for i, (k, x, y) in enumerate(zip(self.kinds, a, b, strict=True))
-                if not _equal(k, x, y, self.tolerance)]
+                if not _equal(k, x, y, self.tolerance, self.file)]
 
     def note(self, a: tuple, b: tuple) -> None:
         for i in self.numbers:
-            if a[i] != b[i] and (how := same_number(a[i], b[i], self.tolerance)):
+            if a[i] != b[i] and (how := same_number(a[i], b[i], self.tolerance, self.file)):
                 self.seen[how] = [self.seen[how][0] + 1, max(self.seen[how][1], gap(a[i], b[i]))]  # type: ignore[type-var]
 
     def left(self, old: list[tuple], new: list[tuple]) -> tuple[list[tuple], list[tuple]]:
@@ -745,10 +756,11 @@ class _Pairs:
             news.sort(key=lambda r: r[lead])
         for a in olds:
             while lead is not None and start < len(news) and news[start][lead] < a[lead] and \
-                    not _equal(Kind.NUMBER, a[lead], news[start][lead], self.tolerance):
+                    not _equal(Kind.NUMBER, a[lead], news[start][lead], self.tolerance, self.file):
                 start += 1
             for j in range(start, min(len(news), start + _TRIES)):
-                if lead is not None and news[j][lead] > a[lead] and not _equal(Kind.NUMBER, a[lead], news[j][lead], self.tolerance):
+                if lead is not None and news[j][lead] > a[lead] and \
+                        not _equal(Kind.NUMBER, a[lead], news[j][lead], self.tolerance, self.file):
                     out.append(a)
                     break
                 if not self.differ(a, news[j]):
@@ -806,7 +818,7 @@ def compare(old: Side, new: Side, columns: Sequence[Column], *, renamed: Mapping
     for side, rows in enumerate((a, b)):
         for r in rows:
             grouped.setdefault(tuple(_key_value(r[i]) for i in keys), ([], []))[side].append(r)
-    match_ = _Pairs(paired, tolerance)
+    match_ = _Pairs(paired, tolerance, old.file)
     out.repeated = (sum(len(o) > 1 for o, _ in grouped.values()), sum(len(n) > 1 for _, n in grouped.values()))
     for before, after in grouped.values():
         if len(before) > 1 or len(after) > 1:
