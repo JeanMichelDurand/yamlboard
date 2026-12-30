@@ -191,7 +191,7 @@ report pack is built first, because it is part of the proof:
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS | The listing is to be requested |
 | Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L | Merged; tested in Chromium only, the example component on Angular 22 |
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M | Merged |
-| Run in Databricks Apps and in Snowpark Container Services | The board runs next to the data, under the platform's own security | P2 | L | Guides only, written from the vendors' documentation; never run there. In Snowflake, the board does not know who the reader is |
+| Run in Databricks Apps and in Snowpark Container Services | The board runs next to the data, under the platform's own security | P2 | L | Guides only, written from the vendors' documentation; never run there. On both, the board does not know who the reader is, so `rights` hide nothing |
 | Usage report, read from the run log | See which reports are read, and which can go | P2 | S | Merged |
 
 - The instructions for assistants are one text, in the open `SKILL.md` format, which yamlboard copies to where each tool looks
