@@ -26,7 +26,7 @@ from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
 from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, redact, run
-from yamlboard.i18n import number, tr
+from yamlboard.i18n import number, tr, trn
 from yamlboard.schema import ChartType, Report
 from yamlboard.sources import engine_at
 
@@ -187,16 +187,19 @@ def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str,
         kind, fmt, said = charts.instead(df, plan.kind, report, x.field, plan.shown, split and split.field, plan.fmt, x.grain,
                                          split and split.grain)
         plan = replace(plan, kind=kind, fmt=fmt, measures=plan.shown)
+    left_out = ""
     if plan.hide_partial:
         keep = pd.Series(True, index=df.index)
         for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
             span = read(place, q.extents(report, dialect, params, g, plan.filters, columns_map=cmap))
             keep &= q.complete_periods(df[g.field], report, g.field, g.grain, params, plan.filters, spans=span)
+        if hidden := int((~keep).sum()):
+            left_out = trn("{n} partial hidden", "{n} partial hidden", hidden) + "."
         df = df[keep]
     if not len(df):
-        return Panel(title, about, note=tr("No data."))
+        return Panel(title, about, note=" ".join(x for x in (tr("No data."), left_out) if x))
     made = _grid(title, about, report, plan, df, rows, columns, more)
-    return replace(made, note=" ".join(x for x in (said, made.note) if x))
+    return replace(made, note=" ".join(x for x in (said, made.note, left_out) if x))
 
 
 def _number(plan: Plan, m: q.Measure, v: Any) -> str:
