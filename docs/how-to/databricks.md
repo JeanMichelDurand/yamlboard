@@ -1,5 +1,5 @@
 ---
-title: "Use Databricks SQL with yamlboard"
+title: "Databricks SQL with yamlboard"
 description: "Connect yamlboard to Databricks SQL: the databricks extra, a SQL warehouse URL with a token, Unity Catalog, and what is not yet tested."
 ---
 

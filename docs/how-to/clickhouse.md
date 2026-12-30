@@ -1,5 +1,5 @@
 ---
-title: "Use ClickHouse with yamlboard"
+title: "ClickHouse with yamlboard"
 description: "Connect yamlboard to ClickHouse: the clickhouse extra, the clickhousedb URL, a read-only account and its settings, time zones, exact medians and what differs from other databases."
 ---
 

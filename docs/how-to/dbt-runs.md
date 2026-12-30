@@ -1,5 +1,5 @@
 ---
-title: "Follow your dbt runs"
+title: "dbt runs: failures, run times and slowest models"
 description: "Ready-made yamlboard reports on dbt runs: failures and since when, run times, slowest models, models slower than usual and the lineage graph, from dbt's run_results.json and manifest.json."
 ---
 

@@ -1,5 +1,5 @@
 ---
-title: "Use SQL Server or Azure SQL with yamlboard"
+title: "SQL Server and Azure SQL with yamlboard"
 description: "Connect yamlboard to SQL Server 2022, Azure SQL Database or Managed Instance: the mssql extra, ODBC Driver 18, Entra ID sign-in, what differs, and what is not yet tested."
 ---
 

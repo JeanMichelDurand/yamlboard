@@ -1027,7 +1027,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 elif not rows:
                     st.info(tr("Pick a row group to draw a chart."), icon=":material/bar_chart:")
                 else:
-                    if unfilled:
+                    if unfilled and not df.empty:
                         st.caption(tr("With its empty cells, the chart would pass {n} groups: they are not drawn. Use a coarser "
                                       "grain.", n=amount(q.MAX_GROUPS)))
                     mine = st.session_state.get(f"{rid}:colors", {}).get(dim or charts.SERIES)

@@ -1,5 +1,5 @@
 ---
-title: "Import from Metabase or Redash"
+title: "Metabase and Redash: import their SQL questions"
 description: "yamlboard import turns the saved SQL questions of Metabase and Redash into draft reports, with their variables as bound parameters, and lists what it cannot convert."
 ---
 
@@ -54,7 +54,7 @@ login: the queries are yours, and they run as written.
 
 `{{variable}}` becomes `:variable`, a [bound parameter](../concepts/reports.md): its value is never put into the
 SQL's text. Its type, label and fixed default are kept. A Redash date range becomes two parameters entered as one
-period.
+period: the report then opens on the last 7 days, not on the dates saved in Redash, and `check` and `export` do the same without `-p`.
 
 **Numbers.** A variable whose default is a whole number is an `integer`: it divides and compares as it did, a long id
 keeps every digit, and a decimal typed by a reader is refused. With no default, or a decimal one, it is a `number`:
@@ -82,5 +82,6 @@ makes `check` and `test` ask for `-p NAME=VALUE`.
 The drafts carry no `rights`: everyone who can open the board sees them. Charts, dashboards, alerts, schedules and
 permissions of the other tool are not imported. Compare a few results with the original's.
 
-The formats were taken from Metabase's and Redash's documentation and source code; no export of a running server has
-been tried.
+The formats were taken from Metabase's and Redash's documentation and source code, then tried on 2026-12-30 on the files of a new Metabase 0.66.4
+(four questions of ours) and a new Redash 25.8.0 (two queries). Not tried: a large instance, a serialization export.
+[The article](../blog/posts/leave-metabase-or-redash.md) shows that run.

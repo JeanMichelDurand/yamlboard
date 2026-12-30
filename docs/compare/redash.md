@@ -1,5 +1,5 @@
 ---
-title: "yamlboard and Redash"
+title: "Redash and yamlboard compared"
 description: "Redash is a SQL query editor with visualisations and dashboards; yamlboard serves SQL reports declared in YAML, with permissions per column. How they differ and when to choose which."
 ---
 
@@ -15,7 +15,7 @@ from the README.
 | Unit of work | A report file: SQL plus what readers may do with each column | A query, visualised, put on dashboards ([README](https://github.com/getredash/redash)) |
 | Where it lives | YAML files in your repository | Its web interface |
 | What a reader can change | Filters, groups, grain and measures on the fields the YAML allows | What the query's author exposes |
-| Data sources | DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server, Oracle, MariaDB/MySQL, Amazon Redshift (not yet run on a real service), ClickHouse, Trino, SQLite, files | More than 35, per its README |
+| Data sources | DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server, Oracle, MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino, SQLite, files ([what was tested on each](../concepts/datasources.md)) | More than 35, per its README |
 | Licence | MIT | BSD-2-Clause |
 
 yamlboard's repository has an [example](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/redash) that
@@ -23,7 +23,7 @@ migrates one of its reports to Redash: two queries, a chart and a dashboard, cre
 
 ## Choose Redash when
 
-- Your sources go beyond yamlboard's six databases and files.
+- Your sources go beyond the databases and files listed above.
 - Analysts write SQL and share the result as a query with a chart, without a file and a pull request in between.
 
 ## Choose yamlboard when

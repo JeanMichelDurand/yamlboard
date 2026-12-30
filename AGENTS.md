@@ -89,11 +89,13 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `examples/dba/` | The DBA report pack, a folder per database with its `setup.sql` (the account and its grants); `tests/test_dba_pack.py` runs each report with that account on made-up situations. A report must not wait for a table's lock, nor read a user table |
 | `examples/usage/` | The usage pack: which reports are read, from the run log, read as text by DuckDB. `tests/test_usage_pack.py` runs it on logs the board, an export and a sending write, against `logs.read`: a change to the log's lines (`logs.py`, `engine.py`) may need one there |
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
+| `examples/streamlit-cloud/` | The entry file, requirements and options that put a demo on Streamlit Community Cloud, with copies of four example reports as they were in the version it pins; `tests/test_streamlit_cloud.py` runs it |
+| `docs/blog/`, `packaging/blog_feed.py` | The blog (Material's plugin) and the MkDocs hook that writes its RSS feed. An article says on what version it was run, and is not brought up to date |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
 | `action.yml`, `.github/workflows/action.yml` | The yamlboard GitHub Action (composite: validate, check, `--format github` annotations) and the workflow that runs it on `examples/` |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
-| `packaging/make_packages.py`, `packaging/schemastore/`, `packaging/README.md` | The conda-forge recipe and the winget manifests of a release, filled in, SchemaStore's entry, and what a maintainer does with them; nothing is submitted |
+| `packaging/make_packages.py`, `packaging/schemastore/`, `packaging/README.md`, `packaging/awesome-lists.md` | The conda-forge recipe and the winget manifests of a release, filled in, SchemaStore's entry, the entries for the "awesome" lists, and what a maintainer does with them; nothing is submitted |
 | `docs/`, `mkdocs.yml` | The documentation site (MkDocs Material), published by lite.yml under `docs/` of the lite site |
 | `src/yamlboard/reference.py` | Writes `docs/reference/report-yaml.md` from the schema's field descriptions; `tests/test_reference.py` fails on drift |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
@@ -151,7 +153,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 
 ## Releases
 
-Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, merge to `main`, push a
+Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, date its section in
+`CHANGELOG.md` and bring the pins of README, `action.yml`, `docs/` and `examples/` to it (`tests/test_docs.py` names those left behind), merge to `main`, push a
 tag `v<version>`. `release.yml` checks the tag, builds the wheel, the sdist and the executables, makes the GitHub
 release and uploads to PyPI (trusted publishing); once the repository variable `DOCKER_PUBLISH` is `true`, it also
 pushes the image to ghcr.io. Agents prepare the commit; a maintainer pushes and tags.

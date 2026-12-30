@@ -1,5 +1,5 @@
 ---
-title: "The yamlboard GitHub Action"
+title: "GitHub Action: check reports on every pull request"
 description: "Check yamlboard reports on every pull request with the yamlboard GitHub Action: validate the YAML, run each report on a staging database, and see each error annotated on its file."
 ---
 
@@ -11,7 +11,7 @@ is a composite action: it runs on your runner, so `check` reaches the databases 
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: JeanMichelDurand/yamlboard@v1.5.0
+- uses: JeanMichelDurand/yamlboard@v1.13.0
   with:
     reports: reports
     extras: postgres,auth

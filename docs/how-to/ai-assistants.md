@@ -1,5 +1,5 @@
 ---
-title: "Write reports with an AI assistant"
+title: "AI assistants: have them write your reports"
 description: "Give Claude Code, Codex, GitHub Copilot, Kiro, Snowflake CoCo or Databricks Genie Code the instructions to install yamlboard, write reports and dashboards, and move them from another BI tool."
 ---
 

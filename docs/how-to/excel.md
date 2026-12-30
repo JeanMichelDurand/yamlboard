@@ -1,5 +1,5 @@
 ---
-title: "Query Excel workbooks with yamlboard"
+title: "Excel workbooks: query them with yamlboard"
 description: "Read an .xlsx workbook with yamlboard: one table per sheet, in yamlboard lite in your browser and as an excel datasource on the board. Size limit, mixed columns and errors."
 ---
 

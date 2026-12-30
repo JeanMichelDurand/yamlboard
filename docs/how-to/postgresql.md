@@ -1,5 +1,5 @@
 ---
-title: "Use PostgreSQL with yamlboard"
+title: "PostgreSQL with yamlboard"
 description: "Connect yamlboard to PostgreSQL: the postgres extra, the datasource URL, a read-only account and a report on pg_activity."
 ---
 

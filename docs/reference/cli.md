@@ -1,5 +1,5 @@
 ---
-title: "Command line"
+title: "Command line: every yamlboard command"
 description: "The yamlboard commands: init, assistant, import, validate, check, sql, dbt, schema, run, dev, theme, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
 ---
 
@@ -46,7 +46,8 @@ yamlboard send DIR [--store URL] [--datasources FILE] [--channels FILE] [--log-d
                [--dry-run] [--send-people-to ADDRESS]
 ```
 
-`--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb`, `clickhousedb`, `trino`, `redshift` or `sqlite`. `run` and `dev` pass other options
+`--dialect` is `duckdb`, `postgresql`, `snowflake`, `oracle`, `mariadb`, `mysql`, `clickhousedb`, `trino`, `redshift`, `databricks`,
+`bigquery`, `mssql` or `sqlite`. `run` and `dev` pass other options
 to Streamlit.
 
 `yamlboard COMMAND --help` lists every option; `yamlboard --version` prints the version.

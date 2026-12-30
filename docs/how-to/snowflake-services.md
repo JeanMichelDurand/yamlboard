@@ -1,5 +1,5 @@
 ---
-title: "Run the board in Snowflake"
+title: "Snowpark Container Services: run the board in Snowflake"
 description: "Host the yamlboard board in Snowpark Container Services with the Docker image: the image, the service specification, the connection, who can open it, and why not Streamlit in Snowflake."
 ---
 

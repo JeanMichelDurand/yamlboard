@@ -1,5 +1,5 @@
 ---
-title: "Use MariaDB and MySQL with yamlboard"
+title: "MariaDB and MySQL with yamlboard"
 description: "Connect yamlboard to MariaDB or MySQL: the mariadb extra, the PyMySQL URL, and why a report cannot offer median there."
 ---
 

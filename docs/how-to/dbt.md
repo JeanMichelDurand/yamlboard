@@ -1,5 +1,5 @@
 ---
-title: "Reports from a dbt project"
+title: "dbt project: draft a report per model"
 description: "Draft yamlboard report files from a dbt manifest.json: one per model, with its columns, types and descriptions."
 ---
 

@@ -38,6 +38,8 @@
 - The *Separators* list has two more looks, `1.234,56` and `1'234.56`.
 
 ### Fixed
+- A dashboard's chart, on the board and in an email, left partial periods out (`hide_partial`) without saying so: it now says
+  how many groups are hidden. The Dashboards page also says when a chart's empty cells are too many to be drawn.
 - Two KPI cards whose measures have the same label had the same title, on the board and in an emailed dashboard: each now has
   its field's name after the label.
 - With Vega-Lite, the tooltip of a line by hour or by minute has the time, and so has a timestamp without a grain, whose

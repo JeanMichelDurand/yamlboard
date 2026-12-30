@@ -1,5 +1,5 @@
 ---
-title: "yamlboard and plain Streamlit"
+title: "Plain Streamlit and yamlboard compared"
 description: "yamlboard is a Streamlit application: when to write your own Streamlit app against a database, and when to declare the report in YAML and use the board instead."
 ---
 

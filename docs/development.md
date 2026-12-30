@@ -100,7 +100,9 @@ uv run python -m tests.compat.freeze     # tests/compat/<version>/ (only the exa
 
 ## A release
 
-Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, merge to `main`, push a
+Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, date the version's
+section in `CHANGELOG.md` and, in the same pull request, write the version in the pins of the README, `action.yml`, `docs/` and `examples/` (the image, the
+GitHub Action, `pip install`): `tests/test_docs.py` fails and names those left behind. Merge to `main`, push a
 tag `v<version>`. The `release` workflow checks the tag against the version, builds the wheel, the sdist and the
 executables (and starts each on the examples), makes the
 [GitHub release](https://github.com/JeanMichelDurand/yamlboard/releases) and uploads to PyPI. What goes into an

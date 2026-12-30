@@ -1,5 +1,5 @@
 ---
-title: "See which yamlboard reports are read, and which can go"
+title: "Report usage: which reports are read, and which can go"
 description: "A yamlboard report pack that reads the board's run log: readings and readers per report and per week, reports nobody opened, the slowest ones, failures, and what the log cannot tell."
 ---
 

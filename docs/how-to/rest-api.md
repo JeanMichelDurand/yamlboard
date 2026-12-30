@@ -1,5 +1,5 @@
 ---
-title: "Chart the answer of a REST API"
+title: "REST API data in a report"
 description: "Declare a REST API in datasources.yml and call it from a yamlboard report: sign-in, parameters sent as values, paging, column types, limits and what is refused."
 ---
 

@@ -1,0 +1,10 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "Overview",
+  "description": "Made-up sales at a glance: each chart opens on the Reports page with its icon.",
+  "grid": {"columns": 2, "height": 300},
+  "cells": [
+    {"report": "sales", "title": "Sales by region", "view": {"chart": "column-stacked", "row": "order_date", "column": "region", "measures": ["sum_amount"], "grains": {"order_date": "month"}, "periods": {"start": "last_year"}}},
+    {"report": "sales", "title": "Orders by product", "view": {"chart": "donut", "row": "product", "measures": ["count"]}}
+  ]
+}

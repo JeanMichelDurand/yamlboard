@@ -15,7 +15,7 @@ import yaml
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from yamlboard import access, board, channels, dashboard_figures, logs, mailings, send_cmd, times
+from yamlboard import access, board, channels, dashboard_figures, i18n, logs, mailings, send_cmd, times
 from yamlboard.channels import Channels
 from yamlboard.cli import main
 from yamlboard.dashboard_figures import Panel, Reads, panels, seen_by
@@ -223,6 +223,21 @@ def test_a_split_goes_across_and_long_lists_are_cut(folder):
     assert len(p.rows) == 20 and p.note == "The highest 20 of 30." and p.rows[0][0] == "Shop 29"
     [p] = shown(folder, split, settings={"grain": "day"})
     assert len(p.rows) == 20 and p.note == "The last 20 of 90." and p.rows[-1][0] == "2026-03-31"
+
+
+def test_the_partial_periods_left_out_are_said(folder, monkeypatch):
+    report = yaml.safe_load((folder / "sales.yml").read_text())
+    by_month = {"report": "sales", "view": {"row": "day", "grains": {"day": "month"}}, "settings": {"hide_partial": True}}
+    assert "partial" not in shown(folder, by_month)[0].note
+    (folder / "sales.yml").write_text(yaml.safe_dump(report | {"sql": "SELECT * FROM sale WHERE day >= '2026-01-10'"}))
+    [p] = shown(folder, by_month)
+    assert [r[0] for r in p.rows] == ["2026-02", "2026-03"] and p.note == "1 partial hidden."
+    with i18n.spoken("fr"):
+        assert shown(folder, by_month)[0].note == "1 incomplète(s) masquée(s)."
+    (folder / "sales.yml").write_text(yaml.safe_dump(report | {"sql": "SELECT * FROM sale WHERE day < '2026-01-20'"}))
+    monkeypatch.setenv(times.TODAY_VAR, "2026-01-20")
+    [p] = shown(folder, by_month)
+    assert p.note == "No data. 1 partial hidden." and not p.rows
 
 
 def test_cards_and_what_has_no_table(folder):

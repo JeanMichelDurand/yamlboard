@@ -1,5 +1,5 @@
 ---
-title: "Check yamlboard reports in CI"
+title: "CI checks for yamlboard reports"
 description: "Check report files in a CI pipeline: yamlboard validate reads the YAML, yamlboard check runs each report on a staging database, with GitHub Actions and GitLab templates."
 ---
 

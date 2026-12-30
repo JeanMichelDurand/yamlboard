@@ -1,5 +1,5 @@
 ---
-title: "Use BigQuery with yamlboard"
+title: "BigQuery with yamlboard"
 description: "Connect yamlboard to Google BigQuery: the bigquery extra, a project and dataset URL, service account credentials, no median, and what is not yet tested."
 ---
 

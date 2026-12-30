@@ -1,5 +1,5 @@
 ---
-title: "Pull production logs over SSH with yamlboard fetch"
+title: "Production logs over SSH with yamlboard fetch"
 description: "yamlboard fetch pulls the whole logs of a time window from VMs over SSH, once, keeps them 24 hours, and opens them in the dev app for analysis."
 ---
 

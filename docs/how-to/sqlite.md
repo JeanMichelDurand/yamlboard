@@ -1,5 +1,5 @@
 ---
-title: "Use SQLite with yamlboard"
+title: "SQLite with yamlboard"
 description: "Report on a SQLite database with yamlboard: the datasource URL, how dates must be stored, and the median and map requirements."
 ---
 

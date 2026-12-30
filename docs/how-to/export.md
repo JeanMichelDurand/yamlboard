@@ -1,5 +1,5 @@
 ---
-title: "Schedule report exports to CSV, Excel or HTML"
+title: "Scheduled report exports to CSV, Excel or HTML"
 description: "yamlboard export runs a report headless and writes a CSV, Excel or offline HTML file, with exit codes for a scheduler, access rules without a signed-in reader, and cron and Windows Task Scheduler examples."
 ---
 
