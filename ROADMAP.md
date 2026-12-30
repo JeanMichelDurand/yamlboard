@@ -119,6 +119,8 @@ of the README run on a real server. It comes before any feature that is not star
 
 - Databricks, BigQuery, SQL Server and Snowflake on a real account; ServiceNow and a GraphQL API on a real instance;
   an alert sent for real by email, Slack and Teams.
+- The DBA report pack (1.11) used by a DBA on a real Oracle 19c and a real PostgreSQL server: every report opens with a
+  read-only account, and its figures match what the DBA already trusts.
 - 5 people who have never seen yamlboard, timed, and what stopped them fixed.
 - [Datasources](docs/concepts/datasources.md) says for each one what it has been tested on.
 
@@ -139,6 +141,7 @@ of the README run on a real server. It comes before any feature that is not star
 | Links from a value to another report, filtered on it | From a total to what it is made of | P1 | M |
 | InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
 | InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
+| Report pack for DBAs, Oracle and PostgreSQL: active sessions and waits, heaviest queries, locks, space, and a dashboard for each | A DBA has something useful on the first day, and it tests yamlboard on real servers. Starts from the two activity examples. On Oracle, the reports that need the Diagnostics Pack licence are kept apart, so the others run without it | P1 | M |
 | Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
 | Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
 | Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
@@ -178,7 +181,7 @@ of the README run on a real server. It comes before any feature that is not star
 |---|---|---|---|
 | Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
-| Report packs to copy: PostgreSQL activity, warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
+| Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
 | UI translations, French first | Readers are not all English speakers | P2 | M |
 | ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
 
