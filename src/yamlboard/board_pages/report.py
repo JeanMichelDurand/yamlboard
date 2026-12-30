@@ -78,4 +78,5 @@ def _buttons(slot: Any) -> None:
 report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown
 with report_state.kept(report):
     report_view.show(report, ws.url(report), ws.reports, advanced,
-                     replace(board.SOURCE, drawn=report_state.drawn, forget=report_state.forget), actions=_buttons)
+                     replace(board.SOURCE, drawn=report_state.drawn, forget=report_state.forget), actions=_buttons,
+                     linked=not board.can_import())  # an imported folder is this session's: a link opens another one

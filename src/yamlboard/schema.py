@@ -275,6 +275,27 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True, frozen=True)
 
 
+class LinkDef(BaseModel):
+    """A link from a field's values to another report, filtered on them. The target applies its own rights: a reader who
+    may not open it sees no link."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, json_schema_extra={"anyOf": [
+        {"required": [k], "properties": {k: {"minProperties": 1}}} for k in ("filters", "parameters")]})  # ``_some``
+
+    report: str = F(min_length=1, description="The `id` of the report it opens")
+    filters: dict[str, str] = F({}, description="The target's filterable fields, each with the field of this report whose "
+                                                "value on the row it is filtered on: `{customer_id: customer_id}`")
+    parameters: dict[str, str] = F({}, description="The target's parameters, each with the field of this report that gives "
+                                                   "its value")
+    label: str = F("", max_length=60, description="What the link says when pointed at; default: `Open` and the target's title")
+
+    @model_validator(mode="after")
+    def _some(self) -> LinkDef:
+        if not self.filters and not self.parameters:
+            raise ValueError("give `filters` or `parameters`: what the target is filtered on")
+        return self
+
+
 class FieldDef(_Model):
     """A column of the report's SQL result, and what users may do with it."""
 
@@ -301,6 +322,7 @@ class FieldDef(_Model):
     exclude: bool = F(False, description="Left out of the report: the board neither shows nor uses it")
     colors: dict[str, str] = F({}, description='A value\'s colour in a chart, by the value as text: '
                                                '`{CPU: "#00cc00"}`, `"(empty)"` for NULL')
+    link: LinkDef | None = F(None, description="Makes its values links to another report, filtered on them")
 
     @model_validator(mode="before")
     @classmethod
@@ -1167,6 +1189,10 @@ class Report(_Model):
             if (self.gantt.planned_start is None) != (self.gantt.planned_end is None):
                 problems.append("gantt: planned_start and planned_end go together")
 
+        for f in self.field_map.values():
+            for source in (*f.link.filters.values(), *f.link.parameters.values()) if f.link else ():
+                if source not in self.field_map:
+                    problems.append(f"link of field {f.name!r}: {source!r} is not a field of this report")
         if not problems:  # the filter checks read the fields: only once they are sound
             from yamlboard.query import Filter, NotAllowed, _check_filter, coerce_value  # query imports this module
 
