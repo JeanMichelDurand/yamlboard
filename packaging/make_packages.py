@@ -80,8 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--version {args.version}: write it as 1.13.0")
     here = winget.project()["version"]
     if here != args.version:
-        print(f"warning: this checkout is {here}: its dependencies and description go with {args.version}. "
-              f"git checkout v{args.version} first", file=sys.stderr)
+        raise SystemExit(f"this checkout is {here}: its dependencies and description would go with {args.version}. "
+                         f"git checkout v{args.version} first")
 
     if args.only != "winget":
         name = f"yamlboard-{args.version}.tar.gz"

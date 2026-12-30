@@ -19,7 +19,9 @@ spec.loader.exec_module(packages)
 
 
 @pytest.fixture
-def release(tmp_path):
+def release(tmp_path, monkeypatch):
+    project = packages.winget.project()
+    monkeypatch.setattr(packages.winget, "project", lambda: project | {"version": "9.8.7"})   # the release's tag is checked out
     files = tmp_path / "release"
     files.mkdir()
     (files / "yamlboard-9.8.7.tar.gz").write_bytes(b"not really an sdist")
@@ -43,7 +45,7 @@ def test_the_recipe_and_the_manifests_have_the_release_s_version_and_sha256(rele
     [installer] = (out / "winget").rglob("9.8.7/*.installer.yaml")
     assert yaml.safe_load(installer.read_text("utf-8"))["Installers"][0]["InstallerSha256"] == exe.upper()
     said = capsys.readouterr()
-    assert sdist in said.out and exe in said.out and "git checkout v9.8.7 first" in said.err
+    assert sdist in said.out and exe in said.out
 
 
 def test_the_recipe_has_the_dependencies_and_the_command_of_pyproject(release):
@@ -70,6 +72,14 @@ def test_a_missing_file_and_a_wrong_version_say_so(release, capsys):
     with pytest.raises(SystemExit):
         packages.main(["--version", "v9.8.7", "--files", str(release)])
     assert "write it as 1.13.0" in capsys.readouterr().err
+
+
+def test_another_version_s_checkout_writes_nothing(release, monkeypatch):
+    project = packages.winget.project()
+    monkeypatch.setattr(packages.winget, "project", lambda: project | {"version": "9.8.6"})
+    with pytest.raises(SystemExit, match="git checkout v9.8.7 first"):
+        make(release)
+    assert not (release.parent / "out").exists()
 
 
 def test_the_schemastore_entry_names_our_schema_and_only_our_files():

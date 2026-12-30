@@ -104,8 +104,8 @@ tried it behind Databricks' proxy.
 ## What does not work there
 
 - **Queries as the reader.** Databricks can pass the reader's own token to an app; yamlboard does not use it.
-- **Dashboards saved on the board.** They are files in the app's folder: count on losing them at the next deployment
-  (**to check** against Databricks' pages). Keep them in your repository with the reports.
+- **Dashboards saved on the board.** The command above has no storage and no `--edit`, so there is no *Save*: readers download the
+  dashboard's file, and you put it in your repository with the reports.
 - **System packages.** An app [cannot install any](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/best-practices), so no
   SQL Server datasource, which needs Microsoft's ODBC driver.
 - **Much memory.** An app has [2 CPUs and 6 GB](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/system-env) by default.
@@ -113,9 +113,10 @@ tried it behind Databricks' proxy.
 
 ## Try the command first
 
-On your machine, from `my-board/`, with the token in the environment:
+On your machine, from `my-board/`, with the token in the environment. Keep `127.0.0.1` here: with `0.0.0.0`, which is for behind
+Databricks' proxy, anyone on your network could read every report without signing in.
 
 ```bash
-YAMLBOARD_LOG_DIR=- yamlboard run reports --server.address=0.0.0.0 --server.port=8000 --server.headless=true
+YAMLBOARD_LOG_DIR=- yamlboard run reports --server.address=127.0.0.1 --server.port=8000 --server.headless=true
 curl http://localhost:8000/_stcore/health      # ok
 ```

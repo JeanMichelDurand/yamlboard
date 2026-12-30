@@ -32,8 +32,9 @@ No password. Snowflake gives the container both variables and a file with a toke
 hour at most and Snowflake rewrites the file every few minutes: yamlboard reads it again at each query, and connects anew when it
 has changed. Keep `:443`: with a port, the driver takes the host as it is.
 
-Queries run with the role that owns the service, for every reader: give it `select` on the reports' tables, and usage of the
-warehouse, no more.
+Queries run with the role that owns the service, for every reader: on data, give it `select` on the reports' tables and usage of the
+warehouse, no more. To create the service it also needs the compute pool, the image repository and, for a public endpoint, the
+privilege named below (**to check** against Snowflake's pages).
 
 ## The image
 
@@ -128,8 +129,8 @@ provider, through an external access integration. Nobody has tried it behind Sno
 ## What does not work there
 
 - **Queries as the reader** (Snowflake's *caller's rights*): yamlboard does not use the token that they need.
-- **Dashboards saved on the board.** The reports are in the image: a dashboard saved there is refused or lost. Keep them in your
-  repository.
+- **Dashboards saved on the board.** The command above has no storage and no `--edit`, so there is no *Save*: readers download the
+  dashboard's file, and you put it in your repository with the reports.
 - **Datasources outside Snowflake**, unless an external access integration opens the way to them.
 
 ## Streamlit in Snowflake

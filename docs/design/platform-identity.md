@@ -1,8 +1,8 @@
 # The reader's identity on a hosting platform
 
 Status: **not built**. Decided on 2026-12-30: the design below is the one to build, once someone can test it on a real Databricks or
-Snowflake account. Until then the board ignores what the platform says of the reader, and everyone the platform lets in sees every
-report.
+Snowflake account. Until then the board ignores what the platform says of the reader, and, without
+`access.yml`, everyone the platform lets in sees every report, except those with row-level security, which are not offered.
 
 ## The question
 
@@ -35,6 +35,8 @@ ordinary server. They would get that person's rights and rows. Snowflake says it
 
 - Whether both headers reach the request that opens Streamlit's websocket, the one that `st.context.headers` shows.
 - What a session does when its token expires while the page stays open, and when the reader changes account.
+- Whether the board can check that the token was issued for this very app. A real token can be replayed: another app that received
+  it could present it here. Without that check, this design is not enough.
 - The least scope that lets the board ask Databricks who the reader is.
 - Whether Snowflake's user name is enough, or the email must be read too, and with which privilege.
 - The time that the check adds to the opening of a page: one call per session is the aim.
