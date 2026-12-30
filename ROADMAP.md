@@ -203,6 +203,7 @@ report pack is built first, because it is part of the proof:
 | ArangoDB datasource (AQL) | The same, for ArangoDB users | P2 | M |
 | Prometheus and Datadog as datasources | Chart their metrics next to SQL data | P3 | M |
 
+- One board per client: a board has one brand, and each client has their own, with their own reports and rights.
 - An exported file holds only what the person who makes it may see, and its rows are capped: once sent, nothing can take it back.
 - The graph databases reuse the route the REST API opens in 1.9. One graph database first, to prove it on graphs.
 - A source is added only if a reader can still do no more than the report allows, with every value bound.
