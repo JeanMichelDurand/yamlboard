@@ -26,6 +26,12 @@ def save_file(rid: str) -> None:
     path = Path(state.yaml_path or f"{rid}.yml").expanduser().resolve()
     text, new = editor_text(), not path.exists()
     notes: list[tuple[str, str]] = []
+    try:
+        if made := make_folder(path.parent):
+            notes.append(("info", made))
+    except (OSError, ValueError) as e:
+        state["save_msg"] = [("error", f"Not saved: {dev_state.error_text(e)}")]
+        return
     if path.parent.is_dir():  # else there is no report to add a connection for
         try:
             text = add_connection(path, text, new, notes)
@@ -41,6 +47,18 @@ def save_file(rid: str) -> None:
     if text != editor_text():
         dev_state.set_yaml(text)
     state["save_msg"] = [("success", f"Saved to `{path}`."), *notes]
+
+
+def make_folder(folder: Path) -> str | None:
+    """Make the folder of the file to save, and say so; None: it is there. ``ValueError``: it would be outside the folder
+    the dev app was started in, where a slip in the path would leave folders nobody looks for."""
+    if folder.is_dir():
+        return None
+    here = Path.cwd().resolve()
+    if not folder.is_relative_to(here):
+        raise ValueError(f"there is no folder {folder}. Make it first: the dev app makes one only inside {here}")
+    folder.mkdir(parents=True, exist_ok=True)
+    return f"The folder `{folder.relative_to(here)}` was made."
 
 
 def add_connection(path: Path, text: str, new: bool, notes: list[tuple[str, str]]) -> str:
@@ -82,7 +100,7 @@ def toolbar(report: Report, yaml_text: str) -> None:
     row = st.container(horizontal=True, vertical_alignment="bottom")
     row.text_input("File", key="yaml_path", placeholder=f"{rid}.yml", persist_state="session",
                    help="Where *Save* writes the YAML, on this machine; relative to the directory the dev app runs "
-                        "in. An existing file is replaced.")
+                        "in. A folder that is not there is made, inside that directory. An existing file is replaced.")
     row.button("Save", icon=":material/save:", on_click=save_file, args=(rid,), help="Write the YAML to the file, and its connection "
                "to `datasources.yml` if it is not there")
     row.download_button("Download", yaml_text, f"{rid}.yml", "application/x-yaml", icon=":material/download:")

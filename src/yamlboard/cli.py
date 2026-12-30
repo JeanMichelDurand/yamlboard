@@ -1,11 +1,13 @@
-"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log | store | send``."""
+"""The commands of yamlboard: see ``main``, and `yamlboard --help`."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import importlib.util
 import ipaddress
+import logging
 import os
 import re
 import shlex
@@ -14,7 +16,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -427,7 +429,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
                     except q.ColumnMismatch as e:
                         warnings.append((report.path, str(e)))
         except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
-            message, prefix = redact(str(e)), f"report {report.id!r}: "  # no secret of the URL in a CI log
+            message, prefix = _plain(redact(str(e))), f"report {report.id!r}: "  # no secret of the URL in a CI log
             errors.append((report.path, message if message.startswith(prefix) else prefix + message))
             continue
         if failed:
@@ -435,6 +437,25 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             continue
         print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
     return _problems(errors, warnings, args.format)
+
+
+_MORE = re.compile(r"\n\(Background on this error at: https://sqlalche\.me/\S*\)\s*\Z")
+
+
+def _plain(message: str) -> str:
+    """A database's error without SQLAlchemy's link to its own manual."""
+    return _MORE.sub("", message)
+
+
+@contextlib.contextmanager
+def _told_once() -> Iterator[None]:
+    """A failed run is the command's to say, with the report: not the run log's too, which nothing keeps here."""
+    log, other = logging.getLogger("yamlboard"), lambda r: not str(r.msg).startswith("run %s failed")
+    log.addFilter(other)
+    try:
+        yield
+    finally:
+        log.removeFilter(other)
 
 
 def _said(e: Exception, who: data_tests.Seen | None) -> str:
@@ -445,7 +466,7 @@ def _said(e: Exception, who: data_tests.Seen | None) -> str:
     values = [v for given in (who.values.values() if who else ()) for v in given]
     if values and (said := getattr(e, "for_log", None)):
         return said
-    return without_reader_values(redact(str(e)), {f"{q.READER_BIND}{i}": v for i, v in enumerate(values)})
+    return without_reader_values(_plain(redact(str(e))), {f"{q.READER_BIND}{i}": v for i, v in enumerate(values)})
 
 
 def _refused(engine: Engine, report: Report, check: data_tests.Check, who: data_tests.Seen) -> tuple[bool, str]:
@@ -850,6 +871,8 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         # and its datasources.yml reads this machine's files and ${VAR}: on this machine only, as `dev`.
         env[IMPORT_VAR] = "1"
         _loopback_or_warn(env, extra, "the board started without a folder")
+    if args.reports and not args.edit:
+        _open_to_all(args.reports, extra)
     _clock_and_cache(env, args)
     _chart_engine(env, args)
     _theme(env, args)
@@ -940,6 +963,20 @@ def _loopback_only(env: dict[str, str], extra: list[str]) -> str | None:
     return (f"the board would listen on {address or 'every address'}, and whoever reaches it could write the reports and "
             "run SQL. Editing is for this machine only: take out server.address (the --server.address option, "
             "STREAMLIT_SERVER_ADDRESS or Streamlit's config.toml), or set it to localhost")
+
+
+def _open_to_all(reports: str, extra: list[str]) -> None:
+    """Say it when nobody has to sign in and the board does not listen on this machine only."""
+    if any(os.path.lexists(Path(reports) / name) for name in ACCESS_FILES):
+        return
+    address = _address(extra)
+    if address is None and _in_config_file("server.address"):
+        from streamlit import config
+
+        address = config.get_option("server.address")
+    if not (address and _is_loopback(str(address))):
+        print("yamlboard: anyone who can reach this machine can open this board. For this machine only, add --server.address localhost. "
+              "To ask for a sign-in, write access.yml: https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/", file=sys.stderr)
 
 
 def _loopback_or_warn(env: dict[str, str], extra: list[str], what: str) -> None:
@@ -1225,7 +1262,7 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str]) -> int:
     if FROZEN and not argv:  # double-clicked: the board, empty, in the browser; a folder is imported from it
         argv = ["run"]
-    parser = argparse.ArgumentParser(prog="yamlboard", description=__doc__)
+    parser = argparse.ArgumentParser(prog="yamlboard", description="Serve SQL reports written in YAML. `yamlboard COMMAND --help` tells the options of a command.")
     parser.add_argument("--version", action="version", version=f"yamlboard {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1519,7 +1556,8 @@ def _main(argv: list[str]) -> int:
             params = check_params(args.param)
         except ValueError as e:
             parser.error(str(e))
-        return _test(args, params)
+        with _told_once():
+            return _test(args, params)
     if args.command == "schema":
         return _schema(args)
     if args.command == "dbt":
@@ -1551,7 +1589,8 @@ def _main(argv: list[str]) -> int:
             params = check_params(args.param)
         except ValueError as e:
             parser.error(str(e))
-        return _check(args, params)
+        with _told_once():
+            return _check(args, params)
     return _validate(args) if args.command == "validate" else _sql(args)
 
 

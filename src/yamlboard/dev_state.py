@@ -37,7 +37,7 @@ def connect(conn: str) -> None:
         with engine.connect() as con:
             con.execute(text(dialect_of(engine).ping_sql()))
     except Exception as e:  # noqa: BLE001 — any driver, any cause: shown to the developer
-        st.session_state.conn_error = error_text(e)
+        st.session_state.conn_error = f"Not connected: {error_text(e)}"
         return
     st.session_state.url, st.session_state.conn_error, st.session_state.file = url, None, None
     st.session_state.preview = None
@@ -73,7 +73,7 @@ def open_file(path: str, fmt: str = "auto") -> None:
             with engine_for(files.MEMORY_URL).connect() as con:
                 con.execute(sql_text(f"DESCRIBE {files.select_sql(full, kind, csv)}"))
     except Exception as e:  # noqa: BLE001 — a missing file, a bad format: shown to the developer
-        st.session_state.conn_error = error_text(e)
+        st.session_state.conn_error = f"Not opened: {error_text(e)}"
         return
     st.session_state.url, st.session_state.conn_error = files.MEMORY_URL, None
     st.session_state.file = {"path": full, "format": kind, "csv": csv}

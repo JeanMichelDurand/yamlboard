@@ -100,4 +100,5 @@ to Streamlit.
 | `--server.address`, `--theme.*`, … | `STREAMLIT_*` | Streamlit's own options, passed through by `run` and `dev` |
 
 `dev` and a `run` without a folder listen on `localhost` unless `--server.address` says otherwise, with a warning:
-whoever reaches them runs SQL.
+whoever reaches them runs SQL. `run FOLDER` listens on every address of the machine. Without an `access.yml`, it says so when it
+starts: add `--server.address localhost` to keep the board to this machine, or ask for a [sign-in](../concepts/sign-in.md).

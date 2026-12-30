@@ -38,3 +38,19 @@ DIALECT_NAMES = (
     "bigquery", "clickhousedb", "databricks", "duckdb", "mariadb", "mssql", "mysql", "oracle", "postgresql",
     "redshift", "snowflake", "sqlite", "trino",
 )
+
+# Each database whose driver is not in the base package: its name, the extra that has it, the address it is written with and
+# the module it needs. Another way to write the address asks SQLAlchemy for another driver (``postgresql://``: psycopg2).
+DRIVERS = {
+    "postgresql": ("PostgreSQL", "postgres", "postgresql+psycopg", "psycopg"),
+    "snowflake": ("Snowflake", "snowflake", "snowflake", "snowflake.sqlalchemy"),
+    "databricks": ("Databricks", "databricks", "databricks", "databricks.sqlalchemy"),
+    "bigquery": ("BigQuery", "bigquery", "bigquery", "sqlalchemy_bigquery"),
+    "mssql": ("SQL Server", "mssql", "mssql+pyodbc", "pyodbc"),
+    "oracle": ("Oracle", "oracle", "oracle+oracledb", "oracledb"),
+    "mariadb": ("MariaDB", "mariadb", "mariadb+pymysql", "pymysql"),
+    "mysql": ("MySQL", "mariadb", "mysql+pymysql", "pymysql"),
+    "clickhousedb": ("ClickHouse", "clickhouse", "clickhousedb", "clickhouse_connect"),
+    "trino": ("Trino", "trino", "trino", "trino"),
+    "redshift": ("Amazon Redshift", "redshift", "redshift+redshift_connector", "redshift_connector"),
+}

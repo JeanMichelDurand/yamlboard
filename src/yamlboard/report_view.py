@@ -62,6 +62,7 @@ from yamlboard.source import Source
 PAGE_SIZES = settings.PAGE_SIZES
 DEFAULT_PAGE_SIZE = 50
 VIEWS = settings.VIEWS
+DETAIL = "detail-rows"  # the place of the detail in the page, for a link to it
 CUSTOM = settings.CUSTOM  # a range entered as two dates
 MAX_SEGMENTS = 4  # more grains than this: a dropdown
 BASIC_VIEWS = ("Chart", "Map", "Graph", "Gantt", "Detail")  # the pivot and the SQL need the advanced mode
@@ -615,6 +616,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         key=f"{rid}:mode:{'advanced' if advanced else 'basic'}", help=tr("Pick several to stack them, top to bottom."), **KEEP,
     )
     modes = [v for v in VIEWS if v in picked]
+    if "Detail" in modes[1:]:  # below the others, mostly out of the window
+        top.markdown(tr(":material/arrow_downward: [See the rows](#{anchor})", anchor=DETAIL), width="content")
     kind = None
     if "Chart" in modes:
         kind = top.selectbox(
@@ -1431,6 +1434,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         with shown_errors(), logs.context(view="Gantt"):
             gantt_view()
     if "Detail" in modes:
+        st.html(f'<div id="{DETAIL}" tabindex="-1"></div>')  # where the link beside *View* leads, the keyboard with it
         detail_view()
     if source.auto_refresh:
         source.auto_refresh(f"{rid}:page_run", every)

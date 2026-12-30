@@ -118,13 +118,13 @@ with st.sidebar:
                      help="A file that is not CSV, JSON or Parquet is a log: one row per line, cut by a pattern.")
         if st.button("Open", icon=":material/description:", type="primary"):
             dev_state.open_file(st.session_state.file_path, st.session_state.file_format)
-    if st.session_state.conn_error:
-        st.error(st.session_state.conn_error, icon=":material/link_off:")
-    if st.session_state.file:
-        st.caption(f"Reading `{st.session_state.file['path']}` ({st.session_state.file['format'].value})"
-                   f"{files.csv_note(st.session_state.file.get('csv'))}")
-    elif st.session_state.url:
-        st.caption(f"Connected to `{shown_url(st.session_state.url)}`")
+    on = (f"`{st.session_state.file['path']}` ({st.session_state.file['format'].value})"
+          f"{files.csv_note(st.session_state.file.get('csv'))}" if st.session_state.file else
+          f"`{shown_url(st.session_state.url)}`" if st.session_state.url else "")
+    if st.session_state.conn_error:  # one state: what the pages still use is said in it
+        st.error(st.session_state.conn_error + (f"\n\nThe pages still use the one before: {on}" if on else ""), icon=":material/link_off:")
+    elif on:
+        st.caption(("Reading " if st.session_state.file else "Connected to ") + on)
 
     uploaded = st.file_uploader("Report YAML", type=["yml", "yaml"], key="upload",
                                 help="Opens the file on the Report page. A browser sends a copy, not its path: *Save* "

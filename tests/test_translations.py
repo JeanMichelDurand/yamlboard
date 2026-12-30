@@ -137,7 +137,7 @@ def test_a_text_left_out_is_the_reports_own():
     ({"fr": {"parameters": {"most": {"label": "x"}}}}, "translations.fr.parameters: unknown parameter 'most'"),
     ({"fr": {"aggregations": {"sum": {"label": "x"}}}}, "translations.fr.aggregations: unknown aggregation 'sum'"),
     ({"fr": {"fields": {"n": {"link": {"label": "x"}}}}}, "translations.fr.fields.n.link: the field has no link"),
-    ({"french": {"title": "x"}}, "translations: Value error, 'french' is not a language of the board, which has en, fr"),
+    ({"french": {"title": "x"}}, "translations: 'french' is not a language of the board, which has en, fr"),
     ({"fr": {"titel": "x"}}, "translations.fr.titel"),
     ({"fr": {"fields": {"n": {"type": "string"}}}}, "translations.fr.fields.n.type"),
     ({"fr": {"title": ""}}, "translations.fr.title")])

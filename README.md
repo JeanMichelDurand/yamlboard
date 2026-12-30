@@ -72,16 +72,23 @@ Mounts, Compose, sign-in secrets and the health check: [Run in Docker](https://j
 
 ```bash
 pip install yamlboard
-yamlboard dev --file orders.csv          # or --url postgresql+psycopg://user:${PGPASSWORD}@host/db
+yamlboard dev --file orders.csv
+
+# or on a database, with its driver: one extra per database, listed above
+pip install "yamlboard[postgres]"
+yamlboard dev --url 'postgresql+psycopg://user:${PGPASSWORD}@host/db'
 ```
 
 The dev app opens in your browser: type a query, press *Draft the YAML*, check the report as its readers will see it,
-and *Save* it into a `reports/` folder. Then serve the folder:
+and *Save* it as `reports/orders.yml`: the folder is made if it is not there. Then serve the folder:
 
 ```bash
 yamlboard validate reports               # checks every file
 yamlboard run reports                    # the board, on http://localhost:8501
 ```
+
+Anyone who can reach this machine can open that board. Add `--server.address localhost` to keep it to this machine, or ask
+for a [sign-in](https://jeanmicheldurand.github.io/yamlboard/docs/concepts/sign-in/).
 
 **With an AI assistant** (Claude Code, Codex, GitHub Copilot, Kiro, Snowflake CoCo, Databricks Genie Code): `yamlboard assistant --for
 claude` writes into your project the instructions to install yamlboard, write reports and dashboards, and move them from another BI tool.

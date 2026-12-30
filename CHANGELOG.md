@@ -10,10 +10,23 @@
 - **Guides to move from Power BI, Tableau, Superset, and an in-house Dash or Streamlit app**: what to collect, one question to one report, the filters,
   the charts and the rights, what does not carry over, the comparison, and turning the old tool off. The assistants' instructions
   (`yamlboard assistant`) have the same text. No tool translates DAX or Tableau's calculations: they are rewritten in SQL. See `docs/how-to/migrate.md`.
+- **The way to the rows.** When *Detail* is under a chart, a link beside the views, *See the rows*, goes to it.
+- **The missing driver, named.** A connection to a database whose driver is not installed says which extra to install, such as
+  `pip install "yamlboard[postgres]"`. The quickstart lists the extra of each database.
+
+### Changed
+- `yamlboard run FOLDER` says at start who can open the board, when it has no `access.yml` and is not limited to this machine. The
+  address it listens on is the same as before.
+- After a connection that fails, the dev app's sidebar shows one message: the reason, and what the pages still use.
+- A report's error no longer starts with "Value error,". `yamlboard check` prints a database's error once, and `check` and `test` leave out
+  SQLAlchemy's link.
 
 ### Fixed
 - `yamlboard import redash` drafts a report that opens on the dates saved with a date range. It opened on the last 7 days, and `check` and
   `export` read these too. To keep the choice of periods, add `ranges` to the draft: the import prints the line.
+- *Save* in the dev app makes the folder of the file when it is not there, inside the directory the app was started in. It
+  failed with "No such file or directory".
+- `yamlboard --help` no longer shows raw backquotes.
 
 ## 1.14.0 (2026-12-31)
 

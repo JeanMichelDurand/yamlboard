@@ -1833,7 +1833,7 @@ def shared_sources(shared: sn.Shared) -> dict[str, SourceDef]:
             try:
                 found[str(name)] = SourceDef.model_validate(node)
             except ValidationError as e:
-                problems += [f"{'.'.join((str(name), *map(str, err['loc'])))}: {err['msg']}" for err in e.errors()]
+                problems += [f"{'.'.join((str(name), *map(str, err['loc'])))}: {err['msg'].removeprefix('Value error, ')}" for err in e.errors()]
         problems += _source_problems({str(n): found.get(str(n)) for n in data})
         if problems:
             raise SharedSourcesError(f"{path}: {'; '.join(problems)}")
@@ -1893,7 +1893,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
     try:
         return Report.model_validate(data)
     except ValidationError as e:
-        details = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg']}" for err in e.errors())
+        details = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg'].removeprefix('Value error, ')}" for err in e.errors())
         raise ReportError(f"{source}: {details}") from e
     except (TypeError, AttributeError) as e:  # a shape no validator expected: this file fails, not the directory
         raise ReportError(f"{source}: malformed report: {e}") from e

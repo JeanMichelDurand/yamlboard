@@ -36,8 +36,22 @@ def test_bad_connection_is_reported(dev, monkeypatch):
     monkeypatch.setenv("YAMLBOARD_DEV_URL", "jdbc:oracle:thin:@h:1521:db")
     dev.run()
     assert not dev.exception
-    assert "unsupported JDBC" in dev.sidebar.error[0].value
+    assert dev.sidebar.error[0].value.startswith("Not connected: unsupported JDBC")
     assert dev.info[0].value.startswith("Open a database or a file")
+
+
+def test_a_failed_connection_leaves_one_state_on_the_sidebar(dev, tmp_path):
+    """Not a red error above "Connected to" the connection before, which the pages do still use."""
+    dev.run()
+    dev.text_input(key="conn").set_value(f"duckdb:///{tmp_path}/gone/x.duckdb?access_mode=read_only")
+    button(dev, "Connect").click().run()
+    assert not dev.exception and [e.value.split(":")[0] for e in dev.sidebar.error] == ["Not connected"]
+    assert "The pages still use the one before: `duckdb:///" in dev.sidebar.error[0].value
+    assert not [c.value for c in dev.sidebar.caption if c.value.startswith(("Connected to", "Reading"))]
+    dev.run()
+    dev.text_input(key="conn").set_value("duckdb:///:memory:")
+    button(dev, "Connect").click().run()
+    assert not dev.sidebar.error and dev.sidebar.caption[0].value .startswith("Connected to `duckdb:///")
 
 
 @pytest.mark.parametrize("name, sql", [("oracle", "SELECT 1 FROM dual"), ("postgresql", "SELECT 1")])
@@ -250,6 +264,29 @@ def test_the_view_and_the_yaml_follow_each_other(dev, monkeypatch, tmp_path):
     dev.text_input(key="yaml_path").set_value(str(tmp_path / "missing" / "x.yml")).run()
     button(dev, "Save").click().run()
     assert "Not saved" in dev.error[0].value
+
+
+def test_save_makes_the_folder_that_is_not_there(dev, monkeypatch, tmp_path):
+    """As the README's quickstart asks: reports/sales.yml in a directory that has no reports/ yet."""
+    monkeypatch.setenv("YAMLBOARD_DEV_YAML", str(EXAMPLES / "sales.yml"))
+    here = tmp_path / "work"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    dev.run()
+    dev.switch_page("dev_pages/report.py").run()
+    dev.text_input(key="yaml_path").set_value("reports/sales.yml").run()
+    button(dev, "Save").click().run()
+    assert not dev.exception and not dev.error
+    assert (here / "reports" / "sales.yml").is_file() and "The folder `reports` was made." in [m.value for m in dev.info]
+    button(dev, "Save").click().run()
+    assert not any("was made" in m.value for m in dev.info)              # it is there now
+
+    (here / "out").symlink_to(tmp_path)
+    for outside in (tmp_path / "other" / "x.yml", "../other/x.yml", "out/other/x.yml"):
+        dev.text_input(key="yaml_path").set_value(str(outside)).run()
+        button(dev, "Save").click().run()
+        assert "Not saved: there is no folder" in dev.error[0].value and str(here) in dev.error[0].value
+        assert not (tmp_path / "other").exists()
 
 
 def test_the_map_fields_apply_at_once_then_go_into_the_yaml(dev, monkeypatch):
