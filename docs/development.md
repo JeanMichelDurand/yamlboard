@@ -50,7 +50,7 @@ Python 3.13 with DuckDB 2.x; the tests on Python 3.10 with every dependency at t
 allows (`uv pip install --resolution lowest-direct`); the `db` tests on PostgreSQL 17, TimescaleDB 2.32, MariaDB 11.4 and ClickHouse 26.8 as service
 containers, MariaDB's again on MySQL 8.4, and on Oracle Free 23 and Trino 484 in a job each; and `mkdocs build --strict` on these docs. Snowflake has no
 container: the `nightly` workflow runs its tests once a day on the account in the repository secret
-`YAMLBOARD_TEST_SNOWFLAKE_URL`, and passes without testing anything while that secret is not set. The tests drop and
+`YAMLBOARD_TEST_SNOWFLAKE_URL`; while that secret is not set, its job is skipped and the run says "Snowflake: NOT TESTED". The tests drop and
 create a table `yb_orders` in the URL's schema: give them a scratch schema. Those of the DBA pack (`tests/test_dba_pack.py`) go
 further, on a throwaway server only: they create a database or a schema and the user `yamlboard_dba`, and on Oracle sign in as
 SYS with the URL's password.
