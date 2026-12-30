@@ -85,7 +85,7 @@ reports folder it can no longer read: to open to everyone a board that had an `a
 The board cannot know of rules it has never seen: when the reports folder is filled after the start (a volume, a copy), put
 `access.yml` in it first, or start the board once the folder is complete.
 When a deployment changes who may see a report, replace the folder in one step (a link that is switched, as Kubernetes does for a
-volume) or copy `access.yml` first: of files copied one by one, the board can read some before and some after.
+volume): of files copied one by one, the board can read some before and some after.
 The dev app and yamlboard lite have no sign-in.
 
 A reader's ID token is read when they sign in and kept in Streamlit's sign-in cookie, valid 30 days (Streamlit 1.61 to 1.64). A change to
