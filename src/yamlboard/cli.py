@@ -256,7 +256,7 @@ def _readers_alerts(args: argparse.Namespace, ws: Workspace, found: Channels, co
             print(f"warn   --store: {CHANNELS_FILE} has no `people`, so readers set no alert", file=sys.stderr)
         return code
     store_cmd._quiet()
-    check, delivery = reader_alerts_run.run(ws, found, args.reports, url, args.dry_run, args.select, args.send_people_to,
+    check, delivery = reader_alerts_run.run(args.datasources, found, args.reports, url, args.dry_run, args.select, args.send_people_to,
                                             args.audit)
     check |= code in (alerts.CHECK_FAILED, alerts.BOTH_FAILED)
     delivery |= code in (alerts.DELIVERY_FAILED, alerts.BOTH_FAILED)

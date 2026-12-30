@@ -49,6 +49,8 @@
 - On Oracle, a click on an hour or a minute left out the rows of its last second when they had fractions of a second: the table had
   fewer rows than the bar.
 - On Oracle, a chart by week of a column with a 0001-01-01, a usual *no start*, was an error.
+- A folder's reports and access rules are read together, by the board, by `yamlboard send` and by the alerts readers set. On a
+  board with `access.yml`, so are the files of its dashboards: a changed one shows within a minute.
 
 ## 1.13.0 (2026-12-30)
 

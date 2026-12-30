@@ -282,9 +282,10 @@ def _reason(e: Exception, report: Report) -> str:
     return redact(error_text(e))
 
 
-def run(ws: Workspace, channels: Channels, folder: str, url: str, dry_run: bool = False,
+def run(datasources: str | None, channels: Channels, folder: str, url: str, dry_run: bool = False,
         selected: Collection[str] = (), test_to: str | None = None, trail: str | None = None) -> tuple[bool, bool]:
-    """Whether a check failed, and whether a delivery did."""
+    """Whether a check failed, and whether a delivery did. The reports are read here, with the rules: those that `yamlboard alert`
+    opened may be minutes old by now."""
     from yamlboard import mailings_pg, reader_alerts_pg, store, store_pg
 
     try:
@@ -293,7 +294,7 @@ def run(ws: Workspace, channels: Channels, folder: str, url: str, dry_run: bool 
         print(f"FAIL   readers' alerts: {e}", file=sys.stderr)
         return True, False
     try:
-        rules = access.load(folder)
+        rules, ws = access.together(folder, lambda: Workspace.open(folder, datasources))
         if rules is None:
             raise ValueError(f"no {access.ACCESS_FILE}: without sign-in nobody's rights are known")
         kept = store_pg.PostgresStore(url)

@@ -49,10 +49,10 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -362,6 +362,20 @@ def can_see(report_rights: Iterable[str], held: Held) -> bool:
         return False
     names = set(report_rights)
     return held is None or not names or bool(names & held)
+
+
+T = TypeVar("T")
+
+
+def together(folder: str | Path, read: Callable[[], T], load: Callable[[Any], Access | None] | None = None) -> tuple[Access | None, T]:
+    """The rules of ``folder`` and what ``read`` reads there, for whoever shows the one by the other: files replaced meanwhile
+    are read again. ``load``: in place of this module's."""
+    load = load or globals()["load"]
+    for _ in range(3):
+        rules, found = load(folder), read()
+        if load(folder) == rules:
+            return rules, found
+    raise AccessError(f"{folder}: `{ACCESS_FILE}` changes while it is read")
 
 
 def load(folder: str | Path | None) -> Access | None:

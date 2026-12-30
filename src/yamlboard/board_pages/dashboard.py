@@ -126,7 +126,7 @@ ws = workspace()
 if dashboards_dir() is None:
     st.info(tr("No folder of reports yet: import one on the Reports page."), icon=":material/folder_open:")
     st.stop()
-found, errors = dashboards.load_dir(dashboards_dir())
+found, errors = board.dashboard_files()
 hidden = hidden_reports()  # access.yml: the reports this reader may not see
 if editing.enabled() and not FRAMED:  # whoever edits the files reads them: a chart left out here would be lost by saving
     hidden = set()

@@ -87,6 +87,6 @@ The board cannot know of rules it has never seen: when the reports folder is fil
 The dev app and yamlboard lite have no sign-in.
 
 A reader's ID token is read when they sign in and kept in Streamlit's sign-in cookie, valid 30 days (Streamlit 1.61 to 1.64). A change to
-`access.yml` applies within a minute to every reader; a change made in Entra ID (a group or an app role taken away)
+`access.yml` applies within a minute to every reader, together with the reports and dashboards of the folder; a change made in Entra ID (a group or an app role taken away)
 applies only when the reader signs in again. To shut someone out at once, remove them through `access.yml`, or
 change `cookie_secret` and restart the board: every reader signs in again.

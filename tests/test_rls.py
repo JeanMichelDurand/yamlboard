@@ -518,7 +518,7 @@ def test_a_click_in_the_detail_reads_no_file(open_detail, monkeypatch):
     real = access.load
     monkeypatch.setattr(access, "load", lambda folder: loads.append(folder) or real(folder))
     at, seen = open_detail(lambda folder: None)
-    assert not at.exception and len(seen) == 2 and len(loads) <= 1
+    assert not at.exception and len(seen) == 2 and len(loads) <= 2  # one read of the folder: the rules before and after its reports
 
 
 @pytest.mark.parametrize("url", ["duckdb:///:memory:", "sqlite://", pytest.param("postgres", marks=pytest.mark.db("postgres"))])

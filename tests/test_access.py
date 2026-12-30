@@ -429,7 +429,7 @@ def test_rules_that_go_away_while_the_board_runs_do_not_open_it(monkeypatch, fol
         (folder / "access.yml").write_text("allow: [", encoding="utf-8")
     with contextlib.suppress(AccessError):
         b._access(str(folder))
-    b._workspace(str(folder), None, b.region.load(folder).model_dump_json())   # as a signed-in reader's page keeps them
+    b._workspace(str(folder))   # as a signed-in reader's page keeps them
     aside = folder.parent / "aside"
     (folder if gone == "the folder" else folder / "access.yml").rename(aside)
     b._access.clear()   # its minute ends first
