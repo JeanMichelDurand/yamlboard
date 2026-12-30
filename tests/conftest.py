@@ -53,6 +53,10 @@ def pytest_collection_finish():
     gc.freeze()
 
 
+def pytest_unconfigure():
+    gc.unfreeze()  # else Python 3.14 aborts at its exit once DuckDB is loaded (return code 134, after "passed")
+
+
 def pytest_runtest_setup(item):
     if item.get_closest_marker("browser") and not os.environ.get(BROWSER):
         if "browser" in _required():
