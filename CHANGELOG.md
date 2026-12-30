@@ -63,6 +63,10 @@
   highest to the lowest, not on a stack of maximums. Their SQL and fields are unchanged.
 
 ### Fixed
+- **Memory grew with each visit, until the board was restarted.** The page of a report kept the session of a reader who had left, with
+  its results: about 0.5 MiB a visit on a small report, 2 MiB with a result of 9,855 rows. In the code since 1.0.0, and measured on
+  this one with Streamlit 1.64. The Docker image is not concerned, as it turns Streamlit's file watcher off; until you
+  upgrade, `--server.fileWatcherType=none` does the same elsewhere.
 - An alert sent to people: a message that the mail server refuses, as too large, no longer counts as a server that is down, which
   stopped the messages to the others.
 - Dashboard editor: *Colours* opened on another colour than the one a value was drawn in.

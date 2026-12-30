@@ -1,3 +1,4 @@
+import gc
 import json
 from pathlib import Path
 
@@ -143,6 +144,36 @@ def test_downloads_include_excel_and_the_run_id(app):
     labels = [b.proto.label for b in app.main.get("download_button")]
     assert labels == [":material/bookmark: *Save this view*", "CSV", "JSON", "Excel"]  # the saved view, then the data
     assert any(c.value.startswith("Run `") for c in app.caption)
+
+
+def test_a_download_keeps_nothing_of_a_reader_who_left(app, monkeypatch):
+    """Streamlit keeps the function of a deferred download once its reader has left (seen on 1.64.0): it must hold
+    neither the session nor the results (test_sessions.py has the whole server)."""
+    from streamlit.elements.widgets import button
+
+    given = {}
+    monkeypatch.setattr(button, "marshall_file", lambda _, data, proto, mime, name, **_more: given.update({name: data}))
+    app.run()
+    assert len(given) == 4 and all(map(callable, given.values()))
+    assert json.loads(given["sales-view.json"]()) and given["sales-aggregate.csv"]().count("\n") > 2
+    first = dict(given)
+    app.selectbox(key="report").set_value("ash-activity").run().run()  # AppTest itself keeps the state of the run before
+    gc.collect()
+    for content in first.values():
+        with pytest.raises(RuntimeError, match="session has ended"):
+            content()
+
+
+def test_a_download_clicked_as_the_page_reruns_is_the_one_shown(app, monkeypatch):
+    from streamlit.elements.widgets import button
+
+    given = []
+    monkeypatch.setattr(button, "marshall_file", lambda _, data, proto, mime, name, **_more: given.append((name, data)))
+    app.run()
+    shown = dict(given)["sales-aggregate.csv"]
+    before = shown()
+    app.selectbox(key="sales:row").set_value("region").run()
+    assert dict(given)["sales-aggregate.csv"]() != before == shown()
 
 
 def test_add_filter_and_switch_report(app):

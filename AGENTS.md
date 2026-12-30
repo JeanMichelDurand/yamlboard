@@ -115,6 +115,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 - A fragment reruns without the page, so without `board.gate`: one that shows rows calls `source.recheck` first. AppTest
   always reruns the page: the `rerun_fragment` fixture reruns a fragment alone.
 - A `download_button` data callable runs with no script context: `st.session_state` is empty there.
+- Streamlit keeps the function given to a `download_button` after its reader left, and all it closes over: give it
+  `report_view._File`'s. `tests/test_sessions.py` opens each page and counts the sessions left; a new page goes in its `PAGES`.
 - A URL-bound selectbox puts its label in the address, not its value. AppTest clears a selectbox only with
   `select_index(0)` on a None option.
 - DuckDB reads `'\0'` as two characters; a NUL delimiter is `chr(0)`. `read_csv_auto` sniffs the file on every
