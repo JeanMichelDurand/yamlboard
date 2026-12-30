@@ -1,6 +1,8 @@
 """``examples/work-adapters``: each tool's data, made up, turned into the model of ``examples/work``: the same columns and
 types as its sample, the figures its reports then show, and the cases each tool has of its own."""
 
+import contextlib
+import re
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,6 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import DBAPIError
 
 from tests.conftest import db_url
 from tests.test_api_sources import server  # noqa: F401  (a fixture)
@@ -27,10 +30,12 @@ def ago(days=0, hours=0) -> datetime:
     return NOW - timedelta(days=days, hours=hours)
 
 
-def pack(folder: Path, tool: str) -> Path:
+def pack(folder: Path, *tools: str) -> Path:
     """The pack with a tool's adapter over it, as the how-to says to copy it."""
     out = Path(shutil.copytree(EXAMPLES / "work", folder / "reports"))
-    return Path(shutil.copytree(ADAPTERS / tool, out, dirs_exist_ok=True))
+    for tool in tools:
+        shutil.copytree(ADAPTERS / tool, out, dirs_exist_ok=True)
+    return out
 
 
 def read(folder: Path, sql: str) -> list[dict]:
@@ -43,8 +48,8 @@ def read(folder: Path, sql: str) -> list[dict]:
 
 
 def model(folder: Path) -> dict[str, list[tuple]]:
-    """The columns of each table of the model, and their types."""
-    return {name: [(c["column_name"], c["column_type"]) for c in read(folder, f"describe {{{{ snippet('{name}') }}}}")]
+    """The columns of each table of the model, and their types. Oracle gives names in capitals, which DuckDB reads alike."""
+    return {name: [(c["column_name"].lower(), c["column_type"]) for c in read(folder, f"describe {{{{ snippet('{name}') }}}}")]
             for name in MODEL}
 
 
@@ -54,7 +59,7 @@ def tickets(folder: Path) -> dict[str, dict]:
 
 @pytest.mark.parametrize("tool", sorted(p.name for p in ADAPTERS.iterdir() if p.is_dir()))
 def test_an_adapter_loads_without_its_tool(tool, tmp_path, capsys):
-    assert cli.main(["validate", str(pack(tmp_path, tool))]) == 0, capsys.readouterr()
+    assert cli.main(["validate", str(pack(tmp_path, *(["sql"] if tool.startswith("sql-") else []), tool))]) == 0, capsys.readouterr()
 
 
 # --- a database ----------------------------------------------------------------------------------------------------
@@ -63,29 +68,34 @@ TABLES = """
 create table project (id integer primary key, name varchar(50));
 create table app_user (id integer primary key, name varchar(50));
 create table issue (id integer primary key, issue_key varchar(20), title varchar(100), project_id integer, team varchar(50),
-  kind varchar(20), priority varchar(20), status varchar(30), assignee_id integer, reporter_id integer, created_at timestamp,
-  closed_at timestamp, updated_at timestamp, first_reply_at timestamp, planned_start date, due_date date,
+  kind varchar(20), priority varchar(20), status varchar(30), assignee_id integer, reporter_id integer, created_at {time},
+  closed_at {time}, updated_at {time}, first_reply_at {time}, planned_start date, due_date date,
   estimate_hours numeric(8, 2), parent_id integer);
-create table issue_status_history (issue_id integer, changed_at timestamp, old_status varchar(30), new_status varchar(30));
+create table issue_status_history (issue_id integer, changed_at {time}, old_status varchar(30), new_status varchar(30));
 create table time_entry (issue_id integer, spent_on date, hours numeric(8, 2), user_id integer);
-insert into project values (1, 'Support'), (2, 'Website');
-insert into app_user values (1, 'Ana'), (2, 'Bo');
+insert into project values (1, 'Support');
+insert into project values (2, 'Website');
+insert into app_user values (1, 'Ana');
+insert into app_user values (2, 'Bo')
 """
+SERVERS = {"postgres": (), "oracle": ("sql-oracle",), "mariadb": ("sql-mysql",)}  # and the adapters copied over `sql`
 
 
-@pytest.fixture(params=["duckdb", pytest.param("postgres", marks=pytest.mark.db("postgres"))])
+def drop(engine) -> None:
+    for table in ("time_entry", "issue_status_history", "issue", "app_user", "project"):
+        with contextlib.suppress(DBAPIError), engine.begin() as con:
+            con.execute(text(f"drop table {table}"))
+
+
+@pytest.fixture(params=["duckdb", *(pytest.param(name, marks=pytest.mark.db(name)) for name in SERVERS)])
 def database(request, tmp_path):
     """The pack on a database that holds the template's tables, with four issues in the window and one before it."""
-    schema = "yb_work_pack"
-    if request.param == "duckdb":
-        url, shown = f"duckdb:///{tmp_path}/tracker.duckdb", f"duckdb:///{tmp_path}/tracker.duckdb?access_mode=read_only"
-    else:
-        url = shown = f"{db_url('postgres')}{'&' if '?' in db_url('postgres') else '?'}options=-csearch_path%3D{schema}"
+    on_file = request.param == "duckdb"
+    url = f"duckdb:///{tmp_path}/tracker.duckdb" if on_file else db_url(request.param)
     engine = create_engine(url)
-    naive = {"tzinfo": None}
 
     def at(**kw):
-        return ago(**kw).replace(**naive)
+        return ago(**kw).replace(tzinfo=None)
 
     issues = [  # id, key, project, team, kind, priority, status, assignee, created, closed, updated, reply, start, due, estimate
         (1, "S-1", 1, "Desk", "Billing", "High", "Closed", 1, at(days=20), at(days=19), at(days=19), at(days=20, hours=-2), None, None, None),
@@ -96,30 +106,24 @@ def database(request, tmp_path):
     history = [(1, at(days=20), None, "New"), (1, at(days=20, hours=-1), "New", "In progress"), (1, at(days=19), "In progress", "Closed"),
                (3, at(days=28), "New", "In progress"), (3, at(days=20), "In progress", "In review"), (3, at(days=15), "In review", "Resolved"),
                (3, at(days=14), "Resolved", "In progress"), (3, at(days=10), "In progress", "Closed"), (5, at(days=395), "New", "Closed")]
+    names = ("i", "k", "project", "team", "kind", "priority", "status", "who", "created", "closed", "updated", "reply", "starts", "due", "estimate")
+    drop(engine)
     with engine.begin() as con:
-        if request.param == "postgres":
-            con.execute(text(f"drop schema if exists {schema} cascade"))
-            con.execute(text(f"create schema {schema}"))
-        for statement in filter(str.strip, TABLES.split(";")):
+        for statement in TABLES.replace("{time}", "datetime" if request.param == "mariadb" else "timestamp").split(";"):
             con.execute(text(statement))
-        for i, key, project, team, kind, priority, status, who, *when in issues:
-            con.execute(text("insert into issue values (:i, :key, 'T', :project, :team, :kind, :priority, :status, :who, 2, "
-                             ":created, :closed, :updated, :reply, :start, :due, :estimate, null)"),
-                        {"i": i, "key": key, "project": project, "team": team, "kind": kind, "priority": priority,
-                         "status": status, "who": who, **dict(zip(("created", "closed", "updated", "reply", "start", "due", "estimate"),
-                                                                 when, strict=True))})
+        for row in issues:
+            con.execute(text("insert into issue values (:i, :k, 'T', :project, :team, :kind, :priority, :status, :who, 2, "
+                             ":created, :closed, :updated, :reply, :starts, :due, :estimate, null)"), dict(zip(names, row, strict=True)))
         for row in history:
             con.execute(text("insert into issue_status_history values (:a, :b, :c, :d)"), dict(zip("abcd", row, strict=True)))
         for row in [(3, at(days=25).date(), 30, 1), (3, at(days=11).date(), 15.5, 2), (5, at(days=395).date(), 9, 1)]:
             con.execute(text("insert into time_entry values (:a, :b, :c, :d)"), dict(zip("abcd", row, strict=True)))
     engine.dispose()
-    out = pack(tmp_path, "sql")
-    (out / "datasources.yml").write_text(yaml.safe_dump({"default": shown}))
+    out = pack(tmp_path, "sql", *SERVERS.get(request.param, ()))
+    (out / "datasources.yml").write_text(yaml.safe_dump({"default": f"{url}?access_mode=read_only" if on_file else url}))
     yield out
-    if request.param == "postgres":
-        engine = create_engine(url)
-        with engine.begin() as con:
-            con.execute(text(f"drop schema {schema} cascade"))
+    if not on_file:
+        drop(engine)
         engine.dispose()
 
 
@@ -139,6 +143,73 @@ def test_the_reports_on_a_database(database):
     assert [r["key"] for r in rows("support_unanswered", database)] == ["S-2"]
     answers = {r["priority"]: r["answer_median"] for r in rows("support_times", database) if r["project"] == "Support"}
     assert answers == {"High": 2.0}   # S-2 was created before the period
+
+
+PARIS = {  # the how-to's table, step 3: ten o'clock in Paris, in winter and in summer
+    "postgres": "select (created_at at time zone 'Europe/Paris') at time zone 'UTC' from (select cast(:t as timestamp) as created_at) x",
+    "oracle": "select cast(from_tz(cast(created_at as timestamp), 'Europe/Paris') at time zone 'UTC' as timestamp) from "
+              "(select to_date(:t, 'YYYY-MM-DD HH24:MI:SS') as created_at from dual) x",
+    "mariadb": "select convert_tz(created_at, 'Europe/Paris', 'UTC') from (select cast(:t as datetime) as created_at) x"}
+
+
+@pytest.mark.parametrize("name", [pytest.param(name, marks=pytest.mark.db(name)) for name in PARIS])
+def test_the_page_s_conversions_to_utc(name):
+    page = (EXAMPLES.parent / "docs" / "how-to" / "work-pack-adapter.md").read_text("utf-8")
+    assert re.search(r"select (.*) from \(?\(select", PARIS[name])[1] in page
+    engine = create_engine(db_url(name))
+    with engine.connect() as con:
+        for t, hour in (("2026-01-15 10:00:00", 9), ("2026-07-15 10:00:00", 8)):
+            assert con.execute(text(PARIS[name]), {"t": t}).scalar().hour == hour
+    engine.dispose()
+
+
+def test_the_page_s_whole_example(tmp_path, capsys):
+    """An unknown schema: codes, a deleted ticket, custom fields and a history as rows, seconds since 1970, minutes."""
+    page = (EXAMPLES.parent / "docs" / "how-to" / "work-pack-adapter.md").read_text("utf-8")
+    files = dict(re.findall(r"`snippets/([a-z_.]+)`:\n\n```\w+\n(.*?)```", page, re.DOTALL))
+    assert set(files) == {"sources.yml", "tickets.sql", "status_changes.sql", "time_logged.sql"}
+
+    def ts(days, hours=0):
+        return int(ago(days=days, hours=hours).timestamp())
+
+    engine = create_engine(f"duckdb:///{tmp_path}/unknown.duckdb")
+    with engine.begin() as con:
+        for statement in f"""
+            create table tk_queue as select * from (values (1, 'Help desk')) t(id, label);
+            create table tk_status as select * from (values ('N', 'New'), ('D', 'Doing'), ('P', 'Pending'), ('S', 'Solved')) t(code, label);
+            create table tk_prio as select * from (values (1, 'High'), (3, 'Low')) t(code, label);
+            create table usr as select * from (values (7, 'Fay')) t(id, full_name);
+            create table tk as select * from (values
+              (1, 'T1', 'Solved once', 1, 'ask', 1, 'S', 7, 'Gil', {ts(9)}, {ts(5)}, {ts(5)}, 0),
+              (2, 'T2', 'Waits', 1, 'bug', 3, 'P', null, 'Hal', {ts(8)}, null, {ts(2)}, 0),
+              (3, 'T3', 'Deleted', 1, 'bug', 3, 'N', null, 'Hal', {ts(8)}, null, {ts(2)}, 1),
+              (4, 'T4', 'Long ago', 1, 'bug', null, 'S', null, 'Hal', {ts(900)}, {ts(800)}, {ts(800)}, 0),
+              (5, 'T5', 'New one', 1, 'ask', null, 'N', null, 'Gil', {ts(0)}, null, {ts(0)}, 0)
+            ) t(id, ref, summary, queue_id, kind, prio, st, owner_id, opened_by, opened_ts, closed_ts, updated_ts, is_deleted);
+            create table tk_custom as select * from (values (1, 'due_date', '{ago(days=6).date()}'), (1, 'estimate_min', '90'),
+              (2, 'due_date', 'soon')) t(tk_id, fld, val);
+            create table tk_log as select * from (values (1, {ts(8)}, 'st', 'N', 'D'), (1, {ts(7)}, 'prio', '3', '1'), (1, {ts(7)}, 'st', 'D', 'P'),
+              (1, {ts(5)}, 'st', 'P', 'S'), (2, {ts(3)}, 'st', 'N', 'P')) t(tk_id, ts, fld, old_val, new_val);
+            create table tk_work as select * from (values (1, date '{ago(days=7).date()}', 75, 'Fay')) t(tk_id, work_day, minutes, person)
+        """.split(";"):
+            con.execute(text(statement.replace(":", "\\:")))
+    engine.dispose()
+    out = pack(tmp_path, "sql")
+    (out / "datasources.yml").write_text(yaml.safe_dump({"default": f"duckdb:///{tmp_path}/unknown.duckdb?access_mode=read_only"}))
+    for name, content in files.items():
+        (out / "snippets" / name).write_text(content, "utf-8")
+    groups = out / "snippets" / "status_group.sql"
+    groups.write_text(groups.read_text("utf-8").replace("'In progress', 'In review', 'Waiting for customer'", "'Doing', 'Pending'")
+                      .replace("'Closed', 'Resolved', 'Rejected'", "'Solved'"), "utf-8")
+    assert [c for c, _ in model(out)["tickets"]] == [c for c, _ in model(EXAMPLES / "work")["tickets"]]
+    assert {k: (t["status_group"], t["priority"], t["estimate_hours"]) for k, t in tickets(out).items()} == {
+        "T1": ("Done", "High", 1.5), "T2": ("In progress", "Low", None), "T5": ("To do", None, None)}
+    assert cli.main(["test", str(out)]) == 0, capsys.readouterr()
+    checks = {r["what"]: r["found"] for r in rows("work_check", out)}
+    assert checks["Tickets"] == 3 and checks["Hours since the last ticket was created"] == 0
+    assert checks["Tickets with due"] == 1 and checks["Changes of status"] == 3   # "soon" is no date; doing to pending is no change
+    assert [(r["tickets"], r["median_days"]) for r in rows("work_cycle_time", out)] == [(1, 3.0)]
+    assert by(rows("work_time", out), "key", value="logged_estimated") == {"T1": 1.25}
 
 
 # --- GitHub --------------------------------------------------------------------------------------------------------

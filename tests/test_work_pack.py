@@ -61,7 +61,7 @@ def days(n):
 # --- projects ------------------------------------------------------------------------------------------------------
 
 def test_the_pack_holds_its_reports():
-    assert set(Workspace.open(EXAMPLE).reports) == PROJECTS | SUPPORT
+    assert set(Workspace.open(EXAMPLE).reports) == PROJECTS | SUPPORT | {"work_check"}
 
 
 def test_progress():
@@ -244,6 +244,49 @@ def test_a_team_comes_from_the_assignee(pack):
     without(pack, "tickets", "team")
     (pack / "snippets" / "people.sql").write_text("select * from (values ('Ana', 'Design'), ('Fay', 'Desk')) t(person, team)")
     assert by(rows("work_load", pack), "team") == {"Design": 1, "Desk": 2, "None": 7}
+
+
+# --- the check of the model ----------------------------------------------------------------------------------------
+
+def verdicts(folder, *of) -> dict[str, int]:
+    return {r["what"]: r["found"] for r in rows("work_check", folder) if r["verdict"] in of}
+
+
+def test_the_sample_is_a_right_model():
+    assert verdicts(EXAMPLE, "Wrong") == {} and verdicts(EXAMPLE, "Look") == {"Entries of more than 24 hours": 6}
+    assert verdicts(EXAMPLE, "Info")['Status "In review" read as In progress'] == 1
+
+
+@pytest.mark.parametrize("name, change, what, found, verdict", [
+    ("tickets", "select * from ({}) x union all by name select * from ({}) y where key = 'WEB-1'", "Tickets given twice", 1, "Wrong"),
+    ("tickets", "select * replace (null as title) from ({}) x", "Tickets with an empty required column", 23, "Wrong"),
+    ("tickets", "select * replace (if(key = 'WEB-1', 'Closed', status_group) as status_group) from ({}) x",
+     "Tickets in another group than the three", 1, "Wrong"),
+    ("tickets", "select * replace (if(key in ('WEB-1', 'WEB-2'), null, resolved) as resolved) from ({}) x",
+     "Done without a date, or a date without being done", 2, "Wrong"),
+    ("tickets", "select * replace (created + to_days(4) as created) from ({}) x", "Created in the future", 1, "Wrong"),
+    ("tickets", "select * replace (first_answered - to_hours(2) as first_answered) from ({}) x",
+     "Resolved or answered before it was created", 1, "Wrong"),
+    ("tickets", "select * replace (if(priority = 'High', 'P1', priority) as priority) from ({}) x",
+     'Priority "P1" without a target', 10, "Look"),
+    ("tickets", "select * from ({}) x where false", "Tickets", 0, "Wrong"),
+    ("status_changes", "select * replace ('Closed' as to_group) from ({}) x", "Changes to or from another group than the three", 34, "Wrong"),
+    ("status_changes", "select * replace (changed_at - to_days(2) as changed_at) from ({}) x",
+     "Done, but its changes end more than a day apart", 13, "Look"),
+    ("status_changes", "select * from ({}) x where to_group <> 'Done'", "Done, with a history that never says so", 13, "Look"),
+    ("time_logged", "select * replace ('9' || ticket_id as ticket_id) from ({}) x", "Entries on a ticket that is not here", 11, "Look"),
+    ("people", "select * from (values ('Ana', 'Web'), ('Ana', 'Data')) t(person, team)", "People given twice", 1, "Wrong"),
+])
+def test_a_mistake_in_the_model_is_said(pack, name, change, what, found, verdict):
+    path = pack / "snippets" / f"{name}.sql"
+    path.write_text(change.replace("{}", path.read_text("utf-8") + "\n"), "utf-8")
+    assert verdicts(pack, verdict).get(what) == found
+
+
+def test_the_command_fails_while_the_model_is_wrong(pack, capsys):
+    without(pack, "tickets", "title")
+    assert cli.main(["test", str(pack)]) == 1
+    assert "nothing is wrong in the model" in capsys.readouterr().out
 
 
 # --- who is named, and the pages -----------------------------------------------------------------------------------

@@ -20,5 +20,8 @@ Only two reports show a person's name, the assignee, so that somebody acts on th
 without an answer*. To leave names out, delete the line of `assignee` in their `result_columns`, and the column in their `sql`.
 The others work by team. Hours and days are calendar ones: nights and weekends count.
 
+`check.yml`, *Check of the model*, is for whoever changes `snippets/`: it says what is wrong in the model. Delete it, or give it
+`rights`, once the pack is in use.
+
 [The how-to](../../docs/how-to/work-pack.md) says how to use your own data, and what each report does without the columns
-your tool does not have.
+your tool does not have. [Another page](../../docs/how-to/work-pack-adapter.md) is for a schema that nobody described to you.

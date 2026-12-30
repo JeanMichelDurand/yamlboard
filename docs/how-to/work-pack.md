@@ -6,7 +6,8 @@ description: "Thirteen ready-made yamlboard reports and two dashboards on ticket
 # Project and support report pack
 
 [`examples/work`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/work) holds thirteen reports and two
-dashboards on tickets. They run at once on made-up data, with dates around today:
+dashboards on tickets. They run at once on made-up data, with dates around today. One more report, *Check of the model*, is
+for whoever connects a tool.
 
 ```bash
 yamlboard run examples/work
@@ -73,8 +74,7 @@ cp -r examples/work my-reports
 cp -r examples/work-adapters/github/. my-reports
 ```
 
-Then fill in what the next sections say, set your targets and your dashboards' projects (steps 4 and 5 below), and check
-(step 6).
+Then fill in what your tool's section says, and follow [the last one](#in-every-case).
 
 ### A SQL database
 
@@ -85,7 +85,13 @@ The adapter `sql` is a template on made-up table names. Three files to change:
 - `tickets.sql`: only if a column is missing, or a time is not in UTC.
 
 Without a table for the history or for the hours, delete its source; `status_changes.sql` and `time_logged.sql` say what to write
-instead. Tried on PostgreSQL 16 and DuckDB, with the template's own tables.
+instead.
+
+The queries are PostgreSQL's. For Oracle or MySQL, copy `sql-oracle` or `sql-mysql` over the result: they only bring their own
+`datasources.yml` and `sources.yml`. Tried with the template's own tables on PostgreSQL 16, Oracle 18c and 23, MySQL 8.4,
+MariaDB 11.4 and DuckDB. **Never on Oracle 19c**, of which there is no free image: 18c is the nearest before it.
+
+Your schema looks nothing like this one? [Start here](work-pack-adapter.md).
 
 ### GitHub
 
@@ -108,32 +114,26 @@ a single comment. So labels, first answers, milestones and reopened issues were 
 
 ### My tool is not in the list
 
-You write the adapter; the reports do not change.
+You write the adapter; the reports do not change. [This page](work-pack-adapter.md) says which questions to ask of a schema you do
+not know, and how to fill the model step by step, checking each step.
 
-1. Copy the pack to a folder of yours, and declare your tool in its `datasources.yml`.
-2. In `snippets/sources.yml`, write what to read: `sql` on a database, a [`request`](rest-api.md) to an API. Every report has
-   [`sources: shared`](join-datasources.md#share-them-between-reports), so a whole dashboard reads your tool once.
-3. In the `.sql` files beside it, turn these rows into the model. This SQL is always DuckDB's, whatever your database is.
-4. Set your targets in `targets.sql`, with the priorities as your tool writes them.
-5. In `dashboards/`, or with *Edit*, set the projects of each dashboard: *Support* opens on the project *Support*.
-6. Check, then compare a few totals with your tool's own pages:
+### In every case
+
+1. Set your targets in `targets.sql`, with the priorities as your tool writes them.
+2. In `dashboards/`, or with *Edit*, set the projects of each dashboard: *Support* opens on the project *Support*.
+3. Check, and open *Check of the model*, a report for whoever writes `snippets/`: it says what is wrong in the model, which status
+   was read as what, and how many tickets have each optional column. `yamlboard test` fails while something is wrong.
 
    ```bash
-   yamlboard validate my-reports
    yamlboard check my-reports
    yamlboard test my-reports
+   yamlboard run my-reports
    ```
 
-Read only what is open or changed in the last 180 days, in the query itself: a source is refused past 200,000 rows. The two
-reports with a period and *Created against resolved* do not look further back.
+4. Compare a few totals with your tool's own pages. Then delete `check.yml`, or give it [`rights`](../concepts/sign-in.md).
 
-Start with `tickets` and its required columns, with NULL for all the others and no row in the three other tables. Every report
-then opens, and [each column you add](#without-the-optional-parts) fills some more. For an API, look for:
-
-- a list of tickets that can be asked by date of change, and how it gives its next page ([paging](rest-api.md#paging));
-- the name of its open, started and closed statuses, for `status_group`;
-- the history of statuses: a list of its own, or inside each ticket. A list inside a ticket arrives as JSON text, which
-  DuckDB's JSON functions read, as `issues.sql` of the GitHub adapter does for labels.
+A source is refused past 200,000 rows: read only what is open or changed in the last 180 days. The two reports with a period and
+*Created against resolved* do not look further back.
 
 ## Read the figures
 

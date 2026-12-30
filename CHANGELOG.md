@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Reports for projects and support on more tools.** `examples/work-adapters` gains the SQL of Oracle and MySQL.
+  `docs/how-to/work-pack-adapter.md` says, for any other schema, which questions to ask and how to check each step.
+
 ## 1.11.0 (2026-12-30)
 
 ### Added

@@ -3,10 +3,10 @@
 # request; each list stops with an error past 200 pages.
 open_issues:
   datasource: github
-  request: &issues
+  request:
     path: /repos/OWNER/REPOSITORY/issues
     query: {state: open, per_page: 100, sort: created, direction: asc}
-    fields: &columns
+    fields:
       number: {path: number, type: integer}
       title: title
       state: state
@@ -23,8 +23,22 @@ open_issues:
 changed_issues:
   datasource: github
   request:
-    <<: *issues
+    path: /repos/OWNER/REPOSITORY/issues
     query: {state: all, since: "2026-06-01T00:00:00Z", per_page: 100, sort: created, direction: asc}
+    fields:                   # the same as above
+      number: {path: number, type: integer}
+      title: title
+      state: state
+      created_at: {path: created_at, type: timestamp}
+      closed_at: {path: closed_at, type: timestamp}
+      assignee: assignee.login
+      author: user.login
+      labels: {path: labels, type: string}          # a list, as JSON
+      due_on: {path: milestone.due_on, type: timestamp}
+      parent: parent_issue_url
+      url: html_url
+      pull_request: pull_request.url
+    paging: {type: link_header}
 events:                       # closed, reopened, labelled: the whole history of the repository, GitHub has no filter
   datasource: github
   request:

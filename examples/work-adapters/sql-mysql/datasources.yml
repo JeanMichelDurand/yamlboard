@@ -1,0 +1,2 @@
+# An account that only reads: GRANT SELECT on the tables of snippets/sources.yml. pip install "yamlboard[mariadb]"
+default: "mysql+pymysql://reporting:${REPORTING_PASSWORD}@db.internal:3306/tracker"
