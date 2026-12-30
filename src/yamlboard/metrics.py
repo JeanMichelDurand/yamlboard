@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import socket
+import sys
 import threading
 from bisect import bisect_left
 from collections.abc import Callable, Iterator, Mapping
@@ -94,11 +95,11 @@ def hit() -> None:
 
 
 def _sessions() -> int | None:
-    """The browser tabs connected to the board; None: Streamlit is not serving yet, or no longer says."""
+    """The browser tabs connected to the board; None: Streamlit is not serving yet, or no longer says. It is not imported
+    here: a request that comes while the board starts would import it beside the main thread, and the board would crash."""
+    runtime = sys.modules.get("streamlit.runtime")
     try:
-        from streamlit import runtime
-
-        if not runtime.exists():
+        if runtime is None or not runtime.exists():
             return 0
         found = runtime.get_instance().stats_mgr.get_stats(family_names=["active_sessions"])
         return int(found["active_sessions"][0].value)  # type: ignore[attr-defined]

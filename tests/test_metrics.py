@@ -215,6 +215,16 @@ def test_a_port_in_use_stops_the_board(monkeypatch, capsys):
     assert "not starting" in capsys.readouterr().err
 
 
+def test_an_answer_imports_nothing():
+    """While the board starts, its main thread imports Streamlit: a request that did too could crash it."""
+    code = ("import sys, urllib.request; from yamlboard import metrics; stop = metrics.serve('127.0.0.1', int(sys.argv[1])); "
+            "before = set(sys.modules); said = urllib.request.urlopen(metrics.url('127.0.0.1', int(sys.argv[1]))).read().decode(); "
+            "stop(); print('active_sessions 0' in said, sorted(m for m in set(sys.modules) - before if 'streamlit' in m))")
+    done = subprocess.run([sys.executable, "-c", code, str(port())], capture_output=True, text=True, timeout=60,
+                          check=False)
+    assert done.stdout.strip() == "True []", done.stdout[-300:] + done.stderr
+
+
 def test_the_board_answers_before_anybody_opens_it(tmp_path):
     at = port()
     out = tmp_path / "out"
