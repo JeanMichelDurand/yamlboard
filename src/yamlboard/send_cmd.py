@@ -135,6 +135,8 @@ class Run:
         are said, and dealt with."""
         sender = self.rights(self.mailings.owner(m.owner))
         if isinstance(sender, str):
+            if self.mailings.passed(m.owner):
+                sender = mailings.PASSED_ON
             self.left(m, "everyone", f"{m.owner.shown}, who sends it, {sender}")
             return None
         shown = self.opened(m, sender)
@@ -256,10 +258,17 @@ class Run:
             self.left(m, email, message)
         elif self.notes and not self.mailings.wanted(m, email):
             return True  # stopped while the queries ran, or taken over by another run
+        elif not self.still_theirs(email, who):
+            self.left(m, email, "this address stopped being theirs while the queries ran")
         elif not self.recorded(m, who, message):
             return False
         self.deal(m, email)
         return True
+
+    def still_theirs(self, email: str, who: Rights) -> bool:
+        """What was computed for ``who`` is for them alone, and ``email`` can pass to another account during a long run."""
+        now = self.mailings.known(email)
+        return now is not None and (now.person.issuer, now.person.subject) == (who.person.issuer, who.person.subject)
 
     def recorded(self, m: Mailing, who: Rights, message: DashboardMail) -> bool:
         """Deliver ``message`` once the audit trail has it, a line for each query of each report in it: ``AuditError``, and nothing is sent,

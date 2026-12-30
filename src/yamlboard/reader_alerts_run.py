@@ -24,6 +24,7 @@ from yamlboard.schema import Report
 if TYPE_CHECKING:
     from yamlboard.mailings_pg import PostgresMailings
     from yamlboard.reader_alerts_pg import PostgresAlerts
+    from yamlboard.store import Person
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ class Run:
                 continue
             key = (a.owner.issuer, a.owner.subject)
             if key not in known:
-                known[key] = mailings.rights(self.rules, self.people.owner(a.owner), now, days)
+                known[key] = self.rights(a.owner, now, days)
             seen.append(a)
             if (found := self.check(a, known[key], at)) is not None:
                 due.append(found)
@@ -69,6 +70,11 @@ class Run:
                 self.kept.note(a, now_)
         self.tell_operations(seen)
         self.send(due)
+
+    def rights(self, owner: Person, now: datetime, days: int) -> Rights | str:
+        """With what ``owner``'s alerts are checked, or why not. Their address can be someone else's by now, who must not get
+        their rows: it belongs to the last account that signed in with it, as for a dashboard by email."""
+        return mailings.PASSED_ON if self.people.passed(owner) else mailings.rights(self.rules, self.people.owner(owner), now, days)
 
     def stop(self, a: Kept, kind: str, why: str, at: datetime, to: str = "") -> _Due | None:
         """Keep why ``a`` is not checked; the message its person gets the first time, at ``to``, when it will not pass."""
@@ -128,6 +134,8 @@ class Run:
         # What is skipped is not a failure: people leave, and each run would fail for them.
         if isinstance(who, str):
             print(f"skip   {self._name(a)}: {who}")
+            if who == mailings.PASSED_ON:
+                return self.stop(a, ABSENT, "another account signed in with your address since. Sign in again with this one", at)
             return self.stop(a, ABSENT, f"your rights were not known. Sign in to the board at least every {people.sign_in_days} "
                              "days", at)
         try:
@@ -211,6 +219,10 @@ class Run:
             if self.dry_run:
                 print(f"would send to {d.message.to}: {d.message.subject()}")
                 print("".join(f"    {line}\n" for line in d.message.text().splitlines()), end="")
+                continue
+            now = self.people.owner(d.alert.owner)
+            if now is None or (now.reader.email or "").lower() != d.to.lower():
+                print(f"skip   {self._name(d.alert)}: their address is another one, or another account's, since the check")
                 continue
             if self.notes and not self.kept.claim(d.alert):
                 continue  # deleted meanwhile, or another run's

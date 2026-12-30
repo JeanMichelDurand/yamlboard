@@ -6,7 +6,9 @@ import logging
 import os
 import subprocess
 import sys
+import traceback
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -375,3 +377,125 @@ def test_log_command_forges_nothing_from_an_old_log_on_windows(monkeypatch, caps
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode()), newline=None))  # as Windows opens it
     assert cli.main(["log", "--log-dir", "-"]) == 0
     assert "ceo@" not in capsys.readouterr().out
+
+
+# --- what Streamlit logs of the pages ------------------------------------------------------------------------------
+
+@pytest.fixture
+def factory():
+    before = logging.getLogRecordFactory()
+    logging.setLogRecordFactory(logging.LogRecord)
+    logs.without_data()
+    yield
+    logging.setLogRecordFactory(before)
+
+
+def failed(text: str) -> ValueError:
+    try:
+        raise ValueError(text)
+    except ValueError as e:
+        return e
+
+
+def written(name: str, log) -> str:
+    """What the logger ``name`` writes with a plain handler, as Streamlit's."""
+    out, logger = io.StringIO(), logging.getLogger(name)
+    handler = logging.StreamHandler(out)
+    logger.addHandler(handler)
+    try:
+        log(logger)
+    finally:
+        logger.removeHandler(handler)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("log", [
+    lambda log: log.warning("not converted", exc_info=failed("no 'zorro'")), lambda log: log.warning("not converted: %s", failed("no 'zorro'")),
+    lambda log: log.error(failed("no 'zorro'"))])
+def test_an_error_that_streamlit_logs_keeps_its_class_and_lines_not_its_text(factory, log):
+    said = written("streamlit.made_later", log)
+    assert "zorro" not in said and "ValueError (its text is left out" in said
+    assert "Traceback" not in said or 'in failed\n    raise ValueError(text)' in said
+
+
+def test_an_asyncio_message_shows_no_task_with_its_error(factory):
+    said = written("asyncio", lambda log: log.error("never retrieved\nfuture: <Task exception=ValueError('zorro')>", exc_info=failed("zorro")))
+    assert "zorro" not in said and "ValueError (its text" in said
+
+
+@pytest.mark.parametrize("name", ["yamlboard.x", "sqlalchemy.x", "streamlit.config", "streamlit.runtime.secrets"])
+def test_other_errors_are_logged_whole(factory, name):
+    assert "zorro" in written(name, lambda log: log.error("failed: %s", 1, exc_info=failed("zorro")))
+
+
+def test_a_record_without_a_name(factory):
+    """``logging.makeLogRecord`` asks for one with no name, then fills it in."""
+    record = logging.makeLogRecord({"name": "other", "msg": "hello %s", "args": ("zorro",)})
+    assert record.getMessage() == "hello zorro" and record.name == "other"
+
+
+def chained(how):
+    try:
+        try:
+            raise KeyError("zorro inside")
+        except KeyError as e:
+            if hasattr(e, "add_note"):  # Python 3.11 on
+                e.add_note("zorro noted")
+            if how == "cause":
+                raise ValueError("zorro outside") from e
+            if how == "none":
+                raise ValueError("zorro outside") from None
+            raise ValueError("zorro outside")  # noqa: B904 (what is tested)
+    except ValueError as e:
+        return e
+
+
+@pytest.mark.parametrize("how", ["cause", "context", "none"])
+def test_what_led_to_an_error_is_logged_as_python_prints_it(factory, how):
+    e = chained(how)
+    said = written("streamlit.x", lambda log: log.error("failed", exc_info=e))
+    assert "zorro" not in said.replace('raise KeyError("zorro inside")', "").replace('raise ValueError("zorro outside")', "")
+    # Python's own words, without each error's text and notes
+    own = "".join(traceback.format_exception(e))
+    for text in ("KeyError: 'zorro inside'", "ValueError: zorro outside"):
+        own = own.replace(text, f"{text.split(':')[0]} (its text is left out: it can quote the data)")
+    assert own.replace("zorro noted\n", "").strip() in said
+    assert said.count("Traceback (most recent call last)") == (1 if how == "none" else 2)
+
+
+def test_errors_that_led_to_each_other(factory):
+    first, second = failed("zorro"), failed("zorro")
+    first.__cause__, second.__cause__ = second, first
+    said = written("streamlit.x", lambda log: log.error("failed", exc_info=first))
+    assert said.count("ValueError (its text") == 2 and said.count("direct cause") == 1
+
+
+def test_the_dataframe_line_shows_no_cell_after_streamlit_sets_its_loggers_again(capfd):
+    """Arrow quotes the first cell it cannot convert; Streamlit logs that at INFO, its default level."""
+    code = """
+import pandas as pd, streamlit as st
+from streamlit import dataframe_util, logger
+from yamlboard import logs
+logs.setup("x.log")
+for again in (lambda: None, logger.update_formatter, lambda: logger.set_log_level("info"), lambda: logs.setup("x.log")):
+    again()
+    dataframe_util.convert_pandas_df_to_arrow_bytes(pd.DataFrame({"name": pd.Series([5, "zorro"], dtype=object)}))
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60, env={**os.environ, "YAMLBOARD_LOG_DIR": "-"})
+    said = "".join(capfd.readouterr())
+    assert said.count("ArrowInvalid (its text is left out") == 4 and "zorro" not in said  # Streamlit's sentence changes
+
+
+@pytest.mark.parametrize("app", ["app.py", "dev.py"])
+def test_a_page_that_fails_prints_no_cell(app, tmp_path, monkeypatch):
+    """``rich``, where it is installed, prints an error past the loggers: Streamlit's setting for it is off."""
+    from streamlit import config
+    from streamlit.testing.v1 import AppTest
+
+    import yamlboard
+
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    config.set_option("logger.enableRich", True)
+    AppTest.from_file(str(Path(yamlboard.__file__).with_name(app)), default_timeout=60).run()
+    assert config.get_option("logger.enableRich") is False
+    assert getattr(logging.getLogRecordFactory(), "without_data", False)

@@ -20,13 +20,13 @@ from urllib.parse import quote, quote_plus, unquote, unquote_plus
 import pandas as pd
 import yaml
 from sqlalchemy import Connection, Engine, TextClause, create_engine, event, make_url, text
-from sqlalchemy.exc import NoSuchModuleError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import ArgumentError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, metrics, refs, snippets, times, xlsx
 from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
-from yamlboard.rest import ApiSource, held, hide
+from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -94,12 +94,15 @@ SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
 SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]", re.IGNORECASE)
 _OPTION = re.compile(r"([?&])([^=&]*)=([^&]*)")
 # A URL with a login that has a password, and one more ``@`` after what SQLAlchemy reads as its end, the first one; or
-# a login with a ``/``, which SQLAlchemy reads as the end of the host.
-_MISREAD = re.compile(r"[^:/]+://(?:[^:/]*:[^@]*@[^@]*@|[^:/@]+/[^@?]*:[^@]*@)")
+# a login with a ``/``, which SQLAlchemy reads as the end of the host; or a login after a third ``/``, read as a database.
+_MISREAD = re.compile(r"[^:/]+://(?:[^:/]*:[^@]*@[^@]*@|[^:/@]+/[^@?]*:[^@]*@)"
+                      r"|(?!sqlite|duckdb|excel)[^:/]+:///[^:/@?]*:[^@?]*@")
 _NOT_ENCODED = ("the datasource's URL has an '@' or a '/' that may belong to its login, so a part of the password may be "
                 "read as the host. Percent-encode the user and the password (@ is %40, : is %3A, / is %2F, ? is %3F, "
                 "% is %25); if they are, check them and the host. The driver's own message is left out, as it could "
                 "quote the password")
+_NOT_A_URL = ("the datasource's URL cannot be read: write `scheme://user:password@host:port/database`, the user and the password "
+              "percent-encoded. It is not shown here, as it could hold the password")
 # What SQLAlchemy's text() reads as a bind (``TextClause._bind_params_regex``), and its escape ``\:name``.
 _TEXT_BIND = re.compile(r"(?<![:\w\\]):(\w+)(?!:)")
 # A DuckDB file's statements, one at a time: the connections one process opens to a file share one database,
@@ -109,6 +112,7 @@ _ONE_AT_A_TIME: weakref.WeakKeyDictionary[Engine, threading.Lock] = weakref.Weak
 _FILE_LOCKS: dict[str, threading.Lock] = {}
 # Each engine's URL as datasources.yml writes it, password hidden: what a log line shows, never the expanded one.
 _SHOWN: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
+_HOLDS_READER: weakref.WeakSet[Engine] = weakref.WeakSet()  # whose rows were chosen by reader values (``describe``)
 # The seconds a statement may take on an engine (``timeout``), of those that have a limit.
 _LIMITS: weakref.WeakKeyDictionary[Engine, int] = weakref.WeakKeyDictionary()
 # Every value a ``${VAR}`` or a ``${file:}`` expanded to, and its name: ``redact`` takes them out of a message.
@@ -196,6 +200,14 @@ def _misread_password(url: str) -> bool:
     return _MISREAD.match(url) is not None
 
 
+def _is_url(url: str) -> bool:
+    try:
+        make_url(url)
+    except (ArgumentError, ValueError):
+        return False
+    return True
+
+
 def shown_url(url: str) -> str:
     """``url`` as written (``${VAR}`` kept), its password and the secrets of its options hidden, for a log line or a
     caption."""
@@ -211,10 +223,13 @@ def shown_url(url: str) -> str:
             raise ValueError  # what reads as the host may be the password's end
         shown = make_url(tokens).render_as_string(hide_password=True)
     except Exception:  # noqa: BLE001 — unparsable: keep only what follows the login
-        before, at, after = tokens.rpartition("@")
-        if "?" in before:  # that ``@`` may be in a secret option
-            return tokens.split("://", 1)[0] + "://***"
-        shown = tokens.split("://", 1)[0] + "://***@" + after if at else tokens
+        scheme, is_url, rest = tokens.partition("://")
+        if not is_url or not re.fullmatch(r"[\w+.-]+", scheme):  # that ``://`` may be an option's
+            return "***"
+        before, at, after = rest.rpartition("@")
+        if not at or "?" in before:  # no login to tell from the rest, or that ``@`` may be in a secret option
+            return f"{scheme}://***"
+        shown = f"{scheme}://***@{after}"
     return _restore(_OPTION.sub(option, shown), back)
 
 
@@ -306,6 +321,8 @@ def engine_for(url: str) -> Engine:
     except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
         if _misread_password(full) and not isinstance(e, ImportError | NoSuchModuleError):  # a missing driver says so
             e.args = (_NOT_ENCODED,)
+        elif not _is_url(full):  # SQLAlchemy quotes it whole, or, with no host, the password as a port that is no number
+            e.args = (_NOT_A_URL,)
         e.args = tuple(redact(a) if isinstance(a, str) else a for a in e.args)
         raise e.with_traceback(None) from None
     _SHOWN.setdefault(engine, shown_url(url))
@@ -541,7 +558,7 @@ def limit_statements(engine: Engine, seconds: int) -> None:
 
 
 @contextmanager
-def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
+def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Iterator[None]:
     """The statements of the block, stopped at the engine's limit, if it has one: ``TimeLimit``. The time is the
     block's: not the wait for another statement (``_ONE_AT_A_TIME``), nor the connection's opening.
 
@@ -576,7 +593,7 @@ def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
         if time.perf_counter() - start < seconds or (
                 dialect.timeout_codes and not any(c in said for c in dialect.timeout_codes)):
             raise
-        log.info("the database said: %s", redact(str(cause)))
+        log.info("the database said: %s", _for_log(cause, con.engine, binds))
         stopped.set()
         raise TimeLimit(seconds) from None
     finally:
@@ -599,12 +616,12 @@ def deadline(engine: Engine) -> Callable[[], None]:
     return check
 
 
-def _failed(run_id: str, start: float, e: Exception, binds: Mapping[str, Any]) -> None:
-    """Log and count a run that raised ``e``, which carries its id from now on. The log has no reader value of ``binds``."""
+def _failed(run_id: str, start: float, e: Exception, said: str) -> None:
+    """Log and count a run that raised ``e``, which carries from now on its id and ``said``: its text without the reader's data."""
     seconds = time.perf_counter() - start
-    log.warning("run %s failed after %.3f s: %s", run_id, seconds,
-                without_reader_values(redact(str(e)), binds))
+    log.warning("run %s failed after %.3f s: %s", run_id, seconds, said)
     metrics.ran(seconds, metrics.TIMEOUT if isinstance(e, TimeLimit) else metrics.ERROR)
+    e.for_log = said  # type: ignore[attr-defined] — for `yamlboard test` as a reader
     e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
 
 
@@ -614,9 +631,11 @@ def _done(run_id: str, start: float, rows: int) -> None:
     metrics.ran(seconds)
 
 
-def describe(engine: Engine, text_: str) -> None:
-    """What the run log calls ``engine``, in place of its URL."""
+def describe(engine: Engine, text_: str, holds_reader: bool = False) -> None:
+    """What the run log calls ``engine``, in place of its URL. ``holds_reader``: reader values chose its rows."""
     _SHOWN[engine] = text_
+    if holds_reader:
+        _HOLDS_READER.add(engine)
 
 
 def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]) -> tuple[T, str]:
@@ -630,18 +649,40 @@ def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]
     try:
         result = read()
     except Exception as e:
-        _failed(run_id, start, e, binds)
+        said = redact(getattr(e, "for_log", None) or str(e))
+        if any(k.startswith(READER_PREFIX) and v for k, v in binds.items()) and not isinstance(e, SetupError):  # that one sent nothing
+            said = said if hasattr(e, "for_log") else f"{type(e).__name__}. {LEFT_OUT.format('Its text is', 'it')}"
+        _failed(run_id, start, e, said)
         raise
     _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
 
 
 def without_reader_values(said: str, binds: Mapping[str, Any]) -> str:
-    """A database's message without the reader values it quotes, for the run log."""
+    """A message without the reader values it quotes whole: for one that ``_for_log`` has not seen, as an API's."""
     values = sorted({str(v) for k, v in binds.items() if k.startswith(READER_BIND) and str(v).strip()}, key=len, reverse=True)
     if not values:
         return said
     return re.sub(rf"(?<!\w)(?:{'|'.join(map(re.escape, values))})(?!\w)", "<reader value>", said)
+
+
+def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
+    """A failure as the log may keep it. The database's text can quote a reader value whole, cut short or escaped, so
+    no search finds them all: with one in the query, or in the rows it reads, only the error's class and code are kept."""
+    if isinstance(e, TimeLimit) or not (engine in _HOLDS_READER or any(k.startswith(READER_BIND) for k in binds)):
+        return redact(str(e))
+    at: BaseException | None = e
+    codes, driver = [], None
+    while at is not None:
+        first = at.args[0] if at.args else None
+        codes += [first if len(at.args) > 1 else None, getattr(first, "full_code", None),  # MySQL's and ODBC's; Oracle's
+                  *(getattr(at, a, None) for a in ("sqlstate", "errno", "code", "sqlite_errorname"))]
+        driver, said = driver or getattr(at, "orig", None), type(at).__name__
+        at = getattr(at, "orig", None) or at.__cause__
+    codes = [str(int(c)) if isinstance(c, int) else c for c in codes if isinstance(c, int | str)]
+    known = [c for c in codes if re.fullmatch(r"\d+|SQLITE_[A-Z_]+|(?=.*\d)[0-9A-Z]{5}|[A-Z]{3}-\d+", c)]
+    name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known)])
+    return f"{name}. {LEFT_OUT.format('Its text is', 'it')}"
 
 
 def execute(engine: Engine, statement: Statement,
@@ -662,17 +703,19 @@ def execute(engine: Engine, statement: Statement,
         check_wanted(f"run {run_id}")
         start = time.perf_counter()
         logs.ran(run_id)
+        sent: Mapping[str, Any] = {}
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
             with engine.connect() as con:
+                sent = statement.binds
                 try:
                     d = for_name(engine.dialect.name)
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
-                    with _limited(con, d):
+                    with _limited(con, d, sent):
                         result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
         except Exception as e:
-            _failed(run_id, start, e, statement.binds)
+            _failed(run_id, start, e, _for_log(e, engine, sent))
             raise
     _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id

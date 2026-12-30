@@ -160,20 +160,18 @@ report pack is built first, because it is part of the proof:
 
 ## 1.12: security, governance and sharing
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| ServiceNow and Jira adapters of the project and support pack | The reports exist; Jira's database cannot be relied on, its API can | P1 | M |
-| Audit trail: sign-ins, refusals, reports read and exported, as JSON lines | A security team feeds it to its own tools | P1 | M |
-| Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L |
-| Theming: logo and colours | Company branding | P2 | S |
-| Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
-| A split and a second measure on one chart: the first measure split by a field, as stacked columns, the others as lines of the total, on a second scale if wanted | Today a second measure drops the split | P1 | M |
-| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
-| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
-| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
-| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
-| Prometheus metrics, which Datadog's Agent also reads | Watch yamlboard with the tools that watch everything else | P2 | M |
-| Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| ServiceNow and Jira adapters of the project and support pack | The reports exist; Jira's database cannot be relied on, its API can | P1 | M | Merged; tested on made-up answers, never on a real instance |
+| Audit trail: sign-ins, refusals, reports read and exported, as JSON lines | A security team feeds it to its own tools | P1 | M | Merged |
+| Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L | Merged; the audit says what is left, no screen reader was used |
+| Theming: logo and colours | Company branding | P2 | S | Merged |
+| A split and a second measure on one chart: the first measure split by a field, as stacked columns, the others as lines of the total, on a second scale if wanted | Today a second measure drops the split | P1 | M | Merged; not tried on Oracle and Snowflake |
+| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M | Merged; PostgreSQL, Oracle and DuckDB |
+| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L | Merged; not tried with a real mail provider |
+| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L | Merged; not tried with a real mail provider |
+| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S | Merged; never posted to a real Slack or Teams |
+| Prometheus metrics, which Datadog's Agent also reads | Watch yamlboard with the tools that watch everything else | P2 | M | Merged |
 
 - A shared dashboard, or an alert a reader sets, is computed with the rights of the person who receives it. If that cannot be done, it is not
   sent.
@@ -187,13 +185,15 @@ report pack is built first, because it is part of the proof:
 | Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
 | Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
-| UI translations, French first | Readers are not all English speakers | P2 | M |
+| The board in other languages (i18n), French first: the company chooses one, or the browser's; one text file per language, so that anyone can add theirs | Readers are not all English speakers | P1 | M |
 | ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
 | Amazon Redshift datasource | A common warehouse still missing | P2 | M |
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
 | Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
+| Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
+| Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
 
 - The instructions for assistants are one text, in the open `SKILL.md` format, which yamlboard copies to where each tool looks
   for it: nobody maintains six versions. The guides for people stay the reference, and the instructions link to them.
@@ -203,11 +203,14 @@ report pack is built first, because it is part of the proof:
 - They tell the assistant never to write a password in a file, never to widen who sees which rows, and to leave the change
   to a person's review.
 
-## 1.14: your brand, files to send, and beyond SQL
+## 1.14: your brand, your country, files to send, and beyond SQL
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
-| Design system: fonts, corners, a palette for scales and one for states, number and date formats, on top of the logo and colours of 1.12 | A board that does not look like the company's own tools is not used | P1 | M |
+| Design system: fonts, corners, a palette for scales and one for states, on top of the logo and colours of 1.12 | A board that does not look like the company's own tools is not used | P1 | M |
+| Regional settings for a board: decimal and thousands separators, currency, order of day and month, first day of the week | *1,234* is not the same number in Paris and in New York, nor *03/04* the same day | P1 | M |
+| Time zone of a board: "today", days, weeks and hours are counted in it, in filters, charts, alerts and emails sent on a schedule. UTC stays the default | Today everything is in UTC: in New York, an evening's sales count for the next day | P1 | L |
+| A report's own texts in several languages: title, description, field names | One report for every country, instead of a copy per language | P2 | M |
 | The same brand in emails, exported files and embedded pages | One look wherever a figure is read | P1 | M |
 | HTML export of a report or a dashboard: one file that opens offline, with its charts and tables | A snapshot for people without access to the app | P1 | L |
 | A page to check a theme: every component and chart, light and dark, with its contrasts | A designer approves it without reading YAML | P2 | S |
@@ -216,6 +219,11 @@ report pack is built first, because it is part of the proof:
 | Prometheus and Datadog as datasources | Chart their metrics next to SQL data | P3 | M |
 
 - One board per client: a board has one brand, and each client has their own, with their own reports and rights.
+- Language, regional settings and time zone are three separate choices: a board can be in English, with French numbers, on New York
+  time. They are set per board, like the brand, so that everyone reads the same figures.
+- A time zone changes totals, not only labels, so it is tested on the days the clocks change, on every database the
+  automatic tests run. A date without a time never moves. A total a database cannot count in that zone is refused, not guessed.
+- Files for programs (CSV, JSON) keep plain numbers and ISO dates, whatever the board's settings.
 - An exported file holds only what the person who makes it may see, and its rows are capped: once sent, nothing can take it back.
 - The graph databases reuse the route the REST API opens in 1.9. One graph database first, to prove it on graphs.
 - A source is added only if a reader can still do no more than the report allows, with every value bound.

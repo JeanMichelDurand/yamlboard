@@ -1,4 +1,4 @@
-{"version": "1.11.0",
+{"version": "1.12.0",
 "keys": {
 "Report": {
 "Report": {
@@ -19,9 +19,10 @@
 "ranges": {"types": ["array", "items:ParamRange"], "default": []},
 "rules": {"types": ["array", "items:ParamRule"], "default": []},
 "result_columns": {"types": ["array", "items:FieldDef"], "required": true},
+"aggregations": {"types": ["additionalProperties:AggregationDef", "object"], "default": {}},
 "tests": {"types": ["array", "items:DataTest"], "default": []},
 "alerts": {"types": ["array", "items:Alert"], "default": []},
-"view": {"types": ["View"], "default": {"rows": [], "columns": [], "measures": [{"aggregation": "count", "axis": "primary", "chart": null, "field": "*", "good": null}], "chart": "column", "grains": {}, "color": null, "filters": [], "hide_partial": false, "empty": "gaps", "trim_empty": false, "sort_by_value": false, "axes": {}, "share": null, "kpi": {"compare": "previous"}}},
+"view": {"types": ["View"], "default": {"rows": [], "columns": [], "measures": [{"aggregation": "count", "axis": "primary", "chart": null, "field": "*", "good": null}], "split_first": false, "chart": "column", "grains": {}, "color": null, "filters": [], "hide_partial": false, "empty": "gaps", "trim_empty": false, "sort_by_value": false, "axes": {}, "share": null, "kpi": {"compare": "previous"}, "parts_add_up": false}},
 "map": {"types": ["MapDef", "null"], "default": null},
 "graph": {"types": ["GraphDef", "null"], "default": null},
 "gantt": {"types": ["GanttDef", "null"], "default": null},
@@ -31,7 +32,15 @@
 "cache": {"types": ["integer", "null"], "default": null},
 "filename": {"types": ["null", "string"], "default": null}
 },
-"Aggregation": ["avg", "count", "count_distinct", "max", "median", "min", "sum"],
+"Aggregation": ["avg", "count", "count_distinct", "max", "median", "min", "p90", "p95", "sum"],
+"AggregationDef": {
+"function": {"types": ["string"], "required": true},
+"label": {"types": ["null", "string"], "default": null, "limits": ["maxLength=60", "minLength=1"]},
+"returns": {"types": ["FieldType"], "default": "number"},
+"additive": {"types": ["boolean"], "default": false},
+"fields": {"types": ["array", "items:string"], "default": []},
+"types": {"types": ["array", "items:FieldType"], "default": []}
+},
 "Alert": {
 "name": {"types": ["string"], "required": true, "limits": ["minLength=1"]},
 "measure": {"types": ["MeasureDef"], "default": {"field": "*", "aggregation": "count", "chart": null, "axis": "primary", "good": null}},
@@ -109,7 +118,7 @@
 "groupable_rows": {"types": ["boolean"], "default": false},
 "groupable_columns": {"types": ["boolean"], "default": false},
 "grains": {"types": ["array", "items:Grain"], "default": []},
-"measures": {"types": ["array", "items:Aggregation"], "default": []},
+"measures": {"types": ["array", "items:Aggregation", "items:string"], "default": [], "limits": ["pattern=^[a-z][a-z0-9_]{0,29}$"]},
 "exclude": {"types": ["boolean"], "default": false},
 "colors": {"types": ["additionalProperties:string", "object"], "default": {}},
 "link": {"types": ["LinkDef", "null"], "default": null}
@@ -159,7 +168,7 @@
 "MapMode": ["aggregate", "auto", "points"],
 "MeasureDef": {
 "field": {"types": ["string"], "default": "*"},
-"aggregation": {"types": ["Aggregation"], "default": "count"},
+"aggregation": {"types": ["Aggregation", "string"], "default": "count", "limits": ["pattern=^[a-z][a-z0-9_]{0,29}$"]},
 "chart": {"types": ["ChartType", "null"], "default": null},
 "axis": {"types": ["AxisSide"], "default": "primary"},
 "good": {"types": ["Good", "null"], "default": null}
@@ -225,6 +234,7 @@
 "optional": {"types": ["array", "items:string"], "default": []},
 "allow_in_text": {"types": ["string"], "default": ""},
 "timestamps": {"types": ["string"], "default": "iso"},
+"dates": {"types": ["additionalProperties:string", "object"], "default": {}},
 "records": {"types": ["string"], "default": ""},
 "error": {"types": ["null", "string"], "default": null},
 "fields": {"types": ["additionalProperties:Column", "null", "object"], "default": null},
@@ -251,6 +261,7 @@
 "rows": {"types": ["array", "items:string"], "default": []},
 "columns": {"types": ["array", "items:string"], "default": []},
 "measures": {"types": ["array", "items:MeasureDef"], "default": [{"field": "*", "aggregation": "count", "chart": null, "axis": "primary", "good": null}]},
+"split_first": {"types": ["boolean"], "default": false},
 "chart": {"types": ["ChartType"], "default": "column"},
 "grains": {"types": ["additionalProperties:Grain", "object"], "default": {}},
 "color": {"types": ["null", "string"], "default": null},
@@ -261,7 +272,8 @@
 "sort_by_value": {"types": ["boolean"], "default": false},
 "axes": {"types": ["additionalProperties:AxisDef", "object"], "default": {}},
 "share": {"types": ["ShareDef", "null"], "default": null},
-"kpi": {"types": ["KpiDef"], "default": {"compare": "previous"}}
+"kpi": {"types": ["KpiDef"], "default": {"compare": "previous"}},
+"parts_add_up": {"types": ["boolean"], "default": false}
 },
 "ViewFilter": {
 "field": {"types": ["string"], "required": true},
@@ -270,6 +282,7 @@
 }
 },
 "Access": {
+"Profile": ["admin", "editor", "reader"],
 "Access": {
 "providers": {"types": ["additionalProperties:string", "object"], "required": true},
 "tenants": {"types": ["array", "items:string"], "default": []},
@@ -278,7 +291,6 @@
 "profiles": {"types": ["additionalProperties:Who", "object"], "default": {}},
 "reader": {"types": ["additionalProperties:array", "additionalProperties:items:ReaderRule", "object"], "default": {}}
 },
-"Profile": ["admin", "editor", "reader"],
 "ReaderRule": {
 "emails": {"types": ["array", "items:string"], "default": []},
 "domains": {"types": ["array", "items:string"], "default": []},
@@ -331,6 +343,7 @@
 "to": {"types": ["array", "items:string"], "default": []},
 "domains": {"types": ["array", "items:string"], "default": []},
 "max_people": {"types": ["integer"], "default": 100},
+"sign_in_days": {"types": ["integer"], "default": 30},
 "sender": {"types": ["string"], "required": true},
 "reply_to": {"types": ["string"], "default": ""},
 "port": {"types": ["integer", "null"], "default": null},
@@ -347,6 +360,23 @@
 "Teams": {
 "Teams": {
 "webhook": {"types": ["string"], "required": true}
+}
+},
+"Theme": {
+"Theme": {
+"title": {"types": ["string"], "default": "yamlboard"},
+"logo": {"types": ["null", "string"], "default": null},
+"icon": {"types": ["null", "string"], "default": null},
+"light": {"types": ["Side", "null"], "default": null},
+"dark": {"types": ["Side", "null"], "default": null}
+},
+"Side": {
+"logo": {"types": ["null", "string"], "default": null},
+"primary": {"types": ["null", "string"], "default": null},
+"background": {"types": ["null", "string"], "default": null},
+"panels": {"types": ["null", "string"], "default": null},
+"text": {"types": ["null", "string"], "default": null},
+"charts": {"types": ["array", "items:string"], "default": []}
 }
 }
 },
@@ -427,7 +457,8 @@
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
 "--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github"]},
-"--channels": {"nargs": null, "default": null, "required": false, "choices": null}
+"--channels": {"nargs": null, "default": null, "required": false, "choices": null},
+"--theme": {"nargs": null, "default": null, "required": false, "choices": null}
 },
 "alert": {
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
@@ -435,6 +466,8 @@
 "--channels": {"nargs": null, "default": null, "required": false, "choices": null},
 "--state": {"nargs": null, "default": null, "required": false, "choices": null},
 "--select": {"nargs": null, "default": [], "required": false, "choices": null},
+"--store": {"nargs": null, "default": null, "required": false, "choices": null},
+"--audit": {"nargs": null, "default": null, "required": false, "choices": null},
 "--dry-run": {"nargs": 0, "default": false, "required": false, "choices": null},
 "--send-people-to": {"nargs": null, "default": null, "required": false, "choices": null}
 },
@@ -483,17 +516,21 @@
 "-o": {"nargs": null, "default": null, "required": true, "choices": null},
 "--output": {"nargs": null, "default": null, "required": true, "choices": null},
 "--rights": {"nargs": null, "default": [], "required": false, "choices": null},
-"--log-dir": {"nargs": null, "default": null, "required": false, "choices": null}
+"--log-dir": {"nargs": null, "default": null, "required": false, "choices": null},
+"--audit": {"nargs": null, "default": null, "required": false, "choices": null}
 },
 "run": {
 "reports": {"nargs": "?", "default": null, "required": false, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
 "--log-dir": {"nargs": null, "default": null, "required": false, "choices": null},
+"--audit": {"nargs": null, "default": null, "required": false, "choices": null},
 "--cache-ttl": {"nargs": null, "default": null, "required": false, "choices": null},
 "--today": {"nargs": null, "default": null, "required": false, "choices": null},
 "--charts": {"nargs": null, "default": null, "required": false, "choices": ["vega", "plotly"]},
+"--theme": {"nargs": null, "default": null, "required": false, "choices": null},
 "--store": {"nargs": null, "default": null, "required": false, "choices": null},
 "--store-keep": {"nargs": null, "default": null, "required": false, "choices": null},
+"--metrics": {"nargs": null, "default": null, "required": false, "choices": null},
 "--edit": {"nargs": 0, "default": false, "required": false, "choices": null}
 },
 "dev": {
@@ -548,5 +585,15 @@
 },
 "store": {
 "action": {"nargs": "A...", "default": null, "required": true, "choices": ["upgrade", "status", "downgrade", "purge", "forget"]}
+},
+"send": {
+"reports": {"nargs": null, "default": null, "required": true, "choices": null},
+"--store": {"nargs": null, "default": null, "required": false, "choices": null},
+"--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
+"--channels": {"nargs": null, "default": null, "required": false, "choices": null},
+"--log-dir": {"nargs": null, "default": null, "required": false, "choices": null},
+"--audit": {"nargs": null, "default": null, "required": false, "choices": null},
+"--dry-run": {"nargs": 0, "default": false, "required": false, "choices": null},
+"--send-people-to": {"nargs": null, "default": null, "required": false, "choices": null}
 }
 }}

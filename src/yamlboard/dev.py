@@ -19,6 +19,7 @@ from yamlboard.engine import shown_url
 ASSETS = Path(__file__).with_name("assets")
 st.set_page_config(page_title="yamlboard dev", page_icon=str(ASSETS / "yamlboard.png"), layout="wide")
 ui.logo(str(ASSETS / "yamlboard.svg"))
+st.set_option("logger.enableRich", False)  # on where rich is installed: prints an error's text past ``logs.without_data``
 try:
     logs.setup("yamlboard-dev.log")
 except logs.LogDirError as e:  # logging is compulsory: no log, no app

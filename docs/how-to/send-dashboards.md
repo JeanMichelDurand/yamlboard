@@ -101,6 +101,8 @@ that the provider disabled.
 - **To stop someone at once, change `access.yml`**: take them out of `allow`, or out of the right or the reader rule. It is read
   at each sending.
 - The most recent sign-in counts. A browser still open on an older one does not bring back what it gave.
+- An address belongs to the last account that signed in with it. The dashboards that an earlier account asked for stop, until
+  that account signs in again. This also holds for one person with two accounts on the same address.
 - To shorten the delay, set `sign_in_days` on the channel, 1 to 30. People who open the board less often then receive nothing:
 
     ```yaml

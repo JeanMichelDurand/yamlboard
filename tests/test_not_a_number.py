@@ -3,6 +3,7 @@ name it, never its value, and what does not need it goes on."""
 
 import json
 import logging
+import sqlite3
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -222,3 +223,41 @@ def test_an_emailed_dashboard_says_which_chart_and_logs_the_column_never_the_val
     assert bad.failed and bad.note == "This chart cannot be shown." and good.rows and not good.failed
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]  # a run's SQL is there too, as INFO
     assert len(warned) == 1 and SAID in warned[0] and "zorro" not in warned[0]
+
+
+def test_an_emailed_chart_that_breaks_on_a_date_logs_where_never_the_value(tmp_path, caplog):
+    """SQLite keeps days and timestamps in one column: pandas quotes the one it cannot read."""
+    days = ["2026-01-03", "2026-02-03 10:17:42", "2026-03-04", "2026-05-03"]
+    (tmp_path / "datasources.yml").write_text(f"default: sqlite:///{tmp_path}/d.db\n", encoding="utf-8")
+    with sqlite3.connect(tmp_path / "d.db") as con:
+        con.execute("CREATE TABLE t (own TEXT, day TEXT, amount INTEGER)")
+        con.executemany("INSERT INTO t VALUES ('zorro', ?, 1)", [(d,) for d in days])
+    con.close()
+    (tmp_path / "r.yml").write_text(yaml.safe_dump({
+        "id": "r", "title": "R", "sql": "SELECT * FROM t WHERE own IN (:reader_groups)",
+        "fields": [{"name": "day", "type": "date", "groupable": True, "grains": ["month"]},
+                   {"name": "amount", "type": "integer", "measures": ["max"]}],
+        "view": {"rows": [{"field": "day", "grain": "month"}], "measures": [AMOUNT], "chart": "column",
+                 "hide_partial": True}}), encoding="utf-8")
+    ws = Workspace.open(tmp_path)
+    d = load_dashboard(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": [{"report": "r"}]}))
+    (panel,) = panels(d, ws, {"groups": ("zorro",), "email": ()}, Reads())
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert panel.failed and len(warned) == 1 and "ValueError at query.py:" in warned[0], (panel, warned)
+    assert "10:17" not in warned[0] and "zorro" not in warned[0]
+
+
+@pytest.mark.parametrize(("url", "sources", "said"), [
+    ("nosuch://db/x", None, "nosuch"),
+    ("nosuch://db/x", {"a": {"datasource": "default", "sql": "select 1 as amount", "types": {"amount": "integer"}}}, "source 'a'"),
+    ("duckdb:///${YB_NOT_SET}", {"a": {"datasource": "default", "sql": "select 1 as amount", "types": {"amount": "integer"}}}, "YB_NOT_SET"),
+])
+def test_the_log_of_an_emailed_chart_says_why_its_datasource_is_not_opened(tmp_path, caplog, url, sources, said):
+    (tmp_path / "datasources.yml").write_text(f"default: {url}\n", encoding="utf-8")
+    raw = {"id": "r", "title": "R", "fields": [{"name": "amount", "type": "integer", "measures": ["max"]}],
+           "sql": "select * from a", "view": {"measures": [AMOUNT], "chart": "kpi"}}
+    (tmp_path / "r.yml").write_text(yaml.safe_dump(raw | ({"sources": sources} if sources else {})), encoding="utf-8")
+    d = load_dashboard(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": [{"report": "r"}]}))
+    (panel,) = panels(d, Workspace.open(tmp_path), {}, Reads())
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert panel.failed and said not in panel.note and said in warned[-1], (panel, warned)

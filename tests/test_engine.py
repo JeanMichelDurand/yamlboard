@@ -235,17 +235,32 @@ def test_no_part_of_a_password_that_is_not_encoded_shows(monkeypatch, caplog, dr
     ("duckdb:///x.duckdb?motherduck_token=${TOK}", "duckdb:///x.duckdb?motherduck_token=${TOK}"),
     ("postgresql://DOM/u:S3cr@h/db", "postgresql://***@h/db"),
     ("postgresql://r:S3cr@h/db?password=S3cr@S3cr", "postgresql://***"),
+    ("postgresql:///u:S3cr@h/db", "postgresql://***@h/db"),
     ("postgresql://h:5432/db?user=ann@x.com&password=S3cr@S3cr", "postgresql://***"),
-    ("postgresql://u:S3cr@S3cr@h/db?password=S3cr", "postgresql://***@h/db?password=***")])
+    ("postgresql://u:S3cr@S3cr@h/db?password=S3cr", "postgresql://***@h/db?password=***"),
+    ("postgresql+psycopg://user:S3cr/db", "postgresql+psycopg://***"), ("postgresql:/user:S3cr@host/db", "***"),
+    ("user:S3cr@h/db?next=http://y", "***")])
 def test_a_shown_url_hides_what_its_options_and_login_hold(url, shown):
     assert engine_module.shown_url(url) == shown
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql+psycopg://user:S3cret9/db", "postgresql+psycopg://user:S3cret9", "postgresql:/user:S3cret9@host/db",
+    "postgresql:user:S3cret9@host/db", "user:S3cret9@host/db", "my sql://user:S3cret9@host/db",
+    "Server=host;Password=S3cret9", "jdbc:postgresql://host/db?password=S3cret9", "postgresql:///user:S3cret9@host/db"])
+def test_a_url_that_cannot_be_read_is_not_quoted(url):
+    with pytest.raises(Exception) as e:
+        engine_for(url).connect()
+    assert "S3cret9" not in str(e.value), str(e.value)
+    assert "URL" in str(e.value) or isinstance(e.value, ImportError)  # a driver that is not installed
+    assert "S3cret9" not in repr(e.value.args) and e.value.__cause__ is None
 
 
 def test_an_at_sign_elsewhere_in_a_url_is_no_password():
     tail = engine_module._misread_password
     assert tail("postgresql://u:S3cr@t@h/db") and tail("postgresql://ann@example.com:S3cr@t@h/db")
     for url in ("postgresql://u:S3cr%40t@h/db", "postgresql://ann@example.com:pw@h/db", "duckdb:///a@b/c@d.duckdb",
-                "postgresql://u@h/db@x", "sqlite:///file:a@b@c.db?mode=ro&uri=true"):
+                "postgresql://u@h/db@x", "sqlite:///file:a@b@c.db?mode=ro&uri=true", "duckdb:///C:a@b.duckdb", "postgresql:///db"):
         assert not tail(url), url
 
 

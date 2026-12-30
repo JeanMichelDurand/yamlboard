@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## 1.12.0 (2026-12-30)
+
+### Security
+- **When a query failed, a reader's row-level security value could still stay in the run log**, in the error's text. 1.11.0 removed
+  the values quoted whole. A part of one could stay when the database or the API quotes only that part: PostgreSQL, for a
+  value compared with a `jsonb` or an array column; DuckDB, for a long one compared with a JSON column; Oracle, one character
+  of one compared with a number; an API that cuts or changes it. And a whole one, in a report that joins several datasources,
+  when its own SQL failed on the rows chosen for the reader. That was in the run log and in what `yamlboard test` prints,
+  only when the query failed; standard error is the next point. Not every database was tried. With reader values in the
+  query, both now keep the database's name and the error's class and code, or the API's status, not the text; the reader's
+  page still shows it. Reports without reader values are logged as before. Logs already written keep what they hold: delete them, or
+  restrict who reads them.
+- **A cell of a result could be written to the board's standard error**, for any report, also when the query succeeded: Streamlit logs
+  the error when a column mixes types or a page fails, and that error quotes a cell. Its lines stay, with the error's class
+  and the lines of code, without its text. Not in yamlboard's log files; a container's log collects standard error, so
+  the same goes for the container logs you keep.
+- **A password written in a mistyped datasource URL could be shown** on the page and in the log: with the host forgotten
+  (`postgresql+psycopg://user:password/db`), or, with an SQLAlchemy older than 2.0.41, any URL it cannot read. The message now says
+  only how to write one, in the dev app too. A password given as `${VAR}` was never shown. If
+  a password of yours was shown, change it.
 
 ### Added
 - **Accessibility.** Each chart, map, graph and Gantt chart has a *Table* icon: its numbers as a table, on a report and in a

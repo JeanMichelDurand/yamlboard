@@ -36,6 +36,16 @@ def test_to_url_rejects(conn, error):
         discover.to_url(conn)
 
 
+@pytest.mark.parametrize("conn", [
+    "postgresql:/user:S3cr@host/db", "user:S3cr@host/db", "//user:S3cr@host/db", "postgresql:/host/db?password=S3cr",
+    "Server=h;User=u;Password=S3cr", "jdbc:postgresql:user:S3cr@host/db", "jdbc:oracle:thin:user/S3cr@h:1521:db",
+    "jdbc:oracle:thin:user/S3cr@//h:1521/db"])
+def test_a_mistyped_connection_is_not_quoted(conn):
+    with pytest.raises(ValueError) as failed:
+        discover.to_url(conn)
+    assert "S3cr" not in str(failed.value)
+
+
 def test_tables(warehouse):
     df = discover.tables(warehouse)
     rows = set(df.itertuples(index=False, name=None))

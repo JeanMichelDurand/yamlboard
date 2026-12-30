@@ -94,6 +94,13 @@ A record spans several lines (the SQL, the binds): a collector that treats each 
 but apart. Streamlit's own start-up lines go to standard output too. If standard output is closed, yamlboard does not
 start.
 
+## What Streamlit writes
+
+Streamlit writes lines of its own to standard error, not to yamlboard's log files: a column that mixes types, a page that fails.
+The error behind such a line can quote a cell, so yamlboard leaves its text out, for every report, and keeps its class and the
+lines of code, and those of the errors that led to it: `ArrowInvalid (its text is left out: it can quote the data)`. The page shows a failure's whole text. Streamlit's
+`logger.enableRich` stays off for the same reason. Errors of the sign-in and of the settings are written whole.
+
 ## Finding a run
 
 A run that fails (a missing database, a lock, a SQL error) shows the database's message and its **run id** in place of
@@ -105,3 +112,24 @@ grep 1293ca53 logs/yamlboard.log
 ```
 
 To see every run of a report or a reader instead, use `yamlboard log` above.
+
+### A query with reader values
+
+A database's error can quote the values of the query, whole or in part. When a report with
+[row-level security](../concepts/row-level-security.md) fails, the log and `yamlboard test` keep the database's name and the error's
+class and code only:
+
+```text
+… failed after 0.012 s: postgresql error InvalidTextRepresentation 22P02. Its text is left out: it can quote the reader's values. …
+```
+
+To find the fault, look the code up in the database's documentation, or see the whole text:
+
+- the reader's own page shows the database's message;
+- `yamlboard sql reports/sales.yml --dialect postgresql -r regions=North,South` prints the query and its values: run it with your own
+  database client.
+
+A connection that is refused is logged whole: no value was sent.
+
+The same goes for an [API](rest-api.md): the log keeps yamlboard's sentence and the status, `answered 400: …`, not the API's
+own words. The command above then prints the request to send by hand.

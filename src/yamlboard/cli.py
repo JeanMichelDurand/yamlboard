@@ -356,6 +356,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
 def _said(e: Exception, who: data_tests.Seen | None) -> str:
     """An error for a CI log: no secret of the URL, and no reader value that the database quotes."""
     values = [v for given in (who.values.values() if who else ()) for v in given]
+    if values and (said := getattr(e, "for_log", None)):
+        return said
     return without_reader_values(redact(str(e)), {f"{q.READER_BIND}{i}": v for i, v in enumerate(values)})
 
 

@@ -77,7 +77,7 @@ take it away, except by picking a value and removing it.
   yamlboard. A reader without a value gets no row, and nothing is sent.
 - Dashboards and saved views run the report with the same reader's values; neither can set one.
 - The [run log](../how-to/run-log.md) writes the values as `<reader value>`, since they are the reader's email or
-  entitlements.
+  entitlements. When such a query fails, it keeps [the error's code, not its text](../how-to/run-log.md#a-query-with-reader-values).
 
 ## Test it
 
