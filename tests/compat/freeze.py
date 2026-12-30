@@ -49,7 +49,21 @@ def overlay(version: str, to: Path) -> Path:
 
 # --- the keys of the files and the options of the commands ----------------------------------------------------------
 
-# An older pydantic words the same rule otherwise: no type beside a constant, and 0.0 for a limit written 0.
+# An older pydantic words the same rule otherwise: no type beside a constant, 0.0 for a limit written 0, and nothing of an
+# enumeration that only names the keys of a mapping.
+
+def _key_names(annotation: Any) -> dict[str, list[str]]:
+    """The enumerations that name the keys of a mapping, in the annotation of a field."""
+    from enum import Enum
+    from typing import get_args, get_origin
+
+    args = get_args(annotation)
+    out = {args[0].__name__: sorted(str(e.value) for e in args[0])} if get_origin(annotation) is dict and isinstance(
+        args[0], type) and issubclass(args[0], Enum) else {}
+    for a in args:
+        out |= _key_names(a)
+    return out
+
 
 def _types(node: dict[str, Any], at: str = "") -> set[str]:
     out = {f"{at}{node['type']}"} if "type" in node else set()
@@ -105,7 +119,7 @@ def keys() -> dict[str, Any]:
         except ModuleNotFoundError:
             continue
         schema = model.model_json_schema()
-        out[name] = {}
+        out[name] = {k: v for f in model.model_fields.values() for k, v in _key_names(f.annotation).items()}
         for title, node in {name: schema, **schema.get("$defs", {})}.items():
             if "enum" in node:
                 out[name][title] = sorted(map(str, node["enum"]))
