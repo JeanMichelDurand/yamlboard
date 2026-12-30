@@ -327,6 +327,7 @@ The view a report opens on.
 | `axes` | mapping of one of [axis sides](#axis-sides) to [view.axes.primary, view.axes.secondary](#viewaxes) | none | The format of each value axis, by side |
 | `share` | [view.share](#viewshare) | none | A line over the columns: the share of some values of the split field |
 | `kpi` | [view.kpi](#viewkpi) | its keys' defaults | How KPI cards compare (`chart: kpi`) |
+| `parts_add_up` | boolean | `false` | The parts of this view's chart do add up, for a measure that does not in general (`count_distinct` of things that are in one part each): keep its pie, its stack or its share line, over any period a reader picks. Divided by a date: at its grain in `grains` and coarser ones. Never for `median`, `p90` or `p95` |
 
 ## view.measures[] {#viewmeasures}
 

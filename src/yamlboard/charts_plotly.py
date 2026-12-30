@@ -203,7 +203,7 @@ def _series(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: 
     hues = charts.palette(report, dim, values, colors)
     axis = fmt.axis(side)
     rows, positions, category = _category(df, report, x, x_grain, banded,
-                                          charts.by_value(df, kind, report, x, measure, fmt))
+                                          charts.by_value(df, kind, report, x, measure, fmt, color, color_grain))
     rows = rows.reset_index(drop=True)
     y = pd.to_numeric(rows[measure.alias])
     x_labels = charts._text(rows[x], fields[x].type.temporal, x_grain)
@@ -259,7 +259,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
 
     data = df[[x, *(m.alias for m in others)]].drop_duplicates(x)
     rows, positions, _ = _category(data, report, x, x_grain, kind in charts.BANDED,
-                                   charts.by_value(df, kind, report, x, first, fmt), joined=True)
+                                   charts.by_value(df, kind, report, x, first, fmt, color, color_grain), joined=True)
     x_labels = charts._text(rows[x], report.field_map[x].type.temporal, x_grain).tolist()
     axes = {side: _value_axis(fmt.axis(side), title, kind in charts.PERCENT and side is AxisSide.PRIMARY)
             for side, title in titles.items()}

@@ -34,6 +34,9 @@
 - **Several measures with a split.** `view.split_first` splits the first measure and draws the others over it, each a line
   of the row group's own value, on either axis; also on the page and in a dashboard chart's settings. Off by default:
   existing reports are drawn as before, unsplit. See `docs/concepts/views.md`.
+- **`view.parts_add_up: true`** keeps a pie, a stack or a share line of a measure that does not add up in general, where the
+  author knows that the parts do (distinct tables by schema). It holds for the view's own measures and split, a date's at the
+  grain of `view.grains` or a coarser one, and never for `median`, `p90` or `p95`. See `docs/how-to/aggregations.md`.
 - **Prometheus metrics**, which Datadog's Agent also reads: `yamlboard run DIR --metrics 9464` serves the queries, their
   durations, errors and cache hits per report and datasource, and the active sessions. Off by default, on a port of their
   own, this machine only unless you name an address; no label names a reader. See `docs/how-to/metrics.md`.
@@ -50,10 +53,23 @@
   once or on a schedule. A channel gets the dashboard's name and link, without figures: whoever opens it sees their own. See
   `docs/how-to/send-dashboards.md`.
 
+### Changed
+- **No false totals: some existing charts look different.** A pie, donut, percent chart, stack or split area of `avg`, `min`,
+  `max`, `median` or `count_distinct` showed a total and shares that mean nothing. It is now drawn as columns, bars side by
+  side or lines, with a line under it saying so, on the board and in the emails. A stack where no bar has two parts stays. Every report still loads;
+  `yamlboard validate` warns. To keep the old chart where the parts do add up: `view.parts_add_up: true` (not for
+  `median`). See `docs/reference/compatibility.md`.
+- The DBA packs' reports on foreign keys without an index, long transactions and replication slots open on bars from the
+  highest to the lowest, not on a stack of maximums. Their SQL and fields are unchanged.
+
 ### Fixed
 - An alert sent to people: a message that the mail server refuses, as too large, no longer counts as a server that is down, which
   stopped the messages to the others.
 - Dashboard editor: *Colours* opened on another colour than the one a value was drawn in.
+- Vega-Lite, for a reader outside UTC: the tooltip on a time axis could show the day before (*Jun 15* for 16 June in New
+  York), and a click on a column of a date without a `grain` filtered another day than its own. Both are in UTC now, as the
+  axis is. Plotly was right.
+- Vega-Lite: columns or bars by a date without a `grain` have the date under them, not a number such as *1772409600000*.
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
 - Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
   crossed back over itself.

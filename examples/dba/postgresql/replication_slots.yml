@@ -25,7 +25,8 @@ view:
   rows: [slot_name]
   columns: [in_use]
   measures: [{field: kept_mb, aggregation: max}]
-  chart: bar-stacked
+  chart: bar
+  sort_by_value: true
 readme: |
   <p>No row: the server has no slot. The last column is empty when <code>max_slot_wal_keep_size</code> is not set: the slot then
   has no limit.</p>

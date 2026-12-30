@@ -41,6 +41,15 @@ def _shares(df: pd.DataFrame, kind: ChartType, groups: Sequence[q.Group], measur
     return {a: 100 * values[a] / sum(values[b].fillna(0) for b in bars if sides[b] is sides[a]) for a in bars}
 
 
+def _refused(report: Report, groups: Sequence[q.Group], measures: Sequence[q.Measure], kind: ChartType,
+             fmt: ChartFormat | None) -> bool:
+    """Whether the page draws no chart, as its shares would be of a false total (``charts.adds_up``): the table has none."""
+    if not groups:
+        return False
+    x, color = groups[0], None if kind.one_dimension or len(groups) < 2 else groups[1]
+    return charts.adds_up(report, kind, measures, color and color.field, fmt, x.field, x.grain, color and color.grain) is not None
+
+
 def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measures: Sequence[q.Measure],
             kind: ChartType = ChartType.COLUMN, fmt: ChartFormat | None = None) -> pd.DataFrame:
     """An aggregate result under the titles its chart shows, a period as the chart writes it; each measure of a ``kind``
@@ -49,7 +58,7 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
         return _split(df, report, groups, measures, kind, fmt or ChartFormat())
     fields = report.field_map
     columns = [(fields[g.field].title, charts._text(df[g.field], fields[g.field].type.temporal, g.grain)) for g in groups]
-    shares = _shares(df, kind, groups, measures, fmt or ChartFormat())
+    shares = {} if _refused(report, groups, measures, kind, fmt) else _shares(df, kind, groups, measures, fmt or ChartFormat())
     for m in measures:
         columns.append((charts.measure_label(report, m), df[m.alias]))
         if m.alias in shares:

@@ -152,6 +152,12 @@ def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str,
                                          limit=q.MAX_GROUPS + 1, columns_map=cmap))
         df = df.merge(totals[[rows[0].field, *(m.alias for m in plan.shown[1:])]], on=rows[0].field, how="left")
         df = q.numbers(report, df, plan.shown)
+    said = None
+    if rows:  # as the board: no chart whose total would be false, and why (``charts.instead``)
+        (x,), split = rows, columns[0] if columns else None
+        kind, fmt, said = charts.instead(df, plan.kind, report, x.field, plan.shown, split and split.field, plan.fmt, x.grain,
+                                         split and split.grain)
+        plan = replace(plan, kind=kind, fmt=fmt, measures=plan.shown)
     if plan.hide_partial:
         keep = pd.Series(True, index=df.index)
         for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
@@ -160,7 +166,8 @@ def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str,
         df = df[keep]
     if not len(df):
         return Panel(title, about, note="No data.")
-    return _grid(title, about, report, plan, df, rows, columns, more)
+    made = _grid(title, about, report, plan, df, rows, columns, more)
+    return replace(made, note=" ".join(x for x in (said, made.note) if x))
 
 
 def _number(plan: Plan, m: q.Measure, v: Any) -> str:
@@ -192,7 +199,8 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
     names = list(dict.fromkeys(label[first.field]))  # in the field's order, as the statement gives them
     dated, total, said = fields[first.field].type.temporal, len(names), []
     if not dated and (plan.fmt.sort_by_value or total > MAX_ROWS):
-        names = charts.by_value(df, ChartType.BAR, report, first.field, m, replace(plan.fmt, sort_by_value=True)) or names
+        names = charts.by_value(df, ChartType.BAR, report, first.field, m, replace(plan.fmt, sort_by_value=True),
+                                *((columns[0].field, columns[0].grain) if rows and columns else ())) or names
     if total > MAX_ROWS:
         names = names[-MAX_ROWS:] if dated else names[:MAX_ROWS]
         said.append(f"The {'last' if dated else 'highest'} {MAX_ROWS} of {total:,}")

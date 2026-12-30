@@ -42,7 +42,8 @@ view:
   rows: [holder]
   columns: [kind]
   measures: [{field: open_seconds, aggregation: max}]
-  chart: bar-stacked
+  chart: bar
+  sort_by_value: true
   filters:
     - {field: age_rank, op: between, values: [1, 20]}
 readme: |

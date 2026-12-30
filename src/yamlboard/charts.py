@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -36,6 +37,7 @@ from yamlboard.schema import (
     FieldType,
     Grain,
     Report,
+    Series,
     Share,
     Units,
     value_key,
@@ -77,7 +79,6 @@ LINE_NAME = "__line_name"  # the line's name, on the same rows
 # per row group, and the selection a click on their points makes.
 WHOLE_ROW, ROW_CLICK = "__whole_row", "click_row"  # the mark: the measure's name
 SHARE_CHARTS = (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
-SUMMED = (Aggregation.COUNT, Aggregation.SUM)
 LABEL_VALUES, LABEL_CHARS = 3, 40  # of the line's default name
 # Display units: what an axis's values are divided by, and the text after them.
 UNITS = {Units.THOUSANDS: (1_000, " k"), Units.MILLIONS: (1_000_000, " M"), Units.BILLIONS: (1_000_000_000, " bn")}
@@ -110,9 +111,11 @@ def measure_label(report: Report, m: q.Measure) -> str:
 
 
 def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Measure], color: str | None,
-            fmt: ChartFormat | None = None) -> str | None:
+            fmt: ChartFormat | None = None, x: str | None = None, x_grain: Grain | None = None,
+            color_grain: Grain | None = None) -> str | None:
     """Why a page draws no chart: it would add up a measure whose results do not add up (``query.adds_up``)."""
-    if not (m := q.adds_up(report, kind, _measures(measures), color is not None, fmt)):
+    known = q.vouched(report, kind, _measures(measures), x, color, x_grain, color_grain)
+    if not (m := q.adds_up(report, kind, _measures(measures), color is not None, fmt, known)):
         return None
     label = measure_label(report, m)
     if q.own_area(kind, _measures(measures), color is not None, fmt):
@@ -122,6 +125,49 @@ def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Me
         kind, "A percent chart" if kind in PERCENT else "A stacked chart")
     return (f"{shape} adds up its parts, and the {label} cannot be added up: pick a column, a bar or a "
             "line chart.")
+
+
+# What a chart that adds up its parts is drawn as when they do not add up. A pie: columns by date, else bars.
+UNSTACKED = {ChartType.COLUMN_STACKED: ChartType.COLUMN, ChartType.COLUMN_PERCENT: ChartType.COLUMN,
+             ChartType.BAR_STACKED: ChartType.BAR, ChartType.BAR_PERCENT: ChartType.BAR, ChartType.AREA: ChartType.LINE}
+
+
+def instead(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure], color: str | None,
+            fmt: ChartFormat, x_grain: Grain | None = None,
+            color_grain: Grain | None = None) -> tuple[ChartType, ChartFormat, str | None]:
+    """The chart and the format that draw ``df``, the rows before ``fill``, without a false total, and what the page says
+    of it; as they are, and None, when what is added up does add up. A stack of one part a bar has no total: it stays. A
+    chart that ``adds_up`` refuses is left to its message."""
+    known = q.vouched(report, kind, measures, x, color, x_grain, color_grain)
+    parts = q.added(kind, measures, color is not None, fmt)
+    wrong = [m for m in parts if not q.summed(report, m) and m not in known]
+    if not wrong or q.adds_up(report, kind, measures, color is not None, fmt, known):
+        return kind, fmt, None
+    labels = [measure_label(report, m) for m in wrong]
+    why = f"{_and(labels)} {'does' if len(labels) == 1 else 'do'} not add up: drawn"
+    if kind.one_dimension:
+        dated = report.field_map[x].type.temporal
+        return (ChartType.COLUMN if dated else ChartType.BAR), fmt, f"{why} as {'columns' if dated else 'bars'}, not as a {kind.value}."
+    if color is None and len(parts) - len(wrong) > 1 and kind in COMBO:  # the others stay stacked
+        series = {m.alias: Series(ChartType.LINE, AxisSide.SECONDARY if kind in PERCENT else fmt.axis_of(m.alias)) for m in wrong}
+        return kind, replace(fmt, series={**fmt.series, **series}), f"{why} as {'a line' if len(wrong) == 1 else 'lines'}, not in the stack."
+    first = measures[0].alias
+    shape = q.split_kind(kind, fmt.chart_of(first)) if keeps_split(kind, measures, color) else kind
+    if color is not None and shape not in PERCENT and _one_part(df, x, color, first, shape):
+        return kind, fmt, None
+    if shape is ChartType.AREA and fmt.chart_of(first) is ChartType.AREA:
+        fmt = replace(fmt, series={**fmt.series, first: replace(fmt.series[first], chart=ChartType.LINE)})
+    how = ("as lines, not as areas" if shape is ChartType.AREA else "as numbers, not as shares" if shape in PERCENT
+           else "side by side, not stacked")
+    return UNSTACKED.get(kind, kind), fmt, f"{why} {how}."
+
+
+def _one_part(df: pd.DataFrame, x: str, color: str, alias: str, shape: ChartType) -> bool:
+    """Whether nothing is stacked on anything: one ``color`` value in each bar, or in the whole of an area chart."""
+    rows = df[df[alias].notna()]
+    if shape is ChartType.AREA:
+        return rows[color].nunique(dropna=False) <= 1
+    return not (rows.groupby(x, dropna=False)[color].nunique(dropna=False) > 1).any()
 
 
 def _measures(measure: q.Measure | Sequence[q.Measure]) -> list[q.Measure]:
@@ -157,6 +203,27 @@ def _ticks(values: pd.Series) -> list[str]:
     """A time axis's tick values: ISO-8601 UTC instants. Streamlit's Vega-Lite draws no label at epoch milliseconds."""
     ts = pd.to_datetime(values, utc=True).drop_duplicates().sort_values()
     return ts.dt.strftime("%Y-%m-%dT%H:%M:%SZ").tolist()
+
+
+def _instants(values: pd.Series) -> pd.Series:
+    """Dates as instants in UTC. A day without a zone reaches the browser as midnight in its own: a click on it filtered
+    another day than the one shown."""
+    if isinstance(values.dtype, pd.DatetimeTZDtype):
+        return values
+    try:
+        return pd.to_datetime(values, utc=True)
+    except (ValueError, OverflowError):  # the year 9999: as it is
+        return values
+
+
+DATE = "__date"  # a date as its tooltip writes it
+
+
+def _dated(chart: alt.Chart, x: str) -> alt.Chart:
+    """``chart`` with the date ``x`` as text, in UTC as its axis has it: Vega-Lite writes a tooltip's in the browser's zone,
+    so west of UTC a day was the one before."""
+    x = f"datum[{_quote(x)}]"
+    return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '%b %d, %Y')"})
 
 
 def _text(values: pd.Series, temporal: bool, grain: Grain | None) -> pd.Series:
@@ -330,7 +397,7 @@ def no_share(report: Report, kind: ChartType, measures: Sequence[q.Measure], col
         return "it is drawn over columns only"
     if len(measures) != 1:
         return "it needs one measure"
-    if measures[0].aggregation not in SUMMED and not q.additive(report, measures[0].aggregation):
+    if not q.summed(report, measures[0]) and measures[0] not in q.vouched(report, kind, measures, None, color):
         label = measure_label(report, measures[0])
         return f"the {label[0].lower()}{label[1:]} cannot be added up: pick a row count, a count or a sum"
     if color is None:
@@ -496,7 +563,7 @@ def can_sort(report: Report, kind: ChartType, x: str | None) -> bool:
 
 
 def by_value(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
-             fmt: ChartFormat) -> list[str] | None:
+             fmt: ChartFormat, color: str | None = None, color_grain: Grain | None = None) -> list[str] | None:
     """The row groups, as text, from the highest ``measure`` to the lowest; None: the chart keeps the field's order.
     With a split, a row group's value is its parts' sum, or the highest of them for a measure that does not add up (an
     average, a distinct count). Equal ones stay in the field's order, those with no value go last."""
@@ -504,7 +571,7 @@ def by_value(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure:
         return None
     y = pd.to_numeric(df[measure.alias]).astype(float)
     groups = y.groupby(df[x], dropna=False, sort=True)  # the field's order, the empty group last
-    summed = measure.aggregation in SUMMED or q.additive(report, measure.aggregation)
+    summed = q.summed(report, measure) or measure in q.vouched(report, kind, [measure], x, color, None, color_grain)
     whole = groups.sum(min_count=1) if summed else groups.max()
     whole = whole.sort_values(ascending=False, kind="stable", na_position="last")
     return _text(whole.index.to_series(), False, None).drop_duplicates().tolist()
@@ -577,10 +644,10 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
         if x_grain and data[x].nunique() <= MAX_TICKS:
             axis = alt.Axis(format=AXIS_FORMATS[x_grain], values=_ticks(data[x].dropna()), labelAngle=0)
         return channel(f"{x}:T", title=field.title, scale=alt.Scale(type="utc"), axis=axis)
-    if field.type.temporal and x_grain:  # the periods' labels sort in time order, the empty one last
+    if field.type.temporal:  # the dates' and the periods' labels sort in time order, the empty one last
         periods = sorted(set(data[x]) - {EMPTY}) + ([EMPTY] if EMPTY in set(data[x]) else [])
         return channel(f"{x}:O", title=field.title, scale=alt.Scale(domain=periods))
-    return channel(f"{x}:{'O' if field.type.temporal else 'N'}", title=field.title)
+    return channel(f"{x}:N", title=field.title)
 
 
 LEGEND_WIDTH = 640  # pixels a legend may take on the Reports page: the chart's width on a laptop, less its margins
@@ -633,9 +700,12 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     """
     measures = _measures(measure)
     fmt = fmt or ChartFormat()
-    order = by_value(df, kind, report, x, measures[0], fmt)
+    order = by_value(df, kind, report, x, measures[0], fmt, color, color_grain)
     if order is not None:  # by its text, as the order names it: ``picked`` reads it back
         df = df.assign(**{x: _text(df[x], False, None)})
+    if report.field_map[x].type.temporal and not kind.one_dimension and not (kind in BANDED and x_grain):
+        # A band per date is named by its text, as in the legend, which ``picked`` reads back.
+        df = df.assign(**{x: _text(df[x], True, None) if kind in BANDED else _instants(df[x])})
     if keeps_split(kind, measures, color):
         return _split_combo(df, kind, report, x, measures, color, x_grain, color_grain, colors, measure_colors, selectable,
                             fmt, legend_width, order)
@@ -738,6 +808,9 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
                           tooltip=tooltip)
     if (kind.stacked or kind is ChartType.AREA) and color:  # a value's share of its column, bar or period
         base, tooltip = _with_share(base, y, y_title, tooltip, [x])
+    if pd.api.types.is_datetime64_any_dtype(data[x]):
+        base = _dated(base, x)
+        tooltip = [alt.Tooltip(f"{DATE}:N", title=fields[x].title) if t.shorthand == x else t for t in tooltip]
 
     x_enc = _x(data, report, x, x_grain, banded, alt.Y if kind in BARS else alt.X, order)
     stack = "normalize" if percent else (True if kind.stacked else None)
@@ -824,6 +897,9 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     beside = max(widths) * len(widths) <= legend_width
     stroke_legend = alt.Legend(orient="top" if beside else "bottom", title=None, symbolType="stroke", symbolStrokeWidth=3,
                                columns=max(1, int(legend_width // max(widths))), labelLimit=int(legend_width / 3) + 12)
+    if not beside:  # rows of their own: as many as leave each name whole
+        widest = max(len(v) * LABEL_PX for v in names.values()) + SWATCH_PX
+        stroke_legend.columns, stroke_legend.labelLimit = max(1, int(legend_width // widest)), int(legend_width) - SWATCH_PX
     scale = alt.Scale(domain=list(hues), range=list(hues.values()))
     category = _x(data, report, x, x_grain, banded, alt.Y if across else alt.X, order)
     # The split measure's axis first: what is drawn later lies over it, and its columns would hide the lines.
@@ -836,7 +912,10 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
         rows = data[[x, m.alias]].assign(**{WHOLE_ROW: name}, **({m.alias: _positive(data[m.alias])} if axis.log else {}))
         value = (alt.X if across else alt.Y)(f"{m.alias}:Q", title=titles[side], stack=None, **_value(axis, False))
         base = alt.Chart(rows).encode(**({"x": value, "y": category} if across else {"x": category, "y": value}))
-        tooltip = [alt.Tooltip(category.shorthand, title=fields[x].title),
+        shown = category.shorthand
+        if shown.endswith(":T"):
+            base, shown = _dated(base, x), f"{DATE}:N"
+        tooltip = [alt.Tooltip(shown, title=fields[x].title),
                    alt.Tooltip(f"{m.alias}:Q", title=name, format=",.12~g")]
         opts = _mark(drawn[m.alias], fmt.empty, axis)
         orient = {"orient": "horizontal"} if across else {}
@@ -915,7 +994,8 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     side_by_side = len(columns) > 1 and not kind.stacked
     color = alt.Color(f"{MEASURE}:N", title=None, legend=fit_legend(list(names.values()), legend_width),
                       scale=alt.Scale(domain=list(names.values()), range=list(hues.values())))
-    tooltip = [alt.Tooltip(f"{x}:{x_type}", title=fields[x].title),
+    on_time = x_type == "T"
+    tooltip = [alt.Tooltip(f"{DATE}:N" if on_time else f"{x}:{x_type}", title=fields[x].title),
                alt.Tooltip(f"{MEASURE}:N", title="Measure"), alt.Tooltip(f"{VALUE}:Q", title="Value")]
     pickable: list[str] = []
     layers: list[alt.Chart | alt.LayerChart] = []
@@ -939,6 +1019,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
                 offset = alt.YOffset if across else alt.XOffset
                 enc["yOffset" if across else "xOffset"] = offset(f"{MEASURE}:N", scale=alt.Scale(domain=columns))
             base = alt.Chart().transform_filter(alt.FieldOneOfPredicate(field=MEASURE, oneOf=group))
+            base = _dated(base, x) if on_time else base
             opts = _mark(mk, fmt.empty, axis)
             if bars:
                 name = f"yb_pick_{len(layers)}"  # the group's number: Altair 6 ends the name with it

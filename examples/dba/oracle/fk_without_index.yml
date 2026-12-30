@@ -111,9 +111,9 @@ result_columns:
   - {name: index_to_consider, label: Index to consider}
 view:
   rows: [foreign_key]
-  columns: [finding]
   measures: [{field: table_mb, aggregation: max}]
-  chart: bar-stacked
+  chart: bar
+  sort_by_value: true
   filters:
     - {field: size_rank, op: between, values: [1, 25]}   # the 25 largest; remove it to see all
 readme: |

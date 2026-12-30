@@ -118,6 +118,8 @@ def _validate(args: argparse.Namespace) -> int:
             errors.append((report.path, msg))
         else:
             print(f"ok     {report.id}")
+        if note := q.view_note(report):
+            warnings.append((report.path, f"report {report.id!r}: {note}"))
         if report.rights and rules is None and not broken:
             msg = f"report {report.id!r} names rights but there is no {access.ACCESS_FILE}: every reader sees it"
             warnings.append((report.path, msg))

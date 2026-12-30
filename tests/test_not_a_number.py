@@ -96,7 +96,7 @@ GROUPED = [{**f, "groupable": True} if f["name"] == "amount" else f for f in FIE
 @pytest.mark.parametrize("engine", ["vega", "plotly"])
 @pytest.mark.parametrize("view", [
     {"rows": ["region"], "columns": ["amount"], "measures": [FINE], "chart": "column"},
-    {"rows": ["amount"], "measures": [FINE], "chart": "pie"},
+    {"rows": ["amount"], "measures": [{"field": "fine", "aggregation": "sum"}], "chart": "pie"},
     {"rows": ["amount"], "columns": ["region"], "measures": [FINE, {"field": "*"}], "chart": "column", "split_first": True},
 ], ids=["split by it", "its slices", "its rows, split"])
 def test_groups_that_have_no_order(monkeypatch, tmp_path, view, engine):
