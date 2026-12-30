@@ -62,7 +62,7 @@ A delivery that fails is not retried at once: the next check sends the message a
 | `sender` | the `From` address |
 | `to` | a list of addresses, or one text with commas between them (`${ALERT_TO}`) |
 | `domains` | in place of `to`: the mail domains of the people an alert's [`send_to`](alerts.md#write-to-the-person-a-row-is-about) may write to, each written whole: `example.com` does not allow `mail.example.com` |
-| `max_people` | with `domains`: when one run would write to more people than this (default 100), it writes to nobody and tells `operations` |
+| `max_people` | with `domains`: when one run would write to more people than this (default 100), an alert with `send_to` writes to nobody and tells `operations`. [Dashboards](send-dashboards.md#the-command) and [readers' alerts](reader-alerts.md) are asked for one by one: they write to this many, and the others wait for the next run |
 | `sign_in_days` | with `domains`, on the channel that `people` names: how many days a person's last sign-in to the board stands for their rights, 1 to 30 (default 30). See [Rights can be out of date](send-dashboards.md#rights-can-be-out-of-date) |
 | `reply_to` | the address that gets the answers |
 | `security` | `starttls` (default, port 587), `ssl` (TLS from the start, 465) or `none` (25) |

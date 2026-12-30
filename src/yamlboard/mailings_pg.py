@@ -20,13 +20,13 @@ from yamlboard.store_pg import PostgresStore
 
 CLAIM = "1 hour"  # a run that died lets go of what it was sending after as long; one that goes on renews its claim
 _FIELDS = """m.id, m.dashboard, m.name, m.recipients, m.every, m.at_hour, m.on_day, m.done,
-  m.due_at AT TIME ZONE 'UTC' AS due, p.issuer, p.subject, p.email, p.name AS person"""
+  m.due_at AT TIME ZONE 'UTC' AS due, m.tried_at AT TIME ZONE 'UTC' AS tried, p.issuer, p.subject, p.email, p.name AS person"""
 _FROM = "FROM yamlboard_mailings m JOIN yamlboard_people p ON p.id = m.owner_id"
 
 
 def _mailing(r: Row) -> Mailing:
     return Mailing(str(r.id), Person(r.issuer, r.subject, r.email or None, r.person), r.dashboard, r.name,
-                   tuple(r.recipients), When(Every(r.every), r.at_hour, r.on_day), r.due, tuple(r.done))
+                   tuple(r.recipients), When(Every(r.every), r.at_hour, r.on_day), r.due, tuple(r.done), r.tried)
 
 
 def _known(r: Row) -> Known:
@@ -95,13 +95,14 @@ class PostgresMailings:
     def due(self, now: datetime) -> list[Mailing]:
         return self._list("m.due_at <= CAST(:now AS timestamp) AT TIME ZONE 'UTC'", now=now)
 
-    def claim(self, m: Mailing) -> Mailing | None:
-        """``m`` as it is now, for this run alone; None: another run has it, or it is no longer to be sent then."""
+    def claim(self, m: Mailing, now: datetime) -> Mailing | None:
+        """``m`` as it is now, for this run alone, tried at ``now``; None: another run has it, or it is no longer to be sent then."""
         with self._store._work() as conn:
             got = conn.execute(text(
-                "UPDATE yamlboard_mailings SET claimed_at = now(), claimed_by = :run WHERE id = :id AND due_at = CAST(:due AS timestamp) AT TIME "
-                f"ZONE 'UTC' AND (claimed_at IS NULL OR claimed_at < now() - interval '{CLAIM}')"),
-                {"id": m.id, "due": m.due, "run": self._run}).rowcount
+                "UPDATE yamlboard_mailings SET claimed_at = now(), claimed_by = :run, "
+                "tried_at = COALESCE(tried_at, CAST(:now AS timestamp) AT TIME ZONE 'UTC') WHERE id = :id AND "
+                f"due_at = CAST(:due AS timestamp) AT TIME ZONE 'UTC' AND (claimed_at IS NULL OR claimed_at < now() - interval '{CLAIM}')"),
+                {"id": m.id, "due": m.due, "now": now, "run": self._run}).rowcount
             row = conn.execute(text(f"SELECT {_FIELDS} {_FROM} WHERE m.id = :id"), {"id": m.id}).first() if got else None
         return _mailing(row) if row else None
 
@@ -129,13 +130,17 @@ class PostgresMailings:
         """Let another run finish it."""
         self._claimed("UPDATE yamlboard_mailings SET claimed_at = NULL, claimed_by = NULL WHERE true", m)
 
+    def next_people(self, m: Mailing) -> None:
+        """Those tried until now are dealt with: the others have as long, from their own first attempt."""
+        self._claimed("UPDATE yamlboard_mailings SET tried_at = NULL WHERE true", m)
+
     def finish(self, m: Mailing, now: datetime) -> None:
         """This time is over: the next one, or nothing more."""
         if (after := m.when.next(now)) is None:
             self._claimed("DELETE FROM yamlboard_mailings WHERE true", m)
         else:
             self._claimed("UPDATE yamlboard_mailings SET due_at = CAST(:due AS timestamp) AT TIME ZONE 'UTC', done = '{}', "
-                          "claimed_at = NULL, claimed_by = NULL WHERE true", m, due=after)
+                          "tried_at = NULL, claimed_at = NULL, claimed_by = NULL WHERE true", m, due=after)
 
     def known(self, email: str) -> Known | None:
         """Who last signed in with this address."""

@@ -89,6 +89,7 @@ STEPS = (
              on_day integer NOT NULL,
              due_at timestamptz NOT NULL,
              done text[] NOT NULL DEFAULT '{}',
+             tried_at timestamptz,
              claimed_by uuid,
              claimed_at timestamptz,
              created_at timestamptz NOT NULL DEFAULT now())""",

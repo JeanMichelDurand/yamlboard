@@ -28,7 +28,7 @@ It needs [sign-in](../concepts/sign-in.md) and the [storage](storage.md).
         user: board@example.com
         password: ${SMTP_PASSWORD}
         domains: [example.com]
-        max_people: 100              # more in one run, and nobody is written to
+        max_people: 100              # in one run: the others wait for the next one
       ops:
         type: slack
         webhook: ${SLACK_WEBHOOK}
@@ -117,9 +117,12 @@ yamlboard send reports --send-people-to me@example.com    # every message, due o
 ```
 
 - **Exit codes**: 0; 1 when a query failed or nothing could be checked; 3 when someone was not written to; 4 for both.
-- **After a failure**, the next run writes to those who were not written to, for 24 hours. A message goes without a chart
+- **After a failure**, the next run writes to those who were not written to, for 24 hours from
+  its first attempt. A message goes without a chart
   that could not be read, and says so. The log says why: a variable that cron does not have, a driver that is missing. One
   message that fails does not stop the others.
+- **More people than `max_people`**: those of the dashboards due longest are written to, the others wait for the next run. The exit
+  code is 3 until nobody waits, and `operations` is told how many do. With a cron that runs once a day, the last ones wait a day.
 - **Several runs at once** do not send twice. A run killed at the wrong moment may send one message again, and what it was
   sending waits for an hour.
 - After a stop of the cron, a schedule sends once, not once for each time missed.

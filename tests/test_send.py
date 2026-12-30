@@ -561,13 +561,38 @@ def test_a_shorter_sign_in_age(world, smtp, capsys):
 
 
 @pg
-def test_more_people_than_allowed_nobody_is_written_to(world, smtp):
-    text_ = (world.folder / "channels.yml").read_text().replace("- example.com", "- example.com\n    max_people: 1", 1)
-    (world.folder / "channels.yml").write_text(text_)
-    ana, _ = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
-    world.kept.ask(ana, FILE, "Week", ["ana@example.com", "ben@example.com"], When())
-    assert world.send() == 3 and to(smtp) == ["ops@example.com"]
-    assert world.send() == 0 and len(smtp.sent) == 1
+def test_giving_up_counts_from_the_first_attempt(world, smtp, capsys, own_log):
+    ana = world.sign_in(person("ana", "g-all"))
+    world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When(Every.DAY, 10))
+    world.now += timedelta(days=3)  # nothing ran
+    smtp.down = True
+    assert world.send() == 3 and "given up for" not in capsys.readouterr().err
+    world.now += timedelta(hours=23)
+    assert world.send() == 3 and "given up for" not in capsys.readouterr().err
+    smtp.down = False
+    assert world.send() == 0 and to(smtp) == ["ana@example.com"]
+    assert world.kept.everything()[0].tried is None
+
+
+@pg
+def test_more_people_than_allowed_wait_for_their_turn(world, smtp, capsys):
+    path = world.folder / "channels.yml"
+    path.write_text(path.read_text().replace("- example.com", "- example.com\n    max_people: 2", 1))
+    ana, *_ = [world.sign_in(person(n, "g-all")) for n in ("ana", "ben", "cat", "dan", "eve")]
+    everyone = [f"{n}@example.com" for n in ("ben", "cat", "dan", "eve")]
+    world.kept.ask(ana, FILE, "A later one", ["ana@example.com", "ben@example.com"], When(Every.DAY, 11))
+    world.kept.ask(ana, FILE, "Week", everyone, When(Every.DAY, 10))
+    world.now = NOW.replace(hour=12)
+    assert world.send() == 3 and to(smtp) == ["ben@example.com", "cat@example.com", "ben@example.com", "ops@example.com"]
+    assert "3 wait for the next run" in capsys.readouterr().err and "3 people wait" in body(smtp.sent[-1])
+    smtp.sent.clear()
+    world.now += timedelta(hours=25)  # they are not given up: nobody has tried them yet
+    smtp.refuse = {"dan@example.com"}
+    assert world.send() == 3 and to(smtp) == ["eve@example.com", "ops@example.com"]
+    smtp.refuse = set()
+    smtp.sent.clear()
+    assert world.send() == 0 and to(smtp) == ["dan@example.com", "ana@example.com"]
+    assert "given up for" not in capsys.readouterr().err
 
 
 @pg
@@ -586,7 +611,7 @@ def test_two_runs_at_once_do_not_send_twice(world, smtp):
     ana = world.sign_in(person("ana", "g-all"))
     world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
     [m] = world.kept.due(world.now)
-    assert world.kept.claim(m) and world.kept.claim(m) is None
+    assert world.kept.claim(m, NOW) and world.kept.claim(m, NOW) is None
     assert world.send() == 0 and not smtp.sent
     world.kept.release(m)
     assert world.send() == 0 and len(smtp.sent) == 1
@@ -600,13 +625,13 @@ def test_a_run_whose_request_was_taken_over_sends_no_more_of_it(world, smtp):
     world.kept.ask(ana, FILE, "Week", ["ana@example.com"], When())
     slow, other = PostgresMailings(world.store), PostgresMailings(world.store)
     [m] = slow.due(world.now)
-    assert slow.claim(m) and slow.wanted(m, "ana@example.com")
+    assert slow.claim(m, NOW) and slow.wanted(m, "ana@example.com")
     with world.store._work() as conn:
         conn.execute(text("UPDATE yamlboard_mailings SET claimed_at = now() - interval '61 minutes'"))
-    assert other.claim(m) and not slow.wanted(m, "ana@example.com")
+    assert other.claim(m, NOW) and not slow.wanted(m, "ana@example.com")
     slow.release(m)
     slow.finish(m, world.now)
-    assert other.wanted(m, "ana@example.com") and slow.claim(m) is None
+    assert other.wanted(m, "ana@example.com") and slow.claim(m, NOW) is None
 
 
 @pg

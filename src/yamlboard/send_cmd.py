@@ -14,7 +14,7 @@ import argparse
 import os
 import sys
 import traceback
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -80,6 +80,7 @@ class Run:
     query_failed: bool = False
     not_delivered: bool = False
     left_out: int = 0  # people not written to, for `operations`
+    waiting: int = 0  # people left for the next run
     in_a_row: int = 0
     unposted: set[str] = field(default_factory=set)  # the mailings to try again, whoever was written to: a channel, or an error
 
@@ -283,10 +284,10 @@ class Run:
     def take(self) -> dict[str, Mailing]:
         if self.test_to is not None:
             return {m.id: m for m in self.mailings.everything()}
-        due = self.mailings.due(self.now)
+        due = sorted(self.mailings.due(self.now), key=lambda m: m.due)  # who waits longest first
         if self.dry_run:
             return {m.id: m for m in due}
-        return {m.id: mine for m in due if (mine := self.mailings.claim(m)) is not None}
+        return {m.id: mine for m in due if (mine := self.mailings.claim(m, self.now)) is not None}
 
     def send(self, taken: Mapping[str, Mailing]) -> None:
         todo: dict[str, list[tuple[str, Rights]] | None] = {}
@@ -299,36 +300,52 @@ class Run:
                 self.broke(m.name, e)
                 todo[id] = []
                 self.unposted.add(id)
-        people = self.channels.sends_dashboards()
-        most = people.max_people if people else 0
-        everyone = {email for those in todo.values() for email, _ in those or ()}
-        too_many = len(everyone) > most
-        if too_many:
-            print(f"FAIL   {len(everyone)} people to write to, more than `max_people` ({most}): nobody was", file=sys.stderr)
-            self.not_delivered = True
-            self.left_out += len(everyone)
+        turn = self.turn(todo)
         for id, those in todo.items():
-            m = taken[id]
-            whole = (too_many or those is None or self.one(m, those)) and id not in self.unposted
-            if not self.notes:
-                continue
-            if not whole and self.now - m.due > mailings.GIVE_UP:
-                missing = sum(e not in now.done for e in now.to) if (now := self.found(id)) else 0
-                print(f"FAIL   {m.name}: given up for this time, {missing} people were not written to", file=sys.stderr)
-                self.left_out += missing
-                whole = True
-            if whole:
-                self.mailings.finish(m, self.now)
+            self.finish(taken[id], those, turn)
+
+    def turn(self, todo: Mapping[str, list[tuple[str, Rights]] | None]) -> frozenset[str]:
+        """Who is written to in this run: `max_people` of them, those of the mailings that wait longest first."""
+        people = self.channels.sends_dashboards()
+        everyone = list(dict.fromkeys(email for those in todo.values() for email, _ in those or ()))
+        most = people.max_people if people else 0
+        self.waiting = len(everyone[most:])
+        if self.waiting:
+            print(f"FAIL   {len(everyone)} people to write to, more than `max_people` ({most}): {self.waiting} wait for the next "
+                  "run", file=sys.stderr)
+            self.not_delivered = True
+        return frozenset(everyone[:most])
+
+    def finish(self, m: Mailing, those: list[tuple[str, Rights]] | None, turn: Collection[str]) -> None:
+        """Write to those of ``m`` whose turn it is, and note what is left of it. ``those`` None: nobody is to be."""
+        later = {email for email, _ in those or () if email not in turn}
+        whole = self.one(m, [(e, who) for e, who in those or () if e in turn]) and m.id not in self.unposted
+        if not self.notes:
+            return
+        if not whole and m.tried and self.now - m.tried > mailings.GIVE_UP:
+            now = self.found(m.id)
+            missing = [e for e in now.to if e not in now.done and e not in later] if now else []
+            print(f"FAIL   {m.name}: given up for this time, {len(missing)} people were not written to", file=sys.stderr)
+            self.left_out += len(missing)
+            for email in missing:
+                self.deal(m, email)
+            whole = True
+        if whole and later:
+            self.mailings.next_people(m)
+        elif whole:
+            self.mailings.finish(m, self.now)
 
     def found(self, id: str) -> Mailing | None:
         return next((m for m in self.mailings.everything() if m.id == id), None)
 
     def tell(self) -> None:
-        """How many were left out, to `operations`: not who."""
-        if not self.left_out or self.channels.operations is None or not self.notes:
+        """How many were left out or wait, to `operations`: not who."""
+        said = [f"{self.left_out} people were not written to"] if self.left_out else []
+        said += [f"{self.waiting} people wait for the next run, as there are more than `max_people`"] if self.waiting else []
+        if not said or self.channels.operations is None or not self.notes:
             return
         message = Message("failure", "", "dashboards sent by email", "", (Line("start", None, "", ""),),
-                          error=f"{self.left_out} people were not written to: see the output of `yamlboard send`")
+                          error=f"{'; '.join(said)}: see the output of `yamlboard send`")
         try:
             self.channels.deliver(self.channels.operations, message)
         except DeliveryError as e:

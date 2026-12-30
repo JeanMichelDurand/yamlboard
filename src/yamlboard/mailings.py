@@ -19,7 +19,7 @@ from yamlboard.store import SHARERS, Person, Refused
 MAX_MAILINGS = 20  # a person's: a runaway's limit, not a use's
 MAX_TO = 50  # the people of one mailing; `max_people` of the channel limits a whole run
 SIGN_IN_DAYS = 30  # as long as the board's sign-in cookie: a right taken at the provider ends as late. `sign_in_days` lowers it
-GIVE_UP = timedelta(hours=24)  # a message that cannot be delivered is tried at each run until then
+GIVE_UP = timedelta(hours=24)  # a message that cannot be delivered is tried at each run until then, from the first attempt
 FILE = "file:"  # before the path of a dashboard that is a file of the reports' folder; else a stored one's id
 
 
@@ -83,6 +83,7 @@ class Mailing:
     when: When
     due: datetime
     done: tuple[str, ...] = ()
+    tried: datetime | None = None  # the first attempt for this time: GIVE_UP counts from it, not from ``due``
 
     @property
     def file(self) -> str | None:
