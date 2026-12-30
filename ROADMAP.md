@@ -251,13 +251,15 @@ report pack is built first, because it is part of the proof:
 | History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S |
 | Run as a service on Linux and Windows, documented | A small team has a server, not a cluster | P2 | S |
 
-- Reports are code: Git is their only source. A change proposed as a pull request never goes to the main branch
+- Reports are code: Git is their source, and a folder of files still works as today. A change proposed as a pull request never goes to the main branch
   directly: the repository's own review rules apply. `yamlboard run --edit` keeps writing to its folder, as today.
 - Object storage and the database hold a deployed copy, never the source. The board only reads it, nobody edits it there, and to
   go back is to deploy an earlier commit.
+- The copy is the whole reports folder, `access.yml` included, so reports and rights always change together. It carries each
+  report's history, for a board that cannot reach Git.
 - A deployment is whole or does not happen: if one report does not pass `yamlboard validate`, the board keeps the version it has.
-- Only the Action's account can write to that place: whoever can write there can change what the board runs. It holds no password,
-  as the files today.
+- Whoever can write to that place can change what the board runs: only the job that runs after the merge has that account, never
+  the one that checks a pull request. Passwords stay in variables, as in the files today.
 - The Action runs a yamlboard command, so GitLab CI or any other tool can do the same.
 - Figures in a pull request's comment can be read by everyone who can read the repository, so they are off by default.
 
