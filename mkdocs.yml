@@ -87,6 +87,7 @@ nav:
       - Draw charts with Plotly: how-to/plotly.md
       - Join several datasources: how-to/join-datasources.md
       - Project activity report pack: how-to/project-activity.md
+      - Reports for a DBA: how-to/dba.md
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md
       - Read the run log: how-to/run-log.md

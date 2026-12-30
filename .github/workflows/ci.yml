@@ -49,6 +49,7 @@ jobs:
           yamlboard validate examples/project-activity   # the report pack, then its data tests and its alerts
           yamlboard test examples/project-activity -p start=2026-01-01 -p end=2026-01-31
           yamlboard alert examples/project-activity --dry-run
+          yamlboard validate examples/dba/postgresql     # the DBA pack: its reports run in the databases job
           yamlboard sql examples/reports/sales.yml -p start=2026-01-01 -p end=2026-06-30 --dialect postgresql
           yamlboard test examples/reports -p start=2026-01-01 -p end=2026-06-30   # the data tests of sales.yml, on DuckDB
 
@@ -131,6 +132,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install ".[postgres,mariadb]" pytest
+      - name: PostgreSQL loads pg_stat_statements   # a service takes no command: set it, then restart
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U yb -c "alter system set shared_preload_libraries = 'pg_stat_statements'"
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 30); do docker exec ${{ job.services.postgres.id }} pg_isready -U yb -h 127.0.0.1 && break; sleep 1; done
       - run: python -m pytest -m db -rs    # Oracle's and Snowflake's skip here: no URL
       - name: MariaDB's tests again, on MySQL
         env:

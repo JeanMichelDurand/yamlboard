@@ -37,6 +37,10 @@
 - **`yamlboard init [FOLDER]`** writes a ready project: a report on sample data, `datasources.yml`, sign-in examples
   (off until filled in), a CI workflow that validates, checks and tests, a Dockerfile and a compose file. It overwrites
   nothing, and keeps a repository's README.md, .gitignore, LICENSE and .git. See `docs/how-to/new-project.md`.
+- **Reports for a DBA on PostgreSQL**, `examples/dba/postgresql`: sessions, who blocks whom (as a graph), indexes to look at,
+  foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
+  wraparound, replication slots and space, with a dashboard. `setup.sql` creates the account they need, which reads no
+  table. Tested on PostgreSQL 14, 17 and 18. See `docs/how-to/dba.md`.
 - `yamlboard --version`.
 - `yamlboard check` and `yamlboard test` on a report whose required parameters have no value say which `-p NAME=VALUE`
   to add, ready to copy.
