@@ -81,7 +81,7 @@ def active() -> bool:
 
 def fields() -> dict[str, str]:
     """What the run log knows of the current run: the reader, the report, the view, the dashboard."""
-    return {k: v for k, v in (logs._CONTEXT.get() or {}).items() if k in KEYS}
+    return {k: v for k, v in logs.current().items() if k in KEYS}
 
 
 def line(event: str, outcome: str = "ok", **known: Any) -> bytes:

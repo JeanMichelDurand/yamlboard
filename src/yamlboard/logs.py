@@ -57,6 +57,11 @@ def context(**fields: Any) -> Iterator[None]:
         _CONTEXT.reset(token)
 
 
+def current() -> dict[str, str]:
+    """The fields of the current context, as ``context`` was given them."""
+    return dict(_CONTEXT.get() or {})
+
+
 def reader_fields(claims: Mapping[str, Any] | None, email: str | None = None) -> dict[str, str]:
     """What the log keeps of a signed-in reader's ID-token ``claims``: the subject (``sub``, stable per provider
     and app), the Entra ID tenant (``tid``), and ``email``, the one ``access.reader`` trusts (verified by the

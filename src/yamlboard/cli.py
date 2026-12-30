@@ -464,6 +464,11 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     if args.edit and (why := _no_edit(args.reports)):
         print(f"yamlboard run --edit: {why}", file=sys.stderr)
         return 2
+    if args.edit and audit.target(args.audit):
+        print("yamlboard run --edit: the audit trail is on (--audit or YAMLBOARD_AUDIT), and editing shows rows it does not "
+              "record: a query's test run, a new report's preview. Start one board to edit, and another with the trail for "
+              "the readers", file=sys.stderr)
+        return 2
     env = dict(os.environ)
     try:
         if trail := audit.check(args.audit):

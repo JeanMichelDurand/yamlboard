@@ -13,6 +13,9 @@ yamlboard then adds one JSON object a line to the file: each sign-in, each refus
 exported. It is off by default. `--audit -` writes to standard output, and `YAMLBOARD_AUDIT` does the same as the option,
 which wins. [`yamlboard export`](export.md) takes both. The dev app, a tool for the reports' authors, has no audit trail.
 
+It does not go with [`--edit`](edit-reports.md): a query's test run and a new report's preview show rows that the trail does
+not record, so `yamlboard run` exits with 2 when both are asked for. Edit on one board, and give readers another.
+
 ```json
 {"v":1,"time":"2026-12-29T19:54:45.617+00:00","event":"export","outcome":"ok","reason":null,"channel":"board","instance":"board-1","session":"7be84b3977194b6198c6585eb4cab9b8","sub":"Ab3x","tid":null,"email":"bob@example.com","report":"sales","view":"Chart","dashboard":null,"format":"csv","rows":212,"cached":null,"run_id":"8ca6d9e5-1f52-4457-958d-0ee6c6fc7ea8"}
 ```
@@ -91,7 +94,7 @@ someone needs it, and one with silent gaps proves nothing. Signing out always wo
 - Each line is plain ASCII: a line break in a name is written `\n` inside its string, and cannot start a line.
 - With several replicas, give each its own file, or use standard output and let the platform collect it. `instance` tells
   them apart. A reader's tab stays on one replica, so `session` does not cross them.
-- Standard output also has Streamlit's few lines at start, and the [run log](run-log.md) if you send it there too
+- Standard output also has Streamlit's few lines at start, and the [run log](run-log.md#in-a-container-standard-output-only) if you send it there too
   (`--log-dir -`). Keep the lines that start with `{"v":`:
 
     ```bash

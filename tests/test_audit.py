@@ -131,6 +131,19 @@ def test_run_does_not_start_without_its_trail(monkeypatch, tmp_path, trail, caps
     assert cli.main(run) == 0 and seen[audit.VAR] == "-"
 
 
+@pytest.mark.parametrize("option, variable", [("{trail}", None), ("-", None), (None, "{trail}"), (None, "-")])
+def test_run_does_not_edit_with_a_trail(monkeypatch, tmp_path, trail, capsys, option, variable):
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(env) or 0)
+    run = ["run", str(EXAMPLES), "--edit", "--log-dir", str(tmp_path / "logs")]
+    assert cli.main(run) == 0 and seen  # no trail: it starts
+    seen.clear()
+    if variable:
+        monkeypatch.setenv(audit.VAR, variable.format(trail=trail))
+    assert cli.main([*run, *(["--audit", option.format(trail=trail)] if option else [])]) == 2
+    assert not seen and not trail.exists() and "does not record" in " ".join(capsys.readouterr().err.split())
+
+
 def _export(tmp_path, *extra, name="sales", reports=EXAMPLES):
     out = tmp_path / "out.csv"
     return cli.main(["export", name, "--reports", str(reports), "--format", "csv", "-o", str(out), *extra]), out
