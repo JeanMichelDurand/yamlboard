@@ -18,6 +18,7 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 
 from yamlboard import (
     chart_engine,
+    chart_table,
     charts,
     export,
     gantt,
@@ -28,6 +29,7 @@ from yamlboard import (
     logs,
     maps,
     settings,
+    theme,
     times,
     ui,
     url_state,
@@ -263,24 +265,24 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     tools = head.container(horizontal=True, width="content", gap="small")
     filter_slot = tools.container(width="content")
     if report.readme:
-        with tools.popover(":material/info:", help="About this report", type="tertiary"):
+        with tools.popover(ui.icon("info", "About this report"), help="About this report", type="tertiary"):
             st.html(report.readme)
     # Save this view to a file, open one again. Built on click, so the file holds the view as it is then (a sort
     # changed in the detail's fragment too); in lite, as the page last drew it. Streamlit builds it on a thread
     # with no script context, where st.session_state is empty: read the session's own state, captured here.
     session = get_script_run_ctx().session_state
     tools.download_button(
-        ":material/bookmark:",
+        ui.icon("bookmark", "Save this view"),
         data(lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
         f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
         type="tertiary", help="Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
         "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened.",
     )
     kept = rid in st.session_state.get(local_settings.RESTORED, [])  # in words when the report is not as its YAML has it
-    tools.button(":material/restart_alt:" + (" Report's own view" if kept else ""), key=f"yb:defaults:{rid}",
+    tools.button(":material/restart_alt: Report's own view" if kept else ui.icon("restart_alt", "Report's own view"), key=f"yb:defaults:{rid}",
                  on_click=source.forget or local_settings.forget, args=(rid,),
                  type="tertiary", help="Back to the report's defaults: its view as its YAML sets it")
-    with tools.popover(":material/folder_open:", help="Open a saved view", type="tertiary"):
+    with tools.popover(ui.icon("folder_open", "Open a saved view"), help="Open a saved view", type="tertiary"):
         st.file_uploader("Open a saved view", type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
                          on_change=import_settings)
     if actions:
@@ -428,7 +430,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.toast("Filter added: " + " · ".join(describe(f) for f in added if f.field in fields)
                  + ". Remove it in Filters.", icon=":material/filter_alt:")
         st.html(NEW_FILTER_CSS.replace("KEY", key_class(filters_open)))
-    with filter_slot.popover(f":material/filter_alt: {len(filters)}" if filters else ":material/filter_alt:",
+    with filter_slot.popover(ui.icon("filter_alt", "Filters", len(filters)),
                              help="Filters", type="tertiary", key=filters_open):  # keyed: stays open
         for i, f in enumerate(filters):
             row = st.container(horizontal=True, vertical_alignment="center")
@@ -588,7 +590,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if advanced and source.refresh:  # for a log still being pulled (fetch --follow), or a table still being written
         every = top.selectbox("Auto-refresh", REFRESH_EVERY, format_func=refresh_label, key=f"{rid}:refresh_every",
                               width=130, help="Run the queries again on a timer, not from the cache", **KEEP)
-        top.button(":material/refresh:", help="Run the queries again now, not from the cache", key=f"{rid}:refresh",
+        top.button(ui.icon("refresh", "Refresh"), help="Run the queries again now, not from the cache", key=f"{rid}:refresh",
                    on_click=source.refresh, type="tertiary")
 
     if not modes:
@@ -607,11 +609,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     # --- results: one card per result, its title and downloads on top, its SQL below ------------
 
     def card_header(heading: str, subtitle: str, df: pd.DataFrame, name: str, slot: Any,
-                    tools: Callable[[Any], pd.DataFrame] | None = None, view: str | None = None) -> pd.DataFrame:
+                    tools: Callable[[Any], pd.DataFrame] | None = None, view: str | None = None,
+                    table: pd.DataFrame | None = None) -> pd.DataFrame:
         """The card's title and subtitle on the left, its tools and downloads on the right.
 
         ``tools`` draws more icons in the header and returns the frame to show and download. ``view``: the view the
-        card's full-screen icon shows alone.
+        card's full-screen icon shows alone. ``table``: the numbers of its chart, for a reader who does not see it.
         """
         header = slot.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
         text = header.container(gap=None)
@@ -622,6 +625,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         icons = header.container(horizontal=True, width="content", gap="small", vertical_alignment="center")
         if tools:
             df = tools(icons)
+        if table is not None:
+            chart_table.button(icons, table, heading, f"{rid}:{name}:table")
         base = report.filename or report.id
         with icons.popover("Download", icon=":material/download:", type="tertiary"):
             for fmt in export.formats(report.formats):
@@ -638,7 +643,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                    key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
         if view:  # rerun the whole page, from the detail's fragment too
             full = st.session_state.get(focus_key) == view
-            if icons.button(":material/fullscreen_exit:" if full else ":material/fullscreen:", key=f"{rid}:focus:{name}",
+            if icons.button(ui.icon("fullscreen_exit", "Leave full screen") if full else ui.icon("fullscreen", "Full screen"), key=f"{rid}:focus:{name}",
                             help="Leave full screen" if full else f"Full screen: {FOCUS_NAMES[view]} alone, the "
                             "filters still at hand", type="tertiary"):
                 st.session_state[focus_key] = None if full else view
@@ -678,7 +683,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
         # Keyed on the colour shown too: a reset or an opened view shows its colour, not the last one picked.
         picker = f"{rid}:color:{key}:{target}:{hues[target]}"
-        st.pills("Quick colours", charts.QUICK_COLORS, format_func=charts.swatch, key=picker + ":quick",
+        st.pills("Quick colours", charts.quick_colors(), format_func=charts.swatch, key=picker + ":quick",
                  on_change=store, args=(picker + ":quick", target))
         st.color_picker("Any colour", hues[target], key=picker, on_change=store, args=(picker, target),
                         help="Pick, then click the swatch again to apply it.")
@@ -849,13 +854,13 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         table = charts.split_table(df, totals, rows[0].field, columns[0].field, chosen) if kept else df
 
         def chart_tools(slot: Any) -> pd.DataFrame:
-            with slot.popover(":material/palette:", help="Colours", type="tertiary", key=f"{rid}:colors_open"):
+            with slot.popover(ui.icon("palette", "Colours"), help="Colours", type="tertiary", key=f"{rid}:colors_open"):
                 color_picker(dim, values)
                 if over_hues:
                     st.divider()
                     color_picker(charts.MEASURE, list(over_hues), over_hues)
             if not as_kind.one_dimension:
-                with slot.popover(":material/tune:", help="Format the chart: a share line, empty cells, each measure's chart and "
+                with slot.popover(ui.icon("tune", "Format the chart"), help="Format the chart: a share line, empty cells, each measure's chart and "
                                   "axis, the axes' bounds, scale and labels", type="tertiary", key=f"{rid}:format_open"):
                     found = df[color.field].drop_duplicates().sort_values(na_position="last") if color else ()
                     format_chart(as_kind, shown, drawn, color and color.field,
@@ -865,7 +870,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         with st.container(border=True):
             card_header(heading, ("Whole period" if as_kind and as_kind.cards else f"{groups:,} groups")
                         + (f" · {len(filters)} filters" if filters else "") + (f" · {hidden:,} partial hidden" if hidden else ""), table,
-                        "aggregate", st, chart_tools if charted else None, view="Chart" if "Chart" in modes else None)
+                        "aggregate", st, chart_tools if charted else None, view="Chart" if "Chart" in modes else None,
+                        table=chart_table.numbers(chart_df, report, rows + columns, shown, as_kind, fmt) if charted else None)
             if truncated:
                 st.warning(f"More than {q.MAX_GROUPS:,} groups: showing the first {q.MAX_GROUPS:,}. "
                            "Use a coarser grain or a filter.", icon=":material/warning:")
@@ -977,7 +983,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         shown = cells.rename(columns={"yb_lat": "lat", "yb_lon": "lon", "yb_n": "rows", "yb_s": "sum", "yb_c": "count",
                                       "yb_min": "min", "yb_max": "max", "yb_label": "label"})
         with st.container(border=True):
-            card_header(f"{label} by place", subtitle, shown, "map", st, view="Map")
+            card_header(f"{label} by place", subtitle, shown, "map", st, view="Map", table=chart_table.titled(cells, maps.TABLE))
             if report.map.mode is MapMode.POINTS and int(levels["yb_rows"] or 0) > q.MAX_CELLS:
                 st.caption(f"Too many rows to draw each ({q.MAX_CELLS:,} at most): gathered by place. Add a filter.")
             if truncated:
@@ -987,7 +993,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 st.caption(f"A map shows one measure: {label}.")
             measure = maps.map_measure(m.field, m.aggregation, label)
             value_label = "" if m.field == "*" else report.field_map[m.field].title
-            circles = view.color or charts.PALETTE[0]
+            circles = view.color or theme.series()[0]
             maps.map_chart(cells, report.map, measure, key=f"{rid}:map", color=circles,
                            signature=f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}",
                            height=FOCUS_HEIGHT if focus else maps.HEIGHT,
@@ -1034,18 +1040,18 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             st.session_state.pop(f"{rid}:graph_wrap")
 
         def graph_tools(slot: Any) -> pd.DataFrame:  # its own keys: the Detail view, shown under it, has its format
-            with slot.popover(":material/wrap_text:", help="Steps per line, for a long chain", type="tertiary"):
+            with slot.popover(ui.icon("wrap_text", "Steps per line"), help="Steps per line, for a long chain", type="tertiary"):
                 st.selectbox("Steps per line", wraps, index=wraps.index(yaml_wrap), key=f"{rid}:graph_wrap", width=160,
                              format_func=lambda w: "Auto" if w == "auto" else "One line" if w == graphs.ONE_LINE else str(w),
                              help="Auto: the line length that draws the graph largest in the card", **KEEP)
-            with slot.popover(":material/decimal_increase:", help="Number format", type="tertiary"):
+            with slot.popover(ui.icon("decimal_increase", "Number format"), help="Number format", type="tertiary"):
                 st.selectbox("Separators", list(NUMBER_STYLES), key=f"{rid}:graph_number_style", width=160, **KEEP)
                 st.number_input("Decimals", 0, MAX_DECIMALS, NumberFormat.decimals, key=f"{rid}:graph_decimals",
                                 width=160, help="None on a whole number", **KEEP)
             return shown
 
         with st.container(border=True):
-            card_header(f"{label} by link", subtitle, shown, "graph", st, graph_tools, view="Graph")
+            card_header(f"{label} by link", subtitle, shown, "graph", st, graph_tools, view="Graph", table=shown)
             number = NumberFormat(st.session_state.get(f"{rid}:graph_decimals", NumberFormat.decimals),
                                   st.session_state.get(f"{rid}:graph_number_style", NumberFormat.style))
             g = g.model_copy(update={"wrap": st.session_state.get(f"{rid}:graph_wrap", yaml_wrap) or None})
@@ -1077,7 +1083,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         roles = {f"yb_{r}": getattr(g, r) for r in type(g).model_fields}
         shown = df.rename(columns={c: fields[n].title for c, n in roles.items() if n})
         with st.container(border=True):
-            card_header(f"Schedule by {fields[g.label].title}", subtitle, shown, "gantt", st, view="Gantt")
+            card_header(f"Schedule by {fields[g.label].title}", subtitle, shown, "gantt", st, view="Gantt", table=shown)
             if truncated:
                 st.warning(f"More than {q.MAX_BARS:,} rows: showing the first {q.MAX_BARS:,} to start. Add a filter.",
                            icon=":material/warning:")
@@ -1145,7 +1151,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 sort_open = f"{rid}:sort_open"
                 if st.session_state.pop(sorted_key, False):  # set from a header, out of sight: flag the button
                     st.html(PULSE_CSS.replace("KEY", key_class(sort_open)))
-                with slot.popover(f":material/sort: {len(order)}" if order else ":material/sort:",
+                with slot.popover(ui.icon("sort", "Sort", len(order)),
                                   help="Sort every row. Or click a column's arrows: a click sorts by that column "
                                   "alone, a Shift+click adds it to the sort.", type="tertiary",
                                   key=sort_open):  # keyed: stays open when its label changes
@@ -1158,12 +1164,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                     help="Click to reverse", type="tertiary")
                         moved = [order[:i - 1] + [order[i], order[i - 1]] + order[i + 1:],
                                  order[:i] + order[i + 1:i + 2] + [order[i]] + order[i + 2:]]
-                        line.button(":material/keyboard_arrow_up:", key=f"{rid}:sort_up:{f}", disabled=i == 0,
+                        line.button(ui.icon("keyboard_arrow_up", "Sort by it first"), key=f"{rid}:sort_up:{f}", disabled=i == 0,
                                     on_click=set_order, args=(moved[0],), help="Sort by it first", type="tertiary")
-                        line.button(":material/keyboard_arrow_down:", key=f"{rid}:sort_down:{f}",
+                        line.button(ui.icon("keyboard_arrow_down", "Sort by it later"), key=f"{rid}:sort_down:{f}",
                                     disabled=i == len(order) - 1, on_click=set_order, args=(moved[1],),
                                     help="Sort by it later", type="tertiary")
-                        line.button(":material/close:", key=f"{rid}:sort_rm:{f}", help="Remove",
+                        line.button(ui.icon("close", "Remove"), key=f"{rid}:sort_rm:{f}", help="Remove",
                                     on_click=set_order, args=([o for o in order if o[0] != f],), type="tertiary")
                     st.selectbox("Then by" if order else "Sort by", [f for f in fields if f not in dict(order)],
                                  index=None, format_func=title, placeholder="Add a column", key=f"{rid}:sort_add",
@@ -1176,7 +1182,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 # The picked columns in their order, which the arrows change. Set through the state, not `default`,
                 # so the arrows can rewrite it; the columns of a result that changed are dropped.
                 st.session_state[cols_key] = [c for c in st.session_state.get(cols_key, shown) if c in df.columns]
-                with slot.popover(":material/view_column:", help="Columns and their order", type="tertiary"):
+                with slot.popover(ui.icon("view_column", "Columns"), help="Columns and their order", type="tertiary"):
                     picked = st.multiselect("Columns", list(df.columns), format_func=title_of, key=cols_key,
                                             placeholder="Pick the columns to show", **KEEP)
                     if not picked:
@@ -1184,11 +1190,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     for i, c in enumerate(picked):
                         line = st.container(horizontal=True, vertical_alignment="center", gap="small")
                         line.markdown(title_of(c), width="stretch")
-                        line.button(":material/arrow_upward:", key=f"{rid}:col_up:{c}", help="Move left",
+                        line.button(ui.icon("arrow_upward", "Move left"), key=f"{rid}:col_up:{c}", help="Move left",
                                     disabled=i == 0, on_click=move_column, args=(c, -1), type="tertiary")
-                        line.button(":material/arrow_downward:", key=f"{rid}:col_down:{c}", help="Move right",
+                        line.button(ui.icon("arrow_downward", "Move right"), key=f"{rid}:col_down:{c}", help="Move right",
                                     disabled=i == len(picked) - 1, on_click=move_column, args=(c, 1), type="tertiary")
-                with slot.popover(":material/decimal_increase:", help="Number format", type="tertiary"):
+                with slot.popover(ui.icon("decimal_increase", "Number format"), help="Number format", type="tertiary"):
                     st.selectbox("Separators", list(NUMBER_STYLES), key=f"{rid}:number_style", width=160, **KEEP)
                     st.number_input("Decimals", 0, MAX_DECIMALS, NumberFormat.decimals, key=f"{rid}:decimals",
                                     width=160, help="None on an integer column", **KEEP)
@@ -1221,10 +1227,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             pager.selectbox("Rows per page", PAGE_SIZES, index=PAGE_SIZES.index(DEFAULT_PAGE_SIZE), width=130,
                             format_func=lambda n: f"{n} / page", label_visibility="collapsed",
                             key=f"{rid}:page_size", on_change=lambda: st.session_state.update({page_key: 1}), **KEEP)
-            pager.button(":material/chevron_left:", help="Previous page", key=f"{rid}:prev", disabled=page <= 1,
+            pager.button(ui.icon("chevron_left", "Previous page"), help="Previous page", key=f"{rid}:prev", disabled=page <= 1,
                          on_click=turn_page, args=(-1,), type="tertiary")
             pager.markdown(f"Page **{page:,}** of {pages:,}")
-            pager.button(":material/chevron_right:", help="Next page", key=f"{rid}:next", disabled=page >= pages,
+            pager.button(ui.icon("chevron_right", "Next page"), help="Next page", key=f"{rid}:next", disabled=page >= pages,
                          on_click=turn_page, args=(1,), type="tertiary")
             pager.caption(f"{total:,} rows found")
             show_sql(stmt, df)

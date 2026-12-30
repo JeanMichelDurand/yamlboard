@@ -75,6 +75,7 @@ _ENV = refs.REF
 # What in a SQL text is not code, and a `$name` in what is. A `'` in an `E'...'` text may be written `\\'`.
 _SQL_PARAM = re.compile(r"""(?<!\w)[eE]'(?:[^'\\]|\\.|'')*'|'[^']*'|"[^"]*"|`[^`]*`|\$\$.*?\$\$|--[^\n]*|/\*.*?\*/"""
                         r"""|\$([A-Za-z_][A-Za-z0-9_]*)""", re.DOTALL)
+RELATIVE = r"today([+-][0-9]{1,4}d)?( 00:00)?"  # a day of ``Request.dates``, or its first instant
 _BIND = re.compile(r"\\:|:([A-Za-z_]\w*)")  # `:name`, or `\:` for a colon
 _HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 _OWN_HEADERS = {"host", "content-length", "content-type", "transfer-encoding", "connection", "accept-encoding"}
@@ -607,6 +608,9 @@ class Request(_Model):
     timestamps: Literal["iso", "space", "epoch", "epoch_ms"] = F("iso", description=(
         "How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, "
         "`epoch` seconds, `epoch_ms` milliseconds"))
+    dates: dict[str, str] = F({}, description=(
+        "Days counted from today, in UTC, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, "
+        "`today-180d 00:00`, the timestamp of its first instant, written as `timestamps` says"))
     records: str = F("", description="Path in the answer to its rows: `result`, `data.issues.nodes`. Without it, the "
                                      "answer itself")
     error: str | None = F(None, description="Path in the answer to an error an API reports with a 200: a value there "
@@ -654,6 +658,13 @@ class Request(_Model):
         self._check_paging()
         self._check_influx()
         whole, inside = self._uses()
+        for name, day in self.dates.items():
+            if not re.fullmatch(r"[A-Za-z_]\w*", name) or name.lower().startswith(_READER):
+                raise ValueError(f"dates: {name!r} is not a name (letters, digits and _, a letter first, not {_READER}...)")
+            if not re.fullmatch(RELATIVE, day):
+                raise ValueError(f"dates: {name!r} is `today`, `today-180d` or `today-180d 00:00`")
+        if unused := sorted(set(self.dates) - whole - inside):
+            raise ValueError(f"dates: {unused[0]!r} is not used: write :{unused[0]} where it goes")
         for name in self.optional:
             if name.lower().startswith(_READER):
                 raise ValueError(f"optional: {name!r} is the signed-in reader's value: without it the request would "
@@ -796,9 +807,18 @@ class Request(_Model):
 
     @property
     def parameters(self) -> frozenset[str]:
-        """The names of the parameters the request uses."""
+        """The names of the parameters the request uses, ``dates`` left out."""
         whole, inside = self._uses()
-        return frozenset(whole | inside)
+        return frozenset(whole | inside) - set(self.dates)
+
+    def days(self, today: date) -> dict[str, date]:
+        """The values of ``dates`` on this day."""
+        out = {}
+        for name, given in self.dates.items():
+            shift = re.search(r"[+-][0-9]+", given)
+            day = today + timedelta(days=int(shift[0]) if shift else 0)
+            out[name] = datetime(day.year, day.month, day.day) if given.endswith("00:00") else day
+        return out
 
     @property
     def in_path(self) -> frozenset[str]:

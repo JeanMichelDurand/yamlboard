@@ -3,6 +3,20 @@
 ## Unreleased
 
 ### Added
+- **Accessibility.** Each chart, map, graph and Gantt chart has a *Table* icon: its numbers as a table, on a report and in a
+  dashboard. The detail's table sorts and filters from the keyboard. The icon buttons have names for a screen reader, a
+  browser tab names its report or dashboard, and the texts of messages and axes have more contrast: every board looks a
+  little different, one without a `theme.yml` too. Links in the detail are underlined. An audit says what was checked, and
+  what is left: see `docs/concepts/accessibility.md`.
+- **Your logo and colours.** A `theme.yml` in the reports folder (or `yamlboard run --theme FILE`) sets the title, the logo, the
+  page's colours and the charts', with either chart engine, for a light side, a dark side or both. `run` and `validate`
+  warn when a contrast is too low to read. Without the file the board keeps yamlboard's colours. See `docs/how-to/theme.md`.
+- **Reports for projects and support on more tools.** `examples/work-adapters` gains the SQL of Oracle and MySQL,
+  ServiceNow, and Jira Cloud and Data Center, these last two **never run on a real instance**.
+  `docs/how-to/work-pack-adapter.md` says, for any other schema, which questions to ask and how to check each step.
+- A request to an API can keep to the last days: `dates: {since: today-180d}`, then `:since` where it goes. See
+  `docs/how-to/rest-api.md`.
+- `yamlboard check` and `test` say what a shared source warns about once, under `snippets/sources.yml`, not for each report.
 - **Your database's own aggregates.** A report declares an aggregate function of PostgreSQL, Oracle or DuckDB under
   `aggregations` (its name, a label, the fields or types it applies to), and readers pick it next to sum, avg and count: in
   the board on both chart engines, dashboards, saved views, links, exports and alerts. The function takes one argument
@@ -12,7 +26,7 @@
 - **Audit trail.** `yamlboard run --audit FILE` (`-` for standard output, or `YAMLBOARD_AUDIT`) records sign-ins, refusals,
   reports read, files exported, and dashboards of the storage saved, shared, changed or deleted, as JSON lines, with who,
   which report and the run id, for a security team's own tools;
-  `yamlboard export` too. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
+  `yamlboard export` too, and what `yamlboard send` and the alerts that readers set send to whom. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
   be recorded. See `docs/how-to/audit-trail.md`.
 - **90th and 95th percentiles.** `p90` and `p95` in a field's `measures`, exact, on the databases that have a median. A field
   offers them only when it lists them, and a chart that would add them up (pie, donut, percent, stacked or area with a
@@ -21,22 +35,46 @@
   of the row group's own value, on either axis; also on the page and in a dashboard chart's settings. Off by default:
   existing reports are drawn as before, unsplit. See `docs/concepts/views.md`.
 - **`view.parts_add_up: true`** keeps a pie, a stack or a share line of a measure that does not add up in general, where the
-  author knows that the parts do (distinct tables by schema). It holds for the view's own measures and split, and never
-  for `median`, `p90` or `p95`. See `docs/how-to/aggregations.md`.
+  author knows that the parts do (distinct tables by schema). It holds for the view's own measures and split, a date's at the
+  grain of `view.grains` or a coarser one, and never for `median`, `p90` or `p95`. See `docs/how-to/aggregations.md`.
+- **Prometheus metrics**, which Datadog's Agent also reads: `yamlboard run DIR --metrics 9464` serves the queries, their
+  durations, errors and cache hits per report and datasource, and the active sessions. Off by default, on a port of their
+  own, this machine only unless you name an address; no label names a reader. See `docs/how-to/metrics.md`.
+- **Dashboards by email.** With the storage and `people` in `channels.yml`, *Send this dashboard* sends it once, or
+  every day, week or month. `yamlboard send`, which your cron starts, computes each message with the rights and the
+  row-level security of who receives it, or does not send it. The storage's tables move to version 3; an older version of
+  the board can still use them. **If another database user than the board's runs `yamlboard store upgrade`, run the `grant` lines
+  of `docs/how-to/storage.md` again after it**, or *Delete my data* fails and the storage pauses. See `docs/how-to/send-dashboards.md`.
+- **Alerts that readers set.** *Alert me* on a report asks for an email when one of its numbers crosses a limit, on the rows
+  filtered on the page. `yamlboard alert`, given the storage, checks it with the rights and the row-level security of whoever set
+  it. An alert that can no longer be checked says so on the board, and to its person by email once. Off without `people` in
+  `channels.yml`. See `docs/how-to/reader-alerts.md`.
+- **Shared dashboards in Slack and Teams.** The channels that `dashboards` lists in `channels.yml` can be picked in the same form,
+  once or on a schedule. A channel gets the dashboard's name and link, without figures: whoever opens it sees their own. See
+  `docs/how-to/send-dashboards.md`.
 
 ### Changed
 - **No false totals: some existing charts look different.** A pie, donut, percent chart, stack or split area of `avg`, `min`,
   `max`, `median` or `count_distinct` showed a total and shares that mean nothing. It is now drawn as columns, bars side by
-  side or lines, with a line under it saying so. A stack where no bar has two parts stays. Every report still loads;
+  side or lines, with a line under it saying so, on the board and in the emails. A stack where no bar has two parts stays. Every report still loads;
   `yamlboard validate` warns. To keep the old chart where the parts do add up: `view.parts_add_up: true` (not for
   `median`). See `docs/reference/compatibility.md`.
 - The DBA packs' reports on foreign keys without an index, long transactions and replication slots open on bars from the
   highest to the lowest, not on a stack of maximums. Their SQL and fields are unchanged.
 
 ### Fixed
+- An alert sent to people: a message that the mail server refuses, as too large, no longer counts as a server that is down, which
+  stopped the messages to the others.
+- Dashboard editor: *Colours* opened on another colour than the one a value was drawn in.
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
 - Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
   crossed back over itself.
+- `yamlboard validate`, `check` and `test` on a folder that is not there passed and said nothing. They now say so and return 1.
+  `yamlboard run` warns, and starts as before.
+- In the project and support pack with the GitHub adapter, an issue opened more than 180 days ago was *without an answer* even if
+  somebody had answered it, as older comments are not read, and a later comment could pass for its first answer. These issues are
+  left out of the first answers, and a new report, *Open, answer not known*, lists the open ones that may be waiting. Copy `examples/work` and the
+  adapter again to have it. An adapter of your own needs no change.
 
 ## 1.11.0 (2026-12-30)
 

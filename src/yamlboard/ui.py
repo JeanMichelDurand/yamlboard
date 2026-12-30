@@ -1,8 +1,10 @@
-"""What every yamlboard app shows the same way: the logo."""
+"""What every yamlboard app shows the same way: the logo, and what Streamlit leaves out of a theme."""
 
 from __future__ import annotations
 
 import streamlit as st
+
+from yamlboard import theme
 
 # st.logo's "large" is 2rem high, too small for an icon that is the brand: a third more, in the sidebar and in
 # the header (where it goes when the sidebar is collapsed).
@@ -16,6 +18,60 @@ NO_CSV_BUTTON = """<style>
 </style>"""
 
 
-def logo(path: str) -> None:
-    st.logo(path, size="large", icon_image=path)
+# A button that shows an icon alone still has a name: Streamlit reads out the icon's own ("filter_alt icon", 1.64.0) and
+# a tooltip is no name. ``icon`` writes the name after it in italics, which no other button uses, and this hides it from
+# the eye only; without the rule, the name shows.
+NAME_CSS = """<style>
+button [data-testid="stMarkdownContainer"] p > em { position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }
+.yb-table { max-height: 24rem; overflow: auto; }
+.yb-table table { border-collapse: collapse; font-size: 0.875rem; }
+.yb-table caption { text-align: left; font-weight: 600; padding-bottom: 0.25rem; }
+.yb-table th, .yb-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid rgb(128 128 128 / 0.35); white-space: nowrap; }
+</style>"""
+
+
+def icon(name: str, label: str, count: int = 0) -> str:
+    """The label of a button that shows the Material icon ``name`` and, when there is one, a ``count``: ``label`` is
+    what a screen reader calls it."""
+    return f":material/{name}:{f' {count}' if count else ''} *{label}*"
+
+
+def logo(image: str) -> None:
+    """``image``: a path, or the text of an SVG."""
+    st.logo(image, size="large", icon_image=image)
     st.html(LOGO_CSS)
+    st.html(NAME_CSS)
+
+
+# Streamlit writes a main button, and a value picked in a list, in white whatever the primary colour (1.64.0): not
+# readable on a light one.
+INK_CSS = """<style>
+[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"],
+[data-testid="stMultiSelect"] [data-tag], [data-testid="stMultiSelect"] [data-tag] * {{ color: {ink}; }}
+</style>"""
+# Streamlit's menu changes the theme in the browser only, until the next click: the charts, drawn here, would keep the
+# other side's colours, and the logo. A colour of the page that changes starts this element's transition.
+WATCH_CSS = """
+.watch { height: 0; background-color: var(--st-background-color); transition: background-color 1ms; }
+"""
+WATCH_JS = """
+export default function (component) {
+  const { parentElement, setTriggerValue } = component
+  const watch = parentElement.querySelector(".watch")
+  const told = () => setTriggerValue("changed", true)
+  watch.addEventListener("transitionend", told)
+  return () => watch.removeEventListener("transitionend", told)
+}
+"""
+
+
+def follow_theme(look: theme.Theme) -> None:
+    """Keep the page readable in the theme's colours, and drawn in those of the side the reader picks."""
+    ink = theme.on_primary(theme.primary())
+    if ink != "#ffffff":
+        st.html(INK_CSS.format(ink=ink))
+    if len(look.sides) > 1:
+        with st.sidebar:  # out of the page's own flow
+            st.components.v2.component("yamlboard_theme", html='<div class="watch"></div>', css=WATCH_CSS, js=WATCH_JS)(
+                key="yb:theme", height=0, on_changed_change=lambda: None)

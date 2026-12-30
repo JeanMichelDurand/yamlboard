@@ -72,6 +72,7 @@ COPY reports /reports
 | `resources` | A starting point, not a measure of your reports: see [Load of one replica](../reference/load.md) |
 
 - Each replica has its own result cache: the same query can run once per replica.
+- To watch the replicas with Prometheus or Datadog, see [Docker and Kubernetes](metrics.md#docker-and-kubernetes).
 - Run [`yamlboard alert`](alerts.md) once, in a CronJob, not in the replicas.
 
 ## When a replica stops

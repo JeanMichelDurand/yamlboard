@@ -143,8 +143,9 @@ class Store(Protocol):
     keeps_dashboards: bool  # False: dashboards are files; no *Save* on the board, no *Share*
     has_worklist: bool
 
-    def visit(self, who: Person) -> None:
-        """``who`` opened the board, once a session: their email and name are refreshed, the date kept."""
+    def visit(self, who: Person, signed_in: datetime | None = None) -> None:
+        """``who`` opened the board, once a session: their email and name are refreshed, the date kept. Not from a sign-in
+        (``signed_in``, naive UTC) older than the last one known: another browser would bring an old address back."""
 
     def preferences(self, who: Person) -> Preferences: ...
 
@@ -347,7 +348,7 @@ class NoStore:
 
     keeps_reports = keeps_dashboards = has_worklist = False
 
-    def visit(self, who: Person) -> None:
+    def visit(self, who: Person, signed_in: datetime | None = None) -> None:
         return
 
     def preferences(self, who: Person) -> Preferences:

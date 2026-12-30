@@ -100,9 +100,9 @@ def read(sent: Any, layout: Layout, reports: Sequence[Card], worklist: Sequence[
 HTML = """
 <div class="editor">
   <div class="lists">
-    <section><h4 id="reports">Reports</h4><input class="find" type="search" placeholder="Find a report"
+    <section><h2 id="reports">Reports</h2><input class="find" type="search" placeholder="Find a report"
       aria-label="Find a report" hidden><ul class="reports" aria-labelledby="reports"></ul></section>
-    <section class="worklist"><h4 id="worklist">Your worklist</h4><ul aria-labelledby="worklist"></ul></section>
+    <section class="worklist"><h2 id="worklist">Your worklist</h2><ul aria-labelledby="worklist"></ul></section>
   </div>
   <div class="board">
     <div class="tools" role="toolbar" aria-label="The selected chart"></div>
@@ -122,7 +122,7 @@ CSS = """
 .lists { flex: 1 1 200px; max-width: 280px; min-width: 0; }
 .board { flex: 4 1 380px; min-width: 0; }
 @container (max-width: 595px) { .lists { max-width: none; } ul { max-height: 180px !important; } }
-h4 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
 section + section { margin-top: 16px; }
 ul { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
 [hidden] { display: none !important; }

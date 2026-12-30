@@ -14,7 +14,7 @@ from typing import Any
 import pandas as pd
 import plotly.graph_objects as go
 
-from yamlboard import charts, times
+from yamlboard import charts, theme, times
 from yamlboard import gantt as gantt_view
 from yamlboard import query as q
 from yamlboard.schema import EMPTY, AxisDef, AxisSide, ChartFormat, ChartType, Empty, Grain, Report, Units
@@ -147,7 +147,8 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
         df, line = charts.split_share(df, x)
         figure = _series(df, kind, report, x, measures[0], color, x_grain, color_grain, colors, fmt)
         if line is not None:
-            _over(figure, line, kind, report, x, measures[0], x_grain, fmt)
+            _, values = charts.legend(df, kind, report, x, color, x_grain, color_grain)
+            _over(figure, line, kind, report, x, measures[0], x_grain, fmt, charts.line_color(report, color, values, colors))
     figure.update_layout(height=HEIGHT, margin={"l": 0, "r": 0, "t": 30, "b": 0}, clickmode="event+select",
                          legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0, "title": None,
                                  "traceorder": "normal"})
@@ -244,7 +245,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     split value and a line a measure."""
     first, *others = measures
     drawn = charts.marks(kind, measures, fmt, color)
-    kind = charts.split_kind(kind, drawn[first.alias])
+    kind = q.split_kind(kind, drawn[first.alias])
     across = kind in charts.BARS
     sides = charts.split_sides(kind, measures, fmt)
     titles = charts.split_titles(kind, report, measures, sides)
@@ -285,7 +286,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
 
 
 def _over(figure: go.Figure, line: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
-          x_grain: Grain | None, fmt: ChartFormat) -> None:
+          x_grain: Grain | None, fmt: ChartFormat, hue: str) -> None:
     """``charts._over``: the share ``line`` over the columns, on the right or on the one axis of a 100% chart."""
     percent = kind in charts.PERCENT
     label, part, whole = charts.share_titles(report, measure, line)
@@ -295,7 +296,7 @@ def _over(figure: go.Figure, line: pd.DataFrame, kind: ChartType, report: Report
     options: dict[str, Any] = {} if percent else {"yaxis": "y2"}
     figure.add_trace(_trace(
         ChartType.LINE, False, positions, _numbers(rows[charts.LINE] / (100 if percent else 1)), _escape(label),
-        charts.LINE_COLOR, Empty.GAPS, len(line) < MARKERS_BELOW, legendrank=len(figure.data) + 1, showlegend=True,
+        hue, Empty.GAPS, len(line) < MARKERS_BELOW, legendrank=len(figure.data) + 1, showlegend=True,
         customdata=_custom(nothing, nothing, [shown, charts.share_text(rows).tolist(), _shown(rows[charts.PART]),
                                               _shown(rows[charts.WHOLE])]),
         hovertemplate=_hover([report.field_map[x].title, label, part, whole]), **options))
@@ -411,7 +412,7 @@ def gantt(b: gantt_view.Bars, report: Report, colors: Mapping[str, str] | None =
             figure.add_trace(go.Scatter(x=at(marks["start"]), mode="markers", showlegend=bool(value) and not len(lasting),
                                         marker={"symbol": "diamond", "size": 11, "color": hue}, **common(marks), **named))
     if b.shows_now:
-        figure.add_vline(x=b.now.strftime("%Y-%m-%dT%H:%M:%S"), line={"dash": "dash", "width": 1, "color": gantt_view.NOW})
+        figure.add_vline(x=b.now.strftime("%Y-%m-%dT%H:%M:%S"), line={"dash": "dash", "width": 1, "color": theme.soft()})
     figure.update_layout(
         barmode="overlay", height=gantt_view.height(b, report, legend_width),
         margin={"l": 0, "r": 0, "b": 0, "t": gantt_view.AXIS + gantt_view.legend_height(b, report, legend_width)},
@@ -447,6 +448,9 @@ def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
     import streamlit as st
 
     figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt, measure_colors)
+    ink = theme.soft()  # Streamlit's light grey has a contrast of 3.7 on white (1.64.0)
+    figure.update_xaxes(tickfont_color=ink, title_font_color=ink)
+    figure.update_yaxes(tickfont_color=ink, title_font_color=ink)
     if every_label:  # Plotly leaves some out from about 10 px a bar
         figure.update_yaxes(tickmode="linear", dtick=1)
     options: dict[str, Any] = {"height": height}

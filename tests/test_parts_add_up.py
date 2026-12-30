@@ -12,12 +12,14 @@ import streamlit as st
 import yaml
 from streamlit.testing.v1 import AppTest
 
-from yamlboard import charts, settings
+from yamlboard import alerts, chart_table, charts, dashboard_figures, dashboard_mail, reader_alerts, settings
 from yamlboard import query as q
 from yamlboard.cli import main
+from yamlboard.dashboards import load as load_dashboard
 from yamlboard.engine import Workspace
 from yamlboard.schema import (
     Aggregation,
+    Alert,
     AxisSide,
     ChartFormat,
     ChartType,
@@ -426,3 +428,87 @@ def test_no_example_warns_of_its_chart():
 def test_the_shipped_catalog_keeps_its_chart(capsys):
     assert main(["validate", str(EXAMPLES / "reports")]) == 0
     assert "duckdb-catalog': view.chart" not in capsys.readouterr().err
+
+
+# --- the chart's table, the emails and the alerts -------------------------------------------------------------------
+
+def test_a_chart_drawn_otherwise_has_no_share_in_its_table():
+    r, by = report(), [q.Group("cat"), q.Group("team")]
+    kind, fmt, _ = instead(ChartType.COLUMN_PERCENT)
+    assert not [c for c in chart_table.numbers(rows(), r, by, [PEOPLE], kind, fmt) if "%" in c]
+    assert [c for c in chart_table.numbers(rows(), r, by, [PEOPLE], ChartType.COLUMN_PERCENT, PLAIN) if "%" in c]
+    count = q.Measure("*", Aggregation.COUNT)  # the average leaves the stack: the shares are of the two others
+    df = pd.DataFrame({"cat": ["a"], count.alias: [2], SUM.alias: [6], AVG.alias: [3.0]})
+    kind, fmt, _ = instead(ChartType.COLUMN_PERCENT, [count, SUM, AVG], r, None, df)
+    out = chart_table.numbers(df, r, by[:1], [count, SUM, AVG], kind, fmt)
+    assert out.iloc[0].to_dict() == {"Category": "a", "Row count": 2, "Row count (%)": 25.0, "Sum of N": 6, "Sum of N (%)": 75.0,
+                                     "Average of N": 3.0}
+
+
+@pytest.mark.parametrize("kind, groups", [(ChartType.PIE, 1), (ChartType.COLUMN_PERCENT, 2), (ChartType.COLUMN_STACKED, 2),
+                                          (ChartType.AREA, 2)])
+def test_a_chart_that_is_refused_has_no_share_in_its_table(kind, groups):
+    out = chart_table.numbers(rows(P90), report(), [q.Group("cat"), q.Group("team")][:groups], [P90], kind, PLAIN)
+    assert not [c for c in out if "%" in c] and out[charts.measure_label(report(), P90)].tolist() == [1, 2, 3]
+
+
+@pytest.fixture
+def tables(monkeypatch):
+    """What each chart's table is made of, on the pages."""
+    made, numbers = [], chart_table.numbers
+    monkeypatch.setattr(chart_table, "numbers", lambda *a: made.append(numbers(*a)) or made[-1])
+    return made
+
+
+def test_the_tables_of_the_pages(folder, tables):
+    (folder / "dashboards").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps(
+        {"yamlboard_dashboard": 1, "name": "D", "cells": [{"report": "r"}]}))
+    for chart, columns in (("column-percent", ["cat", "team"]), ("pie", ["cat"])):
+        for key in (False, True):  # with the author's word, the chart shows shares, and so does its table
+            write(folder, chart=chart, columns=columns[1:], parts_add_up=key)
+            for page in (None, "board_pages/dashboard.py"):
+                tables.clear()
+                board(page=page)
+                assert tables and all(any("%" in c for c in t) is key for t in tables)
+
+
+def mailed(folder, *cells):
+    ws = Workspace.open(folder)
+    d = load_dashboard(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": list(cells)}))
+    return dashboard_figures.panels(d, ws, None, dashboard_figures.Reads())
+
+
+def test_an_email_says_it_as_the_board_does(folder):
+    cells = [{"report": "r"}, {"report": "r", "view": {"chart": "pie"}}, {"report": "r", "view": {"chart": "column"}},
+             {"report": "r", "view": {"row": "team", "column": "cat"}}]
+    pie = "Distinct count of N does not add up: drawn as bars, not as a pie."
+    write(folder)
+    stack, slices, plain, turned = mailed(folder, *cells)
+    assert [p.note for p in (stack, slices, plain, turned)] == [SIDE_BY_SIDE, pie, "", SIDE_BY_SIDE]
+    assert stack.header == ("Category", "x", "y") and stack.rows == (("a", "1", "2"), ("b", "1", "–"))
+    assert slices.rows == (("a", "2"), ("b", "1"))  # the database's own: 2, not the 3 of the parts
+    assert pie in dashboard_mail._section(slices)
+    write(folder, parts_add_up=True)
+    assert [p.note for p in mailed(folder, *cells)] == ["", pie, "", SIDE_BY_SIDE]
+
+
+def test_an_email_of_a_finer_grain_and_of_no_row(folder):
+    write(folder, rows=["day"], columns=[], chart="pie", grains={"day": "month"}, parts_add_up=True)
+    day = {"report": "r", "view": {"grains": {"day": "day"}}}
+    assert [p.note for p in mailed(folder, {"report": "r"}, day)] == [
+        "", "Distinct count of N does not add up: drawn as columns, not as a pie."]
+    write(folder, rows=[], columns=[])
+    [p] = mailed(folder, {"report": "r"})
+    assert not p.failed and not p.note
+
+
+def test_a_readers_alert_is_on_the_databases_own_value(folder):
+    kept = {"name": "A", "measure": {"field": "n", "aggregation": "count_distinct"}, "when": {"above": 0}, "notify": ["you"]}
+    for view in ({}, {"parts_add_up": True}, {"chart": "column"}):
+        write(folder, **view)
+        ws = Workspace.open(folder)
+        r = ws.reports["r"]
+        for by, expected in ((None, ["3"]), ("cat", ["1", "2"])):
+            alert, asker = reader_alerts.load(r, reader_alerts.dump(Alert.model_validate(kept | ({"by": by} if by else {})), ()), None)
+            assert sorted(x.value for x in alerts.evaluate(r, alert, ws.url(r), {}, asker).values()) == expected

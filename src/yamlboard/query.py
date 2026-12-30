@@ -425,8 +425,9 @@ def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapp
         used, types = source.binds, tuple(source.types.items())
         if source.request is not None:
             api = url[name] if isinstance(url[name], ApiSource) else None
+            given = {k: values[k] for k in used} | source.request.days(times.today())
             out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
-                                tuple((k, values[k]) for k in sorted(used)), types, source.max_rows))
+                                tuple(sorted(given.items(), key=lambda v: v[0])), types, source.max_rows))
             continue
         binds = {k: v for k, v in values.items() if k in used and not k.startswith(READER_PREFIX)}
         sql = _expand_reader(source.sql.strip().rstrip(";").rstrip(), values, binds)
@@ -1200,6 +1201,14 @@ def _grain_missing(report: Report) -> str | None:
     return field if field and report.field_map[field].grains and _said_grain(report, field) is None else None
 
 
+def split_kind(kind: ChartType, first: ChartType | None) -> ChartType:
+    """The chart of the measure that `view.split_first` splits: ``kind``, unless that measure has a chart of its own of
+    another family (``first``). A bar chart, a pie and KPI cards take none."""
+    if first is None or not (kind in COLUMN_CHARTS or kind in (ChartType.LINE, ChartType.AREA)):
+        return kind
+    return kind if first is ChartType.COLUMN and kind in COLUMN_CHARTS else first
+
+
 def adds_up(report: Report, kind: ChartType, measures: Sequence[Measure], split: bool,
             fmt: ChartFormat | None = None, known: Collection[Measure] = ()) -> Measure | None:
     """The first measure that a ``kind`` chart would add up with others, as the slices of a whole or the parts of a
@@ -1212,9 +1221,8 @@ def added(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: ChartF
     """The measures a ``kind`` chart adds up, as the slices of a whole or the parts of a stack."""
     if kind.one_dimension:
         parts = measures[:1]
-    elif split and len(measures) > 1:  # `view.split_first`: the first alone has parts, drawn as `charts.split_kind` says
-        first = fmt.chart_of(measures[0].alias) if fmt and kind not in BAR_CHARTS else None
-        shape = kind if first is None or (first is ChartType.COLUMN and kind in COLUMN_CHARTS) else first
+    elif split and len(measures) > 1:  # `view.split_first`: the first alone has parts, drawn as `split_kind` says
+        shape = split_kind(kind, fmt.chart_of(measures[0].alias) if fmt else None)
         parts = measures[:1] if shape.stacked or shape is ChartType.AREA else []
     elif len(measures) > 1:  # each a series: the bars of a stacked chart are its parts, not its lines and areas
         upright = kind in (ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT)
@@ -1225,6 +1233,12 @@ def added(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: ChartF
     else:
         parts = measures if kind in PERCENT_CHARTS or (split and (kind.stacked or kind is ChartType.AREA)) else []
     return parts
+
+
+def own_area(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: ChartFormat | None) -> bool:
+    """Whether the split first measure is an area by its own ``chart``, in a chart that is none."""
+    return (split and len(measures) > 1 and fmt is not None and kind is not ChartType.AREA
+            and split_kind(kind, fmt.chart_of(measures[0].alias)) is ChartType.AREA)
 
 
 def _unsummable(report: Report, m: Measure) -> bool:
@@ -1251,6 +1265,9 @@ def view_problem(report: Report) -> str | None:
             f", or set aggregations.{m.aggregation.value}.additive if its results add up")
         if own and view.parts_add_up and (dated := _grain_missing(report)):
             own += f" (view.parts_add_up needs the grain they add up at: view.grains.{dated})"
+        if own_area(view.chart, measures, split, view.chart_format()):  # not the fault of the view's chart
+            return (f"view.measures: {m.aggregation.value} of {m.field!r} has chart: area, which with a split adds up its "
+                    f"parts, and it {_not_additive(m)}: use {'' if view.chart.stacked else 'column or '}line there{own}")
         return (f"view.chart: {_a(view.chart)} chart{' with a split' if split else ''} adds up its parts, and "
                 f"{m.aggregation.value} of {m.field!r} {_not_additive(m)}: use column, bar or line{own}")
     if view.share and split and len(measures) == 1 and _unsummable(report, measures[0]) and measures[0] not in known:

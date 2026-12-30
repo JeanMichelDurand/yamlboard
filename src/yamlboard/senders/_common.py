@@ -19,6 +19,7 @@ _TEXT_MAX = 2000  # characters of an error or a note, chosen, not measured: a da
 _ORDER = {"start": 0, "end": 1, "reminder": 2}  # what is left out of a long message is the least new
 _EVENTS = {"start": "started", "reminder": "still on", "end": "ended"}
 
+OPEN = ("Open the report", "Open the dashboard")  # the rows that are the whole message's link
 Row = tuple[str, str | None]  # a paragraph, and the address it links to
 T = TypeVar("T")
 
@@ -35,6 +36,8 @@ Webhook = Annotated[str, AfterValidator(_https)]
 
 def rows(message: Message, left_out: int = 0) -> list[Row]:
     """The message's paragraphs after its subject, for a sender that writes links under a label."""
+    if message.kind == "dashboard":  # nobody's figures: whoever opens the link sees their own
+        return [*((x, None) for x in message.note.split("\n") if x), (OPEN[1], message.link)]
     head = f"{message.alert} (report {message.title})" if message.alert else f"Report {message.title}"
     out: list[Row] = [(head, None)]
     facts = (("Limit", message.limit), ("Period", message.period), ("Error", message.error))
@@ -49,7 +52,7 @@ def rows(message: Message, left_out: int = 0) -> list[Row]:
     if message.note:
         out.append((message.note, None))
     if message.link:
-        out.append(("Open the report", message.link))
+        out.append((OPEN[0], message.link))
     return out
 
 

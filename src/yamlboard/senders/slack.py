@@ -24,7 +24,7 @@ def _text(subject: str, message: Message, left_out: int) -> str:
     for text, url in _common.rows(message, left_out):
         if url is None:
             out.append(_escape(text))
-        elif text == "Open the report":
+        elif text in _common.OPEN:
             out.append(_link(url, text))
         else:
             out.append(f"{_escape(text)} {_link(url, 'open')}")
