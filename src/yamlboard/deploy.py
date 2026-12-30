@@ -9,11 +9,13 @@ in the command; 3 refused: what is deployed is newer than this commit, or cannot
 from __future__ import annotations
 
 import argparse
+import itertools
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Collection, Iterator, Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -26,10 +28,10 @@ if TYPE_CHECKING:
     from yamlboard.access import Access, Who
 
 FAILED, USAGE, REFUSED = 1, 2, 3
-COMMITS = 20  # of each file's history
+COMMITS = 20  # of each report's history
 TRIES = 5  # other deployments that may come in between, before this one gives up
 _LFS = b"version https://git-lfs.github.com/spec/"
-_EMAIL = re.compile(r"([^\s<>@]+)@[^\s<>@]+\.[^\s<>@]+")
+_EMAIL = re.compile(r"<?([^\s<>@]+)@[^\s<>@]+>?")
 _PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _KEY_FILES = (".p12", ".pfx", ".jks", ".keystore", ".kdbx")
 _SECRET_HEADER = re.compile(r"auth|cookie|token|secret|key|password", re.IGNORECASE)
@@ -92,48 +94,19 @@ def _files(top: Path, commit: str, prefix: str) -> tuple[dict[str, bytes], list[
     return files, left_out
 
 
-def _without_emails(text: str, longest: int) -> str:
-    return _EMAIL.sub(r"\1", " ".join(text.split()))[:longest]
+def _histories(folder: Path, reports: Mapping[str, str]) -> dict[str, list[dict[str, str]]]:
+    """Each report's last commits, by its id. ``reports``: their files, by id. Only through ``history.of``, which keeps a commit while
+    the file held that id: a report made from a restricted one must not bring its messages."""
+    from yamlboard import history
+
+    return {rid: [_change(c) for c in itertools.islice(history.of(folder / name, rid), COMMITS)] for rid, name in reports.items()}
 
 
-def _history(top: Path, commit: str, prefix: str, names: Collection[str]) -> dict[str, list[dict[str, str]]]:
-    """Each file's last commits, the newest first, through its renames in the folder. Authors by name: no email."""
-    out = _git(top, "log", "-z", "--name-status", "-M", "--no-show-signature", "--format=%x01%H%x02%aI%x02%aN%x02%s", commit,
-               *(["--", f":(top,literal){prefix}"] if prefix else [])).stdout.decode("utf-8", "replace")
-    found: dict[str, list[dict[str, str]]] = {}
-    now = {name: name for name in names}  # a file's name at that point of the past -> its name today
-    for part in out.split("\x01")[1:]:
-        head, _, changed = part.partition("\0")
-        said = head.split("\x02", 3)
-        if len(said) < 4 or not bundle.COMMIT.fullmatch(said[0]):  # a message with these characters in it
-            continue
-        oid, at, author, subject = said
-        when = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        line = {"commit": oid, "at": when, "author": _without_emails(author, 100), "message": _without_emails(subject, 200)}
-        renamed = {}
-        for status, old, new in _changes(changed):
-            name = now.get(new.removeprefix(prefix))
-            if name is None or (len(found.get(name, ())) >= COMMITS):
-                continue
-            found.setdefault(name, []).append(line)
-            if status == "R":
-                renamed[new.removeprefix(prefix)] = old.removeprefix(prefix)
-            elif status == "A":
-                renamed[new.removeprefix(prefix)] = ""  # older commits of that name are another file's
-        for new, old in renamed.items():
-            name = now.pop(new)
-            if old:
-                now[old] = name
-    return found
-
-
-def _changes(text: str) -> Iterator[tuple[str, str, str]]:
-    """Each change of ``--name-status -z``: its letter, the name before, the name after."""
-    words = iter(text.strip("\n").split("\0"))
-    for status in words:
-        if status := status.strip("\n"):
-            old = next(words)
-            yield status[0], old, next(words) if status[0] in "RC" else old
+def _change(c: Any) -> dict[str, str]:
+    when = c.when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(c.when, datetime) else str(c.when)
+    who = _EMAIL.sub(lambda m: m[1], c.who or "")  # who wrote an address as their name keeps what is before the @
+    return {"id": str(c.id), "when": when, "who": who[:100], "what": _EMAIL.sub("", c.what or "").strip()[:200],
+            "why": _EMAIL.sub("", c.why or "").strip()[:2000]}
 
 
 # --- passwords ---------------------------------------------------------------------------------------------------------
@@ -287,14 +260,14 @@ def _make(args: argparse.Namespace) -> tuple[Path, bundle.Bundle, str]:
     if signs_in and args.no_sign_in:
         raise Stop("--no-sign-in, and the folder has an access.yml: take the option out", USAGE)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    made = bundle.Bundle(commit, now, __version__, signs_in, files, _history(top, commit, prefix, files))
+    made = bundle.Bundle(commit, now, __version__, signs_in, files)
     return top, made, prefix
 
 
-def _validate(made: bundle.Bundle, prefix: str, args: argparse.Namespace) -> None:
-    """``yamlboard validate`` on the files of the copy, then what the board asks of them. Under the names they have in the
+def _validate(made: bundle.Bundle, prefix: str, args: argparse.Namespace) -> dict[str, str]:
+    """The reports' files, by id, once all is right: ``yamlboard validate`` on the files of the copy, then what the board asks of them. Under the names they have in the
     repository, so that an annotation is on its file."""
-    from yamlboard import cli
+    from yamlboard import cli, schema
 
     given = str(Path(args.datasources).resolve()) if args.datasources else None
     where, here = prefix.rstrip("/") or ".", Path.cwd()
@@ -307,10 +280,12 @@ def _validate(made: bundle.Bundle, prefix: str, args: argparse.Namespace) -> Non
             code = cli._validate(argparse.Namespace(reports=where, datasources=given, out=cli.Output("validate", args.format), channels=None,
                                                     theme=None, strict=args.strict))
             wrong = [] if code else deployed.problems(Path(where), given)
+            reports = {} if code or wrong else schema.load_reports(where)[0]
         finally:
             os.chdir(here)
     if code or wrong:
         raise Stop(wrong[0] if wrong else "`yamlboard validate` does not pass")
+    return {rid: Path(r.path).relative_to(where).as_posix() for rid, r in reports.items()}
 
 
 def _compare(top: Path, new: bundle.Bundle, there: places.Found | None, replace: bool) -> bool:
@@ -354,10 +329,11 @@ def _deploy(args: argparse.Namespace) -> None:
                    f"{', '.join(places.DATABASES)}", USAGE)
     top, made, prefix = _make(args)
     try:
+        bundle.pack(made)  # its names and its size, before any of it is written
+        made = replace(made, history=_histories(top / prefix, _validate(made, prefix, args)))
         content = bundle.pack(made)
     except bundle.BundleError as e:
         raise Stop(str(e)) from None
-    _validate(made, prefix, args)
     for _ in range(TRIES):
         try:
             try:

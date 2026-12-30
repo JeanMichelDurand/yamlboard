@@ -393,7 +393,7 @@ def waits(monkeypatch, storage):
 def test_run_starts_on_the_copy(waits, storage, monkeypatch):
     storage.content = copy(RULED)
     assert cli.main(["run", TO, "--copy-outage", "60"]) == 7
-    assert waits["files"] == sorted(RULED) and waits[RULED_VAR] == "1"
+    assert waits["files"] == [".yamlboard", *sorted(RULED)] and waits[RULED_VAR] == "1"
     assert (waits[deployed.ADDRESS_VAR], waits[deployed.OUTAGE_VAR]) == (TO, "60")
     assert not Path(waits["YAMLBOARD_REPORTS"]).exists()  # gone with the board
     monkeypatch.setenv(deployed.OUTAGE_VAR, "0")

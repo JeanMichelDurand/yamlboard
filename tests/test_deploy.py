@@ -3,7 +3,11 @@
 import hashlib
 import os
 import subprocess
+import sys
+import types
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 import yaml
@@ -49,6 +53,35 @@ def storage(monkeypatch):
     memory = Memory()
     monkeypatch.setattr(places, "open_place", lambda address: memory)
     return memory
+
+
+class Change(NamedTuple):
+    id: str
+    when: datetime
+    who: str
+    what: str
+    why: str | None
+
+
+class Commits(dict):
+    """What ``history.of`` answers, by report id, and what it was asked."""
+
+    def __init__(self):
+        super().__init__()
+        self.asked = set()
+
+    def of(self, path, report_id):
+        self.asked.add((Path(path), report_id))
+        return self.get(report_id, [])
+
+
+@pytest.fixture(autouse=True)
+def commits(monkeypatch):
+    found, module = Commits(), types.ModuleType("yamlboard.history")
+    module.of = found.of
+    monkeypatch.setitem(sys.modules, "yamlboard.history", module)
+    monkeypatch.setattr("yamlboard.history", module, raising=False)
+    return found
 
 
 class Repository:
@@ -118,7 +151,7 @@ def test_what_the_job_wrote_on_the_disk_is_not_in_the_copy(repo, storage, capsys
     assert b"hunter2" not in storage.content
 
 
-def test_a_repository_that_is_the_reports_folder(tmp_path, storage):
+def test_a_repository_that_is_the_reports_folder(tmp_path, storage, commits):
     repo = Repository(tmp_path / "whole")
     repo.commit("First", datasources__yml=DATASOURCES, access__yml=ACCESS, sales__yml=REPORT.format(id="sales", title="Sales"))
     repo.reports = repo.path / "reports"
@@ -129,7 +162,7 @@ def test_a_repository_that_is_the_reports_folder(tmp_path, storage):
     inner.git("commit", "-q", "-m", "All")
     assert run(inner) == 0
     assert set(deployed(storage).files) == {"access.yml", "datasources.yml", "sales.yml"}
-    assert [c["message"] for c in deployed(storage).history["sales.yml"]] == ["All"]
+    assert commits.asked == {(inner.reports / "sales.yml", "sales")}
 
 
 @pytest.mark.parametrize(("files", "why"), [
@@ -323,28 +356,26 @@ def test_the_examples_hold_no_secret():
 
 # --- history -------------------------------------------------------------------------------------------------------------
 
-def test_the_history_of_each_file(repo, storage):
-    repo.commit("Costs, for ben@example.com", costs__yml=REPORT.format(id="costs", title="Costs") + "# a line\n" * 20)
-    repo.commit("Sales by region\n\nA body.", sales__yml=REPORT.format(id="sales", title="Sales 2"))
-    repo.git("mv", "reports/costs.yml", "reports/spending.yml")
-    repo.commit("Rename")
-    repo.commit("Another costs", costs__yml=REPORT.format(id="new", title="New"))
-    run(repo)
+def test_the_history_comes_from_history_of_by_report(repo, storage, commits):
+    """Never from a `git log` of its own: `history.of` knows since when a file holds that report."""
+    repo.commit_files("Costs", {"team/costs.yml": REPORT.format(id="spending", title="Costs"), "notes.txt": "x"})
+    paris = timezone(timedelta(hours=2))
+    commits["spending"] = [
+        Change("c2", datetime(2026, 7, 2, 1, 0, tzinfo=paris), "ben@example.com", "Ask ana@example.com", "Because.\n\nSigned-off-by: Ana <ana@example.com>"),
+        Change("c1", datetime(2026, 7, 1, 1, 0, tzinfo=paris), "Ana Lopez", "First", None)]
+    assert run(repo) == 0
+    assert commits.asked == {(repo.reports / "sales.yml", "sales"), (repo.reports / "team" / "costs.yml", "spending")}
     history = deployed(storage).history
-    assert {name: [c["message"] for c in commits] for name, commits in history.items()} == {
-        "access.yml": ["First"], "datasources.yml": ["First"], "sales.yml": ["Sales by region", "First"],
-        "spending.yml": ["Rename", "Costs, for ben"], "costs.yml": ["Another costs"]}
-    assert set(history["sales.yml"][0]) == {"commit", "at", "author", "message"}
-    assert history["sales.yml"][0]["author"] == "Ana Lopez" and history["sales.yml"][0]["at"].endswith("Z")
-    assert "@example.com" not in str(history)
+    assert history == {"sales": [], "spending": [
+        {"id": "c2", "when": "2026-07-01T23:00:00Z", "who": "ben", "what": "Ask", "why": "Because.\n\nSigned-off-by: Ana"},
+        {"id": "c1", "when": "2026-06-30T23:00:00Z", "who": "Ana Lopez", "what": "First", "why": ""}]}
+    assert b"@example.com" not in str(history).encode()
 
 
-def test_the_history_keeps_the_last_commits_of_a_file(repo, storage, monkeypatch):
-    monkeypatch.setattr(deploy, "COMMITS", 3)
-    for i in range(5):
-        repo.commit(f"Change {i}", sales__yml=REPORT.format(id="sales", title=f"Sales {i}"))
+def test_the_history_keeps_the_last_commits_of_a_report(repo, storage, commits):
+    commits["sales"] = [Change(f"c{i}", datetime(2026, 7, 1, tzinfo=timezone.utc), "Ana", "x", "") for i in range(50)]
     run(repo)
-    assert [c["message"] for c in deployed(storage).history["sales.yml"]] == ["Change 4", "Change 3", "Change 2"]
+    assert [c["id"] for c in deployed(storage).history["sales"]] == [f"c{i}" for i in range(20)]
 
 
 # --- what changes in access.yml ------------------------------------------------------------------------------------------

@@ -15,6 +15,9 @@ COMMIT = "a" * 40
 FILES = {"access.yml": b"providers: [x]\n", "sales.yml": b"id: sales\n", "dashboards/a.json": b"{}"}
 
 
+HISTORY = {"sales": [{"id": COMMIT, "when": "x", "who": "Ana", "what": "é", "why": ""}]}
+
+
 def made(files=FILES, sign_in=True, **changes) -> Bundle:
     return Bundle(**{"commit": COMMIT, "deployed_at": "2026-12-30T10:00:00Z", "yamlboard": "1.16.0", "sign_in": sign_in, "files": files,
                      **changes})
@@ -23,7 +26,7 @@ def made(files=FILES, sign_in=True, **changes) -> Bundle:
 def crafted(files, *, entries=None, manifest=None, sign_in=True) -> bytes:
     """A zip that ``pack`` would not make, its manifest true to its files."""
     out = io.BytesIO()
-    about = {"format": 1, "yamlboard": "1", "commit": COMMIT, "deployed_at": "x", "sign_in": sign_in,
+    about = {"format": 1, "yamlboard": "1", "commit": COMMIT, "deployed_at": "x", "sign_in": sign_in, "history": {},
              "files": {n: digest(c) for n, c in files.items()}, **(manifest or {})}
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(bundle.MANIFEST, json.dumps(about))
@@ -33,7 +36,7 @@ def crafted(files, *, entries=None, manifest=None, sign_in=True) -> bytes:
 
 
 def test_what_is_packed_is_read_back():
-    there = made(history={"sales.yml": [{"commit": COMMIT, "at": "x", "author": "Ana", "message": "é"}]})
+    there = made(history=HISTORY)
     assert read(pack(there)) == there
     assert read(crafted(FILES)).files == FILES  # the zips made here are refused for what each test changes
 
@@ -122,7 +125,9 @@ def test_every_cut_and_every_changed_byte_is_refused_or_harmless():
             pass
 
 
-@pytest.mark.parametrize("manifest", [{"format": 2}, {"commit": "--output=x"}, {"commit": 3}, {"files": None}, {"deployed_at": "x" * 999}])
+@pytest.mark.parametrize("manifest", [{"format": 2}, {"commit": "--output=x"}, {"commit": 3}, {"files": None}, {"deployed_at": "x" * 999},
+                                      {"history": None}, {"history": {"a": [{"id": "x"}]}}, {"history": {"a": "x"}},
+                                      {"history": {"a": [{**HISTORY["sales"][0], "what": ["x"]}]}}])
 def test_a_manifest_of_another_kind_is_refused(manifest):
     with pytest.raises(BundleError):
         read(crafted(FILES, manifest=manifest))
@@ -132,10 +137,19 @@ def test_a_manifest_of_another_kind_is_refused(manifest):
 def test_nobody_else_on_the_machine_reads_the_files(tmp_path):
     previous = os.umask(0)
     try:
-        unpack(made(), tmp_path / "v")
+        unpack(made(history=HISTORY), tmp_path / "v")
     finally:
         os.umask(previous)
     found = [tmp_path / "v", *(tmp_path / "v").rglob("*")]
-    assert len(found) == 5
+    assert len(found) == 7
     assert {p.stat().st_mode & 0o077 for p in found} == {0}
     assert (tmp_path / "v" / "dashboards" / "a.json").read_bytes() == b"{}"
+
+
+def test_the_history_is_found_beside_the_reports(tmp_path):
+    from yamlboard.schema import load_reports
+
+    unpack(made(history=HISTORY), tmp_path / "v")
+    assert bundle.history_in(tmp_path / "v") == HISTORY
+    assert bundle.history_in(tmp_path) is None  # an ordinary folder: Git is asked
+    assert not [p for p in load_reports(tmp_path / "v")[1] if bundle.MANIFEST in p]

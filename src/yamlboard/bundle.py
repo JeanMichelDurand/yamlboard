@@ -29,6 +29,7 @@ MAX_BYTES = 20 * 1024 * 1024  # of all the files, unpacked; the example folders 
 MAX_MANIFEST = 20 * 1024 * 1024  # it holds the history
 MAX_FILES = 5_000
 MAX_ZIP = MAX_BYTES + MAX_MANIFEST  # what a storage hands over, at most
+CHANGE = ("id", "when", "who", "what", "why")  # a commit of a report's history, as ``history.Change``
 COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 _BAD_CHARACTERS = re.compile(r'[\x00-\x1f\x7f\\:*?"<>|]')  # a separator, a drive or a stream on Windows, a control character
 
@@ -44,7 +45,7 @@ class Bundle:
     yamlboard: str
     sign_in: bool  # False only when whoever deployed it said so: a folder without access rules is open to all
     files: Mapping[str, bytes]
-    history: Mapping[str, list[dict[str, str]]] = field(default_factory=dict)
+    history: Mapping[str, list[dict[str, str]]] = field(default_factory=dict)  # by report id, the newest first: ``CHANGE``
 
     @property
     def hashes(self) -> dict[str, str]:
@@ -105,15 +106,19 @@ def pack(bundle: Bundle) -> bytes:
         raise BundleError(f"{total / 2**20:.1f} MB of files: {MAX_BYTES // 2**20} MB at most")
     manifest = {"format": FORMAT, "yamlboard": bundle.yamlboard, "commit": bundle.commit, "deployed_at": bundle.deployed_at,
                 "sign_in": bundle.sign_in, "files": bundle.hashes, "history": bundle.history}
-    text = json.dumps(manifest, ensure_ascii=False, indent=1).encode()
+    text = _json(manifest)
     if len(text) > MAX_MANIFEST:
-        raise BundleError("the history of its files is too long")
+        raise BundleError("the history of its reports is too long")
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(MANIFEST, text)
         for name in sorted(bundle.files):
             z.writestr(name, bundle.files[name])
     return out.getvalue()
+
+
+def _json(data: Any) -> bytes:
+    return json.dumps(data, ensure_ascii=False, indent=1).encode()
 
 
 def read(content: bytes) -> Bundle:
@@ -153,13 +158,30 @@ def _read(z: zipfile.ZipFile) -> Bundle:
             files[e.filename] = _content(z, e, left)
             left -= len(files[e.filename])
     found = Bundle(_text(manifest, "commit"), _text(manifest, "deployed_at"), _text(manifest, "yamlboard"), manifest["sign_in"], files,
-                   manifest.get("history") or {})
+                   _history(manifest["history"]))
     if not COMMIT.fullmatch(found.commit) or not isinstance(found.sign_in, bool):
         raise BundleError("its manifest is not one of `yamlboard deploy`")
     if found.hashes != manifest["files"]:
         raise BundleError("its files are not those of its manifest")
     check_sign_in(files, found.sign_in)
     return found
+
+
+def _history(given: Any) -> dict[str, list[dict[str, str]]]:
+    if not isinstance(given, dict) or not all(
+            isinstance(changes, list) and all(isinstance(c, dict) and set(c) == set(CHANGE) and all(isinstance(v, str) for v in c.values())
+                                              for c in changes) for changes in given.values()):
+        raise BundleError("its history is not one of `yamlboard deploy`")
+    return given
+
+
+def history_in(folder: Path) -> dict[str, list[dict[str, str]]] | None:
+    """The history that came with the copy unpacked in ``folder``, by report id; None: the folder is not one. A report that is not
+    in it has none: its past may be another report's."""
+    try:
+        return _history(json.loads((folder / MANIFEST).read_text(encoding="utf-8"))["history"])
+    except FileNotFoundError:
+        return None
 
 
 def _text(manifest: Mapping[str, Any], key: str) -> str:
@@ -180,9 +202,10 @@ def _content(z: zipfile.ZipFile, entry: zipfile.ZipInfo, limit: int) -> bytes:
 
 
 def unpack(bundle: Bundle, folder: Path) -> None:
-    """Write the files into ``folder``, which is made: this user alone may read them. ``bundle`` went through ``read``."""
+    """Write the files into ``folder``, which is made, and the history for ``history_in``: this user alone may read them.
+    ``bundle`` went through ``read``."""
     folder.mkdir(mode=0o700)
-    for name, content in bundle.files.items():
+    for name, content in [*bundle.files.items(), (MANIFEST, _json({"history": bundle.history}))]:
         path = folder.joinpath(*name.split("/"))
         for parent in reversed(path.relative_to(folder).parents[:-1]):
             (folder / parent).mkdir(mode=0o700, exist_ok=True)
