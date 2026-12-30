@@ -212,6 +212,9 @@ def test_median_and_percentiles(db, agg, value):
     engine, d, report, cmap = db
     stmt = lambda: q.aggregate(report, d, P, measures=[q.Measure("qty", agg)], columns_map=cmap)
     if not d.has_median:
+        # its report cannot list them, or it would not load: here one that does, as after a change of datasource
+        report = report.model_copy(update={"fields": [f.model_copy(update={"measures": [*(f.measures or []), agg]})
+                                                      if f.name == "qty" else f for f in report.fields]})
         with pytest.raises(q.NotAllowed, match=f"{agg.value} is not available on {d.name}"):
             stmt()
         return
