@@ -220,6 +220,15 @@ def test_two_readers_at_once_each_have_their_language(folder, monkeypatch):
     assert not wrong and shared.reports["sales"].title == "Sales"
 
 
+@pytest.mark.parametrize("lang", ["en", "fr"])
+def test_the_table_of_a_translated_report_does_not_draw_the_page_again(opened, monkeypatch, lang):
+    """``recheck`` compares the report on the page, in the reader's language, with the folder's."""
+    at, seen, real = opened(lang), [], board._still_there
+    monkeypatch.setattr(board, "_still_there", lambda report, *now: seen.append((report.title, real(report, *now))) or True)
+    at.segmented_control(key="sales:mode:advanced").set_value(["Detail"]).run()
+    assert not at.exception and seen == [({"en": "Sales", "fr": "Ventes"}[lang], True)]
+
+
 def test_pages_drawn_in_turn_do_not_mix(opened):
     """The queries' caches are shared too, and hold no text of a language."""
     assert "Ventes" in texts(opened("fr")) and "Ventes" not in texts(opened("en")) and "Orders by region" not in texts(opened("fr"))

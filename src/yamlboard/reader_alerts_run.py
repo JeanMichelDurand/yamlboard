@@ -298,7 +298,7 @@ def run(datasources: str | None, channels: Channels, folder: str, url: str, dry_
         if rules is None:
             raise ValueError(f"no {access.ACCESS_FILE}: without sign-in nobody's rights are known")
         kept = store_pg.PostgresStore(url)
-    except ValueError as e:
+    except (ValueError, OSError) as e:
         print(f"FAIL   readers' alerts: {redact(str(e))}", file=sys.stderr)
         return True, False
     try:

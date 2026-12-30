@@ -148,3 +148,11 @@ def test_the_commands_that_write_to_people_read_them_together(folder, monkeypatc
     with pytest.raises(ValueError, match="seen"):
         cli.main([command, str(folder.path), "--store", "postgresql+psycopg://x/y"])
     assert seen == {"reports": {"sales", "pay"}, "hr": ("ana@example.com",)}
+
+
+@pytest.mark.parametrize("rules", [True, False])
+def test_a_dashboard_file_that_is_not_text_does_not_stop_the_board(folder, rules):
+    folder({k: v for k, v in BEFORE.items() if rules or k != "access.yml"} | {"dashboards/x.json": ""})
+    (folder.path / "dashboards" / "x.json").write_bytes('{"a": "é"}'.encode("latin-1"))
+    assert offered(folder.page()) == ["Sales"]
+    assert b.dashboards.load_dir(folder.path / "dashboards")[1] == {str(folder.path / "dashboards" / "x.json"): "x.json: not UTF-8 text"}

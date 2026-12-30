@@ -59,6 +59,7 @@
 - On Oracle, a chart by week of a column with a 0001-01-01, a usual *no start*, was an error.
 - A folder's reports and access rules are read together, by the board, by `yamlboard send` and by the alerts readers set. On a
   board with `access.yml`, so are the files of its dashboards: a changed one shows within a minute.
+- A dashboard file that is not UTF-8 text is named among the files that do not load; it stopped the page before.
 
 ## 1.13.0 (2026-12-30)
 

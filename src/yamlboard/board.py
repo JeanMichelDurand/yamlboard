@@ -725,8 +725,9 @@ def ask_application() -> None:
     @st.fragment
     def ask() -> None:
         folder = reports_dir()
+        now = _latest(str(folder)) if folder is not None else None
         try:
-            rules = _part(_latest(str(folder)).rules) if folder is not None else None
+            rules = _part(now.rules) if now else None
         except access.AccessError:
             rules = None
         embedding.broker(sorted({o for h in rules.embed for o in h.origins}) if rules else [],
@@ -735,7 +736,7 @@ def ask_application() -> None:
             whole.clear()
             return
         if _asked_about() != st.session_state.get(DRAWN_FOR) or (
-                held_rights() is not access.REFUSED and not _as_drawn()):
+                held_rights() is not access.REFUSED and not _as_drawn(now)):
             st.rerun(scope="app")
 
     ask()
@@ -867,24 +868,26 @@ def recheck(report: Report) -> None:
     was given it, was changed or taken from them. It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
     if not st.session_state.get(GATED):
         return
-    if held_rights() is access.REFUSED or not _as_drawn() or not _still_there(report):
+    folder = reports_dir()
+    now = _latest(str(folder)) if folder is not None else None
+    if held_rights() is access.REFUSED or not _as_drawn(now) or not _still_there(report, now):
         st.rerun(scope="app")
 
 
-def _still_there(report: Report) -> bool:
-    """Whether ``workspace`` would still give this reader the report, unchanged."""
-    held, folder = held_rights(), reports_dir()
-    now = _latest(str(folder)).reports if folder is not None else None
-    return isinstance(now, Workspace) and now.reports.get(report.id) == report and (
+def _still_there(report: Report, now: _Folder | None) -> bool:
+    """Whether ``workspace`` would still give this reader the report, unchanged. Not by its texts in the reader's language, which
+    the folder's own report does not have."""
+    held = held_rights()
+    found = now.reports.reports.get(report.id) if now and isinstance(now.reports, Workspace) else None
+    return found is not None and found.own == report.own and (
         not report.reader_values if held is None else access.can_see(report.rights, held))
 
 
-def _as_drawn() -> bool:
-    """Whether ``gate`` would give this reader what it gave them for the page on screen."""
+def _as_drawn(now: _Folder | None) -> bool:
+    """Whether ``gate`` would give this reader what it gave them for the page on screen. ``now``: the folder; None: there is none."""
     held, given = held_rights(), st.session_state.get(READER)
-    folder = reports_dir()
     try:
-        rules = _part(_latest(str(folder)).rules) if folder is not None else None
+        rules = _part(now.rules) if now else None
     except access.AccessError:
         return False
     # Nobody was signed in: the page decides. Without `[auth]` in secrets.toml, which it checks first, `claims` raises.
