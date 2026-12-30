@@ -288,6 +288,70 @@ class Postgres(Dialect):
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\'"
 
 
+# What Redshift's driver sends as it is: a literal, a quoted name, a comment.
+_REDSHIFT_VERBATIM = re.compile(r"""'(?:[^']|'')*'|"[^"]*"|--[^\n]*|/\*.*?\*/""", re.DOTALL)
+
+
+class Redshift(Dialect):
+    """Amazon Redshift, through Amazon's own driver (``redshift+redshift_connector://``). It comes from an old PostgreSQL:
+    the words are PostgreSQL's, some results are not. Not run on Redshift: from its documentation, checked as text."""
+
+    name = "redshift"
+    system_schemas = ("information_schema", "pg_catalog", "pg_internal", "pg_automv", "pg_auto_copy", "pg_s3")
+    writes_placeholders = True
+
+    def placeholders(self, sql: str, binds: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        # SQLAlchemy doubles every %, and the driver halves them again, but not in a literal nor in a quoted name:
+        # '100%' was read as '100%%'.
+        return _REDSHIFT_VERBATIM.sub(lambda m: m[0].replace("%%", "%"), sql), binds
+
+    def ref(self, ident: str) -> str:
+        # Quoted, a lower-case name is the same one: no need to know Redshift's many reserved words.
+        return self.quote(ident) if ident == ident.lower() else super().ref(ident)
+
+    def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
+        if agg is Aggregation.AVG:  # of integers it is a BIGINT, of decimals it keeps their scale
+            return f"avg(CAST({expr} AS DOUBLE PRECISION))"
+        return super().aggregate(agg, expr, integer)
+
+    def percentile(self, share: float, expr: str) -> str:
+        return super().percentile(share, f"CAST({expr} AS DOUBLE PRECISION)")
+
+    def error_codes(self, error: BaseException) -> list[str]:
+        # The driver's error is a dict of PostgreSQL's fields, by letter: C is the SQLSTATE, M the message.
+        fields = error.args[0] if error.args and isinstance(error.args[0], dict) else {}
+        return [c] if isinstance(c := fields.get("C"), str) and re.fullmatch(r"[0-9A-Z]{5}", c) else []
+
+    def utc_session(self) -> str:
+        return "SET timezone TO 'UTC'"
+
+    def open_connection(self, connection: Any) -> None:
+        # Else a quoted alias comes back in lower case, and a field `orderDate` is not found in its own result.
+        _run(connection, "SET enable_case_sensitive_identifier TO true")
+
+    def limit_connection(self, connection: Any, seconds: int) -> None:
+        # On the session: set_config on pg_settings, as on PostgreSQL, is not documented for Redshift.
+        number, unit = re.match(r"(\d*)\s*(\w*)", str(_run(connection, "SHOW statement_timeout")[0])).groups()
+        current = int(number or 0) * {"s": 1000, "min": 60_000, "h": 3_600_000, "d": 86_400_000}.get(unit, 1)
+        if not 0 < current < seconds * 1000:  # a lower one, of the account, stays; 0: none
+            _run(connection, f"SET statement_timeout TO {seconds * 1000}")
+
+    def contains(self, col: str, pattern: str) -> str:
+        # A VARCHAR without a length is one of 256 characters. No ESCAPE: a backslash is LIKE's own, and '\\' in a literal
+        # would be one backslash.
+        return f"CAST({col} AS VARCHAR(65535)) ILIKE {pattern}"
+
+    def tables_sql(self) -> str:
+        return super().tables_sql().replace("information_schema.tables", "svv_tables")  # which has the external ones too
+
+    def columns_sql(self) -> str:
+        return """SELECT column_name AS "column", data_type AS "type",
+       CASE WHEN lower(is_nullable) = 'yes' THEN 1 ELSE 0 END AS "nullable"
+FROM svv_columns
+WHERE table_schema = :schema AND table_name = :table
+ORDER BY ordinal_position"""
+
+
 # ``time_bucket``'s width for each grain. It returns what ``date_trunc`` does, in less time. Wall clock, median of 7
 # runs, 10 million rows over a year in a hypertable, grouped with a sum (TimescaleDB 2.32.3 on PostgreSQL 17,
 # 2026-12-24), date_trunc -> time_bucket: hour 1692 -> 1014 ms, day 1808 -> 1012, week 1973 -> 996, month
@@ -897,7 +961,7 @@ def _trino_seconds(duration: str) -> float:
 
 
 DIALECTS: dict[str, Dialect] = {n: d for d in (DuckDB(), Postgres(), Snowflake(), Databricks(), BigQuery(),
-                                          SQLServer(), Oracle(), MariaDB(), SQLite(), ClickHouse(), Trino())
+                                          SQLServer(), Oracle(), MariaDB(), SQLite(), ClickHouse(), Trino(), Redshift())
                                 for n in (d.names or (d.name,))}
 
 

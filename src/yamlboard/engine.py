@@ -130,7 +130,7 @@ EXCEL_SCHEME = "excel"
 # connection"). It costs a round trip: 0.21 to 0.28 ms a ``SELECT 1`` on a local PostgreSQL 16, 32 to 43 ms on one 10 ms
 # away (2026-12-30). A statement cut while it runs still fails: nothing runs it again. Not the warehouses reached by HTTP
 # (Snowflake, Databricks, BigQuery), where a check is a query of its own.
-_PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql")
+_PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql", "redshift")
 
 
 # When the rows of an engine were read, for one that holds a copy of them (``sources``): seconds since the epoch.
@@ -503,7 +503,8 @@ def error_text(e: BaseException) -> str:
     """The driver's own message: pandas and SQLAlchemy wrap it in theirs, which quote the whole SQL."""
     while (inner := getattr(e, "orig", None) or e.__cause__) is not None:
         e = inner
-    text_ = redact(str(e)).strip()
+    fields = e.args[0] if e.args and isinstance(e.args[0], dict) else {}  # Redshift's driver: PostgreSQL's, by letter
+    text_ = redact(str(fields.get("M") or e)).strip()
     return text_.splitlines()[0] if text_ else type(e).__name__
 
 

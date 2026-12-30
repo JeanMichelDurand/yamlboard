@@ -1,6 +1,6 @@
 ---
 title: "Limit the time of a query"
-description: "Stop a slow report: the timeout of a datasource in datasources.yml, what the reader sees, and how each database applies it (DuckDB, PostgreSQL, Snowflake, Databricks, BigQuery, SQL Server, Oracle, MariaDB, MySQL, ClickHouse, Trino, SQLite)."
+description: "Stop a slow report: the timeout of a datasource in datasources.yml, what the reader sees, and how each database applies it (DuckDB, PostgreSQL, Snowflake, Databricks, BigQuery, Redshift, SQL Server, Oracle, MariaDB, MySQL, ClickHouse, Trino, SQLite)."
 ---
 
 # Limit the time of a query
@@ -46,6 +46,7 @@ query, under its run id, and what the database said.
 | Snowflake | `STATEMENT_TIMEOUT_IN_SECONDS` of the session, waiting in the warehouse's queue included; a lower limit of the warehouse wins | no |
 | Databricks SQL | `STATEMENT_TIMEOUT` of the session, which wins over the warehouse's | no |
 | BigQuery | the job's `job_timeout_ms`: past it BigQuery "might attempt to stop the job", in its documentation's words | no |
+| Amazon Redshift | `statement_timeout` of the session, waiting in the queue included; a lower limit of the workload management wins | no |
 | SQL Server, Azure SQL | the query timeout of `pyodbc` | no |
 
 - The time to open the connection does not count, nor the wait for a DuckDB file's other queries, which run one at a time.

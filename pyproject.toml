@@ -72,6 +72,10 @@ mssql = [               # SQL Server and Azure SQL; needs Microsoft's ODBC Drive
 clickhouse = [
     "clickhouse-connect[sqlalchemy]>=1.10",  # up to 1.8, the driver's errors reach SQLAlchemy unwrapped (2026-12-30)
 ]
+redshift = [
+    "sqlalchemy-redshift>=1",
+    "redshift-connector>=2.1.1",
+]
 trino = [
     "trino[sqlalchemy]>=0.333",
 ]

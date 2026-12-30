@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:                            # oldest supported Python (requires-python) and newest, on DuckDB 1.x;
           - {python: "3.10", duckdb: "<2"}  # DuckDB 2 needs Python 3.11+ (its PyPI requires_python, 2.0.1)
-          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,trino,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
+          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,trino,redshift,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
           - {python: "3.13", duckdb: ">=2,<3"}
           - {python: "3.14", duckdb: "<2"}
     name: test (Python ${{ matrix.python }}, duckdb${{ matrix.duckdb }})

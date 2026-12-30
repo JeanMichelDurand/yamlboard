@@ -42,8 +42,9 @@ def executable_extras() -> set[str]:
 
 
 # Left out of the image, as the Docker page says: pyodbc is useless without Microsoft's ODBC driver (not in the
-# image), and the Databricks and BigQuery drivers' size was not measured yet. Added with --build-arg EXTRAS.
-NOT_IN_IMAGE = {"databricks", "bigquery", "mssql"}
+# image), the Databricks and BigQuery drivers' size was not measured yet, and Redshift's brings 45 MB (AWS's
+# library for the most part). Added with --build-arg EXTRAS.
+NOT_IN_IMAGE = {"databricks", "bigquery", "mssql", "redshift"}
 
 
 def test_the_image_has_every_extra():

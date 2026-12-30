@@ -659,7 +659,7 @@ def _described_one(dialect: str, column: Sequence[Any]) -> pa.DataType | None:
     if isinstance(code, type):  # pyodbc: the Python class of its values
         return {int: _INT, float: _FLOAT, Decimal: _FLOAT, bool: _BOOL, date: _DAY, datetime: _INSTANT, clock: _CLOCK,
                 bytes: _BYTES, bytearray: _BYTES, UUID: _TEXT}.get(code, _TEXT)
-    codes = {"postgresql": _POSTGRES, "mysql": _MYSQL, "mariadb": _MYSQL, "snowflake": _SNOWFLAKE}.get(dialect)
+    codes = {"postgresql": _POSTGRES, "redshift": _POSTGRES, "mysql": _MYSQL, "mariadb": _MYSQL, "snowflake": _SNOWFLAKE}.get(dialect)
     if codes is not None and isinstance(code, int):
         found = codes.get(code, _TEXT)
         return _INT if dialect == "snowflake" and code == 0 and not column[5] else found
