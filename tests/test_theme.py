@@ -1,5 +1,6 @@
 """The board's logo and colours (``theme.yml``)."""
 
+import math
 import os
 import socket
 import subprocess
@@ -474,3 +475,23 @@ def test_the_menu_of_the_page_changes_the_charts_too(write, tmp_path, engine):
     finally:
         app.terminate()
         app.wait(timeout=20)
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_a_theme_has_eight_colours_that_can_be_told_apart(mode):
+    import itertools
+    import random
+
+    draw = random.Random(7)
+    brands = [("#0f766e", "#c2410c"), ("#2dd4bf", "#fb923c"), ("#2a78d6", "#eb6834", "#1baf7a"), ("#174d98",), ()]
+    brands += [tuple(f"#{draw.randrange(1 << 24):06x}" for _ in range(draw.randint(1, 7))) for _ in range(150)]
+    for own, background in itertools.product(brands, ("#ffffff", "#f5f0e6") if mode == "light" else ("#0e1117", "#2b2f3a")):
+        t = theme.Theme(**{mode: {"charts": own, "background": background}})
+        series = t.series(mode)
+        assert tuple(series[:len(own)]) == own and len(series) == 8
+        for i, c in enumerate(series):
+            if c in own or c in theme.SERIES[mode]:
+                continue
+            nearest = min(math.dist(theme._rgb(c), theme._rgb(o)) for o in series[:i])
+            assert nearest >= theme.CLOSE and theme.contrast(c, background) >= 3, (own, series, c, nearest)
+    assert theme.Theme(**{mode: {}}).series(mode) == theme.SERIES[mode]  # without colours of its own, as before

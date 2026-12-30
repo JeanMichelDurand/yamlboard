@@ -397,6 +397,26 @@ def test_a_dashboards_colour_picker_opens_on_the_colours_drawn(folder):
             assert at.color_picker[0].value.lower() == hue.lower(), value
 
 
+def test_a_chart_with_no_rows_gives_the_colour_picker_no_colour(folder):
+    """First in the grid, and its measures in other colours than the chart with rows: unsplit, they are the first ones."""
+    write(folder)
+    (folder / "none.yml").write_text(yaml.safe_dump({**YAML, "id": "none", "title": "None", "sql": "select * from t where false",
+                                                     "view": {**YAML["view"], "split_first": False}}))
+    (folder / "dashboards").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "grid": {"columns": 2, "height": 300},
+                                                              "cells": [{"report": "none"}, {"report": "r"}]}))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    at.switch_page("board_pages/dashboard.py").run()
+    next(b for b in at.button if b.icon == ":material/edit:" or b.label.startswith(":material/edit:")).click().run()
+    assert not at.exception and not at.error
+    next(s for s in at.selectbox if (s.key or "").endswith("color_field")).set_value(charts.MEASURE).run()
+    picked = next(s for s in at.selectbox if (s.key or "").endswith(f"color_value:{charts.MEASURE}"))
+    want = charts.over_palette(REPORT, [AVG, PEOPLE], charts.palette(REPORT, "cat", ["a", "b", "(empty)"]).values())
+    assert sorted(picked.options) == sorted(want)
+    picked.set_value("Average of Hours").run()
+    assert at.color_picker[0].value.lower() == want["Average of Hours"].lower()
+
+
 def test_the_export_keeps_its_columns(folder):
     write(folder)
     out = folder / "o.csv"

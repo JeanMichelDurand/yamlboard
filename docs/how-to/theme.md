@@ -42,7 +42,7 @@ when the board starts: restart it to see a change.
 ## The charts
 
 `charts` lists the series' colours in order, for both [chart engines](plotly.md), the graphs and the Gantt charts. With
-fewer than eight, yamlboard's own colours follow, but for those too close to yours. A colour set
+fewer than eight, yamlboard's own colours follow, but for those too close to yours, then others that differ from them all. A colour set
 [in a report](../concepts/views.md) or picked by a reader wins, on both sides: choose one that reads on both.
 
 A line over columns (a share line, or the other measures of `split_first`) takes a colour that is none of the columns', nor

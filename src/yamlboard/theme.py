@@ -9,6 +9,7 @@ The file is read once, as the board starts: Streamlit takes its colours only the
 
 from __future__ import annotations
 
+import colorsys
 import functools
 import math
 import os
@@ -122,10 +123,11 @@ class Theme(_Strict):
         return {name: getattr(side, name) or default for name, default in PAGE[mode].items()}
 
     def series(self, mode: str) -> list[str]:
-        """The charts' colours on one side: the theme's, then yamlboard's that look like none of them, to eight."""
-        own = list(self.sides[mode].charts)
+        """The charts' colours on one side: the theme's, then yamlboard's that look like none of them, then others, to
+        eight."""
+        own = self.sides[mode].charts
         rest = [c for c in SERIES[mode] if all(math.dist(_rgb(c), _rgb(o)) >= CLOSE for o in own)]
-        return own + rest[:max(0, len(SERIES[mode]) - len(own))]
+        return list(_filled((*own, *rest[:max(0, len(SERIES[mode]) - len(own))]), self.page(mode)["background"], len(SERIES[mode])))
 
     def logo_of(self, mode: str) -> str | None:
         return self.sides[mode].logo or self.logo
@@ -284,6 +286,19 @@ def _css(text: str) -> None:
 
 def _rgb(color: str) -> tuple[int, int, int]:
     return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+
+
+@functools.lru_cache(maxsize=64)
+def _filled(colors: tuple[str, ...], background: str, size: int) -> tuple[str, ...]:
+    """``colors``, then up to ``size`` in all, each new one the furthest from those before it that reads on ``background``
+    (3:1). No red: it means an error."""
+    spares = ["#{:02x}{:02x}{:02x}".format(*(round(255 * v) for v in colorsys.hls_to_rgb(hue / 360, light / 100, strong / 100)))
+              for hue in range(20, 345, 15) for light in range(20, 90, 10) for strong in (45, 65)]
+    spares = [c for c in spares if contrast(c, background) >= 3]
+    out = list(colors)
+    while len(out) < size and spares:
+        out.append(max(spares, key=lambda c: min((math.dist(_rgb(c), _rgb(o)) for o in out), default=0)))
+    return tuple(out)
 
 
 def _luminance(color: str) -> float:

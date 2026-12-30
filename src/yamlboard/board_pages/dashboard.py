@@ -1074,7 +1074,7 @@ def offer_table(p: Pending, df: pd.DataFrame, name: str) -> None:
 
 def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     """The cell's chart in its slot, or the error its query met; the fields it colours by, each value with the
-    colour drawn, when the dashboard can colour them (not a single series)."""
+    colour drawn, when the dashboard can colour them (not a single series, nor a chart with no rows)."""
     report, plan = p.report, p.plan
     try:
         df, spans = future.result()
@@ -1100,6 +1100,7 @@ def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     if truncated:
         st.caption(f":material/warning: The first {q.MAX_GROUPS:,} groups only: pick a coarser grain.")
     df = df.head(q.MAX_GROUPS)
+    nothing = df.empty  # before its empty cells are filled
     df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown if m.alias in df})
     if plan.kind.cards:
         with st.container(height=p.height, border=False):
@@ -1146,7 +1147,7 @@ def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
                       key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:chart"))
     for note in said:
         st.caption(note)
-    return {d: v for d, v in ((dim, hues), (charts.MEASURE, over)) if d and v}
+    return {} if nothing or df.empty else {d: v for d, v in ((dim, hues), (charts.MEASURE, over)) if d and v}
 
 
 def colour_picker(seen: dict[str, dict[str, str]], titles: dict[str, str]) -> None:
