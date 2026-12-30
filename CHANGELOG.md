@@ -14,6 +14,9 @@
 - **A cell of a result could be written to the board's standard error**, for any report, also when the query succeeded: Streamlit logs
   the error when a column mixes types or a page fails, and that error quotes a cell. Its lines stay, with the error's class
   and the lines of code, without its text. Not in yamlboard's log files; a container's log collects standard error.
+- **A password written in a mistyped datasource URL could be shown** on the page and in the log: with the host forgotten
+  (`postgresql+psycopg://user:password/db`), or, with an SQLAlchemy older than 2.0.41, any URL it cannot read. The message now says
+  only how to write one. A password given as `${VAR}` was never shown.
 
 ### Added
 - **Accessibility.** Each chart, map, graph and Gantt chart has a *Table* icon: its numbers as a table, on a report and in a

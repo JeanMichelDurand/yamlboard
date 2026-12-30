@@ -20,7 +20,7 @@ from urllib.parse import quote, quote_plus, unquote, unquote_plus
 import pandas as pd
 import yaml
 from sqlalchemy import Connection, Engine, TextClause, create_engine, event, make_url, text
-from sqlalchemy.exc import NoSuchModuleError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import ArgumentError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, metrics, refs, snippets, times, xlsx
@@ -94,12 +94,15 @@ SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
 SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]", re.IGNORECASE)
 _OPTION = re.compile(r"([?&])([^=&]*)=([^&]*)")
 # A URL with a login that has a password, and one more ``@`` after what SQLAlchemy reads as its end, the first one; or
-# a login with a ``/``, which SQLAlchemy reads as the end of the host.
-_MISREAD = re.compile(r"[^:/]+://(?:[^:/]*:[^@]*@[^@]*@|[^:/@]+/[^@?]*:[^@]*@)")
+# a login with a ``/``, which SQLAlchemy reads as the end of the host; or a login after a third ``/``, read as a database.
+_MISREAD = re.compile(r"[^:/]+://(?:[^:/]*:[^@]*@[^@]*@|[^:/@]+/[^@?]*:[^@]*@)"
+                      r"|(?!sqlite|duckdb|excel)[^:/]+:///[^:/@?]*:[^@?]*@")
 _NOT_ENCODED = ("the datasource's URL has an '@' or a '/' that may belong to its login, so a part of the password may be "
                 "read as the host. Percent-encode the user and the password (@ is %40, : is %3A, / is %2F, ? is %3F, "
                 "% is %25); if they are, check them and the host. The driver's own message is left out, as it could "
                 "quote the password")
+_NOT_A_URL = ("the datasource's URL cannot be read: write `scheme://user:password@host:port/database`, the user and the password "
+              "percent-encoded. It is not shown here, as it could hold the password")
 # What SQLAlchemy's text() reads as a bind (``TextClause._bind_params_regex``), and its escape ``\:name``.
 _TEXT_BIND = re.compile(r"(?<![:\w\\]):(\w+)(?!:)")
 # A DuckDB file's statements, one at a time: the connections one process opens to a file share one database,
@@ -195,6 +198,14 @@ def _misread_password(url: str) -> bool:
     follows it for the host, the port and the database, which a driver's error quotes. A database or an option with an
     ``@`` of its own looks the same: such a URL still connects, only its connection errors lose their detail."""
     return _MISREAD.match(url) is not None
+
+
+def _is_url(url: str) -> bool:
+    try:
+        make_url(url)
+    except (ArgumentError, ValueError):
+        return False
+    return True
 
 
 def shown_url(url: str) -> str:
@@ -307,6 +318,8 @@ def engine_for(url: str) -> Engine:
     except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
         if _misread_password(full) and not isinstance(e, ImportError | NoSuchModuleError):  # a missing driver says so
             e.args = (_NOT_ENCODED,)
+        elif not _is_url(full):  # SQLAlchemy quotes it whole, or, with no host, the password as a port that is no number
+            e.args = (_NOT_A_URL,)
         e.args = tuple(redact(a) if isinstance(a, str) else a for a in e.args)
         raise e.with_traceback(None) from None
     _SHOWN.setdefault(engine, shown_url(url))
