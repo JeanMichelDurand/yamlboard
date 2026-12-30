@@ -62,6 +62,9 @@ def today(zone: str | None = None) -> date:
 # The years whose clock changes are known one by one: outside them, the nearest offset. Python's list ends in 2037 for most
 # zones and goes on by a rule; before 1970 it is not reliable.
 FIRST, LAST = datetime(1970, 1, 1), datetime(2038, 1, 1)
+# Nearer than this to Python's first and last instants, a time is the same on every clock: 0001-01-01 and 9999-12-31 stand for
+# "no start" and "no end", and an hour more is an error.
+_ENDS = datetime(1, 1, 3), datetime(9999, 12, 30)
 
 
 @lru_cache(maxsize=64)
@@ -101,13 +104,13 @@ def _offset(at: datetime, zone: str) -> timedelta:
 
 def wall(at: datetime, zone: str | None) -> datetime:
     """What the clock of ``zone`` shows at an instant (naive UTC), without a zone."""
-    return at + _offset(at, zone) if zone else at
+    return at + _offset(at, zone) if zone and _ENDS[0] < at < _ENDS[1] else at
 
 
 def utc(at: datetime, zone: str | None) -> datetime:
     """The instant (naive UTC) the clock of ``zone`` shows ``at``: the first of the two in the hour that happens twice, and
     the instant of the change when it skips that time."""
-    if not zone:
+    if not zone or not _ENDS[0] < at < _ENDS[1]:
         return at
     # The offsets that may hold around then; the smallest instant is the first.
     near = {_offset(at + timedelta(days=d), zone) for d in (-1, 0, 1)}

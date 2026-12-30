@@ -69,3 +69,12 @@ def test_the_examples_load_from_a_copy():
         assert Workspace.open(root).reports.keys() == Workspace.open(EXAMPLES).reports.keys()
     finally:
         uploads.remove(root)
+
+
+@pytest.mark.parametrize("name", ["board.yml", "board.yaml"])
+def test_the_board_s_settings_alone_are_not_a_report(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(uploads.tempfile, "tempdir", str(tmp_path))
+    with pytest.raises(uploads.UploadError, match="no report"):
+        uploads.write([(f"r/{name}", b"region: fr-FR"), ("r/x.csv", b"1")])
+    root = uploads.write([(f"r/{name}", b"id: board\ntitle: B\nsql: select 1 as n"), ("r/x.csv", b"1")])  # a report of that name
+    uploads.remove(root)

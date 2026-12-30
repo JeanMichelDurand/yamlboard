@@ -149,6 +149,19 @@ def test_validate_says_the_first_day(folder, capsys):
     assert "ok     board.yml: weeks start on Sunday (region: en-US)" in capsys.readouterr().out
 
 
+def test_validate_says_a_key_of_the_board_in_a_report(folder, capsys):
+    """It was ignored, and the report said ok."""
+    report = folder / "deep" / "r.yml"
+    assert main(["validate", str(folder)]) == 0 and "ignored" not in "".join(capsys.readouterr())
+    report.write_text(report.read_text() + "\ntime_zone: Europe/Paris\nfirst_day: sunday\n")
+    assert main(["validate", str(folder)]) == 0
+    said = "".join(capsys.readouterr())
+    assert all(f"{k} is ignored in a report: write it in board.yml" in said for k in ("time_zone", "first_day"))
+    assert main(["validate", str(folder), "--strict"]) == 1
+    said = "".join(capsys.readouterr())
+    assert said.count("time_zone is ignored") == said.count("first_day is ignored") == 1
+
+
 def test_validate_refuses_a_week_the_database_does_not_cut(folder, capsys):
     (folder / "datasources.yml").write_text("default: 'snowflake://u:p@a/d'\n")
     assert main(["validate", str(folder)]) == 1

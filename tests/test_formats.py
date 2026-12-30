@@ -11,7 +11,7 @@ import yaml
 from streamlit.testing.v1 import AppTest
 
 from tests.test_app import APP, charts_of, detail_of
-from yamlboard import chart_table, charts, dashboards, formats, gantt, i18n, kpi, region
+from yamlboard import chart_table, charts, dashboards, formats, gantt, i18n, kpi, region, report_view
 from yamlboard import query as q
 from yamlboard.formats import DATE_STYLES, NUMBER_STYLES, PLAIN, Formats
 from yamlboard.schema import (
@@ -154,8 +154,8 @@ def spec_of(chart):
 @pytest.mark.parametrize("split", [None, "code", "day"])
 @pytest.mark.parametrize("grain", [Grain.MONTH, Grain.WEEK, None])
 def test_the_data_of_a_chart_do_not_change(kind, split, grain):
-    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     """A colour, a click and the order of the bands go by the data's texts."""
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     plain, french = reports()
     x, color = ("code", "day") if split == "day" else ("day", split)
     df = DATA if split else DATA.drop(columns="code").drop_duplicates("day")
@@ -169,8 +169,8 @@ def test_the_data_of_a_chart_do_not_change(kind, split, grain):
 
 
 def test_a_text_that_looks_like_a_day_is_not_one():
-    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     """``code`` holds the text 2026-03-01: only a date's field is written as a day."""
+    charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
     _, french = reports()
     figure = charts_plotly.build(DATA, ChartType.COLUMN, french, "code", SUM)
     assert "2026-03-01" in figure.data[0].x
@@ -258,6 +258,38 @@ def test_the_detail_the_pivot_and_the_filters(page):
     assert b"2.000.000,25" in styled.display_values and b"02.04.2026" in styled.display_values
     page.segmented_control(key="r:grain:day").set_value(Grain.MONTH).run()
     assert b"04.2026" in page.dataframe[0].proto.arrow_data.styler.display_values and not page.exception
+
+
+@pytest.mark.parametrize("links", [False, True])
+@pytest.mark.parametrize("how", ["region: de-DE", "", "currency"])
+def test_a_pivot_too_wide_to_format_shows_plain(page, tmp_path, monkeypatch, how, links):
+    """2,000 rows by 180 columns of 9,000 groups: Streamlit refuses to style so many cells, and the page stopped."""
+    monkeypatch.setenv(i18n.VAR, "fr" if how == "" else "en")
+    (tmp_path / "board.yml").write_text(how if how.startswith("region") else "")
+    fields = [{**f, "groupable": True, "currency": "EUR"} if f["name"] == "amount" and how == "currency" else {**f, "groupable": f["name"] != "amount"}
+              for f in REPORT["fields"]]
+    if links:
+        fields = [{**f, "link": {"report": "other", "filters": {"code": "code"}}} if f["name"] == "code" else f for f in fields]
+    (tmp_path / "r.yml").write_text(yaml.safe_dump({**REPORT, "fields": fields, "sql": """
+        select date '2026-01-01' + cast(i % 180 as integer) as day, timestamp '2026-03-01 08:30' as ts, 'c' || (i % 2000) as code,
+               1234.5 as amount from range(9000) t(i)""", "view": {
+            "rows": ["code"], "columns": ["day"], "grains": {"day": "day"}, "measures": [{"field": "amount", "aggregation": "sum"}]}}))
+    (tmp_path / "z.yml").write_text("id: other\ntitle: Z\nsql: select 1 as code\nfields: [{name: code, filterable: true}]")
+    page.query_params["report"] = "r"
+    page.run()
+    page.segmented_control(key="r:mode:advanced").set_value(["Pivot"]).run()
+    assert not page.exception and not page.error
+    table = page.dataframe[0]
+    assert table.value.shape == (2000, 181) and not table.proto.arrow_data.styler.display_values
+    assert table.value.iloc[:, 1:].sum().sum() == 9000 * 1234.5  # numbers still: they sort
+    assert any(("100,000" in c.value or "100\u202f000" in c.value) for c in page.caption)
+
+
+def test_only_a_table_that_would_be_formatted_is_too_large():
+    wide = pd.DataFrame(0.5, index=range(1001), columns=range(100))
+    assert not report_view.too_large(wide, formats.PLAIN) and report_view.written(wide, formats.PLAIN) is wide
+    assert report_view.too_large(wide, formats.PLAIN, {0: ("€", "")}) and report_view.too_large(wide, Formats(numbers="1 234,56"))
+    assert not report_view.too_large(wide.head(1000), Formats(numbers="1 234,56"))
 
 
 def test_an_import_of_the_separators_still_wins(page):

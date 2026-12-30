@@ -2779,7 +2779,7 @@
             "type": "string"
           },
           "default": {},
-          "description": "Days counted from today, in UTC, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, `today-180d 00:00`, the timestamp of its first instant, written as `timestamps` says",
+          "description": "Days counted from today, in UTC or in the board's `time_zone`, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, `today-180d 00:00`, the timestamp of its first instant there, written as `timestamps` says",
           "title": "Dates",
           "type": "object"
         },

@@ -218,11 +218,23 @@ def by_clock(df: pd.DataFrame, fields: Mapping[str, FieldDef], grains: Mapping[s
     return df.assign(**out) if out else df
 
 
+# A table past this many cells shows its values plain. Python writes the text of each cell: 100,000 take 0.6 s of the server and send
+# 2.4 MB more, 250,000 1.5 s and 6 MB, on each run of the page (0.004 and 0.009 s without; one core, 2026-12-30). pandas
+# and Streamlit refuse more than 262,144.
+STYLED_CELLS = 100_000
+
+
+def too_large(df: pd.DataFrame, fm: formats.Formats, signs: Mapping[str, formats.Sign] | None = None) -> bool:
+    """Whether ``written`` leaves ``df`` plain for its size."""
+    return df.size > STYLED_CELLS and (fm != formats.PLAIN or bool(signs))
+
+
 def written(df: pd.DataFrame, fm: formats.Formats, periods: Mapping[str, Callable[[pd.Series], pd.Series]] | None = None,
             signs: Mapping[str, formats.Sign] | None = None) -> Any:
     """``df`` for ``st.dataframe``, its numbers and days as the board writes them; sorted by what they are. ``periods``: the
-    columns that hold the start of a period, and what names it; ``signs``: those of a currency. Streamlit takes the texts of a column, not of an index."""
-    if fm == formats.PLAIN and not signs:
+    columns that hold the start of a period, and what names it; ``signs``: those of a currency. Streamlit takes the texts of a column, not of an index.
+    A table that is ``too_large`` is given back as it is."""
+    if (fm == formats.PLAIN and not signs) or too_large(df, fm, signs):
         return df
 
     def said(v: Any) -> str:
@@ -1074,7 +1086,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     # One row per group already; pivot_table would drop the NULL groups the chart shows.
                     pivot = df.set_index([*index, columns[0].field])[chosen[0].alias].unstack(columns[0].field)
                     split_dates = fields[columns[0].field].type.temporal
-                    pivot.columns = [tr("(empty)") if pd.isna(c) else fm.say(str(c)) if split_dates else str(c) for c in pivot.columns]
+                    head = [str(c) for c in pivot.columns]
+                    if split_dates and columns[0].grain and (fm.dates or report.time_zone) and not charts.on_the_clock(fields[columns[0].field], columns[0].grain):
+                        # a period of the board by its name, not as the midnight in UTC that stands for it
+                        head = times.period_label(pd.Series(pivot.columns), columns[0].grain, report.first_day, fields[columns[0].field].zone).tolist()
+                    pivot.columns = [tr("(empty)") if pd.isna(c) else fm.say(h) if split_dates else h for c, h in zip(pivot.columns, head, strict=True)]
                 else:
                     pivot, index = df, index[:1]
                     names = {f: fields[f].title for f in df.columns if f in fields} | charts.series_names(report, chosen)
@@ -1098,6 +1114,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                             index[0]: st.column_config.Column(fields[index[0]].title, pinned=True)})
                 else:
                     st.dataframe(written(df, fm, named, signs), hide_index=True, column_config=names)
+                if too_large(flat, fm, signs):
+                    st.caption(tr("More than {n} cells: numbers and dates are shown plain, without the board's formats or a currency's sign.",
+                                  n=amount(STYLED_CELLS)))
             show_sql(stmt, df)
             if over_stmt:
                 show_sql(over_stmt, totals, tr("SQL of the other measures"))

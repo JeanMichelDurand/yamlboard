@@ -128,7 +128,8 @@ def _form(report: Report) -> None:
     if state.get(K + "period") not in periods:
         state.pop(K + "period", None)
     period = row.selectbox(tr("Period"), periods, key=K + "period", format_func=lambda p: tr("The whole report") if p is None else reader_alerts.period_name(p).capitalize(), width=180,
-                           help=tr("The last complete one, in the time zone of the board: {zone}.", zone=times.place(report.time_zone)))
+                           help=tr("The last complete one, in the time zone of the board: {zone}.", zone=times.place(report.time_zone))
+                           if report.time_zone else tr("The last complete one, in UTC."))
     if period and len(dates) > 1:
         row.selectbox(tr("Date"), dates, key=K + "date", format_func=title.get, width=160)
     if fields:

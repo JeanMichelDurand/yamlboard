@@ -42,7 +42,7 @@ from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlencode, ur
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator, model_validator
 from pydantic import Field as F
 
-from yamlboard import flux, refs
+from yamlboard import flux, refs, times
 
 log = logging.getLogger("yamlboard")
 
@@ -620,8 +620,8 @@ class Request(_Model):
         "How a timestamp parameter is written, always UTC: `iso` 2026-12-29T08:00:00Z, `space` 2026-12-29 08:00:00, "
         "`epoch` seconds, `epoch_ms` milliseconds"))
     dates: dict[str, str] = F({}, description=(
-        "Days counted from today, in UTC, used as parameters are: `{since: today-180d}`, then `:since`. With ` 00:00`, "
-        "`today-180d 00:00`, the timestamp of its first instant, written as `timestamps` says"))
+        "Days counted from today, in UTC or in the board's `time_zone`, used as parameters are: `{since: today-180d}`, then "
+        "`:since`. With ` 00:00`, `today-180d 00:00`, the timestamp of its first instant there, written as `timestamps` says"))
     records: str = F("", description="Path in the answer to its rows: `result`, `data.issues.nodes`. Without it, the "
                                      "answer itself")
     error: str | None = F(None, description="Path in the answer to an error an API reports with a 200: a value there "
@@ -822,13 +822,13 @@ class Request(_Model):
         whole, inside = self._uses()
         return frozenset(whole | inside) - set(self.dates)
 
-    def days(self, today: date) -> dict[str, date]:
-        """The values of ``dates`` on this day."""
+    def days(self, today: date, zone: str | None = None) -> dict[str, date]:
+        """The values of ``dates`` on this day of ``zone``, the board's (None: UTC): a day, or its first instant there."""
         out = {}
         for name, given in self.dates.items():
             shift = re.search(r"[+-][0-9]+", given)
             day = today + timedelta(days=int(shift[0]) if shift else 0)
-            out[name] = datetime(day.year, day.month, day.day) if given.endswith("00:00") else day
+            out[name] = times.day_start(day, zone) if given.endswith("00:00") else day
         return out
 
     @property

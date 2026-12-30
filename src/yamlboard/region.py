@@ -143,7 +143,7 @@ def day_name(first_day: int) -> str:
     return DAYS[first_day].capitalize()
 
 
-def _is_board(path: Path) -> bool:
+def is_board(path: Path) -> bool:
     """Whether the file is the board's, and not a report of that name, which yamlboard 1.13 and before read: a report has
     its query."""
     try:
@@ -153,9 +153,19 @@ def _is_board(path: Path) -> bool:
     return not (isinstance(data, dict) and "sql" in data)
 
 
+# The keys of a ``board.yml`` that a report ignores: ``numbers``, ``dates`` and ``money`` are its own too.
+ONLY_HERE = ("region", "first_day", "time_zone")
+
+
+def misplaced(data: Any) -> list[str]:
+    """What to say of a report's keys that only ``board.yml`` may have."""
+    held = [k for k in ONLY_HERE if k in data] if isinstance(data, dict) and "sql" in data else []
+    return [f"{k} is ignored in a report: write it in {BOARD_FILE}, beside the reports, for all of them" for k in held]
+
+
 def find(folder: str | Path) -> Path | None:
     """The settings of a reports' folder, if it has some."""
-    found = [p for name in BOARD_FILES if (p := Path(folder) / name).is_file() and _is_board(p)]
+    found = [p for name in BOARD_FILES if (p := Path(folder) / name).is_file() and is_board(p)]
     if len(found) > 1:
         raise RegionError(f"{folder}: both {BOARD_FILE} and {BOARD_FILES[1]}: keep one")
     return found[0] if found else None

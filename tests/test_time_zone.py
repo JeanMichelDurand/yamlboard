@@ -506,6 +506,15 @@ def write(folder, sql, name="r", **more):
 NIGHT = "select timestamp '2026-03-02 02:30' as ts, 1 as n"
 
 
+@pytest.mark.parametrize("zone", [NY, PARIS])
+def test_the_days_that_stand_for_no_end_are_not_an_error(zone):
+    report = report_in(zone, "select 1")
+    for a, b in (("2026-01-01", "9999-12-30"), ("0001-01-01", "2026-01-01")):
+        assert len(q.count(report, DIALECTS["duckdb"], {}, [q.Filter("ts", "between", (a, b))]).binds) == 2
+    for at in (datetime(1, 1, 1), datetime(9999, 12, 31, 23, 59, 59)):
+        assert times.wall(at, zone) == times.utc(at, zone) == at
+
+
 def test_every_way_to_load_a_report_has_the_zone(folder):
     write(folder, NIGHT)
     report = load_reports(folder)[0]["r"]
@@ -824,3 +833,30 @@ def test_the_page_shows_the_time_of_the_board(board, folder):
     row = detail_of(board).iloc[0]
     assert (row["ts"], row["local"]) == ("2026-03-01 21:30:00-05:00", "2026-03-01 08:00:00")
     assert any("as of" in c.value and "New York" in c.value for c in board.caption) and not any("UTC" in c.value for c in board.caption)
+
+
+def test_a_board_whose_zone_changes_counts_there_at_once(board, folder):
+    """The reports are kept for a minute, and the page reads the zone's name itself: a figure must not carry the name of another."""
+    write(folder, NIGHT)
+    board.session_state["advanced"] = True
+    board.run()
+    for zone, day in ((PARIS, "2026-03-02"), (NY, "2026-03-01")):
+        (folder / "board.yml").write_text(f"time_zone: {zone}")
+        board.run()
+        board.segmented_control(key="r:mode:advanced").set_value(["Pivot"]).run()
+        assert not board.exception and [str(v)[:10] for v in board.dataframe[0].value.reset_index()["ts"]] == [day]
+
+
+@pytest.mark.parametrize(("zone", "grain", "heads"), [
+    (NY, "day", ["2026-03-01", "2026-03-02"]), (NY, "week", ["2026-W09", "2026-W10"]), (NY, "hour", ["2026-03-01 21:00", "2026-03-02 07:00"]),
+    (None, "day", ["2026-03-02 00:00:00+00:00"])])  # without board.yml, as before
+def test_the_headings_of_a_pivot_split_by_time(board, folder, zone, grain, heads):
+    (folder / "board.yml").write_text(f"time_zone: {zone}" if zone else "")
+    write(folder, f"select *, 'a' as k from ({NIGHT} union all select timestamp '2026-03-02 12:00', 1) t",
+          fields=[*FIELDS, {"name": "k", "groupable": True}],
+          view={"rows": ["k"], "columns": ["ts"], "grains": {"ts": grain}, "measures": [{"field": "n", "aggregation": "sum"}]})
+    board.session_state["advanced"] = True
+    board.run()
+    board.segmented_control(key="r:mode:advanced").set_value(["Pivot"]).run()
+    assert not board.exception and not board.error
+    assert [c for c in board.dataframe[0].value.columns if c != "k"] == heads

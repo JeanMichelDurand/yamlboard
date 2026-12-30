@@ -79,6 +79,7 @@ Then run:
 ## What changes
 
 - Charts, pivots, tables and downloads by day, week, month, quarter and year; a click on a bar, and the days picked in a filter.
+- The [days counted from today](rest-api.md#days-counted-from-today) of a request to an API: `today-7d 00:00` is the first instant of that day in the zone.
 - *Today*, *Last 7 days* and the other periods, a date box that opens on today, `--today`.
 - The periods of [alerts](alerts.md#periods) and of [readers' alerts](reader-alerts.md): *yesterday* is yours.
 - Every time shown: the detail, with its offset, tooltips, an axis by hour, filters, Gantt charts, *as of 09:32 New York*, and the emails that hold them.
@@ -98,7 +99,7 @@ and *Last hour* is an hour of that clock, not the last 60 minutes.
 - **Addresses and logs**: instants stay in UTC.
 - **[Dashboards sent by email](send-dashboards.md) that were asked for before**: they keep their hour in UTC, and say so. New ones are at an hour of
   the zone. Upgrade `yamlboard send` together with the board: an older one would take the new hours for UTC's.
-- One zone per board: no zone per reader or per report, as two people would read two totals.
+- One zone per board: no zone per reader or per report, as two people would read two totals. `yamlboard validate` warns of a `time_zone` written in a report.
 - Rows before 1970 or after 2037 can be an hour or so off.
 - [yamlboard lite](../concepts/lite.md) counts in UTC.
 

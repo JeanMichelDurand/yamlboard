@@ -17,7 +17,9 @@ from pydantic import ValidationError
 from tests.test_rest import make_server, server, waits  # noqa: F401 — fixtures
 from yamlboard import cli, flux, rest, sources
 from yamlboard import engine as eng
+from yamlboard import query as q
 from yamlboard.rest import ApiSource, Request, RestError, fetch
+from yamlboard.schema import Report
 
 PAGE = (Path(__file__).parents[1] / "docs" / "how-to" / "influxdb.md").read_text("utf-8")
 TOKEN = "apiv3_s3cretTokenOfTheTests"
@@ -228,6 +230,17 @@ def test_a_flux_query_and_its_values_are_sent_apart(server):  # noqa: F811
                                                          {"type": "StringLiteral", "value": "a"}]})])
 def test_a_value_as_a_flux_literal(value, node):
     assert flux.literal(value) == node
+
+
+def test_a_day_sent_to_flux_starts_where_the_board_counts():
+    """Flux has no day, only its first instant."""
+    report = Report.model_validate({
+        "id": "r", "title": "R", "sql": "select * from t", "time_zone": "Europe/Paris", "parameters": [{"name": "start", "type": "date"}],
+        "sources": {"t": {"datasource": "i", "request": {"org": "o", "flux": "f(a: params.a, b: params.b)", "params": {"a": ":start", "b": ":week"},
+                                                         "dates": {"week": "today-7d"}}}}, "fields": [{"name": "n"}]})
+    values = dict(q.place(report, {"t": "x"}, {"start": "2026-07-01"}).sources[0].binds)
+    assert values["start"] == datetime(2026, 6, 30, 22) and isinstance(values["week"], datetime) and values["week"].hour in (22, 23)
+    assert dict(q.place(report.model_copy(update={"time_zone": None}), {"t": "x"}, {"start": "2026-07-01"}).sources[0].binds)["start"] == date(2026, 7, 1)
 
 
 @pytest.mark.parametrize("value", [2**63, float("nan"), Decimal("Infinity"), None, b"x",

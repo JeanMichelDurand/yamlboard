@@ -44,6 +44,8 @@ Without `board.yml`, they follow the [board's language](language.md): in French,
 - **A number typed** in a column's search box is read as the board writes it: with `numbers: "1,234.56"`, `1,234` is one thousand two
   hundred and thirty-four. Without a setting it is 1.234, as before.
 - **A date typed** there stays `2026-03-04`, as `03/04` would mean two days.
+- **A pivot of more than 100,000 cells** shows its numbers and dates plain, without the sign of a currency, and says so: writing each cell
+  would hold the page.
 - A reader who picks *Separators* in the detail or in a graph keeps their choice.
 - **What stays as it is**: `2026-W10` and `2026-Q1`; the names of months that a chart by instant or a Gantt chart writes on its axis; the
   counts in the board's own messages, which follow its language; the messages of alerts.
@@ -79,7 +81,8 @@ What follows it:
 
 A week that does not start on Monday is named by its first day, `2026-03-01`: `2026-W10` is ISO's name for a week from a Monday.
 
-A report cannot have its own first day: two charts of a dashboard would disagree on the same week.
+A report cannot have its own first day: two charts of a dashboard would disagree on the same week. `yamlboard validate` warns of a `first_day`
+written in a report, which is ignored.
 
 What does not follow it:
 

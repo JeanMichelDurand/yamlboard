@@ -72,7 +72,9 @@ def dashboards_dir() -> Path | None:
 
 
 @st.cache_resource(ttl=60)
-def _workspace(reports: str, datasources: str | None) -> Workspace:
+def _workspace(reports: str, datasources: str | None, board: str = "") -> Workspace:
+    """``board``: what ``board.yml`` holds. Its change loads the reports again at once: a page that asks ``zone`` reads the file
+    itself, and would else name a figure by another zone than the one it was counted in, for a minute."""
     ws = Workspace.open(reports, datasources)
     metrics.declare({k: metrics.JOINED if r.sources else r.datasource for k, r in ws.reports.items()})
     return ws
@@ -82,7 +84,8 @@ def _every(folder: Path) -> Workspace:
     """Every report of ``folder``, whatever the reader may see."""
     # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
     try:
-        return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"))
+        return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"),
+                          region.load(folder).model_dump_json())
     except region.RegionError as e:  # its weeks would start on the wrong day: no report, rather than wrong totals
         st.error(tr("The board's regional settings do not load, so it shows nothing. {why}", why=e), icon=":material/public_off:")
         st.stop()

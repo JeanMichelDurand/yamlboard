@@ -104,8 +104,9 @@ request:
   dates: {since: today-180d}      # 2026-07-03, on 2026-12-30
 ```
 
-`today`, `today-180d` or `today+7d` is a day in UTC. With ` 00:00`, as `today-180d 00:00`, it is a timestamp, written as `timestamps`
-says: `2026-07-03T00:00:00Z`. The name is then used as a parameter is, and is not one of the report's: a report
+`today`, `today-180d` or `today+7d` is a day in UTC, or in the board's [time zone](time-zone.md). With ` 00:00`, as `today-180d 00:00`, it is
+the timestamp of that day's first instant, written as `timestamps` says: `2026-07-03T00:00:00Z`, or `2026-07-02T22:00:00Z` with
+`time_zone: Europe/Paris`. Prefer it when the API filters on a time: given a plain day, the API counts it in a zone of its own. The name is then used as a parameter is, and is not one of the report's: a report
 with a parameter of the same name is refused. The rows are asked for again
 when the day changes.
 

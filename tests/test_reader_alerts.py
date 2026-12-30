@@ -523,6 +523,7 @@ def test_the_page_sets_and_deletes_one(mine, world, smtp, monkeypatch):  # noqa:
     assert mine.run() == 0 and "- Sum of amount: 8010" in body(smtp.sent[0])
     at.selectbox(key="alert:when").set_value("up").run()
     assert at.selectbox(key="alert:period").value == "yesterday"  # its date has no hours
+    assert at.selectbox(key="alert:period").help == "The last complete one, in UTC."  # no board.yml: as it always said
     [a] = mine.kept.mine(Person(ISSUER, "ben"))
     mine.kept.note(a, reader_alerts.Unchecked("changed", "the report does not allow its filter on region", "2026-12-30T09:30:00Z"))
     at.run()

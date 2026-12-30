@@ -22,7 +22,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -450,7 +450,10 @@ def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapp
         used, types = source.binds, tuple(source.types.items())
         if source.request is not None:
             api = url[name] if isinstance(url[name], ApiSource) else None
-            given = {k: values[k] for k in used} | source.request.days(times.today(report.time_zone))
+            given = {k: values[k] for k in used} | source.request.days(times.today(report.time_zone), report.time_zone)
+            if source.request.flux is not None and report.time_zone:  # Flux has no day: its first instant, the board's
+                given = {k: times.day_start(v, report.time_zone) if isinstance(v, date) and not isinstance(v, datetime) else v
+                         for k, v in given.items()}
             out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
                                 tuple(sorted(given.items(), key=lambda v: v[0])), types, source.max_rows))
             continue

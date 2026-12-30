@@ -90,6 +90,8 @@ def _open(args: argparse.Namespace) -> Workspace | None:
 
 
 def _validate(args: argparse.Namespace) -> int:
+    import yaml
+
     from yamlboard import access, links, region, theme
     from yamlboard import query as q
 
@@ -125,6 +127,9 @@ def _validate(args: argparse.Namespace) -> int:
         if note := q.view_note(report):
             warnings.append((report.path, f"report {report.id!r}: {note}"))
         warnings += [(report.path, f"report {report.id!r}: {note}") for note in q.clock_notes(report)]
+        if not args.strict:  # which refuses it, with the keys nobody knows
+            warnings += [(report.path, f"report {report.id!r}: {note}")
+                         for note in region.misplaced(yaml.safe_load(Path(report.path).read_text(encoding="utf-8")))]
         if report.rights and rules is None and not broken:
             msg = f"report {report.id!r} names rights but there is no {ACCESS_FILE}: every reader sees it"
             warnings.append((report.path, msg))
