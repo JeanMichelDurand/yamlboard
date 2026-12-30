@@ -223,10 +223,13 @@ def shown_url(url: str) -> str:
             raise ValueError  # what reads as the host may be the password's end
         shown = make_url(tokens).render_as_string(hide_password=True)
     except Exception:  # noqa: BLE001 — unparsable: keep only what follows the login
-        before, at, after = tokens.rpartition("@")
-        if "?" in before:  # that ``@`` may be in a secret option
-            return tokens.split("://", 1)[0] + "://***"
-        shown = tokens.split("://", 1)[0] + "://***@" + after if at else tokens
+        scheme, is_url, rest = tokens.partition("://")
+        if not is_url:
+            return "***"
+        before, at, after = rest.rpartition("@")
+        if not at or "?" in before:  # no login to tell from the rest, or that ``@`` may be in a secret option
+            return f"{scheme}://***"
+        shown = f"{scheme}://***@{after}"
     return _restore(_OPTION.sub(option, shown), back)
 
 

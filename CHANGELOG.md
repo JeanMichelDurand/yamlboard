@@ -16,7 +16,7 @@
   and the lines of code, without its text. Not in yamlboard's log files; a container's log collects standard error.
 - **A password written in a mistyped datasource URL could be shown** on the page and in the log: with the host forgotten
   (`postgresql+psycopg://user:password/db`), or, with an SQLAlchemy older than 2.0.41, any URL it cannot read. The message now says
-  only how to write one. A password given as `${VAR}` was never shown.
+  only how to write one, in the dev app too. A password given as `${VAR}` was never shown.
 
 ### Added
 - **Accessibility.** Each chart, map, graph and Gantt chart has a *Table* icon: its numbers as a table, on a report and in a

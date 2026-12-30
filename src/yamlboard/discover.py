@@ -55,7 +55,7 @@ def to_url(conn: str) -> str:
     if lower.startswith(("jdbc:postgresql:", "jdbc:postgres:")):
         return _jdbc_postgres(conn)
     if lower.startswith("jdbc:"):
-        raise ValueError(f"unsupported JDBC URL {conn.split('//')[0]!r}: use jdbc:postgresql or jdbc:duckdb, "
+        raise ValueError(f"unsupported JDBC URL {re.match(r'jdbc:[a-z0-9]*', lower)[0]!r}: use jdbc:postgresql or jdbc:duckdb, "
                          "or a SQLAlchemy URL")
     if "://" in conn:
         return conn
@@ -65,7 +65,8 @@ def to_url(conn: str) -> str:
         return _sqlite_url(os.path.expanduser(conn))
     if conn.endswith((".duckdb", ".db", ".ddb")) or conn == ":memory:":
         return _duckdb_file(conn)
-    raise ValueError(f"not a connection URL: {conn!r}")
+    raise ValueError("not a connection: write `scheme://user:password@host:port/database`, or the path of a DuckDB, SQLite or "
+                     "Excel file. What was given is not shown here, as it could hold a password")
 
 
 SQLITE_HEADER = b"SQLite format 3\x00"  # the first 16 bytes of every SQLite database file
@@ -109,7 +110,7 @@ def _duckdb_file(path: str) -> str:
 def _jdbc_postgres(conn: str) -> str:
     rest = conn.split(":", 2)[2]                       # //host:port/db?query
     if not rest.startswith("//"):
-        raise ValueError(f"expected jdbc:postgresql://host[:port]/database, got {conn!r}")
+        raise ValueError("a PostgreSQL JDBC URL is jdbc:postgresql://host[:port]/database")
     location, _, query = rest[2:].partition("?")
     options = dict(parse_qsl(query, keep_blank_values=True))
     user, password = options.pop("user", ""), options.pop("password", "")
