@@ -30,7 +30,7 @@ from pydantic import (
 from pydantic import Field as F
 from pydantic_core import CoreSchema, core_schema
 
-from yamlboard import rest, times
+from yamlboard import region, rest, times
 from yamlboard import snippets as sn
 from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
@@ -1207,6 +1207,7 @@ class Report(_Model):
                                                   "warning and goes last in the list. It still opens")
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
     path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
+    first_day: int = 0  # of its board's week, 0 (Monday) to 6: board.yml's (region.py), set by parse_report, never the report's
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
     datasource: str = F("default", description="A connection's name in `datasources.yml`; not with `sources`")
     sources: dict[str, SourceDef] = F({}, description="Queries on several datasources, or requests to APIs, by table "
@@ -1672,6 +1673,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
         except ReportError as e:
             raise ReportError(f"{source}: {e}") from e
     data = _expand_snippets(data, text, source, shared or {})
+    data = {**data, "first_day": shared.first_day if isinstance(shared, sn.Shared) else region.MONDAY}
     try:
         return Report.model_validate(data)
     except ValidationError as e:
@@ -1693,10 +1695,10 @@ def read_report(path: Path) -> str:
 
 def load_report(path: str | Path, root: str | Path | None = None) -> Report:
     """The report of a file. ``root``: the reports folder, whose ``snippets/`` it may call; by default the nearest
-    folder above the file with a ``datasources.yml``, else the file's own."""
+    folder above the file with a ``datasources.yml``, else with a ``board.yml``, else the file's own."""
     path = Path(path)
     if root is None:
-        root = next((d for d in path.resolve().parents if (d / DATASOURCES_FILE).is_file()), path.parent)
+        root = next((d for d in path.resolve().parents if (d / DATASOURCES_FILE).is_file()), None) or region.above(path) or path.parent
     return _load(path, sn.shared(Path(root)))
 
 
@@ -1710,13 +1712,14 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
     root = Path(directory)
     reports: dict[str, Report] = {}
     errors: dict[str, str] = {}
-    shared = sn.shared(root)
+    shared, board = sn.shared(root), region.find(root)
     wrong, without = _wrong_sources(shared), []  # the mistake of the shared sources, the files that need them
     for path in sorted(root.rglob("*.y*ml")):
         rel = path.relative_to(root)
         top = rel.parent == Path()
         if (path.suffix not in (".yml", ".yaml") or (top and path.stem in {Path(f).stem for f in (DATASOURCES_FILE, ACCESS_FILE, CHANNELS_FILE)})
-                or any(part.startswith(".") for part in rel.parts) or (top and path.name in THEME_FILES and is_theme(path))):
+                or any(part.startswith(".") for part in rel.parts) or (top and path.name in THEME_FILES and is_theme(path))
+                or (top and path == board)):
             continue
         if path == shared.sources and (wrong or shared.read is not None):
             continue  # not a report

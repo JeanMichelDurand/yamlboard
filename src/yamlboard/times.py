@@ -134,8 +134,9 @@ _PERIOD_FORMATS = {"minute": "%Y-%m-%d %H:%M", "hour": "%Y-%m-%d %H:00", "day": 
                    "year": "%Y"}
 
 
-def period_label(values: pd.Series, grain: Any) -> pd.Series:
-    """Each value as the period of ``grain`` it starts (UTC): ``2026-03``, ``2026-W10`` (ISO), ``2026-Q1``…
+def period_label(values: pd.Series, grain: Any, first_day: int = 0) -> pd.Series:
+    """Each value as the period of ``grain`` it starts (UTC): ``2026-03``, ``2026-W10`` (ISO), ``2026-Q1``… A week that
+    starts on another day than Monday (``first_day``: 0) has no such name: its first day, ``2026-03-01``.
 
     The labels sort in time order as text, so a chart can put the periods on a band axis, one per bar.
     An empty value is ``(empty)``.
@@ -144,7 +145,9 @@ def period_label(values: pd.Series, grain: Any) -> pd.Series:
 
     g = getattr(grain, "value", grain)
     ts = pd.to_datetime(values, utc=True)
-    if g == "week":
+    if g == "week" and first_day:
+        out = (ts.dt.normalize() - pd.to_timedelta((ts.dt.weekday - first_day) % 7, unit="D")).dt.strftime("%Y-%m-%d")
+    elif g == "week":
         iso = ts.dt.isocalendar()
         out = iso["year"].astype(str) + "-W" + iso["week"].astype(str).str.zfill(2)
     elif g == "quarter":
@@ -159,8 +162,9 @@ GRAINS = ("minute", "hour", "day", "week", "month", "quarter", "year")  # finest
 AUTO_PERIODS = 60
 
 
-def period_index(value: datetime, grain: Any) -> int:
-    """The number of the ``grain`` period that holds ``value`` (naive UTC): consecutive periods differ by one."""
+def period_index(value: datetime, grain: Any, first_day: int = 0) -> int:
+    """The number of the ``grain`` period that holds ``value`` (naive UTC): consecutive periods differ by one.
+    ``first_day``: the week's, 0 (Monday) to 6."""
     g = getattr(grain, "value", grain)
     if g in ("minute", "hour"):
         seconds = (value - datetime(1970, 1, 1)) // timedelta(seconds=1)
@@ -168,8 +172,8 @@ def period_index(value: datetime, grain: Any) -> int:
     day = value.toordinal()
     if g == "day":
         return day
-    if g == "week":  # ISO weeks start on Monday
-        return (day - value.weekday()) // 7
+    if g == "week":
+        return (day - (value.weekday() - first_day) % 7) // 7
     if g == "month":
         return value.year * 12 + value.month - 1
     if g == "quarter":
@@ -179,9 +183,9 @@ def period_index(value: datetime, grain: Any) -> int:
     raise ValueError(f"unknown grain {g!r}")
 
 
-def period_start(value: datetime, grain: Any) -> datetime:
-    """The start of the ``grain`` period that holds ``value`` (naive UTC), as ``date_trunc`` gives it: a week starts
-    on Monday (ISO)."""
+def period_start(value: datetime, grain: Any, first_day: int = 0) -> datetime:
+    """The start of the ``grain`` period that holds ``value`` (naive UTC), as ``Dialect.bucket`` gives it: a week starts
+    on ``first_day``, 0 (Monday, as ISO's and ``date_trunc``'s) to 6."""
     g = getattr(grain, "value", grain)
     if g == "minute":
         return value.replace(second=0, microsecond=0)
@@ -191,7 +195,7 @@ def period_start(value: datetime, grain: Any) -> datetime:
     if g == "day":
         return day
     if g == "week":
-        return day - timedelta(days=value.weekday())
+        return day - timedelta(days=(value.weekday() - first_day) % 7)
     if g == "month":
         return day.replace(day=1)
     if g == "quarter":
@@ -204,28 +208,28 @@ def period_start(value: datetime, grain: Any) -> datetime:
 _FREQ = {"minute": "min", "hour": "h", "day": "D", "week": "7D", "month": "MS", "quarter": "QS", "year": "YS"}
 
 
-def period_starts(first: datetime, last: datetime, grain: Any) -> list[datetime]:
+def period_starts(first: datetime, last: datetime, grain: Any, first_day: int = 0) -> list[datetime]:
     """The start of every ``grain`` period the instants from ``first`` to ``last`` (naive UTC) touch, in order."""
     import pandas as pd
 
     g = getattr(grain, "value", grain)
     if last < first:
         return []
-    return [t.to_pydatetime() for t in pd.date_range(period_start(first, g), last, freq=_FREQ[g])]
+    return [t.to_pydatetime() for t in pd.date_range(period_start(first, g, first_day), last, freq=_FREQ[g])]
 
 
-def period_count(first: datetime, last: datetime, grain: Any) -> int:
+def period_count(first: datetime, last: datetime, grain: Any, first_day: int = 0) -> int:
     """How many ``grain`` periods the instants from ``first`` to ``last`` (both included) touch."""
-    return period_index(last, grain) - period_index(first, grain) + 1
+    return period_index(last, grain, first_day) - period_index(first, grain, first_day) + 1
 
 
-def auto_grain(first: datetime, last: datetime, grains: Iterable[Any]) -> Any:
+def auto_grain(first: datetime, last: datetime, grains: Iterable[Any], first_day: int = 0) -> Any:
     """The finest of ``grains`` that cuts ``first``..``last`` into at most ``AUTO_PERIODS`` periods, else the
     coarsest. Returns the item of ``grains`` itself (a ``Grain`` or its name)."""
     ordered = sorted(grains, key=lambda g: GRAINS.index(getattr(g, "value", g)))
     if not ordered:
         raise ValueError("no grain to choose from")
-    return next((g for g in ordered if period_count(first, last, g) <= AUTO_PERIODS), ordered[-1])
+    return next((g for g in ordered if period_count(first, last, g, first_day) <= AUTO_PERIODS), ordered[-1])
 
 
 # Periods ending now: the UI keeps the name and resolves it on every run (``period_bounds``), so a period

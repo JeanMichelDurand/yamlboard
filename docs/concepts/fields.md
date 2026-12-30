@@ -68,6 +68,7 @@ How they combine:
 - A `period` is kept by its name, in the file, a saved view, a link: its two bounds are computed on every run, so it
   never goes stale. Days are UTC days, and on a `date` field both ends are whole days: `last_7_days` is today and the
   7 days before. In the board a period and other dates of the same field replace each other.
+- A number typed in a column's search box of the detail takes a comma as the decimal mark: `1,234` is read as 1.234. Type `1234`.
 
 ```yaml
 view:

@@ -212,7 +212,7 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
     groups, fields = rows + columns, report.field_map
 
     def texts(g: q.Group) -> pd.Series:
-        return charts._text(df[g.field], fields[g.field].type.temporal, g.grain)
+        return charts._text(df[g.field], fields[g.field].type.temporal, g.grain, report.first_day)
 
     label = {g.field: texts(g) for g in groups}
     first, m = groups[0], plan.shown[0]

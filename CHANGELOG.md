@@ -8,6 +8,9 @@
   and a help link at the foot of the sidebar. Without these keys nothing changes. See `docs/how-to/theme.md`.
 - **A page to check a theme.** `yamlboard theme FOLDER` shows every control, message, table and chart in the folder's theme, on
   made-up data, with the list of its contrasts. See `docs/how-to/theme.md`.
+- **The first day of the week.** A `board.yml` in the reports folder starts the weeks on Sunday or Saturday, by `region` (`en-US`) or
+  by `first_day`: charts, exports, alerts and emails count them the same way. **It changes totals by week, `region` alone too.** Not
+  yet on Snowflake, Databricks, BigQuery and SQL Server, which refuse it. Without the file nothing changes. See `docs/how-to/region.md`.
 - Guide: a board for each client, each with its theme, its sign-in and its storage. See `docs/how-to/theme.md`.
 
 ## 1.13.0 (2026-12-30)

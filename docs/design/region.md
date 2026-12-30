@@ -1,6 +1,7 @@
 # Regional settings: numbers, dates, currency, first day of the week
 
-Status: proposed, 2026-12-30, for yamlboard 1.14. Nothing is built. "Tried" means a throwaway page or query run that day in one
+Status: accepted, 2026-12-30, for yamlboard 1.14, with the recommended answers, which the owner may still change. Built so far:
+`board.yml` and the first day of the week ([guide](../how-to/region.md)). "Tried" means a throwaway page or query run that day in one
 Linux container (Streamlit 1.64, headless Chromium, DuckDB, SQLite).
 
 Two different things carry this name. **How a figure is written** (*1,234.5* or *1 234,5*) changes nothing in it. **The first day

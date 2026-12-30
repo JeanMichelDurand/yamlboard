@@ -75,6 +75,9 @@ class Dialect:
     has_median = True
     has_functions = False  # whether a report's own ``aggregations`` run here
     name_bytes: int | None = None  # the longest name of a result's column, where the database has a limit
+    # Whether a week can start on another day than Monday (``bucket``): only where ``moved`` was run on the database
+    # (tests/test_region.py). Another refuses it: a Monday week under a Sunday's name would be a wrong total.
+    first_days = False
     timed_dates = False  # whether a DATE column can hold a time of day
 
     @property
@@ -129,8 +132,20 @@ class Dialect:
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"date_trunc('{grain.value}', {expr})"
 
-    def bucket(self, grain: Grain, expr: str, ftype: FieldType) -> str:
-        """The start of ``expr``'s ``grain`` period, for a group of a field of type ``ftype``."""
+    def moved(self, expr: str, days: int) -> str:
+        """A date or a timestamp, ``days`` later (before, when negative)."""
+        return f"({expr} {'-' if days < 0 else '+'} INTERVAL '{abs(days)}' DAY)"
+
+    def bucket(self, grain: Grain, expr: str, ftype: FieldType, first_day: int = 0) -> str:
+        """The start of ``expr``'s ``grain`` period, for a group of a field of type ``ftype``. ``first_day``: the week's,
+        0 (Monday) to 6. The databases cut weeks on Monday: a Sunday week is the Monday one of the day after, moved back."""
+        if grain is not Grain.WEEK or not first_day:
+            return self._bucket(grain, expr, ftype)
+        if not self.first_days:
+            raise ValueError(f"weeks that start on another day than Monday are not available on {self.name}")
+        return self.moved(self._bucket(grain, self.moved(expr, 7 - first_day), ftype), first_day - 7)
+
+    def _bucket(self, grain: Grain, expr: str, ftype: FieldType) -> str:
         return self.trunc(grain, expr)
 
     def aggregate(self, agg: Aggregation, expr: str, integer: bool = False) -> str:
@@ -249,6 +264,7 @@ ORDER BY ordinal_position"""
 
 class DuckDB(Dialect):
     name = "duckdb"
+    first_days = True
     has_functions = True  # an aggregate macro; names ignore case, quoted or not
     interrupts = True
     reserved = frozenset(_DUCKDB_WORDS.split())
@@ -265,6 +281,7 @@ class DuckDB(Dialect):
 
 class Postgres(Dialect):
     name = "postgresql"
+    first_days = True
     has_functions = True
     name_bytes = 63  # a longer one is cut, with a notice nobody sees
     timeout_codes = ("57014",)
@@ -377,7 +394,7 @@ class TimescaleDB(Postgres):
         number = re.match(r"(\d+)\.(\d+)", version)
         self.monthly = bool(number) and (int(number[1]), int(number[2])) >= _MONTHLY_SINCE
 
-    def bucket(self, grain: Grain, expr: str, ftype: FieldType) -> str:
+    def _bucket(self, grain: Grain, expr: str, ftype: FieldType) -> str:
         # Timestamp fields only: on a date column time_bucket returns a date, date_trunc a timestamptz. Its default
         # origins start weeks on Monday and quarters in January, April, July and October, as date_trunc does.
         if ftype is FieldType.TIMESTAMP and (self.monthly or grain not in _MONTHLY):
@@ -566,6 +583,7 @@ class Oracle(Dialect):
     """Oracle 12c and later (``FETCH NEXT``, ``oracle_maintained``). Unquoted names fold to upper case."""
 
     name = "oracle"
+    first_days = True
     has_functions = True
     name_bytes = 128  # 12.2 and later; a longer one is an error
     # python-oracledb's thin and thick modes; the last when the server did not answer the request to stop in time (seen on
@@ -585,6 +603,9 @@ class Oracle(Dialect):
         # Not sys_extract_utc: grouped by its month beside its minimum, over rows made in the query, it fails on
         # Oracle 23.26 (ORA-30175).
         return f"CAST({expr} AT TIME ZONE 'UTC' AS TIMESTAMP(9))"
+
+    def moved(self, expr: str, days: int) -> str:
+        return f"({expr} {'-' if days < 0 else '+'} {abs(days)})"  # a number of days, on a DATE and on a TIMESTAMP
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return f"TRUNC({expr}, '{_ORACLE_GRAINS[grain]}')"
@@ -642,6 +663,7 @@ class MariaDB(Dialect):
     MariaDB's ``MEDIAN`` is a window function only: a report asking for a median is refused."""
 
     name = "mariadb"
+    first_days = True
     names = ("mariadb", "mysql")
     timeout_codes = ("1969", "3024")  # MariaDB's, MySQL's
     has_median = False
@@ -652,6 +674,9 @@ class MariaDB(Dialect):
 
     def ref(self, ident: str) -> str:
         return self.quote(ident)  # a column's name ignores case here, and MySQL reserves more words (rank, groups)
+
+    def moved(self, expr: str, days: int) -> str:
+        return f"({expr} {'-' if days < 0 else '+'} INTERVAL {abs(days)} DAY)"
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return _MARIADB_GRAINS[grain].format(x=expr)
@@ -706,8 +731,12 @@ class SQLite(Dialect):
     (``engine.engine_for``). ``median`` needs SQLite 3.47 built with its percentile functions (Python 3.14's is)."""
 
     name = "sqlite"
+    first_days = True
     interrupts = True
     system_schemas = ()
+
+    def moved(self, expr: str, days: int) -> str:
+        return f"date({expr}, '{days:+d} days')"  # its time of day goes: a week's start has none
 
     def trunc(self, grain: Grain, expr: str) -> str:
         return _SQLITE_GRAINS[grain].format(x=expr)

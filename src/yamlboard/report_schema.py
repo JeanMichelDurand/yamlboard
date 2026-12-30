@@ -20,7 +20,7 @@ from yamlboard import rest, schema
 from yamlboard.query import OPS
 
 SCHEMA_URL = "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json"
-_INTERNAL = ("folder", "path", "filename")  # set by the loader, never written in a file
+_INTERNAL = ("folder", "path", "filename", "first_day")  # set by the loader, never written in a file
 
 # The enums whose files may also write an alias or another case: ``schema._normalise`` lower-cases and maps them.
 _ALIASES = {

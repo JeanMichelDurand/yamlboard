@@ -58,7 +58,7 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
     if len(groups) > 1 and charts.keeps_split(kind, measures, groups[1].field):
         return _split(df, report, groups, measures, kind, fmt or ChartFormat())
     fields = report.field_map
-    columns = [(fields[g.field].title, charts._text(df[g.field], fields[g.field].type.temporal, g.grain)) for g in groups]
+    columns = [(fields[g.field].title, charts._text(df[g.field], fields[g.field].type.temporal, g.grain, report.first_day)) for g in groups]
     shares = {} if _refused(report, groups, measures, kind, fmt) else _shares(df, kind, groups, measures, fmt or ChartFormat())
     names = charts.series_names(report, measures)
     for m in measures:

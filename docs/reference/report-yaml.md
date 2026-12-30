@@ -7,7 +7,7 @@ description: "Every key of a yamlboard report file and of access.yml, with its t
 
 # Report YAML and access.yml reference
 
-Every key a report file and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
+Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed are ignored in a report, and refused in its `sources`, `aggregations` and `alerts`, in an API of `datasources.yml`, in `board.yml` and in `access.yml`. The older French key names a report may use are listed with each key.
 
 ## Report {#report}
 
@@ -476,6 +476,15 @@ OAuth 2.0 client credentials: a token for the application, asked for again when 
 | `client_secret` | text | required | The application's secret; `${VAR}` reads it from the environment |
 | `scope` | text | none | The scopes asked for, separated by spaces |
 | `credentials` | `body` or `header` | `body` | Where the id and the secret go in the token request: its `body`, or a Basic `header` |
+
+## board.yml {#boardyml}
+
+What `board.yml` holds.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `region` | text | none | A language and a country, such as `fr-FR` or `en-US`: sets the keys below that are not written. **It can move the first day of the week, so weekly totals** |
+| `first_day` | `monday` or `saturday` or `sunday` | none | The first day of the week: `monday`, `saturday` or `sunday`. Default: the region's, else `monday` |
 
 ## access.yml {#accessyml}
 

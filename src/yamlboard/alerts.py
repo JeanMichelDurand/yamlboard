@@ -66,8 +66,9 @@ class Window:
         return str(first) if first == last else f"{first} to {last}"
 
 
-def windows(period: str) -> tuple[Window, Window]:
-    """The last complete ``period`` of ``schema.ALERT_PERIODS``, and the one before it."""
+def windows(period: str, first_day: int = 0) -> tuple[Window, Window]:
+    """The last complete ``period`` of ``schema.ALERT_PERIODS``, and the one before it. ``first_day``: that of the board's
+    week (``Report.first_day``)."""
     if period == "last_hour":
         end = times.period_start(times.now(), "hour")
         hour = timedelta(hours=1)
@@ -77,7 +78,7 @@ def windows(period: str) -> tuple[Window, Window]:
                    "last_week": ("week", pd.DateOffset(days=7)), "last_month": ("month", pd.DateOffset(months=1)),
                    "last_quarter": ("quarter", pd.DateOffset(months=3)),
                    "last_year": ("year", pd.DateOffset(years=1))}[period]
-    end = times.period_start(today, grain)
+    end = times.period_start(today, grain, first_day)
     start = (pd.Timestamp(end) - step).to_pydatetime()
     return Window(start, end), Window((pd.Timestamp(start) - step).to_pydatetime(), start)
 
@@ -218,7 +219,7 @@ def problem(report: Report, alert: Alert, asker: Asker = NO_ONE) -> str | None:
             raise q.NotAllowed("`no_data` with `by` needs `period`: the groups are those of the period before")
         if why := _personal_problem(report, alert):
             raise q.NotAllowed(why)
-        for window in windows(alert.period) if alert.period else (None,):
+        for window in windows(alert.period, report.first_day) if alert.period else (None,):
             _statement(report, alert, DIALECTS["duckdb"], asker.over(scope(report, alert, window)))
     except ValueError as e:  # NotAllowed, InvalidParameters
         return str(e)
@@ -322,7 +323,7 @@ def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: 
     those a channel was told are on): a group with no row left is read as none, not forgotten. A person is the
     exception: whoever the result no longer lists has left or is away, and is not written to. ``runs`` is given each query's
     run id and rows."""
-    spans = windows(alert.period) if alert.period else (None,)
+    spans = windows(alert.period, report.first_day) if alert.period else (None,)
     if not (alert.when.change or alert.by and not alert.send_to):
         spans = spans[:1]
     results, columns_map = [], None
@@ -561,7 +562,7 @@ class _Run:
             if found:
                 raise ValueError(found[0])
             readings = evaluate(report, alert, url, known)
-            window = windows(alert.period)[0] if alert.period else None
+            window = windows(alert.period, report.first_day)[0] if alert.period else None
             links = {} if alert.send_to else {
                 k: link(report, alert, self.channels.url, window, r.group) for k, r in readings.items()}
             whole = link(report, alert, self.channels.url, window)

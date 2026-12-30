@@ -55,6 +55,7 @@ COMBO = (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.COLUMN_PERCENT, C
 # d3 time formats of a time axis, per grain (%G-W%V: the ISO week).
 AXIS_FORMATS = {Grain.MINUTE: "%Y-%m-%d %H:%M", Grain.HOUR: "%Y-%m-%d %H:00", Grain.DAY: "%Y-%m-%d",
                 Grain.WEEK: "%G-W%V", Grain.MONTH: "%Y-%m", Grain.QUARTER: "%Y-Q%q", Grain.YEAR: "%Y"}
+DAY_FORMAT = "%Y-%m-%d"
 MAX_TICKS = 24
 # What a report on incidents wants: red, dark red, bright green, grey.
 INCIDENTS = ["#d00000", "#8b1a00", "#00cc00", "#9e9e9e"]
@@ -266,6 +267,11 @@ def title(report: Report, measure: q.Measure | Sequence[q.Measure], x: str | Non
     return text
 
 
+def axis_format(report: Report, grain: Grain) -> str:
+    """How a time axis writes a period, as ``times.period_label`` does."""
+    return DAY_FORMAT if grain is Grain.WEEK and report.first_day else AXIS_FORMATS[grain]
+
+
 def _ticks(values: pd.Series) -> list[str]:
     """A time axis's tick values: ISO-8601 UTC instants. Streamlit's Vega-Lite draws no label at epoch milliseconds."""
     ts = pd.to_datetime(values, utc=True).drop_duplicates().sort_values()
@@ -293,10 +299,12 @@ def _dated(chart: alt.Chart, x: str) -> alt.Chart:
     return chart.transform_calculate(**{DATE: f"{x} == null ? null : utcFormat(toDate({x}), '%b %d, %Y')"})
 
 
-def _text(values: pd.Series, temporal: bool, grain: Grain | None) -> pd.Series:
+def _text(values: pd.Series, temporal: bool, grain: Grain | None, first_day: int | None = None) -> pd.Series:
     """Values as a legend shows them, the keys of their colours: a period of a grouped date, else the value."""
     if temporal and grain:
-        return times.period_label(values, grain)
+        if first_day is None:
+            raise TypeError("a period's name needs the first day of the board's week (`report.first_day`)")
+        return times.period_label(values, grain, first_day)
 
     def one(v: Any) -> str:
         if pd.isna(v):
@@ -344,7 +352,7 @@ def legend(df: pd.DataFrame, kind: ChartType, report: Report, x: str, color: str
     if not field:
         return None, [SERIES]
     values = q.ordered(report, df[[field]].drop_duplicates(), field)[field]
-    return field, _text(values, report.field_map[field].type.temporal, grain).drop_duplicates().tolist()
+    return field, _text(values, report.field_map[field].type.temporal, grain, report.first_day).drop_duplicates().tolist()
 
 
 def palette(report: Report, field: str | None, values: list[str],
@@ -433,7 +441,7 @@ def picked(df: pd.DataFrame, report: Report, state: Mapping[str, Any], x: str, c
                 if f not in grains:
                     continue
                 temporal = fields[f].type.temporal
-                labels = dict(zip(_text(df[f], temporal, grains[f]), df[f], strict=True))
+                labels = dict(zip(_text(df[f], temporal, grains[f], report.first_day), df[f], strict=True))
                 if isinstance(v, str) and v in labels:
                     v = labels[v]
                 elif temporal and isinstance(v, int | float):  # a time axis gives epoch milliseconds
@@ -574,9 +582,9 @@ def fill(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Se
             first, last = min(first or lo, lo), max(last or hi, hi)
         starts: list[datetime] = []
         if first is not None and first <= last:
-            if times.period_count(first, last, x_grain) * per_x > q.MAX_GROUPS:
+            if times.period_count(first, last, x_grain, report.first_day) * per_x > q.MAX_GROUPS:
                 return None
-            starts = times.period_starts(first, last, x_grain)
+            starts = times.period_starts(first, last, x_grain, report.first_day)
         generated = pd.Series(pd.to_datetime(starts, utc=True), dtype=stamps.dtype)
         xs = pd.concat([generated, known]).drop_duplicates().sort_values()
         if stamps.isna().any():
@@ -709,9 +717,9 @@ def _x(data: pd.DataFrame, report: Report, x: str, x_grain: Grain | None, banded
     if order is not None:
         return channel(f"{x}:N", title=field.title, scale=alt.Scale(domain=list(order)))
     if field.type.temporal and not banded:
-        axis = alt.Axis(format=AXIS_FORMATS[x_grain], labelAngle=0) if x_grain else alt.Axis()
+        axis = alt.Axis(format=axis_format(report, x_grain), labelAngle=0) if x_grain else alt.Axis()
         if x_grain and data[x].nunique() <= MAX_TICKS:
-            axis = alt.Axis(format=AXIS_FORMATS[x_grain], values=_ticks(data[x].dropna()), labelAngle=0)
+            axis = alt.Axis(format=axis_format(report, x_grain), values=_ticks(data[x].dropna()), labelAngle=0)
         return channel(f"{x}:T", title=field.title, scale=alt.Scale(type="utc"), axis=axis)
     if field.type.temporal:  # the dates' and the periods' labels sort in time order, the empty one last
         periods = sorted(set(data[x]) - {EMPTY}) + ([EMPTY] if EMPTY in set(data[x]) else [])
@@ -809,7 +817,7 @@ def _over(chart: alt.Chart, line: pd.DataFrame, kind: ChartType, report: Report,
     text, name = "__line_text", LINE_NAME
     data = line.assign(**{text: share_text(line)})
     if field.type.temporal and x_grain:
-        data[x] = times.period_label(data[x], x_grain)
+        data[x] = times.period_label(data[x], x_grain, report.first_day)
     if percent:
         data[LINE] = data[LINE] / 100
         y = alt.Y(f"{LINE}:Q", title=None, axis=alt.Axis(format="%"))
@@ -858,9 +866,9 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
     axis = fmt.axis(side)
     labels: dict[str, pd.Series] = {}
     if fields[x].type.temporal and banded and x_grain:
-        labels[x] = times.period_label(df[x], x_grain)
+        labels[x] = times.period_label(df[x], x_grain, report.first_day)
     if dim:  # coloured by text, so the colours of the values match the legend's
-        labels[dim] = _text(df[dim], fields[dim].type.temporal, x_grain if dim == x else color_grain)
+        labels[dim] = _text(df[dim], fields[dim].type.temporal, x_grain if dim == x else color_grain, report.first_day)
     if axis.log and not percent and not kind.one_dimension:
         labels[y] = _positive(df[y])
     data = df.assign(**labels) if labels else df
@@ -963,7 +971,7 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
 
     data = df[[x, *names]].drop_duplicates(x)
     if fields[x].type.temporal and banded and x_grain:
-        data[x] = times.period_label(data[x], x_grain)
+        data[x] = times.period_label(data[x], x_grain, report.first_day)
     widths = [min(len(v) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, *names.values())]
     beside = max(widths) * len(widths) <= legend_width
     stroke_legend = alt.Legend(orient="top" if beside else "bottom", title=None, symbolType="stroke", symbolStrokeWidth=3,
@@ -1051,7 +1059,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
 
     wide = df
     if fields[x].type.temporal and banded and x_grain:
-        wide = df.assign(**{x: times.period_label(df[x], x_grain)})
+        wide = df.assign(**{x: times.period_label(df[x], x_grain, report.first_day)})
     data = wide.melt(id_vars=[x], value_vars=list(names), var_name=MEASURE, value_name=VALUE)
     data[VALUE] = pd.to_numeric(data[VALUE])
     for side in set(sides.values()):

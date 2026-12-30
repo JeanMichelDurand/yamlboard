@@ -520,7 +520,7 @@ def reader_text(e: BaseException) -> str:
     return error_text(e).replace(_WHERE_SET, "")
 
 
-def _url_dialect(url: str) -> Dialect | None:
+def url_dialect(url: str) -> Dialect | None:
     """The dialect of a datasource, read from its URL (nothing connects)."""
     try:
         return for_name(make_url(_ENV.sub("x", url)).get_backend_name())
@@ -529,13 +529,13 @@ def _url_dialect(url: str) -> Dialect | None:
 
 
 def _offered(report: Report, url: str) -> Report:
-    dialect = _url_dialect(url)
+    dialect = url_dialect(url)
     return as_offered(report, dialect) if dialect else report
 
 
 def _unsupported(report: Report, url: str) -> str | None:
     """What the report asks of its datasource's database that it lacks."""
-    if not (dialect := _url_dialect(url)):
+    if not (dialect := url_dialect(url)):
         return None
     if report.aggregations and not dialect.has_functions:
         return (f"aggregations: a report's own aggregations are not available on {dialect.name}, only on PostgreSQL, "

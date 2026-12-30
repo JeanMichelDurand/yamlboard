@@ -27,7 +27,7 @@ from typing import Any
 
 import pandas as pd
 
-from yamlboard import times
+from yamlboard import region, times
 from yamlboard.dialects import Dialect
 from yamlboard.i18n import known, mark, tr
 from yamlboard.rest import ApiSource, Request
@@ -723,7 +723,11 @@ class _Builder:
 
     def group_expr(self, g: Group) -> str:
         col = self.col(g.field)
-        return self.d.bucket(g.grain, col, _field(self.report, g.field).type) if g.grain else col
+        if not g.grain:
+            return col
+        if g.grain is Grain.WEEK and (why := no_weeks(self.report, self.d)):
+            raise NotAllowed(why)
+        return self.d.bucket(g.grain, col, _field(self.report, g.field).type, self.report.first_day)
 
     def measure_expr(self, m: Measure) -> str:
         if m.aggregation in QUANTILES and not self.d.has_median:
@@ -1439,13 +1443,21 @@ def complete_periods(values: pd.Series, report: Report, name: str, grain: Grain,
     return whole | starts.isna()
 
 
+def no_weeks(report: Report, dialect: Dialect) -> str | None:
+    """Why this database cannot cut the board's weeks; None: it can."""
+    if not report.first_day or dialect.first_days:
+        return None
+    return (f"grain week: weeks that start on {region.day_name(report.first_day)}, as {region.BOARD_FILE} asks, are not available on "
+            f"{dialect.name}: take `week` out of the field's `grains`, or write `first_day: monday` in {region.BOARD_FILE}")
+
+
 def default_grain(report: Report, name: str, params: Mapping[str, Any],
                   filters: Sequence[Filter] = ()) -> Grain | None:
     """The grain a date field opens on: picked from the period shown (``times.auto_grain``) when it is known,
     else the report's (``Report.default_grain``)."""
     field = report.field_map.get(name)
     span = timeframe(report, name, params, filters) if field and field.grains else None
-    return times.auto_grain(*span, field.grains) if span else report.default_grain(name)
+    return times.auto_grain(*span, field.grains, report.first_day) if span else report.default_grain(name)
 
 
 def probe(report: Report, dialect: Dialect, params: Mapping[str, Any]) -> Statement:

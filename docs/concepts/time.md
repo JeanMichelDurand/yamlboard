@@ -37,7 +37,7 @@ allowed. With `grains: all`:
 | longer | year |
 
 Periods are counted on the calendar, not by length (60 days from mid-January touch 3 months), and weeks are ISO
-weeks, Monday to Sunday. The period shown is the report's date range on that field (`ranges` with its `field`),
+weeks, Monday to Sunday, unless the board's [`board.yml`](../how-to/region.md) says another first day. The period shown is the report's date range on that field (`ranges` with its `field`),
 else its range written in the SQL, narrowed by a *between* or a *period* filter on the field. With no such range, the default is
 the `view` grain, else the field's first grain. On the board, a new period resets the grain to its default; a grain
 a reader picks holds until then.

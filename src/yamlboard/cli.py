@@ -23,6 +23,8 @@ from yamlboard import __version__, assistant, audit, cases, chart_engine, editin
 from yamlboard.names import (
     ACCESS_FILE,
     ACCESS_FILES,
+    BOARD_FILE,
+    BOARD_FILES,
     CHANNELS_FILE,
     DATASOURCES_FILE,
     DIALECT_NAMES,
@@ -31,6 +33,7 @@ from yamlboard.names import (
     RULED_VAR,
     THEME_FILES,
     THEME_VAR,
+    RegionError,
 )
 
 # What a command alone needs, it imports itself: `run` and `dev` wait for the app they started, for as long as it runs,
@@ -38,7 +41,7 @@ from yamlboard.names import (
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
-    from yamlboard import data_tests
+    from yamlboard import data_tests, region
     from yamlboard.channels import Channels
     from yamlboard.engine import Workspace
     from yamlboard.schema import Report, SourceDef
@@ -87,15 +90,21 @@ def _open(args: argparse.Namespace) -> Workspace | None:
 
 
 def _validate(args: argparse.Namespace) -> int:
-    from yamlboard import access, links, theme
+    from yamlboard import access, links, region, theme
     from yamlboard import query as q
 
     if _missing(args.reports, args.format):
         return 1
+    try:
+        weeks = region.load(args.reports)
+    except RegionError as e:  # no report loads without it: its week could start on another day
+        return _problems([(str(Path(args.reports) / BOARD_FILE), str(e))], [], args.format)
     ws = _open(args)
     if ws is None:
         return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    if board_file := region.find(args.reports):
+        print(f"ok     {board_file.name}: {weeks.said()}")
     access_file = str(Path(args.reports) / ACCESS_FILE)
     broken = False
     try:
@@ -111,6 +120,8 @@ def _validate(args: argparse.Namespace) -> int:
             errors.append((report.path, msg))
         else:
             print(f"ok     {report.id}")
+        if (note := _weeks_refused(ws, report)):
+            errors.append((report.path, f"report {report.id!r}: {note}"))
         if note := q.view_note(report):
             warnings.append((report.path, f"report {report.id!r}: {note}"))
         if report.rights and rules is None and not broken:
@@ -154,6 +165,19 @@ def _validate(args: argparse.Namespace) -> int:
         ways += [f"embedded in {', '.join(h.issuer for h in rules.embed)}"] if rules.embed else []
         print(f"ok     {ACCESS_FILE}: {'; '.join(ways)}")
     return _problems(errors, warnings, args.format)
+
+
+def _weeks_refused(ws: Workspace, report: Report) -> str | None:
+    """A field grouped by week on a database that cannot cut the board's weeks: the page would refuse it."""
+    from yamlboard import query as q
+    from yamlboard.dialects import DIALECTS
+    from yamlboard.engine import url_dialect
+    from yamlboard.schema import Grain
+
+    dialect = DIALECTS["duckdb"] if report.sources else url_dialect(ws.datasources[report.datasource])
+    weekly = [f.name for f in report.fields if Grain.WEEK in f.grains]
+    why = q.no_weeks(report, dialect) if dialect and weekly else None
+    return why and f"{', '.join(weekly)}: {why}"
 
 
 def _channels_file(args: argparse.Namespace) -> Path:
@@ -717,6 +741,16 @@ def _language(env: dict[str, str], args: argparse.Namespace) -> None:
     env[i18n.VAR] = name
 
 
+def _region(folder: str | Path) -> region.Board:
+    """The folder's regional settings, or the command stops: a wrong file is never a Monday week."""
+    from yamlboard import region
+
+    try:
+        return region.load(folder)
+    except RegionError as e:
+        raise SystemExit(f"yamlboard: {e}") from None
+
+
 def _no_edit(reports: str | None) -> str | None:
     """Why the board cannot edit ``reports``; None: it can."""
     if not reports:
@@ -773,6 +807,9 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         if not Path(args.reports).is_dir():  # said, not refused: a volume may come after the board
             print(f"warn   {args.reports} is not a folder: the board shows no report until it is", file=sys.stderr)
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
+        # Without the file, nothing that reads it is loaded: this process waits as long as the board runs.
+        if any((Path(args.reports) / name).is_file() for name in BOARD_FILES) and (weeks := _region(args.reports)).week:
+            print(f"yamlboard: {weeks.said()}", file=sys.stderr)
         if args.edit:
             env[editing.EDIT_VAR] = "1"
             if why := _loopback_only(env, extra):
@@ -1135,7 +1172,11 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == [STREAMLIT] and (FROZEN or os.environ.get(metrics.VAR)):  # yamlboard calling itself (_streamlit)
         return _serve_metrics() or _run_streamlit(argv[1:])
     with i18n.spoken(i18n.ENGLISH):  # what a command prints; the emails of `send` and `alert` have theirs (i18n.mailed)
-        return _main(argv)
+        try:
+            return _main(argv)
+        except RegionError as e:
+            print(f"error  {e}", file=sys.stderr)
+            return 1
 
 
 def _main(argv: list[str]) -> int:

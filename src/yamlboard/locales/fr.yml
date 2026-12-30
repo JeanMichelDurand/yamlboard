@@ -35,6 +35,7 @@
 "Signed in as {name}, but {why}.": "Connecté en tant que {name}, mais {why}."
 "The application did not prove who you are. Reload its page, or tell its team.": "L'application n'a pas prouvé votre identité. Rechargez sa page, ou prévenez son équipe."
 "The board's access rules do not load, so it shows nothing. {why}": "Les règles d'accès ne se chargent pas : rien n'est affiché. {why}"
+"The board's regional settings do not load, so it shows nothing. {why}": "Les paramètres régionaux ne se chargent pas : rien n'est affiché. {why}"
 "The database could not run this report: {why}": "La base de données n'a pas pu exécuter ce rapport : {why}"
 "The reports' YAML files, with their datasources.yml and dashboards/, as in `yamlboard run FOLDER`. They are copied into a temporary folder of the machine running yamlboard, deleted when it stops: a dashboard saved there goes with it. A datasources.yml path is read from where yamlboard was started.": "Les fichiers YAML des rapports, avec leur datasources.yml et leur dossier dashboards/, comme pour `yamlboard run FOLDER`. Ils sont copiés dans un dossier temporaire de la machine où tourne yamlboard, supprimé à l'arrêt : un tableau de bord enregistré là disparaît avec lui. Un chemin de datasources.yml se lit depuis l'endroit où yamlboard a été démarré."
 "This board does not open inside another application.": "yamlboard ne s'ouvre pas dans une autre application."

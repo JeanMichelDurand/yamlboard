@@ -33,6 +33,7 @@ from yamlboard import (
     mailings,
     metrics,
     reader_alerts,
+    region,
     store,
     theme,
     ui,
@@ -78,7 +79,11 @@ def _workspace(reports: str, datasources: str | None) -> Workspace:
 def _every(folder: Path) -> Workspace:
     """Every report of ``folder``, whatever the reader may see."""
     # An imported folder brings its own datasources.yml: `--datasources` named the files of `yamlboard run`'s.
-    return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"))
+    try:
+        return _workspace(str(folder), None if can_import() else os.environ.get("YAMLBOARD_DATASOURCES"))
+    except region.RegionError as e:  # its weeks would start on the wrong day: no report, rather than wrong totals
+        st.error(tr("The board's regional settings do not load, so it shows nothing. {why}", why=e), icon=":material/public_off:")
+        st.stop()
 
 
 def workspace() -> Workspace:
