@@ -1,4 +1,4 @@
-"""``yamlboard validate | check | sql | dbt | run | dev | lite | fetch | cases | log | store | send``."""
+"""``yamlboard validate | check | mcp | sql | dbt | run | dev | lite | fetch | cases | log | store | send``."""
 
 from __future__ import annotations
 
@@ -257,7 +257,7 @@ def _channels_file(args: argparse.Namespace) -> Path:
 
 def _validate_alerts(ws: Workspace, args: argparse.Namespace, errors: list[Problem], warnings: list[Problem]) -> None:
     """Refuse an alert its report does not allow, and one naming a channel ``channels.yml`` does not define."""
-    from yamlboard import alerts, channels, said
+    from yamlboard import channels, said
 
     path = _channels_file(args)
     try:
@@ -267,15 +267,23 @@ def _validate_alerts(ws: Workspace, args: argparse.Namespace, errors: list[Probl
         return
     errors += [(str(path), f"{CHANNELS_FILE}: {p}") for p in found.problems()]
     for report in ws.reports.values():
-        whose = f"report {report.id!r}: "
-        errors += [(report.path, said.under(whose, p)) for p in alerts.problems(report)]
-        for i, alert in enumerate(report.alerts):
-            at = ("alerts", i, "notify")
-            errors += [(report.path, said.Said(f"{whose}alert {alert.name!r}: unknown channel {c!r}", at, found.entries))
-                       for c in alert.notify if c not in found.entries]
-            errors += [(report.path, said.under(whose, p, *at)) for p in alerts.channel_problems(alert, found)]
+        errors += [(report.path, p) for p in _alert_problems(report, found)]
     if found.operations is None and any(r.alerts for r in ws.reports.values()):
         warnings.append((str(path), f"no `operations` channel in {CHANNELS_FILE}: a check that fails sends nothing"))
+
+
+def _alert_problems(report: Report, found: Channels) -> list[Said]:
+    """What is wrong in a report's alerts, given the channels there are."""
+    from yamlboard import alerts, said
+
+    whose = f"report {report.id!r}: "
+    out = [said.under(whose, p) for p in alerts.problems(report)]
+    for i, alert in enumerate(report.alerts):
+        at = ("alerts", i, "notify")
+        out += [said.Said(f"{whose}alert {alert.name!r}: unknown channel {c!r}", at, found.entries)
+                for c in alert.notify if c not in found.entries]
+        out += [said.under(whose, p, *at) for p in alerts.channel_problems(alert, found)]
+    return out
 
 
 def _alert(args: argparse.Namespace) -> int:
@@ -471,6 +479,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
     if ws is None:
         return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    if only is not None:
+        errors = []
     warnings: list[Problem] = []
     shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
@@ -620,6 +630,20 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     if not ran and not errors:
         out.line("no data tests declared")
     return out.close(errors, warnings)
+
+
+def _mcp(args: argparse.Namespace) -> int:
+    """Serve the folder's files to an AI assistant, over standard input and output."""
+    if not Path(args.reports).is_dir():
+        print(f"error  {args.reports} is not a folder", file=sys.stderr)
+        return 1
+    if importlib.util.find_spec("mcp") is None:
+        print("error  the MCP server needs its library: pip install \"yamlboard[mcp]\"", file=sys.stderr)
+        return 1
+    from yamlboard import mcp_server
+
+    logging.getLogger("yamlboard").addHandler(logging.NullHandler())  # else a failed run's own words reach the assistant's log
+    return mcp_server.serve(args.reports, args.datasources, not args.no_database)
 
 
 def _dbt(args: argparse.Namespace) -> int:
@@ -1388,6 +1412,12 @@ def _main(argv: list[str]) -> int:
                    help="github: also each failure as a GitHub Actions annotation on its file (the yamlboard action); json: one JSON "
                    "document instead, with the file, the line and the test")
 
+    p = sub.add_parser("mcp", help="serve a folder's reports to the AI assistant of whoever writes them (MCP, over standard input and "
+                       "output): list them, read the keys of a file, check a draft. It returns no rows and writes nothing")
+    p.add_argument("reports", help="directory of report YAML files")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--no-database", action="store_true", help="never run a report on its database, as `yamlboard check` does")
+
     p = sub.add_parser("dbt", help="draft a report file per model of a dbt manifest.json (dbt is not needed)")
     p.add_argument("manifest", help="the manifest.json dbt writes in target/")
     p.add_argument("out", help="directory to write the report files into; none is overwritten")
@@ -1578,6 +1608,8 @@ def _main(argv: list[str]) -> int:
         return _test(args, params)
     if args.command == "schema":
         return _schema(args)
+    if args.command == "mcp":
+        return _mcp(args)
     if args.command == "dbt":
         return _dbt(args)
     if args.command == "import":

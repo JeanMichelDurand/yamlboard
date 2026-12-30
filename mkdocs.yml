@@ -78,6 +78,7 @@ nav:
       - Start a project: how-to/new-project.md
       - Import from Metabase or Redash: how-to/import.md
       - Write reports with an AI assistant: how-to/ai-assistants.md
+      - MCP server for assistants: how-to/mcp.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md

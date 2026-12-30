@@ -103,21 +103,29 @@ def _twice(text: str) -> Iterator[Said]:
 def report_problems(paths: Iterable[str]) -> Iterator[tuple[str, str]]:
     """The unknown keys of each report file, with its path. A file that is no report says nothing here: it did not load."""
     schema = report_schema.build()
-    known = {**schema, "properties": schema["properties"] | {k: {} for k in report_schema._INTERNAL}}  # `filename` in older files
     for path in paths:
         try:
             text = Path(path).read_text(encoding="utf-8")
-            data = yaml_text.load(text)
-        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError):
             continue
-        if isinstance(data, dict) and "sql" in data:
-            data = {k: v for k, v in data.items() if not str(k).startswith(OWN)}
-            if isinstance(data.get("options"), dict):  # the older format's own key, which never did anything here
-                data["options"] = {k: v for k, v in data["options"].items() if k != "viewType"}
-            wrong = [Said(w, (w.partition(" ")[0],)) for w in region.misplaced(data, path)]
-            data = {k: v for k, v in data.items() if k not in region.ONLY_HERE}
-            for said in (*wrong, *unknown_keys(data, known, schema.get("$defs", {})), *_twice(text)):
-                yield path, under(f"{path}: ", said)
+        yield from ((path, under(f"{path}: ", said)) for said in text_problems(text, path, schema))
+
+
+def text_problems(text: str, path: str, schema: Mapping[str, Any] | None = None) -> Iterator[Said]:
+    """The unknown keys of the text of a report, that of ``path``, and those written twice. ``schema``: the reports', once built."""
+    try:
+        data = yaml_text.load(text)
+    except yaml.YAMLError:
+        return
+    if isinstance(data, dict) and "sql" in data:
+        schema = schema or report_schema.build()
+        known = {**schema, "properties": schema["properties"] | {k: {} for k in report_schema._INTERNAL}}  # `filename` in older files
+        data = {k: v for k, v in data.items() if not str(k).startswith(OWN)}
+        if isinstance(data.get("options"), dict):  # the older format's own key, which never did anything here
+            data["options"] = {k: v for k, v in data["options"].items() if k != "viewType"}
+        wrong = [Said(w, (w.partition(" ")[0],)) for w in region.misplaced(data, path)]
+        data = {k: v for k, v in data.items() if k not in region.ONLY_HERE}
+        yield from (*wrong, *unknown_keys(data, known, schema.get("$defs", {})), *_twice(text))
 
 
 def missing_texts(reports: Iterable[Report]) -> list[tuple[str, str]]:
