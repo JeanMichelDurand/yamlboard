@@ -375,3 +375,94 @@ def test_the_reports_on_servicenow(servicenow):
     assert {r["key"] for r in rows("support_unanswered", servicenow)} == {"INC2", "INC3"}
     looks = {r["what"] for r in rows("work_check", servicenow) if r["verdict"] == "Look"}
     assert looks == {'Priority "1 - Critical" without a target', 'Priority "3 - Moderate" without a target'}
+
+
+# --- Jira ----------------------------------------------------------------------------------------------------------
+
+STATUSES = {"1": ("À faire", "new"), "3": ("En cours", "indeterminate"), "4": ("Revue", "indeterminate"), "5": ("Fini", "done")}
+
+
+def jira_time(**kw) -> str:
+    """As Jira writes a time: in the account's zone, without a colon in it."""
+    return ago(**kw).astimezone(timezone(timedelta(hours=1))).strftime("%Y-%m-%dT%H:%M:%S.000%z")
+
+
+def jira_issue(n, status, moves=(), *, total=None, **fields) -> dict:
+    """``moves``: (days ago, from, to). ``total``: the changes that Jira counts, when it gives fewer."""
+    histories = [{"id": str(i), "created": jira_time(days=days), "items": [{"field": "assignee", "from": None, "to": "x"},
+                  {"field": "status", "from": a, "fromString": STATUSES[a][0], "to": b, "toString": STATUSES[b][0]}]}
+                 for i, (days, a, b) in enumerate(moves)]
+    name, category = STATUSES[status]
+    return {"id": str(100 + n), "key": f"WEB-{n}", "changelog": {"startAt": 0, "total": total or len(histories), "histories": histories},
+            "fields": {"summary": f"Issue {n}", "status": {"name": name, "statusCategory": {"key": category}}, "project": {"name": "Website"},
+                       "issuetype": {"name": "Story"}, "priority": {"name": "High"}, "assignee": {"displayName": "Ana"},
+                       "reporter": {"displayName": "Eva"}, "created": jira_time(days=20), "resolutiondate": None, "duedate": None,
+                       "timeoriginalestimate": None, "timespent": None, "customfield_10001": None, **fields}}
+
+
+@pytest.fixture(params=["cloud", "data center"])
+def jira(request, server, tmp_path, monkeypatch):  # noqa: F811
+    """The pack on a stand-in for Jira's API, two issues a page, paged as Cloud does or as Data Center."""
+    issues = [
+        jira_issue(1, "5", [(18, "1", "3"), (15, "3", "4"), (12, "4", "5"), (11, "5", "3"), (8, "3", "5")], resolutiondate=jira_time(days=8),
+                   timeoriginalestimate=36000, timespent=45000, duedate=ago(days=9).date().isoformat(),
+                   customfield_10001={"name": "Web"}, customfield_10015=ago(days=19).date().isoformat(),
+                   customfield_99999={"completedCycles": [{"stopTime": {"epochMillis": int(ago(days=20, hours=-2).timestamp() * 1000)}}]}),
+        jira_issue(2, "4", [(5, "1", "4")], parent={"id": "101"}), jira_issue(3, "1", assignee=None, priority=None),
+        jira_issue(4, "5", [(6, "1", "3"), (4, "3", "5")]),                                    # done, without a resolution
+        jira_issue(5, "5", [(2, "3", "5")], total=140, resolutiondate=jira_time(days=2))]      # its history is cut short
+    cloud = request.param == "cloud"
+
+    def answer(call):
+        if call.path == "/rest/api/2/status":
+            return 200, {}, [{"id": k, "name": n, "statusCategory": {"id": 1, "key": c}} for k, (n, c) in STATUSES.items()]
+        assert call.path == ("/rest/api/2/search/jql" if cloud else "/rest/api/2/search")
+        assert call.query["jql"].startswith("project in (WEB, SUP) AND ") and call.query["expand"] == "changelog"
+        assert call.headers["Authorization"].startswith("Basic " if cloud else "Bearer ")
+        first = int(call.query.get("nextPageToken", "t0")[1:]) if cloud else int(call.query["startAt"])
+        page = {"issues": issues[first:first + 2]}
+        if cloud:
+            return 200, {}, page | ({"nextPageToken": f"t{first + 2}", "isLast": False} if first + 2 < len(issues) else {"isLast": True})
+        return 200, {}, page | {"startAt": first, "maxResults": 2, "total": len(issues)}
+
+    server.answer = answer
+    monkeypatch.setenv("JIRA_EMAIL", "reader@example.com")
+    monkeypatch.setenv("JIRA_TOKEN", "a-token-of-the-tests")
+    out = pack(tmp_path, "jira")
+    ds, shared = out / "datasources.yml", out / "snippets" / "sources.yml"
+    address, wanted = ds.read_text("utf-8"), shared.read_text("utf-8")
+    if not cloud:  # what the two files say to change
+        address = re.sub(r"(?m)^# ?(?=jira:|  )", "", address[address.index("# jira:\n"):])
+        wanted = wanted.replace("/rest/api/2/search/jql          # Data Center: /rest/api/2/search", "/rest/api/2/search")
+        wanted = re.sub(r"(?m)^      maxResults: 100 .*\n", "", wanted)
+        wanted = re.sub(r"(?m)^    paging: .*\n    # Data Center: (paging: .*)$", r"    \1", wanted).replace("size: 100", "size: 2")
+    ds.write_text(re.sub(r"https://[a-z.]+", server.address, address), "utf-8")
+    shared.write_text(wanted, "utf-8")
+    return out
+
+
+def test_jira_gives_the_model(jira):
+    assert model(jira) == model(EXAMPLES / "work")
+    found = tickets(jira)
+    assert {k: t["status_group"] for k, t in found.items()} == {   # by category, whatever the language
+        "WEB-1": "Done", "WEB-2": "In progress", "WEB-3": "To do", "WEB-4": "Done", "WEB-5": "Done"}
+    one = found["WEB-1"]
+    assert (one["estimate_hours"], one["spent_hours"], one["team"], one["priority"]) == (10, 12.5, "Web", "High")
+    assert str(one["created"])[:19] == kept(days=20) and str(one["start"])[:10] == ago(days=19).date().isoformat()
+    assert str(found["WEB-4"]["resolved"])[:19] == kept(days=4) and found["WEB-2"]["parent"] == "101"
+
+
+def test_the_reports_on_jira(jira):
+    # WEB-1: 18 to 8 days ago; WEB-4: 6 to 4. WEB-5, whose history is cut short, has no cycle time rather than a wrong one
+    assert {r["team"]: (r["tickets"], r["not_known"], r["median_days"]) for r in rows("work_cycle_time", jira)} == {
+        "Web": (1, 0, 10.0), "None": (1, 1, 2.0)}
+    assert by(rows("support_reopened", jira), "key", value="times_reopened") == {"WEB-1": 1, "WEB-4": 0}
+    assert by(rows("work_time", jira), "key", value="logged_estimated") == {"WEB-1": 12.5}
+    assert [r["answer_median"] for r in rows("support_times", jira) if r["answered"]] == [2.0]
+
+
+def test_a_history_that_jira_cut_short_fails_the_tests(jira, capsys):
+    assert [(r["key"], r["changes"], r["given"]) for r in rows("jira_history", jira)] == [("WEB-5", 140, 1)]
+    assert cli.main(["test", str(jira)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL   jira_history" in out and out.count("FAIL") == 1

@@ -67,7 +67,8 @@ An optional column stays in the `SELECT`, as NULL: `cast(null as date) as due`.
 
 An adapter is a `datasources.yml` and a `snippets/` folder that turn one tool's data into the model.
 [`examples/work-adapters`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/work-adapters) has one for
-[a SQL database](#a-sql-database), one for [GitHub](#github) and one for [ServiceNow](#servicenow). Copy it over the pack's:
+[a SQL database](#a-sql-database), one for [GitHub](#github), one for
+[ServiceNow](#servicenow) and one for [Jira](#jira). Copy it over the pack's:
 
 ```bash
 cp -r examples/work my-reports
@@ -136,6 +137,41 @@ The adapter `servicenow` reads the incidents through the Table API. Sign in as [
 
 [metric]: https://docs.servicenow.com/bundle/washingtondc-platform-administration/page/use/reporting/concept/c_MetricInstance.html
 [days]: https://servicenow.github.io/sdk/guides/encoded-query-guide
+
+### Jira
+
+The adapter `jira` reads the issues of Jira Cloud or Jira Data Center through the REST API, never through Jira's database, where
+an issue is spread over many tables. As it stands, it is for Cloud.
+
+1. **Sign in**, in `datasources.yml`: on Cloud, the email of an account that only reads and an API token; on Data Center, a personal
+   access token. The lines for Data Center are there, as comments.
+2. **Your projects**, in `jql` of `sources.yml`. Keep the rest of it: open issues, and those changed in the last 180 days.
+3. **On Data Center**, change `path` and `paging` and delete `maxResults`, as the comments beside them say. Nothing else differs.
+4. **Your custom fields.** A field such as *Team* has another number on each site, so three lines of `sources.yml` hold them, and the list
+   `fields` of the query names them again. To find a number, ask Jira for its fields, and look for the name you see on the screen:
+
+   ```bash
+   curl -s -u "$JIRA_EMAIL:$JIRA_TOKEN" https://example.atlassian.net/rest/api/2/field | jq -r '.[] | [.id, .name] | @tsv'
+   ```
+
+   On Data Center, `-H "Authorization: Bearer $JIRA_TOKEN"` in place of `-u`. A field you do not have: leave the line, its column is empty.
+5. **Your priorities**, in `targets.sql`.
+
+- **Statuses**: Jira puts each one in a category, to do, in progress or done, which the adapter reads. Correct one in `status_group.sql`.
+- **First answer**: *Time to first response*, of Jira Service Management. Without it, it is empty.
+- **History**: it comes inside each issue. Users report that Cloud gives only a part of a long one. An issue whose history is cut short
+  has **no cycle time rather than a wrong one**: *Jira: history cut short* lists these issues, and `yamlboard test` fails while there is
+  one. If you accept them, delete `jira_history.yml`.
+- **Time logged**: the total of each issue. Jira gives the entries issue by issue, which yamlboard does not ask.
+- **Requests**: with 100 issues a page, 5,000 issues are 51 requests for all the reports, kept an hour. Jira may give fewer a page.
+  yamlboard stops at 200 pages: `max_pages` in `paging` moves that limit.
+
+!!! warning
+    **This has never run on a real Jira**, Cloud or Data Center. It was tested on made-up answers of both kinds. Atlassian's
+    documentation could not be read from where it was written. From search extracts: the search of Cloud, `search/jql`, and its paging by
+    token; the paging of Data Center, and its limit of rows a page, which an administrator sets. From memory: everything else, among it
+    the shape of the history, the categories of statuses, the fields *Team* and *Start date* of Cloud, that of the first response, and
+    the 100 issues a page. Compare the count of *Check of the model* with the same `jql` typed in Jira before you rely on a report.
 
 ### My tool is not in the list
 

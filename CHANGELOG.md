@@ -4,7 +4,7 @@
 
 ### Added
 - **Reports for projects and support on more tools.** `examples/work-adapters` gains the SQL of Oracle and MySQL,
-  and ServiceNow, **never run on a real instance**.
+  ServiceNow, and Jira Cloud and Data Center, these last two **never run on a real instance**.
   `docs/how-to/work-pack-adapter.md` says, for any other schema, which questions to ask and how to check each step.
 - A request to an API can keep to the last days: `dates: {since: today-180d}`, then `:since` where it goes. See
   `docs/how-to/rest-api.md`.
