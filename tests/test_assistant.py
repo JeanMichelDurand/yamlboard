@@ -61,8 +61,11 @@ def test_every_page_is_named_by_skill_md():
     assert {n for n in FILES if n != "SKILL.md"} <= set(re.findall(r"\]\((references/[a-z-]+\.md)", FILES["SKILL.md"]))
 
 
-def test_no_page_names_an_importer_as_available():
-    assert "There is no command to import" in FILES["references/migrate.md"] and "## Importers" in FILES["references/migrate.md"]
+def test_the_importers_are_said_with_their_limits():
+    said = FILES["references/migrate.md"].split("## Importers")[1]
+    assert "yamlboard import metabase" in said and "yamlboard import redash" in said
+    for limit in ("no `rights`", "API key", "It imports no chart, dashboard, alert or permission", "not tried on the export"):
+        assert limit in " ".join(said.split()), limit
 
 
 # --- what it says exists ---------------------------------------------------------------------------------------------

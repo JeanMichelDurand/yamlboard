@@ -132,7 +132,29 @@ person the difference and let them say which is right.
 
 ## Importers
 
-There is no command to import from another BI tool in the version this page was written for. Look at `yamlboard --help`: if a later
-version lists one for the old tool, use it for a first draft, then follow the steps above for the merge, the rights and the figures.
+For the SQL questions of Metabase and Redash, `yamlboard import` writes the first drafts. It reads files that the person exported. It
+never connects to the old tool, and overwrites nothing.
+
+```bash
+yamlboard import metabase cards.json --out reports
+yamlboard import redash queries.json --out reports
+```
+
+- `--datasource NAME` names the connection of the drafts, `--database ID=NAME` the one for a database of the old tool (repeat it).
+- `--run` runs each query on the database to name and type its columns. A `select *` needs it. Use a read-only account.
+- How to export the files: [Import from Metabase or Redash](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/import/).
+
+**A draft is the old question, not the report you want.** `{{variable}}` is already a bound `:variable`; a default that is a whole number
+gives `type: integer`, else `number`: check it. All the rest of this page is still to do: undo the aggregation, merge, name the columns,
+choose what readers may do, compare the figures.
+
+- **It lists what it did not convert, with the reason**: questions built with clicks, `[[ ]]` clauses, field filters, snippets, a variable
+  inside a longer text or in the place of a name, and all that is not one `select`. Copy that list into `migration.md`, and write these
+  by hand.
+- **It imports no chart, dashboard, alert or permission.** The drafts have no `rights`: everyone on the board sees them. Set the rights
+  before you put them in a folder that a board serves.
+- **The exported files are sensitive**: they hold the SQL, and for Redash an API key per query. Keep them out of git, do not print them,
+  and ask the person to delete them afterwards.
+- It was not tried on the export of a running server. Read each draft beside its question.
 
 For a dbt project, `yamlboard dbt target/manifest.json reports` drafts one report per model.
