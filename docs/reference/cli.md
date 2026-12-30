@@ -1,6 +1,6 @@
 ---
 title: "Command line"
-description: "The yamlboard commands: init, assistant, import, validate, check, sql, dbt, schema, run, dev, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: init, assistant, import, validate, check, sql, dbt, schema, run, dev, theme, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -23,6 +23,8 @@ yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
               [--theme FILE] [--language en|fr|auto] [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
+# every component and chart in a folder's theme, with its contrasts
+yamlboard theme FOLDER [--theme FILE]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR] [--charts ENGINE]
 yamlboard schema [-o FILE]
 yamlboard fetch [HOST...] --path DIR [--pattern GLOB] [--from T --to T | --last D | --all]

@@ -81,6 +81,17 @@ close to one of them; with seven split values or more, the furthest there is lef
 
 A map's colour scale is `scale`, its low end and its high end; without it, the maps keep yamlboard's.
 
+## See it before your readers do
+
+```bash
+yamlboard theme reports/
+```
+
+opens a page of every control, message, table and chart in your theme, with both chart engines when Plotly is installed,
+and the list of its contrasts, those too low first. The data are made up and no database is opened. It listens on this
+machine only. With two sides, the page's menu (⋮) shows the other one. Restart it to see a change of the file. The list also
+names yamlboard's own pale colours, which `run` leaves out.
+
 ## Contrast
 
 `yamlboard run` and `yamlboard validate` warn about a colour that is hard to read, and go on:

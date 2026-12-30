@@ -568,36 +568,64 @@ def on_primary(primary: str) -> str:
     return "#ffffff" if contrast("#ffffff", primary) >= 4.5 else "#0b0b0b"
 
 
-def warnings(theme: Theme) -> list[str]:
-    """Each contrast under WCAG 2.2 AA's minimum: 4.5 for a text (1.4.3), 3 for a chart's mark (1.4.11). A chart colour
-    of yamlboard's that is under it on yamlboard's own background too is not named."""
+class Check(NamedTuple):
+    """A contrast of the theme: ``what``, in ``color``, over ``behind``."""
+
+    mode: str
+    what: str
+    color: str
+    where: str  # what is behind, as the reader knows it: "panels #EEF3F8"
+    behind: str
+    ratio: float
+    least: float  # WCAG 2.2 AA's minimum
+
+    @property
+    def low(self) -> bool:
+        return self.ratio < self.least
+
+    @property
+    def shown(self) -> str:
+        """The ratio, never rounded up to the minimum it misses."""
+        return f"{math.floor(self.ratio * 100) / 100:.2f}"
+
+
+def checks(theme: Theme) -> list[Check]:
+    """Every contrast of the theme that is checked: 4.5 for a text (WCAG 1.4.3), 3 for a chart's mark (1.4.11)."""
     out = []
     for mode, side in theme.sides.items():
         page = theme.page(mode)
 
-        def low(what: str, color: str, where: str, behind: str, least: float, mode: str = mode) -> None:
-            if (ratio := contrast(color, behind)) < least:
-                out.append(f"{mode}: {what} on {where} has a contrast of {math.floor(ratio * 100) / 100:.2f}, under {least:g}")
+        def add(what: str, color: str, where: str, behind: str, least: float, mode: str = mode) -> None:
+            out.append(Check(mode, what, color, where, behind, contrast(color, behind), least))
 
         for where in ("background", "panels"):
             behind, name = page[where], f"{where} {page[where]}"
-            low(f"text {page['text']}", page["text"], name, behind, 4.5)
-            if contrast(page["text"], behind) >= 4.5:  # captions and hints, at 60% opacity (Streamlit 1.64.0)
-                low(f"text {page['text']} of the captions, drawn at 60%,", _over(page["text"], 0.6, behind), name, behind, 4.5)
+            add(f"text {page['text']}", page["text"], name, behind, 4.5)
+            # captions and hints, at 60% opacity (Streamlit 1.64.0)
+            add(f"text {page['text']} of the captions, drawn at 60%,", _over(page["text"], 0.6, behind), name, behind, 4.5)
             # A choice selected is written in the primary colour on a tenth of it (Streamlit 1.64.0).
-            low(f"primary {page['primary']}, which a selected choice is written in,", page["primary"], name,
+            add(f"primary {page['primary']}, which a selected choice is written in,", page["primary"], name,
                 _over(page["primary"], 0.1, behind), 4.5)
             for state, c in side.states:  # each is written on a tint of itself (Streamlit 1.64.0, in Chromium)
                 if c:
-                    low(f"{state} {c}, which a message is written in,", c, name, _over(c, 0.1 if mode == LIGHT else 0.2, behind), 4.5)
-            low(f"the links' {LINKS[mode]}", LINKS[mode], name, behind, 4.5)
+                    add(f"{state} {c}, which a message is written in,", c, name, _over(c, 0.1 if mode == LIGHT else 0.2, behind), 4.5)
+            add(f"the links' {LINKS[mode]}", LINKS[mode], name, behind, 4.5)
         for c in theme.series(mode):
-            if c in side.charts or contrast(c, PAGE[mode]["background"]) >= 3:
-                low(f"chart colour {c}", c, f"background {page['background']}", page["background"], 3)
-        if side.scale and contrast(*side.scale) < 3:
-            out.append(f"{mode}: the scale's ends {side.scale[0]} and {side.scale[1]} have a contrast of "
-                       f"{math.floor(contrast(*side.scale) * 100) / 100:.2f}, under 3: a low value looks like a high one")
+            add(f"chart colour {c}", c, f"background {page['background']}", page["background"], 3)
+        if side.scale:
+            add(f"the scale's low end {side.scale[0]}", side.scale[0], f"its high end {side.scale[1]}", side.scale[1], 3)
     return out
+
+
+def warnings(theme: Theme) -> list[str]:
+    """Each of the ``checks`` under its minimum. Not named: the captions of a text that is itself too low, and a chart
+    colour of yamlboard's that is under it on yamlboard's own background too."""
+    low = [c for c in checks(theme) if c.low]
+    texts = {(c.mode, c.where) for c in low if c.what == f"text {c.color}"}
+    return [f"{c.mode}: {c.what} on {c.where} has a contrast of {c.shown}, under {c.least:g}" for c in low
+            if not ("captions" in c.what and (c.mode, c.where) in texts)
+            and not (c.what.startswith("chart colour") and c.color not in theme.sides[c.mode].charts
+                     and contrast(c.color, PAGE[c.mode]["background"]) < 3)]
 
 
 # --- what the board reads ---------------------------------------------------------------------------------------

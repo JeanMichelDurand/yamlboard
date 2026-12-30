@@ -641,7 +641,7 @@ def test_a_wrong_new_key_says_what_is_wrong(full, text, why):
 
 def test_the_new_colours_are_checked(full):
     said = theme.warnings(theme.load(full("light: {states: {good: '#86EFAC'}, scale: ['#dddddd', '#cccccc']}")))
-    assert any("good #86efac" in w for w in said) and any("the scale's ends #dddddd and #cccccc" in w for w in said)
+    assert any("good #86efac" in w for w in said) and any("the scale's low end #dddddd on its high end #cccccc" in w for w in said)
     # On dark the tint is twice as strong: a red that reads on a tenth of itself does not on a fifth.
     assert any("bad #ff4d4d" in w for w in theme.warnings(theme.load(full("dark: {states: {bad: '#FF4D4D'}}"))))
     assert not [w for w in theme.warnings(theme.load(full(FULL))) if "scale" in w or "message" in w]

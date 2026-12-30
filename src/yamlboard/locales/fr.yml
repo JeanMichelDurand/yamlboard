@@ -410,7 +410,6 @@
 "Start": "Début"
 "The dashed line is now ({time} UTC).": "La ligne en tirets marque l'instant présent ({time} UTC)."
 "d": "j"
-"dark: low, light: high": "foncé : bas, clair : élevé"
 "no end yet": "pas encore de fin"
 "{n} day": "{n} jour"
 "{n} days": "{n} jours"
@@ -784,7 +783,6 @@
 "Leave full screen": "Quitter le plein écran"
 "Leave out the periods the result holds only part of: today, the first day of a period that starts at noon, a first or last period the data covers less than all the others (data from 14:00 on the first day, from midnight on the others). A partial period is lower for want of time, not of activity.": "Laisser de côté les périodes dont le résultat n'a qu'une partie : aujourd'hui, le premier jour d'une période qui commence à midi, une première ou une dernière période que les données couvrent moins que toutes les autres (des données à partir de 14:00 le premier jour, de minuit les autres). Une période incomplète est plus basse faute de temps, pas d'activité."
 "Left out of the link, not valid for this report:": "Laissé de côté dans le lien, non valable pour ce rapport :"
-"light: low, dark: high": "clair : bas, foncé : élevé"
 "Loading the sources…": "Chargement des sources…"
 "Loading values…": "Chargement des valeurs…"
 "Log scale": "Échelle logarithmique"
@@ -961,6 +959,10 @@
 "The board's storage is busy: try again.": "Le stockage du site est occupé : réessayez."
 "The board's storage is getting ready: try again.": "Le stockage du site se prépare : réessayez."
 "This cannot be kept.": "Ceci ne peut pas être conservé."
+
+# theme.py
+"dark: low, light: high": "foncé : bas, clair : élevé"
+"light: low, dark: high": "clair : bas, foncé : élevé"
 
 # times.py
 "Last 3 months": "3 derniers mois"

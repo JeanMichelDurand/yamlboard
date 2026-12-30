@@ -908,6 +908,20 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     return _streamlit("dev.py", env, extra, args.log_dir, "yamlboard-dev.log")
 
 
+def _theme_check(args: argparse.Namespace, extra: list[str]) -> int:
+    """A page of every component in the theme, on made-up data: it opens no database, and this machine alone reaches it
+    unless told otherwise."""
+    env = dict(os.environ)
+    if _address(extra) is None:
+        env["STREAMLIT_SERVER_ADDRESS"] = "localhost"
+    _theme(env, args)
+    if THEME_VAR not in env:
+        print(f"yamlboard: no {THEME_FILES[0]} in {args.reports}: these are yamlboard's own colours", file=sys.stderr)
+    env[chart_engine.VAR] = chart_engine.VEGA  # the page draws Plotly's beside
+    env.setdefault("STREAMLIT_CLIENT_TOOLBAR_MODE", "viewer")
+    return _streamlit("theme_check.py", env, extra, logs.STDOUT, "")
+
+
 def _default_gallery() -> str | None:
     """``examples/gallery`` of the folder yamlboard runs in (the repository's, when it builds the site), if any."""
     return "examples/gallery" if (Path("examples/gallery") / "index.json").is_file() else None
@@ -1275,6 +1289,11 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--charts", choices=chart_engine.ENGINES, help="the engine that draws the charts (default: "
                    "$YAMLBOARD_CHARTS, else vega)")
 
+    p = sub.add_parser("theme", help="open a page of every component and chart in a folder's theme, with its contrasts, on "
+                       "made-up data (extra args go to streamlit)")
+    p.add_argument("reports", metavar="folder", help="the folder of the theme.yml")
+    p.add_argument("--theme", metavar="FILE", help="another theme file (default: $YAMLBOARD_THEME, else the folder's)")
+
     p = sub.add_parser("lite", help="write yamlboard lite, the dev app's file side as a static site run in the browser")
     p.add_argument("out", help="directory to write the site into (its app/ is replaced)")
     p.add_argument("--url", help="where the site is published (https://host/path/): adds a canonical link, sitemap.xml "
@@ -1350,6 +1369,8 @@ def _main(argv: list[str]) -> int:
         return _run(args, extra)
     if args.command == "dev":
         return _dev(args, extra)
+    if args.command == "theme":
+        return _theme_check(args, extra)
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.command in ("validate", "check", "test") and Path(args.reports).is_file():
