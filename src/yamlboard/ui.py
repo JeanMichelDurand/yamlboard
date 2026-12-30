@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import weakref
+from collections.abc import Callable
+from typing import Any
+
 import streamlit as st
 
 from yamlboard import theme
@@ -36,6 +40,38 @@ def icon(name: str, label: str, count: int = 0) -> str:
     """The label of a button that shows the Material icon ``name`` and, when there is one, a ``count``: ``label`` is
     what a screen reader calls it."""
     return f":material/{name}:{f' {count}' if count else ''} *{label}*"
+
+
+FILES = "yb:files"  # in the session: a page's report or dashboard, and what builds each of its downloads (``_File``), last run first
+
+
+class _File:
+    """What builds a download, owned by the reader's session. Streamlit 1.64 keeps the function of a deferred download
+    once its reader has left, and one that holds the session keeps it for ever (through its file watcher): given
+    ``on_click``, it keeps neither the session nor the result's rows."""
+
+    build: Callable[[], Any]
+
+    def on_click(self) -> Callable[[], Any]:
+        held = weakref.ref(self)
+
+        def content() -> Any:
+            if (file := held()) is None:
+                raise RuntimeError("this download's session has ended")
+            return file.build()
+
+        return content
+
+
+def on_click(shown: str, name: str, build: Callable[[], Any]) -> Callable[[], Any]:
+    """What to give Streamlit for a download built on a click. ``shown``: the report or the dashboard of the page, whose
+    ``name`` tells this download from its others."""
+    if st.session_state.get(FILES, ("",))[0] != shown:  # another one's results are let go
+        st.session_state[FILES] = (shown, {})
+    file, files = _File(), st.session_state[FILES][1]
+    file.build = build
+    files[name] = (file, *files.get(name, ())[:1])  # and the run before's: its button may be clicked until this one shows
+    return file.on_click()
 
 
 def logo(image: str) -> None:

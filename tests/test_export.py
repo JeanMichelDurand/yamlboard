@@ -21,7 +21,7 @@ from yamlboard.engine import DB_ERRORS, engine_for, run
 
 
 def test_formats():
-    assert export.formats([]) == ["CSV", "JSON", "XLSX"]
+    assert export.formats([]) == ["CSV", "JSON", "XLSX", "HTML"]
     assert export.formats(["json", "Excel"]) == ["JSON", "XLSX"]
     assert export.formats(["CSV", "PDF"]) == ["CSV"]          # not a format yamlboard writes
 

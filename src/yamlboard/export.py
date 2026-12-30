@@ -1,4 +1,4 @@
-"""Result downloads: CSV, JSON and Excel (``.xlsx``)."""
+"""Result downloads: CSV, JSON and Excel (``.xlsx``). An HTML file holds a chart too: ``html_report`` writes it."""
 
 from __future__ import annotations
 
@@ -11,12 +11,13 @@ from decimal import Decimal
 import pandas as pd
 
 from yamlboard import times
+from yamlboard.i18n import mark
 
-FORMATS = ("CSV", "JSON", "XLSX")
+FORMATS = ("CSV", "JSON", "XLSX", "HTML")
 _ALIASES = {"EXCEL": "XLSX", "XLS": "XLSX"}
-LABELS = {"CSV": "CSV", "JSON": "JSON", "XLSX": "Excel"}
+LABELS = {"CSV": "CSV", "JSON": "JSON", "XLSX": "Excel", "HTML": mark("HTML page")}
 MIME = {"CSV": "text/csv", "JSON": "application/json",
-        "XLSX": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+        "XLSX": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "HTML": "text/html"}
 
 
 def formats(declared: Iterable[str]) -> list[str]:
@@ -77,7 +78,7 @@ def to_xlsx(df: pd.DataFrame, sheet: str = "data") -> bytes:
 
 
 def render(df: pd.DataFrame, fmt: str, sheet: str = "data") -> str | bytes:
-    """The file content of ``df`` in ``fmt`` (one of ``FORMATS``)."""
+    """The file content of ``df`` in ``fmt`` (one of ``FORMATS`` but HTML)."""
     if fmt == "XLSX":
         return to_xlsx(df, sheet)
     df = times.for_export(df)

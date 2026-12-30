@@ -15,7 +15,8 @@ site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, D
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10, 3.13 and 3.14)
 uv run pytest -n 4                        # ~90 s, DuckDB and SQLite, in 4 processes (no -n for a few tests); tests marked db("postgres"…) skip without their URL
-                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _CLICKHOUSE_URL, _TRINO_URL, _SNOWFLAKE_URL: docs/development.md)
+                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _CLICKHOUSE_URL, _TRINO_URL, _SNOWFLAKE_URL, _NEO4J_URL,
+                                          # _ARANGODB_URL: docs/development.md)
 uvx ruff@0.16.10 check src tests packaging examples   # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
@@ -42,10 +43,13 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/sources.py` | Reports with `sources:`: loads each one's rows, typed and limited, into the DuckDB that joins them; `engine_at(query.place(…))` is how a page or a command gets its engine (`docs/design/sources.md`); server-only |
 | `src/yamlboard/rest.py` | The HTTP client of API datasources (`api:` in `datasources.yml`, a source's `request:`): sign-in, values encoded in the request, paging, limits, secrets kept out of errors. Knows nothing of reports; standard library only |
 | `src/yamlboard/flux.py` | InfluxDB 2 for `rest.py`: a Flux query's values as syntax-tree literals (never text), and annotated CSV as rows |
+| `src/yamlboard/neo4j.py` | What a `cypher` request sends to Neo4j's Query API and how its typed answer becomes rows; `rest.py` calls it. Pure |
+| `src/yamlboard/arangodb.py` | The same for an `aql` request: the read-only transaction, the batches; `rest._Pages._batches` runs them. Pure |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `gantt.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, Altair, a CCv2 table) |
 | `src/yamlboard/dashboard_editor.py`, `drafts.py` | The drag-and-drop editor of a dashboard's grid (a CCv2 component; browser tests: `YAMLBOARD_TEST_BROWSER=chromium`, the `browser` group); the dashboard being edited: opened, saved, sent from a report |
 | `src/yamlboard/kpi.py` | KPI cards (`chart: kpi`): the period before, its statement, the change; drawn by neither chart engine |
+| `src/yamlboard/html_file.py`, `html_report.py`, `html_dashboard.py`, `vega/` | The HTML export: the file (its escaping, its policy, its look: knows no report), a chart's figures as a card, a dashboard's page, and the library it carries. Every text goes through `_esc` or `_json`; server-only |
 | `src/yamlboard/links.py` | A field's `link`: the address of another report filtered on the row's values, or none when it would not filter on exactly them; what `validate` refuses |
 | `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build` and `gantt.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/chart_table.py` | The *Table* icon of a chart: its numbers as an HTML table, for a reader who does not see it. A button that shows an icon alone takes its label from `ui.icon(icon, name)` |
@@ -129,7 +133,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
   always reruns the page: the `rerun_fragment` fixture reruns a fragment alone.
 - A `download_button` data callable runs with no script context: `st.session_state` is empty there.
 - Streamlit keeps the function given to a `download_button` after its reader left, and all it closes over: give it
-  `report_view._File`'s. `tests/test_sessions.py` opens each page and counts the sessions left; a new page goes in its `PAGES`.
+  `ui.on_click`'s. `tests/test_sessions.py` opens each page and counts the sessions left; a new page goes in its `PAGES`.
 - A URL-bound selectbox puts its label in the address, not its value. AppTest clears a selectbox only with
   `select_index(0)` on a None option.
 - DuckDB reads `'\0'` as two characters; a NUL delimiter is `chr(0)`. `read_csv_auto` sniffs the file on every

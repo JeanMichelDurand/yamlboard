@@ -2562,6 +2562,30 @@
     "Request": {
       "additionalProperties": false,
       "description": "What a source asks of an API datasource. ``:name`` in ``path``, ``query``, ``body``, ``variables`` and ``params``\nis a report parameter's value, encoded; ``\\:`` is a colon.",
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "influx_sql": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "influx_sql"
+            ]
+          },
+          {
+            "properties": {
+              "flux": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "flux"
+            ]
+          }
+        ]
+      },
       "properties": {
         "path": {
           "default": "",
@@ -2647,19 +2671,6 @@
           "description": "A query in InfluxDB 3's SQL. Parameters go in `params`, never in its text, which names them `$name`; the address, the rows' path and the paging are yamlboard's to set",
           "title": "Influx Sql"
         },
-        "database": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The InfluxDB 3 database `influx_sql` reads",
-          "title": "Database"
-        },
         "flux": {
           "anyOf": [
             {
@@ -2686,20 +2697,51 @@
           "description": "The InfluxDB 2 organization `flux` runs in",
           "title": "Org"
         },
+        "cypher": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A Cypher query, sent to Neo4j's Query API, read-only. Parameters go in `params`, never in its text",
+          "title": "Cypher"
+        },
+        "aql": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An AQL query, sent to ArangoDB, read-only. Parameters go in `params`, never in its text",
+          "title": "Aql"
+        },
+        "database": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The database read: `influx_sql` needs it; without it, `cypher` reads `neo4j` and `aql` reads `_system`",
+          "title": "Database"
+        },
         "params": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
+          "additionalProperties": true,
           "default": {},
-          "description": "The values an InfluxDB query names, each used in it: `site: \":site\"` for `$site` in `influx_sql`, for `params.site` in `flux`. A list goes in `in ($site)`, or is an array in Flux. A parameter in `optional` is sent as NULL to `influx_sql` when the reader gives none; `flux` takes none",
-          "propertyNames": {
-            "pattern": "^(?!.*__)[A-Za-z_][A-Za-z0-9_]*$"
-          },
+          "description": "The values the query names, each used in it, and no other: `site: \":site\"` for `$site` in `influx_sql` and `cypher`, for `@site` in `aql`, for `params.site` in `flux`. A list goes in `in ($site)` in `influx_sql`, and is a list in the others. A parameter in `optional` is sent as NULL when the reader gives none; `flux` takes none",
           "title": "Params",
           "type": "object"
         },
@@ -2832,6 +2874,23 @@
           "default": null,
           "description": "How the next pages are asked for: `type: offset`, `page`, `next_link`, `link_header` or `cursor`. Without it, one request",
           "title": "Paging"
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            "propertyNames": {
+              "pattern": "^(?!.*__)[A-Za-z_][A-Za-z0-9_]*$"
+            }
+          }
         }
       },
       "title": "Request",
@@ -3011,7 +3070,7 @@
             }
           ],
           "default": null,
-          "description": "What to ask of a REST or GraphQL API, or of InfluxDB, in place of `sql`"
+          "description": "What to ask of a REST or GraphQL API, of InfluxDB, of Neo4j or of ArangoDB, in place of `sql`"
         },
         "types": {
           "anyOf": [
@@ -4075,7 +4134,7 @@
     },
     "formats": {
       "default": [],
-      "description": "The downloads offered: CSV, JSON, XLSX (or Excel); none: all three",
+      "description": "The downloads offered: CSV, JSON, XLSX (or Excel), HTML (one file with the chart and its numbers); none: all",
       "items": {
         "type": "string"
       },

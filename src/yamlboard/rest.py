@@ -7,7 +7,8 @@ without a word, is refused: a parameter with no value, a page that is missing, a
 
 The standard library's HTTP client does the calls (``urllib``, which also follows the machine's proxy settings): no
 HTTP package is a dependency of yamlboard, and one connection a page is enough here. Imports nothing of yamlboard but
-``flux``, InfluxDB 2's language, so that ``schema`` and ``engine`` can import it.
+``refs``, ``flux``, InfluxDB 2's language, and ``neo4j`` and ``arangodb`` (what a ``cypher`` or an ``aql`` request sends
+and gets), so that ``schema`` and ``engine`` can import it.
 """
 
 from __future__ import annotations
@@ -29,20 +30,23 @@ import unicodedata
 import urllib.error
 import urllib.request
 import zlib
-from collections.abc import Container, Iterable, Iterator, Mapping
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping
+from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from functools import lru_cache, partial
 from html.entities import codepoint2name
 from http.client import HTTPConnection, HTTPException, HTTPResponse
-from typing import Annotated, Any, Literal, NamedTuple
+from itertools import islice
+from types import ModuleType
+from typing import Annotated, Any, Literal, NamedTuple, TypeVar
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlencode, urljoin, urlsplit
 
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator, model_validator
 from pydantic import Field as F
 
-from yamlboard import flux, refs
+from yamlboard import arangodb, flux, neo4j, refs
 
 log = logging.getLogger("yamlboard")
 
@@ -68,7 +72,10 @@ _ERROR_BYTES = 65_536  # of a refused request's answer, read for its reason
 _TOKEN_BYTES = 1_048_576
 _TOKEN_LIFE = 300  # seconds a token is kept when its answer has no expires_in
 _REASON_MAX = 200  # characters of an API's own message in an error
+_WARNINGS = 5  # of a server's own on one statement, noted
+_FAREWELL = 5  # seconds to let go of what the server holds for a request, even after its own time is over
 
+_T = TypeVar("_T")
 _sleep = time.sleep  # replaced by the tests
 
 _ENV = refs.REF
@@ -76,6 +83,7 @@ _ENV = refs.REF
 _SQL_PARAM = re.compile(r"""(?<!\w)[eE]'(?:[^'\\]|\\.|'')*'|'[^']*'|"[^"]*"|`[^`]*`|\$\$.*?\$\$|--[^\n]*|/\*.*?\*/"""
                         r"""|\$([A-Za-z_][A-Za-z0-9_]*)""", re.DOTALL)
 RELATIVE = r"today([+-][0-9]{1,4}d)?( 00:00)?"  # a day of ``Request.dates``, or its first instant
+_DATABASE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}")
 _BIND = re.compile(r"\\:|:([A-Za-z_]\w*)")  # `:name`, or `\:` for a colon
 _HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 _OWN_HEADERS = {"host", "content-length", "content-type", "transfer-encoding", "connection", "accept-encoding"}
@@ -600,15 +608,20 @@ class Request(_Model):
     influx_sql: str | None = F(None, description="A query in InfluxDB 3's SQL. Parameters go in `params`, never in its "
                                                  "text, which names them `$name`; the address, the rows' path and the "
                                                  "paging are yamlboard's to set")
-    database: str | None = F(None, description="The InfluxDB 3 database `influx_sql` reads")
     flux: str | None = F(None, description="A query in Flux, for InfluxDB 2. Parameters go in `params`, never in its "
                                            "text, which names them `params.name`; the address and the reading of the "
                                            "answer are yamlboard's to set")
     org: str | None = F(None, description="The InfluxDB 2 organization `flux` runs in")
+    cypher: str | None = F(None, min_length=1, description=(
+        "A Cypher query, sent to Neo4j's Query API, read-only. Parameters go in `params`, never in its text"))
+    aql: str | None = F(None, min_length=1, description=(
+        "An AQL query, sent to ArangoDB, read-only. Parameters go in `params`, never in its text"))
+    database: str | None = F(None, description="The database read: `influx_sql` needs it; without it, `cypher` reads "
+                                                       "`neo4j` and `aql` reads `_system`")
     params: dict[str, Any] = F({}, description=(
-        "The values an InfluxDB query names, each used in it: `site: \":site\"` for `$site` in `influx_sql`, for "
-        "`params.site` in `flux`. A list goes in `in ($site)`, or is an array in Flux. A parameter in `optional` is sent "
-        "as NULL to `influx_sql` when the reader gives none; `flux` takes none"))
+        "The values the query names, each used in it, and no other: `site: \":site\"` for `$site` in `influx_sql` and "
+        "`cypher`, for `@site` in `aql`, for `params.site` in `flux`. A list goes in `in ($site)` in `influx_sql`, and is a list in the others. A "
+        "parameter in `optional` is sent as NULL when the reader gives none; `flux` takes none"))
     optional: tuple[str, ...] = F((), description=(
         "Parameters whose value is left out of the request when the reader gives none. Any other parameter without a "
         "value stops the request: left out, it would bring every row"))
@@ -666,6 +679,7 @@ class Request(_Model):
             if twice := _same_name(self.fields):
                 raise ValueError(f"fields: two columns named {twice!r}, ignoring case")
         self._check_values()
+        self._check_statement()
         self._check_paging()
         self._check_influx()
         whole, inside = self._uses()
@@ -687,11 +701,27 @@ class Request(_Model):
                              "then gives the columns of the empty table")
         return self
 
+    def _check_statement(self) -> None:
+        if (server := self.server) is None:
+            return
+        key, sign = ("cypher", "$") if server is neo4j else ("aql", "@")
+        for name in ("path", "method", "query", "body", "graphql", "variables", "influx_sql", "flux", "org", "aql",
+                     "records", "error", "paging"):
+            if name != key and getattr(self, name):
+                raise ValueError(f"`{name}` does not go with `{key}`: yamlboard knows how to ask {server.NAME}")
+        if self.database is not None and not _DATABASE.fullmatch(self.database):
+            raise ValueError(f"database: {self.database!r} is not a name: letters, digits, `_`, `.` and `-`")
+        used = server.parameters(self.statement)
+        if idle := sorted(set(self.params) - used):  # Neo4j says nothing of it: the filter it stands for is missing
+            raise ValueError(f"params: the query does not use {sign}{idle[0]}")
+        if unset := sorted(used - set(self.params)):
+            raise ValueError(f"params: no value for {sign}{unset[0]}, which the query uses")
+
     def _check_values(self) -> None:
         for key, value in self.query.items():
             if any(isinstance(v, dict | list) for v in (value if isinstance(value, list) else [value])):
                 raise ValueError(f"query: {key!r} is a value or a list of values")
-        for name, value in self.params.items():
+        for name, value in self.params.items() if self.influx else ():
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or "__" in name:
                 raise ValueError(f"params: {name!r} is not a name: letters, digits and single _")
             if isinstance(value, dict | list):
@@ -728,16 +758,18 @@ class Request(_Model):
         return "influx_sql" if self.influx_sql is not None else "flux" if self.flux is not None else None
 
     def _check_influx(self) -> None:
+        if self.server is not None:
+            return
         for key, given, query in (("database", self.database, self.influx_sql), ("org", self.org, self.flux)):
             kind = "flux" if key == "org" else "influx_sql"
             if given is not None and query is None:
-                raise ValueError(f"`{key}` goes with `{kind}`")
+                raise ValueError(f"`{key}` goes with `{kind}`" + (", `cypher` or `aql`" if key == "database" else ""))
             if query is not None and not given:
                 raise ValueError(f"`{kind}` needs {'an `org`' if key == 'org' else 'a `database`'}")
         kind = self.influx
         if kind is None:
             if self.params:
-                raise ValueError("`params` goes with `influx_sql` or `flux`")
+                raise ValueError("`params` goes with `influx_sql`, `flux`, `cypher` or `aql`")
             return
         if self.influx_sql is not None and self.flux is not None:
             raise ValueError("`flux` does not go with `influx_sql`")
@@ -808,12 +840,23 @@ class Request(_Model):
     @property
     def sends(self) -> str:
         """GET or POST."""
-        return self.method or (
-            "GET" if self.graphql is None and self.body is None and self.influx is None else "POST")
+        posts = any(given is not None for given in (self.graphql, self.body, self.influx, self.server))
+        return self.method or ("POST" if posts else "GET")
+
+    @property
+    def server(self) -> ModuleType | None:
+        """What knows the database that ``cypher`` or ``aql`` is for; None for any other API."""
+        return neo4j if self.cypher is not None else arangodb if self.aql is not None else None
+
+    @property
+    def statement(self) -> str:
+        return self.cypher or self.aql or ""
 
     @property
     def goes_to(self) -> str:
         """The path it is sent to, before any value is put in it."""
+        if self.server is not None:
+            return self.server.path(self.database)
         return {None: self.path, "influx_sql": "/api/v3/query_sql", "flux": "/api/v2/query"}[self.influx]
 
     @property
@@ -955,15 +998,15 @@ class _Values:
                     out.append((key, self.fill(item) if isinstance(item, str) else self.text(key, item)))
         return out
 
-    def json(self, given: Any) -> Any:
-        """``given`` with its parameters' values: a number stays a number."""
+    def json(self, given: Any, dates: bool = False) -> Any:
+        """``given`` with its parameters' values: a number stays a number. ``dates``: a date stays one too."""
         if isinstance(given, dict):
-            filled = {k: self.json(v) for k, v in given.items()}
+            filled = {k: self.json(v, dates) for k, v in given.items()}
             return {k: v for k, v in filled.items() if v is not MISSING}
         if isinstance(given, list):
-            return [v for v in map(self.json, given) if v is not MISSING]
+            return [v for v in (self.json(v, dates) for v in given) if v is not MISSING]
         if isinstance(given, date):  # YAML reads an unquoted day as one
-            return self.text("", given)
+            return given if dates else self.text("", given)
         if not isinstance(given, str):
             return given
         m = _BIND.fullmatch(given)
@@ -975,6 +1018,8 @@ class _Values:
             text = self.text(name, v)  # refuses what JSON cannot say
             if isinstance(v, datetime) and self.request.timestamps.startswith("epoch"):
                 return int(text)
+            if dates and isinstance(v, date) and (self.request.timestamps == "iso" or not isinstance(v, datetime)):
+                return v
             return v if isinstance(v, bool | int | float | Decimal) else text
 
         value = self.value(name)
@@ -1013,8 +1058,8 @@ class _Values:
             out[name] = value
         return out
 
-    def body(self) -> Any:
-        """What a POST sends, as JSON."""
+    def body(self, seconds: float = 0) -> Any:
+        """What a POST sends, as JSON. ``seconds``: how long the answer is waited for."""
         request = self.request
         if request.graphql is not None:
             return {"query": request.graphql, "variables": self.json(request.variables)}
@@ -1028,10 +1073,24 @@ class _Values:
                 raise RestError(str(e)) from None
             return {"query": request.flux, "type": "flux", **extern,
                     "dialect": {"header": True, "annotations": ["datatype", "group", "default"]}}
+        if request.server is not None:
+            return self.statement(seconds)
         return self.json(request.body)
+
+    def statement(self, seconds: float) -> dict[str, Any]:
+        """The body of a ``cypher`` or ``aql`` request. An optional parameter left empty is null: the query names it all
+        the same."""
+        params = {name: self.json(v, dates=self.request.cypher is not None) for name, v in self.request.params.items()}
+        try:
+            return self.request.server.body(  # type: ignore[union-attr]
+                self.request.statement, {k: None if v is MISSING else v for k, v in params.items()}, seconds)
+        except ValueError as e:
+            raise RestError(str(e)) from None
 
     def path(self) -> str:
         """The path, a parameter's value always within its segment."""
+        if self.request.server is not None:
+            return self.request.goes_to
         out = []
         for segment in self.request.goes_to.split("/"):
             names = _names(segment)
@@ -1109,6 +1168,11 @@ def _plain(value: Any) -> Any:
             return _instant(value)
         except (ValueError, OverflowError):
             raise RestError("a time of the answer is no date of the years 1 to 9999") from None
+    if isinstance(value, neo4j.Moment):
+        try:
+            return value.value
+        except ValueError:
+            raise RestError("a date is outside the years 1 to 9999: give its column the type `string`") from None
     if isinstance(value, Decimal):
         try:
             return _double(value)
@@ -1142,7 +1206,7 @@ def _typed(value: Any, kind: str | None) -> Any:
         raise ValueError
     if kind == "string":
         return str(value) if isinstance(value, str) else _json_text(value)
-    if isinstance(value, str):
+    if isinstance(value, str) and not isinstance(value, neo4j.Moment):
         value = value.strip()
         if value == "":
             return None
@@ -1166,7 +1230,7 @@ def _typed(value: Any, kind: str | None) -> Any:
         return int(exact)
     if not isinstance(value, str):
         raise ValueError  # noqa: TRY004
-    at = _instant(value)
+    at = value.instant() if isinstance(value, neo4j.Moment) else _instant(value)
     if kind == "timestamp":
         return at
     if at != at.replace(hour=0, minute=0, second=0, microsecond=0):
@@ -1395,8 +1459,10 @@ class _Client:
         self.deadline = time.monotonic() + source.total_timeout
         self.api = self._url("api", source.api).rstrip("/")
         self.auth = source.auth
-        self.headers = {"Accept": "application/csv" if request.flux is not None else "application/json",
-                        "User-Agent": "yamlboard"}
+        # Neo4j answers 202 with the whole result; from any other API, a 202 has nothing yet.
+        self.media, self.whole = (("application/json", (200, 201, 203, 204)) if request.cypher is None else
+                                  (neo4j.MEDIA, (200, 202)))
+        self.headers = {"Accept": self.media if request.flux is None else "application/csv", "User-Agent": "yamlboard"}
         for name, value in source.headers.items():
             self.headers = {k: v for k, v in self.headers.items() if k.lower() != name.lower()}
             self.headers[name] = self._secret(f"headers.{name}", value.get_secret_value())
@@ -1500,11 +1566,20 @@ class _Client:
         return ": " + _theirs(words[:_REASON_MAX]) if words else ""  # cut last: half a secret is not recognised
 
     def note(self, message: str) -> None:
-        """Something the author should look at, in a result that is given all the same."""
+        """Something the author should look at, in a result that is given all the same. For the log and for ``yamlboard check``:
+        the API's own words are left out, as in ``error``, when a reader's values were sent."""
         text = self.clean(f"{self.where}: {message}")
+        if self.readers:
+            text, left = _THEIRS.subn("…", text)
+            text += ". Its words are left out: they can quote the reader's values" if left else ""
+        text = text.replace("\x02", "").replace("\x03", "")
         log.warning("%s", text)
         if self.notes is not None:
             self.notes.append(text)
+
+    def warned(self, server: str, warnings: Iterator[str]) -> None:
+        for text in islice(warnings, _WARNINGS):
+            self.note(f"{server} warns{self.said(text)}")
 
     # one request
 
@@ -1595,7 +1670,7 @@ class _Client:
         except (ValueError, RecursionError):
             text = answer.body.decode("utf-8", "replace") if self.texts else ""
             return "" if text.lstrip().startswith("<") else self.said(text)
-        for path in ("error.message", "error_description", "errors.0.message", "message", "detail", "title", "error"):
+        for path in ("error.message", "error_description", "errors.0.message", "errorMessage", "message", "detail", "title", "error"):
             if said := self.said(_at(data, path)):
                 return said
         return ""
@@ -1647,7 +1722,7 @@ class _Client:
              ends: Container[int] = ()) -> _Answer:
         """One page, signed in; a redirect is followed on this host only. ``ends``: the statuses that say there is no
         such page, which then comes back without a body."""
-        headers = self.headers | ({"Content-Type": "application/json"} if data is not None else {})
+        headers = self.headers | ({"Content-Type": self.media} if data is not None else {})
         renewed = False
         redirects = 0
         at = f" (page {page})" if page > 1 else ""
@@ -1671,7 +1746,7 @@ class _Client:
                 return answer._replace(body=b"")
             if answer.status == 206:
                 raise self.error(f"answered 206{at}: a part of the answer, which was not asked for")
-            if answer.status not in (200, 201, 203, 204):  # a 202 has nothing yet
+            if answer.status not in self.whole:
                 raise self.error(f"answered {answer.status}{at}{self._reason(answer)}")
             return answer
 
@@ -1766,6 +1841,8 @@ def written(request: Request) -> str:
     elif request.flux is not None:
         lines += [f"org = {request.org}", request.flux.strip(),
                   f"params = {json.dumps(request.params, ensure_ascii=False, default=str)}"]
+    elif request.server is not None:
+        lines += [request.statement.strip(), json.dumps(request.params, ensure_ascii=False, default=str)]
     elif request.body is not None:
         lines.append(json.dumps(request.body, ensure_ascii=False, default=str))
     return "\n".join(lines)
@@ -1783,6 +1860,8 @@ def preview(request: Request, params: Mapping[str, Any]) -> str:
         lines += [f"database = {request.database}", sql.strip(), _json_text(params)]
     elif request.flux is not None:
         lines += [request.flux.strip(), f"params = {json.dumps(values.flux(), ensure_ascii=False, default=str)}"]
+    elif request.server is not None:
+        lines += [request.statement.strip(), _json_text(values.statement(0)[request.server.PARAMS])]
     elif request.body is not None:
         lines.append(_json_text(values.json(request.body)))
     return "\n".join(lines)
@@ -1828,12 +1907,14 @@ class _Pages:
         self.client, self.request, self.paging = client, request, request.paging
         self.max_rows, self.max_bytes = max_rows, max_bytes
         self.path, self.query = values.path(), values.query()
-        self.body = values.body()
+        self.body = values.body(client.source.timeout)
         self.requests = self.bytes = 0
         self.page = self.count = 0
 
     def read(self) -> Iterator[list[Any]]:
-        if self.paging is None:
+        if self.request.aql is not None:
+            yield from self._batches()
+        elif self.paging is None:
             answer, _, records = self._next({})
             yield records
             if _next_in_header(answer.headers.get_all("Link") or []):
@@ -1886,13 +1967,55 @@ class _Pages:
                             "or gives its last page again (`total` then says where to stop). If they are different "
                             "rows, ask for a column that tells them apart")
         self.count += len(records)
-        if self.count > self.max_rows:
+        self._check_rows(self.count)
+        return answer, content, records
+
+    def _check_rows(self, count: int) -> None:
+        if count > self.max_rows:
             raise RestError(f"more than {self.max_rows:,} rows: ask for fewer, have the API add them up, or raise the "
                             "source's `max_rows`")
-        return answer, content, records
 
     def _where(self) -> str:
         return f"page {self.page}: " if self.page > 1 else ""
+
+    # an ArangoDB query's batches
+
+    def _batches(self) -> Iterator[list[Any]]:
+        """In a transaction that can only read (``arangodb``), ended whatever happens."""
+        client, database = self.client, self.request.database
+        cursor: str | None = None
+        transaction = _read(arangodb.begun, self._exchange("POST", arangodb.transaction(database), arangodb.READ_ONLY))
+        client.headers = client.headers | {arangodb.IN_TRANSACTION: transaction}
+        try:
+            content = self._exchange("POST", self.path, self.body)
+            while True:
+                self.page += 1
+                if self.page == 1:
+                    client.warned(arangodb.NAME, arangodb.warnings(content))
+                got = _read(arangodb.batch, content)
+                cursor = got.cursor
+                self._check_rows(got.total)
+                self.count += len(got.rows)
+                yield got.rows
+                if cursor is None:
+                    break
+                content = self._exchange("POST", f"{self.path}/{got.next}")
+            if self.count != got.total:
+                raise RestError(f"{self.count} rows where the server counts {got.total}")
+        finally:
+            # The cursor first: the server waits seconds for it before it says that the transaction is in use.
+            for path in (f"{self.path}/{cursor}" if cursor else None, arangodb.transaction(database, transaction)):
+                with suppress(RestError):  # the server lets go of both by itself, within a minute
+                    if path is not None:
+                        client.deadline = time.monotonic() + _FAREWELL  # each its own: a slow one must not cost the other
+                        client.call("DELETE", client.api + path, None, _ERROR_BYTES, 1)
+
+    def _exchange(self, method: str, path: str, body: Any = None) -> Any:
+        data = None if body is None else _json_text(body).encode()
+        answer = self.client.call(method, self.client.api + path, data, self.max_bytes - self.bytes, self.page + 1)
+        self.requests += 1
+        self.bytes += len(answer.body)
+        return _parsed(self.client, answer, self.request)
 
     # pages asked for by a number
 
@@ -2140,13 +2263,16 @@ def _parsed(client: _Client, answer: _Answer, request: Request) -> Any:
     except (ValueError, ArithmeticError, RecursionError):
         kind = client.words((answer.headers.get_content_type() or "").lower()) or "of another type"
         raise RestError("the answer is not JSON" + (f" ({_theirs(kind)})" if "json" not in kind else "")) from None
-    path = request.error or ("errors" if request.graphql is not None else None)
+    path = request.error or ("errors" if request.graphql is not None or request.cypher is not None else None)
     if path is not None:
         found = _at(content, path)
         if found is not MISSING and found not in (None, "", [], {}, False):
             first = found[0] if isinstance(found, list) else found
             text = _at(first, "message") if isinstance(first, dict) else first
             raise RestError(f"the API reports an error{client.said(text)}")
+    if request.cypher is not None:
+        client.warned(neo4j.NAME, neo4j.warnings(content))
+        return _read(neo4j.rows, content)
     return content
 
 
@@ -2164,3 +2290,13 @@ def _tables(client: _Client, answer: _Answer, max_rows: int) -> list[dict[str, A
     except flux.FluxError as e:
         kind = client.words((answer.headers.get_content_type() or "").lower())
         raise RestError(str(e) + (f" ({_theirs(kind)})" if kind and "csv" not in kind else "")) from None
+
+
+def _read(what: Callable[[Any], _T], content: Any) -> _T:
+    """``what`` a database's module makes of an answer; its errors quote nothing of it."""
+    try:
+        return what(content)
+    except RecursionError:
+        raise RestError("the answer is nested too deeply") from None
+    except ValueError as e:
+        raise RestError(str(e)) from None

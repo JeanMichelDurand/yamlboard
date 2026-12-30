@@ -1,4 +1,4 @@
-"""``yamlboard export``: run a report's view with no browser and write the result to a CSV or Excel file.
+"""``yamlboard export``: run a report's view with no browser and write the result to a CSV, Excel or HTML file.
 
 The same code as the board: the report's SQL, the query builder (every value bound), the coerced parameters and
 rules, the datasources file. What differs is who reads: nobody is signed in, so the access rules are applied as
@@ -9,7 +9,8 @@ Exit codes, for a scheduler:
   0  written
   1  the database failed (connection, SQL)
   2  usage or configuration: unknown report or view, invalid parameters, a broken report, datasources or access.yml
-  3  written, but cut: more than ``query.MAX_GROUPS`` groups or ``query.MAX_PAGE`` rows
+  3  written, but cut: more than ``query.MAX_GROUPS`` groups, ``query.MAX_PAGE`` rows, or ``html_report.MAX_ROWS``
+     rows in an HTML file's table
   4  refused by the access rules
   5  the output file, or the audit trail (``--audit``) once the export has run, could not be written
 """
@@ -20,23 +21,37 @@ import contextlib
 import logging
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 
-from yamlboard import access, audit, export, logs, settings, times
+from yamlboard import (
+    access,
+    audit,
+    dashboard_figures,
+    dashboards,
+    export,
+    html_dashboard,
+    html_file,
+    html_report,
+    logs,
+    settings,
+    theme,
+    times,
+)
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, run
+from yamlboard.i18n import mailed, spoken
 from yamlboard.schema import Report, ReportError, load_report
 from yamlboard.sources import engine_at
 
 OK, DB_FAILED, USAGE, TRUNCATED, REFUSED, WRITE_FAILED = 0, 1, 2, 3, 4, 5
 VIEWS = ("aggregate", "detail")
 _VIEW_ALIASES = {"chart": "aggregate", "pivot": "aggregate"}
-FORMATS = {"csv": "CSV", "xlsx": "XLSX"}
+FORMATS = {"csv": "CSV", "xlsx": "XLSX", "html": "HTML"}
 
 
 class Failed(Exception):
@@ -136,6 +151,18 @@ def _aggregate(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.Dat
     return df, truncated
 
 
+def _page(report: Report, engine, params: dict, cmap: dict, url: Any) -> tuple[pd.DataFrame, bool, html_file.Page]:
+    """The opening view as the board draws it, its first measure split where the view says so, and the page that shows it, in
+    the board's language."""
+    with spoken(mailed()):
+        plan = dashboards.with_grains(dashboards.plan(dashboards.Cell(report.id), report), report, params)
+        got = html_report.fetch(report, plan, params, q.place(report, url, params), url, dialect_of(engine), cmap,
+                                lambda at, s: run(engine_at(at), s), DB_ERRORS)
+        card = html_report.planned(report, plan, params, got)
+        page = html_report.page(report, params, plan.filters, got.df.attrs.get("read_at"), card)
+        return got.df.head(q.MAX_GROUPS), len(got.df) > q.MAX_GROUPS or html_report.is_cut(card), page
+
+
 def _detail(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFrame, bool]:
     """The visible fields' rows, one page of ``MAX_PAGE``, in the SQL's order of fields."""
     dialect = dialect_of(engine)
@@ -147,10 +174,11 @@ def _detail(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFr
     return df[shown or list(df.columns)], total > q.MAX_PAGE
 
 
-def write(df: pd.DataFrame, fmt: str, path: Path, sheet: str) -> None:
-    """``df`` in ``fmt`` at ``path``, atomically: a reader of the file never sees half of one."""
+def write(df: pd.DataFrame | None, fmt: str, path: Path, sheet: str, page: html_file.Page | None = None) -> None:
+    """``df`` in ``fmt``, or ``page``, at ``path``, atomically: a reader of the file never sees half of one."""
     try:
-        content = export.render(df, fmt, sheet=sheet)
+        with spoken(mailed()) if page else contextlib.nullcontext():
+            content = html_file.render(page) if page else export.render(df, fmt, sheet=sheet)
     except Exception as e:
         raise Failed(WRITE_FAILED, f"cannot write {path}: {type(e).__name__}: {e}") from e
     data = content.encode("utf-8") if isinstance(content, str) else content
@@ -184,6 +212,8 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
             raise Failed(USAGE, f"unknown view {view!r}: {', '.join(VIEWS)}")
         if Path(out).suffix.lower() != "." + fmt.lower():
             raise Failed(USAGE, f"-o {out}: a .{fmt.lower()} file is expected for --format {fmt.lower()}")
+        if fmt.lower() == "html" and view != "aggregate":
+            raise Failed(USAGE, "--format html has the opening view only: use csv or xlsx for --view detail")
         ws = Workspace.open(folder, datasources)
         report = find_report(ws, Path(folder), name)
         where = f"report={report.id} view={view} reader=export" + (f" rights={','.join(rights)}" if rights else "")
@@ -197,9 +227,13 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
         except (ArgumentError, NoSuchModuleError, ImportError) as e:  # a bad URL, an unknown or missing driver
             raise Failed(USAGE, f"datasource {report.datasource!r}: {e}") from e
         cmap = columns_for(engine, report, values)
-        df, truncated = (_aggregate if view == "aggregate" else _detail)(report, engine, values, cmap)
+        page = None
+        if fmt.lower() == "html":
+            df, truncated, page = _page(report, engine, values, cmap, ws.url(report))
+        else:
+            df, truncated = (_aggregate if view == "aggregate" else _detail)(report, engine, values, cmap)
         _audit(rows=len(df), run_id=df.attrs.get("run_id"), **what)  # first: no file without its record
-        write(df, FORMATS[fmt.lower()], Path(out), sheet=view)
+        write(df, FORMATS[fmt.lower()], Path(out), sheet=view, page=page)
     except audit.AuditError:
         raise
     except Failed as e:
@@ -225,9 +259,69 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
         return DB_FAILED, f"yamlboard export: unexpected {type(e).__name__}: {e} (see the log)"
     log.info("export [%s]: %d rows to %s%s", where, len(df), out, " (cut)" if truncated else "")
     if truncated:
+        if page:
+            return TRUNCATED, f"yamlboard export: wrote {out}, cut: the file says where"
         limit = q.MAX_GROUPS if view == "aggregate" else q.MAX_PAGE
         return TRUNCATED, f"yamlboard export: wrote {out}, cut at {limit:,} {'groups' if view == 'aggregate' else 'rows'}"
     return OK, ""
+
+
+def find_dashboard(folder: Path, name: str) -> dashboards.Dashboard:
+    """``name``: a dashboard as the board lists it, or its file in ``dashboards/``."""
+    found, errors = dashboards.load_dir(folder / "dashboards")
+    for d in found:
+        if name in (d.label, d.file):
+            return d
+    if name in errors:
+        raise Failed(USAGE, f"{name}: {errors[name]}")
+    listed = ", ".join(sorted(d.label for d in found)) or "(none)"
+    raise Failed(USAGE, f"no dashboard {name!r} in {folder / 'dashboards'}: they are {listed}")
+
+
+def export_dashboard(folder: str, name: str, *, fmt: str, out: str, rights: Sequence[str] = (),
+                     datasources: str | None = None) -> tuple[int, str]:
+    """Write a dashboard as one HTML file; the exit code and the line to print. A chart whose report is refused, or cannot be
+    read, stops it: the file of the last good run stays."""
+    log = logging.getLogger(logs.LOGGER)
+    where = f"dashboard={name} reader=export" + (f" rights={','.join(rights)}" if rights else "")
+    what: dict[str, Any] = {"dashboard": name, "view": "Dashboard", "format": fmt.lower()}
+    try:
+        if fmt.lower() != "html":
+            raise Failed(USAGE, "a dashboard is exported with --format html")
+        if Path(out).suffix.lower() != ".html":
+            raise Failed(USAGE, f"-o {out}: a .html file is expected for --format html")
+        ws = Workspace.open(folder, datasources)
+        d = find_dashboard(Path(folder), name)
+        what["dashboard"] = d.label
+        for rid in dict.fromkeys(c.report for c in d.cells if c.report in ws.reports):
+            check_access(ws.reports[rid], Path(folder), rights)
+        with spoken(mailed()):  # the file's, not what the command prints
+            found = html_dashboard.made(d, ws, None, dashboard_figures.Reads())
+            page = html_dashboard.page(d, [m.card for m in found])
+            cut = any(map(html_report.is_cut, page.cards))
+        if failed := [m.card.heading for m in found if m.failed]:
+            raise Failed(DB_FAILED, f"could not be read, see the log: {', '.join(failed)}")
+        for m in found:  # first: no file without its record
+            for run_id, rows in m.runs:
+                _audit(**what, report=m.report, rows=rows, run_id=run_id)
+        write(None, "HTML", Path(out), sheet="", page=page)
+    except audit.AuditError:
+        raise
+    except Failed as e:
+        outcome, reason = _WHY.get(e.code, ("failed", "database"))
+        _audit(outcome, reason, **what)
+        log.warning("export refused or failed [%s] code %d: %s", where, e.code, e)
+        return e.code, f"yamlboard export: {e}"
+    except (ValueError, OSError) as e:  # the datasources file, a missing ${VAR}
+        _audit("failed", "configuration", **what)
+        log.warning("export failed [%s]: %s", where, e)
+        return USAGE, f"yamlboard export: {e}"
+    except Exception as e:
+        _audit("failed", "error", **what)
+        log.exception("export failed [%s]", where)
+        return DB_FAILED, f"yamlboard export: unexpected {type(e).__name__}: {e} (see the log)"
+    log.info("export [%s]: %d charts to %s%s", where, len(found), out, " (cut)" if cut else "")
+    return (TRUNCATED, f"yamlboard export: wrote {out}, cut: the file says where") if cut else (OK, "")
 
 
 def main(args) -> int:
@@ -245,7 +339,40 @@ def main(args) -> int:
     return code
 
 
+@contextlib.contextmanager
+def _themed(folder: str) -> Iterator[None]:
+    """An HTML file has the look of the board of ``folder``: its theme, unless ``$YAMLBOARD_THEME`` names one."""
+    found = None if os.environ.get(theme.VAR) else theme.find(folder)
+    if found:
+        os.environ[theme.VAR] = str(found.absolute())
+    try:
+        theme.current()  # refused before a query runs
+        yield
+    finally:
+        if found:
+            del os.environ[theme.VAR]
+
+
 def _main(args) -> tuple[int, str]:
+    if args.format != "html":
+        return _export(args)
+    try:
+        with _themed(args.reports):
+            return _export(args)
+    except theme.ThemeError as e:
+        _audit("failed", "configuration", report=args.report, dashboard=args.dashboard, format=args.format)
+        return USAGE, f"yamlboard export: {e}"
+
+
+def _export(args) -> tuple[int, str]:
+    rights = [r for part in args.rights for r in part.split(",") if r]
+    if (args.report is None) == (args.dashboard is None):
+        return USAGE, "yamlboard export: name a report, or a dashboard with --dashboard"
+    if args.dashboard is not None:
+        if args.param or args.view != "aggregate":
+            return USAGE, "yamlboard export: --dashboard takes neither -p nor --view: its file says what each chart shows"
+        return export_dashboard(args.reports, args.dashboard, fmt=args.format, out=args.output, rights=rights,
+                                datasources=args.datasources)
     return export_report(args.reports, args.report, view=args.view, fmt=args.format, out=args.output,
-                         params=args.param, rights=[r for part in args.rights for r in part.split(",") if r],
+                         params=args.param, rights=rights,
                          datasources=args.datasources)
