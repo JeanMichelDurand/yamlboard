@@ -71,6 +71,11 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 - **Any OpenID Connect provider** (Okta, Auth0, Keycloak…): its `server_metadata_url`, and the `groups` claim if it
   sends one.
 
+## From another application
+
+An application that shows the board in a frame can say who its reader is, with `embed` in place of `providers`, or beside it:
+[Embed in your application](../how-to/embed.md).
+
 ## What the board trusts
 
 An email only when the provider vouches for it (`email_verified` on Google; on Entra ID the tenant's sign-in name,

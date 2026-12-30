@@ -38,6 +38,7 @@ from yamlboard import (
     dashboards,
     drafts,
     editing,
+    embedding,
     gantt,
     graphs,
     kept_dashboards,
@@ -62,6 +63,7 @@ from yamlboard.board import (
     fetch,
     held_rights,
     hidden_reports,
+    not_here,
     person,
     posts_to,
     reader_values,
@@ -111,13 +113,14 @@ def grain_name(g: Grain | str, unset_label: str) -> str:
 def chart_name(c: ChartType | str) -> str:
     return "As the view" if c == UNSET else CHART_NAMES.get(c, c.value.capitalize())
 
+FRAMED = embedding.framed()  # alone in another application's page: the dashboard its address names, to read
 ws = workspace()
 if dashboards_dir() is None:
     st.info("No folder of reports yet: import one on the Reports page.", icon=":material/folder_open:")
     st.stop()
 found, errors = dashboards.load_dir(dashboards_dir())
 hidden = hidden_reports()  # access.yml: the reports this reader may not see
-if editing.enabled():  # whoever edits the files reads them: a chart left out here would be lost by saving
+if editing.enabled() and not FRAMED:  # whoever edits the files reads them: a chart left out here would be lost by saving
     hidden = set()
 # A dashboard drawing only such reports is not listed: it would show its name and an empty grid.
 by_label = {d.label: d for d in found if not d.cells or any(c.report not in hidden for c in d.cells)}
@@ -179,10 +182,12 @@ def start(d: Dashboard | None, kept: Stored | None = None) -> None:
 
 
 opened: Dashboard | None = state.get("dashboard_opened")
-draft = drafts.current()
-with st.sidebar:
+draft = None if FRAMED else drafts.current()
+if FRAMED and (named := st.query_params.get("dashboard")) not in by_label:
+    not_here("dashboard")
+with st.sidebar:  # not shown in a frame
     st.header(board.title(), anchor=False)
-    if errors:
+    if errors and not FRAMED:
         with st.expander(f"{len(errors)} dashboard(s) not loaded", icon=":material/error:"):
             for err in errors.values():
                 st.caption(err)
@@ -191,7 +196,7 @@ with st.sidebar:
     options = [*by_label, *kept_by_name] + ([UPLOADED] if opened else [])
     if draft:
         st.caption("Editing a dashboard: save it or close it to open another one.")
-    choice = None if draft else st.selectbox("Dashboard", options, key="dashboard", bind="query-params",
+    choice = named if FRAMED else None if draft else st.selectbox("Dashboard", options, key="dashboard", bind="query-params",
                           format_func=lambda o: f"{opened.name} (not saved)" if o == UPLOADED and opened else o,
                           placeholder="No dashboard yet") if options else None
 stored = draft.kept if draft else None  # the storage's dashboard on screen, as it was read
@@ -490,7 +495,7 @@ if saved := state.pop("dashboard_saved", None):
 if msg := state.pop("dashboard_msg", None):
     st.error(msg, icon=":material/error:")
 LEFT_OUT = " Charts of reports you may not open are not in the file." if held_rights() is not None else ""
-if dashboard and not draft:
+if dashboard and not draft and not FRAMED:
     changes = stored is None or may(person(), Action.CHANGE, stored.entry)
     tools.button("Edit" if changes else "Edit a copy", icon=":material/edit:", key="dashboard:edit", on_click=start,
                  args=(dashboard, stored), help="Add, move, size and remove its charts, and change what each one shows" if changes
@@ -518,7 +523,7 @@ if dashboard and not draft:
                           help="Download this dashboard as it is shown: its settings, variables and layout. Put the file "
                           f"in `{dashboards_dir().name}/`, in the reports' directory, to list it here for everyone "
                           "(in place of its old file, to change that one)." + LEFT_OUT)
-if not draft:
+if not draft and not FRAMED:
     tools.button("New dashboard", icon=":material/add:", key="dashboard:new", on_click=start, args=(None,),
                  type="secondary" if dashboard else "primary")
     with tools.popover(ui.icon("folder_open", "Open a dashboard"), help="Open a dashboard file, or make one from saved views",
@@ -940,7 +945,7 @@ def frame(cell: Cell) -> Pending | None:
                            help="This chart's settings" + (f" ({len(mine)} of its own)" if mine else "")):
             tune(cell, report, plan)
     table = icons.container(width="content")
-    if icons.button(ui.icon("open_in_new", "Open on the Reports page"), key=f"dashboard:{cell.key}:open", type="tertiary",
+    if not FRAMED and icons.button(ui.icon("open_in_new", "Open on the Reports page"), key=f"dashboard:{cell.key}:open", type="tertiary",
                     help="Open this view on the Reports page"):
         open_in_board(report, plan.keys)
     slot = st.empty()

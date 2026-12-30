@@ -13,12 +13,13 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar
 from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
+from streamlit.runtime.scriptrunner import get_script_run_ctx
 
 from yamlboard import (
     access,
@@ -487,6 +488,7 @@ def _let_in(rules: access.Access, who: access.Reader, signed: Mapping[str, Any])
 def _frame_gate(folder: Path | None) -> None:
     """``gate`` for a page inside another application: only its token lets a reader in. No reason is shown but in the
     log: this page may be in anybody's frame."""
+    st.session_state[DRAWN_FOR] = _asked_about()
     why = ""
     try:
         rules = _access(str(folder)) if folder is not None else None
@@ -515,6 +517,60 @@ def _frame_gate(folder: Path | None) -> None:
         st.warning(f"This page does not open: {why}.", icon=":material/block:")
         st.stop()
     _let_in(rules, who, signed)
+
+
+DRAWN_FOR = "yb:drawn_for"  # in a frame, what `gate` was last asked about (``_asked_about``)
+
+
+def _asked_about() -> tuple[tuple[str, str, str] | None, bool]:
+    """The reader of a frame, let in or not, None for nobody; and whether the application is still asked for one."""
+    who = embedding.identity()
+    return who.key if who else None, embedding.closed()
+
+
+def ask_application() -> None:
+    """In a frame, ask the application around it for its reader's token, now and before each one's end. In a fragment:
+    a renewal changes nothing on the page, which runs again only when its reader comes, leaves, or is given other rights."""
+    whole = [True]  # this run is the page's, and `gate` comes next
+
+    def given(token: object, rules: access.Access | None, folder: Path) -> None:
+        if not embedding.hand(token, rules, folder):
+            with contextlib.suppress(NotAudited):
+                audited("sign_in", "refused", reason="no_identity", key=("token",))  # by nobody: a bad token names no one
+
+    @st.fragment
+    def ask() -> None:
+        folder = reports_dir()
+        try:
+            rules = _access(str(folder)) if folder is not None else None
+        except access.AccessError:
+            rules = None
+        embedding.broker(sorted({o for h in rules.embed for o in h.origins}) if rules else [],
+                         lambda token: given(token, rules, folder))
+        if whole:
+            whole.clear()
+            return
+        if _asked_about() != st.session_state.get(DRAWN_FOR) or (
+                held_rights() is not access.REFUSED and not _as_drawn()):
+            st.rerun(scope="app")
+
+    ask()
+
+
+def while_here(build: Callable[[], Any]) -> Callable[[], Any]:
+    """``build``, a download's, for as long as the reader of this frame is there."""
+    return embedding.while_here(build, get_script_run_ctx().session_state)
+
+
+def not_here(what: str, report: str = "") -> NoReturn:
+    """A page of a frame that names nothing this reader may see. One sentence for both cases: which reports exist is not
+    everybody's to know. The audit trail has the ``report`` asked for, when there is one, never the address's own text."""
+    if report:
+        known = report in hidden_reports()
+        with contextlib.suppress(NotAudited), _named():
+            audited("read", "refused", report=report if known else None, reason="rights" if known else "unknown_report")
+    st.info(f"This {what} does not open: there is none of this name, or your account may not see it.", icon=":material/lock:")
+    st.stop()
 
 
 def gate(frame: bool = False) -> None:
@@ -627,25 +683,24 @@ def recheck(report: Report) -> None:
     more. Nothing on a page ``gate`` does not guard (the dev app)."""
     if not st.session_state.get(GATED):
         return
-    held, given = held_rights(), st.session_state.get(READER)
-    if held is access.REFUSED:
+    if held_rights() is access.REFUSED or not _as_drawn() or workspace().reports.get(report.id) != report:
         st.rerun(scope="app")
+
+
+def _as_drawn() -> bool:
+    """Whether ``gate`` would give this reader what it gave them for the page on screen."""
+    held, given = held_rights(), st.session_state.get(READER)
     folder = reports_dir()
     try:
         rules = _access(str(folder)) if folder is not None else None
     except access.AccessError:
-        st.rerun(scope="app")
+        return False
     # Nobody was signed in: the page decides. Without `[auth]` in secrets.toml, which it checks first, `claims` raises.
     signed = claims() if rules and held is not None else None
-    if rules is None:
-        same = held is None
-    elif signed is None:
-        same = False
-    else:
-        who = rules.reader(signed)
-        same = not _refusal(rules, who) and held == rules.rights_of(who) and given == rules.reader_values(who)
-    if not same or workspace().reports.get(report.id) != report:
-        st.rerun(scope="app")
+    if rules is None or signed is None:
+        return rules is None and held is None
+    who = rules.reader(signed)
+    return not _refusal(rules, who) and held == rules.rights_of(who) and given == rules.reader_values(who)
 
 
 def title() -> str:

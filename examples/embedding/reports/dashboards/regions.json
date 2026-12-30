@@ -1,0 +1,10 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "Regions",
+  "description": "What each region sells, and the margins for those who may see them.",
+  "grid": {"columns": 2, "height": 300},
+  "cells": [
+    {"report": "sales", "title": "By region"},
+    {"report": "margins", "title": "Margin of each product"}
+  ]
+}

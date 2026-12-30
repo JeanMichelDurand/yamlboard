@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **A report or a dashboard inside your own web application.** Its readers do not sign in again: the application's
+  server says who they are with a signed token of 5 minutes at most, and `access.yml` decides what they see, row-level
+  security included. Off unless `access.yml` has `embed`. See `docs/how-to/embed.md`.
+
 ## 1.12.0 (2026-12-30)
 
 ### Security

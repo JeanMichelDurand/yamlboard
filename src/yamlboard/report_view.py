@@ -173,6 +173,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     def data(name: str, build: Callable[[], Any]) -> Any:
         """A download's data: built on click where the source allows it, else now (``Source.deferred_downloads``)."""
+        build = source.download(build) if source.download else build
         if not source.deferred_downloads:
             return build()
         if st.session_state.get(FILES, ("",))[0] != rid:  # another report's results are let go
@@ -181,6 +182,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         file.build = build
         files[name] = (file, *files.get(name, ())[:1])  # and the run before's: its button may be clicked until this one shows
         return file.on_click()
+
+    aside = st.container() if source.framed else st.sidebar
 
     # The page address, read once a session per report: its filters, periods and parameters (``url_state``). Kept
     # in the session, so the widgets' first values stay the same on every run.
@@ -246,7 +249,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     raw_params: dict[str, Any] = {}
     if report.parameters:
-        st.sidebar.subheader("Parameters")
+        aside.subheader("Parameters")
         params = report.param_map
         # A range is a period ending now, kept by name and resolved on every run, or two dates (Custom). The period
         # choice sits outside the form, so Custom shows its dates at once.
@@ -256,7 +259,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             days = settings.day_range(report, rg)
             offered = settings.periods(report, rg)
             options = [*offered, CUSTOM]
-            period = st.sidebar.selectbox(
+            period = aside.selectbox(
                 f"{start.title} – {end.title}", options, index=options.index(link_periods.get(rg.start) or settings.default_period(report, rg, offered)),
                 format_func=period_label,
                 key=f"{rid}:period:{rg.start}", **KEEP,
@@ -266,11 +269,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 lo, hi = bounds
                 if day := times.frozen():
                     shown = f"{lo} to {hi}" if days else f"{lo:%Y-%m-%d %H:%M} to {hi:%Y-%m-%d %H:%M}"
-                    st.sidebar.caption(f"{shown}, UTC: the board's clock is set to {day}")
+                    aside.caption(f"{shown}, UTC: the board's clock is set to {day}")
                 else:
-                    st.sidebar.caption(f"{lo} to today, UTC" if days else f"{lo:%Y-%m-%d %H:%M} to now ({hi:%H:%M}), UTC")
+                    aside.caption(f"{lo} to today, UTC" if days else f"{lo:%Y-%m-%d %H:%M} to now ({hi:%H:%M}), UTC")
             chosen.append((rg, bounds))
-        with st.sidebar.form(f"{rid}:params", border=False):
+        with aside.form(f"{rid}:params", border=False):
             in_range = set()
             for rg, bounds in chosen:
                 start, end = params[rg.start], params[rg.end]
@@ -296,24 +299,25 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if report.readme:
         with tools.popover(ui.icon("info", "About this report"), help="About this report", type="tertiary"):
             st.html(report.readme)
-    # Save this view to a file, open one again. Built on click, so the file holds the view as it is then (a sort
-    # changed in the detail's fragment too); in lite, as the page last drew it. Streamlit builds it on a thread
-    # with no script context, where st.session_state is empty: read the session's own state, captured here.
-    session = get_script_run_ctx().session_state
-    tools.download_button(
-        ui.icon("bookmark", "Save this view"),
-        data("view", lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
-        f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
-        type="tertiary", help="Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
-        "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened.",
-    )
-    kept = rid in st.session_state.get(local_settings.RESTORED, [])  # in words when the report is not as its YAML has it
-    tools.button(":material/restart_alt: Report's own view" if kept else ui.icon("restart_alt", "Report's own view"), key=f"yb:defaults:{rid}",
-                 on_click=source.forget or local_settings.forget, args=(rid,),
-                 type="tertiary", help="Back to the report's defaults: its view as its YAML sets it")
-    with tools.popover(ui.icon("folder_open", "Open a saved view"), help="Open a saved view", type="tertiary"):
-        st.file_uploader("Open a saved view", type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
-                         on_change=import_settings)
+    if not source.framed:
+        # Save this view to a file, open one again. Built on click, so the file holds the view as it is then (a sort
+        # changed in the detail's fragment too); in lite, as the page last drew it. Streamlit builds it on a thread
+        # with no script context, where st.session_state is empty: read the session's own state, captured here.
+        session = get_script_run_ctx().session_state
+        tools.download_button(
+            ui.icon("bookmark", "Save this view"),
+            data("view", lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
+            f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
+            type="tertiary", help="Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
+            "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened.",
+        )
+        kept = rid in st.session_state.get(local_settings.RESTORED, [])  # in words when the report is not as its YAML has it
+        tools.button(":material/restart_alt: Report's own view" if kept else ui.icon("restart_alt", "Report's own view"), key=f"yb:defaults:{rid}",
+                     on_click=source.forget or local_settings.forget, args=(rid,),
+                     type="tertiary", help="Back to the report's defaults: its view as its YAML sets it")
+        with tools.popover(ui.icon("folder_open", "Open a saved view"), help="Open a saved view", type="tertiary"):
+            st.file_uploader("Open a saved view", type=["json"], key=f"settings_file:{st.session_state.get('settings_upload', 0)}",
+                             on_change=import_settings)
     if actions:
         actions(tools)
     focus_key = f"{rid}:focus"  # the view shown full screen, if any

@@ -1,0 +1,13 @@
+# Readers come from the application of examples/embedding/portal.py, which says who they are (docs/how-to/embed.md).
+embed:
+  - issuer: http://localhost:4200          # the token's `iss`
+    audience: yamlboard-demo               # the token's `aud`: this board
+    origins: [http://localhost:4200]       # who may show the board in a frame. https:// anywhere but on this machine
+    keys: portal-keys.json                 # its public keys, which portal.py writes when it starts
+    domains: [example.com]                 # the emails it may vouch for
+rights:
+  managers: {emails: [bob@example.com]}
+reader:
+  regions:
+    - {values: [North], emails: [ana@example.com]}
+    - {values: [South, East], emails: [bob@example.com]}

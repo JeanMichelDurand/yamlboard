@@ -16,6 +16,7 @@ vulnerability, see [SECURITY.md](https://github.com/JeanMichelDurand/yamlboard/b
 | A report's author: whoever can write to the reports folder | run any `SELECT` on every datasource, as the board's accounts; read files of the server through DuckDB | |
 | Whoever administers the server | everything: the environment, `secrets.toml`, the log | |
 | The sign-in provider | say who the reader is | |
+| An application of `embed` | say who its reader is, by an email of its `domains` | give a right, a group or a role |
 
 So **the reports folder is code**. Its reports, `datasources.yml`, `access.yml` and dashboards decide what runs and who
 sees it: keep it in a repository, review its changes, and give the server a read-only copy.
@@ -79,7 +80,8 @@ through a proxy or a tunnel, which would pass both checks. Edit on your own mach
    send `Strict-Transport-Security`: Streamlit (1.64) does not mark its sign-in cookie `Secure`, so a browser would send it over
    plain HTTP too.
 5. **Set the browser's other security headers at the proxy**, `Content-Security-Policy: frame-ancestors 'self'` to start
-   with: yamlboard adds none.
+   with: yamlboard adds none, unless `access.yml` has [`embed`](../how-to/embed.md): the pages made for an application then
+   name its sites, and the others `'self'`. A proxy's own policy counts as well: let it allow the same sites.
 6. **Leave Streamlit's protections on**: do not turn off `server.enableCORS` or `server.enableXsrfProtection`.
    `server.allowedHosts` can name the board's address.
 7. **Keep secrets out of the reports folder**: `${VAR}` or [`${file:}`](datasources.md#secrets-from-files) for datasources and channels, `.streamlit/secrets.toml` for sign-in,

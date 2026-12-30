@@ -504,6 +504,77 @@ def test_every_caller_asks_held_rights():
     assert reads == {"board.py:held_rights", "board.py:_signed_out", "board.py:_let_in", "board.py:_gate"}
 
 
+# --- the start, and what runs outside the page ---
+
+
+def served(app, path) -> dict:
+    """The headers ``app`` answers ``path`` with."""
+    import asyncio
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(app({"type": "http", "path": path}, None, send))
+    return dict(sent[0]["headers"])
+
+
+async def page(scope, receive, send):
+    await send({"type": "http.response.start", "status": 200, "headers": [(b"x", b"1")]})
+
+
+def test_only_the_applications_frame_only_their_pages(folder, monkeypatch):
+    from yamlboard import serve
+
+    app = serve.FrameAncestors(page, str(folder))
+    policy = lambda path: served(app, path)[b"content-security-policy"].decode()
+    assert served(app, "/")[b"x"] == b"1"
+    for path in ("/", "/dashboard", "/embed/x", "/embedded", "/static/js/a.js"):
+        assert policy(path) == "frame-ancestors 'self'", path
+    for path in ("/embed", "/embed/", "/embed-dashboard", "/base/path/embed"):
+        assert policy(path) == f"frame-ancestors {PORTAL}", path
+    for text in ("a: [", json.dumps({"providers": ["google"]})):  # broken, or no application any more
+        (folder / "access.yml").write_text(text)
+        app.read = 0.0
+        assert policy("/embed") == "frame-ancestors 'none'"
+
+
+@pytest.mark.parametrize(("access_yml", "script"), [
+    (None, "app.py"), ("a: [", "app.py"), (json.dumps({"providers": ["google"]}), "app.py"),
+    (json.dumps({"providers": ["google"], "embed": [EMBED]}), "serve.py"), (json.dumps({"embed": [EMBED]}), "serve.py")])
+def test_only_embed_changes_how_the_board_starts(folder, monkeypatch, tmp_path_factory, access_yml, script):
+    (folder / "access.yml").unlink()
+    if access_yml:
+        (folder / "access.yml").write_text(access_yml)
+    monkeypatch.setenv("YAMLBOARD_EMBED", "1")  # the shell's says nothing
+    monkeypatch.delenv("YAMLBOARD_STORE")
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    assert cli.main(["run", str(folder), "--log-dir", str(tmp_path_factory.mktemp("l"))]) == 0
+    assert Path(seen["cmd"][-1]).name == script
+    assert seen["env"].get("YAMLBOARD_EMBED") == ("1" if script == "serve.py" else None)
+
+
+def test_a_download_is_its_readers_and_ends_with_them(frame, monkeypatch):
+    session = SimpleNamespace(filtered_state=frame.state)
+    monkeypatch.setattr(frame.board, "get_script_run_ctx", lambda: SimpleNamespace(session_state=session))
+    frame.gate(), frame.hand(), frame.gate()
+    build = frame.board.while_here(lambda: "rows")
+    assert build() == "rows"
+    frame.clock.now = NOW + 30
+    frame.hand()
+    assert build() == "rows"  # renewed
+    frame.clock.now = NOW + 89.9
+    assert build() == "rows"
+    frame.clock.now = NOW + 90
+    with pytest.raises(PermissionError):
+        build()
+    frame.hand(sub="2", email="bob@example.com")
+    with pytest.raises(PermissionError):  # Ana's rows, asked for by Bob
+        build()
+
+
 def test_a_real_clock(folder):
     now = int(time.time())
     assert verify(token(now=now), [HOST], folder, "n").ends == now + 60

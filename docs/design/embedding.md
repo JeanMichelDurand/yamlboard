@@ -1,6 +1,6 @@
 # Embedding: a report in another application, its reader signed by that application
 
-Status: accepted, 2026-12-30, for yamlboard 1.13; being built. The design is of 2026-12-24, with a prototype kept in
+Status: built, 2026-12-30, for yamlboard 1.13. The design is of 2026-12-24, with a prototype kept in
 [pull request 39](https://github.com/JeanMichelDurand/yamlboard/pull/39), and was brought up to date with what came since
 ([below](#what-changed-since-the-prototype)).
 
@@ -8,7 +8,10 @@ Status: accepted, 2026-12-30, for yamlboard 1.13; being built. The design is of 
 |---|---|
 | `embed` in `access.yml`, the token's check | `access.Embed`, `embed_token.py` |
 | A frame's session: who, until when, and what "refused" means | `embedding.py`, `board.gate(frame=True)`, `board.held_rights` |
-| **Not yet**: the `/embed` page and its component, the header, the how-to | `embed` in `access.yml` opens nothing until then |
+| The pages for a frame, `/embed` and `/embed-dashboard`, and the component that asks for tokens | `app.py`, `board_pages/embed.py`, `board.ask_application` |
+| Who may frame which page: another start, with a header | `serve.py`, only with `embed` |
+| How to use it, and an application to try | `docs/how-to/embed.md`, `examples/embedding/` |
+| **Not yet**: links from a report to another | |
 
 ## Goal
 
@@ -175,8 +178,8 @@ once; Streamlit 1.61 beyond the presence of `st.App`.
 - **Profiles** (`editor`, `admin`) follow the email. In a frame everybody is a plain reader.
 - **Several replicas**: the nonce is in the session, so nothing is shared. The cookie that keeps a reader on one replica is
   not sent in a frame of another site when it is `SameSite=Lax`, as in our Kubernetes example. Both sites under one parent
-  domain avoid it. Not tried yet.
-- **Links from a report to another** stay in the frame, and an unknown report looks like a forbidden one.
+  domain avoid it. Not tried on several replicas.
+- **Links from a report to another** will stay in the frame. An unknown report looks like a forbidden one.
 
 ## Decisions
 

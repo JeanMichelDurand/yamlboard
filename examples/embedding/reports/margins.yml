@@ -1,0 +1,8 @@
+id: margins
+title: Margins
+rights: [managers]
+sql: select * from (values ('Chairs', 31), ('Tables', 24), ('Lamps', 48)) margin(product, percent)
+result_columns:
+  - {name: product, label: Product, groupable: true}
+  - {name: percent, label: Margin, type: number, measures: [avg]}
+view: {rows: [product], measures: [{field: percent, aggregation: avg}], chart: bar}
