@@ -24,7 +24,7 @@ from sqlalchemy.exc import ArgumentError, NoSuchModuleError, OperationalError, S
 from sqlalchemy.pool import NullPool, QueuePool
 
 from yamlboard import logs, metrics, refs, snippets, times, xlsx
-from yamlboard.dialects import Dialect, TimescaleDB, as_offered, for_name
+from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.schema import (
@@ -90,7 +90,8 @@ _ENV, _placeholders, _restore = refs.REF, refs.mask, refs.restore
 _SECRET_PARTS = re.compile(r"^[^:/]+://(?:[^:@/]*:(?P<pw>[^@/]*)@)?[^?]*(?:\?(?P<q>.*))?$", re.DOTALL)
 # A query parameter that holds a secret, by its name, or by an ODBC string's password in its value.
 SECRET_KEY = re.compile(r"pass(word|wd|phrase|code)?$|pwd$|token$|secret$|"
-                        r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$", re.IGNORECASE)
+                        r"(api|access|private|account|encryption)_?key$|credentials_(base64|info)$|"
+                        r"extra_credential$|http_headers$", re.IGNORECASE)
 SECRET_VALUE = re.compile(r"(pwd|password)\s*[=:]", re.IGNORECASE)
 _OPTION = re.compile(r"([?&])([^=&]*)=([^&]*)")
 # A URL with a login that has a password, and one more ``@`` after what SQLAlchemy reads as its end, the first one; or
@@ -129,7 +130,7 @@ EXCEL_SCHEME = "excel"
 # connection"). It costs a round trip: 0.21 to 0.28 ms a ``SELECT 1`` on a local PostgreSQL 16, 32 to 43 ms on one 10 ms
 # away (2026-12-30). A statement cut while it runs still fails: nothing runs it again. Not the warehouses reached by HTTP
 # (Snowflake, Databricks, BigQuery), where a check is a query of its own.
-_PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql")
+_PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql", "redshift")
 
 
 # When the rows of an engine were read, for one that holds a copy of them (``sources``): seconds since the epoch.
@@ -352,6 +353,8 @@ def _engine(full: str, limit: int | None = None) -> Engine:
     # file saved again shows at once, its views made in about 10 ms (``_workbook`` keeps what took a pass over the cells).
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
             if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
+    if known := DIALECTS.get(parsed.get_backend_name()):
+        pool["connect_args"] = known.connect_args(parsed.query)
     engine = create_engine("duckdb:///:memory:" if excel else full, hide_parameters=True, **pool)  # as ``execute`` logs them
     if excel:
         _excel_sheets(engine, parsed.database)
@@ -372,6 +375,15 @@ def _engine(full: str, limit: int | None = None) -> Engine:
         @event.listens_for(engine, "connect")
         def _limit(dbapi_connection, _record) -> None:
             dialect.limit_connection(dbapi_connection, limit)  # rolled back or not, a session's setting stays
+
+    @event.listens_for(engine, "connect")
+    def _open(dbapi_connection, _record) -> None:
+        dialect.open_connection(dbapi_connection)
+
+    if dialect.writes_placeholders:
+        @event.listens_for(engine, "before_cursor_execute", retval=True)
+        def _placeholders(_con, _cursor, sql, binds, _context, many):
+            return (sql, binds) if many else dialect.placeholders(sql, binds)
 
     utc = dialect.utc_session()
     if utc is None:
@@ -491,7 +503,8 @@ def error_text(e: BaseException) -> str:
     """The driver's own message: pandas and SQLAlchemy wrap it in theirs, which quote the whole SQL."""
     while (inner := getattr(e, "orig", None) or e.__cause__) is not None:
         e = inner
-    text_ = redact(str(e)).strip()
+    fields = e.args[0] if e.args and isinstance(e.args[0], dict) else {}  # Redshift's driver: PostgreSQL's, by letter
+    text_ = redact(str(fields.get("M") or e)).strip()
     return text_.splitlines()[0] if text_ else type(e).__name__
 
 
@@ -672,16 +685,17 @@ def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
     if isinstance(e, TimeLimit) or not (engine in _HOLDS_READER or any(k.startswith(READER_BIND) for k in binds)):
         return redact(str(e))
     at: BaseException | None = e
-    codes, driver = [], None
+    codes, driver, names, of = [], None, [], for_name(engine.dialect.name)
     while at is not None:
         first = at.args[0] if at.args else None
         codes += [first if len(at.args) > 1 else None, getattr(first, "full_code", None),  # MySQL's and ODBC's; Oracle's
                   *(getattr(at, a, None) for a in ("sqlstate", "errno", "code", "sqlite_errorname"))]
+        names += of.error_codes(at)
         driver, said = driver or getattr(at, "orig", None), type(at).__name__
         at = getattr(at, "orig", None) or at.__cause__
     codes = [str(int(c)) if isinstance(c, int) else c for c in codes if isinstance(c, int | str)]
     known = [c for c in codes if re.fullmatch(r"\d+|SQLITE_[A-Z_]+|(?=.*\d)[0-9A-Z]{5}|[A-Z]{3}-\d+", c)]
-    name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known)])
+    name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known + names)])
     return f"{name}. {LEFT_OUT.format('Its text is', 'it')}"
 
 
@@ -704,18 +718,21 @@ def execute(engine: Engine, statement: Statement,
         start = time.perf_counter()
         logs.ran(run_id)
         sent: Mapping[str, Any] = {}
+        d = for_name(engine.dialect.name)
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
             with engine.connect() as con:
                 sent = statement.binds
                 try:
-                    d = for_name(engine.dialect.name)
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
                     with _limited(con, d, sent):
                         result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
         except Exception as e:
-            _failed(run_id, start, e, _for_log(e, engine, sent))
+            failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
+            _failed(run_id, start, failure, _for_log(e, engine, sent))
+            if failure is not e:
+                raise failure from None
             raise
     _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
@@ -745,7 +762,7 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
 
 def columns_for(engine: Engine, report: Report, params: dict) -> dict[str, str]:
     """Each field's real column name in the report's SQL result (a query that returns no rows); a ``ZonedColumn`` for
-    one whose time zone the driver drops."""
+    one that is read in UTC (``Dialect.zoned``)."""
     dialect, names = dialect_of(engine), []
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> list[Any]:

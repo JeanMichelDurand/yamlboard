@@ -8,14 +8,14 @@ Instructions for coding agents (Codex, Copilot, Cursor, Claude Code, …) workin
 A report is a YAML file: a SQL query and, per result column, what a reader may do with it (filter, group on rows or
 columns, bucket by time, aggregate). `yamlboard run DIR` serves those reports as a Streamlit board, `yamlboard dev`
 is the app that drafts them from a database or a file, `yamlboard lite` writes the dev app's file side as a static
-site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite datasources.
+site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino and SQLite datasources.
 
 ## Commands
 
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10, 3.13 and 3.14)
 uv run pytest                             # ~20 s, DuckDB and SQLite; tests marked db("postgres"…) skip without their URL
-                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: docs/development.md)
+                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _CLICKHOUSE_URL, _TRINO_URL, _SNOWFLAKE_URL: docs/development.md)
 uvx ruff@0.16.10 check src tests packaging examples   # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
@@ -72,12 +72,15 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `examples/project-activity/` | The report pack of a project leader (four reports, a dashboard, alerts) on made-up data in `snippets/`; `tests/test_project_activity.py` checks its figures and runs `docs/how-to/project-activity.md`'s joined report |
 | `examples/work/` | The project and support pack: 13 reports and two apart, two dashboards that read a standard model (`snippets/`, `sources: shared`) whatever the tool; `tests/test_work_pack.py` checks its figures and what each report does without the optional columns |
 | `examples/work-adapters/` | One folder per tool, copied over the pack: its data turned into the model. `tests/test_work_adapters.py` holds each to the sample's columns and types, on made-up data |
+| `examples/dbt-runs/` | The report pack on dbt runs, on made-up data in `snippets/`; `from_dbt/` reads dbt's own files. `tests/test_dbt_runs.py` runs it on `tests/fixtures/dbt`, the files of a real dbt 1.12, cut down |
+| `examples/warehouse-costs/` | The report pack on warehouse costs, on made-up data; `snippets/sources-*.yml.example` read Snowflake, BigQuery and Databricks. `tests/test_warehouse_costs.py` runs these on stand-in tables, translated by sqlglot |
 | `examples/dba/` | The DBA report pack, a folder per database with its `setup.sql` (the account and its grants); `tests/test_dba_pack.py` runs each report with that account on made-up situations. A report must not wait for a table's lock, nor read a user table |
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
 | `action.yml`, `.github/workflows/action.yml` | The yamlboard GitHub Action (composite: validate, check, `--format github` annotations) and the workflow that runs it on `examples/` |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+| `packaging/make_packages.py`, `packaging/schemastore/`, `packaging/README.md` | The conda-forge recipe and the winget manifests of a release, filled in, SchemaStore's entry, and what a maintainer does with them; nothing is submitted |
 | `docs/`, `mkdocs.yml` | The documentation site (MkDocs Material), published by lite.yml under `docs/` of the lite site |
 | `src/yamlboard/reference.py` | Writes `docs/reference/report-yaml.md` from the schema's field descriptions; `tests/test_reference.py` fails on drift |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |

@@ -3,6 +3,24 @@
 ## Unreleased
 
 ### Added
+- **ClickHouse datasource.** `pip install "yamlboard[clickhouse]"` and a `clickhousedb://` URL: filters, periods in UTC,
+  exact medians, row-level security, `timeout` and joined sources, as on the other databases. ClickHouse has no
+  transactions, so give it a read-only account. Tested on ClickHouse 26.8 and 25.8, not on ClickHouse Cloud nor on a cluster.
+  See `docs/how-to/clickhouse.md`.
+- **Trino datasource.** `pip install "yamlboard[trino]"` and a `trino://` URL, with the same filters, UTC periods, exact
+  medians, row-level security, `timeout` and joined sources. Trino commits each statement, so give it a read-only account.
+  Tested on Trino 484 and 443 with the `memory` catalog, not on Hive, Iceberg nor a cluster. See `docs/how-to/trino.md`.
+- **Amazon Redshift datasource.** `pip install "yamlboard[redshift]"` and a `redshift+redshift_connector://` URL. **Never run on
+  Redshift**: written from what its documentation says, checked as text, and its driver tried on PostgreSQL. Tell us what
+  fails. See `docs/how-to/redshift.md`.
+- **Reports on your dbt runs**, `examples/dbt-runs`: what failed and since when, how long the runs take, the slowest models, those
+  slower than usual, and a graph of what depends on what, with a dashboard. They read the files dbt writes, whatever the
+  warehouse. Tested on the files of dbt 1.8 and 1.12. See `docs/how-to/dbt-runs.md`.
+- **Reports on what a data warehouse costs**, `examples/warehouse-costs`, for Snowflake, BigQuery and Databricks: cost per day and
+  per warehouse, idle time, what grew in a week, the costliest queries and people, with a dashboard. **Never run on a real
+  account**: the queries ran on small tables with the documented columns. See `docs/how-to/warehouse-costs.md`.
+- **Guides to run the board in Databricks and Snowflake**, as a Databricks App and in Snowpark Container Services. Written from the
+  vendors' documentation, **never run there**. See `docs/how-to/databricks-apps.md` and `docs/how-to/snowflake-services.md`.
 - **`yamlboard import metabase|redash`** drafts a report per saved SQL question, from the tool's JSON files. Variables
   become bound parameters; what cannot be converted (query-builder questions, `[[ ]]` clauses, field filters, SQL or
   names in a variable) is listed with its reason. See `docs/how-to/import.md`.

@@ -1,0 +1,49 @@
+# Snowflake. Reads SNOWFLAKE.ACCOUNT_USAGE, with a role that has its database roles USAGE_VIEWER and GOVERNANCE_VIEWER.
+# snippets/price.sql is what you pay for one credit. Storage is billed apart, and is not here.
+# The views are late: three to eight hours. Never run on a real account: tell us what fails.
+# The columns: https://docs.snowflake.com/en/sql-reference/account-usage/warehouse_metering_history,
+#   …/metering_daily_history, …/query_attribution_history and …/query_history
+spend:
+  datasource: warehouse
+  sql: |
+    select to_date(start_time) as day, 'Warehouses' as service, warehouse_name as resource,
+      sum(credits_used_compute) as units, sum(credits_used_compute) * {{ snippet('price') }} as cost,
+      -- paid while no query ran; NULL for an adaptive warehouse
+      sum(credits_used_compute - credits_attributed_compute_queries) * {{ snippet('price') }} as idle_cost
+    from snowflake.account_usage.warehouse_metering_history
+    where start_time >= to_date(:start) and start_time < dateadd(day, 1, to_date(:end))
+    group by 1, 2, 3
+    union all
+    select usage_date, initcap(replace(service_type, '_', ' ')), '(all)',
+      sum(credits_used_compute), sum(credits_used_compute) * {{ snippet('price') }}, null
+    from snowflake.account_usage.metering_daily_history
+    where usage_date between to_date(:start) and to_date(:end) and service_type not in ('WAREHOUSE_METERING', 'WAREHOUSE_METERING_READER')
+    group by 1, 2, 3
+    having sum(credits_used_compute) > 0
+    union all
+    -- cloud services are billed only past a tenth of the day's compute: the adjustment, below zero, takes the rest off
+    select usage_date, 'Cloud services', '(all)',
+      sum(credits_used_cloud_services + credits_adjustment_cloud_services),
+      sum(credits_used_cloud_services + credits_adjustment_cloud_services) * {{ snippet('price') }}, null
+    from snowflake.account_usage.metering_daily_history
+    where usage_date between to_date(:start) and to_date(:end)
+    group by 1, 2, 3
+work:
+  datasource: warehouse
+  # The 200 costliest of each day. Not in this view: queries of a tenth of a second or less, adaptive warehouses, idle time.
+  sql: |
+    select day, person, resource, query_key, query_text, runs, units, cost
+    from (
+      select w.*, row_number() over (partition by w.day order by w.cost desc) as nth
+      from (
+        select to_date(a.start_time) as day, a.user_name as person, a.warehouse_name as resource,
+          a.query_parameterized_hash as query_key, max(left(h.query_text, 300)) as query_text, count(*) as runs,
+          sum(a.credits_attributed_compute + coalesce(a.credits_used_query_acceleration, 0)) as units,
+          sum(a.credits_attributed_compute + coalesce(a.credits_used_query_acceleration, 0)) * {{ snippet('price') }} as cost
+        from snowflake.account_usage.query_attribution_history a
+        left join snowflake.account_usage.query_history h on h.query_id = a.query_id and h.start_time >= dateadd(day, -1, to_date(:start))
+        where a.start_time >= to_date(:start) and a.start_time < dateadd(day, 1, to_date(:end))
+        group by 1, 2, 3, 4
+      ) w
+    ) ranked
+    where nth <= 200

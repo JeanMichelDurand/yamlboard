@@ -20,6 +20,9 @@ files: "duckdb:///:memory:"
 | SQL Server | `mssql+pyodbc://reporting:${MSSQL_PASSWORD}@db:1433/shop?driver=ODBC+Driver+18+for+SQL+Server` |
 | Oracle | `oracle+oracledb://reporting:${ORA_PASSWORD}@db:1521/?service_name=ORCLPDB1` |
 | MariaDB, MySQL | `mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/shop`, `mysql+pymysql://…` |
+| ClickHouse | `clickhousedb://reporting:${CLICKHOUSE_PASSWORD}@clickhouse:8123/sales` |
+| Trino | `trino://reporting:${TRINO_PASSWORD}@trino.example.com:443/hive/sales` |
+| Amazon Redshift (never run on it: tell the person) | `redshift+redshift_connector://reporting:${REDSHIFT_PASSWORD}@HOST:5439/dev` |
 
 - Quote each address: it holds `:` and `?`.
 - Three slashes then the path is a relative path (`duckdb:///data/shop.duckdb`), four an absolute one
@@ -79,6 +82,7 @@ Propose this text; do not create accounts or grant rights yourself.
 - The report's SQL is in the database's own language. yamlboard adds the grouping, the filters and the limits around it.
 - `median`, `p90` and `p95` do not exist on MariaDB, MySQL, BigQuery and SQL Server: leave them out of `measures`. On SQLite,
   `median` needs SQLite 3.47.
+- ClickHouse and Trino commit each statement at once: the account must be read-only.
 - SQL Server does not accept a `with` at the start of a report's SQL: write sub-queries.
 - SQLite has no date type: keep dates as text `YYYY-MM-DD` and declare the field `type: date`.
 - Unquoted names are in upper case on Snowflake and Oracle. A field's `name` finds its column in any case.

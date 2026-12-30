@@ -1,0 +1,38 @@
+id: dbt_runs
+title: Runs
+description: Each run of dbt, how long it took and how it ended
+tags: [dbt]
+sql: |
+  select run_id, run_at, command, target, run_seconds / 60 as minutes,
+    case when failed > 0 then 'Failed' when warnings > 0 then 'Warnings' else 'OK' end as outcome,
+    failed, warnings, skipped, nodes
+  from (
+    select run_id, max(run_at) as run_at, max(command) as command, max(target) as target, max(run_seconds) as run_seconds,
+      count(*) as nodes, count(*) filter (where status = 'skipped') as skipped, count(*) filter (where status = 'warn') as warnings,
+      count(*) filter (where status not in ('success', 'pass', 'no-op', 'warn', 'skipped')) as failed
+    from ({{ snippet('results') }}) r
+    group by run_id
+  ) runs
+result_columns:
+  - {name: run_at, label: Ended at, type: timestamp, filterable: true, groupable: true, grains: [day, week, month]}
+  - {name: outcome, label: Outcome, filterable: true, groupable: true, colors: {OK: "#008300", Warnings: "#eda100", Failed: "#c02800"}}
+  - {name: command, label: Command, filterable: true, groupable: true}
+  - {name: target, label: Target, filterable: true, groupable: true}
+  - {name: minutes, label: Minutes, type: number, filterable: true, measures: [max, avg, median, sum]}
+  - {name: failed, label: Failed nodes, type: integer, filterable: true, measures: [sum, max]}
+  - {name: warnings, label: Warnings, type: integer, filterable: true, measures: [sum, max]}
+  - {name: skipped, label: Skipped nodes, type: integer, filterable: true, measures: [sum, max]}
+  - {name: nodes, label: Nodes, type: integer, filterable: true, measures: [sum, max]}
+  - {name: run_id, label: Run, filterable: true}
+view:
+  rows: [run_at]
+  columns: [outcome]
+  chart: column-stacked
+  measures: [{field: minutes, aggregation: sum}]
+tests:
+  - {unique: [run_id]}
+  - {not_null: [run_at, outcome]}
+readme: |
+  <p>One row per run of <code>dbt build</code>, <code>run</code>, <code>test</code>, <code>seed</code>, <code>snapshot</code> or
+  <code>retry</code>. The time is the whole run's, from start to end: shorter than the sum of its models, which run side by
+  side. A run with a failed model or test is <b>Failed</b>.</p>

@@ -1,0 +1,6 @@
+{"metadata": {"dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v6.json", "dbt_version": "1.12.8", "generated_at": "2026-12-30T10:23:31.077099Z", "invocation_id": "77115063-71a0-4780-8149-b4d08481afa7", "invocation_started_at": "2026-12-30T10:23:30.213047Z", "env": {}},
+ "args": {"which": "test"}, "elapsed_time": 0.22993087768554688, "results": [
+  {"status": "pass", "execution_time": 0.1215054988861084, "adapter_response": {"_message": "OK"}, "message": null, "failures": 0, "unique_id": "test.shop.not_null_stg_customers_customer_id.e2cfb1f9aa", "relation_name": null},
+  {"status": "pass", "execution_time": 0.10701441764831543, "adapter_response": {"_message": "OK"}, "message": null, "failures": 0, "unique_id": "test.shop.unique_stg_customers_customer_id.c7614daada", "relation_name": null},
+  {"status": "fail", "execution_time": 0.12417984008789062, "adapter_response": {"_message": "OK"}, "message": "Got 1 result, configured to fail if != 0", "failures": 1, "unique_id": "test.shop.relationships_orders_customer_id__customer_id__ref_stg_customers_.918495ce16", "relation_name": null},
+  {"status": "warn", "execution_time": 0.12791132926940918, "adapter_response": {"_message": "OK"}, "message": "Got 1 result, configured to warn if != 0", "failures": 1, "unique_id": "test.shop.not_null_stg_customers_email.d7cf761533", "relation_name": null}]}

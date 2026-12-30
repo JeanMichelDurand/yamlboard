@@ -22,6 +22,9 @@ DuckDB, SQLite and data files need nothing more. Another database needs its driv
 | SQL Server, Azure SQL | `pip install "yamlboard[mssql]"`, and Microsoft's ODBC driver on the machine |
 | Oracle | `pip install "yamlboard[oracle]"` |
 | MariaDB, MySQL | `pip install "yamlboard[mariadb]"` |
+| ClickHouse | `pip install "yamlboard[clickhouse]"` |
+| Trino | `pip install "yamlboard[trino]"` |
+| Amazon Redshift | `pip install "yamlboard[redshift]"`; never run on Redshift itself: tell the person |
 
 Sign-in needs the `auth` extra: `pip install "yamlboard[postgres,auth]"`. Without Python there is a
 [Docker image](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/) and, for Linux and Windows,

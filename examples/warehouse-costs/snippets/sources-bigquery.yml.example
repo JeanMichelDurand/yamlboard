@@ -1,0 +1,35 @@
+# BigQuery, paid by the bytes read (on demand). Write your region in the two `region-eu`, and your price of one TiB in
+# snippets/price.sql. Jobs of the project of the URL; the account needs bigquery.jobs.listAll (role BigQuery Resource Viewer)
+# and bigquery.jobs.create.
+# Work done in a reservation is left out: it is paid by the slot, not by the query. So is storage. History: 180 days.
+# Never run on a real project: tell us what fails.
+# The columns: https://docs.cloud.google.com/bigquery/docs/information-schema-jobs
+spend:
+  datasource: warehouse
+  sql: |
+    select date(creation_time) as day, 'On-demand queries' as service, project_id as resource,
+      sum(total_bytes_billed) / pow(1024, 4) as units, sum(total_bytes_billed) / pow(1024, 4) * {{ snippet('price') }} as cost,
+      cast(null as float64) as idle_cost
+    from `region-eu`.INFORMATION_SCHEMA.JOBS
+    where creation_time >= timestamp(:start) and creation_time < timestamp(date_add(:end, interval 1 day))
+      and job_type = 'QUERY' and reservation_id is null
+      and coalesce(statement_type, '') <> 'SCRIPT'  -- a script's own row adds up those of its statements
+    group by 1, 2, 3
+work:
+  datasource: warehouse
+  sql: |
+    select day, person, resource, query_key, query_text, runs, units, cost
+    from (
+      select w.*, row_number() over (partition by w.day order by w.cost desc) as nth
+      from (
+        select date(creation_time) as day, user_email as person, project_id as resource,
+          coalesce(query_info.query_hashes.normalized_literals, job_id) as query_key, max(substr(query, 1, 300)) as query_text,
+          count(*) as runs, sum(total_bytes_billed) / pow(1024, 4) as units,
+          sum(total_bytes_billed) / pow(1024, 4) * {{ snippet('price') }} as cost
+        from `region-eu`.INFORMATION_SCHEMA.JOBS
+        where creation_time >= timestamp(:start) and creation_time < timestamp(date_add(:end, interval 1 day))
+          and job_type = 'QUERY' and reservation_id is null and coalesce(statement_type, '') <> 'SCRIPT' and total_bytes_billed > 0
+        group by 1, 2, 3, 4
+      ) w
+    ) ranked
+    where nth <= 200

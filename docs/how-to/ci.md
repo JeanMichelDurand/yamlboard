@@ -67,7 +67,8 @@ parameter given neither keeps its `default`; a required one without a default fa
 add in the message, and so does a `REPORT_ID:NAME` the report does not declare. A report that binds a reader's values
 runs as a reader with none (`IN (NULL)`, no rows), but its SQL and columns are checked. The exit code is 1 when any report fails.
 
-Every statement is rolled back, as on the board, but give CI a **read-only login** all the same. The password comes
+Every statement is rolled back, as on the board, except on ClickHouse and Trino, which commit each one: give CI a **read-only login**
+in any case. The password comes
 from a CI secret through `${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the
 GitHub template asks for required reviewers on its `staging` environment, the GitLab one for a protected variable. The
 runner must reach the staging database: in practice a runner inside its network.
