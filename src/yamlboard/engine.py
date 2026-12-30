@@ -109,6 +109,7 @@ _ONE_AT_A_TIME: weakref.WeakKeyDictionary[Engine, threading.Lock] = weakref.Weak
 _FILE_LOCKS: dict[str, threading.Lock] = {}
 # Each engine's URL as datasources.yml writes it, password hidden: what a log line shows, never the expanded one.
 _SHOWN: weakref.WeakKeyDictionary[Engine, str] = weakref.WeakKeyDictionary()
+_HOLDS_READER: weakref.WeakSet[Engine] = weakref.WeakSet()  # whose rows were chosen by reader values (``describe``)
 # The seconds a statement may take on an engine (``timeout``), of those that have a limit.
 _LIMITS: weakref.WeakKeyDictionary[Engine, int] = weakref.WeakKeyDictionary()
 # Every value a ``${VAR}`` or a ``${file:}`` expanded to, and its name: ``redact`` takes them out of a message.
@@ -534,7 +535,7 @@ def limit_statements(engine: Engine, seconds: int) -> None:
 
 
 @contextmanager
-def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
+def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Iterator[None]:
     """The statements of the block, stopped at the engine's limit, if it has one: ``TimeLimit``. The time is the
     block's: not the wait for another statement (``_ONE_AT_A_TIME``), nor the connection's opening.
 
@@ -569,7 +570,7 @@ def _limited(con: Connection, dialect: Dialect) -> Iterator[None]:
         if time.perf_counter() - start < seconds or (
                 dialect.timeout_codes and not any(c in said for c in dialect.timeout_codes)):
             raise
-        log.info("the database said: %s", redact(str(cause)))
+        log.info("the database said: %s", _for_log(cause, con.engine, binds))
         stopped.set()
         raise TimeLimit(seconds) from None
     finally:
@@ -592,9 +593,11 @@ def deadline(engine: Engine) -> Callable[[], None]:
     return check
 
 
-def describe(engine: Engine, text_: str) -> None:
-    """What the run log calls ``engine``, in place of its URL."""
+def describe(engine: Engine, text_: str, holds_reader: bool = False) -> None:
+    """What the run log calls ``engine``, in place of its URL. ``holds_reader``: reader values chose its rows."""
     _SHOWN[engine] = text_
+    if holds_reader:
+        _HOLDS_READER.add(engine)
 
 
 def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]) -> tuple[T, str]:
@@ -616,11 +619,31 @@ def call(where: str, asked: str, binds: Mapping[str, Any], read: Callable[[], T]
 
 
 def without_reader_values(said: str, binds: Mapping[str, Any]) -> str:
-    """A database's message without the reader values it quotes, for the run log."""
+    """A message without the reader values it quotes whole: for one that ``_for_log`` has not seen, as an API's."""
     values = sorted({str(v) for k, v in binds.items() if k.startswith(READER_BIND) and str(v).strip()}, key=len, reverse=True)
     if not values:
         return said
     return re.sub(rf"(?<!\w)(?:{'|'.join(map(re.escape, values))})(?!\w)", "<reader value>", said)
+
+
+def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
+    """A failure as the log may keep it. The database's text can quote a reader value whole, cut short or escaped, so
+    no search finds them all: with one in the query, or in the rows it reads, only the error's class and code are kept."""
+    if isinstance(e, TimeLimit) or not (engine in _HOLDS_READER or any(k.startswith(READER_BIND) for k in binds)):
+        return redact(str(e))
+    at: BaseException | None = e
+    codes, driver = [], None
+    while at is not None:
+        first = at.args[0] if at.args else None
+        codes += [first if len(at.args) > 1 else None, getattr(first, "full_code", None),  # MySQL's and ODBC's; Oracle's
+                  *(getattr(at, a, None) for a in ("sqlstate", "errno", "code", "sqlite_errorname"))]
+        driver, said = driver or getattr(at, "orig", None), type(at).__name__
+        at = getattr(at, "orig", None) or at.__cause__
+    codes = [str(int(c)) if isinstance(c, int) else c for c in codes if isinstance(c, int | str)]
+    known = [c for c in codes if re.fullmatch(r"\d+|SQLITE_[A-Z_]+|(?=.*\d)[0-9A-Z]{5}|[A-Z]{3}-\d+", c)]
+    name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known)])
+    return (f"{name}. Its text is left out: it can quote the reader's values. The reader's page shows it; "
+            "`yamlboard sql REPORT -r NAME=VALUE` prints the query, to run by hand")
 
 
 def execute(engine: Engine, statement: Statement,
@@ -641,18 +664,20 @@ def execute(engine: Engine, statement: Statement,
         check_wanted(f"run {run_id}")
         start = time.perf_counter()
         logs.ran(run_id)
+        sent: Mapping[str, Any] = {}
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
             with engine.connect() as con:
+                sent = statement.binds
                 try:
                     d = for_name(engine.dialect.name)
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
-                    with _limited(con, d):
+                    with _limited(con, d, sent):
                         result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
         except Exception as e:
-            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start,
-                        without_reader_values(redact(str(e)), statement.binds))
+            e.for_log = said = _for_log(e, engine, sent)  # type: ignore[attr-defined] — for `yamlboard test` as a reader
+            log.warning("run %s failed after %.3f s: %s", run_id, time.perf_counter() - start, said)
             e.run_id = run_id  # type: ignore[attr-defined] — the log entry to show next to the error
             raise
     log.info("run %s: %d rows in %.3f s", run_id, len(result), time.perf_counter() - start)  # type: ignore[arg-type]

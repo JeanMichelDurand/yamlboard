@@ -102,3 +102,21 @@ grep 1293ca53 logs/yamlboard.log
 ```
 
 To see every run of a report or a reader instead, use `yamlboard log` above.
+
+### A query with reader values
+
+A database's error can quote the values of the query, whole or in part. When a report with
+[row-level security](../concepts/row-level-security.md) fails, the log and `yamlboard test` keep the database's name and the error's
+class and code only:
+
+```text
+… failed after 0.012 s: postgresql error InvalidTextRepresentation 22P02. Its text is left out: it can quote the reader's values. …
+```
+
+To find the fault, look the code up in the database's documentation, or see the whole text:
+
+- the reader's own page shows the database's message;
+- `yamlboard sql reports/sales.yml --dialect postgresql -r regions=North,South` prints the query and its values: run it with your own
+  database client.
+
+A connection that is refused is logged whole: no value was sent.

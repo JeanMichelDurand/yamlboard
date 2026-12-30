@@ -55,7 +55,7 @@ from yamlboard.engine import (
     read_at,
     redact,
 )
-from yamlboard.query import ApiQuery, Joined, Place, SourceQuery, Statement
+from yamlboard.query import READER_BIND, ApiQuery, Joined, Place, SourceQuery, Statement
 from yamlboard.schema import READER_PREFIX, FieldType
 from yamlboard.times import parse_date, parse_timestamp
 
@@ -261,7 +261,8 @@ def _load(place: Joined) -> tuple[Engine, int]:
 
     # As many connections as threads, as for any in-memory DuckDB (``engine._engine``).
     engine = create_engine("duckdb:///:memory:", hide_parameters=True, creator=connection, poolclass=QueuePool, max_overflow=-1)
-    describe(engine, f"duckdb joining {', '.join(runs)}")
+    describe(engine, f"duckdb joining {', '.join(runs)}",
+             any(k.startswith((READER_BIND, READER_PREFIX)) for s in place.sources for k in dict(s.binds)))
     # The join is no datasource: the longest limit of those it reads, if one has any.
     if limit := max((getattr(s.url, "timeout", None) or 0 for s in place.sources if isinstance(s, SourceQuery)), default=0):
         limit_statements(engine, limit)
@@ -311,7 +312,9 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         return execute(engine, Statement(f"SELECT * FROM (\n{s.sql}\n) yb_src {limit}", dict(s.binds)), read)
     except Exception as e:  # noqa: BLE001 — a driver raises its own: all reach the reader as this source's error
         text = str(e) if isinstance(e, BadRows) else error_text(e)
-        raise fail(text, getattr(e, "run_id", None)) from None
+        error = fail(text, getattr(e, "run_id", None))
+        error.for_log = str(fail(getattr(e, "for_log", text)))  # type: ignore[attr-defined]
+        raise error from None
 
 
 def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
