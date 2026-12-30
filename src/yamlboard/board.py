@@ -40,6 +40,7 @@ from yamlboard import (
     metrics,
     reader_alerts,
     region,
+    snippets,
     store,
     theme,
     ui,
@@ -50,7 +51,7 @@ from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reader_text, run
 from yamlboard.i18n import known, language, later, mark, tr, trn
 from yamlboard.names import RULED_VAR
-from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
+from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report, ReportError, shared_sources
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
 
@@ -88,26 +89,41 @@ class _Folder:
     reports: Workspace | Exception
     board: region.Board | Exception  # board.yml, which the reports' weeks and days are counted by
     dashboards: tuple[list[dashboards.Dashboard], dict[str, str]]  # its files; of a folder without rules, they are read as they are asked for
+    shared: snippets.Shared | Exception  # its snippets and shared sources, for a draft of one of its reports
 
 
 @st.cache_resource(ttl=60)
 def _read(folder: str, datasources: str | None, _board: region.Board | Exception, board: str) -> _Folder:
     """The folder, kept for a minute: its reports, the access rules they are shown by, and its settings, always of one read.
     ``board``: what ``board.yml`` holds. Its change is read at once, with all the rest."""
-    def content() -> tuple[Workspace | Exception, tuple[list[dashboards.Dashboard], dict[str, str]]]:
+    def content() -> tuple[Workspace | Exception, tuple[list[dashboards.Dashboard], dict[str, str]], snippets.Shared | Exception]:
         try:
             ws: Workspace | Exception = Workspace.open(folder, datasources)
         except Exception as e:  # noqa: BLE001 — raised by ``_part``
             ws = e
-        return ws, dashboards.load_dir(Path(folder) / "dashboards")
+        return ws, dashboards.load_dir(Path(folder) / "dashboards"), _held(folder)
 
     try:
-        rules, (ws, files) = access.together(folder, content, _rules)
+        rules, (ws, files, shared) = access.together(folder, content, _rules)
     except access.AccessError as e:
-        rules, (ws, files) = e, content()
+        rules, (ws, files, shared) = e, content()
     if isinstance(ws, Workspace):
         metrics.declare({k: metrics.JOINED if r.sources else r.datasource for k, r in ws.reports.items()})
-    return _Folder(rules, ws, _board, files)
+    return _Folder(rules, ws, _board, files, shared)
+
+
+def _held(folder: str) -> snippets.Shared | Exception:
+    """What the folder's reports share, read now and not when a report asks."""
+    try:
+        shared = snippets.shared(Path(folder))
+        for name, s in shared.items():
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                shared[name] = replace(s, text=s.read(), path=None)
+        with contextlib.suppress(ReportError):  # wrong or not there: said to the report that asks for them
+            shared_sources(shared)
+    except Exception as e:  # noqa: BLE001 — raised by ``_part``
+        return e
+    return shared
 
 
 def _latest(folder: str) -> _Folder:
@@ -161,6 +177,11 @@ def read_again() -> None:
     """A file of the folder was written here: this run reads it again too."""
     _read.clear()
     st.session_state.pop(READ, None)
+
+
+def shared() -> snippets.Shared:
+    """The folder's snippets and shared sources, those the reports of this page were read with."""
+    return _part(_shown(str(reports_dir())).shared)
 
 
 def dashboard_files() -> tuple[list[dashboards.Dashboard], dict[str, str]]:
@@ -433,6 +454,9 @@ def _around(event: str, about: Mapping[str, Any], do: Callable[[], T], ended: Ca
             reason = "conflict" if isinstance(e, (store.Conflict, store.Missing)) else "storage"
             _note(event, "failed", reason=reason, **known)
             raise
+        except Exception:
+            _note(event, "failed", reason="error", **known)
+            raise
         ended(done, known)
     return done
 
@@ -683,6 +707,21 @@ def rights_without_access(folder: Path) -> list[str]:
 def person() -> store.Person:
     """Who ``gate`` signed in, as the storage knows them; ``store.NOBODY`` without a sign-in."""
     return st.session_state.get(PERSON, store.NOBODY)
+
+
+def profile() -> store.Profile:
+    """The profile ``access.yml`` gives the signed-in person now, in the folder as ``recheck`` looks at it: a part of a page that reruns
+    alone would go on with the one they had."""
+    folder = reports_dir()
+    try:
+        rules = _part(_latest(str(folder)).rules) if folder is not None else None
+    except access.AccessError:
+        rules = None
+    signed = claims() if rules else None
+    if rules is None or signed is None or embedding.framed():
+        return store.Profile.READER
+    who = rules.reader(signed)
+    return store.Profile.READER if _refusal(rules, who) else rules.profile_of(who)
 
 
 def storage() -> store.Store | None:

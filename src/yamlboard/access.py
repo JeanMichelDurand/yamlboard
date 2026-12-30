@@ -229,7 +229,8 @@ class Access(BaseModel):
     profiles: dict[Profile, Who] = Field(
         {}, description="Who may do what with the dashboards the board keeps (`yamlboard run --store`): `editor` shares "
                         "their own with everyone, `admin` also changes, stops sharing and deletes the shared ones of "
-                        "others. Anyone else is a reader, who keeps personal ones. A profile shows no report more")
+                        "others. Anyone else is a reader, who keeps personal ones. With `yamlboard run --propose`, both "
+                        "read the files of the reports they may open and propose changes to them. A profile shows no report more")
     # access.yml `reader`: not a field named so, which `Access.reader` (the claims' reader) holds already.
     reader_rules: dict[str, tuple[ReaderRule, ...]] = Field(
         {}, validation_alias="reader",

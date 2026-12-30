@@ -30,6 +30,9 @@ _ARG = re.compile(r"\{\{\s*([A-Za-z_]\w*)\s*\}\}")
 _STRING = r"""'(?:[^']|'')*'|"(?:[^"]|"")*\""""
 _NAME = re.compile(rf"\s*({_STRING})\s*", re.DOTALL)
 _KEYWORD = re.compile(rf",\s*([A-Za-z_]\w*)\s*=\s*({_STRING}|-?\d+(?:\.\d+)?|[A-Za-z_]\w*)\s*", re.DOTALL)
+MOST_CALLS, MOST_TEXT = 10_000, 1_000_000  # calls and characters in one query: thirty snippets that each call the one before twice make a billion
+_UNCLOSED = 1_000  # `/*` that no `*/` follows: each is looked for to the end of the text, 12 s for 30,000 of them
+_DEEP = 50  # snippets that call one another
 _END = re.compile(r"(?:,\s*)?\)\s*\}\}")
 
 
@@ -73,7 +76,14 @@ def shared(reports: Path) -> Shared:
 
 def expand(sql: str, snippets: Mapping[str, Snippet]) -> str:
     """``sql`` with each call replaced; any other ``{{ ... }}`` stays. Raises ``SnippetError``."""
-    return _expand(sql, snippets, None, set(), ())
+    text = _expand(_closing(sql), snippets, None, set(), (), [0, 0])
+    return _closing(text)
+
+
+def _closing(text: str) -> str:
+    if text.count("/*", text.rfind("*/") + 2 if "*/" in text else 0) > _UNCLOSED:
+        raise SnippetError("too many comments (/*) that are not closed", 1)
+    return text
 
 
 def _unquote(text: str) -> str:
@@ -94,8 +104,9 @@ def _closed(text: str) -> str:
 
 
 def _expand(text: str, snippets: Mapping[str, Snippet], args: Mapping[str, str] | None, used: set[str],
-            stack: tuple[str, ...]) -> str:
-    """``args``: the snippet's arguments, None in the report's own query; those read are added to ``used``."""
+            stack: tuple[str, ...], spent: list[int]) -> str:
+    """``args``: the snippet's arguments, None in the report's own query; those read are added to ``used``. ``spent``: the calls and
+    the characters so far, in the whole query."""
     out: list[str] = []
     pos = 0
 
@@ -111,7 +122,7 @@ def _expand(text: str, snippets: Mapping[str, Snippet], args: Mapping[str, str] 
         if m["call"]:
             name, given, pos = _call(text, m, value if args is not None else None)
             try:
-                out.append(_insert(name, given, snippets, stack))
+                out.append(_insert(name, given, snippets, stack, spent))
             except SnippetError as e:
                 raise SnippetError(str(e), _line(text, m.start())) from e
         elif args is not None and m["arg"]:
@@ -162,21 +173,27 @@ def _call(text: str, start: re.Match[str], value) -> tuple[str, dict[str, str], 
     return _unquote(name[1]), given, end.end()
 
 
-def _insert(name: str, given: Mapping[str, str], snippets: Mapping[str, Snippet], stack: tuple[str, ...]) -> str:
+def _insert(name: str, given: Mapping[str, str], snippets: Mapping[str, Snippet], stack: tuple[str, ...], spent: list[int]) -> str:
     """The text of one call. Its errors' lines are replaced by the call's own (``_expand``)."""
     if name in stack:
         raise SnippetError(f"snippets call each other in a cycle: {' -> '.join((*stack[stack.index(name):], name))}", 1)
     if name not in snippets:
         raise SnippetError(f"no snippet {name!r} (known: {', '.join(sorted(snippets)) or 'none'})", 1)
+    spent[0] += 1
+    if spent[0] > MOST_CALLS or len(stack) >= _DEEP:
+        raise SnippetError(f"too many snippet calls in one query (over {MOST_CALLS:,}, or {_DEEP} one inside another)", 1)
     snippet, used = snippets[name], set()
     try:
         body = snippet.read()
     except (OSError, UnicodeDecodeError) as e:
         raise SnippetError(f"{snippet.where} cannot be read: {e}", 1) from e
     try:
-        text = _expand(body, snippets, given, used, (*stack, name))
+        text = _expand(_closing(body), snippets, given, used, (*stack, name), spent)
     except SnippetError as e:
         raise SnippetError(f"{snippet.where} line {e.line}: {e}", 1) from e
+    spent[1] += len(text)
+    if spent[1] > MOST_TEXT:
+        raise SnippetError(f"the snippets make a query of over {MOST_TEXT:,} characters", 1)
     if unknown := sorted(set(given) - used):
         raise SnippetError(f"snippet {name!r} has no argument {', '.join(map(repr, unknown))}", 1)
     return _closed(text)

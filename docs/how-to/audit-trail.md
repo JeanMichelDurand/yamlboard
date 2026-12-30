@@ -18,7 +18,7 @@ It does not go with [`--edit`](edit-reports.md): a query's test run and a new re
 not record, so `yamlboard run` exits with 2 when both are asked for. Edit on one board, and give readers another.
 
 ```json
-{"v":1,"time":"2026-12-29T19:54:45.617+00:00","event":"export","outcome":"ok","reason":null,"channel":"board","instance":"board-1","session":"7be84b3977194b6198c6585eb4cab9b8","sub":"Ab3x","tid":null,"email":"bob@example.com","report":"sales","view":"Chart","dashboard":null,"dashboard_id":null,"own":null,"format":"csv","rows":212,"cached":null,"run_id":"8ca6d9e5-1f52-4457-958d-0ee6c6fc7ea8"}
+{"v":1,"time":"2026-12-29T19:54:45.617+00:00","event":"export","outcome":"ok","reason":null,"channel":"board","instance":"board-1","session":"7be84b3977194b6198c6585eb4cab9b8","sub":"Ab3x","tid":null,"email":"bob@example.com","report":"sales","view":"Chart","dashboard":null,"dashboard_id":null,"own":null,"format":"csv","rows":212,"cached":null,"run_id":"8ca6d9e5-1f52-4457-958d-0ee6c6fc7ea8","proposal":null}
 ```
 
 The [run log](run-log.md) is something else: it is always on, holds the SQL, and is there to find out why a report is slow
@@ -32,7 +32,7 @@ Every line has all of them, in this order; a key that does not apply is `null`.
 |---|---|
 | `v` | The version of this list, `1`. It changes when a key or a value changes its meaning or goes; a new key or a new value alone does not change it |
 | `time` | UTC, ISO 8601 with its offset |
-| `event` | `sign_in`, `sign_out`, `read`, `export`, `data_delete`, `send`, `mailing_` or `alert_` and `create` or `delete`, or `dashboard_` and `create`, `change`, `share`, `unshare` or `delete` |
+| `event` | `sign_in`, `sign_out`, `read`, `export`, `data_delete`, `send`, `propose`, `mailing_` or `alert_` and `create` or `delete`, or `dashboard_` and `create`, `change`, `share`, `unshare` or `delete` |
 | `outcome` | `ok`, `refused` or `failed`; `started` before a change to what the storage keeps |
 | `reason` | Why it was refused or failed, one of the codes below |
 | `channel` | `board`, or `command` for `yamlboard export`, `compare`, `send` and `alert` |
@@ -48,6 +48,7 @@ Every line has all of them, in this order; a key that does not apply is `null`.
 | `rows` | How many rows the database returned, or the file holds |
 | `cached` | For a `read`: whether the result came from the cache |
 | `run_id` | The run that produced the rows, as in the run log |
+| `proposal` | For a `propose`: the number that the pull or merge request shows |
 
 It never holds SQL, a filter's or a parameter's value, a row, a password or a token. A refusal is a code, not the message
 the reader saw, which can quote what they typed.
@@ -70,10 +71,11 @@ the reader saw, which can quote what they typed.
 | `data_delete` | A reader presses *Delete my data and sign out*. A `dashboard_delete` for each dashboard that goes with it comes just before its `ok`. Their mailings and alerts go too, without a line of their own |
 | `mailing_create`, `mailing_delete` | Someone asks for a dashboard [to be sent](send-dashboards.md), or stops it. `own` is `false` when they take themselves out of someone else's. To whom is on the `send` lines |
 | `alert_create`, `alert_delete` | Someone sets an [alert of theirs](reader-alerts.md), or deletes it. `report` says on what, not the limit nor the filters |
+| `propose` | Someone sends a change to a report [for review](propose.md). The request shows the same `proposal` number, and never an email address: this line says who it was |
 | `send` `ok` | An email with figures, or a post to Slack or Teams, is about to leave. An emailed dashboard has a line for each query of each report in it, with its rows and its run, and an alert one for each of its queries; a post has one line, with no reader and no report, as it holds a link only |
 | `send` `failed` | `delivery`: the mail server or the channel did not take it, after the `ok` that came before |
 
-The events about a dashboard, a mailing, an alert or someone's data come in two lines: `started`, before anything is changed, then what came of it: `ok`; `refused`
+The events about a proposal, a dashboard, a mailing, an alert or someone's data come in two lines: `started`, before anything is changed, then what came of it: `ok`; `refused`
 (`rights`, or `request` when the storage does not take it, such as one dashboard too many); or `failed` (`conflict`,
 someone else changed or deleted it meanwhile; `storage`, which did not answer, so the change may have been made or not).
 A `started` with nothing after it is a change whose end could not be recorded. A `dashboard_create` has its id and its

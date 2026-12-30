@@ -126,3 +126,21 @@ def test_the_cli_validates_and_prints_expanded_sql(folder, capsys):
     assert main(["validate", str(folder)]) == 0
     assert main(["sql", str(folder / "sub" / "r.yml")]) == 0
     assert "select 1 as a" in capsys.readouterr().out
+
+
+def test_a_query_that_would_grow_for_ever():
+    """A few lines: thirty snippets that each call the one before twice make a billion."""
+    twice = {f"s{n}": Snippet(f"s{n}", f"{{{{ snippet('s{n - 1}') }}}} " * 2) for n in range(1, 31)}
+    for start in ("", "a" * 20_000):
+        with pytest.raises(SnippetError, match="too many snippet calls|over 1,000,000 characters"):
+            expand("{{ snippet('s30') }}", {"s0": Snippet("s0", start), **twice})
+    chain = {f"s{n}": Snippet(f"s{n}", f"{{{{ snippet('s{n - 1}') }}}}") for n in range(1, 2000)}
+    with pytest.raises(SnippetError, match="one inside another"):
+        expand("{{ snippet('s1999') }}", {"s0": Snippet("s0", "a"), **chain})
+
+
+def test_comments_never_closed():
+    with pytest.raises(SnippetError, match="not closed"):
+        expand("select 1 " + "/*'" * 30_000, {})
+    fine = "select 1 " + "/* a */" * 2000 + " /* b"
+    assert expand(fine, {}) == fine

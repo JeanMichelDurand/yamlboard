@@ -12,6 +12,8 @@ yamlboard run reports --edit
 Whoever opens this board writes the files of `reports` and runs SQL on its datasources. So it listens on this machine
 only: it does not start if Streamlit is set to another address, nor on a folder with `access.yml`. Nor does it start with an [audit trail](audit-trail.md), which would miss the rows a test run shows. Without `--edit`, the board has no editing button.
 
+On a board that others use, people can [propose a change](propose.md) instead: it goes to a review.
+
 ## Change a report
 
 1. Open the report and press *Edit*, beside its title.

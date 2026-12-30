@@ -19,7 +19,20 @@ import pandas as pd
 import streamlit as st
 from streamlit.errors import StreamlitAPIException
 
-from yamlboard import board, charts, discover, editing, page_parts, report_page, settings, snippets, ui, yaml_edit
+from yamlboard import (
+    board,
+    charts,
+    discover,
+    editing,
+    page_parts,
+    propose,
+    propose_dialog,
+    report_page,
+    settings,
+    snippets,
+    ui,
+    yaml_edit,
+)
 from yamlboard import query as q
 from yamlboard import report_forms as forms
 from yamlboard.engine import Workspace, columns_for, error_text, refusal
@@ -42,6 +55,24 @@ def edit_button(slot: Any, report: Report) -> None:
                 help=tr("Change this report: its fields, its opening chart, its settings, its SQL"))
 
 
+def propose_button(slot: Any, report: Report) -> None:
+    slot.button(tr("Propose a change"), icon=":material/rate_review:", key="yb:propose_open", type="tertiary", on_click=_open_proposal,
+                args=(report,), help=tr("Change this report and send it for review: nothing changes on the board before it is accepted"))
+
+
+def _open_proposal(report: Report) -> None:
+    try:
+        text, proposal = propose_dialog.opened(report)
+    except propose_dialog.Refused as e:
+        st.session_state["settings_msg"] = ("error", tr("No change can be proposed: {why}.", why=e))
+        return
+    st.session_state[STATE] = _state(report.id, report.path, text, text, None) | {"proposal": proposal}
+
+
+def _allowed(edit: Mapping[str, Any]) -> bool:
+    return propose_dialog.enabled() if edit.get("proposal") else editing.enabled()
+
+
 def new_button(slot: Any) -> None:
     slot.button(tr("New report"), icon=":material/add:", key="yb:edit_new", width="stretch",
                 on_click=lambda: st.session_state.update({STATE: {"draft": False, "id": None}}))
@@ -59,7 +90,7 @@ def _open(report: Report) -> None:
 
 def _state(rid: str | None, path: str, base: str, saved: str, version: str | None) -> dict[str, Any]:
     return {"draft": True, "id": rid, "path": path, "base": base, "saved": saved, "version": version, "turn": 0,
-            "lost": [], "test": None, "periods": None, "redraw": False, "saving": False, "leaving": False}
+            "lost": [], "test": None, "periods": None, "redraw": False, "saving": False, "leaving": False, "proposal": None}
 
 
 def after_save(reports: Mapping[str, Report]) -> None:
@@ -88,22 +119,26 @@ def dialog(ws: Workspace, report: Report | None) -> None:
     edit = st.session_state.get(STATE)
     if not edit:
         return
-    if not editing.enabled() or (edit["id"] is not None and (report is None or edit["id"] != report.id)):
+    if not _allowed(edit) or (edit["id"] is not None and (report is None or edit["id"] != report.id)):
         del st.session_state[STATE]  # another report was opened
         return
     if not edit["draft"]:
         st.dialog(tr("New report"), width="large", dismissible=False)(_guarded)(_start, ws)
         return
     report = report and report.own  # what its file has: the page has it in the reader's language
-    title = tr("Edit {report}", report=report.title) if edit["id"] and report else tr("New report")
+    title = (tr("Propose a change to {report}", report=report.title) if edit["proposal"] and report else
+             tr("Edit {report}", report=report.title) if edit["id"] and report else tr("New report"))
     st.dialog(title, width="large", dismissible=False)(_guarded)(_editor, ws, report if edit["id"] else None)
 
 
 def _guarded(form: Callable[..., None], *args: Any) -> None:
     """``form``; should it raise, what happened and the way out: the dialog closes by its own buttons only. The dialog
     reruns alone, and runs SQL: once the folder has access rules, the page closes it (``dialog``)."""
-    if not editing.enabled():
+    edit = st.session_state[STATE]
+    if not _allowed(edit):
         st.rerun(scope="app")
+    if edit.get("proposal"):
+        board.recheck(args[1])
     try:
         form(*args)
     except Exception as e:
@@ -135,10 +170,20 @@ def _failed(e: Exception) -> str:
 
 def _editor(ws: Workspace, page: Report | None) -> None:
     """``page``: the report as the page shows it, None for a new one."""
-    edit, shared = st.session_state[STATE], snippets.shared(editing.root() or Path())
+    edit = st.session_state[STATE]
+    proposal = edit["proposal"]
+    shared = board.shared() if proposal else snippets.shared(editing.root() or Path())
+    if proposal and proposal["sent"]:
+        propose_dialog.done(proposal)
+        if st.button(tr("Close"), key="yb:edit_cancel"):
+            _close()
+        return
     base, doc = edit["base"], forms.load(edit["base"])
     drawn = _parsed(base, shared)[0] or forms.without_view(doc, shared)  # what the forms show
-    st.caption(tr("`{file}` · nothing is written before *Save*.", file=Path(edit['path']).name))
+    if proposal:
+        propose_dialog.about(proposal)
+    else:
+        st.caption(tr("`{file}` · nothing is written before *Save*.", file=Path(edit['path']).name))
     tabs = dict(zip(TABS, st.tabs([f":material/{i}: {known(t)}" for i, t in zip(
         ("table_rows", "bar_chart", "tune", "terminal", "code"), TABS, strict=True)]), strict=True))
     new, problems = dict(doc or {}), []
@@ -156,7 +201,10 @@ def _editor(ws: Workspace, page: Report | None) -> None:
     slots = {name: tabs[name].container() for name in (FIELDS, CHART, SETTINGS, SQL)}
     fields_changed = doc is not None and not yaml_edit.same(new.get(forms.fields_key(new)), doc.get(forms.fields_key(doc)))
     draft, unwritten = base, False
-    if doc is not None:
+    if proposal and len(repr(new)) > 2 * propose.TEXT:  # typed in a form
+        problems.append(propose_dialog.too_much("x" * (propose.TEXT + 1)))
+        unwritten = True
+    elif doc is not None:
         try:
             draft = yaml_edit.rewrite(base, new)
         except yaml_edit.CannotEdit as e:
@@ -183,9 +231,18 @@ def _editor(ws: Workspace, page: Report | None) -> None:
                              label_visibility="collapsed")
         slots[YAML] = st.container()
         if typed != draft:  # what is typed here is meant: no comment taken out is told
-            turn(typed, lost)
+            if proposal and (why := propose_dialog.too_much(typed)):  # left there, and nowhere else
+                problems.append(why)
+                unwritten = True
+            else:
+                turn(typed, lost)
 
-    report, found = _parsed(draft, shared)
+    if proposal and (why := propose_dialog.too_much(draft)):
+        report, found = None, [why]
+    else:
+        report, found = _parsed(draft, shared)
+    if proposal:
+        found = [said for p in found for said in propose_dialog.problem(p, edit["saved"] + draft)]
     problems += found
     if report is not None:
         problems += _on_board(report, ws, edit)
@@ -203,11 +260,15 @@ def _editor(ws: Workspace, page: Report | None) -> None:
                    + "\n" + "\n".join(f"- `{c}`" for c in dict.fromkeys(lost)), icon=":material/comments_disabled:")
     if where:
         named = charts._and([f"**{known(tab)}**" for tab in TABS if tab in where.values()])
-        st.error(tr("Not ready to save: see what to correct in {tabs}.", tabs=named), icon=":material/error:")
+        st.error(tr("Not ready to propose: see what to correct in {tabs}.", tabs=named) if proposal else
+                 tr("Not ready to save: see what to correct in {tabs}.", tabs=named), icon=":material/error:")
+    if proposal:
+        propose_dialog.ask_why(proposal)
     said = st.container()
     row = st.container(horizontal=True, vertical_alignment="center")
     # Never disabled, and kept over a redraw: the click that leaves a text box is the one that saves what it holds.
-    row.button(tr("Save"), type="primary", icon=":material/save:", key="yb:edit_save",
+    row.button(tr("Propose") if proposal else tr("Save"), type="primary", key="yb:edit_save",
+               icon=":material/rate_review:" if proposal else ":material/save:",
                on_click=lambda: edit.update(saving=True, leaving=False))
     # Asked below, not in a popover of its own: a button that changes under the click that leaves a text box loses it
     row.button(tr("Cancel"), key="yb:edit_cancel", on_click=lambda: edit.update(leaving=True))
@@ -218,7 +279,8 @@ def _editor(ws: Workspace, page: Report | None) -> None:
             _close()
         edit["leaving"] = "asked"
         with said.container(border=True):
-            st.markdown(tr("Your changes are not saved. The report stays as its file is.") if edit["id"] else
+            st.markdown(tr("Your change is not proposed.") if proposal else
+                        tr("Your changes are not saved. The report stays as its file is.") if edit["id"] else
                         tr("This report is not saved."))
             ask = st.container(horizontal=True)
             if ask.button(tr("Yes, discard them") if edit["id"] else tr("Yes, discard it"), type="primary", key="yb:edit_discard"):
@@ -231,7 +293,10 @@ def _editor(ws: Workspace, page: Report | None) -> None:
         _again()
     saving, edit["saving"] = edit["saving"], False
     if saving and not changed:
-        said.info(tr("Nothing to save: nothing was changed."), icon=":material/info:")
+        said.info(tr("Nothing to propose: nothing was changed.") if proposal else tr("Nothing to save: nothing was changed."),
+                  icon=":material/info:")
+    elif saving and proposal and report is not None and page is not None and not problems:
+        _propose(draft, report, page, ws, params, proposal, said)
     elif saving and report is not None and not problems:
         _save(draft, report, page, ws, params, edit, said)
 
@@ -245,6 +310,11 @@ def _parsed(text: str, shared: Mapping[str, snippets.Snippet]) -> tuple[Report |
 
 def _on_board(report: Report, ws: Workspace, edit: Mapping[str, Any]) -> list[str]:
     """What the file alone does not tell: the report would load, and the board not show it."""
+    if edit["proposal"]:  # said without what the board knows and this person may not: other reports, datasources
+        out = [tr("sql: the report reads a datasource that this board cannot use for it")] if refusal(report, ws.datasources) else []
+        if report.id != edit["id"]:
+            out.append(tr("id: it cannot be changed in a proposal"))
+        return out + ([] if report.title.strip() else [tr("title: give the report a title")])
     out = [why] if (why := refusal(report, ws.datasources)) else []
     if not report.title.strip():
         out.append(tr("title: give the report a title"))
@@ -371,10 +441,14 @@ def _test(new: Mapping[str, Any], found: list[str], ws: Workspace, shared: Mappi
           edit: dict[str, Any], apply: Callable[[Mapping[str, Any]], None]) -> dict[str, Any]:
     """The test run and what it tells of the fields; the parameters' values, for *Save* to run the query too."""
     missing, unused = forms.parameter_gaps(found)
-    if (missing or unused) and st.button(tr("Match the parameters to the SQL"), icon=":material/sync_alt:", key="yb:edit_params",
+    if (missing or unused) and propose_dialog.unsaid() not in found and st.button(tr("Match the parameters to the SQL"), icon=":material/sync_alt:", key="yb:edit_params",
                                          help=tr("Declares those the SQL uses, as text to change in Settings; takes out "
                                               "those it no longer uses, with their period and rules")):
         apply(forms.match_parameters(new, missing, unused))
+    if edit["proposal"] and not propose_dialog.runs_sql():
+        st.info(tr("The query is not run here: this board's database account may read more than you. It is checked in the review."),
+                icon=":material/shield:")
+        return {}
     # Tested as they would be matched: a query is tried before the rest is made to follow it.
     report = forms.without_view(forms.match_parameters(new, missing, unused), shared)
     if report is None:
@@ -425,16 +499,35 @@ def _preview(report: Report, ws: Workspace, raw: Mapping[str, Any]) -> pd.DataFr
     return discover.preview(engine, report.sql, params, TEST_ROWS)
 
 
+def _runs(report: Report, ws: Workspace, raw: Mapping[str, Any], said: Any) -> str | None:
+    """Why the report's query does not run; None: it does."""
+    try:
+        with said, st.spinner(tr("Running the query…")):
+            engine, params = _placed(report, ws, raw)
+            columns_for(engine, report, params)
+    except Exception as e:  # noqa: BLE001 — as in `_test`
+        return _failed(e)
+    return None
+
+
+def _propose(draft: str, report: Report, page: Report, ws: Workspace, raw: Mapping[str, Any], proposal: dict[str, Any], said: Any) -> None:
+    if propose_dialog.runs_sql() and forms.runs_differently(page, report) and (why := _runs(report, ws, raw, said)):
+        said.error(tr("Not proposed, the query does not run. **SQL**: {why}", why=why), icon=":material/error:")
+        return
+    try:
+        with said, st.spinner(tr("Sending your proposal…")):
+            propose_dialog.send(draft, report, page, proposal)
+    except propose_dialog.Refused as e:
+        said.error(tr("Not proposed: {why}. What you typed is still here.", why=e), icon=":material/error:")
+        return
+    _again()
+
+
 def _save(draft: str, report: Report, page: Report | None, ws: Workspace, raw: Mapping[str, Any], edit: dict[str, Any],
           said: Any) -> None:
-    if forms.runs_differently(page, report):
-        try:
-            with said, st.spinner(tr("Running the query…")):
-                engine, params = _placed(report, ws, raw)
-                columns_for(engine, report, params)
-        except Exception as e:  # noqa: BLE001 — as in `_test`
-            said.error(tr("Not saved, the query does not run. **SQL**: {why}", why=_failed(e)), icon=":material/error:")
-            return
+    if forms.runs_differently(page, report) and (why := _runs(report, ws, raw, said)):
+        said.error(tr("Not saved, the query does not run. **SQL**: {why}", why=why), icon=":material/error:")
+        return
     try:
         editing.save(edit["path"], draft, edit["version"])
     except editing.Changed as e:

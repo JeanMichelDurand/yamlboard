@@ -12,6 +12,7 @@ from yamlboard import (
     drafts,
     editing,
     history_dialog,
+    propose_dialog,
     reader_alerts_form,
     report_editor,
     report_state,
@@ -100,6 +101,8 @@ with st.sidebar:
 def _buttons(slot: Any) -> None:
     if editing.enabled():
         report_editor.edit_button(slot, report)
+    elif propose_dialog.enabled():
+        report_editor.propose_button(slot, report)
     if history_dialog.offered():
         history_dialog.button(slot, report)
     drafts.send_to_dashboard(slot, report)

@@ -68,6 +68,10 @@ the machine's files for whoever reaches them: they listen on `localhost` unless 
 run SQL: it does not start on another address than this machine's, nor on a folder with `access.yml`. Do not publish it
 through a proxy or a tunnel, which would pass both checks. Edit on your own machine, and deploy the files after a review.
 
+[`yamlboard run DIR --propose URL`](../how-to/propose.md) is for boards that others use. It gives the board an account that can write to
+a Git repository: protect the main branch. Editors and admins then see the whole file of the reports they may open: its SQL, its `rights` and the
+addresses its alerts go to.
+
 ## Harden a deployment
 
 1. **Give each datasource a read-only account** that can select only what the reports read. This limits the damage of

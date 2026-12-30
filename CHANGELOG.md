@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- **Propose a change from the board.** With `yamlboard run DIR --propose https://github.com/acme/bi`, an editor changes a report on its page and
+  the board opens a pull request on GitHub, or a merge request on GitLab. The main branch is never written to: the review stays. On a
+  board with `access.yml`, no query is run from a draft, and people propose only on reports they may open. The audit trail has a new event,
+  `propose`, and a new key, `proposal`. Tried on a server of our own that imitates both services, not on the real ones. See
+  `docs/how-to/propose.md`.
 - **History of a report.** *History*, beside a report's title, says who changed it, when and why, from the Git history of its
   folder. Always there with `--edit`; for readers, start the board with `--history`: they then read the names and the messages of
   the report's commits. Email addresses are left out. See `docs/how-to/report-history.md`.

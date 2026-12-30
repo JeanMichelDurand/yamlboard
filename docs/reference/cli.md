@@ -24,6 +24,7 @@ yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
               [--max-rows N] [--theme FILE] [--language en|fr|auto] [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT] [--history]
+              [--propose URL] [--propose-branch BRANCH] [--propose-folder FOLDER] [--propose-service github|gitlab]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
               [--max-rows N]
 # every component and chart in a folder's theme, with its contrasts
@@ -102,6 +103,7 @@ to Streamlit.
 | `--store URL` | `YAMLBOARD_STORE` | The PostgreSQL [storage](../how-to/storage.md), on `run`, `store`, `send` and `alert` (for the [alerts readers set](../how-to/reader-alerts.md)): each person's reports reopen as they left them |
 | `--store-keep DAYS` | `YAMLBOARD_STORE_KEEP` | How long the storage keeps someone who no longer opens the board (default 365) |
 | `--metrics [HOST:]PORT` | `YAMLBOARD_METRICS` | Serves [Prometheus metrics](../how-to/metrics.md) on this port, on `run`: without sign-in, on this machine only unless HOST says otherwise (default: none) |
+| `--propose URL` | `YAMLBOARD_PROPOSE_TOKEN`: the token | On `run`: people [propose changes to reports](../how-to/propose.md) from the board, as pull or merge requests on this repository. `--propose-branch`, `--propose-folder` and `--propose-service` say more of it |
 | `--history` | | On `run`: readers see [who changed each report](../how-to/report-history.md), from the folder's Git history |
 | `--datasources FILE` | | Default: `datasources.yml` in the reports folder |
 | | `YAMLBOARD_CASES` | Where `fetch` keeps its cases (default `~/yamlboard-cases`) |

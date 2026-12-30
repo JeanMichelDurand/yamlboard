@@ -81,7 +81,7 @@ def read(path: str | Path) -> tuple[str, str]:
     return _decoded(data, target.name).removeprefix(BOM).replace("\r\n", "\n"), _version(data)
 
 
-def _as_written(text: str, old: str) -> str:
+def as_written(text: str, old: str) -> str:
     """``text`` with the byte order mark and the line endings of ``old``: an untouched line keeps its own, a new one
     takes the most common."""
     text = text.replace("\r\n", "\n")
@@ -120,7 +120,7 @@ def save(path: str | Path, text: str, version: str | None) -> str:
             raise Changed(f"{target.name} is no longer there") from None
         if _version(old) != version:
             raise Changed(f"{target.name} was changed by someone else since it was opened")
-        data = _as_written(text, _decoded(old, target.name)).encode("utf-8")
+        data = as_written(text, _decoded(old, target.name)).encode("utf-8")
         if data != old:
             if not os.access(target, os.W_OK):  # replacing it needs the folder's permission only
                 raise EditError(f"{target.name} is read-only")

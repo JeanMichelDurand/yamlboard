@@ -35,6 +35,7 @@ from yamlboard.names import (
     MAX_ROWS_VAR,
     MOST_ROWS,
     OWN_THEME,
+    PROPOSE_VAR,
     RULED_VAR,
     THEME_FILES,
     THEME_VAR,
@@ -1034,6 +1035,31 @@ def _embeds(env: dict[str, str]) -> bool:
     return True
 
 
+def _proposals(args: argparse.Namespace) -> str | None:
+    """Where the board proposes changes, for its environment; None: nowhere. ``ValueError`` says why it cannot."""
+    if not args.propose:
+        if args.propose_branch or args.propose_folder or args.propose_service:
+            raise ValueError("name the repository: --propose https://github.com/acme/reports")
+        return None
+
+    from yamlboard import forge
+
+    if args.edit:
+        raise ValueError("a board either writes its files (--edit) or proposes changes to them")
+    if not args.reports or not Path(args.reports).is_dir():
+        raise ValueError("name the folder of the reports")
+    if not editing.has_access_rules(Path(args.reports)) and audit.target(args.audit):
+        raise ValueError(f"the audit trail is on and the folder has no {ACCESS_FILE}: testing a query would show rows it does not record")
+    target = forge.target(args.propose, args.propose_branch, args.propose_folder, args.propose_service)
+    try:
+        forge.token()
+    except forge.ForgeError as e:
+        raise ValueError(str(e)) from None
+    if said := forge.warning(target):
+        print(f"yamlboard: warning: {said}", file=sys.stderr)
+    return target.dumps()
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
     if args.edit and (why := _no_edit(args.reports)):
         print(f"yamlboard run --edit: {why}", file=sys.stderr)
@@ -1043,6 +1069,11 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
               "record: a query's test run, a new report's preview. Start one board to edit, and another with the trail for "
               "the readers", file=sys.stderr)
         return 2
+    try:
+        proposals = _proposals(args)
+    except ValueError as e:
+        print(f"yamlboard run --propose: {e}", file=sys.stderr)
+        return 2
     env = dict(os.environ)
     try:
         if trail := audit.check(args.audit):
@@ -1050,10 +1081,12 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     except audit.AuditError as e:
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
-    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR):  # set from the arguments only, whatever the shell says
+    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR, PROPOSE_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.history:
         env[HISTORY_VAR] = "1"
+    if proposals:
+        env[PROPOSE_VAR] = proposals
     if args.reports:
         if not Path(args.reports).is_dir():  # said, not refused: a volume may come after the board
             print(f"warn   {args.reports} is not a folder: the board shows no report until it is", file=sys.stderr)
@@ -1063,9 +1096,9 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
             print(f"yamlboard: {weeks.said()}", file=sys.stderr)
         if args.edit:
             env[editing.EDIT_VAR] = "1"
-            if why := _loopback_only(env, extra):
-                print(f"yamlboard run --edit: {why}", file=sys.stderr)
-                return 2
+        if (args.edit or proposals and not editing.has_access_rules(Path(args.reports))) and (why := _loopback_only(env, extra)):
+            print(f"yamlboard run --{'edit' if args.edit else 'propose'}: {why}", file=sys.stderr)
+            return 2
     else:
         # No folder named: the board starts empty and imports one. An imported folder's reports run their SQL here
         # and its datasources.yml reads this machine's files and ${VAR}: on this machine only, as `dev`.
@@ -1694,6 +1727,12 @@ def _main(argv: list[str]) -> int:
                    f"address). Default: ${metrics.VAR}, else none")
     p.add_argument("--edit", action="store_true", help="edit the reports and dashboards from their pages. Whoever "
                    "opens the board then writes these files and runs SQL: it listens on this machine only")
+    p.add_argument("--propose", metavar="URL", help="let people change a report and send it for review: the address of the GitHub or "
+                   "GitLab repository that holds DIR, where the board opens a pull or merge request with the token of "
+                   "$YAMLBOARD_PROPOSE_TOKEN. With access.yml, for editors and admins; without, on this machine only")
+    p.add_argument("--propose-branch", metavar="BRANCH", help="the branch to ask to change (default: the repository's own)")
+    p.add_argument("--propose-folder", metavar="FOLDER", help="where the reports are in the repository (default: its top)")
+    p.add_argument("--propose-service", choices=("github", "gitlab"), help="what a server of your own runs")
     p.add_argument("--history", action="store_true", help="show readers who changed each report, when and why, from the "
                    "folder's Git history: the names and the messages of its commits. With --edit it is always shown")
 
