@@ -39,6 +39,7 @@ BARE = """<style>
 header[data-testid="stHeader"], section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
 [data-testid="stExpandSidebarButton"] { display: none !important; }
 [data-testid="stMainBlockContainer"] { max-width: none; padding: 1rem 1.5rem; }
+.st-key-yb-language { position: absolute; }
 </style>"""
 # Asks the page around the frame for a token, halfway through the time of the one before. A message goes to a listed
 # application or to nobody (``targetOrigin``), and one is heard only from the parent window, on a listed site.

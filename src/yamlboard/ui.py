@@ -5,6 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from yamlboard import theme
+from yamlboard.i18n import ENGLISH, language
 
 # st.logo's "large" is 2rem high, too small for an icon that is the brand: a third more, in the sidebar and in
 # the header (where it goes when the sidebar is collapsed).
@@ -64,6 +65,17 @@ export default function (component) {
   return () => watch.removeEventListener("transitionend", told)
 }
 """
+
+
+SPEAK_JS = """
+export default function (component) { document.documentElement.lang = component.data.language }
+"""
+
+
+def speak() -> None:
+    """Tell the browser the page's language, for a screen reader to read it with that voice: Streamlit's page says English."""
+    if (lang := language()) != ENGLISH:
+        st.components.v2.component("yamlboard_language", js=SPEAK_JS)(data={"language": lang}, key="yb:language", height=0)
 
 
 def follow_theme(look: theme.Theme) -> None:

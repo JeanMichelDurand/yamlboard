@@ -24,6 +24,7 @@ from typing import Any
 
 from yamlboard import query as q
 from yamlboard import settings, times
+from yamlboard.i18n import tr
 from yamlboard.schema import FieldType, Report
 
 BOOLEANS = {"true": True, "1": True, "yes": True, "false": False, "0": False, "no": False}
@@ -77,7 +78,7 @@ def read(report: Report, query: Mapping[str, str]) -> Link:
         try:
             entries = json.loads(text)
         except ValueError:
-            link.skipped.append("the filters are not readable")
+            link.skipped.append(tr("the filters are not readable"))
         else:
             link.filters, problems = settings.checked_filters(report, entries)
             link.skipped += problems
@@ -86,14 +87,14 @@ def read(report: Report, query: Mapping[str, str]) -> Link:
             if name in [*settings.periods(report, rg), settings.CUSTOM]:
                 link.periods[rg.start] = name
             else:
-                link.skipped.append(f"period {name!r} is not offered")
+                link.skipped.append(tr("period {name} is not offered", name=repr(name)))
     for p in report.parameters:
         if (text := query.get(param_key(rid, p.name))) is None:
             continue
         try:
             link.params[p.name] = _param(p.type, text)
         except (TypeError, ValueError):
-            link.skipped.append(f"{p.title}: {text!r} is not a valid {p.type.value}")
+            link.skipped.append(tr("{parameter}: {value} is not a valid {type}", parameter=p.title, value=repr(text), type=q.type_name(p.type)))
     return link
 
 

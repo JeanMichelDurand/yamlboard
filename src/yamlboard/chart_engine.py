@@ -10,6 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from yamlboard.i18n import tr
+
 VEGA, PLOTLY = "vega", "plotly"
 ENGINES = (VEGA, PLOTLY)
 VAR = "YAMLBOARD_CHARTS"
@@ -37,17 +39,17 @@ def click_hint(drawn: bool, share: bool = False, over: bool = False) -> str:
     """What the page says a click filters on; ``drawn``: a chart of several measures; ``share``: a share line is
     drawn, which no click filters on; ``over``: measures over a split one, whose points filter on their row group."""
     if over:
-        return ("Click a bar to filter the report on it, or a point of a line over it to filter on its row group."
-                if engine() == PLOTLY else "Click a bar or its legend entry to filter the report on it, or a point of a line "
-                "over it to filter on its row group.")
+        return (tr("Click a bar to filter the report on it, or a point of a line over it to filter on its row group.")
+                if engine() == PLOTLY else tr("Click a bar or its legend entry to filter the report on it, or a point of a line "
+                                              "over it to filter on its row group."))
     if share:
-        return ("Click a column to filter the report on it (not the share line)." if engine() == PLOTLY else
-                "Click a column or its legend entry to filter the report on it (not the share line).")
+        return (tr("Click a column to filter the report on it (not the share line).") if engine() == PLOTLY else
+                tr("Click a column or its legend entry to filter the report on it (not the share line)."))
     if drawn:
-        return "Click a column or a bar to filter the report on its row group."
+        return tr("Click a column or a bar to filter the report on its row group.")
     if engine() == PLOTLY:  # a click on its legend hides the series, in the browser only
-        return "Click a bar or a point of a line to filter the report on it."
-    return "Click a bar, a slice, a line or a legend entry to filter the report on it."
+        return tr("Click a bar or a point of a line to filter the report on it.")
+    return tr("Click a bar, a slice, a line or a legend entry to filter the report on it.")
 
 
 def cell_key(name: str) -> str | None:
@@ -72,7 +74,7 @@ def show_gantt(bars: Any, report: Any, colors: Any = None, legend_width: int | N
 
             st.plotly_chart(charts_plotly.gantt(bars, report, colors, width), height=tall, key=key)
         else:
-            named = f"Gantt chart: Schedule by {report.field_map[report.gantt.label].title}"
+            named = tr("Gantt chart: Schedule by {field}", field=report.field_map[report.gantt.label].title)
             st.altair_chart(_named(gantt.build(bars, report, colors, width), named))
 
 
@@ -130,7 +132,7 @@ def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None]
     chart = charts.build(*args, selectable=on_pick is not None, legend_width=legend_width or charts.LEGEND_WIDTH, **kwargs)
     _, kind, report, x, measure, color, x_grain, color_grain = (*args, None, None, None)[:8]
     what = charts.title(report, measure, x, x_grain, None if kind.one_dimension else color, color_grain)
-    chart = _named(chart, f"{charts.chart_name(kind)} chart: {what}")
+    chart = _named(chart, tr("{kind} chart: {what}", kind=charts.chart_name(kind), what=what))
     if every_label:  # Vega drops every other one from about 19 px a bar (Chromium, 2026-12-30)
         chart = chart.configure_axisYBand(labelOverlap=False, labelFlush=False, labelBound=False)  # nor moves the first
     if key is None:  # a chart alone, or a dashboard's cell: its height is part of the chart

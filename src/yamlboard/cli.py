@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from yamlboard import __version__, assistant, audit, cases, chart_engine, editing, logs, metrics, store_cmd, times
+from yamlboard import __version__, assistant, audit, cases, chart_engine, editing, i18n, logs, metrics, store_cmd, times
 from yamlboard.names import (
     ACCESS_FILE,
     ACCESS_FILES,
@@ -148,6 +148,8 @@ def _validate(args: argparse.Namespace) -> int:
                 embed_token.public_keys(Path(args.reports) / host.keys)
             except embed_token.KeysError as e:
                 errors.append((access_file, f"embed {host.issuer!r}, keys: {e}"))
+        if rules.embed and importlib.util.find_spec("joserfc") is None:
+            warnings.append((access_file, "embed: the keys are not fully checked without `pip install \"yamlboard[auth]\"`"))
         ways = [f"sign-in with {', '.join(rules.providers)}"] if rules.providers else []
         ways += [f"embedded in {', '.join(h.issuer for h in rules.embed)}"] if rules.embed else []
         print(f"ok     {ACCESS_FILE}: {'; '.join(ways)}")
@@ -707,6 +709,14 @@ def _theme(env: dict[str, str], args: argparse.Namespace) -> None:
     env[theme.VAR] = str(path.absolute())  # links not followed: its images are looked for beside this one
 
 
+def _language(env: dict[str, str], args: argparse.Namespace) -> None:
+    """``--language``, else ``$YAMLBOARD_LANGUAGE``, else English, into the app's environment."""
+    name = args.language or env.get(i18n.VAR) or i18n.ENGLISH
+    if name not in i18n.CHOICES:
+        raise SystemExit(f"yamlboard: {i18n.VAR}={name!r}: one of {', '.join(i18n.CHOICES)}")
+    env[i18n.VAR] = name
+
+
 def _no_edit(reports: str | None) -> str | None:
     """Why the board cannot edit ``reports``; None: it can."""
     if not reports:
@@ -778,6 +788,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     _theme(env, args)
     if code := _metrics(env, args.metrics):
         return code
+    _language(env, args)
     if code := store_cmd.at_start(args, env):
         return code
     if args.datasources:
@@ -878,6 +889,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     _clock_and_cache(env, args)
     _chart_engine(env, args)
     env.pop(THEME_VAR, None)  # the board's: the dev app keeps yamlboard's colours
+    env.pop(i18n.VAR, None)  # and its English
     if args.url:
         env["YAMLBOARD_DEV_URL"] = args.url
     if args.file:
@@ -1104,6 +1116,11 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == [STREAMLIT] and (FROZEN or os.environ.get(metrics.VAR)):  # yamlboard calling itself (_streamlit)
         return _serve_metrics() or _run_streamlit(argv[1:])
+    with i18n.spoken(i18n.ENGLISH):  # what a command prints; the emails of `send` and `alert` have theirs (i18n.mailed)
+        return _main(argv)
+
+
+def _main(argv: list[str]) -> int:
     if FROZEN and not argv:  # double-clicked: the board, empty, in the browser; a folder is imported from it
         argv = ["run"]
     parser = argparse.ArgumentParser(prog="yamlboard", description=__doc__)
@@ -1234,6 +1251,8 @@ def main(argv: list[str] | None = None) -> int:
                    "$YAMLBOARD_CHARTS, else vega)")
     p.add_argument("--theme", metavar="FILE", help="the logo and the colours of the pages and the charts (default: "
                    "$YAMLBOARD_THEME, else <reports>/theme.yml, if any)")
+    p.add_argument("--language", choices=i18n.CHOICES, help="the board's own words: en, fr, or auto, the language of the "
+                   "reader's browser, else English (default: $YAMLBOARD_LANGUAGE, else en). The reports are shown as they are written")
     store_cmd.add_options(p)
     p.add_argument("--metrics", metavar="[HOST:]PORT", help="serve Prometheus metrics on this port, apart from the "
                    "board's and without sign-in: on this machine only, unless HOST says otherwise (0.0.0.0: every "

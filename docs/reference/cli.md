@@ -21,7 +21,7 @@ yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--sel
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
-              [--theme FILE] [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT]
+              [--theme FILE] [--language en|fr|auto] [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR] [--charts ENGINE]
 yamlboard schema [-o FILE]
@@ -81,6 +81,7 @@ to Streamlit.
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
 | `--charts ENGINE` | `YAMLBOARD_CHARTS` | What draws the charts: `vega` (default) or [`plotly`](../how-to/plotly.md), on `run` and `dev`; `lite` takes the option only |
 | `--theme FILE` | `YAMLBOARD_THEME` | The board's [logo and colours](../how-to/theme.md), on `run`; `validate` takes the option only. Default: `theme.yml` in the reports folder, if any |
+| `--language en\|fr\|auto` | `YAMLBOARD_LANGUAGE` | [The board's own words](../how-to/language.md), on `run`; the emails of `send` and of readers' alerts read the variable. Default: `en` |
 | `--store URL` | `YAMLBOARD_STORE` | The PostgreSQL [storage](../how-to/storage.md), on `run`, `store`, `send` and `alert` (for the [alerts readers set](../how-to/reader-alerts.md)): each person's reports reopen as they left them |
 | `--store-keep DAYS` | `YAMLBOARD_STORE_KEEP` | How long the storage keeps someone who no longer opens the board (default 365) |
 | `--metrics [HOST:]PORT` | `YAMLBOARD_METRICS` | Serves [Prometheus metrics](../how-to/metrics.md) on this port, on `run`: without sign-in, on this machine only unless HOST says otherwise (default: none) |

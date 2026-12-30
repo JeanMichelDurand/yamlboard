@@ -231,6 +231,23 @@ def test_what_a_reader_picks_is_not_in_the_frames_address(site, reader):
     assert r.page.frames[1].evaluate("Object.keys(localStorage).filter(k => k.includes('sales'))") == []
 
 
+def test_a_frame_in_french(tmp_path, reader):
+    """Its page says its language, for a screen reader; an address in English keeps its words."""
+    out = Site(tmp_path, 300, more=["--language", "fr"])
+    try:
+        r = reader(out, "bob")
+        r.until(lambda: r.regions() == {"South", "East"})
+        r.until(lambda: r.page.frames[1].evaluate("document.documentElement.lang") == "fr")
+        assert r.board.get_by_role("combobox", name="Lignes par").count() == 1
+        assert r.board.locator(".st-key-yb-language").evaluate("e => getComputedStyle(e).position") == "absolute"  # no gap above
+        r.page.evaluate("(src) => document.getElementById('board').src = src", f"{out.board}/embed?report=sales&sales:chart=Bar")
+        r.until(lambda: "chart=Bar" in r.page.frames[1].url and r.regions() == {"South", "East"})
+        r.page.wait_for_timeout(1000)
+        assert "Barres" not in r.page.frames[1].url
+    finally:
+        out.close()
+
+
 def test_nobody_in_the_application_sees_nothing(site, reader):
     r = reader(site)
     r.shows(WAITING)

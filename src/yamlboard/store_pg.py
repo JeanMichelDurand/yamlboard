@@ -31,6 +31,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from yamlboard import engine as eng
 from yamlboard import logs, store, store_schema
+from yamlboard.i18n import tr
 from yamlboard.store import Action, Busy, Entry, Item, Person, Preferences, Refused, Stored, StoreDown, StoreError
 
 log = logging.getLogger(logs.LOGGER)
@@ -59,7 +60,7 @@ class Unavailable(StoreDown):
     """``why``: the reason, for whoever runs the board; no secret in it."""
 
     def __init__(self, why: str) -> None:
-        super().__init__("The board's storage does not answer: saved views and personal dashboards are not available.")
+        super().__init__(tr("The board's storage does not answer: saved views and personal dashboards are not available."))
         self.why = why
 
 
@@ -256,11 +257,11 @@ class PostgresStore:
             # odd document must not take the storage from everyone.
             if isinstance(e, DataError) or (getattr(e.orig, "sqlstate", None) or "")[:2] in ("22", "23", "54"):
                 log.warning("the storage refused what it was given: %s", type(e.orig).__name__)
-                raise Refused("This cannot be kept.") from None
+                raise Refused(tr("This cannot be kept.")) from None
             state = getattr(e.orig, "sqlstate", None)
             if state in ("57014", "55P03", "40P01"):  # it took or waited too long, or a deadlock: about this one, not the server
                 log.warning("the storage gave up one operation: %s", self._text(e))
-                raise (_Crossed if state == "40P01" else Busy)("The board's storage is busy: try again.") from None
+                raise (_Crossed if state == "40P01" else Busy)(tr("The board's storage is busy: try again.")) from None
             if state == "42501":  # the grants of docs/how-to/storage.md
                 self._down(f"{self._text(e)}: the board's database user needs SELECT, INSERT, UPDATE and DELETE on every "
                            "yamlboard_ table, and `yamlboard store upgrade` and `downgrade` need the tables' owner")
@@ -346,7 +347,7 @@ class PostgresStore:
         if self._ready():
             return
         if not self._preparing.acquire(timeout=2 * STATEMENT):
-            raise Busy("The board's storage is getting ready: try again.")
+            raise Busy(tr("The board's storage is getting ready: try again."))
         try:
             with self._failures():  # they find the pause the first one's failure starts
                 if not self._ready():
@@ -434,7 +435,7 @@ class PostgresStore:
                 if me.stale:
                     conn.execute(text("UPDATE yamlboard_people SET last_seen = now() WHERE id = :id"), {"id": me.id})
                 return me.id
-        raise Busy("The board's storage is busy: try again.")
+        raise Busy(tr("The board's storage is busy: try again."))
 
     @_again
     def visit(self, who: Person, signed_in: datetime | None = None) -> None:

@@ -25,8 +25,9 @@ import pandas as pd
 
 from yamlboard import query as q
 from yamlboard import theme, times
+from yamlboard.i18n import ENGLISH, known, mark, number, spoken, tr, trn, within
 from yamlboard.schema import (
-    AGG_LABELS,
+    AGG_LABELS,  # noqa: F401  page_parts reads it here
     EMPTY,
     Aggregation,
     AxisDef,
@@ -94,20 +95,76 @@ def swatch(hex_color: str) -> str:
     svg = f"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' rx='3' fill='{hex_color}'/></svg>"
     return f"![{hex_color}](data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()})"
 
-_CHART_NAMES = {ChartType.COLUMN_STACKED: "Stacked column", ChartType.BAR_STACKED: "Stacked bar",
-                ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar",
-                ChartType.KPI: "KPI cards"}
+_CHART_NAMES = {
+    ChartType.COLUMN: mark("Column"), ChartType.COLUMN_STACKED: mark("Stacked column"),
+    ChartType.COLUMN_PERCENT: mark("100% stacked column"), ChartType.BAR: mark("Bar"), ChartType.BAR_STACKED: mark("Stacked bar"),
+    ChartType.BAR_PERCENT: mark("100% stacked bar"), ChartType.LINE: mark("Line"), ChartType.AREA: mark("Area"),
+    ChartType.PIE: mark("Pie"), ChartType.DONUT: mark("Donut"), ChartType.KPI: mark("KPI cards")}
+_OF = {Aggregation.COUNT: mark("Count of {field}"), Aggregation.COUNT_DISTINCT: mark("Distinct count of {field}"),
+       Aggregation.SUM: mark("Sum of {field}"), Aggregation.AVG: mark("Average of {field}"), Aggregation.MIN: mark("Min of {field}"),
+       Aggregation.MAX: mark("Max of {field}"), Aggregation.MEDIAN: mark("Median of {field}"),
+       Aggregation.P90: mark("90th percentile of {field}"), Aggregation.P95: mark("95th percentile of {field}")}
 
 
 def chart_name(c: ChartType) -> str:
-    return _CHART_NAMES.get(c, c.value.capitalize())
+    return known(_CHART_NAMES[c])
+
+
+def grain_name(g: Grain) -> str:
+    """``month``."""
+    return known(_GRAINS[g])
+
+
+_GRAINS = {Grain.MINUTE: mark("minute"), Grain.HOUR: mark("hour"), Grain.DAY: mark("day"), Grain.WEEK: mark("week"),
+           Grain.MONTH: mark("month"), Grain.QUARTER: mark("quarter"), Grain.YEAR: mark("year")}
 
 
 def measure_label(report: Report, m: q.Measure) -> str:
+    """What the page calls a measure, in the reader's language."""
     if m.field == "*":
-        return "Row count"
-    name = AGG_LABELS.get(m.aggregation) or report.aggregations[m.aggregation].label or m.aggregation.value
-    return f"{name} of {report.field_map[m.field].title}"
+        return tr("Row count")
+    title = report.field_map[m.field].title
+    if m.aggregation in _OF:
+        return known(_OF[m.aggregation]).replace("{field}", title)
+    return tr("{name} of {field}", name=report.aggregations[m.aggregation].label or m.aggregation.value, field=title)
+
+
+def measure_key(report: Report, m: q.Measure) -> str:
+    """The key of a measure's colour, in a saved view or a dashboard: its label in English, whoever reads the page."""
+    with spoken(ENGLISH):
+        return measure_label(report, m)
+
+
+def series_names(report: Report, measures: Iterable[q.Measure]) -> dict[str, str]:
+    """What a chart or a table of several measures calls each, by alias: its label, and what tells it from another of the
+    same label (two fields with one label, an aggregation called as a built-in one is in the reader's language)."""
+    measures = list(measures)
+    names = {m.alias: measure_label(report, m) for m in measures}
+    for label in {n for n in names.values() if list(names.values()).count(n) > 1}:
+        alike = [m for m in measures if names[m.alias] == label]
+        for tell in (lambda m: m.field, lambda m: m.aggregation.value, lambda m: m.alias):
+            own = {m.alias: f"{label} ({tell(m)})" for m in alike}
+            if len(set(own.values())) == len(own) and not set(own.values()) & set(names.values()):
+                break
+        names |= own
+    return names
+
+
+def series_hues(report: Report, measures: Iterable[q.Measure], by_key: Mapping[str, str]) -> dict[str, str]:
+    """The colour of each measure, by alias, of those of their keys: two of one key do not look alike."""
+    hues: dict[str, str] = {}
+    seen: set[str] = set()
+    for m in measures:
+        key = measure_key(report, m)
+        hues[m.alias] = theme.apart([*by_key.values(), *hues.values()], [*theme.series(), theme.line(), theme.ink()]) \
+            if key in seen else by_key[key]
+        seen.add(key)
+    return hues
+
+
+def measure_labels(report: Report, measures: Iterable[q.Measure]) -> dict[str, str]:
+    """What the page calls each measure, by the key of its colour."""
+    return {measure_key(report, m): measure_label(report, m) for m in measures}
 
 
 def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Measure], color: str | None,
@@ -119,12 +176,14 @@ def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Me
         return None
     label = measure_label(report, m)
     if q.own_area(kind, _measures(measures), color is not None, fmt):
-        return (f"The {label} is split and drawn as an area, which adds up its parts, and it cannot be added up: pick "
-                f"{'' if kind.stacked else 'a column or '}a line for it.")
-    shape = {ChartType.PIE: "A pie", ChartType.DONUT: "A donut", ChartType.AREA: "A split area chart"}.get(
-        kind, "A percent chart" if kind in PERCENT else "A stacked chart")
-    return (f"{shape} adds up its parts, and the {label} cannot be added up: pick a column, a bar or a "
-            "line chart.")
+        return (tr("The {label} is split and drawn as an area, which adds up its parts, and it cannot be added up: pick a line for it.",
+                   label=label) if kind.stacked else
+                tr("The {label} is split and drawn as an area, which adds up its parts, and it cannot be added up: pick a column or a "
+                   "line for it.", label=label))
+    shape = {ChartType.PIE: tr("A pie"), ChartType.DONUT: tr("A donut"), ChartType.AREA: tr("A split area chart")}.get(
+        kind, tr("A percent chart") if kind in PERCENT else tr("A stacked chart"))
+    return tr("{shape} adds up its parts, and the {label} cannot be added up: pick a column, a bar or a line chart.", shape=shape,
+              label=label)
 
 
 # What a chart that adds up its parts is drawn as when they do not add up. A pie: columns by date, else bars.
@@ -144,22 +203,30 @@ def instead(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures:
     if not wrong or q.adds_up(report, kind, measures, color is not None, fmt, known):
         return kind, fmt, None
     labels = [measure_label(report, m) for m in wrong]
-    why = f"{_and(labels)} {'does' if len(labels) == 1 else 'do'} not add up: drawn"
+
+    def why(how: str) -> str:
+        return (tr("{measure} does not add up: drawn {how}.", measure=labels[0], how=how) if len(labels) == 1 else
+                tr("{measures} do not add up: drawn {how}.", measures=_and(labels), how=how))
+
     if kind.one_dimension:
         dated = report.field_map[x].type.temporal
-        return (ChartType.COLUMN if dated else ChartType.BAR), fmt, f"{why} as {'columns' if dated else 'bars'}, not as a {kind.value}."
+        pie = kind is ChartType.PIE
+        return (ChartType.COLUMN if dated else ChartType.BAR), fmt, why(
+            (tr("as columns, not as a pie") if pie else tr("as columns, not as a donut")) if dated else
+            tr("as bars, not as a pie") if pie else tr("as bars, not as a donut"))
     if color is None and len(parts) - len(wrong) > 1 and kind in COMBO:  # the others stay stacked
         series = {m.alias: Series(ChartType.LINE, AxisSide.SECONDARY if kind in PERCENT else fmt.axis_of(m.alias)) for m in wrong}
-        return kind, replace(fmt, series={**fmt.series, **series}), f"{why} as {'a line' if len(wrong) == 1 else 'lines'}, not in the stack."
+        return kind, replace(fmt, series={**fmt.series, **series}), why(
+            tr("as a line, not in the stack") if len(wrong) == 1 else tr("as lines, not in the stack"))
     first = measures[0].alias
     shape = q.split_kind(kind, fmt.chart_of(first)) if keeps_split(kind, measures, color) else kind
     if color is not None and shape not in PERCENT and _one_part(df, x, color, first, shape):
         return kind, fmt, None
     if shape is ChartType.AREA and fmt.chart_of(first) is ChartType.AREA:
         fmt = replace(fmt, series={**fmt.series, first: replace(fmt.series[first], chart=ChartType.LINE)})
-    how = ("as lines, not as areas" if shape is ChartType.AREA else "as numbers, not as shares" if shape in PERCENT
-           else "side by side, not stacked")
-    return UNSTACKED.get(kind, kind), fmt, f"{why} {how}."
+    return UNSTACKED.get(kind, kind), fmt, why(
+        tr("as lines, not as areas") if shape is ChartType.AREA else tr("as numbers, not as shares") if shape in PERCENT
+        else tr("side by side, not stacked"))
 
 
 def _one_part(df: pd.DataFrame, x: str, color: str, alias: str, shape: ChartType) -> bool:
@@ -176,7 +243,7 @@ def _measures(measure: q.Measure | Sequence[q.Measure]) -> list[q.Measure]:
 
 def _and(texts: Sequence[str]) -> str:
     """``A``, ``A and B``, ``A, B and C``."""
-    return texts[0] if len(texts) == 1 else ", ".join(texts[:-1]) + " and " + texts[-1]
+    return texts[0] if len(texts) == 1 else tr("{names} and {last}", names=", ".join(texts[:-1]), last=texts[-1])
 
 
 def title(report: Report, measure: q.Measure | Sequence[q.Measure], x: str | None, x_grain: Grain | None = None,
@@ -186,16 +253,16 @@ def title(report: Report, measure: q.Measure | Sequence[q.Measure], x: str | Non
     fields = report.field_map
 
     def name(f: str, g: Grain | None) -> str:
-        return fields[f].title + (f" ({g.value})" if g else "")
+        return fields[f].title + (f" ({grain_name(g)})" if g else "")
 
     labels = [measure_label(report, m) for m in _measures(measure)]
     text = _and(labels[:1] if color else labels)
     if x:
-        text += f" by {name(x, x_grain)}"
+        text = tr("{measures} by {field}", measures=text, field=name(x, x_grain))
     if color:
-        text += f", split by {name(color, color_grain)}"
+        text = tr("{chart}, split by {field}", chart=text, field=name(color, color_grain))
         if labels[1:]:
-            text += f", with {_and(labels[1:])}"
+            text = tr("{chart}, with {measures}", chart=text, measures=_and(labels[1:]))
     return text
 
 
@@ -270,9 +337,9 @@ def legend(df: pd.DataFrame, kind: ChartType, report: Report, x: str, color: str
            measures: Sequence[q.Measure] = ()) -> tuple[str | None, list[str]]:
     """The field the chart colours by (the slices of a pie, else the split, else none) and its values as text,
     in legend order (the values' own order, empty last). One series: (None, [SERIES]). Several ``measures``:
-    (MEASURE, their labels)."""
+    (MEASURE, the keys of their colours: ``measure_labels``)."""
     if several(kind, measures) and not color:
-        return MEASURE, [measure_label(report, m) for m in measures]
+        return MEASURE, [measure_key(report, m) for m in measures]
     field, grain = (x, x_grain) if kind.one_dimension else (color, color_grain)
     if not field:
         return None, [SERIES]
@@ -294,13 +361,13 @@ def palette(report: Report, field: str | None, values: list[str],
 
 def over_palette(report: Report, measures: Sequence[q.Measure], used: Iterable[str],
                  colors: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The colours of the measures drawn over a split one, by their label: the user's, else the first of the theme's
+    """The colours of the measures drawn over a split one, by their key: the user's, else the first of the theme's
     that looks like no split value's (``used``) and no other line's."""
     taken, hues = list(used), {}
-    for label in (measure_label(report, m) for m in measures):
-        hues[label] = theme.apart(taken, [*theme.series(), theme.line(), theme.ink()])
-        taken.append(hues[label])
-    return {label: (colors or {}).get(label, hue) for label, hue in hues.items()}
+    for key in (measure_key(report, m) for m in measures):
+        hues[key] = theme.apart(taken, [*theme.series(), theme.line(), theme.ink()])
+        taken.append(hues[key])
+    return {key: (colors or {}).get(key, hue) for key, hue in hues.items()}
 
 
 def line_color(report: Report, color: str | None, values: list[str], colors: Mapping[str, str] | None) -> str:
@@ -385,24 +452,24 @@ def share_label(s: Share, known: Sequence[Any] | None = None) -> str:
         return s.label
     named = (s.values if known is None else known)[:LABEL_VALUES]
     if not named:
-        return "Share of the listed values"
+        return tr("Share of the listed values")
     names = ", ".join(value_key(v) for v in named)
     names = names if len(names) <= LABEL_CHARS else names[:LABEL_CHARS - 1] + "…"
-    return f"Share of {names}" + (f" +{len(s.values) - len(named)}" if len(s.values) > len(named) else "")
+    return tr("Share of {what}", what=names) + (f" +{len(s.values) - len(named)}" if len(s.values) > len(named) else "")
 
 
 def no_share(report: Report, kind: ChartType, measures: Sequence[q.Measure], color: str | None) -> str | None:
     """Why this chart cannot have a share line; None: it can."""
     if kind not in SHARE_CHARTS:
-        return "it is drawn over columns only"
+        return tr("it is drawn over columns only")
     if len(measures) != 1:
-        return "it needs one measure"
+        return tr("it needs one measure")
     if not q.summed(report, measures[0]) and measures[0] not in q.vouched(report, kind, measures, None, color):
         label = measure_label(report, measures[0])
-        return f"the {label[0].lower()}{label[1:]} cannot be added up: pick a row count, a count or a sum"
+        return tr("the {measure} cannot be added up: pick a row count, a count or a sum", measure=within(label))
     if color is None:
-        return "the chart is not split"
-    return "the chart is split by a date" if report.field_map[color].type.temporal else None
+        return tr("the chart is not split")
+    return tr("the chart is split by a date") if report.field_map[color].type.temporal else None
 
 
 def _listed(values: pd.Series, ftype: FieldType, listed: Sequence[Any]) -> pd.Series:
@@ -422,7 +489,8 @@ def add_share(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure
     if s is None or (color is not None and s.field != color):
         return df, []
     if why := no_share(report, kind, measures, color):
-        return df, [f"No {'share' if report.reader_values and not s.label else share_label(s)} line: {why}."]
+        return df, [tr("No share line: {why}.", why=why) if report.reader_values and not s.label else
+                    tr("No {name} line: {why}.", name=share_label(s), why=why)]
     y = pd.to_numeric(df[measures[0].alias]).astype(float)
     ftype = report.field_map[color].type
     listed = _listed(df[color], ftype, s.values)
@@ -441,11 +509,12 @@ def add_share(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure
                        LINE_NAME: label})
     notes = []
     if below := by[negative].nunique(dropna=False):
-        notes.append(f"{label}: {below:,} without a share, for a negative amount.")
+        notes.append(tr("{label}: {n} without a share, for a negative amount.", label=label, n=number(below)))
     if absent and len(df):
-        notes.append(f"{label}: {len(absent)} of its values {'is' if len(absent) == 1 else 'are'} not in these rows."
+        notes.append(trn("{label}: {n} of its values is not in these rows.", "{label}: {n} of its values are not in these rows.",
+                         len(absent), label=label)
                      if report.reader_values else
-                     f"{label}: not in these rows: {', '.join(value_key(v) for v in absent)}.")
+                     tr("{label}: not in these rows: {values}.", label=label, values=", ".join(value_key(v) for v in absent)))
     return out, notes
 
 
@@ -470,7 +539,7 @@ def share_axis(a: AxisDef) -> tuple[AxisDef, float, float]:
 def share_titles(report: Report, measure: q.Measure, line: pd.DataFrame) -> tuple[str, str, str]:
     """The tooltip's lines: the share, and the two amounts behind it."""
     y = measure_label(report, measure)
-    return str(line[LINE_NAME].iloc[0]) if len(line) else "", f"{y}, those values", f"{y}, all"
+    return str(line[LINE_NAME].iloc[0]) if len(line) else "", tr("{measure}, those values", measure=y), tr("{measure}, all", measure=y)
 
 
 def share_text(line: pd.DataFrame) -> pd.Series:
@@ -814,7 +883,7 @@ def _build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
 
     x_enc = _x(data, report, x, x_grain, banded, alt.Y if kind in BARS else alt.X, order)
     stack = "normalize" if percent else (True if kind.stacked else None)
-    y_label = f"Share of {y_title[0].lower()}{y_title[1:]}" if percent else y_title
+    y_label = tr("Share of {what}", what=within(y_title)) if percent else y_title
     value = _value(axis, percent)
     y_enc = alt.Y(f"{y}:Q", title=y_label, stack=stack, **value)
     enc: dict[str, Any] = {"tooltip": tooltip}
@@ -853,9 +922,9 @@ def split_titles(kind: ChartType, report: Report, measures: Sequence[q.Measure],
     """The title of each axis: the measures on it."""
     out = {}
     for side in AxisSide:
-        names = [measure_label(report, m) for m in measures if sides[m.alias] is side]
+        names = [name for a, name in series_names(report, measures).items() if sides[a] is side]
         if names and kind in PERCENT and side is AxisSide.PRIMARY:
-            names = [f"Share of {names[0][0].lower()}{names[0][1:]}"]
+            names = [tr("Share of {what}", what=within(names[0]))]
         if names:
             out[side] = _and(names)
     return out
@@ -875,8 +944,10 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     sides = split_sides(kind, measures, fmt)
     titles = split_titles(kind, report, measures, sides)
     _, values = legend(df, kind, report, x, color, x_grain, color_grain)
-    hues = over_palette(report, others, palette(report, color, values, colors).values(), measure_colors)
-    names = {m.alias: measure_label(report, m) for m in others}
+    called = series_names(report, measures)
+    names = {m.alias: called[m.alias] for m in others}
+    by_key = over_palette(report, others, palette(report, color, values, colors).values(), measure_colors)
+    hues = {names[a]: hue for a, hue in series_hues(report, others, by_key).items()}
 
     split = _build(df[[x, color, first.alias]], kind, report, x, first, color, x_grain, color_grain, colors, fmt,
                    legend_width, order, sides[first.alias])
@@ -970,8 +1041,9 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     banded = kind in BANDED
     across = kind in BARS
     percent = kind in PERCENT
-    names = {m.alias: measure_label(report, m) for m in measures}
-    hues = palette(report, MEASURE, list(names.values()), colors)
+    names = series_names(report, measures)
+    by_key = palette(report, MEASURE, [measure_key(report, m) for m in measures], colors)
+    hues = {names[a]: hue for a, hue in series_hues(report, measures, by_key).items()}
     drawn = marks(kind, measures, fmt)
     sides = {a: fmt.axis_of(a) for a in names}
     if len(set(sides.values())) < 2:  # a secondary axis needs a primary one
@@ -993,10 +1065,10 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
     columns = [names[a] for a, mk in drawn.items() if mk in (ChartType.COLUMN, ChartType.BAR)]
     side_by_side = len(columns) > 1 and not kind.stacked
     color = alt.Color(f"{MEASURE}:N", title=None, legend=fit_legend(list(names.values()), legend_width),
-                      scale=alt.Scale(domain=list(names.values()), range=list(hues.values())))
+                      scale=alt.Scale(domain=list(hues), range=list(hues.values())))
     on_time = x_type == "T"
     tooltip = [alt.Tooltip(f"{DATE}:N" if on_time else f"{x}:{x_type}", title=fields[x].title),
-               alt.Tooltip(f"{MEASURE}:N", title="Measure"), alt.Tooltip(f"{VALUE}:Q", title="Value")]
+               alt.Tooltip(f"{MEASURE}:N", title=tr("Measure")), alt.Tooltip(f"{VALUE}:Q", title=tr("Value"))]
     pickable: list[str] = []
     layers: list[alt.Chart | alt.LayerChart] = []
     for side in AxisSide:
@@ -1011,7 +1083,7 @@ def _combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: 
             bars = mk in (ChartType.COLUMN, ChartType.BAR)
             stack = ("normalize" if percent else True) if bars and kind.stacked else None
             shares = stack == "normalize"
-            value_title = f"Share of {side_title[0].lower()}{side_title[1:]}" if shares else side_title
+            value_title = tr("Share of {what}", what=within(side_title)) if shares else side_title
             value = (alt.X if across else alt.Y)(f"{VALUE}:Q", title=value_title, stack=stack,
                                                  **_value(axis, shares))
             enc: dict[str, Any] = {"x": value, "y": category} if across else {"x": category, "y": value}

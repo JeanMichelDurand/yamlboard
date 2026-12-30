@@ -13,6 +13,7 @@ import pandas as pd
 
 from yamlboard import charts
 from yamlboard import query as q
+from yamlboard.i18n import number, tr
 from yamlboard.schema import EMPTY, AxisSide, ChartFormat, ChartType, Report
 
 ROWS = 500  # at most, written into the page: past that, the download has them all
@@ -59,12 +60,13 @@ def numbers(df: pd.DataFrame, report: Report, groups: Sequence[q.Group], measure
     fields = report.field_map
     columns = [(fields[g.field].title, charts._text(df[g.field], fields[g.field].type.temporal, g.grain)) for g in groups]
     shares = {} if _refused(report, groups, measures, kind, fmt) else _shares(df, kind, groups, measures, fmt or ChartFormat())
+    names = charts.series_names(report, measures)
     for m in measures:
-        columns.append((charts.measure_label(report, m), df[m.alias]))
+        columns.append((names[m.alias], df[m.alias]))
         if m.alias in shares:
-            columns.append((f"{charts.measure_label(report, m)} (%)", shares[m.alias].round(1)))
+            columns.append((f"{names[m.alias]} (%)", shares[m.alias].round(1)))
     if charts.LINE in df:
-        name = next(iter(df[charts.LINE_NAME].dropna()), "Share")
+        name = next(iter(df[charts.LINE_NAME].dropna()), tr("Share"))
         columns.append((f"{name} (%)", df[charts.LINE].round(1)))
     out = pd.concat([values for _, values in columns], axis=1) if columns else pd.DataFrame(index=df.index)
     out.columns = [title for title, _ in columns]
@@ -122,14 +124,14 @@ def button(slot: Any, df: pd.DataFrame, name: str, key: str) -> None:
 
     from yamlboard import ui
 
-    box = slot.popover(ui.icon("table", "Table"), help="The numbers of the chart, as a table", type="tertiary", key=key,
+    box = slot.popover(ui.icon("table", tr("Table")), help=tr("The numbers of the chart, as a table"), type="tertiary", key=key,
                        on_change="rerun")
     if not box.open:
         return
     with box:
         st.html(html(df, name))
         if len(df) > ROWS:
-            st.caption(f"The first {ROWS:,} of {len(df):,} rows.")
+            st.caption(tr("The first {shown} of {n} rows.", shown=number(ROWS), n=number(len(df))))
 
 
 def titled(df: pd.DataFrame, titles: Mapping[str, str]) -> pd.DataFrame:

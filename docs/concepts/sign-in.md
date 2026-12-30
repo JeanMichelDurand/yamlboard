@@ -82,6 +82,8 @@ An email only when the provider vouches for it (`email_verified` on Google; on E
 `preferred_username`, never the free `email` claim). A broken `access.yml` or a provider missing from `secrets.toml`
 stops the board: it never falls back to showing every report. So does an `access.yml` that disappears while the board runs, or a
 reports folder it can no longer read: to open to everyone a board that had an `access.yml`, remove the file and restart the board.
+The board cannot know of rules it has never seen: when the reports folder is filled after the start (a volume, a copy), put
+`access.yml` in it first, or start the board once the folder is complete.
 The dev app and yamlboard lite have no sign-in.
 
 A reader's ID token is read when they sign in and kept in Streamlit's sign-in cookie, valid 30 days (Streamlit 1.61 to 1.64). A change to

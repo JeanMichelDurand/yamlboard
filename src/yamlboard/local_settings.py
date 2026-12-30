@@ -15,6 +15,7 @@ from typing import Any
 import streamlit as st
 
 from yamlboard import settings, url_state
+from yamlboard.i18n import tr
 from yamlboard.schema import Report
 
 STORE = "yamlboard:settings:"  # the storage item's name, before the folder's
@@ -77,10 +78,10 @@ def read(reports: Mapping[str, Report], folder: str) -> None:
             state[RESTORED], state[NOTICE] = rids, bool(rids)
 
     _store()(data={"name": STORE + folder, "read": True}, key=KEY, on_loaded_change=loaded)
-    st.caption("Opening the reports as you left them…")
-    st.button("Open them as their YAML sets them", icon=":material/restart_alt:", type="tertiary",
-              on_click=lambda: state.update({LOADED: True}), help="If this page stays here: the browser's settings "
-              "are not read (scripts or storage blocked)")
+    st.caption(tr("Opening the reports as you left them…"))
+    st.button(tr("Open them as their YAML sets them"), icon=":material/restart_alt:", type="tertiary",
+              on_click=lambda: state.update({LOADED: True}), help=tr("If this page stays here: the browser's settings "
+              "are not read (scripts or storage blocked)"))
     st.stop()
 
 

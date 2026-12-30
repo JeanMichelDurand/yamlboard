@@ -57,6 +57,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, ACCESS_FILES
 from yamlboard.store import Profile
 
@@ -71,9 +72,9 @@ class AccessError(ValueError):
 
 
 # Why a reader may not open the board: the audit trail's code, and what the page says.
-REFUSALS = {"tenant": "your organisation's accounts are not allowed here",
-            "account": "your account is not allowed here",
-            "no_identity": "your provider did not vouch for an email address"}
+REFUSALS = {"tenant": mark("your organisation's accounts are not allowed here"),
+            "account": mark("your account is not allowed here"),
+            "no_identity": mark("your provider did not vouch for an email address")}
 
 
 def _lower(values: Iterable[Any]) -> tuple[str, ...]:

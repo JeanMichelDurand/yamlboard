@@ -32,6 +32,7 @@ from pydantic_core import CoreSchema, core_schema
 
 from yamlboard import rest, times
 from yamlboard import snippets as sn
+from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 
 
@@ -98,9 +99,9 @@ def default_measures(ftype: FieldType) -> tuple[Aggregation, ...]:
 
 
 AGG_LABELS = {
-    Aggregation.COUNT: "Count", Aggregation.COUNT_DISTINCT: "Distinct count", Aggregation.SUM: "Sum",
-    Aggregation.AVG: "Average", Aggregation.MIN: "Min", Aggregation.MAX: "Max", Aggregation.MEDIAN: "Median",
-    Aggregation.P90: "90th percentile", Aggregation.P95: "95th percentile",
+    Aggregation.COUNT: mark("Count"), Aggregation.COUNT_DISTINCT: mark("Distinct count"), Aggregation.SUM: mark("Sum"),
+    Aggregation.AVG: mark("Average"), Aggregation.MIN: mark("Min"), Aggregation.MAX: mark("Max"), Aggregation.MEDIAN: mark("Median"),
+    Aggregation.P90: mark("90th percentile"), Aggregation.P95: mark("95th percentile"),
 }
 _AGGREGATION_NAME = re.compile(r"[a-z][a-z0-9_]{0,29}")
 

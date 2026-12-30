@@ -29,6 +29,7 @@ import pandas as pd
 
 from yamlboard import times
 from yamlboard.dialects import Dialect
+from yamlboard.i18n import known, mark, tr
 from yamlboard.rest import ApiSource, Request
 from yamlboard.schema import (
     _BIND,
@@ -119,6 +120,15 @@ def reader_params(values: Mapping[str, Sequence[Any]] | None) -> dict[str, Reade
     return {READER_PREFIX + k: ReaderValues(v) for k, v in (values or {}).items()}
 
 
+_TYPES = {FieldType.STRING: mark("string"), FieldType.INTEGER: mark("integer"), FieldType.NUMBER: mark("number"),
+          FieldType.BOOLEAN: mark("boolean"), FieldType.DATE: mark("date"), FieldType.TIMESTAMP: mark("timestamp")}
+
+
+def type_name(ftype: FieldType) -> str:
+    """A type in a message to the reader."""
+    return known(_TYPES[ftype])
+
+
 def coerce(ftype: FieldType, value: Any) -> Any:
     """A user-entered value as the Python type its field or parameter declares.
 
@@ -145,7 +155,7 @@ def coerce_value(ftype: FieldType, value: Any, field: str) -> Any:
     try:
         return coerce(ftype, value)
     except (TypeError, ValueError):
-        raise NotAllowed(f"{value!r} is not a valid {ftype.value} for {field!r}") from None
+        raise NotAllowed(tr("{value} is not a valid {type} for {field}", value=repr(value), type=type_name(ftype), field=repr(field))) from None
 
 
 def same_as(ftype: FieldType, value: Any) -> Any:
@@ -268,12 +278,13 @@ def coerce_parameters(report: Report, raw: Mapping[str, Any],
         try:
             values[p.name] = coerce(p.type, raw.get(p.name, p.default))
         except (TypeError, ValueError):
-            problems.append(f"{p.title}: {raw.get(p.name, p.default)!r} is not a valid {p.type.value}"
+            problems.append(tr("{parameter}: {value} is not a valid {type}", parameter=p.title,
+                               value=repr(raw.get(p.name, p.default)), type=type_name(p.type))
                             + (" (ISO-8601, UTC)" if p.type.temporal else ""))
             values[p.name] = None
             continue
         if p.required and values[p.name] is None:
-            problems.append(f"{p.title} is required")
+            problems.append(tr("{parameter} is required", parameter=p.title))
     unknown = set(raw) - set(values)
     if unknown:
         problems.append(f"unknown parameters: {', '.join(sorted(unknown))}")
@@ -340,21 +351,22 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
             if isinstance(v, datetime) is not isinstance(other, datetime):  # the schema refuses mixed ends
                 v, other = times.parse_timestamp(v), times.parse_timestamp(other)
             if other < v:
-                problems.append(f"{name} must not be after {params[r.other].title}")
+                problems.append(tr("{parameter} must not be after {other}", parameter=name, other=params[r.other].title))
             limit = timedelta(days=r.value) if r.rule is Rule.MAX_DAYS else timedelta(hours=r.value)
             if other - v > limit:
-                unit = "day" if r.rule is Rule.MAX_DAYS else "hour"
-                problems.append(f"{name} to {params[r.other].title} spans more than {r.value} {unit}(s)")
+                about = {"parameter": name, "other": params[r.other].title, "n": r.value}
+                problems.append(tr("{parameter} to {other} spans more than {n} day(s)", **about) if r.rule is Rule.MAX_DAYS else
+                                tr("{parameter} to {other} spans more than {n} hour(s)", **about))
         elif r.rule is Rule.MIN and v < _bound(params[r.param].type, r.value):
-            problems.append(f"{name} must be at least {r.value}")
+            problems.append(tr("{parameter} must be at least {value}", parameter=name, value=r.value))
         elif r.rule is Rule.MAX and v > _bound(params[r.param].type, r.value):
-            problems.append(f"{name} must be at most {r.value}")
+            problems.append(tr("{parameter} must be at most {value}", parameter=name, value=r.value))
         elif r.rule is Rule.MIN_LENGTH and len(str(v)) < r.value:
-            problems.append(f"{name} must be at least {r.value} characters")
+            problems.append(tr("{parameter} must be at least {n} characters", parameter=name, n=r.value))
         elif r.rule is Rule.MAX_LENGTH and len(str(v)) > r.value:
-            problems.append(f"{name} must be at most {r.value} characters")
+            problems.append(tr("{parameter} must be at most {n} characters", parameter=name, n=r.value))
         elif r.rule is Rule.PATTERN and not re.fullmatch(str(r.value), str(v)):
-            problems.append(f"{name} does not match {r.value}")
+            problems.append(tr("{parameter} does not match {pattern}", parameter=name, pattern=r.value))
     return problems
 
 

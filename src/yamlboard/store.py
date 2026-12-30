@@ -24,6 +24,7 @@ from enum import Enum
 from typing import Any, NoReturn, Protocol
 
 from yamlboard import times
+from yamlboard.i18n import known, mark, number, tr
 
 
 class Profile(str, Enum):
@@ -218,26 +219,29 @@ def may(who: Person, action: Action, entry: Entry | None = None) -> bool:
     return entry.mine or admin
 
 
-_WORDS = {Action.BUILD: "build dashboards", Action.CHANGE: "change this dashboard", Action.SHARE: "share dashboards",
-          Action.UNSHARE: "stop sharing this dashboard", Action.DELETE: "delete this dashboard"}
+_REFUSED = {Action.BUILD: mark("Your profile ({profile}) does not let you build dashboards."),
+            Action.CHANGE: mark("Your profile ({profile}) does not let you change this dashboard."),
+            Action.SHARE: mark("Your profile ({profile}) does not let you share dashboards."),
+            Action.UNSHARE: mark("Your profile ({profile}) does not let you stop sharing this dashboard."),
+            Action.DELETE: mark("Your profile ({profile}) does not let you delete this dashboard.")}
 
 
 def check(who: Person, action: Action, entry: Entry | None = None) -> None:
     if not may(who, action, entry):
-        raise Refused(f"Your profile ({who.profile.value}) does not let you {_WORDS[action]}.")
+        raise Refused(known(_REFUSED[action]).replace("{profile}", who.profile.value))
 
 
 def identified(who: Person) -> None:
     """``Refused`` for ``NOBODY``, whom a store cannot tell from anyone else."""
     if not who.known:
-        raise Refused("Nothing is kept for someone who is not signed in.")
+        raise Refused(tr("Nothing is kept for someone who is not signed in."))
     storable(who)
 
 
 def storable(who: Person) -> None:
     """``Refused`` when a store cannot hold ``who``'s identity."""
     if not (_plain(who.issuer) and _plain(who.subject)):
-        raise Refused("Nothing can be kept for this sign-in: its id is too long, or has characters that cannot be kept.")
+        raise Refused(tr("Nothing can be kept for this sign-in: its id is too long, or has characters that cannot be kept."))
 
 
 def _plain(id: str) -> bool:
@@ -255,11 +259,11 @@ def _document(text: str) -> dict[str, Any]:
         size = len(text.encode("utf-8"))
         doc = json.loads(text, parse_constant=_not_json)
     except (ValueError, RecursionError):  # UnicodeEncodeError (half a surrogate pair) and JSONDecodeError are ones
-        raise Refused("This cannot be kept: it is not valid JSON.") from None
+        raise Refused(tr("This cannot be kept: it is not valid JSON.")) from None
     if size > MAX_DOCUMENT:
-        raise Refused(f"This is too large to keep: {size:,} bytes, {MAX_DOCUMENT:,} at most.")
+        raise Refused(tr("This is too large to keep: {n} bytes, {most} at most.", n=number(size), most=number(MAX_DOCUMENT)))
     if not isinstance(doc, dict):
-        raise Refused("This cannot be kept: it is not a JSON object.")
+        raise Refused(tr("This cannot be kept: it is not a JSON object."))
     return doc
 
 
@@ -273,15 +277,15 @@ def label(text: Any, instead: str) -> str:
 def _report_of(cell: Any) -> str:
     """The report a cell names. A stored cell is complete: ``Refused`` when its view is a file's path."""
     if not isinstance(cell, dict) or not isinstance(cell.get("report"), str) or not _plain(cell["report"]):
-        raise Refused("A chart that names no report cannot be kept.")
+        raise Refused(tr("A chart that names no report cannot be kept."))
     if not isinstance(cell.get("view") or {}, dict):
-        raise Refused("A chart whose view is in a file cannot be kept: its view must be written in.")
+        raise Refused(tr("A chart whose view is in a file cannot be kept: its view must be written in."))
     return cell["report"]
 
 
 def checked_report(report: str) -> None:
     if not report or not _plain(report):
-        raise Refused("This cannot be kept: it names no report.")
+        raise Refused(tr("This cannot be kept: it names no report."))
 
 
 def checked_state(report: str, text: str | None) -> None:
@@ -299,7 +303,7 @@ def checked_dashboard(text: str) -> tuple[str, tuple[str, ...]]:
     """A dashboard document's name and the reports its cells name, each once."""
     doc = _document(text)
     if "yamlboard_dashboard" not in doc or not isinstance(doc.get("cells"), list):
-        raise Refused("This cannot be kept: it is not a dashboard.")
+        raise Refused(tr("This cannot be kept: it is not a dashboard."))
     return label(doc.get("name"), "Dashboard"), tuple(dict.fromkeys(_report_of(c) for c in doc["cells"]))
 
 
@@ -313,7 +317,7 @@ def checked_cell(text: str) -> tuple[str, str]:
 def limited(count: int, limit: int, what: str) -> None:
     """``Refused`` when ``count`` are kept already."""
     if count >= limit:
-        raise Refused(f"You have {limit} {what}, the most the board keeps: delete some first.")
+        raise Refused(tr("You have {n} {what}, the most the board keeps: delete some first.", n=limit, what=known(what)))
 
 
 def valid_id(id: str) -> str:
@@ -334,11 +338,11 @@ def valid_ids(ids: Sequence[str]) -> list[str]:
 
 
 def missing() -> NoReturn:
-    raise Missing("This dashboard does not exist, or is not shared with you.")
+    raise Missing(tr("This dashboard does not exist, or is not shared with you."))
 
 
 def conflict() -> NoReturn:
-    raise Conflict("This dashboard was saved again since you opened it: nothing was written over it.")
+    raise Conflict(tr("This dashboard was saved again since you opened it: nothing was written over it."))
 
 
 # --- the stores without a database -----------------------------------------------------------------------------
@@ -392,7 +396,7 @@ class NoStore:
         return
 
     def _refuse(self) -> NoReturn:
-        raise Refused("This board runs without storage: it keeps nothing.")
+        raise Refused(tr("This board runs without storage: it keeps nothing."))
 
 
 WORKLIST = "yb:worklist"  # the session's key
@@ -414,7 +418,7 @@ class SessionStore(NoStore):
     def add_item(self, who: Person, cell: str) -> Item:
         report, title = checked_cell(cell)
         items = self.worklist(who)
-        limited(len(items), MAX_ITEMS, "charts in your worklist")
+        limited(len(items), MAX_ITEMS, mark("charts in your worklist"))
         item = Item(str(uuid.uuid4()), report, title, cell, times.now())
         self._state[WORKLIST] = [*items, item]
         return item

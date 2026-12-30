@@ -21,6 +21,7 @@ from typing import Any
 
 from yamlboard import times
 from yamlboard.graphs import ONE_LINE
+from yamlboard.i18n import tr
 from yamlboard.query import OPS as QUERY_OPS
 from yamlboard.query import (
     Filter,
@@ -211,7 +212,7 @@ def format_of(state: Mapping[str, Any], report: Report) -> tuple[ChartFormat, li
         try:
             axis = AxisDef.model_validate({k: v for k, v in values.items() if v is not None or k in ("min", "max", "decimals")})
         except ValueError as e:
-            problems.append(f"{side.value.capitalize()} axis: {_reason(e)}")
+            problems.append(tr("Primary axis: {why}", why=_reason(e)) if side is AxisSide.PRIMARY else tr("Secondary axis: {why}", why=_reason(e)))
             continue
         if axis != AxisDef():
             axes[side] = axis
@@ -484,7 +485,7 @@ def checked_filters(report: Report, entries: Any) -> tuple[list[Filter], list[st
         name, op, values = entry.get("field"), entry.get("op"), entry.get("values", [])
         if (name not in fields or not fields[name].filterable or op not in OPS or not isinstance(values, list)
                 or not all(v is None or isinstance(v, (str, int, float)) for v in values)):  # bool is an int
-            skipped.append(f"filter {f!r} is not allowed")
+            skipped.append(tr("filter {filter} is not allowed", filter=repr(f)))
             continue
         try:
             new = Filter(name, op, _typed_values(fields[name], op, values))
@@ -493,7 +494,7 @@ def checked_filters(report: Report, entries: Any) -> tuple[list[Filter], list[st
                 if not (v == "" and fields[name].type is FieldType.STRING):
                     coerce_value(fields[name].type, v, name)
         except (TypeError, ValueError) as e:  # NotAllowed is one
-            skipped.append(f"filter on {name!r}: {e}")
+            skipped.append(tr("filter on {field}: {why}", field=repr(name), why=e))
             continue
         filters.append(new)
     return filters, skipped
@@ -503,7 +504,7 @@ def _items(s: dict[str, Any], name: str, skipped: list[str], rid: str) -> list[t
     """The pairs of a mapping setting (``views``, ``grains``); none, and a note, when it is not a mapping."""
     value = s.get(name) or {}
     if not isinstance(value, dict):
-        skipped.append(f"{rid}: {name} {value!r} is not a mapping")
+        skipped.append(tr("{report}: {name} {value} is not a mapping", report=rid, name=name, value=repr(value)))
         return []
     return list(value.items())
 
@@ -516,9 +517,9 @@ def restore(text: str | bytes, reports: Mapping[str, Report]) -> tuple[dict[str,
     try:
         doc = json.loads(text)
     except ValueError as e:
-        raise SettingsError(f"not JSON: {e}") from None
+        raise SettingsError(tr("not JSON: {why}", why=e)) from None
     if not isinstance(doc, dict) or doc.get("yamlboard_settings") != VERSION or not isinstance(doc.get("reports"), dict):
-        raise SettingsError(f"not a yamlboard settings file (version {VERSION})")
+        raise SettingsError(tr("not a yamlboard settings file (version {version})", version=VERSION))
     keys: dict[str, Any] = {}
     skipped: list[str] = []
     if isinstance(doc.get("advanced"), bool):
@@ -527,17 +528,17 @@ def restore(text: str | bytes, reports: Mapping[str, Report]) -> tuple[dict[str,
         keys["report"] = doc["report"]
     for rid, s in doc["reports"].items():
         if rid not in reports:
-            skipped.append(f"{rid}: no such report")
+            skipped.append(tr("{report}: no such report", report=rid))
             continue
         if not isinstance(s, dict):
-            skipped.append(f"{rid}: not a settings object")
+            skipped.append(tr("{report}: not a settings object", report=rid))
             continue
         report_keys: dict[str, Any] = {}
         report_skipped: list[str] = []
         try:
             _restore_report(rid, s, reports[rid], report_keys, report_skipped)
         except (TypeError, AttributeError) as e:  # a shape no check expected (a list where a name goes…)
-            skipped.append(f"{rid}: malformed settings, none applied ({e})")
+            skipped.append(tr("{report}: malformed settings, none applied ({why})", report=rid, why=e))
             continue
         keys.update(report_keys)
         skipped += report_skipped
@@ -552,7 +553,7 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
         if ok:
             keys[f"{rid}:{key}"] = value
         else:
-            skipped.append(f"{rid}: {name} {s.get(name)!r} is not allowed")
+            skipped.append(tr("{report}: {name} {value} is not allowed", report=rid, name=name, value=repr(s.get(name))))
 
     for mode, views in _items(s, "views", skipped, rid):
         allowed = VIEWS if mode == "advanced" else ("Chart", "Map", "Graph", "Gantt", "Detail")
@@ -581,19 +582,19 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
         side = c.get("axis", AxisSide.PRIMARY.value) if isinstance(c, dict) else None
         if (alias not in offered or chart not in (None, *(x.value for x in SERIES_CHARTS))
                 or side not in {x.value for x in AxisSide}):
-            skipped.append(f"{rid}: series {alias!r} {c!r} is not allowed")
+            skipped.append(tr("{report}: series {name} {value} is not allowed", report=rid, name=repr(alias), value=repr(c)))
             continue
         keys[f"{rid}:series_chart:{alias}"] = ChartType(chart) if chart else None
         keys[f"{rid}:series_axis:{alias}"] = AxisSide(side)
     for f, values in _items(s, "share", skipped, rid):
         try:
             if f not in fields or not fields[f].groupable_columns or fields[f].type.temporal or not isinstance(values, list):
-                raise ValueError(f"{f!r} is not a field the chart can be split by, with a list of values")
+                raise ValueError(tr("{field} is not a field the chart can be split by, with a list of values", field=repr(f)))
             for v in ShareDef(values=values).values if values else ():
                 coerce_value(fields[f].type, v, f)
             keys[f"{rid}:share:{f}"] = values
         except ValueError as e:  # pydantic's ValidationError and NotAllowed are ones
-            skipped.append(f"{rid}: share: {_reason(e)}")
+            skipped.append(tr("{report}: share: {why}", report=rid, why=_reason(e)))
     if "axes" in s:
         for side in AxisSide:  # a side the file leaves out is the default
             keys |= {f"{rid}:axis:{side.value}:{p}": getattr(AxisDef(), p) for p in AXIS_PROPS}
@@ -602,13 +603,13 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
             axis = AxisDef.model_validate(a)
             keys |= {f"{rid}:axis:{AxisSide(side).value}:{p}": getattr(axis, p) for p in AXIS_PROPS}
         except ValueError as e:  # pydantic's ValidationError is one
-            skipped.append(f"{rid}: {side} axis: {_reason(e)}")
+            skipped.append(tr("{report}: {side} axis: {why}", report=rid, side=side, why=_reason(e)))
     for f, g in _items(s, "grains", skipped, rid):
         grains = {x.value: x for x in fields[f].grains} if f in fields else {}
         if g in grains:
             keys[f"{rid}:grain:{f}"] = grains[g]
         else:
-            skipped.append(f"{rid}: grain {g!r} on {f!r} is not allowed")
+            skipped.append(tr("{report}: grain {grain} on {field} is not allowed", report=rid, grain=repr(g), field=repr(f)))
     if "hide_partial" in s:
         keep("hide_partial", "hide_partial", isinstance(s["hide_partial"], bool), s["hide_partial"])
     for flag in ("trim_empty", "sort_by_value", "split_first"):
@@ -646,13 +647,13 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
     colors: dict[str, dict[str, str]] = {}
     for f, values in _items(s, "colors", skipped, rid):
         if (f not in fields and f not in (SERIES, MEASURE)) or not isinstance(values, dict):
-            skipped.append(f"{rid}: colours of {f!r} are not allowed")
+            skipped.append(tr("{report}: colours of {field} are not allowed", report=rid, field=repr(f)))
             continue
         for v, c in values.items():
             try:
                 colors.setdefault(f, {})[str(v)] = color_hex(c)
             except ValueError as e:
-                skipped.append(f"{rid}: colour of {v!r} on {f!r}: {e}")
+                skipped.append(tr("{report}: colour of {value} on {field}: {why}", report=rid, value=repr(v), field=repr(f), why=e))
     if "colors" in s:
         keys[f"{rid}:colors"] = colors
     ranges = {rg.start: rg for rg in r.ranges}
@@ -660,7 +661,7 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
         if start in ranges and (name == CUSTOM or name in periods(r, ranges[start])):
             keys[f"{rid}:period:{start}"] = name
         else:
-            skipped.append(f"{rid}: period {name!r} on {start!r} is not allowed")
+            skipped.append(tr("{report}: period {name} on {start} is not allowed", report=rid, name=repr(name), start=repr(start)))
     if "filters" in s:
         filters, problems = checked_filters(r, s["filters"])
         skipped += [f"{rid}: {p}" for p in problems]

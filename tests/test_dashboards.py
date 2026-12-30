@@ -778,6 +778,23 @@ def test_a_filter_is_said_as_the_cell_shows_it(reports):
         "Order date: 2026-01-01 to 2026-02-01 13:30"
 
 
+def test_a_labels_braces_are_not_read_again(reports):
+    raw = reports["sales"].model_dump(mode="json", by_alias=True, exclude_unset=True)
+    for f in raw["fields"]:
+        if f["name"] == "region":
+            f["label"] = "Zone {values}"
+    r = type(reports["sales"]).model_validate(raw)
+    assert dashboards.filter_text(q.Filter("region", "contains", ("N",)), r) == "Zone {values} contains N"
+
+
+def test_a_range_in_french(reports, monkeypatch):
+    from yamlboard import i18n
+    with i18n.spoken("fr"):
+        between = [dashboards.filter_text(q.Filter(f, "between", v), reports["sales"]) for f, v in
+                   (("amount", (10, 20)), ("order_date", (date(2026, 1, 1), date(2026, 1, 31))))]
+    assert [t.split(": ")[1] for t in between] == ["10 à 20", "2026-01-01 au 2026-01-31"]
+
+
 def test_a_cell_says_its_own_filters(tmp_path, monkeypatch):
     from streamlit.testing.v1 import AppTest
 

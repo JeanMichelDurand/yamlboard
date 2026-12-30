@@ -12,9 +12,10 @@ from typing import Any
 import pandas as pd
 import yaml
 
-from yamlboard import discover
+from yamlboard import charts, discover
 from yamlboard import query as q
 from yamlboard.charts import chart_name, measure_label
+from yamlboard.i18n import mark, tr, trn
 from yamlboard.names import ACCESS_FILES, THEME_FILE
 from yamlboard.schema import (
     CHANNELS_FILE,
@@ -27,7 +28,7 @@ from yamlboard.schema import (
 )
 from yamlboard.snippets import Snippet
 
-FIELDS, CHART, SETTINGS, SQL, YAML = TABS = ("Fields", "Chart", "Settings", "SQL", "YAML")
+FIELDS, CHART, SETTINGS, SQL, YAML = TABS = (mark("Fields"), mark("Chart"), mark("Settings"), "SQL", "YAML")
 # What reads the fields: left out to draw the other forms, or to test the SQL, while one of these is wrong.
 _ON_FIELDS = ("view", "slice", "options", "map", "graph", "gantt", "tests", "alerts")
 Doc = dict[str, Any]
@@ -247,11 +248,11 @@ def tab_of(problem: str, fields_changed: bool = False) -> str:
 def view_words(report: Report) -> str:
     """The view the report opens on, in one line."""
     v, title = report.view, lambda n: report.field_map[n].title if n in report.field_map else n
-    parts = [f"**{chart_name(v.chart)}**" if v.charted else "**No chart**",
-             " and ".join(measure_label(report, m) for m in q.view_measures(report))]
-    parts += [f"by {title(v.rows[0])}"] if v.rows and not v.chart.cards else []
-    parts += [f"split by {title(v.columns[0])}"] if v.columns and not v.chart.cards else []
-    parts += [f"{len(v.filters)} filter" + "s" * (len(v.filters) > 1)] if v.filters else []
+    parts = [f"**{chart_name(v.chart)}**" if v.charted else tr("**No chart**"),
+             charts._and([measure_label(report, m) for m in q.view_measures(report)])]
+    parts += [tr("by {field}", field=title(v.rows[0]))] if v.rows and not v.chart.cards else []
+    parts += [tr("split by {field}", field=title(v.columns[0]))] if v.columns and not v.chart.cards else []
+    parts += [trn("{n} filter", "{n} filters", len(v.filters))] if v.filters else []
     return " · ".join(parts)
 
 

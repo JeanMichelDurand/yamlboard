@@ -25,6 +25,7 @@ from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
 from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, redact, run
+from yamlboard.i18n import number, tr
 from yamlboard.schema import ChartType, Report
 from yamlboard.sources import engine_at
 
@@ -99,9 +100,9 @@ def panels(d: Dashboard, ws: Workspace, values: Mapping[str, tuple[Any, ...]] | 
 
 def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[Any, ...]] | None, read: Reads) -> Panel:
     report = ws.reports.get(cell.report or "")
-    title = cell.title or (report.title if report else cell.report) or "Chart"
+    title = cell.title or (report.title if report else cell.report) or tr("Chart")
     if report is None or not report.active or cell.error:
-        return Panel(title, note="This chart cannot be shown.", failed=True)
+        return Panel(title, note=tr("This chart cannot be shown."), failed=True)
     opened = False
     try:
         plan = dashboards.plan(cell, report, cell.settings.over(d.settings), d.variables)
@@ -110,8 +111,9 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
         about = " · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *(
             dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map)) if x)
         if plan.mode != "Chart":
-            what = {"Map": "map", "Gantt": "schedule", "Graph": "graph"}[plan.mode]
-            return Panel(title, about, note=f"This {what} shows on the board only.")
+            return Panel(title, about, note={
+                "Map": tr("This map shows on the board only."), "Gantt": tr("This schedule shows on the board only."),
+                "Graph": tr("This graph shows on the board only.")}[plan.mode])
         with logs.context(report=report.id, view="Dashboard", dashboard=d.label):
             place = q.place(report, ws.url(report), params)
             dialect = dialect_of(engine_at(place))
@@ -119,7 +121,7 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
             return _table(title, about, report, plan, params, place, dialect, ws, read)
     except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch) as e:
         log.warning("report %s of the dashboard %s: %s", report.id, d.label, e)
-        return Panel(title, note="This chart cannot be shown.", failed=True)
+        return Panel(title, note=tr("This chart cannot be shown."), failed=True)
     except DB_ERRORS as e:  # nor in the message: a value of someone else's row
         # Not its text: it can quote the row-level values of the person it is for. The run's own line of the log says more.
         # What comes before any connection has no such line, and names only what is written in the files.
@@ -127,14 +129,14 @@ def _panel(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[A
         if not opened and not hasattr(e, "run_id") and isinstance(e, SourceSetupError | ArgumentError):
             said = redact(error_text(e))
         log.warning("report %s of the dashboard %s: %s", report.id, d.label, said)
-        return Panel(title, note="This chart could not be read from its database.", failed=True)
+        return Panel(title, note=tr("This chart could not be read from its database."), failed=True)
     except Exception as e:  # noqa: BLE001 — a datasource that cannot be opened (a variable not set, a driver missing) is this chart's
         # An error met while reading rows, or while computing with them, can quote one: its text is written only when
         # the datasource was not open yet, else where it was.
         said = (f"{type(e).__name__}, run {e.run_id}" if hasattr(e, "run_id") else
                 f"{type(e).__name__} at {_line(e)}" if opened else redact(error_text(e)))
         log.warning("report %s of the dashboard %s: %s", report.id, d.label, said)
-        return Panel(title, note="This chart could not be read from its database.", failed=True)
+        return Panel(title, note=tr("This chart could not be read from its database."), failed=True)
 
 
 def _line(e: Exception) -> str:
@@ -183,7 +185,7 @@ def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str,
             keep &= q.complete_periods(df[g.field], report, g.field, g.grain, params, plan.filters, spans=span)
         df = df[keep]
     if not len(df):
-        return Panel(title, about, note="No data.")
+        return Panel(title, about, note=tr("No data."))
     made = _grid(title, about, report, plan, df, rows, columns, more)
     return replace(made, note=" ".join(x for x in (said, made.note) if x))
 
@@ -200,7 +202,7 @@ def _cards(title: str, about: str, report: Report, plan: Plan, now: dict[str, An
         change = () if was.values is None else (
             "–" if old is None or now[m.alias] is None else kpi.change(now[m.alias], old, axis),)
         rows.append((charts.measure_label(report, m), _number(plan, m, now[m.alias]), *change))
-    header = ("", "Value") if was.values is None else ("", "Value", "Change")
+    header = ("", tr("Value")) if was.values is None else ("", tr("Value"), tr("Change"))
     return Panel(title, about, header, tuple(rows), was.note.replace("`", ""))
 
 
@@ -221,13 +223,15 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
                                 *((columns[0].field, columns[0].grain) if rows and columns else ())) or names
     if total > MAX_ROWS:
         names = names[-MAX_ROWS:] if dated else names[:MAX_ROWS]
-        said.append(f"The {'last' if dated else 'highest'} {MAX_ROWS} of {total:,}")
+        said.append(tr("The last {n} of {total}", n=MAX_ROWS, total=number(total)) if dated else
+                    tr("The highest {n} of {total}", n=MAX_ROWS, total=number(total)))
     if more:
-        said.append(f"More than {q.MAX_GROUPS:,} groups: only the first were read")
+        said.append(tr("More than {n} groups: only the first were read", n=number(q.MAX_GROUPS)))
     others = plan.shown[1:] if plan.kept else []
+    names_of = charts.series_names(report, plan.shown)
     if others:
-        said.append(f"{', '.join(charts.measure_label(report, x) for x in others)}: all the values of "
-                    f"{fields[columns[0].field].title} together")
+        said.append(tr("{measures}: all the values of {field} together", field=fields[columns[0].field].title,
+                       measures=", ".join(names_of[x.alias] for x in others)))
     note = "; ".join(said) + ("." if said else "")
     across = list(dict.fromkeys(label[columns[0].field])) if rows and columns else []
     if across and len(across) <= MAX_COLUMNS and (others or len(plan.shown) == 1):
@@ -235,13 +239,13 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
         whole = {(r, x): v for x in others for r, v in zip(label[first.field], df[x.alias], strict=True)}
         table = [(n, *(_number(plan, m, cells.get((n, c))) for c in across),
                   *(_number(plan, x, whole.get((n, x))) for x in others)) for n in names]
-        header = (fields[first.field].title, *across, *(charts.measure_label(report, x) for x in others))
+        header = (fields[first.field].title, *across, *(names_of[x.alias] for x in others))
         return Panel(title, about, header, tuple(table), note)
-    header = (*(fields[g.field].title for g in groups), *(charts.measure_label(report, x) for x in plan.shown))
+    header = (*(fields[g.field].title for g in groups), *names_of.values())
     place = {n: i for i, n in enumerate(names)}
     lines = [(place[n], (*(label[g.field].loc[i] for g in groups), *(_number(plan, x, df[x.alias].loc[i]) for x in plan.shown)))
              for i, n in label[first.field].items() if n in place]
     lines.sort(key=lambda x: x[0])
     if len(lines) > MAX_ROWS:
-        note = " ".join(x for x in (f"The first {MAX_ROWS} lines of {len(lines):,}.", said[-1] + "." if others else "") if x)
+        note = " ".join(x for x in (tr("The first {n} lines of {total}.", n=MAX_ROWS, total=number(len(lines))), said[-1] + "." if others else "") if x)
     return Panel(title, about, header, tuple(line for _, line in lines[:MAX_ROWS]), note)

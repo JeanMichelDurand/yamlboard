@@ -15,6 +15,10 @@
   `${VAR}` was not concerned. If yours was typed there, change it, and clear the old logs.
 
 ### Added
+- **The board in French, or in each reader's language.** `yamlboard run --language fr`, or `auto` for the language of the reader's
+  browser (`YAMLBOARD_LANGUAGE`; default `en`, as before): the pages, the sign-in, the editors, and the emails of `yamlboard send`
+  and of readers' alerts. Titles, labels and data stay as they are written, and downloads keep their column names. A link
+  made in one language opens in the other. See `docs/how-to/language.md`.
 - **A report or a dashboard inside your own web application.** Its readers do not sign in again: the application's
   server says who they are with a signed token of 5 minutes at most, and `access.yml` decides what they see, row-level
   security included. A link to another report stays in the frame. Off unless `access.yml` has `embed`. Tested in
@@ -53,6 +57,8 @@
   it in its CI. Without `--strict` nothing changes. See `docs/how-to/ci.md`.
 
 ### Changed
+- A few English messages count properly: *1 filter* in place of *1 filters*, *1 report not loaded* in place of *1 report(s) not
+  loaded*.
 - `yamlboard run` and `dev` start the app 0.9 s sooner, and the command that waits for it takes about 15 MB in place of 215:
   30 with a `theme.yml` or an `access.yml`, 50 with `--edit`, 130 with a storage (Linux, Python 3.13).
 - `yamlboard init` writes nothing when a folder it needs is a link that leads out of the project; it used to write there.
@@ -60,6 +66,9 @@
   every 10 seconds, with results in the cache, and 60 when each change runs its query.
 
 ### Fixed
+- **A chart of several measures, two of them with the same name** (two fields with one `label`), drew the values of both under each.
+  They are now apart, each with its own colour, and the field's name follows: *Average of Orders (web)*. Saved colours do not change.
+  The lists of measures tell them apart too: only the first could be picked. A link made before still opens its measure.
 - `yamlboard dbt` on a Redshift project drafts Redshift's SQL, not PostgreSQL's.
 - A report file that cannot be read (not in UTF-8, no permission, a folder named `x.yml`) stopped every page of
   the board and `validate`, `check`, `test` and `export`. It is now that file's error, and the other reports load. `yamlboard sql` and
