@@ -96,6 +96,7 @@ nav:
       - Project and support report pack: how-to/work-pack.md
       - Connect the pack to an unknown schema: how-to/work-pack-adapter.md
       - Reports for a DBA: how-to/dba.md
+      - Which reports are read: how-to/usage.md
       - Link a value to another report: how-to/link-reports.md
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md

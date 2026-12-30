@@ -1,0 +1,12 @@
+# Copy to access.yml, with your own provider and addresses: only the holders of `usage` then see these reports.
+# Without an access.yml, whoever reaches the board sees them. See docs/concepts/sign-in.md for the providers.
+providers:
+  google: Google
+allow:
+  domains: [example.com]
+rights:
+  usage:
+    emails: [ana@example.com]
+  # Readers by name, once usage_readers.yml has `active: true`: fewer people still
+  usage_names:
+    emails: [ana@example.com]

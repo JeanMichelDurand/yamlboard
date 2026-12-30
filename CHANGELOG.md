@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Which reports are read, and which can go.** `examples/usage`, reports and a dashboard on your board's run log: readings and
+  readers per report and per week, reports nobody opened in 90 days, the slowest ones, failures. They show numbers of readers,
+  never who, nor a chosen value or the SQL. The log cannot count visits: a reading is one person on one day. See
+  `docs/how-to/usage.md`.
+
 ## 1.12.0 (2026-12-30)
 
 ### Security
