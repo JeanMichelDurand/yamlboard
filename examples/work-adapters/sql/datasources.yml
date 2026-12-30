@@ -1,0 +1,2 @@
+# An account that only reads. Other databases: docs/concepts/datasources.md.
+default: "postgresql+psycopg://reporting:${REPORTING_PASSWORD}@db.internal/tracker"

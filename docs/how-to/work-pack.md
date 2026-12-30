@@ -64,6 +64,52 @@ An optional column stays in the `SELECT`, as NULL: `cast(null as date) as due`.
 
 ## Use your own data
 
+An adapter is a `datasources.yml` and a `snippets/` folder that turn one tool's data into the model.
+[`examples/work-adapters`](https://github.com/JeanMichelDurand/yamlboard/tree/main/examples/work-adapters) has one for
+[a SQL database](#a-sql-database) and one for [GitHub](#github). Copy it over the pack's:
+
+```bash
+cp -r examples/work my-reports
+cp -r examples/work-adapters/github/. my-reports
+```
+
+Then fill in what the next sections say, set your targets and your dashboards' projects (steps 4 and 5 below), and check
+(step 6).
+
+### A SQL database
+
+The adapter `sql` is a template on made-up table names. Three files to change:
+
+- `sources.yml`: the queries, in your database's SQL. Keep their window: open tickets, and those changed in the last 180 days.
+- `status_group.sql`: which of your statuses are started, and which are over. It serves the tickets and their history.
+- `tickets.sql`: only if a column is missing, or a time is not in UTC.
+
+Without a table for the history or for the hours, delete its source; `status_changes.sql` and `time_logged.sql` say what to write
+instead. Tried on PostgreSQL 16 and DuckDB, with the template's own tables.
+
+### GitHub
+
+The adapter `github` reads the issues of one repository through GitHub's REST API, with a token that only reads issues, in
+`GITHUB_TOKEN`.
+
+- In `sources.yml`, write your repository in the four paths, and the date in the two `since`: a request cannot say "180 days
+  ago" to GitHub, so move it forward now and then.
+- In `labels.sql`, write your labels. GitHub has no priority and no "in progress": labels say them.
+- The first answer is the first comment by a member of the project who is neither the author nor a bot.
+- GitHub has no estimate, no time log and no start: these columns are empty. The due date is the milestone's.
+- **Requests**: a page is 100 rows. 1,000 issues, 2,000 comments and 6,000 events are about 90 requests for all the reports,
+  kept an hour (`cache: 1h`). The events cannot be asked from a date: past 20,000 (200 pages), the reports stop with an error.
+  `max_pages` in `paging` moves that limit, and a source's `max_rows` the 200,000 rows.
+
+**What was tried.** On GitHub's own API, on 2026-12-30, with this project's repository, whose 74 pull requests were read as
+tickets: their number, status, days of creation and closing and the median time to resolution were those worked out apart
+from the same API, read in pages of 20. That repository has no issue, no label for a priority or a start, no reopened ticket and
+a single comment. So labels, first answers, milestones and reopened issues were only tried on made-up answers.
+
+### My tool is not in the list
+
+You write the adapter; the reports do not change.
+
 1. Copy the pack to a folder of yours, and declare your tool in its `datasources.yml`.
 2. In `snippets/sources.yml`, write what to read: `sql` on a database, a [`request`](rest-api.md) to an API. Every report has
    [`sources: shared`](join-datasources.md#share-them-between-reports), so a whole dashboard reads your tool once.
@@ -80,6 +126,14 @@ An optional column stays in the `SELECT`, as NULL: `cast(null as date) as due`.
 
 Read only what is open or changed in the last 180 days, in the query itself: a source is refused past 200,000 rows. The two
 reports with a period and *Created against resolved* do not look further back.
+
+Start with `tickets` and its required columns, with NULL for all the others and no row in the three other tables. Every report
+then opens, and [each column you add](#without-the-optional-parts) fills some more. For an API, look for:
+
+- a list of tickets that can be asked by date of change, and how it gives its next page ([paging](rest-api.md#paging));
+- the name of its open, started and closed statuses, for `status_group`;
+- the history of statuses: a list of its own, or inside each ticket. A list inside a ticket arrives as JSON text, which
+  DuckDB's JSON functions read, as `issues.sql` of the GitHub adapter does for labels.
 
 ## Read the figures
 

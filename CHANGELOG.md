@@ -27,7 +27,8 @@
 - **Reports for projects and support, whatever the tool**, `examples/work`: progress, late tickets, created against
   resolved, cycle time, workload, time against estimate, schedule; open tickets by age, times to answer and to resolve,
   share within the target, reopened, oldest without an answer, volume; a dashboard for each. They read four standard
-  tables, and only the folder `snippets/` describes your tool. See `docs/how-to/work-pack.md`.
+  tables, and only the folder `snippets/` describes your tool: `examples/work-adapters` has one for a SQL database and one
+  for GitHub issues. See `docs/how-to/work-pack.md`.
 - **Sources shared by the reports of a folder.** `sources: shared` in a report reads the sources written once in
   `snippets/sources.yml`, databases and APIs alike: the reports of a dashboard then share one load. See
   `docs/how-to/join-datasources.md`.

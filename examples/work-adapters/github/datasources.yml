@@ -1,0 +1,6 @@
+# A fine-grained token that only reads the issues of the repository (Issues: read-only).
+github:
+  api: https://api.github.com
+  auth: {type: bearer, token: "${GITHUB_TOKEN}"}
+  headers: {Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28"}
+  cache: 1h          # GitHub limits the requests of an hour
