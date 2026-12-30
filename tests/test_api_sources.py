@@ -395,6 +395,20 @@ def test_a_short_secret_in_an_answer_is_not_in_the_error(folder, server, monkeyp
     assert "zq9" not in caplog.text
 
 
+def test_a_column_named_by_a_short_secret_is_not_named_in_the_error(folder, server, monkeypatch, caplog):
+    """An answer's keys are the server's words, as its values are; a name that the report's author wrote is shown."""
+    monkeypatch.setenv("YB_TEST_TOKEN", "zq9")
+    request = {"path": "/", "query": {"s": ":since"}, "records": "result"}
+    write(folder, request=request)
+    server.answer = lambda call: (200, {}, {"result": [{"zq9": 1}, {"zq9": "a"}]})
+    with pytest.raises(SourceError, match="column '<left out>' mixes numbers and texts") as e:
+        rows(folder, "select 1")
+    assert "zq9" not in caplog.text + str(e.value)
+    write(folder, request={**request, "fields": ["zq9"]})
+    with pytest.raises(SourceError, match="column 'zq9' mixes numbers and texts"):
+        rows(folder, "select 1")
+
+
 @pytest.mark.parametrize("size", [290, 300, 310, 1000])
 def test_a_long_value_is_cut_before_it_is_cleaned_without_half_a_secret(folder, server, monkeypatch, size):
     secret, seen = ("Zq9xK" * size)[:size], []

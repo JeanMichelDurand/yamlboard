@@ -135,6 +135,24 @@ def test_no_line_and_why(kind, measures, split, why):
     assert out is df and len(notes) == 1 and why in notes[0]
 
 
+def test_why_there_is_no_line_names_no_value_to_a_reader_of_some_rows():
+    """With row-level security the listed values may be of rows the reader must not know of; a label is the author's."""
+    df = frame(("2026-01-01", "Incident", 3), measure=AVG)
+    ours = report().model_copy(update={"sql": "select 1 where 'a' in (:reader_teams)"})
+    assert ours.reader_values == ["teams"]
+
+    def said(r, label=""):
+        fmt = ChartFormat(share=Share("cat", ("Incident", "Merger"), label))
+        out, notes = charts.add_share(df, STACKED, r, "day", [AVG], "cat", fmt)
+        assert out is df
+        return notes
+
+    why = "the average of Hours cannot be added up: pick a row count, a count or a sum."
+    assert said(ours) == [f"No share line: {why}"]
+    assert said(ours, "% bad") == [f"No % bad line: {why}"]
+    assert said(report()) == [f"No Share of Incident, Merger line: {why}"]
+
+
 def test_the_default_label_is_short():
     assert charts.share_label(Share("c", ("a", None))) == "Share of a, (empty)"
     assert charts.share_label(Share("c", tuple("abcde"))) == "Share of a, b, c +2"
