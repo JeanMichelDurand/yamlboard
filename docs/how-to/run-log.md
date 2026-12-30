@@ -68,8 +68,30 @@ already rotated out is not listed, unless it failed: a failure is listed from it
 - **No log, no app.** Before starting, yamlboard creates the directory if it is missing, checks its write permission
   and opens the log file. If a step fails, it prints why and exits with code 2. In a container, mount a writable
   volume on `/app/logs` ([Docker](docker.md)).
+- `--log-dir -` (or `YAMLBOARD_LOG_DIR=-`) writes no file: see below.
 - `YAMLBOARD_LOG_LEVEL=WARNING` keeps only the failures.
 - `yamlboard export` writes `yamlboard-export.log` in the same directory.
+
+## In a container: standard output only
+
+With `--log-dir -`, or `YAMLBOARD_LOG_DIR=-`, `run`, `dev` and `export` write the same records to standard output, and
+neither a file nor stderr. The log then needs no writable folder, and several replicas do not share a file that one of
+them rotates. The platform keeps the log and decides for how long.
+
+```bash
+docker run -d --name yamlboard -p 8501:8501 -v "$PWD/reports:/reports:ro" -e YAMLBOARD_LOG_DIR=- ghcr.io/jeanmicheldurand/yamlboard
+docker logs yamlboard 2>/dev/null | yamlboard log --log-dir - --since 2h
+kubectl logs -l app=yamlboard --tail=-1 | yamlboard log --log-dir - --reader bob@example.com
+```
+
+`yamlboard log --log-dir -` reads the log from standard input. Other programs' lines in it are skipped, the logs of
+several replicas can follow one another, and `--file` is not used. Give it the lines as the board wrote them: with
+`--prefix` or `--timestamps`, or from `docker compose logs` without `--no-log-prefix`, it finds no run and says so.
+`kubectl logs` mixes stderr in, where another program's message is not protected against text made to look like a run.
+
+A record spans several lines (the SQL, the binds): a collector that treats each line as an event keeps them in order,
+but apart. Streamlit's own start-up lines go to standard output too. If standard output is closed, yamlboard does not
+start.
 
 ## Finding a run
 

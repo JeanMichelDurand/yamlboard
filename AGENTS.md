@@ -41,12 +41,16 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/rest.py` | The HTTP client of API datasources (`api:` in `datasources.yml`, a source's `request:`): sign-in, values encoded in the request, paging, limits, secrets kept out of errors. Knows nothing of reports; standard library only |
 | `src/yamlboard/report_view.py` | The board's report page: controls, chart, pivot, detail. Shared by the dev app and lite through `source.py` |
 | `src/yamlboard/charts.py`, `maps.py`, `graphs.py`, `gantt.py`, `sort_table.py` | The views (Altair, MapLibre, Graphviz, Altair, a CCv2 table) |
+| `src/yamlboard/dashboard_editor.py`, `drafts.py` | The drag-and-drop editor of a dashboard's grid (a CCv2 component; browser tests: `YAMLBOARD_TEST_BROWSER=chromium`, the `browser` group); the dashboard being edited: opened, saved, sent from a report |
 | `src/yamlboard/chart_engine.py`, `charts_plotly.py` | The engine that draws the charts (`--charts`): pages call `chart_engine.show`; Plotly's version of `charts.build` and `gantt.build`. A change to one engine goes to the other, or to the table of `docs/how-to/plotly.md` |
 | `src/yamlboard/alerts.py`, `channels.py`, `senders/` | `yamlboard alert`: conditions, state, `channels.yml` and the sender interface (`docs/design/alerts-delivery.md`); server-only |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/dashboards.py`, `board_pages/` | Dashboards (JSON), and the board's two pages |
+| `src/yamlboard/editing.py` | `yamlboard run --edit`: reads and writes a file of the reports folder, atomic, over the version read only. Every write of the board goes through `save` |
+| `src/yamlboard/report_editor.py`, `report_forms.py`, `yaml_edit.py` | *Edit* and *New report* of `run --edit`: the dialog; what its forms write and the tab a mistake belongs to; a YAML text changed in place, its comments kept. The last two know no Streamlit |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
+| `src/yamlboard/init_cmd.py` | `yamlboard init`: the files of a new project, as texts in the module |
 | `src/yamlboard/dbt.py` | `yamlboard dbt`: draft reports from a dbt `manifest.json` |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
@@ -96,6 +100,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 
 ## Gotchas found the hard way
 
+- A fragment reruns without the page, so without `board.gate`: one that shows rows calls `source.recheck` first. AppTest
+  always reruns the page: the `rerun_fragment` fixture reruns a fragment alone.
 - A `download_button` data callable runs with no script context: `st.session_state` is empty there.
 - A URL-bound selectbox puts its label in the address, not its value. AppTest clears a selectbox only with
   `select_index(0)` on a None option.

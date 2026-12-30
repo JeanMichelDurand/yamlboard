@@ -90,6 +90,14 @@ def swatch(hex_color: str) -> str:
     svg = f"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' rx='3' fill='{hex_color}'/></svg>"
     return f"![{hex_color}](data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()})"
 
+_CHART_NAMES = {ChartType.COLUMN_STACKED: "Stacked column", ChartType.BAR_STACKED: "Stacked bar",
+                ChartType.COLUMN_PERCENT: "100% stacked column", ChartType.BAR_PERCENT: "100% stacked bar"}
+
+
+def chart_name(c: ChartType) -> str:
+    return _CHART_NAMES.get(c, c.value.capitalize())
+
+
 def measure_label(report: Report, m: q.Measure) -> str:
     if m.field == "*":
         return "Row count"

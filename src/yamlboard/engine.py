@@ -585,6 +585,19 @@ def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> d
     return {name: datasources[s.datasource] for name, s in report.sources.items()}
 
 
+def refusal(report: Report, datasources: Mapping[str, str | ApiSource]) -> str | None:
+    """Why a report that loads cannot run on these datasources; None: it can."""
+    try:
+        url = source_urls(report, datasources) if report.sources else datasources[report.datasource]
+    except KeyError as e:
+        return f"unknown datasource {e.args[0]!r}"
+    except ValueError as e:
+        return str(e)
+    if isinstance(url, ApiSource):
+        return f"the datasource {report.datasource!r} is an API: read it with `sources` and a `request`"
+    return None if report.sources else _unsupported(report, url)  # DuckDB, which joins, lacks nothing
+
+
 def _cache_of(report: Report, caches: dict[str, int]) -> int | None:
     """The ``cache`` a report that sets none takes from its datasource; from several, the shortest, the board's own
     counting for each that sets none: no source's rows are kept longer than its datasource allows."""
@@ -614,19 +627,7 @@ class Workspace:
         reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
                    for k, r in reports.items()}
         for report in reports.values():
-            try:
-                url = source_urls(report, datasources) if report.sources else datasources[report.datasource]
-            except KeyError as e:
-                errors[report.id] = f"report {report.id!r}: unknown datasource {e.args[0]!r}"
-                continue
-            except ValueError as e:
-                errors[report.id] = f"report {report.id!r}: {e}"
-                continue
-            if isinstance(url, ApiSource):
-                errors[report.id] = (f"report {report.id!r}: the datasource {report.datasource!r} is an API: read it with "
-                                     "`sources` and a `request`")
-                continue
-            if not report.sources and (problem := _unsupported(report, url)):  # DuckDB, which joins, lacks nothing
+            if problem := refusal(report, datasources):
                 errors[report.id] = f"report {report.id!r}: {problem}"
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
                     if k not in errors}, errors, datasources, {k: r.path for k, r in reports.items()})

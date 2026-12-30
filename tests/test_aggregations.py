@@ -430,6 +430,17 @@ def test_the_explorer_offers_it_and_explains_the_chart_it_refuses(app):
     assert any("Geometric mean of Amount cannot be added up" in i.value for i in app.info)
 
 
+def test_the_editor_of_a_reports_fields_offers_it(app, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_EDIT", "1")
+    app.run()
+    app.button(key="yb:edit_open").click().run()
+    assert not app.exception and not app.error
+    table = next(e.proto for e in app.dataframe if "yb:edit:fields:" in e.proto.id)
+    offered = json.loads(table.columns)["measures"]["type_config"]["options"]
+    names = [o["label"] if isinstance(o, dict) else o for o in offered]
+    assert "Geometric mean" in names and "Average" in names, names
+
+
 def test_a_dashboard_draws_it(app, folder):
     (folder / "dashboards").mkdir()
     cells = [{"report": "sales", "view": {"chart": "line", "row": "region", "measures": ["geo_mean_amount"]}}]
@@ -438,6 +449,26 @@ def test_a_dashboard_draws_it(app, folder):
     app.switch_page("board_pages/dashboard.py")
     app.run()
     assert not app.exception and not app.error and len(charts_of(app)) == 1
+
+
+@pytest.mark.parametrize("additive", [True, False])
+def test_a_dashboards_map_draws_an_additive_function_and_explains_the_other(app, folder, monkeypatch, additive):
+    with duckdb.connect(str(folder.parent / "sales.duckdb")) as con:
+        con.execute("create macro fin.squares(x) as sum(x * x)")
+    (folder / "sales.yml").write_text(yaml.safe_dump(doc(
+        {"geo_mean": {"function": "fin.squares", "fields": ["v"], "additive": additive}}, PLACE_FIELDS, sql=PLACES,
+        map={"lat": "lat", "lon": "lon", "label": "name"})))
+    (folder / "dashboards").mkdir()
+    cells = [{"report": "sales", "view": {"views": {"basic": ["Map"]}, "measures": ["geo_mean_v"]}}]
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": cells}))
+    drawn = []
+    monkeypatch.setattr(maps, "map_chart", lambda cells, *a, **k: drawn.append(sorted(cells["yb_s"])))
+    app.run()
+    app.switch_page("board_pages/dashboard.py")
+    app.run()
+    assert not app.exception and not app.error
+    assert (drawn == [[25.0, 25.0]]) is additive
+    assert any("A map cannot show" in i.value for i in app.info) is not additive
 
 
 # --- on the servers ----------------------------------------------------------------------------------------------
