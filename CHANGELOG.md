@@ -11,6 +11,10 @@
   the charts and the rights, what does not carry over, the comparison, and turning the old tool off. The assistants' instructions
   (`yamlboard assistant`) have the same text. No tool translates DAX or Tableau's calculations: they are rewritten in SQL. See `docs/how-to/migrate.md`.
 
+### Fixed
+- `yamlboard import redash` drafts a report that opens on the dates saved with a date range. It opened on the last 7 days, and `check` and
+  `export` read these too. To keep the choice of periods, add `ranges` to the draft: the import prints the line.
+
 ## 1.14.0 (2026-12-31)
 
 ### Added

@@ -55,8 +55,17 @@ login: the queries are yours, and they run as written.
 ## What is converted
 
 `{{variable}}` becomes `:variable`, a [bound parameter](../concepts/reports.md): its value is never put into the
-SQL's text. Its type, label and fixed default are kept. A Redash date range becomes two parameters entered as one
-period: the report then opens on the last 7 days, not on the dates saved in Redash, and `check` and `export` do the same without `-p`.
+SQL's text. Its type, label and fixed default are kept.
+
+**A Redash date range** becomes two parameters, a start and an end:
+
+- With dates saved in Redash, the report opens on them, and so do `check`, `export` and `compare` without `-p`. The reader changes each date.
+  To offer periods instead (*Last 7 days*, *Last month*), add `ranges` to the draft: the import prints the line. The report then
+  opens on a period that ends now, and the saved dates are no longer used. Add it before you put the report on a
+  [dashboard](../concepts/dashboards.md): without `ranges`, the dashboard's period does not move the saved dates. It only filters the rows between them
+  on the report's date column, so a chart can be empty; with no date column it does nothing, and the dashboard says so.
+- With a moving value (*Last month*) or none, and for a range with hours, the two are entered as one period: the report opens on the last 7 days. Saved
+  hours name no time zone, so they are not kept, and the import says so.
 
 **Numbers.** A variable whose default is a whole number is an `integer`: it divides and compares as it did, a long id
 keeps every digit, and a decimal typed by a reader is refused. With no default, or a decimal one, it is a `number`:

@@ -501,7 +501,19 @@ def _report(query: Query, datasource: str, run: Callable[[str, str, dict], list]
     for variable, name in names.items():
         if period := query.variables[variable].period:
             ends.setdefault(period, {})[variable.rpartition(".")[2]] = name
-    if periods := [{"start": e["start"], "end": e["end"]} for e in ends.values() if len(e) == 2]:
+    periods = []
+    by_name = {p["name"]: p for p in parameters}
+    for period, e in ends.items():
+        if len(e) < 2:
+            continue
+        start, end = by_name[e["start"]], by_name[e["end"]]
+        if start["type"] == FieldType.DATE.value and "default" in start and "default" in end:
+            # `ranges` opens on a period ending now, whatever the defaults: two dates apart open on those saved.
+            notes.append(f"{period}: opens on its saved dates, {start['default']} to {end['default']}. To offer periods instead (last "
+                         f"7 days, last month), add `ranges: [{{start: {e['start']}, end: {e['end']}}}]`")
+        else:
+            periods.append({"start": e["start"], "end": e["end"]})
+    if periods:
         report["ranges"] = periods
     report["sql"] = sql
     report["result_columns"] = [discover.draft_field(n, t) for n, t in columns]
