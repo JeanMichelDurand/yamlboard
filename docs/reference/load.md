@@ -7,13 +7,13 @@ description: "Measured load of one yamlboard replica: response times, CPU and me
 
 On the machine below, one replica on one CPU held **100 readers who each change the chart every 10 seconds** on average,
 9 to 10 changes a second, with results in the cache: half the changes showed within 0.1 seconds, 95 in 100 within 0.4.
-With a query for each change, it held 60. Past that, waits grow fast. Count the readers who click at the same moment,
+With a query for each change, it held 60. Past 150 readers from the cache, or 60 with a query, waits grow fast. Count the readers who click at the same moment,
 not those who have a page open: an open page that nobody touches asks for nothing, unless its report refreshes itself.
 
 - **For more readers, add replicas rather than CPUs.** With results in the cache, a second CPU did not help: 100
   and 150 readers waited longer on two CPUs than on one. The cause was not looked into. It did help when DuckDB ran
   each query inside the replica: 100 readers in place of 60.
-- **The page costs more than its query here.** With every result in the cache, a replica still filled one CPU near 17
+- **The page has its own cost**, here about as much CPU as its query. With every result in the cache, a replica still filled one CPU near 17
   changes a second. A cache shared between replicas would not lift that limit.
 - Memory: 359 MiB with one reader, 507 MiB with 200, about 0.7 MiB a reader. Your reports' results add to it, and two
   minutes do not show what a day does.
