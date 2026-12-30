@@ -133,6 +133,66 @@ def test_an_image_that_would_fail_every_page_is_refused(write, tmp_path, name, d
     assert name in str(e.value)
 
 
+def inner(text):
+    return f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 8 8">{text}</svg>'.encode()
+
+
+@pytest.mark.parametrize(("text", "why"), [
+    ('<rect onload="x()"/>', "it runs a script (onload)"), ('<g><path ONCLICK="x()"/></g>', "runs a script"),
+    ('<foreignObject><body xmlns="http://www.w3.org/1999/xhtml"/></foreignObject>', "<foreignObject>"),
+    ("<foreignObject><rect/></foreignObject>", "<foreignObject>"),
+    ('<use id="a"><set attributeName="href" to="javascript:x"/></use>', "<set>"),
+    ('<rect><animate attributeName="x" to="1"/></rect>', "<animate>"), ('<a href="#b"><rect/></a>', "<a>"),
+    ('<use href="javascript:x"/>', "outside"), ('<use xlink:href=" JavaScript:x"/>', "outside"),
+    ('<image href="data:text/html;base64,eA=="/>', "outside"), ('<image href="data:image/svg+xml;base64,eA=="/>', "outside"),
+    ('<use href="data:image/png;base64,eA=="/>', "outside"),
+    ("<style>a { fill: image-set('https://example.com/a.png' 1x) }</style>", "image-set"),
+    ("<rect style=\"fill: -webkit-image-set('a.png' 1x)\"/>", "image-set"),
+    (r"<style>a { fill: u\72l(https://example.com/a) }</style>", "escaped"), (r'<rect fill="u\72 l(https://example.com/a)"/>', "escaped"),
+    (r"<style>@\69mport 'a.css';</style>", "escaped"), ("<style>@IMPORT 'a.css';</style>", "outside"),
+    ("<style>/* x */ a { fill: url( 'https://example.com/a' ) }</style>", "outside"),
+    ("<style>a { fill: url('https://example.com/a }</style>", "broken"), ("<style>a { fill: url(data:text/html,x) }</style>", "outside"),
+    ("<style>a { width: expression(x) }</style>", "expression"), ("<style>@keyframes a { to { x: 1 } }</style>", "a rule"),
+])
+def test_an_svg_that_does_more_than_draw_is_refused(write, tmp_path, text, why):
+    path = write("logo: logo.svg")
+    (tmp_path / "logo.svg").write_bytes(inner(text))
+    with pytest.raises(theme.ThemeError) as e:
+        theme.load(path)
+    assert why in str(e.value) and "logo.svg" in str(e.value)
+
+
+# Written as each tool writes them, their editors' data included.
+INKSCAPE = """<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+  xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" viewBox="0 0 8 8"
+  inkscape:version="1.3" sodipodi:docname="logo.svg"><sodipodi:namedview id="base" inkscape:zoom="1"/><metadata><rdf:RDF/></metadata>
+  <defs><linearGradient id="g" inkscape:collect="always"><stop offset="0" style="stop-color:#0f766e;stop-opacity:1"/></linearGradient>
+  <linearGradient id="h" xlink:href="#g" gradientTransform="translate(1,1)"/></defs>
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1"><path d="M0 0h8v8z" style="fill:url(#h);-inkscape-font-specification:'sans-serif, Bold'"/></g></svg>"""
+ILLUSTRATOR = """<!-- Generator: Adobe Illustrator 27.0 --><svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" x="0px" y="0px"
+  xmlns:i="http://ns.adobe.com/AdobeIllustrator/10.0/" viewBox="0 0 8 8" style="enable-background:new 0 0 8 8;" xml:space="preserve">
+  <style type="text/css">.st0{clip-path:url(#SVGID_1_);} .st1{fill:#174D98;font-family:'MyriadPro-Regular';}</style>
+  <switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/" x="0" y="0" width="1" height="1"><i:aipgfRef/></foreignObject>
+  <g i:extraneous="self"><rect class="st1" data-name="Blue" width="8" height="8"/></g></switch></svg>"""
+FIGMA = """<svg width="8" height="8" viewBox="0 0 8 8" fill="none" xmlns="http://www.w3.org/2000/svg"><g filter="url(#f)">
+  <mask id="m" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="8" height="8"><rect width="8" height="8" fill="#D9D9D9"/></mask>
+  <g mask="url(#m)" style="mix-blend-mode:multiply"><path fill-rule="evenodd" clip-rule="evenodd" d="M0 0h8v8z" fill="url(#p)"/></g></g>
+  <defs><filter id="f" color-interpolation-filters="sRGB"><feFlood flood-opacity="0" result="b"/><feBlend mode="normal" in="SourceGraphic" in2="b"/></filter>
+  <pattern id="p" patternContentUnits="objectBoundingBox" width="1" height="1"><use href="#i" transform="scale(0.5)"/></pattern>
+  <image id="i" width="2" height="2" href="data:image/png;base64,iVBORw0KGgo="/></defs></svg>"""
+
+
+@pytest.mark.parametrize(("svg", "kept"), [
+    (INKSCAPE, ["fill:url(#h)", 'gradientTransform="translate(1,1)"', "stop-color:#0f766e"]),
+    (ILLUSTRATOR, [".st0{clip-path:url(#SVGID_1_);}", 'class="st1"']), (FIGMA, ["mask-type:alpha", "data:image/png", 'in2="b"', 'href="#i"'])])
+def test_the_logos_of_drawing_tools_load(write, tmp_path, svg, kept):
+    path = write("logo: logo.svg")
+    (tmp_path / "logo.svg").write_text(svg)
+    out = theme.load(path).logo_of("light")
+    assert all(k in out for k in kept)
+    assert not [w for w in ("inkscape:", "sodipodi", "rdf", "aipgf", "foreignObject", "data-name", "extraneous") if w in out]
+
+
 @pytest.mark.parametrize("kind", ["PNG", "JPEG", "WEBP", "GIF"])
 def test_a_bitmap_is_read_whole(write, tmp_path, kind):
     from PIL import Image

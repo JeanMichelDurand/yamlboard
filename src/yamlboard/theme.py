@@ -194,13 +194,21 @@ def _bitmap(file: Path) -> str:
 
 
 _SVG, _XLINK = "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink"
-_URL = re.compile(r"url\(\s*[\"']?\s*([^\"')\s]*)", re.IGNORECASE)
+# What a logo is drawn with. Another element of SVG is refused, since the drawing may need it; another attribute is left
+# out, and so is all that is not SVG (the data Inkscape and Illustrator keep for themselves).
+_ELEMENTS = frozenset(["svg", "g", "defs", "symbol", "use", "title", "desc", "metadata", "style", "switch", "view", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath", "image", "marker", "linearGradient", "radialGradient", "stop", "pattern", "clipPath", "mask", "filter", "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting", "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR", "feGaussianBlur", "feImage", "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight", "feSpecularLighting", "feSpotLight", "feTile", "feTurbulence"])
+_ATTRIBUTES = frozenset(["id", "class", "style", "version", "viewBox", "preserveAspectRatio", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "fx", "fy", "fr", "d", "points", "pathLength", "transform", "gradientTransform", "gradientUnits", "spreadMethod", "offset", "patternTransform", "patternUnits", "patternContentUnits", "clipPathUnits", "maskUnits", "maskContentUnits", "markerUnits", "markerWidth", "markerHeight", "refX", "refY", "orient", "filterUnits", "primitiveUnits", "in", "in2", "result", "type", "values", "mode", "operator", "k1", "k2", "k3", "k4", "stdDeviation", "edgeMode", "dx", "dy", "scale", "xChannelSelector", "yChannelSelector", "tableValues", "slope", "intercept", "amplitude", "exponent", "radius", "baseFrequency", "numOctaves", "seed", "stitchTiles", "surfaceScale", "diffuseConstant", "specularConstant", "specularExponent", "kernelMatrix", "kernelUnitLength", "order", "divisor", "bias", "targetX", "targetY", "preserveAlpha", "azimuth", "elevation", "z", "pointsAtX", "pointsAtY", "pointsAtZ", "limitingConeAngle", "rotate", "textLength", "lengthAdjust", "startOffset", "method", "spacing", "side", "media", "systemLanguage", "enable-background", "alignment-baseline", "baseline-shift", "clip", "clip-path", "clip-rule", "color", "color-interpolation", "color-interpolation-filters", "color-rendering", "direction", "display", "dominant-baseline", "fill", "fill-opacity", "fill-rule", "filter", "flood-color", "flood-opacity", "font", "font-family", "font-feature-settings", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant", "font-weight", "glyph-orientation-horizontal", "glyph-orientation-vertical", "image-rendering", "isolation", "kerning", "letter-spacing", "lighting-color", "marker", "marker-end", "marker-mid", "marker-start", "mask", "mask-type", "mix-blend-mode", "opacity", "overflow", "paint-order", "shape-rendering", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width", "text-anchor", "text-decoration", "text-rendering", "unicode-bidi", "vector-effect", "visibility", "white-space", "word-spacing", "writing-mode"])
+_FUNCTIONS = frozenset(["url", "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "var", "calc", "min", "max", "matrix", "matrix3d", "translate", "translatex", "translatey", "translate3d", "scale", "scalex", "scaley", "rotate", "skew", "skewx", "skewy", "blur", "brightness", "contrast", "drop-shadow", "grayscale", "hue-rotate", "invert", "opacity", "saturate", "sepia", "polygon", "circle", "ellipse", "inset", "path", "rect", "not"])
+_AT_RULES = frozenset(("charset", "media", "supports", "font-face", "namespace"))
+_PICTURE = re.compile(r"data:image/(png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]*", re.IGNORECASE)
+_FONT = re.compile(r"data:(font/[a-z0-9+.-]+|application/(x-)?font-[a-z0-9+.-]+)?(;charset=utf-8)?;base64,[a-z0-9+/=\s]*", re.IGNORECASE)
+_OUTSIDE = "it points outside the file: embed what it uses"
 
 
 def _svg(data: bytes) -> str:
     """The SVG written again: Streamlit 1.64.0 takes one only in UTF-8 that starts with ``<svg`` or ``<?xml``, when many
-    tools put a comment, a DOCTYPE or a byte order mark first. An entity is refused before it is expanded, and so is what
-    points outside the file."""
+    tools put a comment, a DOCTYPE or a byte order mark first. An entity is refused before it is expanded. What is
+    written again is what a still drawing needs (``_drawn``): a page may show it otherwise than as an image."""
     def entity(*_: Any) -> None:
         raise ValueError("it declares entities: export it again without them (a plain SVG)")
 
@@ -211,8 +219,7 @@ def _svg(data: bytes) -> str:
         root = ET.fromstring(data)
         if root.tag != f"{{{_SVG}}}svg":
             raise ValueError(f'this is no SVG: its root is not <svg xmlns="{_SVG}">')
-        for element in root.iter():
-            _inside(element)
+        _drawn(root)
         ET.register_namespace("", _SVG)
         ET.register_namespace("xlink", _XLINK)
         return ET.tostring(root, encoding="unicode").strip()
@@ -222,17 +229,54 @@ def _svg(data: bytes) -> str:
         raise ValueError("its elements are nested too deep") from None
 
 
-def _inside(element: ET.Element) -> None:
-    """Refuses an element that runs a script or points outside the file."""
-    if not isinstance(element.tag, str):  # a comment
+def _drawn(element: ET.Element) -> None:
+    """Leaves in ``element`` and under it what a logo is drawn with, and refuses the rest."""
+    for child in list(element):
+        space, _, name = child.tag.rpartition("}")
+        editor = space != f"{{{_SVG}" or (name == "foreignObject" and all(not c.tag.startswith(f"{{{_SVG}}}")
+                                                                          and "xhtml" not in c.tag for c in child))
+        if editor:  # Illustrator keeps its own file in a foreignObject
+            element.remove(child)
+        elif name not in _ELEMENTS:
+            raise ValueError("it holds a script" if name == "script" else
+                             f"it holds <{name}>, which a logo here cannot have: export it again as a plain, still SVG")
+        else:
+            _drawn(child)
+    for key, value in list(element.attrib.items()):
+        space, _, name = key.rpartition("}")
+        if not space and name.lower().startswith("on"):
+            raise ValueError(f"it runs a script ({name}): export it again as a plain, still SVG")
+        if name == "href" and space in ("", f"{{{_XLINK}"):
+            picture = element.tag.endswith(("}image", "}feImage")) and _PICTURE.fullmatch(value.strip())
+            if not (value.strip().startswith("#") or picture):
+                raise ValueError(_OUTSIDE)
+        elif space or name not in _ATTRIBUTES:
+            if key != "{http://www.w3.org/XML/1998/namespace}space":
+                del element.attrib[key]
+        elif name not in ("id", "class", "d", "points"):
+            _css(value)
+    if element.tag.endswith("}style"):
+        _css(element.text or "")
+
+
+def _css(text: str) -> None:
+    """Refuses a style that loads something, or that hides what it does. A text with none of these marks does neither."""
+    if not re.search(r"[(@\\]", text):
         return
-    if element.tag.endswith("}script"):
-        raise ValueError("it holds a script")
-    css = element.text or "" if element.tag.endswith("}style") else ""
-    links = [v for k, v in element.attrib.items() if k.rpartition("}")[2] in ("href", "src")]
-    links += [u for text in (css, *element.attrib.values()) for u in _URL.findall(text)]
-    if "@import" in css.lower() or any(not v.strip().lower().startswith(("#", "data:")) for v in links):
-        raise ValueError("it points outside the file: embed what it uses")
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
+    if "\\" in text:
+        raise ValueError("its styles have an escaped character (\\): write it as it is")
+    if any(rule.lower() not in _AT_RULES for rule in re.findall(r"@([\w-]*)", text)):
+        raise ValueError(_OUTSIDE if "@import" in text.lower() else "its styles have a rule a logo does not need: "
+                         f"only @{', @'.join(sorted(_AT_RULES))}")
+    addresses = re.findall(r"url\(\s*(\"[^\"]*\"|'[^']*'|[^)]*)\)", text, re.IGNORECASE)
+    if len(addresses) != len(re.findall(r"url\s*\(", text, re.IGNORECASE)):
+        raise ValueError("its styles have a broken url(…)")
+    for address in (a.strip().strip("\"'").strip() for a in addresses):
+        if not (address.startswith("#") or _PICTURE.fullmatch(address) or _FONT.fullmatch(address)):
+            raise ValueError(_OUTSIDE)
+    if named := [f for f in re.findall(r"([\w-]+)\(", text) if f.lower() not in _FUNCTIONS]:
+        raise ValueError(f"its styles use {named[0]}(…), which a logo here cannot have")
 
 
 # --- contrast ---------------------------------------------------------------------------------------------------
