@@ -76,6 +76,7 @@ class People(BaseModel):
 
     domains: list[Domain] = F(min_length=1)
     max_people: int = F(100, ge=1, strict=True)
+    sign_in_days: int = F(30, ge=1, le=30, strict=True)  # how old a sign-in may be to compute rights with: the board's own lasts 30
 
     def allowed(self, value: Any) -> str:
         """``value`` as an address of ``domains``; ValueError otherwise."""

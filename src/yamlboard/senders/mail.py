@@ -23,6 +23,7 @@ class Email(Channel):
     to: list[str] = Field([])
     domains: list[Domain] = Field([])  # in place of `to`: the people an alert names (`send_to`), of these domains only
     max_people: int = People.model_fields["max_people"].default  # applied by `yamlboard alert`, over a run
+    sign_in_days: int = People.model_fields["sign_in_days"].default  # applied where rights are computed (``mailings.rights``)
     sender: str
     reply_to: str = ""
     port: int | None = None  # the usual one of `security`
@@ -51,7 +52,7 @@ class Email(Channel):
             return ["`to` and `domains` do not go together: name the recipients, or let an alert's `send_to` do it"]
         if not {"to", "domains"} & keys:
             return ["'to' is missing (or 'domains', for alerts with `send_to`)"]
-        return ["`max_people` goes with `domains`"] if "max_people" in keys and "domains" not in keys else []
+        return [] if "domains" in keys else [f"`{k}` goes with `domains`" for k in ("max_people", "sign_in_days") if k in keys]
 
     @model_validator(mode="after")
     def _login(self) -> Email:

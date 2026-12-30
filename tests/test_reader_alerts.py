@@ -9,11 +9,13 @@ import pytest
 import yaml
 
 from tests.test_send import (  # noqa: F401 — fixtures
+    FAILS,
     ISSUER,
     NOW,
     address,
     body,
     folder,
+    own_log,
     person,
     pg,
     smtp,
@@ -146,24 +148,108 @@ def test_who_cannot_be_computed_for_is_not_checked(mine, world, smtp, capsys):  
     ana, ben = world.sign_in(person("ana", "g-pay")), world.sign_in(person("ben"))
     for who, id in ((old, "sales"), (ana, "pay"), (ben, "pay"), (ben, "gone")):
         mine.kept.add(who, id, "A", doc())
-    assert mine.run() == 0 and to(smtp) == ["ana@example.com"]
+    assert mine.run() == 0 and sorted(m["Subject"] for m in smtp.sent) == ["A", *["Not checked any more: A"] * 2]
+    assert to(smtp).count("ben@example.com") == 2  # what stopped for good is said, but not to who is away
     out = capsys.readouterr().out
     assert "old@example.com): has not signed in for 30 days" in out and out.count("skip ") == 3
     rules = yaml.safe_load((world.folder / "access.yml").read_text())
     rules["allow"] = {"domains": ["elsewhere.com"]}
     (world.folder / "access.yml").write_text(yaml.safe_dump(rules))
     mine.kept.add(ana, "sales", "B", doc())
-    assert mine.run() == 0 and len(smtp.sent) == 1
+    assert mine.run() == 0 and len(smtp.sent) == 3
+
+
+def change(world, id, **more) -> str:  # noqa: F811
+    """Change a report's file; its text before."""
+    path = world.folder / f"{id}.yml"
+    was = path.read_text()
+    path.write_text(yaml.safe_dump(yaml.safe_load(was) | more))
+    return was
+
+
+def ops(smtp) -> list[str]:  # noqa: F811
+    return [m["Subject"] for m in smtp.sent if m["To"] == "ops@example.com"]
+
+
+def told(smtp) -> list[str]:  # noqa: F811
+    return [m["Subject"] for m in smtp.sent if m["To"] != "ops@example.com"]
 
 
 @pg
 def test_a_filter_the_report_no_longer_allows_stops_the_alert(mine, world, smtp, capsys):  # noqa: F811
     ana = world.sign_in(person("ana", "g-all"))
-    mine.kept.add(ana, "sales", "North", doc([q.Filter("region", "in", ("North",))]))
-    raw = yaml.safe_load((world.folder / "sales.yml").read_text())
-    raw["result_columns"][0]["filterable"] = False
-    (world.folder / "sales.yml").write_text(yaml.safe_dump(raw))
-    assert mine.run() == 1 and not smtp.sent and "region" in capsys.readouterr().err
+    a = mine.kept.add(ana, "sales", "Northern", doc([q.Filter("region", "in", ("North",))], when={"above": 10**9}))
+    fields = yaml.safe_load((world.folder / "sales.yml").read_text())["result_columns"]
+    was = change(world, "sales", result_columns=[fields[0] | {"filterable": False}, *fields[1:]])
+    assert mine.run("--dry-run") == 1 and not smtp.sent and mine.kept.mine(ana) == [a]
+    assert mine.run() == 1
+    err = capsys.readouterr().err
+    assert "does not allow its filter on region" in err and "'North'" not in err
+    assert told(smtp) == ["Not checked any more: Northern"] and ops(smtp) == ["[yamlboard] Check failed: Sales"]
+    for mail in smtp.sent:
+        assert "'North'" not in body(mail) and "[" not in body(mail)
+    [failed] = [body(m) for m in smtp.sent if m["To"] == "ops@example.com"]
+    assert "1 alert that people set" in failed and "ana" not in failed and "Northern" not in failed and "region" not in failed
+    [now] = mine.kept.mine(ana)
+    assert now.unchecked.text() == "Not checked since 30 Dec 2026: the report does not allow its filter on region"
+    world.now += timedelta(days=1)
+    assert mine.run() == 1 and len(smtp.sent) == 2  # once, and since the first day
+    assert mine.kept.mine(ana)[0].unchecked.since == now.unchecked.since
+    (world.folder / "sales.yml").write_text(was)
+    assert mine.run() == 0 and mine.kept.mine(ana)[0].unchecked is None
+    assert ops(smtp)[1:] == ["[yamlboard] Check works again: Sales"] and len(told(smtp)) == 1
+    change(world, "sales", result_columns=[f for f in fields if f["name"] != "amount"], view={})
+    assert mine.run() == 1 and len(told(smtp)) == 2  # it stopped again: a new message
+    assert "does not allow what it watches" in body(smtp.sent[-1]) or "does not allow what it watches" in body(smtp.sent[-2])
+
+
+@pg
+def test_a_report_they_may_no_longer_see_is_not_named(mine, world, smtp):  # noqa: F811
+    ana = world.sign_in(person("ana", "g-pay"))
+    mine.kept.add(ana, "pay", "Mine", doc(when={"above": 10**9}))
+    assert mine.run() == 0 and not smtp.sent
+    world.sign_in(person("ana"))
+    assert mine.run() == 0 and mine.run() == 0 and to(smtp) == ["ana@example.com"]  # not a failure: `operations` is not told
+    [mail] = smtp.sent
+    assert mail["Subject"] == "Not checked any more: Mine" and "gone, or is not one you may see" in body(mail)
+    assert "pay" not in mail.as_string().lower() and "amount" not in body(mail)
+    world.sign_in(person("ana", "g-pay"))
+    assert mine.run() == 0 and mine.kept.mine(ana)[0].unchecked is None and len(smtp.sent) == 1
+
+
+@pg
+def test_a_database_that_is_down_is_the_run_s_failure_only(mine, world, smtp):  # noqa: F811
+    ana, ben = world.sign_in(person("ana", "g-all")), world.sign_in(person("ben"))
+    mine.kept.add(ana, "mine", "A", doc())
+    mine.kept.add(ben, "sales", "B", doc())
+    was = change(world, "mine", sql="SELECT * FROM gone WHERE region IN (:reader_regions)")
+    assert mine.run() == 1 and told(smtp) == ["B"]  # the others are checked
+    assert ops(smtp) == ["[yamlboard] Check failed: Mine"] and "could not be read" in mine.kept.mine(ana)[0].unchecked.why
+    assert mine.run() == 1 and len(smtp.sent) == 2
+    (world.folder / "mine.yml").write_text(was)
+    assert mine.run() == 0 and told(smtp) == ["B", "A"]  # told at once, by the run that finds it works again
+    assert ops(smtp)[1:] == ["[yamlboard] Check works again: Mine"]
+
+
+@pg
+def test_stopping_is_told_again_when_the_message_could_not_leave(mine, world, smtp):  # noqa: F811
+    ana = world.sign_in(person("ana", "g-all"))
+    mine.kept.add(ana, "gone", "A", doc())
+    smtp.down = True
+    assert mine.run() == 3 and not mine.kept.mine(ana)[0].unchecked.mailed
+    smtp.down = False
+    assert mine.run() == 0 and mine.run() == 0 and told(smtp) == ["Not checked any more: A"]
+
+
+@pg
+@pytest.mark.parametrize("options", [(), ("--dry-run",), ("--send-people-to", "me@test.example.org")])
+def test_a_row_level_value_is_not_in_the_output_of_a_check_that_fails(mine, world, smtp, capfd, own_log, options):  # noqa: F811
+    change(world, "mine", sql=FAILS)
+    mine.kept.add(world.sign_in(person("ben")), "mine", "A", doc())
+    assert mine.run(*options) == 1
+    said = "".join(capfd.readouterr())
+    assert "FAIL   mine / A" in said and "North" not in said
+    assert all("North" not in body(m) for m in smtp.sent)
 
 
 @pg
@@ -260,5 +346,9 @@ def test_the_page_sets_and_deletes_one(mine, world, smtp, monkeypatch):  # noqa:
     assert mine.run() == 0 and "- Sum of amount: 8010" in body(smtp.sent[0])
     at.selectbox(key="alert:when").set_value("up").run()
     assert at.selectbox(key="alert:period").value == "yesterday"  # its date has no hours
+    [a] = mine.kept.mine(Person(ISSUER, "ben"))
+    mine.kept.note(a, reader_alerts.Unchecked("changed", "the report does not allow its filter on region", "2026-12-30T09:30:00Z"))
+    at.run()
+    assert any("Not checked since 30 Dec 2026" in m.value and "does not allow its filter" in m.value for m in at.markdown)
     at.button(key=f"alert:delete:{a.id}").click().run()
     assert not at.exception and mine.kept.mine(Person(ISSUER, "ben")) == []

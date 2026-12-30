@@ -129,12 +129,15 @@ The tables hold personal data. Say so in your records, and to the people who use
 | The settings of each report they changed, **with the values they filtered on or coloured, which come from your data**: a customer's name, for example | `yamlboard_report_states` |
 | On a board that [writes to people](send-dashboards.md) (`people` or `dashboards` in `channels.yml`) only: the email, domain, tenant, groups and roles of their last sign-in, and its date | `yamlboard_people` |
 | What they send: which dashboard, to which addresses and channels, when | `yamlboard_mailings` |
-| The [alerts they set](reader-alerts.md), with the values they filter on, and what they were last told | `yamlboard_alerts` |
+| The [alerts they set](reader-alerts.md), with the values they filter on, what they were last told, and why one is not checked | `yamlboard_alerts` |
 | Their dashboards and the charts they set aside, with the same kind of values, and who last changed a dashboard | `yamlboard_dashboards`, `yamlboard_worklist` |
 
 Never stored: a report's SQL or its results, a password or a token, a person's rights or
 [row-level security](../concepts/row-level-security.md) values; nor their groups, unless the board writes to people.
 
+- **On a board that writes to people**, the groups and roles are those of the last sign-in: each one replaces them, and they stay as long as the
+  person does, though nothing is computed with them after 30 days (or `sign_in_days`). *Delete my data* and `yamlboard store
+  forget` remove them with the rest.
 - **How long**: someone who has not opened the board, or changed anything on it, for 365 days is deleted, with
   everything above. Dashboards they shared stay, without an owner. `--store-keep DAYS` (or `YAMLBOARD_STORE_KEEP`) changes the time. One replica does it,
   once a day; `yamlboard store purge` does it now, and takes the same option.

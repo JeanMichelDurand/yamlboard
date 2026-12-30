@@ -18,7 +18,7 @@ from yamlboard.store import SHARERS, Person, Refused
 
 MAX_MAILINGS = 20  # a person's: a runaway's limit, not a use's
 MAX_TO = 50  # the people of one mailing; `max_people` of the channel limits a whole run
-SIGN_IN_AGE = timedelta(days=30)  # as long as the board's sign-in cookie: a right taken at the provider ends as late
+SIGN_IN_DAYS = 30  # as long as the board's sign-in cookie: a right taken at the provider ends as late. `sign_in_days` lowers it
 GIVE_UP = timedelta(hours=24)  # a message that cannot be delivered is tried at each run until then
 FILE = "file:"  # before the path of a dashboard that is a file of the reports' folder; else a stored one's id
 
@@ -149,13 +149,14 @@ class Rights:
     values: dict[str, tuple[Any, ...]]
 
 
-def rights(rules: access.Access, known: Known | None, now: datetime) -> Rights | str:
-    """The person's rights under ``rules``, or why nothing can be computed for them. Their roles, and the sign-in name of
-    Entra ID as their email, were kept because ``tenants`` listed their tenant then: it must still."""
+def rights(rules: access.Access, known: Known | None, now: datetime, days: int = SIGN_IN_DAYS) -> Rights | str:
+    """The person's rights under ``rules``, or why nothing can be computed for them: a sign-in older than ``days``, say.
+    Their roles, and the sign-in name of Entra ID as their email, were kept because ``tenants`` listed their tenant then:
+    it must still."""
     if known is None:
         return "has not signed in to the board since this was set up"
-    if now - known.signed_in > SIGN_IN_AGE:
-        return f"has not signed in for {SIGN_IN_AGE.days} days"
+    if now - known.signed_in > timedelta(days=days):
+        return f"has not signed in for {days} day{'s' if days > 1 else ''}"
     if why := rules.refusal(known.reader):
         return f"may not open the board: {why}"
     if known.reader.tenant and known.reader.tenant.lower() not in rules.tenants:

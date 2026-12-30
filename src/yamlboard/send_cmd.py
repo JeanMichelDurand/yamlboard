@@ -89,7 +89,8 @@ class Run:
 
     # --- what each person may see
     def rights(self, known: mailings.Known | None) -> Rights | str:
-        return mailings.rights(self.rules, known, self.now)
+        people = self.channels.sends_dashboards()
+        return mailings.rights(self.rules, known, self.now, people.sign_in_days if people else mailings.SIGN_IN_DAYS)
 
     def opened(self, m: Mailing, who: Rights) -> Shown | None:
         """The dashboard as ``who`` finds it on the board; None: they cannot open it, or it shows them nothing."""

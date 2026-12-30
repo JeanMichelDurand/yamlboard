@@ -33,6 +33,8 @@ curl http://127.0.0.1:9464/metrics
 - One page makes several queries: a report's columns are looked up before its chart.
 - The figures live in the board's memory: they start again at 0 with it, which `rate()` and `increase()` allow for. A
   report appears with its first query.
+- The metrics' names and labels are new in 1.12, and may still change: they are not part of the [compatibility
+  promise](../reference/compatibility.md) yet.
 - `yamlboard alert` and `yamlboard export` are not counted: they end before anything could read them.
 
 ## Who can read it

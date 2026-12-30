@@ -103,6 +103,7 @@ STEPS = (
              name text NOT NULL,
              doc json NOT NULL,
              told json NOT NULL DEFAULT '{}',
+             unchecked json,
              version integer NOT NULL DEFAULT 1,
              claimed_by uuid,
              claimed_at timestamptz,

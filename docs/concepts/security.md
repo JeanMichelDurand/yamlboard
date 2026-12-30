@@ -118,6 +118,10 @@ each report (filters included) in its local storage, and the sign-in cookie.
 email when the provider vouches for it and, with Microsoft, their tenant. The binds include any value a reader filtered
 on. Reader values of row-level security are masked.
 
+**What does it keep of a sign-in?** Nothing in its [storage](../how-to/storage.md#personal-data) but who the person is, unless the board
+[writes to people](../how-to/send-dashboards.md): it then keeps the domain, tenant, groups and roles of their last sign-in, to
+compute what they are sent. They are deleted with the person, after 365 days without a visit by default, or at once with *Delete my data*.
+
 **How long are logs kept?** Files rotate at 10 MB and five old ones are kept: a size, not a duration. With
 `--log-dir -` the log goes to standard output and your platform decides.
 
@@ -126,7 +130,8 @@ SAML or LDAP directly: use a provider that bridges them. MFA and conditional acc
 
 **How long does a session last, and how is someone removed?** The sign-in cookie lasts 30 days. Remove the
 person through `access.yml`: disabling the account at the provider alone does not end a sign-in already made
-([Sign-in and rights](sign-in.md#what-the-board-trusts)).
+([Sign-in and rights](sign-in.md#what-the-board-trusts)). The same goes for [emails](../how-to/send-dashboards.md#rights-can-be-out-of-date):
+a group removed at the provider counts for up to 30 days more, unless they sign in again.
 
 **Can an administrator change rights in the interface?** No. There is no administration page: rights are in
 `access.yml`, so their history is your repository's.

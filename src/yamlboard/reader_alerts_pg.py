@@ -13,17 +13,17 @@ from sqlalchemy.engine import Row
 
 from yamlboard import reader_alerts, store
 from yamlboard.mailings_pg import CLAIM
-from yamlboard.reader_alerts import Kept
+from yamlboard.reader_alerts import Kept, Unchecked
 from yamlboard.store import Person
 from yamlboard.store_pg import PostgresStore
 
-_SELECT = """SELECT a.id, a.report_id, a.name, a.doc::text AS doc, a.told::text AS told, a.version, p.issuer, p.subject,
+_SELECT = """SELECT a.id, a.report_id, a.name, a.doc::text AS doc, a.told::text AS told, a.unchecked::text AS unchecked, a.version, p.issuer, p.subject,
   p.email, p.name AS person FROM yamlboard_alerts a JOIN yamlboard_people p ON p.id = a.person_id"""
 
 
 def _kept(r: Row) -> Kept:
     return Kept(str(r.id), Person(r.issuer, r.subject, r.email or None, r.person), r.report_id, r.name, r.doc,
-                json.loads(r.told), r.version)
+                json.loads(r.told), r.version, Unchecked(**json.loads(r.unchecked)) if r.unchecked else None)
 
 
 class PostgresAlerts:
@@ -73,6 +73,15 @@ class PostgresAlerts:
         """What its person knows from now on."""
         self._change("SET told = CAST(:told AS json), version = version + 1, claimed_by = NULL, claimed_at = NULL", a,
                      "(claimed_by = :run OR claimed_by IS NULL)", told=json.dumps(told, ensure_ascii=False))
+
+    def note(self, a: Kept, unchecked: Unchecked | None) -> None:
+        """Why it is not checked, or that it is again. Not a new version: a message about it can still follow."""
+        self._change("SET unchecked = CAST(:unchecked AS json)", a, "true", unchecked=unchecked and unchecked.dump())
+
+    def mailed(self, a: Kept, unchecked: Unchecked) -> None:
+        """Its person knows that it is not checked."""
+        self._change("SET unchecked = CAST(:unchecked AS json), version = version + 1, claimed_by = NULL, claimed_at = NULL",
+                     a, "(claimed_by = :run OR claimed_by IS NULL)", unchecked=unchecked.dump())
 
     def _change(self, change: str, a: Kept, only: str, **binds: object) -> bool:
         with self._store._work() as conn:

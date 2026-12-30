@@ -9,7 +9,7 @@ from typing import Any
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
-from yamlboard import charts, kept_dashboards, mailings, reader_alerts, settings
+from yamlboard import charts, kept_dashboards, reader_alerts, settings
 from yamlboard import query as q
 from yamlboard.channels import People
 from yamlboard.reader_alerts import PERIODS, REMINDERS, Kept, ReaderAlerts
@@ -83,7 +83,7 @@ def show(slot: DeltaGenerator, kept: ReaderAlerts, who: Person, report: Report, 
         if said := st.session_state.pop(K + "said", None):
             (st.error if said[1] else st.success)(said[0])
         st.caption(f"To {kept_dashboards.as_text(to)}, once when it starts. It is checked with your own rights, as long as you sign in "
-                   f"to this board every {mailings.SIGN_IN_AGE.days} days.")
+                   f"to this board every {people.sign_in_days} days.")
         try:
             mine = kept.mine(who)
         except StoreError as e:
@@ -93,8 +93,10 @@ def show(slot: DeltaGenerator, kept: ReaderAlerts, who: Person, report: Report, 
             st.markdown("**Your alerts**")
         for a in sorted(mine, key=lambda a: a.report != report.id):  # this report's first
             line = st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
-            on = " · now on" if a.told else ""
-            line.markdown(kept_dashboards.as_text(a.name + ("" if a.report == report.id else f" ({a.report})") + on))
+            stopped = a.unchecked
+            of = "" if a.report == report.id or stopped and stopped.kind == reader_alerts.GONE else f" ({a.report})"
+            text = kept_dashboards.as_text(a.name + of + (" · now on" if a.told and not stopped else ""))
+            line.markdown(text + (f"  \n:orange[{kept_dashboards.as_text(stopped.text())}]" if stopped else ""))
             line.button("Delete", key=f"{K}delete:{a.id}", on_click=_remove, args=(kept, who, a))
 
 

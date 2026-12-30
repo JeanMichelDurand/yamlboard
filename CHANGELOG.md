@@ -12,7 +12,8 @@
   the board can still use them. See `docs/how-to/send-dashboards.md`.
 - **Alerts that readers set.** *Alert me* on a report asks for an email when one of its numbers crosses a limit, on the rows
   filtered on the page. `yamlboard alert`, given the storage, checks it with the rights and the row-level security of whoever set
-  it. Off without `people` in `channels.yml`. See `docs/how-to/reader-alerts.md`.
+  it. An alert that can no longer be checked says so on the board, and to its person by email once. Off without `people` in
+  `channels.yml`. See `docs/how-to/reader-alerts.md`.
 - **Shared dashboards in Slack and Teams.** The channels that `dashboards` lists in `channels.yml` can be picked in the same form,
   once or on a schedule. A channel gets the dashboard's name and link, without figures: whoever opens it sees their own. See
   `docs/how-to/send-dashboards.md`.

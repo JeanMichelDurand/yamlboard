@@ -83,7 +83,7 @@ def show(tools: DeltaGenerator, kept: Mailings, who: Person, dashboard: str, nam
                 st.session_state.setdefault(K + "to", who.email)
                 st.text_area("To", key=K + "to", height=68, help="Addresses, with a comma or a new line between them.")
                 st.caption("Each person receives the charts and the rows that their own rights let them see. Someone who has not "
-                           f"signed in to this board for {mailings.SIGN_IN_AGE.days} days receives nothing.")
+                           f"signed in to this board in the last {allowed.sign_in_days} days receives nothing.")
             if posts:
                 st.multiselect("Channels", posts, key=K + "channels", placeholder="None")
                 st.caption("A channel gets the dashboard's name and its link, without figures: whoever opens it sees their own.")

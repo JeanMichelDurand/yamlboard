@@ -80,13 +80,33 @@ posted, as its name is for some readers only. `--send-people-to` posts nothing.
 Rights are computed at each sending, from `access.yml` as it is then. When that cannot be done, nothing is sent:
 
 - to someone who has **not signed in to the board for 30 days**, or never since you turned this on. The groups and roles
-  of a person come from their sign-in, and a sign-in lasts 30 days on the board;
+  of a person come from their sign-in, and a sign-in lasts 30 days on the board. `sign_in_days` makes it shorter;
 - to someone whom `access.yml` refuses, or an address outside `domains`;
 - to someone who would see no chart of the dashboard, or for whom it is no longer shared;
 - to anyone, when the person who sends it could not send it today: they left, are no longer an editor, or have not signed
-  in for 30 days.
+  in for as long.
 
 The command prints who and why. The sender is not told, as that would say who uses the board.
+
+### Rights can be out of date
+
+The board learns a person's groups and roles when they sign in, and only then. **Someone taken out of a group at your identity
+provider still receives that group's figures until they sign in again, or for 30 days at most.** The same holds for an account
+that the provider disabled.
+
+- **To stop someone at once, change `access.yml`**: take them out of `allow`, or out of the right or the reader rule. It is read
+  at each sending.
+- To shorten the delay, set `sign_in_days` on the channel, 1 to 30. People who open the board less often then receive nothing:
+
+    ```yaml
+    channels:
+      mail:
+        type: email
+        domains: [example.com]
+        sign_in_days: 7
+    ```
+
+The same rule and the same setting apply to the [alerts that readers set](reader-alerts.md).
 
 ## The command
 
@@ -101,6 +121,8 @@ yamlboard send reports --send-people-to me@example.com    # every message, due o
 - **Several runs at once** do not send twice. A run killed at the wrong moment may send one message again, and what it was
   sending waits for an hour.
 - After a stop of the cron, a schedule sends once, not once for each time missed.
+- **Row-level security values** are in neither its output nor its log, also when a query fails: the output names the chart, the log
+  has the database's message without them.
 - Its [run log](run-log.md) is `yamlboard-send.log`, with whom each query was run for.
 
 ## Personal data

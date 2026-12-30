@@ -6,15 +6,17 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from yamlboard import access, alerts, mailings, reader_alerts, times
-from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line
-from yamlboard.engine import Workspace, error_text, redact
+from yamlboard import query as q
+from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Message
+from yamlboard.engine import TimeLimit, Workspace, error_text, redact
 from yamlboard.mailings import Rights
-from yamlboard.reader_alerts import AlertMail, Kept
+from yamlboard.reader_alerts import ABSENT, CHANGED, GONE, LASTING, UNREAD, AlertMail, Kept, StoppedMail, Unchecked
+from yamlboard.schema import Report
 
 if TYPE_CHECKING:
     from yamlboard.mailings_pg import PostgresMailings
@@ -25,8 +27,8 @@ if TYPE_CHECKING:
 class _Due:
     alert: Kept
     to: str
-    message: AlertMail
-    told: dict[str, dict[str, Any]]  # what they know once it is delivered
+    message: AlertMail | StoppedMail
+    told: dict[str, dict[str, Any]] = field(default_factory=dict)  # what they know once it is delivered
 
 
 @dataclass
@@ -40,21 +42,75 @@ class Run:
     test_to: str | None = None
     check_failed: bool = False
     delivery_failed: bool = False
+    stopped: dict[str, Unchecked] = field(default_factory=dict)  # by alert, those this run did not check
+    unloaded: set[str] = field(default_factory=set)  # the reports whose file may be one that does not load
 
     def all(self, selected: Collection[str] = ()) -> None:
         """Check every alert (of the ``selected`` reports), then write to those they are about."""
         at, now = times.now(), mailings.clock()
         known: dict[tuple[str, str], Rights | str] = {}
-        due = []
+        due, seen = [], []
+        days = self.channels.sends_dashboards().sign_in_days
         for a in self.kept.everything():
             if selected and a.report not in selected:
                 continue
             key = (a.owner.issuer, a.owner.subject)
             if key not in known:
-                known[key] = mailings.rights(self.rules, self.people.owner(a.owner), now)
+                known[key] = mailings.rights(self.rules, self.people.owner(a.owner), now, days)
+            seen.append(a)
             if (found := self.check(a, known[key], at)) is not None:
                 due.append(found)
+            if self.notes and a.unchecked != (now_ := self.stopped.get(a.id)):
+                self.kept.note(a, now_)
+        self.tell_operations(seen)
         self.send(due)
+
+    def stop(self, a: Kept, kind: str, why: str, at: datetime, to: str = "") -> _Due | None:
+        """Keep why ``a`` is not checked; the message its person gets the first time, at ``to``, when it will not pass."""
+        old = a.unchecked
+        new = Unchecked(kind, why, old.since if old else times.iso(at), bool(old and old.mailed), bool(old and old.operations))
+        self.stopped[a.id] = new
+        if kind not in LASTING or new.mailed or not to:
+            return None
+        return _Due(a, to, StoppedMail("alert", "", "", f"Not checked any more: {a.name}", (), note=why, link=self.channels.url,
+                                       to=self.test_to or to, test_for=to if self.test_to else ""))
+
+    def tell_operations(self, seen: list[Kept]) -> None:
+        """That alerts of a report cannot be checked, once, and that they are again: not whose, nor what they watch."""
+        name = self.channels.operations
+        if name is None or self.test_to is not None:
+            return
+        failing: dict[str, list[Kept]] = {}
+        known = {a.report for a in seen if a.unchecked and a.unchecked.operations}
+        for a in seen:
+            if (s := self.stopped.get(a.id)) and s.kind in (CHANGED, UNREAD):
+                failing.setdefault(a.report, []).append(a)
+        for id in sorted(set(failing) | known):
+            if id in self.unloaded or (id in failing) == (id in known):
+                continue  # a file that does not load: the alerts of the files say it
+            n, report = len(failing.get(id, ())), self.ws.reports.get(id)
+            if not n and (report is None or not report.active):
+                continue  # gone: nothing works again
+            message = Message("failure", id, report.title if report else id, "",
+                              (Line("start" if n else "end", None, "", ""),),
+                              error=f"{n} alert{'s' if n > 1 else ''} that people set on the board cannot be checked: see the "
+                                    "output of `yamlboard alert`" if n else "")
+            if self.dry_run:
+                print(f"would send to {name}: {message.subject()}")
+                continue
+            try:
+                self.channels.deliver(name, message)
+            except DeliveryError as e:
+                print(f"FAIL   {e}", file=sys.stderr)
+                self.delivery_failed = True
+                failing.pop(id, None)
+                continue
+            print(f"sent   {name}: {message.subject()}")
+        for a in seen:
+            told = a.report in failing if a.report not in self.unloaded else a.report in known
+            if self.notes and (s := self.stopped.get(a.id)) and s.operations != told:
+                self.stopped[a.id] = replace(s, operations=told)
+                self.kept.note(a, self.stopped[a.id])
 
     @staticmethod
     def _name(a: Kept) -> str:
@@ -63,23 +119,33 @@ class Run:
     def check(self, a: Kept, who: Rights | str, at: datetime) -> _Due | None:
         """What its person is to be told; None: nothing."""
         report = self.ws.reports.get(a.report)
-        why = who if isinstance(who, str) else ""
-        if not why and report is None and self.ws.errors:
+        people = self.channels.sends_dashboards()
+        # What is skipped is not a failure: people leave, and each run would fail for them.
+        if isinstance(who, str):
+            print(f"skip   {self._name(a)}: {who}")
+            return self.stop(a, ABSENT, f"your rights were not known. Sign in to the board at least every {people.sign_in_days} "
+                             "days", at)
+        try:
+            to = people.allowed(who.known.reader.email or "")
+        except ValueError as e:
+            print(f"skip   {self._name(a)}: their address: {e}")
+            return self.stop(a, ABSENT, "this board cannot write to your address", at)
+        if report is None and self.ws.errors:
             print(f"FAIL   {self._name(a)}: its report does not load", file=sys.stderr)
             self.check_failed = True
-            return None
-        if not why and (report is None or not report.active or not access.can_see(report.rights, who.held)):
-            why = "the report is gone, or is not one they may see"
-        if not why:
-            try:
-                to = self.channels.sends_dashboards().allowed(who.known.reader.email or "")
-            except ValueError as e:
-                why = f"their address: {e}"
-        if why:  # not a failure: people leave, and each run would fail for them
-            print(f"skip   {self._name(a)}: {why}")
-            return None
+            self.unloaded.add(a.report)
+            return self.stop(a, UNREAD, "its report could not be read", at)
+        if report is None or not report.active or not access.can_see(report.rights, who.held):
+            print(f"skip   {self._name(a)}: the report is gone, or is not one they may see")
+            return self.stop(a, GONE, "its report is gone, or is not one you may see", at, to)
         try:
             alert, asker = reader_alerts.load(report, a.doc, who.values)
+        except ValueError as e:
+            print(f"FAIL   {self._name(a)}: {redact(str(e))}", file=sys.stderr)
+            self.check_failed = True
+            return self.stop(a, CHANGED, str(e) if isinstance(e, reader_alerts.NotAllowed) else
+                             "the report does not allow what it watches", at, to)
+        try:
             readings = alerts.evaluate(report, alert, self.ws.url(report), {k: v.get("group") for k, v in a.told.items()}, asker)
             window = alerts.windows(alert.period)[0] if alert.period else None
             period = window.text() if window else ""
@@ -93,9 +159,9 @@ class Run:
                                 filters=reader_alerts.filter_texts(report, asker.filters),
                                 what=reader_alerts.measured(alert, report))
         except Exception as e:  # noqa: BLE001 — any failure is this alert's; the others still run
-            print(f"FAIL   {self._name(a)}: {redact(error_text(e))}", file=sys.stderr)
+            print(f"FAIL   {self._name(a)}: {_reason(e, report)}", file=sys.stderr)
             self.check_failed = True
-            return None
+            return self.stop(a, UNREAD, "its figures could not be read", at)
         print(f"ok     {self._name(a)}: {sum(bool(r.on) for r in readings.values())} of {len(readings)} on")
         told = {k: v for k, v in a.told.items() if k not in over}
         if not events:
@@ -143,8 +209,18 @@ class Run:
                 continue
             in_a_row = 0
             print(f"sent   {d.message.to}: {d.message.subject()}")
-            if self.notes:
+            if self.notes and isinstance(d.message, StoppedMail):
+                self.kept.mailed(d.alert, replace(self.stopped[d.alert.id], mailed=True))
+            elif self.notes:
                 self.kept.tell(d.alert, d.told)
+
+
+def _reason(e: Exception, report: Report) -> str:
+    """Why a check failed, for the command's output: without the database's words when they can quote the row-level
+    values of the person it was for."""
+    if report.reader_values and not isinstance(e, TimeLimit | q.NotAllowed | q.InvalidParameters | q.ColumnMismatch):
+        return f"{type(e).__name__}. The database's message is left out: it can hold this person's row-level values"
+    return redact(error_text(e))
 
 
 def run(ws: Workspace, channels: Channels, folder: str, url: str, dry_run: bool = False,

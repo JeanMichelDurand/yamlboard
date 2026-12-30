@@ -2,6 +2,7 @@
 PostgreSQL (YAMLBOARD_TEST_PG_URL) with a fake SMTP server."""
 
 import json
+import logging
 import os
 import smtplib
 import uuid
@@ -13,7 +14,7 @@ import yaml
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from yamlboard import access, board, channels, mailings
+from yamlboard import access, board, channels, logs, mailings
 from yamlboard.channels import Channels
 from yamlboard.cli import main
 from yamlboard.dashboard_figures import Panel, Reads, panels, seen_by
@@ -85,9 +86,11 @@ def test_the_rights_are_the_board_s():
 def test_rights_that_cannot_be_known():
     rules = access.Access.model_validate(ACCESS)
     assert "not signed in" in mailings.rights(rules, None, NOW)
-    old = NOW - mailings.SIGN_IN_AGE
+    old = NOW - timedelta(days=mailings.SIGN_IN_DAYS)
     assert not isinstance(mailings.rights(rules, known(person("ben"), old), NOW), str)
     assert "30 days" in mailings.rights(rules, known(person("ben"), old - timedelta(seconds=1)), NOW)
+    week = NOW - timedelta(days=7, seconds=1)
+    assert "7 days" in mailings.rights(rules, known(person("ben"), week), NOW, 7)
     out = person("eve") | {"email": "eve@elsewhere.com"}
     assert "may not open the board" in mailings.rights(rules, known(out), NOW)
 
@@ -208,6 +211,16 @@ def test_the_message_escapes_everything():
                       description=evil, why=evil, panels=(Panel(evil, evil, (evil, evil), ((evil, evil),), evil),))
     assert "<img" not in m.html() and m.html().count("&lt;img") == 11 and 'href="https://b.example.com/?a=&quot;1&quot;&amp;b=2"' in m.html()
     assert evil in m.text() and m.subject() == evil
+
+
+def test_a_name_with_line_breaks_adds_no_header(smtp):
+    evil = "Week\r\nBcc: spy@elsewhere.com\r\n\r\n<script>x</script>"
+    c = Channels({"mail": {"type": "email", "host": "h", "sender": "b@example.com", "security": "none", "domains": ["example.com"]}})
+    c.deliver("mail", DashboardMail("dashboard", "", evil, "", (), to="ben@example.com", description=evil, why=evil))
+    [mail] = smtp.sent
+    assert mail["Subject"] == "Week Bcc: spy@elsewhere.com <script>x</script>" and mail["Bcc"] is None
+    assert set(mail.keys()) == {"Subject", "From", "To", "Auto-Submitted", "MIME-Version", "Content-Type"}
+    assert "<script" not in mail.get_body(("html",)).get_content()
 
 
 # --- channels.yml ------------------------------------------------------------------------------------------------
@@ -426,6 +439,50 @@ def test_a_database_that_is_down_is_tried_again(world, smtp):
     assert world.send() == 1 and not smtp.sent
     (world.folder / "datasources.yml").write_text(good)
     assert world.send() == 0 and len(smtp.sent) == 1
+
+
+@pytest.fixture
+def own_log(monkeypatch):
+    """The logger as a command of its own finds it: ``logs.setup`` works once a process."""
+    log = logging.getLogger(logs.LOGGER)
+    monkeypatch.setattr(log, "handlers", [])
+    monkeypatch.setattr(log, "propagate", False)  # without a handler, a warning then goes to stderr
+    monkeypatch.setattr(log, "_yamlboard_setup", False, raising=False)
+    yield
+    for h in log.handlers:
+        h.close()
+
+
+FAILS = "SELECT region, shop, day, error('cannot read ' || region) AS amount FROM sale WHERE region IN (:reader_regions)"
+
+
+@pg
+@pytest.mark.parametrize("options", [(), ("--dry-run",), ("--send-people-to", "me@test.example.org")])
+def test_a_row_level_value_is_not_in_the_output_of_a_query_that_fails(world, smtp, capfd, own_log, options):
+    raw = yaml.safe_load((world.folder / "mine.yml").read_text())
+    (world.folder / "mine.yml").write_text(yaml.safe_dump(raw | {"sql": FAILS}))
+    ben = world.sign_in(person("ben"))
+    world.kept.ask(ben, FILE, "Week", ["ben@example.com"], When())
+    assert world.send(*options) == 1 and not smtp.sent
+    said = "".join(capfd.readouterr())
+    assert "could not be read" in said and "North" not in said
+    logged = (world.folder.parent / "logs" / "yamlboard-send.log").read_text()
+    assert "failed after" in logged and "cannot read <reader value>" in logged and "North" not in logged
+
+
+@pg
+def test_a_shorter_sign_in_age(world, smtp, capsys):
+    path = world.folder / "channels.yml"
+    path.write_text(path.read_text().replace("- example.com", "- example.com\n    sign_in_days: 7", 1))
+    assert channels.load(path).problems() == []
+    ben = world.sign_in(person("ben"))
+    world.kept.ask(ben, FILE, "Week", ["ben@example.com"], When(Every.DAY, 10))
+    world.now += timedelta(days=6)
+    assert world.send() == 0 and to(smtp) == ["ben@example.com"]
+    world.now += timedelta(days=2)
+    assert world.send() == 3 and "has not signed in for 7 days" in capsys.readouterr().err
+    path.write_text(path.read_text().replace("sign_in_days: 7", "sign_in_days: 31"))
+    assert any("sign_in_days" in p for p in channels.load(path).problems())
 
 
 @pg
