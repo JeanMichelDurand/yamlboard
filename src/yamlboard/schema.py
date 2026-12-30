@@ -912,7 +912,9 @@ class View(_Model):
                                               "on the first")
     columns: tuple[str, ...] = F((), description="The fields columns are split by (`groupable_columns`); the board "
                                                  "opens on the first")
-    measures: tuple[MeasureDef, ...] = F((MeasureDef(),), description="The measures shown; several: not split")
+    measures: tuple[MeasureDef, ...] = F((MeasureDef(),), description="The measures shown; several: not split, unless `split_first`")
+    split_first: bool = F(False, description="With several measures and a field in `columns`: the first measure is split by "
+                                             "it, and each other one is a line over it, of the row group's own value")
     chart: ChartType = F(ChartType.COLUMN, description="The chart type")
     grains: dict[str, Grain] = F({}, description="A grain per date field, by field name; none: picked from the "
                                                  "period shown")

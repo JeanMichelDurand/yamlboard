@@ -500,7 +500,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         return [measures[a] for a in top.multiselect(
             "Measures", list(measures), default=settings.default_measures(report), placeholder="Pick a measure",
             format_func=lambda a: measure_label(report, measures[a]), key=f"{rid}:measures", width=300, **URL,
-            help="Several: one series each, unsplit (the split is left out); the chart's format (:material/tune:) "
+            help="Several: one series each, unsplit, or the first one split and the others over it (*Split the first "
+                 "measure*); the chart's format (:material/tune:) "
                  "puts each on its own chart and axis. A map shows the first.",
         )]
 
@@ -523,7 +524,14 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             )
         chosen = pick_measures()
         grains = {}
-        split_field = col_picked if len(chosen) < 2 else None  # several measures: no split
+        kept = False  # several measures: the first one split, the others over it (``charts.keeps_split``)
+        if row_picked and col_picked and col_picked != row_picked and len(chosen) > 1:
+            split_key = f"{rid}:split_first"
+            # The view's value as the default: the address then says a split turned off, and stays short otherwise.
+            kept = top.toggle("Split the first measure", view.split_first, key=split_key, **URL,
+                              help=f"{measure_label(report, chosen[0])} is split by {title(col_picked)}, and each other "
+                              "measure is a line over it, of the row group's own value. Off: no measure is split.")
+        split_field = col_picked if len(chosen) < 2 or kept else None
         for f in [fields[n] for n in (row_picked, split_field) if n and fields[n].grains]:
             # The default follows the period shown: a new period resets the grain to its default, a grain picked
             # for this period stays. Set through the state, not `default`, which a keyed widget reads only once.
@@ -543,16 +551,16 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 grains[f.name] = top.selectbox(f"{f.title} by", f.grains, format_func=lambda g: g.value.capitalize(),
                                                key=key, help=tip, width=130, **KEEP)
         rows = [q.Group(row_picked, grains.get(row_picked))] if row_picked else []
-        if col_picked and len(chosen) > 1:
+        if col_picked and len(chosen) > 1 and not kept:
             st.caption(f"Several measures: not split by {title(col_picked)}.")
         elif col_picked and col_picked != row_picked:
             columns = [q.Group(col_picked, grains.get(col_picked))]
         elif col_picked:
             st.caption(f"{title(col_picked)} is already the row group: not split on columns.")
-        if kind in charts.COMBO and len(chosen) > 1:
+        if (kept and kind and kind not in charts.PERCENT) or (kind in charts.COMBO and len(chosen) > 1 and not kept):
             fmt, _ = settings.format_of(st.session_state, report)
             if all(fmt.axis_of(m.alias) is AxisSide.PRIMARY for m in chosen):
-                second, first = chosen[-1], charts.marks(kind, chosen, fmt)
+                second, first = chosen[-1], charts.marks(kind, chosen, fmt, col_picked if kept else None)
                 solid = first[second.alias] in (ChartType.COLUMN, ChartType.AREA)  # on another scale, it would hide them
                 to = {f"{rid}:series_axis:{second.alias}": AxisSide.SECONDARY}
                 if solid:
@@ -638,21 +646,22 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         return df
 
 
-    def show_sql(stmt: q.Statement, df: pd.DataFrame) -> None:
+    def show_sql(stmt: q.Statement, df: pd.DataFrame, label: str = "SQL") -> None:
         if not advanced:
             return
-        with st.expander("SQL", icon=":material/code:"):
+        with st.expander(label, icon=":material/code:"):
             st.code(stmt.sql, language="sql")
             st.caption(f"Binds: {stmt.binds}")
             if run_id := df.attrs.get("run_id"):
                 st.caption(f"Run `{run_id}` in the log (an earlier run when the result came from the cache).")
 
 
-    def color_picker(dim: str | None, values: list[str]) -> None:
-        """Change the colour of one value of ``dim`` (of the single series without one); the others keep theirs."""
+    def color_picker(dim: str | None, values: list[str], hues: Mapping[str, str] | None = None) -> None:
+        """Change the colour of one value of ``dim`` (of the single series without one); the others keep theirs.
+        ``hues``: those drawn, when they are not the palette's own."""
         key = dim or charts.SERIES
         mine: dict[str, dict[str, str]] = st.session_state.setdefault(f"{rid}:colors", {})
-        hues = charts.palette(report, dim, values, mine.get(key))
+        hues = hues or charts.palette(report, dim, values, mine.get(key))
         target = charts.SERIES
         if dim and not values:
             st.caption("No value to colour.")
@@ -718,15 +727,20 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             for m in shown:
                 row = st.container(horizontal=True, vertical_alignment="bottom")
                 if kind in charts.COMBO:
+                    over = split is not None and m is not shown[0]  # a line, or an area
+                    unset = "Line" if over else "As the chart"
                     row.selectbox(measure_label(report, m), [None, *SERIES_CHARTS], key=f"{rid}:series_chart:{m.alias}",
-                                  format_func=lambda c: "As the chart" if c is None else c.value.capitalize(),
-                                  placeholder="As the chart", width=200, **KEEP)
+                                  format_func=lambda c, over=over, unset=unset: unset if c is None else
+                                  "Column (a line here)" if over and c is ChartType.COLUMN else c.value.capitalize(),
+                                  placeholder=unset, width=200, **KEEP)
                 else:
                     row.markdown(measure_label(report, m))
+                if split is not None and kind in charts.PERCENT:  # their axes are set: the shares', and the others'
+                    continue
                 row.segmented_control("Axis", list(AxisSide), key=f"{rid}:series_axis:{m.alias}",
                                       format_func=lambda a: a.value.capitalize(), **KEEP)
             fmt, _ = settings.format_of(state, report)
-            if {fmt.axis_of(m.alias) for m in shown} == set(AxisSide):
+            if (split is not None and kind in charts.PERCENT) or {fmt.axis_of(m.alias) for m in shown} == set(AxisSide):
                 sides.append(AxisSide.SECONDARY)
         shares = can_share and settings.format_of(state, report)[0].share is not None and kind not in charts.PERCENT  # its axis is the second one
         if shares:
@@ -762,14 +776,22 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if not chosen:
             st.info("Pick a measure.", icon=":material/functions:")
             return
-        stmt = q.aggregate(report, dialect, params, filters, rows, columns, chosen, limit=q.MAX_GROUPS + 1,
+        kept = bool(rows and columns) and len(chosen) > 1  # the first measure split, the others by row group alone
+        split_by = chosen[:1] if kept else chosen
+        stmt = q.aggregate(report, dialect, params, filters, rows, columns, split_by, limit=q.MAX_GROUPS + 1,
                            columns_map=cmap)
+        over_stmt = q.aggregate(report, dialect, params, filters, rows, (), chosen[1:], limit=q.MAX_GROUPS + 1,
+                                columns_map=cmap) if kept else None
+        totals = None
         with st.spinner("Running query…"):
             df = fetch(place, stmt.sql, stmt.binds)
+            if over_stmt:
+                totals = fetch(place, over_stmt.sql, over_stmt.binds)
+                totals = totals.assign(**{m.alias: pd.to_numeric(totals[m.alias]) for m in chosen[1:]})
         truncated = len(df) > q.MAX_GROUPS
         df = df.head(q.MAX_GROUPS)
         # PostgreSQL returns sum and avg of integers as NUMERIC, which pandas keeps as Decimal objects.
-        df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in chosen})
+        df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in split_by})
         if "Chart" in modes and kind.cards:
             was = kpi.compare(report, dialect, url, params, filters, chosen, cmap,
                               lambda at, s: fetch(at, s.sql, s.binds), source.errors)
@@ -783,9 +805,14 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if charted:
             chart_df, said = charts.add_share(df, kind, report, x.field, shown, color and color.field, fmt, truncated)
             span = q.timeframe(report, x.field, params, filters) if x.grain and fields[x.field].type.temporal else None
-            filled = charts.fill(chart_df, kind, report, x.field, shown, color and color.field, x.grain, fmt.empty, span,
-                                 trim=fmt.trim_empty)
-            chart_df, unfilled = (chart_df, True) if filled is None else (filled, False)
+            if kept and not kind.one_dimension:
+                chart_df, whole_cells = charts.fill_split(chart_df, totals, kind, report, x.field, shown, color.field, x.grain,
+                                                          fmt.empty, span, trim=fmt.trim_empty)
+                unfilled = not whole_cells
+            else:
+                filled = charts.fill(chart_df, kind, report, x.field, shown, color and color.field, x.grain, fmt.empty, span,
+                                     trim=fmt.trim_empty)
+                chart_df, unfilled = (chart_df, True) if filled is None else (filled, False)
         hidden = 0
         if hide_partial:
             spans = {}
@@ -796,33 +823,44 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             def whole(frame: pd.DataFrame) -> pd.Series:
                 keep = pd.Series(True, index=frame.index)
                 for g, data_spans in spans.items():
+                    if g.field not in frame:  # the other measures have no split
+                        continue
                     keep &= q.complete_periods(frame[g.field], report, g.field, g.grain, params, filters,
                                                spans=data_spans)
                 return keep
 
             chart_df = chart_df[whole(chart_df)]
-            kept = whole(df)
-            hidden = int((~kept).sum())
-            df = df[kept]
+            shown_rows = whole(df)
+            hidden = int((~shown_rows).sum())
+            df = df[shown_rows]
+            totals = totals[whole(totals)] if totals is not None else None
         heading = charts.title(report, chosen, x and x.field, x and x.grain, color and color.field, color and color.grain)
         dim, values = (charts.legend(chart_df, kind, report, x.field, color and color.field, x.grain,
                                      color and color.grain, shown) if charted else (None, []))
-        drawn = charts.marks(kind, shown, fmt) if charted else {}
+        drawn = charts.marks(kind, shown, fmt, color and color.field) if charted else {}
+        over_hues = charts.over_palette(  # of the measures drawn over a split one
+            report, shown[1:], charts.palette(report, dim, values, st.session_state.get(f"{rid}:colors", {}).get(dim)).values(),
+            st.session_state.get(f"{rid}:colors", {}).get(charts.MEASURE)) if kept and charted else {}
+        groups = len(df)
+        table = charts.split_table(df, totals, rows[0].field, columns[0].field, chosen) if kept else df
 
         def chart_tools(slot: Any) -> pd.DataFrame:
             with slot.popover(":material/palette:", help="Colours", type="tertiary", key=f"{rid}:colors_open"):
                 color_picker(dim, values)
+                if over_hues:
+                    st.divider()
+                    color_picker(charts.MEASURE, list(over_hues), over_hues)
             if not kind.one_dimension:
                 with slot.popover(":material/tune:", help="Format the chart: a share line, empty cells, each measure's chart and "
                                   "axis, the axes' bounds, scale and labels", type="tertiary", key=f"{rid}:format_open"):
                     found = df[color.field].drop_duplicates().sort_values(na_position="last") if color else ()
                     format_chart(shown, drawn, color and color.field,
                                  [None if pd.isna(v) else settings.plain(fields[color.field], v) for v in found])
-            return df
+            return table
 
         with st.container(border=True):
-            card_header(heading, ("Whole period" if kind and kind.cards else f"{len(df):,} groups")
-                        + (f" · {len(filters)} filters" if filters else "") + (f" · {hidden:,} partial hidden" if hidden else ""), df,
+            card_header(heading, ("Whole period" if kind and kind.cards else f"{groups:,} groups")
+                        + (f" · {len(filters)} filters" if filters else "") + (f" · {hidden:,} partial hidden" if hidden else ""), table,
                         "aggregate", st, chart_tools if charted else None, view="Chart" if "Chart" in modes else None)
             if truncated:
                 st.warning(f"More than {q.MAX_GROUPS:,} groups: showing the first {q.MAX_GROUPS:,}. "
@@ -864,22 +902,24 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                  for f in fs]  # none on a line with one series
                     selectable = (chart_engine.reports_clicks(kind) and bool(clickable)
                                   and all(fields[f].filterable for f in clickable))
-                    chart_engine.show(chart_df, kind, report, x.field, shown, color and color.field, x.grain,
-                                      color and color.grain, mine, fmt=fmt, key=chart_key,
+                    chart_engine.show(chart_df, kind, report, x.field, shown, split and split.field, x.grain,
+                                      color and color.grain, mine, fmt=fmt, key=chart_key, measure_colors=over_hues,
                                       on_pick=pick if selectable else None,
                                       height=FOCUS_CHART_HEIGHT if focus else "content")
                     if selectable:
-                        st.caption(chart_engine.click_hint(bool(drawn), charts.LINE in chart_df))
+                        st.caption(chart_engine.click_hint(bool(drawn), charts.LINE in chart_df, bool(over_hues)))
                     for note in said:
                         st.caption(note)
             if "Pivot" in modes:
                 st.html(ui.NO_CSV_BUTTON)  # the card has its Download
                 index = [g.field for g in rows]
-                if columns and index:  # one measure: several are never split
+                names: dict[str, Any] = {}
+                if kept:  # the split measure's columns, then the others' own
+                    pivot = table.set_index(index).rename(columns={m.alias: measure_label(report, m) for m in chosen[1:]})
+                elif columns and index:
                     # One row per group already; pivot_table would drop the NULL groups the chart shows.
                     pivot = df.set_index([*index, columns[0].field])[chosen[0].alias].unstack(columns[0].field)
                     pivot.columns = ["(empty)" if pd.isna(c) else str(c) for c in pivot.columns]
-                    names: dict[str, Any] = {}
                 else:
                     pivot, index = df, index[:1]
                     names = {f: fields[f].title for f in df.columns if f in fields} | {
@@ -897,6 +937,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 else:
                     st.dataframe(df, hide_index=True, column_config=names)
             show_sql(stmt, df)
+            if over_stmt:
+                show_sql(over_stmt, totals, "SQL of the other measures")
 
 
     def map_view() -> None:

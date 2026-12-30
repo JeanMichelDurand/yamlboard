@@ -17,6 +17,14 @@
 - **90th and 95th percentiles.** `p90` and `p95` in a field's `measures`, exact, on the databases that have a median. A field
   offers them only when it lists them, and a chart that would add them up (pie, donut, percent, stacked or area with a
   split, several bars in one stack) says so instead. See `docs/concepts/fields.md`.
+- **Several measures with a split.** `view.split_first` splits the first measure and draws the others over it, each a line
+  of the row group's own value, on either axis; also on the page and in a dashboard chart's settings. Off by default:
+  existing reports are drawn as before, unsplit. See `docs/concepts/views.md`.
+
+### Fixed
+- Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
+- Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
+  crossed back over itself.
 
 ## 1.11.0 (2026-12-30)
 
