@@ -379,11 +379,13 @@ def clicked(points: Sequence[Mapping[str, Any]], fields: Sequence[str], x: str,
 def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
          color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
          colors: Mapping[str, str] | None = None, fmt: ChartFormat | None = None, *, key: str | None = None,
-         on_pick: Callable[[Any], None] | None = None, height: int | str = "content") -> None:
+         on_pick: Callable[[Any], None] | None = None, height: int | str = "content", every_label: bool = False) -> None:
     """Draw it on the page; ``on_pick`` on a click (see ``chart_engine.show``)."""
     import streamlit as st
 
     figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt)
+    if every_label:  # Plotly leaves some out from about 10 px a bar
+        figure.update_yaxes(tickmode="linear", dtick=1)
     options: dict[str, Any] = {"height": height}
     if key:
         options["key"] = key

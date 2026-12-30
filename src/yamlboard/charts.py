@@ -514,6 +514,24 @@ def fit_legend(labels: Sequence[str], width: int = LEGEND_WIDTH) -> alt.Legend:
     return alt.Legend(orient="top", title=None, columns=columns, labelLimit=int(longest) + 12)
 
 
+# A chart of bars that run across names one a line. Streamlit's theme writes the labels 12 px high; its axis below and
+# that axis's title take 80 px (Vega-Lite) or 85 (Plotly) of the chart's height (Chromium, 2026-12-30).
+BAR_PX, AXIS_PX, LEGEND_ROW_PX = 14, 85, 22
+MAX_LABELS = 200  # past that, 2,800 px of bars: the chart keeps its height, and leaves labels out
+
+
+def bars_height(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure],
+                color: str | None = None, width: int = LEGEND_WIDTH) -> int | None:
+    """The least height, in pixels, at which every bar of a chart that runs across has its label; None: another chart,
+    or too many bars."""
+    bars = df[x].nunique(dropna=False)
+    if kind not in BARS or bars > MAX_LABELS:
+        return None
+    dim, values = legend(df, kind, report, x, color, measures=measures)
+    rows = -(-len(values) // fit_legend(values, width).columns) if dim else 0
+    return bars * BAR_PX + AXIS_PX + rows * LEGEND_ROW_PX
+
+
 def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
           color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
           colors: Mapping[str, str] | None = None, selectable: bool = False,

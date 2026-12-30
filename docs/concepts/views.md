@@ -103,6 +103,9 @@ view:
 - It applies to bar and column charts. Dates keep their order, and a line, an area or a pie is not sorted.
 - On the page, *Sort by value* is in the chart's format, and in a dashboard chart's settings (`settings.sort_by_value`).
 
+A chart whose bars run across (`bar`, `bar-stacked`, `bar-percent`) shows the label of every bar. When its height is too
+small for them, the chart is made taller and scrolls in its place. Past 200 bars, some labels are left out.
+
 ## Axes
 
 `view.axes.primary` and `view.axes.secondary` take `min` and `max`, `log: true`, `units` (`thousands`, `millions`,

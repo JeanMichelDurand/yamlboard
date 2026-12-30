@@ -7,6 +7,10 @@
   lowest; also on the page, in a saved view and in a dashboard chart's settings. Off by default. See
   `docs/concepts/views.md`.
 
+### Fixed
+- A short chart of bars that run across, as in a dashboard, left out every other label. It shows each bar's label, and is
+  made taller when they do not fit, scrolling in its place. Past 200 bars it keeps its height and leaves labels out.
+
 ## 1.10.0 (2026-12-30)
 
 ### Added

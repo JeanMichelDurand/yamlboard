@@ -327,3 +327,28 @@ def test_a_click_on_a_bar_by_value_picks_the_value_itself(sales):
     df = regions(sum_amount=[1.0, 5.0, None, 5.0, 3.0])
     assert charts.picked(df, sales, {"click": [{"region": "(empty)"}, {"region": "B"}]}, "region") == [
         ("region", None, None), ("region", "B", None)]
+
+
+# --- a label for every bar -----------------------------------------------------------------------------------------
+
+def test_bars_that_run_across_ask_for_the_height_of_their_labels(sales):
+    df = pd.DataFrame({"region": [f"r{i}" for i in range(20)], "channel": "Web", "sum_amount": 1.0})
+    assert charts.bars_height(df, ChartType.BAR, sales, "region", [SUM]) == 20 * charts.BAR_PX + charts.AXIS_PX
+    split = charts.bars_height(df, ChartType.BAR_STACKED, sales, "region", [SUM], "channel")
+    assert split == 20 * charts.BAR_PX + charts.AXIS_PX + charts.LEGEND_ROW_PX
+    assert charts.bars_height(df, ChartType.COLUMN, sales, "region", [SUM]) is None
+    many = pd.DataFrame({"region": [f"r{i}" for i in range(charts.MAX_LABELS + 1)], "sum_amount": 1.0})
+    assert charts.bars_height(many, ChartType.BAR, sales, "region", [SUM]) is None
+
+
+@pytest.mark.parametrize(("height", "bars", "drawn", "every"), [
+    (300, 12, 300, True), (150, 12, 253, True), ("content", 12, "content", True), ("content", 30, 505, True),
+    (300, 500, 300, False)])
+def test_a_chart_too_short_for_its_labels_is_made_taller(sales, monkeypatch, height, bars, drawn, every):
+    from yamlboard import chart_engine
+
+    seen = []
+    monkeypatch.setattr(chart_engine, "_draw", lambda args, key, pick, h, width, labels, kw: seen.append((h, labels)))
+    df = pd.DataFrame({"region": [f"r{i}" for i in range(bars)], "sum_amount": 1.0})
+    chart_engine.show(df, ChartType.BAR, sales, "region", SUM, height=height)
+    assert seen == [(drawn, every)]
