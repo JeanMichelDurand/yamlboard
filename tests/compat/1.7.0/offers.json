@@ -1,0 +1,30 @@
+{
+"reports/places": {
+"parameters": {},
+"fields": {
+"site_id": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": []},
+"city": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"kind": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"lat": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"lon": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"power_kw": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum", "avg", "max", "median"]}
+},
+"view": ["sum_power_kw"]
+},
+"reports/sales": {
+"parameters": {
+"start": ["date", true],
+"end": ["date", true]
+},
+"fields": {
+"order_date": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": ["day", "week", "month", "quarter", "year"], "measures": []},
+"region": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"product": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"channel": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"quantity": {"type": "integer", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "avg", "min", "max"]},
+"amount": {"type": "number", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["sum", "avg", "median", "max"]},
+"order_id": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]}
+},
+"view": ["order_date", "region", "sum_amount"]
+}
+}

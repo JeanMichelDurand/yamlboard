@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
+  tables that will keep each person's report settings and dashboards, and `yamlboard store
+  upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
+  on PostgreSQL 16 and 17 on one machine only. See `docs/how-to/storage.md`.
 - **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
   foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
   wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
@@ -24,6 +28,8 @@
   reports by tag, and a deprecated report shows a warning, with what to use instead, and goes last in the list. See
   `docs/concepts/reports.md`. A file that already had one of these keys for another tool now shows it, and does not load
   when it is of another type (`tags: finance` in place of `tags: [finance]`).
+- A page says what an upgrade within 1.x never breaks, what it may change, and what past versions did break: see
+  `docs/reference/compatibility.md`. Tests hold each version to it, on the example reports of the released ones.
 - An example runs several replicas on Kubernetes, `examples/kubernetes`: sticky sessions, health checks, read-only file
   system, secrets. See `docs/how-to/kubernetes.md`, which says what a reader sees when a replica stops. CI proves on two
   replicas behind a proxy that a reader who reconnects keeps their session.
