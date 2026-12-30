@@ -51,6 +51,8 @@ query, under its run id, and what the database said.
   reader then sees the database's own message. On Snowflake, one set on the warehouse stays when it is lower, but one set
   on the account or the user is replaced; on Databricks, `timeout` replaces the warehouse's and the workspace's, lower
   ones too: write it no higher than theirs.
+- On Oracle and SQL Server, the limit is the driver's: one the server applies itself still stops the query when it comes
+  first. How BigQuery combines the job's limit with a project's default is not known here: write it no higher.
 - A report that [joins several datasources](join-datasources.md) applies each one's limit to its source. The SQL that joins
   the rows gets the longest of them.
 - An API has [its own `timeout` and `total_timeout`](rest-api.md).
