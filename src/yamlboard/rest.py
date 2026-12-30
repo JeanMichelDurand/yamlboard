@@ -479,7 +479,7 @@ class ApiSource(_Model):
             return cls.model_validate(entry)
         except ValidationError as e:
             raise RestError(f"datasource {name!r}: " + "; ".join(
-                f"{yaml_text.where(x['loc'])}: {x['msg']}" if x["loc"] else x["msg"] for x in e.errors())) from None
+                ": ".join(y for y in (yaml_text.where(x["loc"]), x["msg"].removeprefix("Value error, ")) if y) for x in e.errors())) from None
 
 
 class _Paging(_Model):

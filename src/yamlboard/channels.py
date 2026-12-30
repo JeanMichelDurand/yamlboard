@@ -276,7 +276,7 @@ class Channels:
 
 def _details(e: ValidationError) -> str:
     """Pydantic's reasons without the values it was given, which may be secrets."""
-    return "; ".join(f"{yaml_text.where(err['loc'])}: {err['msg']}" for err in e.errors())
+    return "; ".join(f"{yaml_text.where(err['loc'])}: {err['msg'].removeprefix('Value error, ')}" for err in e.errors())
 
 
 def _expanded(value: Any, secrets: dict[str, str]) -> Any:

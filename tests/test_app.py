@@ -53,6 +53,19 @@ def test_modes(app, mode):
     assert (app.dataframe if mode == "Pivot" else detail_of(app) is not None) and not charts_of(app)
 
 
+def test_a_detail_under_another_view_has_a_link_to_it(app):
+    """At 1366x850 its rows open below the screen: only the button's shade said it."""
+    def links():
+        return [m.value for m in app.markdown if "See the rows" in m.value]
+
+    app.run()
+    assert not links()
+    app.segmented_control(key="sales:mode:advanced").set_value(["Chart", "Detail"]).run()
+    assert not app.exception and links() == [":material/arrow_downward: [See the rows](#detail-rows)"]
+    app.segmented_control(key="sales:mode:advanced").set_value(["Detail"]).run()   # at the top: nowhere to go
+    assert not app.exception and not links()
+
+
 def test_views_stack_in_a_fixed_order(app):
     app.run()
     app.segmented_control(key="sales:mode:advanced").set_value(["Detail", "Chart"]).run()

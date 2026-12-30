@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import quote, quote_plus, unquote, unquote_plus
@@ -26,6 +27,7 @@ from sqlalchemy.pool import NullPool, QueuePool
 from yamlboard import logs, metrics, refs, snippets, times, xlsx, yaml_text
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
+from yamlboard.names import DRIVERS
 from yamlboard.query import READER_BIND, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.schema import (
@@ -311,6 +313,21 @@ def _remember_secrets(url: str | ApiSource, values: Mapping[str, str] | None = N
                 _SECRETS[form] = name
 
 
+def _no_driver(url: str) -> str | None:
+    """What to do when ``url``'s driver is not found, by the scheme alone; None: no extra of yamlboard has it."""
+    scheme = url.partition("://")[0]
+    if (known := DRIVERS.get(scheme.partition("+")[0])) is None:
+        return None
+    name, extra, written, module = known
+    try:
+        there = find_spec(module) is not None
+    except ModuleNotFoundError:  # its parent package
+        there = False
+    todo = [] if there else [f"install it with `pip install \"yamlboard[{extra}]\"`"]
+    todo += [f"start the address with {written}://"] if scheme != written else []
+    return f"the driver of {name} is not there: {', and '.join(todo)}" if todo else None
+
+
 def engine_for(url: str) -> Engine:
     """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded, and per ``timeout``
     (``LimitedUrl``).
@@ -325,11 +342,15 @@ def engine_for(url: str) -> Engine:
     try:
         engine = _engine(full, limit) if (limit := getattr(url, "timeout", None)) else _engine(full)
     except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
-        if _misread_password(full) and not isinstance(e, ImportError | NoSuchModuleError):  # a missing driver says so
+        if isinstance(e, ModuleNotFoundError | NoSuchModuleError) and (why := _no_driver(full)):
+            e.args = (why,)
+        elif _misread_password(full) and not isinstance(e, ImportError | NoSuchModuleError):  # a missing driver says so
             e.args = (_NOT_ENCODED,)
         elif not _is_url(full):  # SQLAlchemy quotes it whole, or, with no host, the password as a port that is no number
             e.args = (_NOT_A_URL,)
         e.args = tuple(redact(a) if isinstance(a, str) else a for a in e.args)
+        if isinstance(e, ImportError) and e.args:
+            e.msg = e.args[0]  # what its text is, not ``args``
         raise e.with_traceback(None) from None
     _SHOWN.setdefault(engine, shown_url(url))
     return engine

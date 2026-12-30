@@ -27,7 +27,7 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
 - **Group rows by**, **Split columns by**, **Measures**, and a grain for each date (see
   [Dates, times and grains](time.md)).
 - **Views.** *Chart*, *Map*, *Graph*, *Gantt* where the report has them, and *Detail*; *Pivot* in advanced mode. Several can be
-  stacked.
+  stacked. When *Detail* is under another view, *See the rows* beside the views goes to it.
 - **A click on the chart filters the whole report**: a bar, a stacked segment, a slice, a line or a legend entry.
   Only when every field the chart can pick is filterable.
 - **Detail** pages the rows. A click on a column header sorts every row in the database by it; Shift+click adds a

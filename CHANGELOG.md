@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **The way to the rows.** When *Detail* is under a chart, a link beside the views, *See the rows*, goes to it.
+- **The missing driver, named.** A connection to a database whose driver is not installed says which extra to install, such as
+  `pip install "yamlboard[postgres]"`. The quickstart lists the extra of each database.
+
+### Changed
+- `yamlboard run FOLDER` says at start who can open the board, when it has no `access.yml` and is not limited to this machine. The
+  address it listens on is the same as before.
+- After a connection that fails, the dev app's sidebar shows one message: the reason, and what the pages still use.
+- A report's error no longer starts with "Value error,". `yamlboard check` prints a database's error once, and `check` and `test` leave out
+  SQLAlchemy's link.
+
+### Fixed
+- *Save* in the dev app makes the folder of the file when it is not there, inside the directory the app was started in. It
+  failed with "No such file or directory".
+- `yamlboard --help` no longer shows raw backquotes.
+
 ## 1.14.0 (2026-12-31)
 
 ### Added

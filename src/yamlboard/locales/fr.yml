@@ -722,6 +722,7 @@
 "Opened as you left it.": "Ouvert tel que vous l'aviez laissé."
 
 # report_view.py
+":material/arrow_downward: [See the rows](#{anchor})": ":material/arrow_downward: [Voir les lignes](#{anchor})"
 "(empty)": "(vide)"
 "2026-03-01 (the day), a..b": "2026-03-01 (ce jour), a..b"
 ":material/functions: **Measures**": ":material/functions: **Mesures**"

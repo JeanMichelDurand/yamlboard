@@ -17,15 +17,32 @@ Python 3.10 or later:
 pip install yamlboard                    # or: uv tool install yamlboard
 ```
 
-Other databases need their driver, an extra of the package: `pip install "yamlboard[postgres]"` (also `snowflake`,
-`oracle`, `mariadb`, `clickhouse`, `trino`). No Python? Each [release](https://github.com/JeanMichelDurand/yamlboard/releases) carries a
+That is all for files, DuckDB and SQLite. Another database needs its driver, which is an extra of the package:
+
+| Database | Install |
+|---|---|
+| PostgreSQL | `pip install "yamlboard[postgres]"` |
+| MySQL, MariaDB | `pip install "yamlboard[mariadb]"` |
+| SQL Server, Azure SQL | `pip install "yamlboard[mssql]"` |
+| Oracle | `pip install "yamlboard[oracle]"` |
+| Snowflake | `pip install "yamlboard[snowflake]"` |
+| Databricks | `pip install "yamlboard[databricks]"` |
+| BigQuery | `pip install "yamlboard[bigquery]"` |
+| Amazon Redshift | `pip install "yamlboard[redshift]"` |
+| ClickHouse | `pip install "yamlboard[clickhouse]"` |
+| Trino | `pip install "yamlboard[trino]"` |
+
+No Python? Each [release](https://github.com/JeanMichelDurand/yamlboard/releases) carries a
 standalone executable, and there is a [Docker image](how-to/docker.md).
 
 ## 2. Open the dev app on your data
 
 ```bash
 yamlboard dev --file orders.csv                              # a CSV, JSON, Parquet or log file
-yamlboard dev --url postgresql+psycopg://user:${PGPASSWORD}@host/db    # or a database
+
+# or a database, here PostgreSQL, with its driver
+pip install "yamlboard[postgres]"
+yamlboard dev --url 'postgresql+psycopg://user:${PGPASSWORD}@host/db'
 ```
 
 The dev app opens in the browser, on this machine only. With a database, the *Schema* tab lists its tables; with a
@@ -41,7 +58,8 @@ table lets you change what each column allows. *Update the YAML* writes the tabl
 ## 4. Save it
 
 *Save* on the *Report* tab writes the file, or *Download* sends it to your browser. Put it in a folder, say
-`reports/orders.yml`, with a `reports/datasources.yml` that names the connection the report uses:
+`reports/orders.yml`: *Save* makes the folder if it is not there, inside the directory the dev app was started in. It also writes
+`reports/datasources.yml`, which names the connection the report uses:
 
 ```yaml
 # reports/datasources.yml: one SQLAlchemy URL per name; ${VAR} is read from the environment
@@ -56,6 +74,9 @@ A report that reads a file runs on that in-memory DuckDB datasource: its SQL hol
 yamlboard validate reports               # checks every file; exit 1 if one does not load
 yamlboard run reports                    # the board, on http://localhost:8501
 ```
+
+The board answers on the network too: anyone who can reach this machine can open it. Add `--server.address localhost` to keep it to
+this machine, or ask for a [sign-in](concepts/sign-in.md).
 
 Readers pick a period, filter, group rows and split columns on the fields the report allows, switch between chart,
 pivot and table, and download CSV, JSON or Excel.

@@ -21,6 +21,8 @@ A local web page in three tabs, on a database (`--url`) or a file (`--file`).
   the browser. A report with [`sources`](../how-to/join-datasources.md) runs on its own datasources, not on the page's
   connection: from `--datasources`, else the nearest `datasources.yml` above `--yaml`.
 
+*Save* makes the folder of the file when it is not there, inside the directory the app was started in only.
+
 *Save* also puts the page's connection in `datasources.yml`, so `yamlboard run` finds it: the file given by
 `--datasources`, else the nearest one in the report's folder or above, else a new one beside the report.
 

@@ -18,6 +18,38 @@ def test_validate_reports_errors(tmp_path, capsys):
     assert "grains need a date" in capsys.readouterr().err
 
 
+def test_an_error_does_not_start_with_the_library_s_words(tmp_path, capsys):
+    (tmp_path / "bad.yml").write_text("id: x\ntitle: X\nsql: select 1\nfields: [{name: a, grains: [day]}]\n")
+    assert main(["validate", str(tmp_path)]) == 1
+    assert "bad.yml: fields.0: field 'a': grains need" in capsys.readouterr().err
+    (tmp_path / "datasources.yml").write_text("a: {api: 'ftp://h'}\n")
+    assert main(["validate", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "datasource 'a': " in err and "Value error" not in err
+
+
+def test_the_help_is_plain_text(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "``" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["check", "test"])
+def test_a_database_error_is_printed_once_without_the_library_s_link(command, tmp_path):
+    """In a process of its own: the run log's line went to the terminal beside the command's."""
+    import subprocess
+    import sys
+
+    (tmp_path / "datasources.yml").write_text('default: "duckdb:///:memory:"\n')
+    (tmp_path / "r.yml").write_text("id: r\ntitle: R\nsql: select * from no_such_table\nfields: [{name: a, type: integer}]\n"
+                                    "tests: [{not_null: [a]}]\n")
+    done = subprocess.run([sys.executable, "-m", "yamlboard.cli", command, str(tmp_path)], capture_output=True, text=True,
+                          cwd=tmp_path, timeout=120, check=False)
+    said = done.stdout + done.stderr
+    assert done.returncode == 1 and "sqlalche.me" not in said, said
+    assert said.count("no_such_table does not exist") == {"check": 1, "test": 2}[command], said   # test: its list, then its errors
+
+
 @pytest.mark.parametrize("command", ["validate", "check", "test"])
 def test_a_file_in_place_of_the_folder_is_said(command, tmp_path, capsys):
     """Nothing was checked: not a crash, and not a success without a word."""
@@ -235,6 +267,46 @@ def test_only_a_run_without_a_folder_imports_one(monkeypatch, tmp_path, capsys):
     assert "YAMLBOARD_IMPORT" not in seen["env"] and "STREAMLIT_SERVER_ADDRESS" not in seen["env"]
     assert main(["run", "--log-dir", str(tmp_path), "--server.address=0.0.0.0"]) == 0
     assert seen["env"]["YAMLBOARD_IMPORT"] == "1" and "warning: the board started without a folder" in capsys.readouterr().err
+
+
+def test_run_says_who_can_open_a_board_without_sign_in(monkeypatch, tmp_path, capsys):
+    """One line, and the address stays Streamlit's: a container and a server need it."""
+    from streamlit import config
+
+    from yamlboard import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "reports"
+    folder.mkdir()
+
+    def said(*options: str) -> list[str]:
+        assert main(["run", str(folder), "--log-dir", str(tmp_path / "logs"), *options]) == 0
+        return [line for line in capsys.readouterr().err.splitlines() if "anyone who can reach this machine" in line]
+
+    [line] = said()
+    assert "--server.address localhost" in line and "access.yml" in line
+    assert "STREAMLIT_SERVER_ADDRESS" not in seen["env"] and not any("address" in x for x in seen["cmd"])
+    assert said("--server.address=0.0.0.0") and said("--server.address", "192.0.2.1")
+    assert not said("--server.address", "localhost") and not said("--server.address=127.0.0.1")
+    monkeypatch.setenv("STREAMLIT_SERVER_ADDRESS", "localhost")
+    assert not said()
+    monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS")
+    file = tmp_path / ".streamlit" / "config.toml"
+    file.parent.mkdir()
+    try:
+        file.write_text('[server]\naddress = "localhost"\n', encoding="utf-8")
+        config.get_config_options(force_reparse=True)
+        assert not said()
+    finally:
+        file.unlink()
+        config.get_config_options(force_reparse=True)
+    assert said()
+    (folder / "access.yml").write_text("everyone: {reports: [\"*\"]}\n", encoding="utf-8")
+    assert not said()
 
 
 def test_a_streamlit_option_value_is_not_the_folder(monkeypatch, tmp_path):

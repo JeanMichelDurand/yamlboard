@@ -15,6 +15,7 @@ from sqlalchemy.pool import NullPool
 from yamlboard import engine as engine_module
 from yamlboard.dialects import for_name
 from yamlboard.engine import DB_ERRORS, dialect_of, engine_for, error_text, run, sql_text
+from yamlboard.names import DIALECT_NAMES, DRIVERS
 from yamlboard.query import Statement
 
 WRITER = "import duckdb, sys; duckdb.connect(sys.argv[1]).close(); print('opened')"
@@ -283,3 +284,39 @@ def test_an_at_sign_elsewhere_in_a_url_is_no_password():
 def test_a_server_s_pooled_connection_is_checked_before_use(url, driver, pinged):
     pytest.importorskip(driver, exc_type=ImportError)
     assert engine_for(url).pool._pre_ping is pinged
+
+
+@pytest.mark.parametrize("scheme", sorted(DRIVERS))
+def test_a_driver_that_is_not_there_names_its_extra(scheme, monkeypatch):
+    """Not "No module named 'psycopg'", which names no package of yamlboard."""
+    from yamlboard import engine
+
+    name, extra, written, _ = DRIVERS[scheme]
+
+    def gone(*args):
+        raise ModuleNotFoundError("No module named 'x'")
+
+    monkeypatch.setattr(engine, "_engine", gone)
+    monkeypatch.setattr(engine, "find_spec", lambda module: None)
+    with pytest.raises(ModuleNotFoundError) as e:
+        engine.engine_for(f"{written}://u:s3cretpw@h/{scheme}")
+    assert str(e.value) == f'the driver of {name} is not there: install it with `pip install "yamlboard[{extra}]"`'
+    if written != scheme:
+        with pytest.raises(ModuleNotFoundError) as e:
+            engine.engine_for(f"{scheme}://u:s3cretpw@h/{scheme}")
+        assert f"start the address with {written}://" in str(e.value) and "s3cretpw" not in str(e.value)
+        monkeypatch.setattr(engine, "find_spec", lambda module: object())   # installed: SQLAlchemy 2.0 asks psycopg2 for postgresql://
+        with pytest.raises(ModuleNotFoundError) as e:
+            engine.engine_for(f"{scheme}://u:s3cretpw@h/{scheme}")
+        assert str(e.value) == f"the driver of {name} is not there: start the address with {written}://"
+
+
+def test_each_driver_has_its_extra_and_its_line_in_the_quickstart():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    project, quickstart = ((root / f).read_text(encoding="utf-8") for f in ("pyproject.toml", "docs/quickstart.md"))
+    assert set(DRIVERS) == set(DIALECT_NAMES) - {"duckdb", "sqlite"}
+    for _, extra, _, _ in DRIVERS.values():
+        assert re.search(rf"^{extra} = \[", project, re.MULTILINE) and f"yamlboard[{extra}]" in quickstart

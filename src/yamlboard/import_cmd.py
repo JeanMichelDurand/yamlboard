@@ -542,7 +542,7 @@ def draft(source: str, documents: list[Any], datasource: str = "default",
             out.skipped.append((query.key, str(e)))
             continue
         except ValidationError as e:
-            out.skipped.append((query.key, f"does not make a valid report: {e.errors()[0]['msg']}"))
+            out.skipped.append((query.key, f"does not make a valid report: {e.errors()[0]['msg'].removeprefix('Value error, ')}"))
             continue
         except Exception as e:  # noqa: BLE001 — one odd query leaves the others
             out.skipped.append((query.key, f"not in the shape expected ({type(e).__name__})"))
