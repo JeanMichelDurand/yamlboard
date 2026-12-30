@@ -54,6 +54,14 @@ def test_a_file_is_written_over_the_version_read(folder):
     assert files(folder) == []
 
 
+def test_a_read_only_file_is_not_replaced(folder, monkeypatch):
+    version = editing.save("a.yml", "a: 1\n", None)
+    monkeypatch.setattr(os, "access", lambda *_: False)  # the tests may run as root, whom no mode stops
+    with pytest.raises(editing.EditError, match="read-only"):
+        editing.save("a.yml", "a: 2\n", version)
+    assert (folder / "a.yml").read_text() == "a: 1\n"
+
+
 def test_a_new_file_never_replaces_one(folder):
     version = editing.save("dashboards/mine.json", "{}\n", None)
     assert editing.read(folder / "dashboards" / "mine.json") == ("{}\n", version)

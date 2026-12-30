@@ -58,7 +58,7 @@ def _open(report: Report) -> None:
 
 def _state(rid: str | None, path: str, base: str, saved: str, version: str | None) -> dict[str, Any]:
     return {"draft": True, "id": rid, "path": path, "base": base, "saved": saved, "version": version, "turn": 0,
-            "lost": [], "test": None, "periods": None, "redraw": False, "saving": False}
+            "lost": [], "test": None, "periods": None, "redraw": False, "saving": False, "leaving": False}
 
 
 def after_save(reports: Mapping[str, Report]) -> None:
@@ -75,6 +75,9 @@ def after_save(reports: Mapping[str, Report]) -> None:
         report_page.follow_view(report)
         if filters is not None:
             state[f"{rid}:filters"] = filters
+    for name in ("row", "col", "measures"):  # set again, or the browser keeps showing a field's old label
+        if (key := f"{rid}:{name}") in state:
+            state[key] = state[key]
     st.toast(f"Saved in {saved['file']}", icon=":material/check_circle:")
 
 
@@ -147,12 +150,13 @@ def _editor(ws: Workspace, page: Report | None) -> None:
     # Each tab's mistakes, under what is typed there: above, they would push it down
     slots = {name: tabs[name].container() for name in (FIELDS, CHART, SETTINGS, SQL)}
     fields_changed = doc is not None and not yaml_edit.same(new.get(forms.fields_key(new)), doc.get(forms.fields_key(doc)))
-    draft = base
+    draft, unwritten = base, False
     if doc is not None:
         try:
             draft = yaml_edit.rewrite(base, new)
         except yaml_edit.CannotEdit as e:
             problems.append(str(e))
+            unwritten = True
     lost = [*edit["lost"], *yaml_edit.lost_comments(base, draft)]
 
     def turn(text: str, forgotten: list[str]) -> None:
@@ -199,9 +203,19 @@ def _editor(ws: Workspace, page: Report | None) -> None:
     row = st.container(horizontal=True, vertical_alignment="center")
     # Never disabled, and kept over a redraw: the click that leaves a text box is the one that saves what it holds.
     row.button("Save", type="primary", icon=":material/save:", key="yb:edit_save",
-               on_click=lambda: edit.update(saving=True))
-    if row.button("Cancel", key="yb:edit_cancel"):
+               on_click=lambda: edit.update(saving=True, leaving=False))
+    # Asked below, not in a popover of its own: a button that changes under the click that leaves a text box loses it
+    row.button("Cancel", key="yb:edit_cancel", on_click=lambda: edit.update(leaving=True))
+    if edit["leaving"] and not (changed or unwritten):
         _close()
+    if edit["leaving"]:
+        with said.container(border=True):
+            st.markdown("Your changes are not saved. The report stays as its file is." if edit["id"] else
+                        "This report is not saved.")
+            ask = st.container(horizontal=True)
+            if ask.button("Yes, discard them" if edit["id"] else "Yes, discard it", type="primary", key="yb:edit_discard"):
+                _close()
+            ask.button("Keep editing", key="yb:edit_keep", on_click=lambda: edit.update(leaving=False))
     if not where:
         row.caption("Unsaved changes" if changed else "No change yet")
     if edit["redraw"]:
@@ -334,8 +348,11 @@ def _chart(new: Mapping[str, Any], report: Report | None, page: Report | None,
 
 def _sql(doc: Mapping[str, Any], edit: Mapping[str, Any]) -> str:
     sql = str(doc.get("sql") or "")
-    return st.text_area("SQL", value=sql, height=240, key=f"yb:edit:sql:{edit['turn']}",
-                        help="`:name` is a parameter. Write `cast(:name as date)`, not `:name::date`.")
+    typed = st.text_area("SQL", value=sql, height=240, key=f"yb:edit:sql:{edit['turn']}",
+                         help="`:name` is a parameter. Write `cast(:name as date)`, not `:name::date`.")
+    if typed == sql:
+        return sql
+    return typed.rstrip() + "\n" * (not sql or sql.endswith("\n"))  # blank lines pasted at the end are not the query's
 
 
 def _test(new: Mapping[str, Any], found: list[str], ws: Workspace, shared: Mapping[str, snippets.Snippet],

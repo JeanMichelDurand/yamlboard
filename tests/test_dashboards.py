@@ -378,6 +378,10 @@ def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
     at.multiselect(key=chart + "measures").set_value(["count"]).run()
     assert not at.exception and not at.error and len(charts_of(at)) == 2
     assert "Row count by Region · Last year" in [c.value for c in at.caption]  # the preview
+    at.text_input(key=prefix + "name").set_value(" ").run()
+    at.button(key="dashboard:write").click().run()
+    assert any("give the dashboard a name" in m.value for m in [*at.error, *at.warning, *at.info])
+    assert not (folder / "dashboards/new-dashboard.json").exists()
     at.text_input(key=prefix + "name").set_value("Sales, day by day").run()
     at.button(key="dashboard:write").click().run()
     assert not at.exception and at.title[0].value == "Sales, day by day"

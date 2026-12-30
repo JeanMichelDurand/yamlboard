@@ -198,12 +198,47 @@ def test_a_title_changed_and_saved(app, folder):
     assert lines == {"title: Sales", "title: 'Sales: 2026'"}
 
 
+def test_the_pickers_show_a_new_label(app, folder):
+    app.button(key="yb:edit_open").click().run()
+    area = yaml_area(app)
+    area.input(area.value.replace("label: Region", "label: Area")).run()
+    app.button(key="yb:edit_save").click().run()
+    picker = app.selectbox(key="sales:col")
+    # Told to show it: a browser keeps the old label of a value that stays the same
+    assert not errors(app) and "Area" in picker.options and picker.proto.set_value
+
+
 def test_cancel_writes_nothing(app, folder):
     before = (folder / "sales.yml").read_bytes()
     app.button(key="yb:edit_open").click().run()
     app.text_input(key="yb:edit:title:0").input("Other").run()
     app.button(key="yb:edit_cancel").click().run()
+    assert "yb:edit_save" in keys(app) and any("not saved" in m.value for m in app.markdown)  # asked first
+    app.button(key="yb:edit_keep").click().run()
+    assert "yb:edit_discard" not in keys(app) and app.text_input(key="yb:edit:title:0").value == "Other"
+    app.button(key="yb:edit_cancel").click().run()
+    app.button(key="yb:edit_discard").click().run()
     assert not errors(app) and app.title[0].value == "Sales" and (folder / "sales.yml").read_bytes() == before
+    app.button(key="yb:edit_open").click().run()
+    app.button(key="yb:edit_cancel").click().run()
+    assert "yb:edit_save" not in keys(app)  # nothing changed: nothing asked
+
+
+def test_blank_lines_after_the_sql_are_left_out(app, folder):
+    file = folder / "sales.yml"
+    app.button(key="yb:edit_open").click().run()
+    area = app.text_area(key="yb:edit:sql:0")
+    app.text_area(key="yb:edit:sql:0").input(area.value.rstrip() + "\n-- end\n\n\n").run()
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and "yb:edit_save" not in keys(app)
+    assert load_report(file).sql.rstrip("\n").endswith("-- end")
+
+
+@pytest.mark.parametrize("title", ["Channels", "Access", "Datasources", "Taken"])
+def test_a_new_report_never_takes_a_name_that_is_not_read(folder, title):
+    (folder / "taken.yaml").write_text("id: other\n")
+    name = title.lower() + "-2"
+    assert forms.new_file(folder, title, set()) == (name, name + ".yml")
 
 
 def test_the_page_s_view_becomes_the_opening_one(app, folder):

@@ -15,7 +15,15 @@ import yaml
 from yamlboard import discover
 from yamlboard import query as q
 from yamlboard.charts import chart_name, measure_label
-from yamlboard.schema import FieldType, Report, ReportError, parse_report
+from yamlboard.schema import (
+    ACCESS_FILES,
+    CHANNELS_FILE,
+    DATASOURCES_FILE,
+    FieldType,
+    Report,
+    ReportError,
+    parse_report,
+)
 from yamlboard.snippets import Snippet
 
 FIELDS, CHART, SETTINGS, SQL, YAML = TABS = ("Fields", "Chart", "Settings", "SQL", "YAML")
@@ -249,6 +257,9 @@ def new_file(folder: Path, title: str, taken: set[str]) -> tuple[str, str]:
     """An id for a new report, and its file's name: neither is in use."""
     base = discover._slug(title)
     names = (base if n == 1 else f"{base}-{n}" for n in range(1, 10_000))
-    rid = next(n for n in names if n not in taken and not (folder / f"{n}.yml").exists())
+    # datasources.yml, access.yml and channels.yml are never read as reports (schema.load_reports)
+    reserved = {Path(f).stem for f in (DATASOURCES_FILE, *ACCESS_FILES, CHANNELS_FILE)}
+    rid = next(n for n in names if n not in taken and n not in reserved
+               and not any((folder / f"{n}{ext}").exists() for ext in (".yml", ".yaml")))
     return rid, f"{rid}.yml"
 

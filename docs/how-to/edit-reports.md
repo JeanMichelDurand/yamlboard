@@ -16,7 +16,8 @@ only: it does not start if Streamlit is set to another address, nor on a folder 
 
 1. Open the report and press *Edit*, beside its title.
 2. Change what you need. Nothing is written yet.
-3. Press *Save*: the page shows the new report, with your filters. *Cancel* leaves the file as it was.
+3. Press *Save*: the page shows the new report, with your filters. *Cancel* leaves the file as it was, and
+   asks first if you changed something.
 
 | Tab | What you change |
 |---|---|

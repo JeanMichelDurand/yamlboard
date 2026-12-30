@@ -122,6 +122,8 @@ def save(path: str | Path, text: str, version: str | None) -> str:
             raise Changed(f"{target.name} was changed by someone else since it was opened")
         data = _as_written(text, _decoded(old, target.name)).encode("utf-8")
         if data != old:
+            if not os.access(target, os.W_OK):  # replacing it needs the folder's permission only
+                raise EditError(f"{target.name} is read-only")
             _replace(target, data, stat.S_IMODE(target.stat().st_mode))
         return _version(data)
 

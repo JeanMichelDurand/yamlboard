@@ -320,7 +320,10 @@ def forget() -> None:
 
 def save(copy: bool = False) -> None:
     """Write the dashboard as the page shows it, and show it from its file; what went wrong is said, nothing is lost."""
-    name = (state.get(P + "name") or "").strip() or dashboard.name
+    name = (state.get(P + "name") or "").strip()
+    if not name:
+        state["dashboard_msg"] = "Not saved: give the dashboard a name."
+        return
     if copy:
         name += " (copy)"  # not in the page's state: a write that fails is tried again
     try:
@@ -609,6 +612,16 @@ if draft:
     by_key = cells_now()
     init()
     ready = bool(state[P + "layout"])
+    # Save comes last: at the right edge, it stays under a click that leaves a text box, whatever the other button is
+    untouched = as_shown() == settings.dumps(dashboards.dump(
+        dashboard, dashboard.cells, dashboard.columns, dashboard.height, dashboard.settings, dashboard.variables,
+        dashboard.colors))
+    if untouched:
+        save_slot.button("Close", key="dashboard:discard", on_click=forget)
+    else:
+        with save_slot.popover("Discard changes"):
+            st.markdown("Your changes are not saved. The dashboard goes back to what it was.")
+            st.button("Yes, discard them", key="dashboard:discard", on_click=forget, type="primary")
     if editing.enabled():
         save_slot.button("Save", icon=":material/save:", type="primary", key="dashboard:write", on_click=save,
                          disabled=not ready, help="Writes the dashboard's file, in the reports folder" if ready else
@@ -620,15 +633,6 @@ if draft:
                                   help=f"This board does not write files: put this one in `{dashboards_dir().name}/`, in "
                                   "the reports folder, to list it here (or start it with `yamlboard run REPORTS --edit`)."
                                   + LEFT_OUT)
-    untouched = as_shown() == settings.dumps(dashboards.dump(
-        dashboard, dashboard.cells, dashboard.columns, dashboard.height, dashboard.settings, dashboard.variables,
-        dashboard.colors))
-    if untouched:
-        save_slot.button("Close", key="dashboard:discard", on_click=forget)
-    else:
-        with save_slot.popover("Discard changes"):
-            st.markdown("Your changes are not saved. The dashboard goes back to what it was.")
-            st.button("Yes, discard them", key="dashboard:discard", on_click=forget, type="primary")
     if why := state.get("dashboard_conflict"):
         with conflict.container(border=True):
             st.warning(f"Not saved: {why}. Your changes are still here.", icon=":material/sync_problem:")
