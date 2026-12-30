@@ -8,6 +8,10 @@
   `docs/concepts/views.md`.
 - **Graphs in dashboards.** A cell draws a report's graph when its view is saved on the Graph, or with *Show: Graph* in the
   editor, kept large enough to read. Existing dashboards do not change. See `docs/concepts/dashboards.md`.
+- **The groundwork of a PostgreSQL storage; the board does not use it yet.** `yamlboard run DIR --store URL` makes the
+  tables that will keep each person's report settings and dashboards, and `yamlboard store
+  upgrade|status|downgrade|purge|forget` manages them. Reports and dashboards work as before, with or without it. Tried
+  on PostgreSQL 16 and 17 on one machine only. See `docs/how-to/storage.md`.
 - **Reports for a DBA on PostgreSQL and Oracle**, `examples/dba`: sessions, who blocks whom (as a graph), indexes to look at,
   foreign keys without an index, dead rows, estimated bloat, heaviest statements, stale statistics, long transactions,
   wraparound, replication slots and space, with a dashboard per database; CPU, tablespaces and redo log switches on Oracle.
