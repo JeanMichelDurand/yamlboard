@@ -1635,7 +1635,7 @@ def _shared_text(path: Path) -> Any:
         return yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as e:
         raise SharedSourcesError(f"{path}: invalid YAML: {e}") from e
-    except UnicodeDecodeError as e:
+    except (UnicodeDecodeError, IsADirectoryError, PermissionError) as e:
         raise SharedSourcesError(f"{path}: cannot be read: {e}") from e
 
 
@@ -1680,6 +1680,16 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
         raise ReportError(f"{source}: malformed report: {e}") from e
 
 
+def read_report(path: Path) -> str:
+    """The text of a report's file; a ``ReportError`` when it cannot be read: that file's mistake, not its folder's."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as e:
+        raise ReportError(f"{path}: cannot be read: {e.strerror or e}") from e
+    except UnicodeDecodeError as e:
+        raise ReportError(f"{path}: cannot be read as UTF-8: {e}") from e
+
+
 def load_report(path: str | Path, root: str | Path | None = None) -> Report:
     """The report of a file. ``root``: the reports folder, whose ``snippets/`` it may call; by default the nearest
     folder above the file with a ``datasources.yml``, else the file's own."""
@@ -1690,7 +1700,7 @@ def load_report(path: str | Path, root: str | Path | None = None) -> Report:
 
 
 def _load(path: Path, shared: sn.Shared) -> Report:
-    return parse_report(path.read_text(encoding="utf-8"), str(path), shared)
+    return parse_report(read_report(path), str(path), shared)
 
 
 def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, str]]:

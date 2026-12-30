@@ -466,6 +466,10 @@ def _sql(args: argparse.Namespace) -> int:
     except ReportError as e:
         print(e, file=sys.stderr)
         return 1
+    for option, given in (("-p", args.param), ("-r", args.reader)):
+        if wrong := next((g for g in given if "=" not in g), None):
+            print(f"{option} {wrong!r}: expected NAME=VALUE", file=sys.stderr)
+            return 1
     params: dict[str, object] = dict(p.split("=", 1) for p in args.param)
     # A reader's values, as the board would bind them for one signed-in reader: name=v1,v2 (name= for none).
     reader = {name: tuple(v for v in values.split(",") if v)
@@ -784,6 +788,14 @@ def _loopback_or_warn(env: dict[str, str], extra: list[str], what: str) -> None:
 def _dev(args: argparse.Namespace, extra: list[str]) -> int:
     """The dev app runs any SQL typed in, opens any file of this machine and reads ``${VAR}`` in a typed URL: it
     listens on this machine only, unless told otherwise."""
+    if args.yaml:
+        from yamlboard.schema import ReportError, read_report
+
+        try:
+            read_report(Path(args.yaml))  # a draft may be wrong: the app says how
+        except ReportError as e:
+            print(f"yamlboard dev --yaml: {e}: not starting", file=sys.stderr)
+            return 2
     env = dict(os.environ)
     env.pop(metrics.VAR, None)  # the board's only
     _loopback_or_warn(env, extra, "the dev app")

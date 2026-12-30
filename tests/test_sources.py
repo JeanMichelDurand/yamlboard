@@ -893,6 +893,7 @@ def test_the_dev_app_finds_the_datasources(folder, monkeypatch):
 def test_dev_passes_the_datasources_file(folder, monkeypatch, args, found):
     monkeypatch.chdir(folder)
     (folder / "sub").mkdir()
+    (folder / "sub" / "r.yml").write_text("id: r\n")
     seen = {}
     monkeypatch.setattr(cli, "_streamlit", lambda app, env, *rest: seen.update(env) or 0)
     assert cli.main(["dev", *args]) == 0
