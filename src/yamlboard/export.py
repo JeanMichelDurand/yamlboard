@@ -30,8 +30,10 @@ _FORMULA = re.compile(r"[=+\-@\t\r\n＝＋－＠]")
 _SIGNED_NUMBER = re.compile(r"[+-] ?[0-9][0-9 .,]*(?:[eE][+-]?[0-9]+)?%?")
 
 # Inside a text, where a spreadsheet that splits on `;` or tabs (Excel in most of Europe) starts another cell. What is
-# not after an `=` runs only with a call, a DDE link or another sheet: "- item" on its own line stays as it is.
-_INNER_FORMULA = re.compile(r"([;\t\r\n][\"]*)(?=[=＝]|[+\-@＋－＠][^;\t\r\n]*[(|!])")
+# not after an `=` does harm only with a call, a DDE link or another sheet: "- call Bob (urgent)" on its own line stays
+# as it is, and so does a line of `=` under a title.
+_INNER_FORMULA = re.compile(r"([;\t\r\n][\"]*)(?=[=＝](?!=*[ \t]*(?:[\r\n]|$))"
+                            r"|[+\-@＋－＠][^;\t\r\n]*(?:\w\(|\||!\S))")
 
 
 def csv_text(value: object) -> object:

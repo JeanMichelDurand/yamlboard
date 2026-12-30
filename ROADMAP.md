@@ -107,7 +107,7 @@ month or more); sizes are estimates.
 | "Send to dashboard" on a report | Collect charts while exploring, arrange them later | P1 | M | Merged |
 | `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M | Merged |
 | Run log to standard output only | Replicas cannot share one rotating log file | P1 | S | Merged |
-| No text from the database runs as a formula in an Excel or CSV download | A value typed by anyone in the source system could run on the reader's machine | P1 | S | Merged |
+| No text from the database runs as a formula in what the board and `yamlboard export` write, Excel or CSV | A value typed by anyone in the source system could run on the reader's machine | P1 | S | Merged |
 
 - Creating and setting up reports and dashboards by hand was the weakest part of yamlboard, so this version is about it.
 - Reports stay files in Git: the editor writes the same files, and only where the board is started with `--edit`.
@@ -115,12 +115,13 @@ month or more); sizes are estimates.
 ## Proof before more features
 
 Milestone 1 asks for proof that is still missing: 5 newcomers timed from install to first report, and every database
-of the README run on a real server. It comes before any feature that is not started:
+of the README run on a real server. It comes before any other feature that is not started; the DBA
+report pack is built first, because it is part of the proof:
 
 - Databricks, BigQuery, SQL Server and Snowflake on a real account; ServiceNow and a GraphQL API on a real instance;
   an alert sent for real by email, Slack and Teams.
-- The DBA report pack (1.11) used by a DBA on a real Oracle 19c and a real PostgreSQL server: every report opens with a
-  read-only account, and its figures match what the DBA already trusts.
+- The DBA report pack (1.11) used by a DBA on a company's own Oracle 19c, which the automatic tests do not cover, and
+  PostgreSQL: every report opens with a read-only account, and its figures match what the DBA already trusts.
 - 5 people who have never seen yamlboard, timed, and what stopped them fixed.
 - [Datasources](docs/concepts/datasources.md) says for each one what it has been tested on.
 
@@ -141,7 +142,7 @@ of the README run on a real server. It comes before any feature that is not star
 | Links from a value to another report, filtered on it | From a total to what it is made of | P1 | M |
 | InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
 | InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
-| Report pack for DBAs, Oracle and PostgreSQL: active sessions and waits, heaviest queries, locks, space, and a dashboard for each | A DBA has something useful on the first day, and it tests yamlboard on real servers. Starts from the two activity examples. On Oracle, the reports that need the Diagnostics Pack licence are kept apart, so the others run without it | P1 | M |
+| Report pack for DBAs, Oracle and PostgreSQL: active sessions and waits, heaviest queries, locks, space, and a dashboard for each | A DBA has something useful on the first day, and it tests yamlboard on real servers. Starts from the activity examples. On Oracle, the reports that need the Diagnostics Pack licence are kept apart, so the others run without it | P1 | M |
 | Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
 | Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
 | Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |

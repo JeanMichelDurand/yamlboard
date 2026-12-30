@@ -65,7 +65,10 @@ def test_csv_puts_an_apostrophe_before_a_formula(text):
 
 @pytest.mark.parametrize("text, safe", [
     ("x;=1+1", "x;'=1+1"), ('x;"=1+1"', "x;\"'=1+1\""), ("a\n=1+1", "a\n'=1+1"), ("a\t-1+cmd|' /C calc'!A0", None),
-    ("x;@SUM(1)", "x;'@SUM(1)"), ("to do:\n- call\n- write; -5", "to do:\n- call\n- write; -5"), ("a;b=c", "a;b=c")])
+    ("x;@SUM(1)", "x;'@SUM(1)"), ("to do:\n- call\n- write; -5", "to do:\n- call\n- write; -5"), ("a;b=c", "a;b=c"),
+    ("to do:\n- call Bob (urgent)\n- done!", "to do:\n- call Bob (urgent)\n- done!"),
+    ("Title\n=====\nbody", "Title\n=====\nbody"), ("a\n==1+1", "a\n'==1+1"),
+    ("Thanks\n-- Bob (sales)\n@bob (hi)", "Thanks\n-- Bob (sales)\n@bob (hi)")])
 def test_csv_where_a_spreadsheet_splits_a_text(text, safe):
     """Excel splits on `;` where the comma is the decimal mark, and does not see the quotes of a cell cut that way."""
     assert export.csv_text(text) == (safe or "a\t'-1+cmd|' /C calc'!A0")
