@@ -114,7 +114,7 @@ class FakeForge:
                 files = self.files(query["ref"])
                 return (200, self._file(files, name)) if files and name in files else (404, {})
             branch = body.get("branch", "main")  # as GitHub: the default branch when none is given
-            if sha(self.files(branch)[name]) != body["sha"]:
+            if (sha(self.files(branch)[name]) if name in self.files(branch) else None) != body.get("sha"):
                 return 409, {}
             self.messages.append(body["message"])
             return 200, {"commit": {"sha": self.push(branch, {name: base64.b64decode(body["content"])})}}
@@ -154,7 +154,8 @@ class FakeForge:
             return (200, self._file(files, name)) if files and name in files else (404, {})
         if (method, rest) == ("POST", "/repository/commits"):
             action, = body["actions"]
-            if sha(self.files(body["branch"])[action["file_path"]]) != action["last_commit_id"]:
+            there = self.files(body["branch"]).get(action["file_path"])
+            if (action["action"] == "create") != (there is None) or there is not None and sha(there) != action["last_commit_id"]:
                 return 400, {}
             self.messages.append(body["commit_message"])
             return 201, {"id": self.push(body["branch"], {action["file_path"]: base64.b64decode(action["content"])})}
@@ -174,6 +175,6 @@ if __name__ == "__main__":
 
     port, folder, *prefix = sys.argv[1:]
     top = Path(folder)
-    served = FakeForge({"/".join([*prefix, p.relative_to(top).as_posix()]): p.read_bytes() for p in top.rglob("*.yml")}, int(port))
+    served = FakeForge({"/".join([*prefix, p.relative_to(top).as_posix()]): p.read_bytes() for p in [*top.rglob("*.yml"), *top.rglob("*.json")]}, int(port))
     print(served.url, flush=True)
     threading.Event().wait()

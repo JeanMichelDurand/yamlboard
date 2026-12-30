@@ -129,6 +129,15 @@ class Forge:
         """A file at ``ref``, and the version to give back when changing it."""
         raise NotImplementedError
 
+    def found(self, path: str, ref: str) -> tuple[bytes | None, str | None]:
+        """``read``, or nothing where there is no such file."""
+        try:
+            return self.read(path, ref)
+        except ForgeError as e:
+            if e.kind != "missing":
+                raise
+            return None, None
+
     def requests(self, head: str | None = None) -> list[Request]:
         """The requests now open to the main branch: those of the branch ``head``, or the last hundred."""
         raise NotImplementedError
@@ -136,19 +145,23 @@ class Forge:
     def _branch(self, head: str, commit: str) -> None:
         raise NotImplementedError
 
-    def _write(self, head: str, path: str, data: bytes, version: str, message: str) -> None:
+    def _write(self, head: str, path: str, data: bytes, version: str | None, message: str) -> None:
+        """``version``: None makes the file."""
         raise NotImplementedError
 
     def _open(self, head: str, main: Main, title: str, body: str) -> Request:
         raise NotImplementedError
 
-    def propose(self, main: Main, commit: str, head: str, path: str, data: bytes, message: str, title: str, body: str) -> Request:
+    def propose(self, main: Main, commit: str, head: str, path: str, data: bytes, message: str, title: str, body: str,
+                new: bool = False) -> Request:
         """``data`` in the file ``path`` on the branch ``head``, made from ``commit``, and a request for it. Asked again after a
-        failure, it goes on from what was done."""
+        failure, it goes on from what was done. ``new``: the file is made, never written over."""
         if not head.startswith(PREFIX) or head == main.branch:
             raise ForgeError("other", f"{head!r} is not a branch of the board's own")
         self._branch(head, commit)
-        now, version = self.read(path, head)
+        now, version = self.found(path, head)
+        if new and now not in (None, data):
+            raise ForgeError("taken", f"{path} is there already")
         if now != data:
             self._write(head, path, data, version, message)
         if already := self.requests(head):
@@ -274,10 +287,10 @@ class GitHub(Forge):
                 raise
             self._ask("POST", f"{self.repo}/git/refs", {"ref": f"refs/heads/{head}", "sha": commit})
 
-    def _write(self, head: str, path: str, data: bytes, version: str, message: str) -> None:
+    def _write(self, head: str, path: str, data: bytes, version: str | None, message: str) -> None:
         # Without `branch`, GitHub writes to the repository's default one
         self._ask("PUT", f"{self.repo}/contents/{quote(path)}", {"message": message, "content": base64.b64encode(data).decode(),
-                                                                 "sha": version, "branch": head})
+                                                                 "branch": head, **({"sha": version} if version else {})})
 
     def _open(self, head: str, main: Main, title: str, body: str) -> Request:
         made = self._ask("POST", f"{self.repo}/pulls", {"title": title, "body": body, "head": head, "base": main.branch})
@@ -324,9 +337,10 @@ class GitLab(Forge):
                 raise
             self._ask("POST", where, {"branch": head, "ref": commit})
 
-    def _write(self, head: str, path: str, data: bytes, version: str, message: str) -> None:
+    def _write(self, head: str, path: str, data: bytes, version: str | None, message: str) -> None:
+        how = {"action": "update", "last_commit_id": version} if version else {"action": "create"}
         self._ask("POST", f"{self.repo}/repository/commits", {"branch": head, "commit_message": message, "actions": [
-            {"action": "update", "file_path": path, "content": base64.b64encode(data).decode(), "encoding": "base64", "last_commit_id": version}]})
+            {**how, "file_path": path, "content": base64.b64encode(data).decode(), "encoding": "base64"}]})
 
     def _open(self, head: str, main: Main, title: str, body: str) -> Request:
         made = self._ask("POST", f"{self.repo}/merge_requests", {"title": title, "description": body, "source_branch": head,

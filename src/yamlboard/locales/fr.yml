@@ -114,6 +114,7 @@
 "Edit": "Modifier"
 "Edit a copy": "Modifier une copie"
 "Edit the dashboard": "Modifier le tableau de bord"
+"Editing a dashboard: propose it or close it to open another one.": "Un tableau de bord est en cours de modification : proposez-le ou fermez-le pour en ouvrir un autre."
 "Editing a dashboard: download it or close it to open another one.": "Un tableau de bord est en cours de modification : téléchargez-le ou fermez-le pour en ouvrir un autre."
 "Editing a dashboard: save it or close it to open another one.": "Un tableau de bord est en cours de modification : enregistrez-le ou fermez-le pour en ouvrir un autre."
 "Everyone who has this shared dashboard sees the change": "Toutes les personnes qui ont ce tableau de bord partagé voient la modification"
@@ -584,9 +585,20 @@
 "Whole number": "Nombre entier"
 "Yes or no": "Oui ou non"
 
+# propose_dialog.py, a dashboard
+"Change this dashboard and send it for review: nothing changes on the board before it is accepted": "Modifier ce tableau de bord et l'envoyer en relecture : rien ne change sur le site avant son acceptation"
+"Not proposed: {why}. Your changes are still here.": "Pas proposé : {why}. Vos modifications sont toujours là."
+"Propose this dashboard": "Proposer ce tableau de bord"
+"Send it for review: nothing changes on the board before it is accepted": "L'envoyer en relecture : rien ne change sur le site avant son acceptation"
+"another dashboard took its file name meanwhile: give it another name": "un autre tableau de bord a pris son nom de fichier entre-temps : donnez-lui un autre nom"
+"it has a chart of a report you may not open any more": "il a un graphique d'un rapport que vous ne pouvez plus ouvrir"
+"many dashboards have this name: give it another one": "beaucoup de tableaux de bord portent ce nom : donnez-lui un autre nom"
+"{n} chart you cannot see is not shown here. Your proposal keeps it.": "{n} graphique que vous ne pouvez pas voir n'est pas affiché ici. Votre proposition le garde."
+"{n} charts you cannot see are not shown here. Your proposal keeps them.": "{n} graphiques que vous ne pouvez pas voir ne sont pas affichés ici. Votre proposition les garde."
+
 # propose_dialog.py
 ":material/public: `{repository}` is public: everyone can read your change and this sentence. Your name is not given.": ":material/public: `{repository}` est public : tout le monde peut lire votre modification et cette phrase. Votre nom n'est pas donné."
-"A change to this report is already proposed: {links}. You can still propose yours.": "Une modification de ce rapport est déjà proposée : {links}. Vous pouvez tout de même proposer la vôtre."
+"A change is already proposed here: {links}. You can still propose yours.": "Une modification est déjà proposée ici : {links}. Vous pouvez tout de même proposer la vôtre."
 "Everyone who can read `{repository}` will see your change and this sentence.": "Toute personne qui peut lire `{repository}` verra votre modification et cette phrase."
 "Everyone who can read `{repository}` will see your change, this sentence and your name, {name}.": "Toute personne qui peut lire `{repository}` verra votre modification, cette phrase et votre nom, {name}."
 "For example: Finance needs the amounts without tax": "Par exemple : la finance a besoin des montants hors taxes"
@@ -605,7 +617,7 @@
 "the version on the main branch cannot be opened from here. Ask the people who keep the reports": "la version de la branche principale ne peut pas être ouverte d'ici. Demandez aux personnes qui gèrent les rapports"
 "this board does not take proposals from you": "ce site n'accepte pas de proposition de votre part"
 "this file cannot be proposed from here": "ce fichier ne peut pas être proposé d'ici"
-"this report is not on the main branch under this name: it was renamed, moved or deleted. Ask the people who keep the reports": "ce rapport n'est pas sur la branche principale sous ce nom : il a été renommé, déplacé ou supprimé. Demandez aux personnes qui gèrent les rapports"
+"its file is not on the main branch under this name: it was renamed, moved or deleted. Ask the people who keep the reports": "son fichier n'est pas sur la branche principale sous ce nom : il a été renommé, déplacé ou supprimé. Demandez aux personnes qui gèrent les rapports"
 "too many proposals in the last hour: try again later": "trop de propositions depuis une heure : réessayez plus tard"
 "too many tries in the last hour: try again later": "trop d'essais depuis une heure : réessayez plus tard"
 "the file is too long to be proposed, or holds too many values: at most {n} characters, and {m} values once its YAML aliases (`*name`) are replaced": "le fichier est trop long pour être proposé, ou contient trop de valeurs : au plus {n} caractères, et {m} valeurs une fois ses alias YAML (`*name`) remplacés"

@@ -6,16 +6,20 @@ access rules nothing here runs SQL: the board's account reads more than the pers
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import uuid
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
+from typing import Any, TypeVar
 
 import streamlit as st
 
-from yamlboard import access, audit, board, editing, embedding, forge, propose, yaml_text
+from yamlboard import access, audit, board, dashboards, editing, embedding, forge, propose, yaml_text
+from yamlboard.dashboards import Dashboard
 from yamlboard.forge import ForgeError
 from yamlboard.i18n import tr
 from yamlboard.names import PROPOSE_VAR, RULED_VAR
@@ -23,6 +27,7 @@ from yamlboard.schema import Report, ReportError, parse_report
 from yamlboard.store import SHARERS, StoreError
 
 log = logging.getLogger("yamlboard")
+T = TypeVar("T")
 
 
 class Refused(Exception):
@@ -56,7 +61,8 @@ def _words(e: ForgeError) -> str:
     """What the person can do. What the service said is in the log only."""
     return {
         "refused": tr("the board's account is refused, or its token has expired. Tell the person who runs the board"),
-        "missing": tr("this report is not on the main branch under this name: it was renamed, moved or deleted. Ask the people who keep the reports"),
+        "missing": tr("its file is not on the main branch under this name: it was renamed, moved or deleted. Ask the people who keep the reports"),
+        "taken": tr("another dashboard took its file name meanwhile: give it another name"),
         "wait": tr("the service asks to wait: try again in {n} seconds", n=e.wait),
         "unreachable": tr("the service does not answer: try again in a moment"),
     }.get(e.kind, tr("the service did not accept it. Tell the person who runs the board: its log says why"))
@@ -100,13 +106,13 @@ def _theirs(data: bytes, report: Report) -> tuple[str, Report]:
     return text, there
 
 
-def opened(report: Report) -> tuple[str, dict[str, Any]]:
-    """The report's text on the main branch, and what ``send`` needs. ``Refused`` says why not."""
+def _start(name: str, path: Callable[[str], str], check: Callable[[bytes], T]) -> tuple[T, dict[str, Any]]:
+    """A file as the main branch has it, once ``check`` let this person see it, and what ``_send`` needs."""
     target = forge.from_env()
-    if target is None or not enabled() or not _here(report):
+    if target is None or not enabled():
         raise Refused(tr("this board does not take proposals from you"))
     try:
-        path = propose.path_of(report, board.reports_dir(), target.folder)
+        file = path(target.folder)
     except ValueError as e:
         log.warning("no proposal: %s", e)
         raise Refused(tr("this file cannot be proposed from here")) from None
@@ -114,21 +120,32 @@ def opened(report: Report) -> tuple[str, dict[str, Any]]:
     service = forge.forge(target)
     try:
         main = service.main()
-        data, _ = service.read(path, main.commit)
-        text, there = _theirs(data, report)
-        try:
-            others = [(r.number, r.url) for r in service.requests() if propose.is_on(r.branch, report.id)]
-        except ForgeError as e:  # good to know, not needed
-            log.warning("the open proposals: %s", e)
-            others = []
+        data, _ = service.read(file, main.commit)
+        found = check(data)
+        others = _others(service, name)
     except ForgeError as e:
-        log.warning("no proposal on %s: %s", report.id, e)
+        log.warning("no proposal on %s: %s", name, e)
         raise Refused(_words(e)) from None
-    head, number = propose.branch_for(report.id)
+    head, number = propose.branch_for(name)
+    return found, {"name": name, "path": file, "commit": main.commit, "data": data, "branch": main.branch, "public": main.public,
+                   "repository": target.repository, "others": others, "newer": False, "head": head, "number": number, "why": "", "sent": None}
+
+
+def _others(service: forge.Forge, name: str) -> list[tuple[str, str]]:
+    try:
+        return [(r.number, r.url) for r in service.requests() if propose.is_on(r.branch, name)]
+    except ForgeError as e:  # good to know, not needed
+        log.warning("the open proposals: %s", e)
+        return []
+
+
+def opened(report: Report) -> tuple[str, dict[str, Any]]:
+    """The report's text on the main branch, and what ``send`` needs. ``Refused`` says why not."""
+    if not _here(report):
+        raise Refused(tr("this board does not take proposals from you"))
+    (text, there), p = _start(report.id, lambda folder: propose.path_of(report, board.reports_dir(), folder), lambda data: _theirs(data, report))
     place = {"path", "folder"}  # not of the text
-    newer = there.model_dump(exclude=place) != report.own.model_dump(exclude=place)
-    return text, {"path": path, "commit": main.commit, "data": data, "branch": main.branch, "public": main.public, "repository": target.repository,
-                  "others": others, "newer": newer, "head": head, "number": number, "why": "", "sent": None}
+    return text, p | {"newer": there.model_dump(exclude=place) != report.own.model_dump(exclude=place)}
 
 
 def about(p: Mapping[str, Any]) -> None:
@@ -139,7 +156,7 @@ def about(p: Mapping[str, Any]) -> None:
         st.info(tr("This is not the version the board shows: you are changing the one on the branch `{branch}`.", branch=p["branch"]),
                 icon=":material/history:")
     if p["others"]:
-        st.info(tr("A change to this report is already proposed: {links}. You can still propose yours.",
+        st.info(tr("A change is already proposed here: {links}. You can still propose yours.",
                    links=", ".join(f"[{n}]({url})" for n, url in p["others"])), icon=":material/call_split:")
 
 
@@ -180,17 +197,15 @@ def unsaid() -> str:
               "shown here: ask the people who keep the reports")
 
 
-def send(draft: str, after: Report, report: Report, p: dict[str, Any]) -> None:
-    """Open the request for ``draft``; its address is then in ``p["sent"]``. ``Refused`` says why not: the draft is still there, and a
-    second try goes on from where this one stopped."""
+def _send(p: dict[str, Any], data: bytes, look: Callable[[], list[str]], check: Callable[[bytes], object], new: bool = False,
+          **about: Any) -> None:
+    """Open the request that puts ``data`` in the file; its address is then in ``p["sent"]``. ``Refused`` says why not: what was typed is
+    still there, and a second try goes on from where this one stopped. ``check``: this person may still see the file."""
     target = forge.from_env()
     if target is None or not enabled():
         raise Refused(tr("this board does not take proposals from you"))
     if not propose.plain(p["why"]):
         raise Refused(tr("say why in a sentence: the people who review it will ask"))
-    if after.id != report.id:
-        raise Refused(tr("the `id` of a report cannot be changed here"))
-    data = propose.file_bytes(draft, p["data"])
     if len(data) > forge.MAX_FILE:
         raise Refused(tr("the file is too large"))
     _ask()
@@ -201,22 +216,151 @@ def send(draft: str, after: Report, report: Report, p: dict[str, Any]) -> None:
 
     def go() -> forge.Request:
         main = service.main()
-        now, _ = service.read(p["path"], main.commit)  # their rights there may have changed since it was opened
-        _theirs(now, report)
-        before = _parsed(p["data"].decode("utf-8-sig"))
-        return service.propose(main, p["commit"], p["head"], p["path"], data, propose.commit_message(report.id, p["why"], p["number"]),
-                               propose.title(report.id, p["why"]),
-                               propose.body(p["path"], p["why"], "" if main.public else who.name, p["number"],
-                                            propose.changes(before or report, after), main.branch, main.protected, audit.active()))
+        if not new:
+            check(service.read(p["path"], main.commit)[0])  # their rights there may have changed since it was opened
+        name = Path(p["path"]).stem if new else p["name"]
+        return service.propose(main, p["commit"] or main.commit, p["head"], p["path"], data, propose.commit_message(name, p["why"], p["number"]),
+                               propose.title(name, p["why"]),
+                               propose.body(p["path"], p["why"], "" if main.public else who.name, p["number"], look(), main.branch,
+                                            main.protected, audit.active()), new)
 
     try:
-        made = board.asked("propose", go, report=report.id, proposal=p["number"], own=None)
+        made = board.asked("propose", go, proposal=p["number"], own=None, **about)
     except ForgeError as e:
-        log.warning("proposal %s on %s: %s", p["number"], report.id, e)
+        log.warning("proposal %s on %s: %s", p["number"], p["name"], e)
         raise Refused(_words(e)) from None
     except StoreError as e:  # the audit trail cannot be written
         raise Refused(str(e)) from None
     p["sent"] = (made.number, made.url)
+
+
+def send(draft: str, after: Report, report: Report, p: dict[str, Any]) -> None:
+    """Propose ``draft``, the text of the report ``after``."""
+    if after.id != report.id:
+        raise Refused(tr("the `id` of a report cannot be changed here"))
+    _send(p, propose.file_bytes(draft, p["data"]), lambda: propose.changes(_parsed(p["data"].decode("utf-8-sig")) or report, after),
+          lambda data: _theirs(data, report), report=report.id)
+
+
+# --- dashboards -------------------------------------------------------------------------------------------------------
+
+def _resolved(d: Dashboard) -> Dashboard:
+    """``d`` with what its view files say, as the board's own dashboards were read with them: a page reads no file of the folder by
+    itself. A chart whose view file none of them uses is on no report, as nothing says which."""
+    known = {(b.folder, c.raw["view"], "report" in c.raw): c for b in board.dashboard_files()[0] for c in b.cells
+             if not c.error and isinstance(c.raw, dict) and isinstance(c.raw.get("view"), str)}
+
+    def cell(c: dashboards.Cell) -> dashboards.Cell:
+        if not isinstance(c.raw, dict) or not isinstance(path := c.raw.get("view"), str):
+            return c
+        rid = c.raw.get("report")
+        held = known.get((d.folder, path, False)) or (known.get((d.folder, path, True)) if rid else None)
+        if held is None:
+            return replace(c, report=None)
+        return replace(c, report=rid or held.report, view=held.view, settings=dashboards.read_settings(c.raw.get("settings")), error=None)
+
+    return replace(d, cells=[cell(c) for c in d.cells])
+
+def _seen(data: bytes, d: Dashboard) -> tuple[Dashboard, frozenset[str | None]]:
+    """The dashboard ``d`` as its file is on the main branch, and what its charts read that this person is not told of: reports they may not
+    see, and those the board does not know, as nothing says who may."""
+    try:
+        text = data.decode("utf-8-sig").replace("\r\n", "\n")
+        there = _resolved(replace(dashboards.load(text, None, PurePosixPath(d.file).stem, d.folder), file=d.file))
+    except (UnicodeDecodeError, dashboards.DashboardError):
+        there = None
+    hidden = frozenset(c.report for c in there.cells if c.report not in board.workspace().reports) if there else frozenset()
+    if there is None or all(c.report in hidden for c in there.cells):
+        raise Refused(tr("the version on the main branch cannot be opened from here. Ask the people who keep the reports"))
+    return there, hidden
+
+
+def opened_dashboard(d: Dashboard) -> tuple[Dashboard, frozenset[str | None], dict[str, Any]]:
+    folder = board.dashboards_dir()
+    (there, hidden), p = _start(f"dashboard {d.file}", lambda top: propose.dashboard_path(d.file, folder, top), lambda data: _seen(data, d))
+    return there, hidden, p | {"newer": there.sig != d.sig}
+
+
+def new_dashboard() -> dict[str, Any]:
+    """What ``send_dashboard`` needs for a dashboard that is in no file. ``Refused`` says why not."""
+    target = forge.from_env()
+    if target is None or not enabled():
+        raise Refused(tr("this board does not take proposals from you"))
+    _ask()
+    try:
+        main = forge.forge(target).main()
+    except ForgeError as e:
+        log.warning("no proposal of a dashboard: %s", e)
+        raise Refused(_words(e)) from None
+    head, number = propose.branch_for("new dashboard")
+    return {"name": "new dashboard", "path": "", "commit": "", "data": b"", "branch": main.branch, "public": main.public,
+            "repository": target.repository, "others": [], "newer": False, "head": head, "number": number, "why": "", "sent": None}
+
+
+def send_dashboard(shown: str, untouched: str, d: Dashboard, hidden: Collection[str | None], fields: Collection[str], p: dict[str, Any]) -> None:
+    """Propose the dashboard as the page writes it: over the file ``d`` was read from, with the charts this person was not shown, or in a
+    new file."""
+    doc = json.loads(shown)
+    named = {c.report for c in _resolved(replace(dashboards.load(shown), folder=d.folder if d else "")).cells}
+    if not named <= set(board.workspace().reports):  # a right that went away since
+        raise Refused(tr("it has a chart of a report you may not open any more"))
+    if p["name"] == "new dashboard":
+        p["path"] = p["path"] or _new_path(doc["name"])
+        _send(p, shown.encode(), lambda: propose.dashboard_changes(None, doc), lambda _: None, True, dashboard=doc["name"])
+        return
+    text = p["data"].decode("utf-8-sig").replace("\r\n", "\n")
+    places = {i for i, c in enumerate(d.cells) if c.report in hidden}
+    after = propose.dashboard_text(text, shown, untouched, hidden, fields, places)
+    _send(p, propose.file_bytes(after, p["data"]), lambda: propose.dashboard_changes(json.loads(text), json.loads(after)),
+          lambda data: _seen(data, d), dashboard=d.name)
+
+
+def _new_path(name: str) -> str:
+    """A file for a new dashboard, whose name no other has on the main branch."""
+    _ask()
+    target = forge.from_env()
+    folder, service = board.dashboards_dir(), forge.forge(target)
+    taken: list[str] = []
+    try:
+        commit = service.main().commit
+        while len(taken) < 20:
+            file = dashboards.file_name(name, taken)
+            path = propose.dashboard_path(file, folder, target.folder)
+            if service.found(path, commit)[0] is None:
+                return path
+            taken.append(file)
+    except (ForgeError, ValueError) as e:
+        log.warning("no proposal of a dashboard: %s", e)
+        raise Refused(_words(e) if isinstance(e, ForgeError) else tr("this file cannot be proposed from here")) from None
+    raise Refused(tr("many dashboards have this name: give it another one"))
+
+
+def ask_dashboard(p: dict[str, Any], close: Callable[[], object], leave: Callable[[], None], *what: Any) -> None:
+    """The dialog that asks why, sends ``what`` (``send_dashboard``), and shows the request. ``close``: back to the editor; ``leave``: out
+    of it, once the change is proposed."""
+    @st.dialog(tr("Propose this dashboard"), width="large", dismissible=False)
+    def dialog() -> None:
+        board.recheck(None)
+        if p["sent"]:
+            done(p)
+            if st.button(tr("Close"), key="yb:propose_close"):
+                leave()
+                st.rerun()
+            return
+        ask_why(p)
+        said, row = st.container(), st.container(horizontal=True)
+        if row.button(tr("Propose"), type="primary", icon=":material/rate_review:", key="yb:propose_send"):
+            try:
+                with said, st.spinner(tr("Sending your proposal…")):
+                    send_dashboard(*what, p)
+            except Refused as e:
+                said.error(tr("Not proposed: {why}. Your changes are still here.", why=e), icon=":material/error:")
+            else:
+                st.rerun()
+        if row.button(tr("Keep editing"), key="yb:propose_keep"):
+            close()
+            st.rerun()
+    dialog()
 
 
 def done(p: Mapping[str, Any]) -> None:

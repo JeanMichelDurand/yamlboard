@@ -1010,20 +1010,20 @@ def _forget() -> None:
     _sign_out()  # a session that went on would be a visit again
 
 
-def recheck(report: Report) -> None:
+def recheck(report: Report | None) -> None:
     """For a fragment, which reruns without ``gate``: rerun the whole page, so that ``gate`` decides, when it would no
     longer give this reader what the page was drawn with (their rights, their values), or when ``report``, as the page
-    was given it, was changed or taken from them. It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
+    was given it, was changed or taken from them (None: a fragment on no report in particular). It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
     if not _unchanged(report):
         st.rerun(scope="app")
 
 
-def _unchanged(report: Report) -> bool:
+def _unchanged(report: Report | None) -> bool:
     if not st.session_state.get(GATED):
         return True
     folder = reports_dir()
     now = _latest(str(folder)) if folder is not None else None
-    return held_rights() is not access.REFUSED and _as_drawn(now) and _still_there(report, now)
+    return held_rights() is not access.REFUSED and _as_drawn(now) and (report is None or _still_there(report, now))
 
 
 def _still_there(report: Report, now: _Folder | None) -> bool:

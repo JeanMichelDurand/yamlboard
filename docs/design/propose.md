@@ -1,7 +1,7 @@
 # Propose a change from the board
 
-Status: accepted, 2026-12-30, for yamlboard 1.16. Built for reports (`forge.py`, `propose.py`, `propose_dialog.py`), not tried on the real
-services. Dashboards come next. How to use it: `docs/how-to/propose.md`.
+Status: accepted, 2026-12-30, for yamlboard 1.16. Built for reports and dashboards (`forge.py`, `propose.py`, `propose_dialog.py`), not tried
+on the real services. How to use it: `docs/how-to/propose.md`.
 
 A person who does not use Git changes a report on the board and presses *Propose*. The board opens a pull request on
 GitHub, or a merge request on GitLab. The team reviews it there, as any change. The board never merges.
@@ -58,13 +58,14 @@ One account for the board, not one per person: these people often have no GitHub
 
 ## What can be proposed
 
-Only the file of a report the board has loaded, found by the board: nobody types a path.
+Only the file of a report or a dashboard the board has loaded, found by the board, or a new file in `dashboards/`: nobody types a path. A
+dashboard names only reports its author may see. The charts of others stay in the file, and the page says how many there are.
 
 | Never | Why |
 |---|---|
 | `access.yml`, `datasources.yml`, `channels.yml`, `board.yml`, `theme.yml` | Who reads, which servers, where messages go |
 | `snippets/` | One changes many reports, some of which the person may not see |
-| Workflow files, `.gitlab-ci.yml`, any other file; a link; a new, renamed or deleted file | They run code, or are not a report |
+| Workflow files, `.gitlab-ci.yml`, any other file; a link; a new report, a renamed or deleted file | They run code, or are not a report |
 
 A report's file can still do harm once merged. The request lists, above the person's words, which of these changed:
 `rights`; `:reader_…` values removed from the SQL; `datasource` or `sources`; the SQL; `alerts` and who gets them; links.

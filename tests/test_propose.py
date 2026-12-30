@@ -23,7 +23,8 @@ def service(request):
 
 @pytest.fixture
 def fake(monkeypatch):
-    made = FakeForge({SALES: (EXAMPLES / "sales.yml").read_bytes()})
+    made = FakeForge({SALES: (EXAMPLES / "sales.yml").read_bytes(),
+                      "bi/reports/dashboards/overview.json": (EXAMPLES / "dashboards" / "overview.json").read_bytes()})
     monkeypatch.setenv(forge.TOKEN, TOKEN)
     yield made
     made.close()
@@ -330,6 +331,26 @@ def test_who_may_propose(page, monkeypatch):
     assert "yb:propose_open" not in keys(page("reader@example.com"))
     monkeypatch.delenv(PROPOSE_VAR)
     assert not {"yb:propose_open", "yb:edit_open", "yb:edit_new"} & keys(page("ana@example.com"))
+
+
+@pytest.mark.parametrize("email", [None, "ana@example.com"])
+def test_a_board_that_proposes_writes_no_file(page, folder, email):
+    """`editing.enabled` opens what writes the reports folder: the editors' *Save*, *New report*, the datasources."""
+    from yamlboard import editing
+
+    files = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    at = page(email)
+    seen = [*at.button]
+    at.switch_page("board_pages/dashboard.py").run()
+    at.button(key="dashboard:propose").click().run()
+    seen += [*at.button]
+    assert not editing.enabled() and "yb:propose_open" in {b.key for b in seen}
+    assert not {"yb:edit_open", "yb:edit_new", "yb:datasources_open", "dashboard:write"} & {b.key for b in seen}
+    assert not [b.key for b in seen if str(b.key).startswith("yb:ds:")]
+    assert not {"Save", "Edit datasources", "Datasources", "New report"} & {b.label for b in seen}
+    assert {p: p.read_bytes() for p in files} == files
+    with pytest.raises(editing.EditError):
+        editing.save("sales.yml", "x", None)
 
 
 def test_a_profile_withdrawn_while_the_dialog_is_open(page, fake, folder, rerun_fragment):

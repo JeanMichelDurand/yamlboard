@@ -7,14 +7,17 @@ What people type is text, never a command: GitLab obeys a line that starts with 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
+from typing import Any
 
-from yamlboard import discover, editing
+from yamlboard import discover, editing, json_edit, kept_dashboards
 from yamlboard.forge import PREFIX
 from yamlboard.names import ACCESS_FILES, BOARD_FILES, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 from yamlboard.schema import Report
@@ -32,31 +35,42 @@ _UNSEEN = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206
 def path_of(report: Report, reports: Path, folder: str) -> str:
     """The report's file in the repository, whose ``folder`` holds the ``reports``. ``ValueError``: it is not to be proposed."""
     rel = Path(report.path).absolute().relative_to(reports.absolute())
-    parts = rel.parts
-    if rel.suffix not in (".yml", ".yaml") or any(p.startswith(".") or p == ".." for p in parts) or parts[0] == SNIPPETS or (
-            len(parts) == 1 and rel.stem in NEVER):
-        raise ValueError(f"{rel}: only reports are proposed")
+    if rel.suffix not in (".yml", ".yaml") or rel.parts[0] == SNIPPETS or (len(rel.parts) == 1 and rel.stem in NEVER):
+        raise ValueError(f"{rel}: only reports and dashboards are proposed")
+    return _path(rel, reports, folder)
+
+
+def dashboard_path(file: str, dashboards: Path, folder: str) -> str:
+    """The same for a dashboard's ``file``, from the ``dashboards`` directory of the reports."""
+    if Path(file).suffix != ".json":
+        raise ValueError(f"{file}: only reports and dashboards are proposed")
+    return _path(Path(dashboards.name, file), dashboards.parent, folder)
+
+
+def _path(rel: Path, reports: Path, folder: str) -> str:
+    if any(p.startswith(".") for p in rel.parts):  # `..` too
+        raise ValueError(f"{rel}: a hidden file, or one of another folder")
     here = reports
-    for part in parts:
+    for part in rel.parts:
         here = here / part
         if here.is_symlink():
             raise ValueError(f"{rel}: a link to another file")
-    return "/".join([*filter(None, [folder]), *parts])
+    return "/".join([*filter(None, [folder]), *rel.parts])
 
 
-def _stem(report: str) -> str:
-    return f"{PREFIX}{discover._slug(report)[:60]}-{hashlib.sha256(report.encode()).hexdigest()[:6]}"
+def _stem(name: str) -> str:
+    return f"{PREFIX}{discover._slug(name)[:60]}-{hashlib.sha256(name.encode()).hexdigest()[:6]}"
 
 
-def branch_for(report: str) -> tuple[str, str]:
-    """A new branch for a proposal on ``report``, and the proposal's number, which the audit trail keeps with the person."""
+def branch_for(name: str) -> tuple[str, str]:
+    """A new branch for a proposal on ``name``, a report's id or a dashboard's file, and the proposal's number, which the audit trail keeps with the person."""
     number = uuid.uuid4().hex[:8]
-    return f"{_stem(report)}-{number}", number
+    return f"{_stem(name)}-{number}", number
 
 
-def is_on(branch: str, report: str) -> bool:
-    """``branch`` is a proposal on ``report``."""
-    return re.fullmatch(rf"{re.escape(_stem(report))}-[0-9a-f]{{8}}", branch) is not None
+def is_on(branch: str, name: str) -> bool:
+    """``branch`` is a proposal on ``name``."""
+    return re.fullmatch(rf"{re.escape(_stem(name))}-[0-9a-f]{{8}}", branch) is not None
 
 
 def plain(text: str, most: int = WHY) -> str:
@@ -104,6 +118,49 @@ def changes(before: Report, after: Report) -> list[str]:
     told = {"rights", "datasource", "sources", "sql", "alerts", "tests", "path", "folder"}
     also = [n for n in type(after).model_fields if n not in told and getattr(before, n) != getattr(after, n)]
     return [text for changed, text in out if changed] + ([f"other keys: {', '.join(f'`{n}`' for n in also)}"] if also else [])
+
+
+def dashboard_changes(before: Mapping[str, Any] | None, after: Mapping[str, Any]) -> list[str]:
+    """What the change does to a dashboard, by its JSON; ``before`` None: a new one."""
+    def cells(doc: Mapping[str, Any]) -> list[str]:
+        return [json.dumps(c, sort_keys=True) for c in doc.get("cells") or []]
+
+    if before is None:
+        return [f"a new dashboard, charts: {len(cells(after))}"]
+    was, now = cells(before), cells(after)
+    new, gone = sum((Counter(now) - Counter(was)).values()), sum((Counter(was) - Counter(now)).values())
+    both = min(new, gone)
+    out = [f"charts {what}: {n}" for what, n in (("changed or replaced", both), ("added", new - both), ("taken out", gone - both)) if n]
+    if not out and was != now:
+        out.append("the order of the charts")
+    keys = [k for k in {**before, **after} if k != "cells" and before.get(k) != after.get(k)]
+    return out + ([f"other keys: {', '.join(f'`{inert(k, 40)}`' for k in keys)}"] if keys else [])
+
+
+def dashboard_text(text: str, shown: str, before: str, hidden: Collection[str | None], fields: Collection[str], places: Collection[int]) -> str:
+    """The file ``text`` with what its author changed: from ``before``, as the page writes the dashboard untouched, to ``shown``. What they
+    were not told of (``places`` of its charts, ``fields``) stays, and so does every line that does not change."""
+    old, was, now = json.loads(text), json.loads(before), json.loads(shown)
+    theirs = [c for i, c in enumerate(old["cells"]) if i not in places]
+    cells = []
+    for cell in now["cells"]:
+        at = next((i for i, c in enumerate(was["cells"]) if c == cell), None)
+        if at is None:
+            cells.append(cell)
+        else:  # untouched: as the file writes it, not as the page does
+            was["cells"].pop(at)
+            cells.append(theirs.pop(at))
+    doc = {k: v for k, v in old.items() if k not in was or k in now}
+    for key in now:
+        if key == "grid":
+            grid = {**(old.get("grid") or {}), **{k: v for k, v in now["grid"].items() if was["grid"].get(k) != v}}
+            if grid:
+                doc["grid"] = grid
+        elif key == "cells":
+            doc["cells"] = cells
+        elif was.get(key) != now[key]:
+            doc[key] = now[key]
+    return json_edit.rewrite(text, json.loads(kept_dashboards.with_hidden(json.dumps(doc), text, hidden, fields, places)))
 
 
 def body(path: str, why: str, name: str, number: str, look: list[str], branch: str, protected: bool, audited: bool) -> str:

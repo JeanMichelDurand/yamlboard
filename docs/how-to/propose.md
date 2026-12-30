@@ -1,6 +1,6 @@
 ---
 title: "Propose a change from the board"
-description: "People change a yamlboard report on its page, and the board opens a pull request on GitHub or a merge request on GitLab: yamlboard run --propose."
+description: "People change a yamlboard report or dashboard on its page, and the board opens a pull request on GitHub or a merge request on GitLab: yamlboard run --propose."
 ---
 
 # Propose a change from the board
@@ -10,11 +10,15 @@ export YAMLBOARD_PROPOSE_TOKEN=...
 yamlboard run reports --propose https://github.com/acme/bi --propose-folder reports
 ```
 
-*Propose a change*, beside a report's title, opens the same dialog as [*Edit*](edit-reports.md). The person changes the report, says why in a
-sentence and presses *Propose*. The board opens a pull request on GitHub, or a merge request on GitLab, and shows its link. Your
+*Propose a change*, beside the title of a report or of a dashboard, opens the same editor as [*Edit*](edit-reports.md). The person makes the change,
+says why in a sentence and presses *Propose*. The board opens a pull request on GitHub, or a merge request on GitLab, and shows its link. Your
 team reviews it there, as any change. The person needs no Git, and no account on the service.
 
 The board never merges, and never writes to the main branch.
+
+On a board with `access.yml`, this is for the people whose profile is `editor` or `admin`. **If you gave these profiles for
+[dashboards](storage.md), they now also let people read the whole file of the reports they may open**, its SQL included, and propose changes to
+it. Without `--propose`, nothing changes for them.
 
 ## Before you start
 
@@ -68,9 +72,16 @@ review, and CI, check the query.
 
 ## What can be proposed
 
-A change to a report that exists. Not a new report, nor a new `id`; not `access.yml`, `datasources.yml`, `channels.yml`, `board.yml`, `theme.yml` or a snippet.
+- A change to a report that exists. Not a new report, nor a new `id`.
+- A change to a dashboard of the `dashboards/` folder, or a new one: *New dashboard*, or *Edit* on a dashboard the board
+  [keeps for you](storage.md), then *Propose* beside *Save*. Its charts can only be of reports this person may open.
 
-The dialog opens the file **as it is on the main branch**, and says so when the board shows another version. If somebody changes the file at the same
+Never `access.yml`, `datasources.yml`, `channels.yml`, `board.yml`, `theme.yml` or a snippet.
+
+When a dashboard has charts of reports that the person may not open, the editor says how many, and nothing else about them. They stay in the
+file, with their filters and colours. Whoever can read the repository sees the whole file, as always.
+
+Only the lines that change are written again, in a dashboard too. The editor opens the file **as it is on the main branch**, and says so when the board shows another version. If somebody changes the file at the same
 time, Git merges the two, or the request shows a conflict: nothing is written over.
 
 ## Review a proposal
@@ -100,7 +111,7 @@ What the person typed stays in the dialog, and they can press *Propose* again: t
 | Message | What to do |
 |---|---|
 | The board's account is refused | The token has expired, or lacks a right. The board's log has the service's answer |
-| The report is not on the main branch under this name | The file was renamed there, or `--propose-folder` is wrong |
+| Its file is not on the main branch under this name | The file was renamed there, or `--propose-folder` is wrong |
 | The version on the main branch cannot be opened from here | It has a mistake, another `id`, or `rights` this person does not have |
 | The service asks to wait | GitHub and GitLab limit how much an account may do |
 | Too many proposals | A board sends 20 an hour, and one person 5. With several replicas, each counts its own |

@@ -55,6 +55,7 @@ from yamlboard import (
     mailing_form,
     mailings,
     maps,
+    propose_dialog,
     report_state,
     report_view,
     settings,
@@ -191,6 +192,15 @@ def start(d: Dashboard | None, kept: Stored | None = None) -> None:
         state["dashboard_msg"] = tr("This dashboard cannot be edited: {why}", why=plain(str(e)))
 
 
+def start_proposal(d: Dashboard) -> None:
+    """Change ``d`` as it is on the repository's main branch, to propose it."""
+    state["dashboard_from"] = choice
+    try:
+        drafts.take_proposal(d)
+    except propose_dialog.Refused as e:
+        state["dashboard_msg"] = tr("No change can be proposed: {why}.", why=e)
+
+
 opened: Dashboard | None = state.get("dashboard_opened")
 draft = None if FRAMED else drafts.current()
 if FRAMED and (named := st.query_params.get("dashboard")) not in by_label:
@@ -207,7 +217,9 @@ with st.sidebar:  # not shown in a frame
     # Whether the draft can be saved: in the storage, or in a file. Else it is downloaded.
     writes = draft is not None and (drafts.keeper(draft) is not None or editing.enabled())
     if draft:
-        st.caption(tr("Editing a dashboard: save it or close it to open another one.") if writes else
+        st.caption(tr("Editing a dashboard: propose it or close it to open another one.") if draft.proposal or (
+                       propose_dialog.enabled() and not writes) else
+                   tr("Editing a dashboard: save it or close it to open another one.") if writes else
                    tr("Editing a dashboard: download it or close it to open another one."))
 
     def listed(o: str) -> str:
@@ -524,6 +536,10 @@ if msg := state.pop("dashboard_msg", None):
 LEFT_OUT = " " + tr("Charts of reports you may not open are not in the file.") if held_rights() is not None else ""
 if dashboard and not draft and not FRAMED:
     changes = stored is None or may(person(), Action.CHANGE, stored.entry)
+    proposes = not stored and choice != UPLOADED and dashboard.file and propose_dialog.enabled()
+    if proposes:
+        tools.button(tr("Propose a change"), icon=":material/rate_review:", key="dashboard:propose", on_click=start_proposal, args=(dashboard,),
+                     help=tr("Change this dashboard and send it for review: nothing changes on the board before it is accepted"))
     tools.button(tr("Edit") if changes else tr("Edit a copy"), icon=":material/edit:", key="dashboard:edit", on_click=start,
                  args=(dashboard, stored), help=tr("Add, move, size and remove its charts, and change what each one shows") if changes
                  else tr("Make a personal dashboard from this one: only its owner or an admin changes the shared one"))
@@ -587,6 +603,11 @@ if stored:
     if draft and left_out:
         st.caption(trn("{n} chart of a report you may not open is not shown here. Saving keeps it.",
                        "{n} charts of reports you may not open are not shown here. Saving keeps them.", left_out))
+if draft and draft.proposal:
+    propose_dialog.about(draft.proposal)
+    if left_out:
+        st.caption(trn("{n} chart you cannot see is not shown here. Your proposal keeps it.",
+                       "{n} charts you cannot see are not shown here. Your proposal keeps them.", left_out))
 if draft and draft.left_out:
     st.caption(trn("{n} chart of the shared dashboard is not in your copy: you may not open its report, or it is gone.",
                    "{n} charts of the shared dashboard are not in your copy: you may not open their reports, or they are gone.",
@@ -808,9 +829,10 @@ if draft:
     init()
     ready = bool(state[P + "layout"])
     # Save comes last: at the right edge, it stays under a click that leaves a text box, whatever the other button is
-    untouched = as_shown() == settings.dumps(dashboards.dump(
+    as_taken = settings.dumps(dashboards.dump(
         dashboard, dashboard.cells, dashboard.columns, dashboard.height, dashboard.settings, dashboard.variables,
         dashboard.colors))
+    untouched = as_shown() == as_taken
     if untouched:
         save_slot.button(tr("Close"), key="dashboard:discard", on_click=forget)
     else:
@@ -818,7 +840,21 @@ if draft:
             st.markdown(tr("Your changes are not saved. The dashboard goes back to what it was."))
             st.button(tr("Yes, discard them"), key="dashboard:discard", on_click=forget, type="primary")
     to_store = drafts.keeper(draft) is not None
-    if writes:
+    if propose_dialog.enabled():
+        if save_slot.button(tr("Propose"), icon=":material/rate_review:", type="primary" if draft.proposal else "secondary",
+                            key="dashboard:propose_open", disabled=not ready or untouched or not state[P + "name"].strip(),
+                            help=tr("Send it for review: nothing changes on the board before it is accepted")):
+            try:
+                state[P + "proposal"] = draft.proposal or state.get(P + "proposal") or propose_dialog.new_dashboard()
+                state[P + "proposing"] = True
+            except propose_dialog.Refused as e:
+                st.error(tr("Not proposed: {why}. Your changes are still here.", why=e), icon=":material/error:")
+        if state.get(P + "proposing"):  # held here: a page that runs again must not close it
+            propose_dialog.ask_dashboard(state[P + "proposal"], lambda: state.pop(P + "proposing", None), forget, as_shown(), as_taken,
+                                         draft.dashboard, hidden, only_theirs | state.get(P + "only_theirs", frozenset()))
+    if draft.proposal:
+        pass  # it goes nowhere else
+    elif writes:
         where = (tr("Writes the dashboard's file, in the reports folder") if not to_store else
                  tr("Everyone who has this shared dashboard sees the change") if stored and stored.entry.shared else
                  tr("Kept in your dashboards: only you see it"))
@@ -829,9 +865,10 @@ if draft:
                                   "application/json", on_click="ignore", type="primary", key="dashboard:write",
                                   icon=":material/download:", disabled=not ready,
                                   help=tr("Download this dashboard") + "." + LEFT_OUT)
-        cannot.info(tr("This board does not write files, so there is no *Save*. Download the dashboard, then put its file in "
-                       "`{folder}/`, in the reports folder, to list it here. Or start the board with `yamlboard run REPORTS "
-                       "--edit`, which saves it.", folder=dashboards_dir().name), icon=":material/download:")
+        if not propose_dialog.enabled():  # there, *Propose* is what to do
+            cannot.info(tr("This board does not write files, so there is no *Save*. Download the dashboard, then put its file in "
+                           "`{folder}/`, in the reports folder, to list it here. Or start the board with `yamlboard run REPORTS "
+                           "--edit`, which saves it.", folder=dashboards_dir().name), icon=":material/download:")
     if why := state.get("dashboard_conflict"):
         with conflict.container(border=True):
             st.warning(tr("Not saved: {why}. Your changes are still here.", why=why), icon=":material/sync_problem:")

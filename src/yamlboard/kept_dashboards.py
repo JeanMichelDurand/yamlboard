@@ -99,13 +99,13 @@ def _of(measure: str) -> str:
     return f"{charts.MEASURE}:{measure}"
 
 
-def with_hidden(text: str, before: str, hidden: Collection[str], fields: Collection[str] = ()) -> str:
+def with_hidden(text: str, before: str, hidden: Collection[str], fields: Collection[str] = (), places: Collection[int] | None = None) -> str:
     """The document ``text`` to save over ``before``, with what ``without`` left out of it for its author: each chart where
     it was as far as the grid still goes, the filters and colours on ``fields``. Nobody removes what they do not know is
-    there."""
+    there. ``places``: where these charts are, for a file, whose charts may name their report in a view file."""
     doc, old = json.loads(text), json.loads(before)
     for i, cell in enumerate(old["cells"]):
-        if isinstance(cell, dict) and cell.get("report") in hidden:
+        if i in places if places is not None else isinstance(cell, dict) and cell.get("report") in hidden:
             doc["cells"].insert(i, cell)
     now = {v["field"] for v in doc.get("variables") or []}
     if back := [v for v in old.get("variables") or [] if v["field"] in fields and v["field"] not in now]:
