@@ -1,0 +1,122 @@
+# Enabled foreign keys that no usable btree index serves: its first columns must be the key's, in any order. A bitmap index
+# does not count: it does not avoid the lock on the child table.
+id: ora_fk_without_index
+title: Foreign keys without an index
+description: Deleting a parent row, or changing its key, reads the whole child table for each of these, and can lock it
+rights: [dba]
+sql: |
+  with app as (select /*+ materialize */ u.username from dba_users u where u.oracle_maintained = 'N'),
+  -- each list of the dictionary is read once: joined as they are, 1,500 keys took 19 s
+  cons as (
+    select /*+ materialize */ k.owner, k.constraint_name, k.constraint_type, k.table_name, k.r_owner, k.r_constraint_name,
+      k.delete_rule, k.status
+    from dba_constraints k where k.owner in (select username from app) and k.constraint_type in ('P', 'U', 'R')
+  ),
+  key_cols as (
+    select /*+ materialize */ k.owner, k.constraint_name, k.table_name, c.column_name, c.position,
+      count(*) over (partition by k.owner, k.constraint_name) as n
+    from cons k
+    join dba_cons_columns c on c.owner = k.owner and c.constraint_name = k.constraint_name
+    where k.constraint_type = 'R' and k.status = 'ENABLED' and k.table_name not like 'BIN$%'
+  ),
+  keys as (
+    select /*+ materialize */ k.owner, k.constraint_name, k.table_name, k.r_owner, k.r_constraint_name, k.delete_rule,
+      listagg(c.column_name, ', ' on overflow truncate) within group (order by c.position) as key_columns
+    from cons k join key_cols c on c.owner = k.owner and c.constraint_name = k.constraint_name
+    group by k.owner, k.constraint_name, k.table_name, k.r_owner, k.r_constraint_name, k.delete_rule
+  ),
+  idx as (
+    select /*+ materialize */ i.owner, i.index_name, i.status, i.visibility from dba_indexes i
+    where i.table_owner in (select username from app) and i.index_type not like '%BITMAP%'
+      and i.index_type not in ('LOB', 'DOMAIN')
+  ),
+  idx_cols as (
+    select /*+ materialize */ c.index_owner, c.index_name, c.table_owner, c.table_name, c.column_name, c.column_position
+    from dba_ind_columns c where c.table_owner in (select username from app)
+  ),
+  tabs as (
+    select /*+ materialize */ t.owner, t.table_name, t.blocks, t.num_rows, t.last_analyzed from dba_tables t
+    where t.owner in (select username from app)
+  ),
+  mods as (
+    select /*+ materialize */ m.table_owner, m.table_name, m.deletes, m.updates from dba_tab_modifications m
+    where m.partition_name is null and m.table_owner in (select username from app)
+  ),
+  bad_parts as (
+    select /*+ materialize */ p.index_owner, p.index_name from dba_ind_partitions p where p.status = 'UNUSABLE'
+    union
+    select p.index_owner, p.index_name from dba_ind_subpartitions p where p.status = 'UNUSABLE'
+  ),
+  matches as (
+    select k.owner, k.constraint_name, k.n, i.index_name,
+      sum(case when ic.column_position <= k.n then 1 else 0 end) as leading_columns,
+      max(case when ic.column_position = 1 then 1 else 0 end) as has_first,
+      max(case when i.status = 'UNUSABLE' or b.index_name is not null then 1 else 0 end) as unusable,
+      max(case when i.visibility = 'INVISIBLE' then 1 else 0 end) as invisible
+    from key_cols k
+    join idx_cols ic on ic.table_owner = k.owner and ic.table_name = k.table_name and ic.column_name = k.column_name
+    join idx i on i.owner = ic.index_owner and i.index_name = ic.index_name
+    left join bad_parts b on b.index_owner = i.owner and b.index_name = i.index_name
+    group by k.owner, k.constraint_name, k.n, i.owner, i.index_name
+  ),
+  served as (
+    select m.owner, m.constraint_name,
+      max(case when m.leading_columns = m.n and m.unusable = 0 and m.invisible = 0 then 1 else 0 end) as ok,
+      max(case when m.leading_columns = m.n and m.unusable = 1 then 1 else 0 end) as unusable_only,
+      max(case when m.leading_columns = m.n and m.unusable = 0 then 1 else 0 end) as invisible_only,
+      max(case when m.has_first = 1 and m.unusable = 0 then 1 else 0 end) as some_columns
+    from matches m
+    group by m.owner, m.constraint_name
+  )
+  select k.owner || '.' || k.table_name as table_name,
+    k.constraint_name as foreign_key,
+    k.key_columns,
+    p.owner || '.' || p.table_name as parent_table,
+    case when s.invisible_only = 1 then 'Its index is invisible' when s.unusable_only = 1 then 'Its index is unusable'
+         when s.some_columns = 1 then 'Index on some of its columns' else 'No index' end as finding,
+    lower(k.delete_rule) as on_delete,
+    round(t.blocks * ts.block_size / 1048576, 1) as table_mb,
+    t.num_rows as table_rows,
+    t.last_analyzed as last_analyzed_at,
+    row_number() over (order by t.blocks desc nulls last, k.owner, k.constraint_name) as size_rank,
+    m.deletes as parent_rows_deleted,
+    m.updates as parent_rows_updated,
+    'create index ... on ' || k.owner || '.' || k.table_name || ' (' || k.key_columns || ') online' as index_to_consider
+  from keys k
+  left join served s on s.owner = k.owner and s.constraint_name = k.constraint_name
+  left join cons p on p.owner = k.r_owner and p.constraint_name = k.r_constraint_name
+  left join tabs t on t.owner = k.owner and t.table_name = k.table_name
+  left join (select max(d.block_size) as block_size from dba_tablespaces d where d.contents = 'PERMANENT' and d.tablespace_name = 'SYSTEM') ts
+    on 1 = 1
+  left join mods m on m.table_owner = p.owner and m.table_name = p.table_name
+  where nvl(s.ok, 0) = 0
+result_columns:
+  - {name: table_name, label: Table, filterable: true, groupable: true}
+  - {name: foreign_key, label: Foreign key, filterable: true, groupable: true}
+  - {name: key_columns, label: Columns}
+  - {name: finding, label: Finding, filterable: true, groupable: true,
+     colors: {No index: "#c02800", Its index is unusable: "#eb6834", Its index is invisible: "#eda100",
+              Index on some of its columns: "#2a78d6"}}
+  - {name: parent_table, label: Parent table, filterable: true, groupable: true}
+  - {name: on_delete, label: On delete, filterable: true, groupable: true}
+  - {name: table_mb, label: Table size (MB), type: number, filterable: true, measures: [max]}
+  - {name: table_rows, label: Table rows (estimate), type: integer, filterable: true, measures: [max]}
+  - {name: last_analyzed_at, label: Table's last statistics (server's time), type: timestamp}
+  - {name: parent_rows_deleted, label: Parent rows deleted since its last statistics, type: integer, filterable: true, measures: [max]}
+  - {name: parent_rows_updated, label: Parent rows updated since its last statistics, type: integer, filterable: true, measures: [max]}
+  - {name: size_rank, label: Rank by size, type: integer, filterable: true, measures: []}
+  - {name: index_to_consider, label: Index to consider}
+view:
+  rows: [foreign_key]
+  columns: [finding]
+  measures: [{field: table_mb, aggregation: max}]
+  chart: bar-stacked
+  filters:
+    - {field: size_rank, op: between, values: [1, 25]}   # the 25 largest; remove it to see all
+readme: |
+  <p>Without the index, a delete of a parent row (or a change of its key) reads the whole child table and, on
+  Oracle 19c, locks it for that time. It waits for everybody who is writing to the child, and new writers wait for it: a common
+  cause of blocked sessions. (Oracle 23.26, where this pack was tested, waited only for the child rows not yet committed.) If parent rows are never deleted and their
+  key never changes, you may not need the index.</p>
+  <p>Sizes and rows are those of the table's last statistics; empty when it has none. The last column is a statement to review and
+  to name, not to run as it is.</p>

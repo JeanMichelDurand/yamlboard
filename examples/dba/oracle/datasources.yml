@@ -1,0 +1,3 @@
+# Your database, read with the account that setup.sql creates. In a container database, name the service of the
+# pluggable database to follow: the views then show that one.
+default: "oracle+oracledb://yamlboard_dba:${DBA_ORA_PASSWORD}@db.internal:1521/?service_name=ORCLPDB1"
