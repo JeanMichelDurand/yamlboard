@@ -15,7 +15,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 # into a failure: a CI job whose service is not wired must not go green on skips.
 DB_URLS = {"postgres": "YAMLBOARD_TEST_PG_URL", "mariadb": "YAMLBOARD_TEST_MARIADB_URL",
            "oracle": "YAMLBOARD_TEST_ORACLE_URL", "snowflake": "YAMLBOARD_TEST_SNOWFLAKE_URL",
-           "timescale": "YAMLBOARD_TEST_TIMESCALE_URL"}
+           "timescale": "YAMLBOARD_TEST_TIMESCALE_URL",
+           "replicas": "YAMLBOARD_TEST_REPLICAS_URL"}  # not a database: two boards and a proxy, tests/test_replicas.py
 # ``@pytest.mark.browser``: the test drives a browser with Playwright, and runs only when this names one (chromium,
 # firefox, webkit). ``browser`` in YAMLBOARD_TEST_REQUIRE does as for a database.
 BROWSER = "YAMLBOARD_TEST_BROWSER"

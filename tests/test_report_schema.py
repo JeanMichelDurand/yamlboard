@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED = ROOT / "docs" / "schema" / "report.json"
 REPORTS = sorted(
     f for pattern in ("*.yml", "*.yaml") for f in (ROOT / "examples").rglob(pattern)
-    if isinstance(d := yaml.safe_load(f.read_text(encoding="utf-8")), dict) and "sql" in d
+    for d in yaml.safe_load_all(f.read_text(encoding="utf-8"))      # examples/kubernetes: several documents in a file
+    if isinstance(d, dict) and "sql" in d
 )
 
 

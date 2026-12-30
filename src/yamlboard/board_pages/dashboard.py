@@ -475,7 +475,7 @@ def arrange() -> None:
     cards = [dashboard_editor.Card(str(c.key), title_of(c), kind_of(c, r) if (r := cell_report(c)) else "", c.width,
                                    c.height, note=twin(r) if r else "") for c in layout()]
     offered = [dashboard_editor.Card(f"report:{r.id}", r.title, r.view.chart.value if r.view.rows else "", note=twin(r))
-               for r in sorted(ws.reports.values(), key=lambda r: r.title.casefold()) if r.active]
+               for r in sorted(ws.reports.values(), key=lambda r: (bool(r.deprecated), r.title.casefold())) if r.active]
     picked = state.get(P + "selected")
     given = dashboard_editor.Layout(state[P + "columns"], tuple(cards), state[P + "height"],
                                     None if picked is None else str(picked))
@@ -746,6 +746,8 @@ def frame(cell: Cell) -> Pending | None:
     filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
     text.caption(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x))
     icons = header.container(horizontal=True, width="content", gap="small")
+    if report.deprecated:
+        icons.badge("deprecated", icon=":material/warning:", color="orange", help=report.deprecation)
     if plan.skipped:
         icons.badge(f"{len(plan.skipped)} skipped", icon=":material/warning:", color="orange",
                     help="Skipped, the report no longer allows it:\n" + "\n".join(f"- {s}" for s in plan.skipped))

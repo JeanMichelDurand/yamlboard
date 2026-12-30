@@ -220,4 +220,4 @@ table lock, nine foreign keys, eight indexes, a table with 90 % of its rows dele
 view, each next to healthy ones that must not be reported. The same tests pass on an 18c database that is not a container.
 There, with `control_management_pack_access` at `NONE`, every base report worked too. From the root of the container, on 18c,
 21c and 23, every report opened. Not tested: 19c itself, a cluster, a backup (the RMAN report was
-only seen empty), a transaction left in doubt, a real load. The automatic tests of yamlboard run on 23 only.
+only seen empty), a transaction left in doubt, a real load. The automatic tests of yamlboard run on 18c and 23.

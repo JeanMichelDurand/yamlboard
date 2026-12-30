@@ -969,6 +969,10 @@ class Report(_Model):
     id: str = F(description="The report's identifier: dashboards and saved views name it")
     title: str = F(description="Its name in the sidebar and on its page")
     description: str = F("", description="A line under the title")
+    owner: str = F("", description="Who answers for the report, shown under its title to every reader who sees it")
+    tags: tuple[str, ...] = F((), description="Words to find it by: the sidebar filters the reports on them, any case")
+    deprecated: bool | str = F(False, description="`true`, or a text saying what to use instead: the report shows a "
+                                                  "warning and goes last in the list. It still opens")
     folder: str = ""  # the sub-directory of the reports directory it was read from, set by load_reports
     path: str = ""  # the file it was read from, as load_reports found it: CI annotations point there
     active: bool = F(True, validation_alias=AliasChoices("active", "actif"), description="`false` hides the report")
@@ -1004,6 +1008,21 @@ class Report(_Model):
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
     filename: str | None = None
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """Trimmed, each once whatever its case."""
+        if not all(tags := [t.strip() for t in value]):
+            raise ValueError("a tag is empty")
+        return tuple({t.casefold(): t for t in reversed(tags)}[k] for k in dict.fromkeys(t.casefold() for t in tags))
+
+    @field_validator("deprecated", mode="before")
+    @classmethod
+    def _deprecated(cls, value: Any) -> bool | str:
+        if not isinstance(value, bool | str):
+            raise ValueError("true, false, or a text saying what to use instead")  # noqa: TRY004 — pydantic's
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("cache", mode="before")
     @classmethod
@@ -1159,6 +1178,13 @@ class Report(_Model):
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+    @property
+    def deprecation(self) -> str:
+        """What a deprecated report says of itself; empty when it is not."""
+        if not self.deprecated:
+            return ""
+        return "This report is deprecated." + (f" {self.deprecated}" if isinstance(self.deprecated, str) else "")
 
     @property
     def name(self) -> str:

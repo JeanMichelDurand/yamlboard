@@ -45,6 +45,15 @@ create a table `yb_orders` in the URL's schema: give them a scratch schema. Thos
 further, on a throwaway server only: they create a database or a schema and the user `yamlboard_dba`, and on Oracle sign in as
 SYS with the URL's password.
 
+The `replicas` tests need two containers of the image behind a proxy, and `YAMLBOARD_TEST_REPLICAS_URL`; CI runs them in a job of
+their own, which also checks `examples/kubernetes` against Kubernetes' schemas:
+
+```bash
+docker build -t yamlboard:test .
+docker compose -f tests/replicas/compose.yml up -d --wait
+YAMLBOARD_TEST_REPLICAS_URL=http://127.0.0.1:8600 uv run pytest tests/test_replicas.py
+```
+
 ## These docs
 
 ```bash
