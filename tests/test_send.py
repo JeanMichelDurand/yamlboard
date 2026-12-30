@@ -379,7 +379,7 @@ def test_an_address_that_passes_during_the_run_gets_nothing(world, smtp, monkeyp
 
     monkeypatch.setattr(send_cmd.Run, "turn", late)
     assert world.send() == 3 and "ben@example.com" not in to(smtp)
-    assert "another account signed in with this address" in capsys.readouterr().err
+    assert "stopped being theirs" in capsys.readouterr().err
 
 
 @pg

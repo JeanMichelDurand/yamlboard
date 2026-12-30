@@ -259,7 +259,7 @@ class Run:
         elif self.notes and not self.mailings.wanted(m, email):
             return True  # stopped while the queries ran, or taken over by another run
         elif not self.still_theirs(email, who):
-            self.left(m, email, "another account signed in with this address while the queries ran")
+            self.left(m, email, "this address stopped being theirs while the queries ran")
         elif not self.recorded(m, who, message):
             return False
         self.deal(m, email)
