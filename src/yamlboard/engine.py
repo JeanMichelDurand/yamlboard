@@ -125,6 +125,10 @@ EXCEL_SCHEME = "excel"
 _PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql")
 
 
+# When the rows of an engine were read, for one that holds a copy of them (``sources``): seconds since the epoch.
+_READ_AT: weakref.WeakKeyDictionary[Engine, float] = weakref.WeakKeyDictionary()
+
+
 class Abandoned(Exception):
     """The page that asked for a statement is gone (a rerun): it is dropped before it starts."""
 
@@ -643,12 +647,25 @@ def execute(engine: Engine, statement: Statement,
     return result, run_id
 
 
+def read_at(engine: Engine, when: float) -> None:
+    """The rows ``engine`` holds were read from their databases at ``when``: what ``run`` says of its results."""
+    _READ_AT[engine] = when
+
+
 def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     """Run a statement (``execute``). Timestamps come back in UTC, and the run's id in the result's
-    ``attrs["run_id"]``, so that a run on screen can be found in the log."""
-    df, run_id = execute(engine, statement,
-                         lambda con, sql, binds: times.to_utc(pd.read_sql(sql, con, params=binds)))
+    ``attrs["run_id"]``, so that a run on screen can be found in the log. ``attrs["read_at"]``: when the
+    database was asked, in seconds since the epoch, which a result kept in a cache keeps."""
+    asked = 0.0
+
+    def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pd.DataFrame:
+        nonlocal asked
+        asked = time.time()  # not before: a statement may wait for another one
+        return times.to_utc(pd.read_sql(sql, con, params=binds))
+
+    df, run_id = execute(engine, statement, read)
     df.attrs["run_id"] = run_id
+    df.attrs["read_at"] = _READ_AT.get(engine, asked)
     return df
 
 

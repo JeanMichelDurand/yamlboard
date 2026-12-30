@@ -726,6 +726,8 @@ class Pending:
     dashboard: str  # its label, for the run log
     width: int = charts.LEGEND_WIDTH  # pixels its legend may take (see ``charts.fit_legend``)
     key: int = 0  # the cell's, which names its map across reruns
+    line: DeltaGenerator | None = None  # the caption under its title, which reads ``said``
+    said: str = ""
 
 
 def frame(cell: Cell) -> Pending | None:
@@ -755,7 +757,9 @@ def frame(cell: Cell) -> Pending | None:
     day = times.frozen()
     period = f"{plan.period} to {day}" if plan.period in {v[0] for v in times.PERIODS.values()} and day else plan.period
     filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
-    text.caption(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x))
+    said = " · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered) if x)
+    line = text.empty()  # written again with when its rows were read, once they are there (``draw``)
+    line.caption(said)
     icons = header.container(horizontal=True, width="content", gap="small")
     if report.deprecated:
         icons.badge("deprecated", icon=":material/warning:", color="orange", help=report.deprecation)
@@ -777,7 +781,7 @@ def frame(cell: Cell) -> Pending | None:
     slot.container(height=cell.height, border=False).caption(":material/hourglass_top: Running query…")
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
     return Pending(slot, report, plan, params, q.place(report, ws.url(report), params), cell.height, dashboard.label,
-                   cell_px, cell.key)
+                   cell_px, cell.key, line, said)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event) -> tuple[pd.DataFrame, dict]:
@@ -896,6 +900,8 @@ def draw(p: Pending, future: Future) -> tuple[str, list[str]] | None:
     except DB_ERRORS as e:
         db_error(e)
         return None
+    if p.line is not None and (read := times.as_of(df.attrs.get("read_at"))):
+        p.line.caption(f"{p.said} · {read}")
     if plan.mode == "Map":
         draw_map(p, df, spans)
         return None

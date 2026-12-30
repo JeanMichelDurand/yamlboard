@@ -391,7 +391,7 @@ def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
     at.selectbox(key=chart + "row").set_value("region").run()
     at.multiselect(key=chart + "measures").set_value(["count"]).run()
     assert not at.exception and not at.error and len(charts_of(at)) == 2
-    assert "Row count by Region · Last year" in [c.value for c in at.caption]  # the preview
+    assert any(c.value.startswith("Row count by Region · Last year · as of ") for c in at.caption)  # the preview
     at.text_input(key=prefix + "name").set_value(" ").run()
     at.button(key="dashboard:write").click().run()
     assert any("give the dashboard a name" in m.value for m in [*at.error, *at.warning, *at.info])
@@ -910,7 +910,7 @@ def test_a_dashboard_draws_a_graph_and_says_when_nobody_waits(board, chains, mon
     assert not board.exception and not board.error and not board.main.warning
     drawn = board.get("graphviz_chart")
     assert len(drawn) == 1 and drawn[0].proto.spec.count("->") == 3   # the third cell shows its number, as before
-    assert "Max of n by link" in [c.value for c in board.caption]
+    assert any(x.startswith("Max of n by link · as of ") for x in [c.value for c in board.caption])
     assert sum("No links to show" in m.value for m in board.markdown) == 1 and len(board.metric) == 1
 
 

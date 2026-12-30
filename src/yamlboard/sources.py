@@ -52,6 +52,7 @@ from yamlboard.engine import (
     execute,
     expand_env,
     limit_statements,
+    read_at,
     redact,
 )
 from yamlboard.query import ApiQuery, Joined, Place, SourceQuery, Statement
@@ -116,6 +117,7 @@ def engine_at(place: Place) -> Engine:
         # Not dropped half way when the page is gone: a rerun of the page asks for the same rows.
         with abandoned_when(threading.Event()):
             engine, load.size = _load(place)
+        read_at(engine, load.began)
         load.asked = time.time()
         load.until = max((slot + 1) * seconds, load.asked + SERVES)
         load.engine = engine

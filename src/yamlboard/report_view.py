@@ -604,6 +604,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         header = slot.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
         text = header.container(gap=None)
         text.markdown(f"**{heading}**")
+        subtitle = " · ".join(x for x in (subtitle, times.as_of(df.attrs.get("read_at"))) if x)
         if subtitle:
             text.caption(subtitle)
         icons = header.container(horizontal=True, width="content", gap="small", vertical_alignment="center")
