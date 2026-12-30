@@ -40,8 +40,9 @@ KEEP_VAR = "YAMLBOARD_STORE_KEEP"
 CONNECT = 3  # seconds, for each address the host name has (libpq's rule)
 STATEMENT = 2  # seconds, counted by the server
 TRANSACTION = 4.0  # seconds, counted here: a server that accepted the connection and went silent counts nothing
-MIGRATION = 60  # seconds for `STATEMENT`, while replicas wait for the one that migrates; as much for `TRANSACTION`
+MIGRATION = 60  # seconds for `STATEMENT`, while replicas wait for the one that migrates; `MARGIN` more for `TRANSACTION`
 HEAVY = 20  # seconds for a statement that deletes one person, who may have kept a lot
+MARGIN = 3  # seconds a transaction has beyond a long statement: the server's limit then speaks first, and says why
 RETRY = 30.0  # seconds without a try after a failure, which each click would otherwise pay
 CHECK = 60.0  # seconds between two looks at the tables' version: another replica may have upgraded them
 PURGE_BATCH = 500  # people a transaction; fewer after one that took too long
@@ -82,6 +83,8 @@ def parse(url: str) -> URL:
         raise StoreSetup(f"the storage is a PostgreSQL database (postgresql+psycopg://…), not {parsed.drivername}")
     if "@" in (parsed.host or ""):  # the end of a password, which an error would quote
         raise StoreSetup("an @ in the user name or the password must be written %40")
+    if "@" in (parsed.database or ""):  # the same, after a / in the user name
+        raise StoreSetup("an @ or a / in the user name or the password must be written %40 or %2F")
     return parsed.set(drivername="postgresql+psycopg")
 
 
@@ -97,6 +100,7 @@ def _engine(url: URL) -> Engine:
             url, hide_parameters=True, isolation_level="READ COMMITTED", pool_size=5, max_overflow=5,
             pool_timeout=CONNECT, pool_recycle=300, connect_args={
                 "connect_timeout": CONNECT, "application_name": "yamlboard-store", "keepalives_idle": 60,
+                "client_encoding": "utf8",  # whatever the server or the address says: names and documents are any text
                 "prepare_threshold": None})  # no prepared statement: a pooler may hand each transaction to another
     except ModuleNotFoundError:
         raise StoreSetup('PostgreSQL\'s driver is missing: pip install "yamlboard[postgres]"') from None
@@ -253,12 +257,12 @@ class PostgresStore:
                 log.warning("the storage refused what it was given: %s", type(e.orig).__name__)
                 raise Refused("This cannot be kept.") from None
             state = getattr(e.orig, "sqlstate", None)
-            if state in ("57014", "40P01"):  # it took too long, or a deadlock: about this one, not the server
+            if state in ("57014", "55P03", "40P01"):  # it took or waited too long, or a deadlock: about this one, not the server
                 log.warning("the storage gave up one operation: %s", self._text(e))
-                raise (Busy if state == "57014" else _Crossed)("The board's storage is busy: try again.") from None
+                raise (_Crossed if state == "40P01" else Busy)("The board's storage is busy: try again.") from None
             if state == "42501":  # the grants of docs/how-to/storage.md
-                self._down(f"{self._text(e)}: this database user needs SELECT, INSERT, UPDATE and DELETE on every "
-                           "yamlboard_ table")
+                self._down(f"{self._text(e)}: the board's database user needs SELECT, INSERT, UPDATE and DELETE on every "
+                           "yamlboard_ table, and `yamlboard store upgrade` and `downgrade` need the tables' owner")
             problem: BaseException = e
         except (SQLAlchemyError, OSError, self._engine.dialect.loaded_dbapi.Error) as e:  # the driver's own: while
             # SQLAlchemy opens a connection
@@ -334,8 +338,9 @@ class PostgresStore:
             with self._transaction(statement, whole) as conn:
                 yield conn
 
-    def _prepare(self) -> None:
-        """The tables are there, in a version this code can use. One thread looks: were the server silent, each of the
+    def _prepare(self, wait: float = STATEMENT) -> None:
+        """The tables are there, in a version this code can use; ``wait`` seconds at most for another replica that
+        upgrades them. One thread looks: were the server silent, each of the
         others would wait for it in turn."""
         if self._ready():
             return
@@ -344,7 +349,7 @@ class PostgresStore:
         try:
             with self._failures():  # they find the pause the first one's failure starts
                 if not self._ready():
-                    self._look()
+                    self._look(wait)
         finally:
             self._preparing.release()
 
@@ -352,12 +357,12 @@ class PostgresStore:
         with self._lock:
             return self._checked is not None and time.monotonic() - self._checked < CHECK
 
-    def _look(self) -> None:
+    def _look(self, wait: float) -> None:
         with self._transaction() as conn:
             now = store_schema.installed(conn)
         if now.version < store_schema.LATEST:
             try:
-                now = self._upgrade()[1]
+                now = self._upgrade(wait)[1]
             except DBAPIError as e:
                 if getattr(e.orig, "sqlstate", None) != "42501":  # insufficient_privilege
                     raise
@@ -370,8 +375,9 @@ class PostgresStore:
         with self._lock:
             self._checked = time.monotonic()
 
-    def _upgrade(self) -> tuple[list[int], store_schema.Installed]:
-        with self._transaction(MIGRATION, MIGRATION) as conn:
+    def _upgrade(self, wait: float = MIGRATION) -> tuple[list[int], store_schema.Installed]:
+        with self._transaction(MIGRATION, MIGRATION + MARGIN) as conn:
+            conn.execute(text("SELECT set_config('lock_timeout', :ms, true)"), {"ms": str(int(wait * 1000))})
             done = store_schema.upgrade(conn)
             now = store_schema.installed(conn)
         if done:
@@ -382,7 +388,7 @@ class PostgresStore:
     def prepare(self) -> None:
         """Connect, and make or upgrade the tables; ``Unavailable`` says why it cannot."""
         with self._failures():
-            self._prepare()
+            self._prepare(MIGRATION)
 
     def installed(self) -> store_schema.Installed:
         with self._failures(), self._transaction() as conn:
@@ -404,7 +410,7 @@ class PostgresStore:
             return self._upgrade()[0]
 
     def downgrade(self, to: int) -> list[int]:
-        with self._failures(), self._transaction(MIGRATION, MIGRATION) as conn:
+        with self._failures(), self._transaction(MIGRATION, MIGRATION + MARGIN) as conn:
             return store_schema.downgrade(conn, to)
 
     # --- people
@@ -427,7 +433,7 @@ class PostgresStore:
                 if me.stale:
                     conn.execute(text("UPDATE yamlboard_people SET last_seen = now() WHERE id = :id"), {"id": me.id})
                 return me.id
-        raise Unavailable("a person's row keeps being deleted")
+        raise Busy("The board's storage is busy: try again.")
 
     @_again
     def visit(self, who: Person) -> None:
@@ -461,7 +467,7 @@ class PostgresStore:
     def forget(self, who: Person, shared_too: bool = False) -> None:
         if not _reads(who):
             return
-        with self._work(HEAVY, HEAVY) as conn:
+        with self._work(HEAVY, HEAVY + MARGIN) as conn:
             ids = conn.execute(text("SELECT id FROM yamlboard_people WHERE issuer = :iss AND subject = :sub "
                                     "FOR UPDATE"), _of(who)).scalars().all()
             self._delete(conn, ids, shared_too)
@@ -539,11 +545,13 @@ class PostgresStore:
     def _purge_if_due(self) -> int | None:
         """``purge``, unless a replica did it, or started to, in the last 24 hours (None). Somebody just opened the
         board: when nobody had for longer than people are kept, their days count from now, or this visit would delete
-        everyone else before they could come back."""
+        everyone else before they could come back. Not at each such gap, or a board opened that seldom would keep them
+        for ever. A date in the future, from a clock since set right, counts as today."""
         try:
             with self._failures():
                 with self._transaction() as conn:
-                    conn.execute(text(f"UPDATE yamlboard_schema SET used_at = now(), back_at = CASE WHEN used_at < {_CUT} "
+                    conn.execute(text(f"UPDATE yamlboard_schema SET used_at = now(), back_at = CASE WHEN back_at > now() OR (used_at < "
+                                      f"{_CUT} AND coalesce(back_at < now() - make_interval(days => 2 * :days), true)) "
                                       "THEN now() ELSE back_at END"), {"days": self.keep_days})
                 with self._transaction() as conn:
                     if not conn.execute(text("SELECT pg_try_advisory_xact_lock(:lock)"),
@@ -582,7 +590,7 @@ class PostgresStore:
                 if new:
                     conn.execute(text("DELETE FROM yamlboard_report_states WHERE person_id = :me AND report_id IN ("
                                       "SELECT report_id FROM yamlboard_report_states WHERE person_id = :me ORDER BY "
-                                      "updated_at DESC, report_id = :report DESC OFFSET :kept)"),
+                                      "report_id = :report DESC, updated_at DESC OFFSET :kept)"),
                                  {"me": me, "report": report, "kept": store.MAX_STATES})
 
     # --- dashboards

@@ -1,0 +1,23 @@
+{
+  "yamlboard_dashboard": 1,
+  "name": "PostgreSQL server",
+  "description": "The first three charts show this moment. The others show counters since their last reset, or estimates from each table's last analyze. No history.",
+  "grid": {
+    "columns": 4,
+    "height": 220
+  },
+  "cells": [
+    {"report": "pg_sessions", "title": "Sessions now", "view": {"chart": "bar", "row": "activity", "column": null, "measures": ["count"], "filters": [{"field": "backend_type", "op": "in", "values": ["client backend"]}]}},
+    {"report": "pg_locks", "title": "Blocked now: longest wait", "view": {"chart": "bar", "row": "blocker_session", "column": null, "measures": ["max_waited_seconds"]}},
+    {"report": "pg_long_transactions", "title": "Longest transactions now", "view": {"chart": "bar", "row": "holder", "column": null, "measures": ["max_open_seconds"], "filters": [{"field": "age_rank", "op": "between", "values": [1, 5]}]}},
+    {"report": "pg_statements", "title": "Execution time (not CPU)", "view": {"chart": "bar", "row": "statement", "column": null, "measures": ["sum_total_seconds"], "filters": [{"field": "time_rank", "op": "between", "values": [1, 5]}]}},
+    {"report": "pg_fk_without_index", "title": "Foreign keys, no index", "view": {"chart": "bar", "row": "foreign_key", "column": null, "measures": ["max_table_mb"], "filters": [{"field": "size_rank", "op": "between", "values": [1, 5]}]}},
+    {"report": "pg_indexes", "title": "Indexes to look at", "view": {"chart": "bar", "row": "finding", "column": null, "measures": ["count"], "filters": [{"field": "finding", "op": "not_in", "values": ["Nothing found"]}]}},
+    {"report": "pg_vacuum", "title": "Dead rows", "view": {"chart": "bar", "row": "table_name", "column": null, "measures": ["sum_dead_rows"], "filters": [{"field": "dead_rank", "op": "between", "values": [1, 5]}]}},
+    {"report": "pg_bloat_estimate", "title": "Wasted space (estimate)", "view": {"chart": "bar", "row": "table_name", "column": null, "measures": ["sum_wasted_mb"], "filters": [{"field": "waste_rank", "op": "between", "values": [1, 5]}]}},
+    {"report": "pg_stale_statistics", "title": "Rows changed since analyze", "view": {"chart": "bar", "row": "table_name", "column": null, "measures": ["sum_changed_rows"], "filters": [{"field": "change_rank", "op": "between", "values": [1, 5]}]}},
+    {"report": "pg_databases", "title": "Database sizes", "view": {"chart": "bar", "row": "database_name", "column": null, "measures": ["sum_size_mb"]}},
+    {"report": "pg_databases", "title": "Cache hit ratio", "view": {"chart": "bar", "row": "database_name", "column": null, "measures": ["min_cache_hit_percent"]}},
+    {"report": "pg_wraparound", "title": "Wraparound, by database", "view": {"chart": "bar", "row": "object_name", "column": null, "measures": ["max_percent_of_limit"], "filters": [{"field": "kind", "op": "in", "values": ["Database"]}]}}
+  ]
+}

@@ -22,7 +22,7 @@ yamlboard run reports
 ```
 
 `--store URL` does the same as the variable. `${STORE_PASSWORD}` is read from the environment, so that no password shows
-in the list of processes. In a password, write `@` as `%40`, and `%` as `%25`.
+in the list of processes. In a password, write `@` as `%40`, `/` as `%2F`, and `%` as `%25`.
 
 It needs:
 
@@ -52,9 +52,10 @@ yamlboard store downgrade --to N          # says what it would delete; --yes doe
     grant select, insert, update, delete on all tables in schema public to board;
     ```
 
+    The storage says so when a right is missing.
+
 - **Going back to an older yamlboard**: stop the board, run `yamlboard store downgrade --to N` with the newer version,
   then install the older one. `--to 0` deletes every table.
-    The storage says so when a right is missing.
 
 - `yamlboard store` exits with 0 when done, 1 when the database does not answer or refuses, 2 for a mistake in the
   command, or when `--yes` is missing.
@@ -95,7 +96,8 @@ Never stored: a report's SQL or its results, a password or a token, a person's r
   once a day; `yamlboard store purge` does it now, and takes the same option. **As the board does not record visits
   yet, nothing starts the daily purge in this version.**
 - **After a long stop**: when nobody opened the board for longer than this time, the days count again from the first
-  visit. Nobody is deleted before they had as long to come back, by `yamlboard store purge` either, which says so.
+  visit. Nobody is deleted before they had as long to come back, by `yamlboard store purge` either, which says so. This happens once in twice that time at most: on a board opened less
+  often than that, people are deleted all the same.
 - **On request**: `yamlboard store forget --email ADDRESS` lists who was last seen with this address, and deletes them
   with `--yes`. `--shared-too` deletes the dashboards they shared as well.
 - Not covered: your database's backups, and the [run log](run-log.md), which names who ran what.

@@ -1,0 +1,3 @@
+# Your server, read with the account that setup.sql creates. The lists of tables and indexes cover the database named
+# at the end of the address: add an entry, and a copy of the folder, for each database you follow.
+default: "postgresql+psycopg://yamlboard_dba:${DBA_PG_PASSWORD}@db.internal:5432/postgres?connect_timeout=5"

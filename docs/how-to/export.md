@@ -21,6 +21,13 @@ with every value bound, the parameters coerced and checked by the report's `rule
 - A range parameter you leave out takes the period the board opens on (for example the last 7 days, ending now).
 - Excel files have one sheet named after the view, and timestamps as UTC without a zone. CSV timestamps are ISO 8601
   in UTC. The extension must match `--format` (`.csv`, `.xlsx`).
+- No text runs as a formula in an Excel file: it is written as text, unchanged. A CSV file cannot say so: there, a
+  text that starts with `=`, `+`, `-`, `@`, a tab or a line break gets an apostrophe in front (`'=1+1`), unless it is
+  a signed number or a phone number. So does a formula after a `;`, a tab or a line break inside a text, where some
+  spreadsheets start another cell. A program that reads the file sees that apostrophe. For data you do
+  not trust, prefer Excel files: how a CSV file is cut into cells depends on the program that opens it.
+- The tables of `yamlboard dev` and of yamlboard lite's *Query* and *File* pages have a CSV button of their own, which
+  writes the values as they are: these pages are for whoever writes the reports.
 - The file is written whole under a temporary name, then renamed: a reader never sees half of one. A failed run
   leaves the file of the last good run where it was, so let the scheduler's exit code, not the file, say whether
   today's run worked.
@@ -28,6 +35,7 @@ with every value bound, the parameters coerced and checked by the report's `rule
 - Nothing is printed on success. A failure prints one line on stderr (never the SQL), and the run is logged in
   `yamlboard-export.log` of the [log directory](run-log.md); its lines name the report, the view and `reader=export`
   in their text. `yamlboard log` reads the board's log, so search the export log with `grep`.
+  With `--log-dir -` the log goes to [standard output](run-log.md#in-a-container-standard-output-only), success included.
 
 ## Access
 

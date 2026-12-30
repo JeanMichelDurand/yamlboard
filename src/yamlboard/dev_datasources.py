@@ -16,9 +16,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import duckdb
 import yaml
 from sqlalchemy import make_url
 
+from yamlboard import refs
 from yamlboard.discover import _UNQUOTES_DATABASE, _sqlite_url
 from yamlboard.engine import (
     _ENV,
@@ -140,16 +142,20 @@ def absolute(url: str) -> str:
 def _parts(url: str) -> tuple[Any, dict[str, str]]:
     """What tells one connection from another, without its passwords nor how DuckDB opens the file; and its MotherDuck
     token when its value is known, as it says whose account it is."""
-    full = _ENV.sub(lambda m: os.environ.get(m.group(1), f"ybvar{m.group(1)}"), absolute(url))
+    full = refs.expand(absolute(url), value=lambda name: refs.get(name, "ybvar" + re.sub(r"\W", "_", name)))
     try:
         u = make_url(full)
     except Exception:  # noqa: BLE001 — unparsable (a ${PORT} that is not set): compared as written
         return url, {}
     database = u.database
     if database and u.get_backend_name() in ("duckdb", "sqlite", "excel") and not database.startswith((":", "file:", "md:")):
-        # The file it opens: the system follows a link before the ``..`` after it, where SQLAlchemy has already taken
-        # that ``..`` out of a plain SQLite path, as text.
-        database = os.path.abspath(database) if u.get_backend_name() == "sqlite" else os.path.realpath(database)
+        # The file it opens. The system follows a link before the ``..`` after it, where SQLAlchemy, for a plain SQLite
+        # path, and DuckDB 2 take ``lnk/..`` out as text.
+        kind = u.get_backend_name()
+        if kind == "sqlite" or (kind == "duckdb" and int(duckdb.__version__.split(".")[0]) >= 2):
+            database = os.path.abspath(database)
+        if kind != "sqlite":
+            database = os.path.realpath(database)
     query, tokens = [], {}
     for key, value in sorted(u.query.items()):
         if key.lower() == "motherduck_token":
