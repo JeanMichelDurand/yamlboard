@@ -26,6 +26,7 @@ CHANGED = "changed"  # the report no longer allows it
 GONE = "gone"  # the report is gone, or is not one they may see: nothing more is said of it
 UNREAD = "unread"  # its figures could not be read: a database that is down
 ABSENT = "absent"  # its person's rights are not known, or they cannot be written to
+PASSED = "passed"  # another account signed in with their address after them: nothing goes to it until they sign in again
 LASTING = (CHANGED, GONE)  # it will not pass by itself: its person is written to, once
 
 

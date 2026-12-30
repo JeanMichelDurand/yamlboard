@@ -22,7 +22,7 @@ from tests.test_send import (  # noqa: F401 — fixtures
     to,
     world,
 )
-from yamlboard import alerts, board, reader_alerts, times
+from yamlboard import alerts, board, reader_alerts, reader_alerts_run, times
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.engine import Workspace
@@ -170,11 +170,28 @@ def test_an_address_that_passed_to_someone_else_gets_nothing(mine, world, smtp, 
     mine.kept.add(new, "sales", "New", doc())
     assert mine.run() == 0 and [(m["To"], m["Subject"]) for m in smtp.sent] == [("dan@example.com", "New")]
     assert "another account" in capsys.readouterr().out
-    assert [a.unchecked.kind for a in mine.kept.mine(dan)] == [reader_alerts.ABSENT] and not mine.kept.mine(new)[0].unchecked
+    assert [a.unchecked.kind for a in mine.kept.mine(dan)] == [reader_alerts.PASSED] and not mine.kept.mine(new)[0].unchecked
+    world.store.forget(new)  # the newcomer deletes what is kept of them: the address is still not Dan's
+    assert mine.run() == 0 and len(smtp.sent) == 1
     world.now = now + timedelta(minutes=1)
     world.sign_in(person("dan", "g-all"))  # he is the last to sign in with it: his again
     assert mine.run() == 0 and smtp.sent[1]["Subject"] == "Dan's" and "South: 8100" in body(smtp.sent[1])
-    assert mine.kept.mine(new)[0].unchecked and not mine.kept.mine(dan)[0].unchecked
+    assert not mine.kept.mine(dan)[0].unchecked
+
+
+@pg
+def test_an_address_that_passes_while_the_checks_run_gets_nothing(mine, world, smtp, monkeypatch, capsys):  # noqa: F811
+    dan = world.sign_in(person("dan", "g-all"))
+    mine.kept.add(dan, "mine", "Dan's", doc())
+    send = reader_alerts_run.Run.send
+
+    def late(run, due):
+        world.now += timedelta(minutes=1)
+        world.sign_in(person("dan2") | {"email": "dan@example.com"})
+        send(run, due)
+
+    monkeypatch.setattr(reader_alerts_run.Run, "send", late)
+    assert mine.run() == 0 and not smtp.sent and "another account" in capsys.readouterr().out
 
 
 def change(world, id, **more) -> str:  # noqa: F811
