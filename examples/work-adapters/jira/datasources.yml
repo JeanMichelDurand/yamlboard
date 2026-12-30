@@ -1,0 +1,10 @@
+# Jira Cloud: the address of your site, the email of an account that only reads, and an API token of that account.
+jira:
+  api: https://example.atlassian.net
+  auth: {type: basic, user: "${JIRA_EMAIL}", password: "${JIRA_TOKEN}"}
+  cache: 1h
+# Jira Data Center: its own address, and a personal access token. Write this in place of the lines above:
+# jira:
+#   api: https://jira.example.com
+#   auth: {type: bearer, token: "${JIRA_TOKEN}"}
+#   cache: 1h

@@ -1,0 +1,46 @@
+# What is read from Jira, once for all the reports, through its REST API and never its database. NEVER RUN ON A REAL JIRA: see
+# docs/how-to/work-pack.md. Three things to write here: your projects in `jql`, Cloud or Data Center in `path` and `paging`, and the
+# numbers of your custom fields, twice each: in the list `fields` of the query, and in the `fields` below it.
+issues:
+  datasource: jira
+  request:
+    path: /rest/api/2/search/jql          # Data Center: /rest/api/2/search
+    query:
+      jql: project in (WEB, SUP) AND (statusCategory != Done OR updated >= -180d) ORDER BY created ASC, key ASC
+      fields: summary,status,project,issuetype,priority,assignee,reporter,created,resolutiondate,duedate,timeoriginalestimate,timespent,parent,customfield_10001,customfield_10015,customfield_99999
+      expand: changelog
+      maxResults: 100                     # Data Center: delete this line, `paging` sends it
+    records: issues
+    paging: {type: cursor, cursor: nextPageToken, param: nextPageToken}
+    # Data Center: paging: {type: offset, offset: startAt, limit: maxResults, size: 100, total: total}
+    fields:
+      id: id
+      key: key
+      title: fields.summary
+      status: fields.status.name
+      status_category: fields.status.statusCategory.key      # new, indeterminate or done, whatever the language
+      project: fields.project.name
+      type: fields.issuetype.name
+      priority: fields.priority.name
+      assignee: fields.assignee.displayName
+      reporter: fields.reporter.displayName
+      created: fields.created             # a text: Jira writes +0100, which only jira_time.sql reads
+      resolved: fields.resolutiondate
+      due: {path: fields.duedate, type: date}
+      estimate_seconds: {path: fields.timeoriginalestimate, type: integer}
+      spent_seconds: {path: fields.timespent, type: integer}
+      parent: fields.parent.id
+      team: fields.customfield_10001.name                    # "Team" on many Cloud sites
+      start: {path: fields.customfield_10015, type: date}    # "Start date" on many Cloud sites
+      # "Time to first response", of Jira Service Management: write its number in place of 99999
+      first_response_ms: {path: fields.customfield_99999.completedCycles.0.stopTime.epochMillis, type: integer}
+      histories: {path: changelog.histories, type: string}   # a list, as JSON
+      histories_total: {path: changelog.total, type: integer}
+statuses:                     # the group of each status, for the history, which has their numbers only
+  datasource: jira
+  request:
+    path: /rest/api/2/status
+    fields:
+      id: id
+      name: name
+      category: statusCategory.key

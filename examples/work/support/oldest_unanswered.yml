@@ -1,11 +1,14 @@
 id: support_unanswered
 title: Oldest without an answer
-description: Open tickets that nobody has answered yet, the oldest first
+description: "Open tickets that nobody has answered yet, the oldest first. Those whose tool cannot tell are in Open, answer not known"
 sources: shared
 sql: |
+  with t as (
+    select *, count(*) filter (first_answered is not null or first_answer = 'Answered') over (partition by project) > 0 as has_answers
+    from ({{ snippet('work') }}) w
+  )
   select key, title, project, team, type, priority, assignee, created, date_diff('hour', created, now_utc) as waiting_hours
-  from (select *, count(first_answered) over (partition by project) > 0 as has_answers from ({{ snippet('work') }}) w) t
-  where is_open and first_answered is null and has_answers
+  from t where is_open and first_answered is null and first_answer is null and has_answers
   order by created
 result_columns:
   - {name: key, label: Ticket, filterable: true, groupable: true}
@@ -19,6 +22,7 @@ result_columns:
   - {name: priority, label: Priority, filterable: true, groupable: true}
 view: {chart: bar, rows: [key], measures: [{field: waiting_hours, aggregation: max}], sort_by_value: true}
 readme: |
-  <p>Needs <code>first_answered</code>: a project where no ticket has one is left out, as its tool does not say. The assignee is
+  <p>Needs <code>first_answered</code>: a project where no ticket has one is left out, as its tool does not say. The open
+  tickets of which nobody can tell whether they had an answer are left out too: <i>Open, answer not known</i> lists them. The assignee is
   shown so that somebody answers. To leave names out, delete the line of <code>assignee</code> in <code>result_columns</code>, and the
   column in <code>sql</code>.</p>

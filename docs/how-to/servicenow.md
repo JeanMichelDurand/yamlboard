@@ -84,6 +84,8 @@ To put the hours of a time log beside the tickets, add the database as a second 
 does, and [joining datasources](join-datasources.md) explains it. `yamlboard check` runs the report and shows what it
 warns about.
 
+For thirteen ready-made reports on incidents, see the [project and support pack](work-pack.md#servicenow).
+
 ## Paging
 
 - `sysparm_limit` is the number of rows of a page, [10,000 by default][limit]; `sysparm_offset` is the number to skip.

@@ -33,7 +33,7 @@ view:
   rows: [priority]
   measures: [{field: resolution_median, aggregation: max}, {field: resolution_p90, aggregation: max}]
 readme: |
-  <p>P90 is the 90th percentile: nine tickets in ten took less. The first answer needs <code>first_answered</code>: without it, its columns are empty. A ticket not answered, or not
+  <p>P90 is the 90th percentile: nine tickets in ten took less. The first answer needs <code>first_answered</code>: without it, its columns are empty. A ticket not answered, answered at a date that the tool does not give, or not
   resolved, is in neither figure: read them with <i>Oldest without an answer</i>. Hours are calendar hours: nights and
   weekends count.</p>
   <p>The figures are worked out for each project and priority. Medians cannot be added or averaged: with several projects,

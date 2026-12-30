@@ -1,0 +1,9 @@
+# An account of its own, that only reads, with its time zone set to GMT: docs/how-to/servicenow.md says how, and why.
+servicenow:
+  api: https://example.service-now.com
+  auth:
+    type: oauth2
+    token_url: https://example.service-now.com/oauth_token.do
+    client_id: ${SERVICENOW_CLIENT_ID}
+    client_secret: ${SERVICENOW_CLIENT_SECRET}
+  cache: 1h
