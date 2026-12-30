@@ -24,17 +24,19 @@ With the [GitHub CLI](https://cli.github.com), signed in (`gh auth login`):
 ```bash
 gh release download vX.Y.Z --repo JeanMichelDurand/yamlboard --pattern 'yamlboard-linux-x86_64*'
 gh attestation verify yamlboard-linux-x86_64 --repo JeanMichelDurand/yamlboard \
-  --signer-workflow JeanMichelDurand/yamlboard/.github/workflows/release.yml
+  --signer-workflow JeanMichelDurand/yamlboard/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
 ```
 
 The command fails, with an exit code other than 0, when the file was changed or comes from elsewhere. `--signer-workflow`
-also refuses a file attested by another workflow of the repository. The same command checks a wheel downloaded from
-PyPI:
+also refuses a file attested by another workflow of the repository, and `--source-ref` one built from another version
+or branch. The same command checks a wheel downloaded from PyPI:
 
 ```bash
 pip download yamlboard==X.Y.Z --no-deps
 gh attestation verify yamlboard-X.Y.Z-py3-none-any.whl --repo JeanMichelDurand/yamlboard \
-  --signer-workflow JeanMichelDurand/yamlboard/.github/workflows/release.yml
+  --signer-workflow JeanMichelDurand/yamlboard/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
 ```
 
 ## PyPI's attestation
@@ -56,7 +58,8 @@ A tag can be moved to another image, a digest cannot. Read the digest, check it,
 ```bash
 docker buildx imagetools inspect ghcr.io/jeanmicheldurand/yamlboard:X.Y.Z     # its "Digest: sha256:..." line
 gh attestation verify oci://ghcr.io/jeanmicheldurand/yamlboard@sha256:... --repo JeanMichelDurand/yamlboard \
-  --signer-workflow JeanMichelDurand/yamlboard/.github/workflows/release.yml
+  --signer-workflow JeanMichelDurand/yamlboard/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
 docker pull ghcr.io/jeanmicheldurand/yamlboard@sha256:...
 ```
 

@@ -6,11 +6,13 @@ name: release
 # What a company checks before installing (docs/how-to/verify-release.md): each file has its list of components (SBOM,
 # CycloneDX; SPDX for the image) and a signed build provenance (GitHub's attestations); PyPI's own attestations are
 # made by its publishing action. Whatever can fail runs before something is published, or does not stop the release:
-# PyPI and the image cannot be published twice.
+# a version goes to PyPI and to ghcr.io once, and a rerun leaves it there as it is.
 on:
   push:
     tags: ["v*.*.*"]   # v1.5.0 and the like, not a floating v1
-  workflow_dispatch:            # for a tag pushed before this workflow existed (Actions → release → Run)
+  # For a tag pushed before this workflow existed (Actions → release → Run). Otherwise rerun the tag's own run, or pick
+  # the tag in "Use workflow from": the signed provenance names the commit the workflow was started on.
+  workflow_dispatch:
     inputs:
       tag:
         description: "Existing tag to release, e.g. v0.1.0"
@@ -40,6 +42,10 @@ jobs:
         run: |
           version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           test "v$version" = "$TAG" || { echo "tag $TAG, but pyproject.toml says $version"; exit 1; }
+      - name: a run started by hand from elsewhere signs a provenance that names another commit
+        if: github.event_name == 'workflow_dispatch' && github.ref_name != env.TAG
+        run: |
+          echo "::warning::started on $GITHUB_REF, not on $TAG: gh attestation verify --source-ref refs/tags/$TAG will refuse these files"
 
   # The sdist and the wheel, built once: what the GitHub release holds and what goes to PyPI are the same files.
   build:
@@ -91,6 +97,7 @@ jobs:
           - os: windows-latest
             asset: yamlboard-windows-x86_64.exe
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30             # it takes 4 (v1.10.0); the release and PyPI wait for it, up to 6 hours by default
     defaults:
       run:
         shell: bash
@@ -141,7 +148,7 @@ jobs:
         if: steps.spec.outputs.present
         continue-on-error: true
         run: |
-          built=$(python -c "import sys; print(sys.executable)")   # before another environment exists
+          built=$(python -c "import sys; sys.stdout.write(sys.executable)")   # no line end: on Windows, it holds a \r
           python -m venv "$RUNNER_TEMP/cyclonedx"
           bin="$RUNNER_TEMP/cyclonedx/bin"
           [ -d "$bin" ] || bin="$RUNNER_TEMP/cyclonedx/Scripts"
@@ -279,8 +286,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: push
+      # A tag can be pushed again: without this, a rerun for a failed executable would put another image under the
+      # version already out, whose digest people may have checked. To publish it again, delete that version first.
+      - id: published
+        name: is this version already in the registry
         if: steps.tags.outputs.present
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:${TAG#v}" > /dev/null; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$IMAGE:${TAG#v} is already published: left as it is"
+          fi
+      - id: push
+        if: steps.tags.outputs.present && !steps.published.outputs.yes
         uses: docker/build-push-action@v7
         with:
           context: .
