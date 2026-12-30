@@ -24,6 +24,7 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError
 from pydantic import Field as F
 
+from yamlboard import yaml_text
 from yamlboard.engine import _ENV, expand_env
 
 _KEYS = ("operations", "url", "people", "dashboards", "channels")
@@ -310,7 +311,9 @@ def load(path: str | Path) -> Channels:
     if not path.exists():
         return Channels()
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yaml_text.load(path.read_text(encoding="utf-8")) or {}
+    except UnicodeDecodeError as e:
+        raise ChannelError(f"{path}: cannot be read: {yaml_text.unread(e)}") from None
     except yaml.YAMLError as e:
         raise ChannelError(f"{path}: invalid YAML: {e}") from e
     entries = data.get("channels", {}) if isinstance(data, dict) else None

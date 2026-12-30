@@ -15,6 +15,7 @@ from typing import Any
 
 import yaml
 
+from yamlboard import yaml_text
 from yamlboard.discover import to_yaml, with_section
 
 Path = tuple[Any, ...]  # the keys and the list positions that lead to a value
@@ -58,7 +59,7 @@ _NONE = object()  # no such key
 
 
 def _load(text: str) -> dict[Any, Any]:
-    doc = yaml.safe_load(text)
+    doc = yaml_text.load(text)
     if doc is None:
         return {}
     if not isinstance(doc, dict):

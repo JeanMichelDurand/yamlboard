@@ -12,7 +12,7 @@ from typing import Any
 import pandas as pd
 import yaml
 
-from yamlboard import charts, discover
+from yamlboard import charts, discover, yaml_text
 from yamlboard import query as q
 from yamlboard.charts import chart_name, measure_label
 from yamlboard.i18n import mark, tr, trn
@@ -37,7 +37,7 @@ Doc = dict[str, Any]
 def load(text: str) -> Doc | None:
     """The YAML's mapping; None: it is not one."""
     try:
-        doc = yaml.safe_load(text)
+        doc = yaml_text.load(text)
     except yaml.YAMLError:
         return None
     return doc if isinstance(doc, dict) else None

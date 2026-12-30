@@ -30,7 +30,7 @@ from pydantic import (
 from pydantic import Field as F
 from pydantic_core import CoreSchema, core_schema
 
-from yamlboard import rest, times
+from yamlboard import rest, times, yaml_text
 from yamlboard import snippets as sn
 from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
@@ -1560,7 +1560,7 @@ def is_theme(path: Path) -> bool:
     """Whether a ``theme.yml`` is the board's theme, and not a report of that name, which yamlboard 1.10 and before read:
     a report has its query."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml_text.load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return True  # theme.load says what is wrong
     return not (isinstance(data, dict) and "sql" in data)
@@ -1634,11 +1634,11 @@ def shared_sources(shared: sn.Shared) -> dict[str, SourceDef]:
 def _shared_text(path: Path) -> Any:
     """What the YAML of ``snippets/sources.yml`` holds."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        return yaml_text.load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as e:
         raise SharedSourcesError(f"{path}: invalid YAML: {e}") from e
     except (UnicodeDecodeError, IsADirectoryError, PermissionError) as e:
-        raise SharedSourcesError(f"{path}: cannot be read: {e}") from e
+        raise SharedSourcesError(f"{path}: cannot be read: {yaml_text.unread(e)}") from None
 
 
 def _is_report(data: Any) -> bool:
@@ -1660,7 +1660,7 @@ def _sql_line(text: str, line: int, *keys: str) -> int | None:
 def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snippet] | None = None) -> Report:
     """A report from YAML text; ``source`` names it in error messages, ``shared`` are the snippets of its folder."""
     try:
-        data = yaml.safe_load(text)
+        data = yaml_text.load(text)
     except yaml.YAMLError as e:
         raise ReportError(f"{source}: invalid YAML: {e}") from e
     if not isinstance(data, dict):
@@ -1688,8 +1688,8 @@ def read_report(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except OSError as e:
         raise ReportError(f"{path}: cannot be read: {e.strerror or e}") from e
-    except UnicodeDecodeError as e:
-        raise ReportError(f"{path}: cannot be read as UTF-8: {e}") from e
+    except UnicodeDecodeError:
+        raise ReportError(f"{path}: cannot be read as UTF-8") from None
 
 
 def load_report(path: str | Path, root: str | Path | None = None) -> Report:

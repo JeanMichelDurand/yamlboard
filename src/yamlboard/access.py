@@ -54,9 +54,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from yamlboard import yaml_text
 from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, ACCESS_FILES
 from yamlboard.store import Profile
@@ -198,7 +198,7 @@ class Embed(BaseModel):
         for origin in v:
             m = _ORIGIN.fullmatch(origin)
             if not m or (m["scheme"] == "http" and m["host"] not in ("localhost", "127.0.0.1")):
-                raise ValueError(f"{origin!r}: a site such as https://portal.example.com, in lower case, without a path or a "
+                raise ValueError("each is a site such as https://portal.example.com, in lower case, without a path or a "
                                  "`*` (http:// for localhost only)")
         return v
 
@@ -379,9 +379,14 @@ def load(folder: str | Path | None) -> Access | None:
     if not os.path.isfile(path):
         raise AccessError(f"{path}: not a file. Without its rules every report would show: put the file there, or remove it")
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml_text.load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise AccessError(f"{path}: expected a mapping")
         return Access.model_validate(data)
-    except (yaml.YAMLError, ValidationError, OSError, UnicodeDecodeError) as e:
-        raise AccessError(f"{path}: {e}") from e
+    except yaml_text.BadYaml as e:
+        raise AccessError(f"{path}: invalid YAML: {e}") from e
+    except (OSError, UnicodeDecodeError) as e:
+        raise AccessError(f"{path}: cannot be read: {yaml_text.unread(e)}") from None
+    except ValidationError as e:
+        why = yaml_text.refused(e)
+    raise AccessError(f"{path}: {why}")  # out of the except: pydantic's error holds the values

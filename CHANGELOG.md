@@ -15,6 +15,7 @@
   what writes. Tested on ArangoDB 3.11 and 3.12; not on a cluster. See `docs/how-to/arangodb.md`.
 
 ### Fixed
+- The error of a YAML file that is not valid gives the reason and the line, in one sentence.
 - A dashboard's chart, on the board and in an email, left partial periods out (`hide_partial`) without saying so: it now says
   how many groups are hidden. The Dashboards page also says when a chart's empty cells are too many to be drawn.
 - Two KPI cards whose measures have the same label had the same title, on the board and in an emailed dashboard: each now has

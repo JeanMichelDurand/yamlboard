@@ -422,5 +422,5 @@ def test_the_places_of_a_value_are_still_converted(sql):
 
 def test_a_yaml_value_that_yaml_cannot_build_is_an_error_not_a_traceback(tmp_path):
     from yamlboard.import_cmd import ImportFileError, _document
-    with pytest.raises(ImportFileError, match=r"not JSON or YAML \(AttributeError\)"):
+    with pytest.raises(ImportFileError, match=r"not JSON or YAML: a value does not fit its type"):
         _document(tmp_path / "cards.yaml", "a: !!timestamp abc\n")
