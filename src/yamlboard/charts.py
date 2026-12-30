@@ -843,6 +843,9 @@ def _split_combo(df: pd.DataFrame, kind: ChartType, report: Report, x: str, meas
     beside = max(widths) * len(widths) <= legend_width
     stroke_legend = alt.Legend(orient="top" if beside else "bottom", title=None, symbolType="stroke", symbolStrokeWidth=3,
                                columns=max(1, int(legend_width // max(widths))), labelLimit=int(legend_width / 3) + 12)
+    if not beside:  # rows of their own: as many as leave each name whole
+        widest = max(len(v) * LABEL_PX for v in names.values()) + SWATCH_PX
+        stroke_legend.columns, stroke_legend.labelLimit = max(1, int(legend_width // widest)), int(legend_width) - SWATCH_PX
     scale = alt.Scale(domain=list(hues), range=list(hues.values()))
     category = _x(data, report, x, x_grain, banded, alt.Y if across else alt.X, order)
     # The split measure's axis first: what is drawn later lies over it, and its columns would hide the lines.
