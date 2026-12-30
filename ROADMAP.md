@@ -160,20 +160,18 @@ report pack is built first, because it is part of the proof:
 
 ## 1.12: security, governance and sharing
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| ServiceNow and Jira adapters of the project and support pack | The reports exist; Jira's database cannot be relied on, its API can | P1 | M |
-| Audit trail: sign-ins, refusals, reports read and exported, as JSON lines | A security team feeds it to its own tools | P1 | M |
-| Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L |
-| Theming: logo and colours | Company branding | P2 | S |
-| Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
-| A split and a second measure on one chart: the first measure split by a field, as stacked columns, the others as lines of the total, on a second scale if wanted | Today a second measure drops the split | P1 | M |
-| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
-| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
-| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
-| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
-| Prometheus metrics, which Datadog's Agent also reads | Watch yamlboard with the tools that watch everything else | P2 | M |
-| Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| ServiceNow and Jira adapters of the project and support pack | The reports exist; Jira's database cannot be relied on, its API can | P1 | M | Merged; tested on made-up answers, never on a real instance |
+| Audit trail: sign-ins, refusals, reports read and exported, as JSON lines | A security team feeds it to its own tools | P1 | M | Merged |
+| Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L | Merged; the audit says what is left, no screen reader was used |
+| Theming: logo and colours | Company branding | P2 | S | Merged |
+| A split and a second measure on one chart: the first measure split by a field, as stacked columns, the others as lines of the total, on a second scale if wanted | Today a second measure drops the split | P1 | M | Merged; not tried on Oracle and Snowflake |
+| User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M | Merged; PostgreSQL, Oracle and DuckDB |
+| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L | Merged; not tried with a real mail provider |
+| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L | Merged; not tried with a real mail provider |
+| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S | Merged; never posted to a real Slack or Teams |
+| Prometheus metrics, which Datadog's Agent also reads | Watch yamlboard with the tools that watch everything else | P2 | M | Merged |
 
 - A shared dashboard, or an alert a reader sets, is computed with the rights of the person who receives it. If that cannot be done, it is not
   sent.
@@ -194,6 +192,8 @@ report pack is built first, because it is part of the proof:
 | Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
+| Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
+| Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
 
 - The instructions for assistants are one text, in the open `SKILL.md` format, which yamlboard copies to where each tool looks
   for it: nobody maintains six versions. The guides for people stay the reference, and the instructions link to them.

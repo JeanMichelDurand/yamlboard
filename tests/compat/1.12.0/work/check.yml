@@ -1,0 +1,80 @@
+# For whoever writes or changes snippets/: is the model right? Not a report for readers: delete it, or give it `rights`, once
+# the pack is in use. `yamlboard test` fails while a line is Wrong. See docs/how-to/work-pack-adapter.md.
+id: work_check
+title: Check of the model
+description: What snippets/ makes of your tool's data. Correct what is Wrong, look at what says Look
+sources: shared
+sql: |
+  with t as (select *, cast(now() at time zone 'UTC' as timestamp) as now_utc from ({{ snippet('tickets') }}) x),
+  c as (select * from ({{ snippet('status_changes') }}) x),
+  l as (select * from ({{ snippet('time_logged') }}) x),
+  p as (select * from ({{ snippet('people') }}) x),
+  n as (select count(*) as tickets from t),
+  ended as (select ticket_id, max(changed_at) as at_last from c where to_group = 'Done' group by ticket_id),
+  checks as (
+    select 1 as step, 'Tickets' as what, tickets as found, case when tickets = 0 then 'Wrong' else 'Info' end as verdict,
+           'Compare with the count your tool shows, for the same projects' as meaning from n
+    union all
+    select 1, 'Tickets given twice', count(*) - count(distinct id), 'Wrong', 'A join gives several rows for a ticket' from t
+    union all
+    select 1, 'Tickets with an empty required column', count(*), 'Wrong', 'id, key, title, created, status and status_group are required'
+    from t where id is null or key is null or title is null or created is null or status is null or status_group is null
+    union all
+    select 2, 'Status "' || coalesce(status, '') || '" read as ' || coalesce(status_group, 'nothing'), count(*), 'Info', 'Is it the right group?'
+    from t group by status, status_group
+    union all
+    select 2, 'Tickets in another group than the three', count(*), 'Wrong', 'Write To do, In progress or Done, exactly'
+    from t where status_group not in ('To do', 'In progress', 'Done')
+    union all
+    select 2, 'Done without a date, or a date without being done', count(*), 'Wrong', 'resolved is filled when the group is Done, and only then'
+    from t where (status_group = 'Done') <> (resolved is not null)
+    union all
+    select 3, 'Created in the future', count(*), 'Wrong', 'The times are not in UTC' from t where created > now_utc + to_minutes(5)
+    union all
+    select 3, 'Hours since the last ticket was created', coalesce(date_diff('second', max(created), max(now_utc)) // 3600, 0), 'Info',
+           'Longer than you know it to be, by a whole number of hours: the times are not in UTC' from t
+    union all
+    select 3, 'Resolved or answered before it was created', count(*), 'Wrong', 'Two columns in two time zones, or a wrong column'
+    from t where resolved < created or first_answered < created
+    union all
+    select 4, 'Tickets with ' || name, filled, 'Info', 'None: see what the reports do without it'
+    from (unpivot (select count(project) as project, count(team) as team, count(type) as type, count(priority) as priority,
+                          count(assignee) as assignee, count(start) as start, count(due) as due, count(first_answered) as first_answered,
+                          count(estimate_hours) as estimate_hours, count(spent_hours) as spent_hours from t)
+          on columns(*) into name name value filled) u
+    union all
+    select 4, 'Priority "' || priority || '" without a target', count(*), 'Look', 'Add it to targets.sql, unless it has none'
+    from t where priority is not null and priority not in (select priority from ({{ snippet('targets') }}) g) group by priority
+    union all
+    select 5, 'Changes of status', count(*), 'Info', 'None: no cycle time, no reopened ticket' from c
+    union all
+    select 5, 'Changes to or from another group than the three', count(*), 'Wrong', 'Write To do, In progress or Done, exactly'
+    from c where to_group is null or to_group not in ('To do', 'In progress', 'Done') or from_group not in ('To do', 'In progress', 'Done')
+    union all
+    select 5, 'Done, but its changes end more than a day apart', count(*), 'Look', 'The history and resolved do not tell the same: two time zones, or a history that is not whole'
+    from t join ended e on e.ticket_id = t.id where t.status_group = 'Done' and abs(date_diff('hour', e.at_last, t.resolved)) > 24
+    union all
+    select 5, 'Done, with a history that never says so', count(*), 'Look', 'The history is not whole, or a status is missing from its groups'
+    from t where status_group = 'Done' and id in (select ticket_id from c) and id not in (select ticket_id from ended)
+    union all
+    select 6, 'Entries of the time log', count(*), 'Info', 'None: the total of each ticket is used, if it has one' from l
+    union all
+    select 6, 'Entries of more than 24 hours', count(*), 'Look', 'Several days in one entry, or minutes taken for hours?' from l where hours > 24
+    union all
+    select 6, 'Entries on a ticket that is not here', count(*), 'Look', 'Older than the window, or another id: compare ticket_id with id'
+    from l where ticket_id not in (select id from t)
+    union all
+    select 6, 'People given twice', count(*) - count(distinct person), 'Wrong', 'Their tickets would count twice: one row a person' from p
+  )
+  select step, what, found, case when found = 0 and verdict in ('Wrong', 'Look') and what <> 'Tickets' then 'OK' else verdict end as verdict, meaning
+  from checks order by step, what
+result_columns:
+  - {name: step, label: Step, type: integer, filterable: true, groupable: true, measures: []}
+  - {name: what, label: Check, filterable: true}
+  - {name: found, label: Found, type: integer, measures: []}
+  - {name: verdict, label: Verdict, filterable: true, groupable: true, colors: {OK: "#1BAF7A", Info: "#2A78D6", Look: "#EDA100", Wrong: "#C02800"}}
+  - {name: meaning, label: What it means, filterable: true}
+view: {chart: bar-stacked, rows: [step], columns: [verdict], measures: [{field: "*", aggregation: count}]}
+tests:
+  - name: nothing is wrong in the model
+    expression: verdict <> 'Wrong'

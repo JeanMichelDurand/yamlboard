@@ -1,6 +1,6 @@
 # Alerts
 
-Status: accepted, 2026-12-24, for 1.8. The 1.8 part is built: [how to use it](../how-to/alerts.md). The other part, planned for 1.12, is not.
+Status: accepted, 2026-12-24, for 1.8. The 1.8 part is built: [how to use it](../how-to/alerts.md). The other part, [alerts a reader sets](reader-alerts.md), is built in 1.12.
 
 An alert says that a number of a report crossed a limit, to the people who should act, without anyone opening the
 board. It comes in two steps, so that the first needs no storage:

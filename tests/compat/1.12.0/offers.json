@@ -1,0 +1,90 @@
+{
+"reports/duckdb-catalog": {
+"parameters": {},
+"fields": {
+"table_catalog": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_schema": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"table_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count_distinct"]},
+"table_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"column_name": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"ordinal_position": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"data_type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"is_nullable": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"work/work_check": {
+"parameters": {},
+"fields": {
+"step": {"type": "integer", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": []},
+"what": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"found": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"verdict": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"meaning": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["step", "verdict", "count"]
+},
+"work/support_answer_unknown": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"created_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["year", "month"], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["project", "count"]
+},
+"work/support_unanswered": {
+"parameters": {},
+"fields": {
+"key": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"waiting_hours": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max", "median"]},
+"created": {"type": "timestamp", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"assignee": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": ["key", "max_waiting_hours"]
+},
+"work/support_times": {
+"parameters": {
+"start": ["date", false],
+"end": ["date", false]
+},
+"fields": {
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"answer_median": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"answer_p90": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"resolution_median": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"resolution_p90": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["max"]},
+"tickets": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"answered": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"resolved": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": ["priority", "max_resolution_median", "max_resolution_p90"]
+},
+"work/support_targets": {
+"parameters": {},
+"fields": {
+"target": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"outcome": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"priority": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"key": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"project": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"team": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"type": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"created_on": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["month", "week"], "measures": ["count", "count_distinct"]},
+"target_hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": []},
+"hours": {"type": "number", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["median", "max"]}
+},
+"view": ["priority", "outcome", "count"]
+}
+}

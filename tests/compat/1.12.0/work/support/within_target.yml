@@ -1,0 +1,46 @@
+id: support_targets
+title: Share within the target
+description: Tickets answered and resolved within the target of their priority, or late
+sources: shared
+sql: |
+  with t as (
+    select w.*, g.first_answer_hours, g.resolution_hours,
+           count(*) filter (w.first_answered is not null or w.first_answer = 'Answered') over (partition by w.project) > 0 as has_answers
+    from ({{ snippet('work') }}) w join ({{ snippet('targets') }}) g on g.priority = w.priority
+  ),
+  measured as (
+    select 'First answer' as target, first_answer_hours as target_hours, first_answered as done_at, * from t
+    where has_answers and (first_answered is not null or (is_open and first_answer is null))
+    union all
+    select 'Resolution', resolution_hours, resolved, * from t
+  )
+  select target, key, title, project, team, type, priority, cast(created as date) as created_on, target_hours,
+         round(date_diff('second', created, coalesce(done_at, now_utc)) / 3600.0, 1) as hours,
+         case when date_diff('second', created, coalesce(done_at, now_utc)) <= target_hours * 3600 then 'Within' else 'Late' end
+           as outcome
+  from measured
+  where done_at is not null or date_diff('second', created, now_utc) > target_hours * 3600
+result_columns:
+  - {name: target, label: Target, filterable: true, groupable: true}
+  - {name: outcome, label: Outcome, filterable: true, groupable: true, colors: {Within: "#1BAF7A", Late: "#C02800"}}
+  - {name: priority, label: Priority, filterable: true, groupable: true}
+  - {name: key, label: Ticket, filterable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: type, label: Type, filterable: true, groupable: true}
+  - {name: created_on, label: Created, type: date, filterable: true, groupable: true, grains: [month, week]}
+  - {name: target_hours, label: Target (calendar h), type: number, measures: []}
+  - {name: hours, label: Taken so far (calendar h), type: number, measures: [median, max]}
+view:
+  chart: bar-percent
+  rows: [priority]
+  columns: [outcome]
+  measures: [{field: "*", aggregation: count}]
+  filters: [{field: target, op: in, values: [Resolution]}]
+readme: |
+  <p>The targets are in <code>snippets/targets.sql</code>, and nowhere else. A ticket still waiting counts as late once its target
+  is past, and is not counted before. A priority with no target is not here. Hours are calendar hours, so set targets that
+  allow for nights and weekends.</p>
+  <p>The first answer needs <code>first_answered</code>: a project where no ticket has one is left out of it, and so is a
+  ticket whose first answer has no known date.</p>

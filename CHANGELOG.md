@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.12.0 (2026-12-30)
 
 ### Security
 - **When a query failed, a reader's row-level security value could still stay in the run log**, in the error's text. 1.11.0 removed
