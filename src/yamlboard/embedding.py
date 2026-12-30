@@ -21,6 +21,7 @@ import streamlit as st
 
 from yamlboard.access import Access
 from yamlboard.embed_token import Identity, Refused, verify
+from yamlboard.names import EMBED_VAR as VAR
 
 log = logging.getLogger("yamlboard")
 
@@ -29,7 +30,6 @@ _IDENTITY = "yb:embed_identity"
 _NONCE = "yb:embed_nonce"
 _LAST = "yb:embed_last"  # (issuer, subject) of the last reader, whose choices the session holds
 _TRIES = "yb:embed_tries"  # tokens refused in a row
-VAR = "YAMLBOARD_EMBED"  # set by `yamlboard run` when `access.yml` has `embed`: only then are there pages for a frame
 _KEY = "yb:embed_broker"
 MAX_TRIES = 3  # then the session takes no other: signatures are not checked without end
 

@@ -1,0 +1,6 @@
+{
+  "name": "yamlboard report",
+  "description": "A yamlboard report: a SQL query, and what a reader may do with each column of its result",
+  "fileMatch": ["*.yamlboard.yml", "*.yamlboard.yaml"],
+  "url": "https://jeanmicheldurand.github.io/yamlboard/docs/schema/report.json"
+}

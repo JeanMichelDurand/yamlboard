@@ -1,7 +1,7 @@
 """Discover a database and draft a report: its tables and columns, a test query, then the report YAML.
 
 The dev app (``yamlboard dev``) is built on it; it is usable as a library too. Every statement goes
-through ``engine.run``, which rolls back, so nothing here writes to the source. The drafted report is a
+through ``engine.run``, which rolls back (ClickHouse and Trino commit each one), and those written here only read. The drafted report is a
 starting point: its permissions follow the column types (see ``draft_field``), not what users of the
 report should be allowed to do, so review them before publishing the file.
 """

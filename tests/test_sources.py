@@ -477,6 +477,8 @@ def test_the_boards_result_cache_tells_readers_apart(loads, monkeypatch):
     monkeypatch.setattr(board.st, "session_state", {})
     monkeypatch.delenv("YAMLBOARD_CACHE_TTL", raising=False)
     board.st.cache_data.clear()
+    now = time.time()  # stopped: a result is asked again when the clock passes the minute
+    monkeypatch.setattr(board.time, "time", lambda: now)
     ran, real = [], board.run
     monkeypatch.setattr(board, "run", lambda *a: ran.append(a) or real(*a))
     for _ in range(2):
@@ -893,6 +895,7 @@ def test_the_dev_app_finds_the_datasources(folder, monkeypatch):
 def test_dev_passes_the_datasources_file(folder, monkeypatch, args, found):
     monkeypatch.chdir(folder)
     (folder / "sub").mkdir()
+    (folder / "sub" / "r.yml").write_text("id: r\n")
     seen = {}
     monkeypatch.setattr(cli, "_streamlit", lambda app, env, *rest: seen.update(env) or 0)
     assert cli.main(["dev", *args]) == 0

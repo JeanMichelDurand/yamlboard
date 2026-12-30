@@ -22,8 +22,8 @@ from yamlboard.dialects import DIALECTS, Dialect
 from yamlboard.schema import FieldType
 
 # A manifest's ``metadata.adapter_type`` where it differs from the dialect's own name.
-_ADAPTERS = {"postgres": "postgresql", "redshift": "postgresql", "spark": "databricks", "sqlserver": "mssql",
-             "synapse": "mssql", "fabric": "mssql"}
+_ADAPTERS = {"postgres": "postgresql", "spark": "databricks", "sqlserver": "mssql",
+             "synapse": "mssql", "fabric": "mssql", "clickhouse": "clickhousedb"}
 
 # A ``data_type`` by its first word, its size left out (``varchar(20)``, ``timestamp with time zone``).
 _TYPES = {

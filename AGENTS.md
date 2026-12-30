@@ -8,14 +8,14 @@ Instructions for coding agents (Codex, Copilot, Cursor, Claude Code, …) workin
 A report is a YAML file: a SQL query and, per result column, what a reader may do with it (filter, group on rows or
 columns, bucket by time, aggregate). `yamlboard run DIR` serves those reports as a Streamlit board, `yamlboard dev`
 is the app that drafts them from a database or a file, `yamlboard lite` writes the dev app's file side as a static
-site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL and SQLite datasources.
+site run in the browser (stlite + DuckDB-WASM). DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino and SQLite datasources.
 
 ## Commands
 
 ```bash
 uv sync                                   # the project's own .venv (Python 3.10+; CI runs 3.10, 3.13 and 3.14)
 uv run pytest                             # ~20 s, DuckDB and SQLite; tests marked db("postgres"…) skip without their URL
-                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _SNOWFLAKE_URL: docs/development.md)
+                                          # (YAMLBOARD_TEST_PG_URL, _MARIADB_URL, _ORACLE_URL, _CLICKHOUSE_URL, _TRINO_URL, _SNOWFLAKE_URL: docs/development.md)
 uvx ruff@0.16.10 check src tests packaging examples   # the lint CI runs, pinned: a newer ruff adds rules
 uv run yamlboard run examples/reports     # the board on the examples
 uv run yamlboard dev --file data.csv      # the dev app on a file (or --url for a database)
@@ -33,6 +33,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | Path | What it does |
 |---|---|
 | `src/yamlboard/schema.py` | The report YAML schema (pydantic): fields, permissions, view, map, graph |
+| `src/yamlboard/names.py` | File names, database names and the default colours that a command needs before it loads what reads them |
 | `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads; where `sources: shared` reads its sources (`schema.shared_sources`) |
 | `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
 | `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
@@ -53,6 +54,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/metrics.py` | `run --metrics`: counters per report and datasource, in Prometheus' text, on a port of their own. A label is a name of the reports folder, never a reader's name or value |
 | `src/yamlboard/mailings.py`, `mailings_pg.py`, `mailing_form.py`, `send_cmd.py`, `dashboard_figures.py`, `dashboard_mail.py` | Dashboards sent by email: when, to whom and with whose rights (pure); their table; the board's form; `yamlboard send`; a dashboard's figures with no browser; the message (`docs/design/send-dashboards.md`) |
 | `src/yamlboard/reader_alerts.py`, `reader_alerts_pg.py`, `reader_alerts_form.py`, `reader_alerts_run.py` | Alerts a reader sets for themselves: the document and its message (pure), its table, the board's form, their part of `yamlboard alert` (`docs/design/reader-alerts.md`) |
+| `src/yamlboard/strict.py` | `validate --strict`: a report's unknown keys, from the JSON Schema's model; what a dashboard would leave out, from `dashboards.plan`. A new key of a dashboard cell's view goes in `settings.KEYS` |
 | `src/yamlboard/audit.py` | The audit trail (`--audit`), JSON lines whose keys are a contract; the board writes it through `board.audited` |
 | `src/yamlboard/access.py` | `access.yml`: who signs in (Streamlit OIDC, `board.gate`) and which reports each reader sees |
 | `src/yamlboard/embed_token.py`, `embedding.py` | A board framed by another application (`docs/design/embedding.md`): its signed token, checked (pure); a frame's session, who and until when. `board.held_rights` is the one place that says what a reader holds |
@@ -62,6 +64,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/report_editor.py`, `report_forms.py`, `yaml_edit.py` | *Edit* and *New report* of `run --edit`: the dialog; what its forms write and the tab a mistake belongs to; a YAML text changed in place, its comments kept. The last two know no Streamlit |
 | `src/yamlboard/discover.py`, `files.py` | The dev app's library side: browse a database, read files, draft a report |
 | `src/yamlboard/init_cmd.py` | `yamlboard init`: the files of a new project, as texts in the module |
+| `src/yamlboard/assistant.py`, `skills/yamlboard/` | `yamlboard assistant`: the instructions for users' AI assistants, one text for every tool, and the folder each reads. A change to a command, a key or an error message they name changes them too: `tests/test_assistant.py` runs their commands and examples |
+| `src/yamlboard/import_cmd.py` | `yamlboard import`: Metabase's and Redash's saved SQL to report drafts |
 | `src/yamlboard/dbt.py` | `yamlboard dbt`: draft reports from a dbt `manifest.json` |
 | `src/yamlboard/dev.py`, `dev_pages/`, `dev_state.py` | The dev app |
 | `src/yamlboard/lite/` | yamlboard lite: `build.py` writes the site, `duck.py` bridges Python to DuckDB-WASM |
@@ -71,12 +75,16 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `examples/project-activity/` | The report pack of a project leader (four reports, a dashboard, alerts) on made-up data in `snippets/`; `tests/test_project_activity.py` checks its figures and runs `docs/how-to/project-activity.md`'s joined report |
 | `examples/work/` | The project and support pack: 13 reports and two apart, two dashboards that read a standard model (`snippets/`, `sources: shared`) whatever the tool; `tests/test_work_pack.py` checks its figures and what each report does without the optional columns |
 | `examples/work-adapters/` | One folder per tool, copied over the pack: its data turned into the model. `tests/test_work_adapters.py` holds each to the sample's columns and types, on made-up data |
+| `examples/dbt-runs/` | The report pack on dbt runs, on made-up data in `snippets/`; `from_dbt/` reads dbt's own files. `tests/test_dbt_runs.py` runs it on `tests/fixtures/dbt`, the files of a real dbt 1.12, cut down |
+| `examples/warehouse-costs/` | The report pack on warehouse costs, on made-up data; `snippets/sources-*.yml.example` read Snowflake, BigQuery and Databricks. `tests/test_warehouse_costs.py` runs these on stand-in tables, translated by sqlglot |
 | `examples/dba/` | The DBA report pack, a folder per database with its `setup.sql` (the account and its grants); `tests/test_dba_pack.py` runs each report with that account on made-up situations. A report must not wait for a table's lock, nor read a user table |
+| `examples/usage/` | The usage pack: which reports are read, from the run log, read as text by DuckDB. `tests/test_usage_pack.py` runs it on logs the board, an export and a sending write, against `logs.read`: a change to the log's lines (`logs.py`, `engine.py`) may need one there |
 | `examples/gallery/` | The example packs of yamlboard lite's start page (data file, `report.yml`, `README.md` with source and licence each); `index.json` lists them, `lite/gallery.py` reads them, `tests/test_lite.py` runs each on its data |
 | `docs/design/` | One page per design decided before it was built (`row-level-security.md`) |
 | `examples/ci/` | Templates for users' CI (GitHub Actions, GitLab) running `yamlboard validate` and `yamlboard check` on a staging database |
 | `action.yml`, `.github/workflows/action.yml` | The yamlboard GitHub Action (composite: validate, check, `--format github` annotations) and the workflow that runs it on `examples/` |
 | `packaging/`, `.github/workflows/release.yml` | Standalone executables (PyInstaller), the release and the PyPI upload |
+| `packaging/make_packages.py`, `packaging/schemastore/`, `packaging/README.md` | The conda-forge recipe and the winget manifests of a release, filled in, SchemaStore's entry, and what a maintainer does with them; nothing is submitted |
 | `docs/`, `mkdocs.yml` | The documentation site (MkDocs Material), published by lite.yml under `docs/` of the lite site |
 | `src/yamlboard/reference.py` | Writes `docs/reference/report-yaml.md` from the schema's field descriptions; `tests/test_reference.py` fails on drift |
 | `Dockerfile`, `.dockerignore` | The board's container image; release.yml's `docker` job pushes it to ghcr.io (off until `DOCKER_PUBLISH`). `tests/test_docker.py` keeps its extras in step |
@@ -89,6 +97,8 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
   `files.literal` is only for paths and patterns the developer typed in the dev app, never for a reader's input.
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back: no `SELECT *`
   loaded into pandas to filter there.
+- **`run` and `dev` wait light.** The command stays in memory as long as its app: `cli.py`, `store_cmd.py` and `times.py` import
+  nothing heavy at module level, and a command imports what it alone needs (`tests/test_light_run.py`).
 - **UTC inside** (`times.py`): ISO-8601 in and out, naive datetimes are UTC.
 - **Pure modules stay pure.** `schema`, `query`, `dialects`, `discover`, `files`, `dbt`, `dashboards`, `settings`, `charts`
   import no Streamlit at module level and are tested without it. Streamlit code lives in the pages and `report_view`.

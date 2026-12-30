@@ -23,9 +23,10 @@ from xml.parsers import expat
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from yamlboard.schema import THEME_FILE, THEME_FILES, color_hex, is_theme
+from yamlboard.names import THEME_FILE, THEME_FILES
+from yamlboard.names import THEME_VAR as VAR
+from yamlboard.schema import color_hex, is_theme
 
-VAR = "YAMLBOARD_THEME"
 LIGHT, DARK = "light", "dark"
 IMAGES = (".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif")
 # Navy for the selected controls and the main button, instead of Streamlit's red (red means an error here), a blue-grey

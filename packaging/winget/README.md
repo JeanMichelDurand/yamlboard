@@ -10,8 +10,9 @@ winget-releaser (below) only updates a package that is already in
 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), so the first version goes in through a pull request.
 
 1. Publish a release that has the executable (a tag whose tree holds `packaging/yamlboard.spec`).
-2. Write its manifests: `python packaging/winget/make_manifests.py --download` (or `--exe PATH` on a local build).
-   They land in `packaging/winget/out/` (git-ignored), under the path they take in winget-pkgs.
+2. Write its manifests, and the conda recipe with them: `python packaging/make_packages.py --version X.Y.Z`
+   ([../README.md](../README.md)). They land in `packaging/out/winget/` (git-ignored), under the path they take in
+   winget-pkgs. For a local build, `python packaging/winget/make_manifests.py --exe PATH`, in `packaging/winget/out/`.
 3. Test them on Windows: `winget validate --manifest <folder>`, then `winget settings --enable LocalManifestFiles`
    and `winget install --manifest <folder>`. Check that `yamlboard --help` runs in a **new** terminal: the PATH alias
    of a bare portable `.exe` comes from `Commands`, which the schema does not document for that case.

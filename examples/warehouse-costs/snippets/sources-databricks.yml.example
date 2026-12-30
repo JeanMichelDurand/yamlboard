@@ -1,0 +1,32 @@
+# Databricks. Reads system.billing.usage and system.billing.list_prices: the account needs `select` on both. The cost is the list
+# price: write in snippets/price.sql the part of it you pay (1.0: all of it, 0.8: a 20 % discount). What the cloud provider bills
+# for machines and disks, outside serverless, is not here. Never run on a real workspace: tell us what fails.
+# The columns: https://docs.databricks.com/aws/en/admin/system-tables/billing
+spend:
+  datasource: warehouse
+  sql: |
+    select u.usage_date as day, u.billing_origin_product as service,
+      coalesce(u.usage_metadata.warehouse_id, u.usage_metadata.job_id, u.usage_metadata.cluster_id, '(none)') as resource,
+      sum(u.usage_quantity) as units, sum(u.usage_quantity * p.pricing.effective_list.default) * {{ snippet('price') }} as cost,
+      cast(null as double) as idle_cost
+    from system.billing.usage u
+    left join system.billing.list_prices p on p.sku_name = u.sku_name and p.cloud = u.cloud and p.usage_unit = u.usage_unit
+      and p.currency_code = 'USD' and u.usage_start_time >= p.price_start_time
+      and (p.price_end_time is null or u.usage_start_time < p.price_end_time)
+    where u.usage_date between :start and :end
+    group by 1, 2, 3
+work:
+  datasource: warehouse
+  # Databricks bills no single query: the work of a person on a warehouse, a job or a cluster.
+  sql: |
+    select u.usage_date as day, coalesce(u.identity_metadata.run_as, '(not given)') as person,
+      coalesce(u.usage_metadata.warehouse_id, u.usage_metadata.job_id, u.usage_metadata.cluster_id, '(none)') as resource,
+      u.billing_origin_product as query_key, u.billing_origin_product as query_text,
+      count(distinct u.usage_metadata.job_run_id) as runs, sum(u.usage_quantity) as units,
+      sum(u.usage_quantity * p.pricing.effective_list.default) * {{ snippet('price') }} as cost
+    from system.billing.usage u
+    left join system.billing.list_prices p on p.sku_name = u.sku_name and p.cloud = u.cloud and p.usage_unit = u.usage_unit
+      and p.currency_code = 'USD' and u.usage_start_time >= p.price_start_time
+      and (p.price_end_time is null or u.usage_start_time < p.price_end_time)
+    where u.usage_date between :start and :end
+    group by 1, 2, 3, 4, 5

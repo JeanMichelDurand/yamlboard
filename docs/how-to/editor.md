@@ -54,7 +54,7 @@ yamlboard schema -o report.schema.json
 - The SQL, the datasource and the rights: `yamlboard validate` and `yamlboard check` do.
 - What compares two keys: a sum on a text field, a view that names a field the report lacks.
 - Unknown keys: the board ignores them, so the schema does not flag a typo in an optional key. A misspelt `title`
-  or `sql` shows as missing.
+  or `sql` shows as missing. [`yamlboard validate --strict`](ci.md#strict-misspelt-keys-and-dashboards) refuses them all.
 - An unquoted `yes`, `no`, `on`, `off` or date where a text is expected (`title: off`). Editors read YAML 1.2, where it
   is a text; yamlboard reads YAML 1.1, where it is not, and refuses it. Quote it.
 

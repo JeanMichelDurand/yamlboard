@@ -23,11 +23,12 @@ sees it: keep it in a repository, review its changes, and give the server a read
 
 ## What the board does
 
-- **Values are bound.** What a reader picks or types reaches the database as a bound parameter, never as SQL text. A
+- **Values are bound.** What a reader picks or types is a bound parameter: yamlboard never writes it into the SQL. A
   request the YAML does not allow is refused when the query is built, whether it comes from a control, the page
   address or a saved view.
-- **Every statement is rolled back.** This is a safety net, not a permission: a function with an effect outside the
-  transaction is not undone. The account's own rights are what protects the database.
+- **Every statement is rolled back, except on ClickHouse and Trino**, which commit each one: there, only the account's
+  rights keep a report's SQL from writing. Elsewhere it is a safety net, not a permission: a function with an effect outside
+  the transaction is not undone. The account's own rights are what protects the database.
 - **Sign-in fails closed.** With `access.yml`, a file that does not load or a provider that is not configured stops
   the board. Claims a reader could set themselves are not trusted
   ([What the board trusts](sign-in.md#what-the-board-trusts)).

@@ -66,14 +66,19 @@ nav:
       - yamlboard lite: concepts/lite.md
   - How-to guides:
       - Start a project: how-to/new-project.md
+      - Import from Metabase or Redash: how-to/import.md
+      - Write reports with an AI assistant: how-to/ai-assistants.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md
       - Databricks SQL: how-to/databricks.md
       - BigQuery: how-to/bigquery.md
       - SQL Server and Azure SQL: how-to/sql-server.md
+      - Amazon Redshift: how-to/redshift.md
       - Oracle: how-to/oracle.md
       - MariaDB and MySQL: how-to/mariadb.md
+      - ClickHouse: how-to/clickhouse.md
+      - Trino: how-to/trino.md
       - SQLite: how-to/sqlite.md
       - Excel workbooks: how-to/excel.md
       - REST APIs: how-to/rest-api.md
@@ -81,10 +86,14 @@ nav:
       - ServiceNow: how-to/servicenow.md
       - InfluxDB: how-to/influxdb.md
       - Reports from a dbt project: how-to/dbt.md
+      - Follow your dbt runs: how-to/dbt-runs.md
+      - Warehouse costs report pack: how-to/warehouse-costs.md
       - Run in Docker: how-to/docker.md
       - Verify a release: how-to/verify-release.md
       - Run on Kubernetes: how-to/kubernetes.md
       - Embed in your application: how-to/embed.md
+      - Run as a Databricks App: how-to/databricks-apps.md
+      - Run in Snowflake: how-to/snowflake-services.md
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
@@ -97,6 +106,7 @@ nav:
       - Project and support report pack: how-to/work-pack.md
       - Connect the pack to an unknown schema: how-to/work-pack-adapter.md
       - Reports for a DBA: how-to/dba.md
+      - Which reports are read: how-to/usage.md
       - Link a value to another report: how-to/link-reports.md
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md
