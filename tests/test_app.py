@@ -152,7 +152,7 @@ def test_a_download_keeps_nothing_of_a_reader_who_left(app, monkeypatch):
     from streamlit.elements.widgets import button
 
     given = {}
-    monkeypatch.setattr(button, "marshall_file", lambda _, data, proto, mime, name: given.update({name: data}))
+    monkeypatch.setattr(button, "marshall_file", lambda _, data, proto, mime, name, **_more: given.update({name: data}))
     app.run()
     assert len(given) == 4 and all(map(callable, given.values()))
     assert json.loads(given["sales-view.json"]()) and given["sales-aggregate.csv"]().count("\n") > 2
@@ -168,7 +168,7 @@ def test_a_download_clicked_as_the_page_reruns_is_the_one_shown(app, monkeypatch
     from streamlit.elements.widgets import button
 
     given = []
-    monkeypatch.setattr(button, "marshall_file", lambda _, data, proto, mime, name: given.append((name, data)))
+    monkeypatch.setattr(button, "marshall_file", lambda _, data, proto, mime, name, **_more: given.append((name, data)))
     app.run()
     shown = dict(given)["sales-aggregate.csv"]
     before = shown()
