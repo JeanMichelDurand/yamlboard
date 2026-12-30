@@ -24,6 +24,10 @@ import streamlit as st
 from yamlboard.schema import Aggregation, MapDef
 
 MAPLIBRE = "https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl"  # .js and .css
+# Their hashes in the npm package: the browser refuses any other file. A new version takes new ones: ``npm pack
+# maplibre-gl@VERSION``, then ``openssl dgst -sha384 -binary FILE | base64`` on package/dist's two files.
+INTEGRITY = {"js": "sha384-GfxBM9x46BaAFxtCq39Fxir8fNZ4VDnwgfi6Kzi5/F1tAFsm0amuuV8kd+Pxzuf/",
+             "css": "sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd"}
 HEIGHT = 560  # pixels
 
 HTML = """
@@ -39,14 +43,14 @@ CSS = """
 
 JS = """
 // MapLibre once per page: a script tag in the document, its stylesheet in each component's shadow root.
-function loadMaplibre(base) {
+function loadMaplibre(base, integrity) {
   if (!window.__ybMaplibre) {
     window.__ybMaplibre = new Promise((resolve, reject) => {
       if (window.maplibregl) { resolve(window.maplibregl); return }
       const s = document.createElement("script")
-      s.src = base + ".js"
+      s.src = base + ".js"; s.integrity = integrity; s.crossOrigin = "anonymous"
       s.onload = () => resolve(window.maplibregl)
-      s.onerror = () => { window.__ybMaplibre = null; reject(new Error("cannot load " + s.src)) }
+      s.onerror = () => { window.__ybMaplibre = null; reject(new Error("cannot load " + s.src + ", or it is not the file expected")) }
       document.head.appendChild(s)
     })
   }
@@ -236,13 +240,14 @@ export default function (component) {
   }
   if (!parentElement.querySelector("link[data-maplibre]")) {
     const link = document.createElement("link")
-    link.rel = "stylesheet"; link.href = data.maplibre + ".css"; link.dataset.maplibre = "1"
+    link.rel = "stylesheet"; link.integrity = data.integrity.css; link.crossOrigin = "anonymous"
+    link.href = data.maplibre + ".css"; link.dataset.maplibre = "1"
     parentElement.appendChild(link)
   }
   const signature = JSON.stringify([data.signature, data.points, data.kind, data.color, data.tiles])
   const known = maps.get(parentElement)
   if (known && known.box === box && known.signature === signature) return  // same cells: keep the user's view
-  loadMaplibre(data.maplibre).then((maplibregl) => {
+  loadMaplibre(data.maplibre, data.integrity.js).then((maplibregl) => {
     let state = maps.get(parentElement)
     if (state && state.box !== box) { state.map.remove(); state = null }  // drawn again from scratch
     if (state && state.signature === signature) return
@@ -349,7 +354,7 @@ def payload(cells: pd.DataFrame, spec: MapDef, measure: MapMeasure, rows_label: 
     values = value_range(cells, measure)
     return {"cells": data, "kind": measure.kind, "additive": measure.additive, "measure_label": measure.label,
             "rows_label": rows_label, "color": color, "ramp": list(POINTS_RAMP if points else RAMP), "range": values, "bounds": bounds,
-            "tiles": spec.tiles, "attribution": spec.attribution, "maplibre": MAPLIBRE, "signature": signature,
+            "tiles": spec.tiles, "attribution": spec.attribution, "maplibre": MAPLIBRE, "integrity": INTEGRITY, "signature": signature,
             "points": points, "negative": negative(color)[0], "value_label": value_label or measure.label}
 
 

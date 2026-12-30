@@ -32,6 +32,10 @@ class Source:
     # The signed-in reader's values (access.yml `reader`) for the reports binding them; None, or a None result:
     # nobody signed in, and such a report is refused. Only the board has sign-in.
     reader: Callable[[], dict[str, tuple[Any, ...]] | None] | None = None
+    # What keeps the reader's choices, called with a report's id: ``drawn`` after a part of the page that reruns alone,
+    # ``forget`` to go back to the report's own view. None: only the browser may keep them (``local_settings``).
+    drawn: Callable[[str], None] | None = None
+    forget: Callable[[str], None] | None = None
     # Called first in a fragment that shows rows: it reruns alone, without the page's sign-in. Given the report as the
     # page was, it reruns the page if the reader may no longer see it so. None: no sign-in.
     recheck: Callable[[Report], None] | None = None

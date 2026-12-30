@@ -103,6 +103,13 @@ def test_payload_carries_columns_and_an_average_colour_scale():
     assert maps.map_measure("x", A.COUNT, "Count of x").kind == "count_field"
 
 
+def test_maplibre_and_its_hashes_change_together():
+    """A new version with the old hashes would draw no map. tests/test_maps_browser.py checks them on npm's files."""
+    assert (maps.MAPLIBRE, maps.INTEGRITY) == ("https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl", {
+        "js": "sha384-GfxBM9x46BaAFxtCq39Fxir8fNZ4VDnwgfi6Kzi5/F1tAFsm0amuuV8kd+Pxzuf/",
+        "css": "sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd"})
+
+
 def test_the_map_draws_one_world():
     # Zoomed out on a wide box, MapLibre repeated the world three times side by side (seen in Chromium).
     assert "renderWorldCopies: false" in maps.JS

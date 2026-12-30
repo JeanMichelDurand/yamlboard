@@ -1,0 +1,14 @@
+# Where the alerts go. `people` writes to each person about their own rows, only in the domains listed.
+operations: ops
+channels:
+  people:
+    type: email
+    host: smtp.example.com
+    sender: board@example.com
+    reply_to: lead@example.com
+    domains: [example.com]
+    max_people: 50
+    user: board@example.com
+    password: ${SMTP_PASSWORD}
+  lead: {type: email, host: smtp.example.com, sender: board@example.com, to: [lead@example.com], user: board@example.com, password: "${SMTP_PASSWORD}"}
+  ops: {type: email, host: smtp.example.com, sender: board@example.com, to: [it@example.com], user: board@example.com, password: "${SMTP_PASSWORD}"}

@@ -25,7 +25,7 @@ crm:
   total_timeout: 300   # seconds for all the pages, waits included
 ```
 
-`${VAR}` is read from the environment when a request is sent. Give the account read-only rights: yamlboard cannot roll
+`${VAR}` is read from the environment when a request is sent, `${file:/path}` from [a file](../concepts/datasources.md#secrets-from-files). Give the account read-only rights: yamlboard cannot roll
 back what a request does. Certificates are checked against the machine's own list; for a company's certificate
 authority, set `SSL_CERT_FILE`.
 

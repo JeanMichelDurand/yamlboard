@@ -1,0 +1,42 @@
+# How close each database, and each table of the connected one, is to transaction id wraparound.
+id: pg_wraparound
+title: Wraparound age
+description: Transaction ids used since the oldest row not yet frozen, against the hard limit of about 2.1 billion
+rights: [dba]
+sql: |
+  select w.*,
+    round(100.0 * greatest(w.xid_age, w.multixact_age) / 2147483648, 2) as percent_of_limit,
+    round(100.0 * greatest(w.xid_age / w.freeze_at, w.multixact_age / w.multixact_freeze_at), 1) as percent_of_autovacuum,
+    row_number() over (partition by w.kind order by greatest(w.xid_age, w.multixact_age) desc, w.object_name) as age_rank
+  from (
+    select 'Database' as kind, cast(d.datname as text) as object_name, cast(age(d.datfrozenxid) as numeric) as xid_age,
+      cast(mxid_age(d.datminmxid) as numeric) as multixact_age,
+      cast(current_setting('autovacuum_freeze_max_age') as numeric) as freeze_at,
+      cast(current_setting('autovacuum_multixact_freeze_max_age') as numeric) as multixact_freeze_at
+    from pg_database d
+    union all
+    select 'Table', quote_ident(n.nspname) || '.' || quote_ident(c.relname), age(c.relfrozenxid), mxid_age(c.relminmxid),
+      cast(current_setting('autovacuum_freeze_max_age') as numeric),
+      cast(current_setting('autovacuum_multixact_freeze_max_age') as numeric)
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where c.relkind in ('r', 'm', 't') and c.relfrozenxid <> '0'
+  ) w
+result_columns:
+  - {name: kind, label: Kind, filterable: true, groupable: true, colors: {Database: "#2a78d6", Table: "#1baf7a"}}
+  - {name: object_name, label: Name, filterable: true, groupable: true}
+  - {name: percent_of_limit, label: Used of the hard limit (%), type: number, filterable: true, measures: [max]}
+  - {name: percent_of_autovacuum, label: Age against the forced vacuum's (%), type: number, filterable: true, measures: [max]}
+  - {name: xid_age, label: Transaction age, type: integer, filterable: true, measures: [max]}
+  - {name: multixact_age, label: Multixact age, type: integer, filterable: true, measures: [max]}
+  - {name: age_rank, label: Rank by age, type: integer, filterable: true, measures: []}
+view:
+  rows: [object_name]
+  measures: [{field: percent_of_limit, aggregation: max}]
+  chart: bar
+  filters:
+    - {field: kind, values: [Database]}
+    - {field: age_rank, op: between, values: [1, 25]}
+readme: |
+  <p>At 100 % of <i>the forced vacuum's age</i>, PostgreSQL starts a vacuum by itself, even with autovacuum off: that is
+  normal. Well past it, vacuum is not keeping up. Near the hard limit the server refuses writes: act long before, from 40 % of it.
+  Filter <i>Kind</i> on Table for the tables to vacuum first.</p>

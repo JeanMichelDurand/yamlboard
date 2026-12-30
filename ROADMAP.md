@@ -142,7 +142,7 @@ report pack is built first, because it is part of the proof:
 | Links from a value to another report, filtered on it | From a total to what it is made of | P1 | M |
 | InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
 | InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
-| Report pack for DBAs, Oracle and PostgreSQL: active sessions and waits, heaviest queries, locks, space, and a dashboard for each | A DBA has something useful on the first day, and it tests yamlboard on real servers. Starts from the activity examples. On Oracle, the reports that need the Diagnostics Pack licence are kept apart, so the others run without it | P1 | M |
+| Report pack for DBAs, Oracle and PostgreSQL: sessions, a graph of who blocks whom, indexes, foreign keys without an index, CPU, space to reclaim, heaviest queries, and a dashboard for each | A DBA has something useful on the first day, and it tests yamlboard on real servers. Starts from the activity examples. On Oracle, the reports that need the Diagnostics Pack licence are kept apart, so the others run without it | P1 | M |
 | Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
 | Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
 | Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
@@ -174,6 +174,7 @@ report pack is built first, because it is part of the proof:
 | Row-level security tested in CI: `yamlboard test` run as a given reader | A mistake in who sees which rows is caught before it is published | P1 | M |
 | Owner, tags and "deprecated" on a report | Readers know whom to ask, and what to stop using | P2 | S |
 | Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
+| Report packs for project management and support that do not depend on the tool: the same reports on Jira, ServiceNow, GitHub issues or your own tables, through one small file per tool | Each company's tracker stores its data differently, and Jira's database cannot be relied on | P1 | L |
 | User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## 1.13: easy to adopt

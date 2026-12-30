@@ -21,7 +21,16 @@ from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.dialects import for_name
 from yamlboard.engine import Workspace, columns_for, dialect_of, engine_for, run
-from yamlboard.schema import Aggregation, ChartType, CustomAggregation, Empty, FieldType, Report, parse_report
+from yamlboard.schema import (
+    Aggregation,
+    ChartFormat,
+    ChartType,
+    CustomAggregation,
+    Empty,
+    FieldType,
+    Report,
+    parse_report,
+)
 
 APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
 GEO = CustomAggregation("geo_mean")
@@ -406,6 +415,14 @@ def test_a_field_edited_in_the_dev_app_keeps_following_its_default():
     assert fewer.field_map["amount"].measures == (Aggregation.SUM, GEO)
 
 
+@pytest.mark.parametrize("functions, order", [(ADDITIVE, ["S", "N"]), (None, ["N", "S"])])
+def test_bars_by_value_total_the_parts_of_an_additive_one(functions, order):
+    m = q.Measure("amount", GEO)
+    df = pd.DataFrame({"region": ["N", "S", "S"], "channel": ["a", "a", "b"], m.alias: [5.0, 4.0, 3.0]})
+    fmt = ChartFormat(sort_by_value=True)  # S: 7 in all, its highest part 4
+    assert charts.by_value(df, ChartType.COLUMN, report(functions), "region", m, fmt) == order
+
+
 def test_a_field_edited_on_the_reports_page_keeps_following_its_default():
     r, items = report(), doc()["fields"]
     declared = discover.declared_aggregations(doc())
@@ -429,6 +446,14 @@ def app(folder, monkeypatch):
     at = AppTest.from_file(str(APP), default_timeout=60)
     at.session_state["report"] = "sales"
     return at
+
+
+def test_a_kpi_card_shows_it(app, folder):
+    (folder / "sales.yml").write_text(yaml.safe_dump(doc(
+        view={"chart": "kpi", "measures": [{"field": "amount", "aggregation": "geo_mean", "good": "up"}]})))
+    app.run()
+    assert not app.exception and [m.label for m in app.metric] == ["Geometric mean of Amount"], app.metric
+    assert app.metric[0].value not in ("", "–")
 
 
 def charts_of(at):

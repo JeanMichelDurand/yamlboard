@@ -1,0 +1,44 @@
+# Time logged against estimate, by project and team, to date. The data is in snippets/: tasks and time_log.
+# No person appears: the time is summed per task. Time on a task that is not in the list is kept, as "Unknown", so the
+# totals add up to the time log.
+id: time_vs_estimate
+title: Time logged against estimate
+description: Hours logged to date against the estimate, by project, team and task
+sql: |
+  select k.task_id, k.project, k.team, k.task, k.status, k.estimate_hours,
+         coalesce(l.hours, 0) as logged_hours,
+         case when k.estimate_hours is null then 0 else coalesce(l.hours, 0) end as logged_estimated,
+         case when k.estimate_hours is null then coalesce(l.hours, 0) else 0 end as logged_unestimated,
+         case when l.hours > k.estimate_hours then l.hours - k.estimate_hours else 0 end as over_hours,
+         round(100.0 * coalesce(l.hours, 0) / nullif(k.estimate_hours, 0)) as used_percent
+  from ({{ snippet('tasks') }}) k
+  left join (
+    select task_id, sum(hours) as hours from ({{ snippet('time_log') }}) e group by task_id
+  ) l on l.task_id = k.task_id
+  union all
+  select t.task_id, 'Unknown', 'Unknown', 'Unknown task', 'Unknown', null, sum(t.hours), 0, sum(t.hours), 0, null
+  from ({{ snippet('time_log') }}) t
+  where not exists (select 1 from ({{ snippet('tasks') }}) k where k.task_id = t.task_id)
+  group by t.task_id
+result_columns:
+  - {name: task_id, label: Task number, type: integer}
+  - {name: project, label: Project, filterable: true, groupable: true}
+  - {name: team, label: Team, filterable: true, groupable: true}
+  - {name: task, label: Task, filterable: true, groupable: true}
+  - {name: status, label: Status, filterable: true, groupable: true}
+  - {name: estimate_hours, label: Estimate (h), type: number, measures: [sum]}
+  - {name: logged_estimated, label: Logged (h), type: number, measures: [sum]}
+  - {name: logged_unestimated, label: No estimate (h), type: number, measures: [sum]}
+  - {name: logged_hours, label: All logged (h), type: number, measures: [sum]}
+  - {name: over_hours, label: Over the estimate (h), type: number, measures: [sum]}
+  - {name: used_percent, label: Estimate used (%), type: number}
+view:
+  chart: bar
+  rows: [project]
+  measures:
+    - {field: estimate_hours, aggregation: sum}
+    - {field: logged_estimated, aggregation: sum}
+    - {field: logged_unestimated, aggregation: sum}
+tests:
+  - not_null: [task_id, project, logged_hours]
+  - unique: [task_id]

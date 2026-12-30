@@ -177,3 +177,17 @@ def test_the_board_draws_its_charts_with_plotly(monkeypatch):
     app = AppTest.from_function(page).run()
     assert not app.exception
     assert len(app.get("plotly_chart")) == 1
+
+
+def test_bars_by_value_are_in_vegas_order():
+    df = pd.DataFrame({"region": ["A", "B", "C", "D", None], AMOUNT.alias: [1.0, 5.0, None, 5.0, 3.0], "avg_amount": 1.0})
+    fmt = ChartFormat(sort_by_value=True)
+    for kind, measure in ((ChartType.BAR, AMOUNT), (ChartType.COLUMN, AMOUNT),
+                          (ChartType.COLUMN, [AMOUNT, q.Measure("amount", Aggregation.AVG)])):
+        fig = charts_plotly.build(df, kind, REPORT, "region", measure, fmt=fmt)
+        axis = fig.layout.yaxis if kind is ChartType.BAR else fig.layout.xaxis
+        assert list(axis.categoryarray) == ["B", "D", "(empty)", "A", "C"]
+        first = charts._measures(measure)[0]
+        assert list(axis.categoryarray) == charts.by_value(df, kind, REPORT, "region", first, fmt)
+        off = charts_plotly.build(df, kind, REPORT, "region", measure).layout
+        assert list((off.yaxis if kind is ChartType.BAR else off.xaxis).categoryarray) == ["A", "B", "C", "D", "(empty)"]

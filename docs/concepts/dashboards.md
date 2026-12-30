@@ -57,7 +57,7 @@ a saved view file still does in the file downloaded: it opens from `dashboards/`
 | `name`, `description` | The page's title and the line under it |
 | `grid.columns`, `grid.height` | Charts per row, 1 to 6 (default 2); each chart's height in pixels, 150 to 1200 (default 320) |
 | `cells[]` | The charts, filling the grid row by row: `view` (a saved view file, or one report's part written in), `report`, `title`, `width`, `height`, `settings` |
-| `settings` | For every chart: `period`, `grain`, `chart`, `hide_partial`, `trim_empty`; a cell's own `settings` win |
+| `settings` | For every chart: `period`, `grain`, `chart`, `hide_partial`, `trim_empty`, `sort_by_value`; a cell's own `settings` win |
 | `variables` | Filters on the whole dashboard: each chart whose report filters on the field is filtered on it. On a date field, `values` are its first and last day, and the page shows one date picker for all the charts |
 | `colors` | A value's colour on every chart, by field |
 
@@ -84,6 +84,15 @@ A cell of a report with a `map` section draws the report's map in place of a cha
 without the Chart (`"views": {"basic": ["Map"]}` in the cell's `view`), or when the view has no `rows`, as the Reports
 page opens it. The map shows the view's first measure (a count, sum, average, min or max) over the cell's period and
 filters, as points or gathered by the report's `map.mode`, and has the cell's height. A view saved on both the Map and the Chart draws the chart: a cell is one picture.
+
+## Graphs
+
+A cell of a report with a `graph` section draws its links when its view says so: a view saved on the Graph without the
+Chart (`"views": {"basic": ["Graph"]}` in the cell's `view`), or *Show: Graph* in the editor. It never does by itself, so
+a dashboard made before keeps what it shows. A report whose own page opens on the Graph is added as a graph.
+
+The graph is scaled to the cell. When its names would be too small to read, the cell wraps it into lines, then keeps the
+heaviest links that fit and says how many there are: the report has them all. With no link, it says *No links to show*.
 
 ## Gantt charts
 

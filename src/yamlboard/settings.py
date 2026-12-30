@@ -30,6 +30,7 @@ from yamlboard.schema import (
     AxisSide,
     ChartFormat,
     ChartType,
+    Compare,
     Empty,
     FieldDef,
     FieldType,
@@ -120,7 +121,8 @@ def export(state: Mapping[str, Any], reports: Mapping[str, Report], current: str
                           ("decimals", "decimals"), ("number_style", "number_style"),
                           ("graph_decimals", "graph_decimals"), ("graph_number_style", "graph_number_style"),
                           ("graph_wrap", "graph_wrap"),
-                          ("hide_partial", "hide_partial"), ("empty", "empty"), ("trim_empty", "trim_empty")):
+                          ("hide_partial", "hide_partial"), ("empty", "empty"), ("trim_empty", "trim_empty"),
+                          ("sort_by_value", "sort_by_value")):
             if f"{rid}:{key}" in state:
                 v = state[f"{rid}:{key}"]
                 s[name] = v.value if isinstance(v, Enum) else list(v) if isinstance(v, list | tuple) else v
@@ -197,7 +199,8 @@ def format_of(state: Mapping[str, Any], report: Report) -> tuple[ChartFormat, li
             axes[side] = axis
     trim = state.get(f"{rid}:trim_empty", view.trim_empty)
     split = state.get(f"{rid}:col", report.view.columns[0] if report.view.columns else None)
-    return ChartFormat(Empty(empty), series, axes, bool(trim), _share_of(state, report, split)), problems
+    ordered = state.get(f"{rid}:sort_by_value", view.sort_by_value)
+    return ChartFormat(Empty(empty), series, axes, bool(trim), _share_of(state, report, split), bool(ordered)), problems
 
 
 def _share_of(state: Mapping[str, Any], report: Report, split: str | None) -> Share | None:
@@ -295,7 +298,8 @@ def format_keys(report: Report) -> dict[str, Any]:
     """The session-state keys of the chart format ``report``'s view opens with: empty cells, each of its measures'
     chart and axis, both axes."""
     rid, view = report.id, report.view.chart_format()
-    keys: dict[str, Any] = {f"{rid}:empty": view.empty, f"{rid}:trim_empty": view.trim_empty}
+    keys: dict[str, Any] = {f"{rid}:empty": view.empty, f"{rid}:trim_empty": view.trim_empty,
+                            f"{rid}:sort_by_value": view.sort_by_value}
     for a, c in view.series.items():
         keys[f"{rid}:series_chart:{a}"], keys[f"{rid}:series_axis:{a}"] = c.chart, c.axis
     for f in report.fields:  # none: the view's (``share_choices``)
@@ -364,6 +368,7 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
     if grains:
         out["grains"] = grains
     out["measures"] = []
+    goods = {Measure(m.field, m.aggregation).alias: m.good for m in v.measures}
     for m in ms:
         item: dict[str, Any] = {"field": "*"} if m.field == "*" else {"field": m.field, "aggregation": m.aggregation.value}
         c = fmt.series.get(m.alias, Series())
@@ -371,6 +376,8 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
             item["chart"] = c.chart.value
         if len(ms) > 1 and c.axis is not AxisSide.PRIMARY:
             item["axis"] = c.axis.value
+        if good := goods.get(m.alias):
+            item["good"] = good.value
         out["measures"].append(item)
     out["chart"] = s.get("chart", v.chart.value)
     if color := (s.get("colors") or {}).get(SERIES, {}).get(SERIES) or v.color:
@@ -387,9 +394,13 @@ def view_of(state: Mapping[str, Any], report: Report) -> dict[str, Any]:
         out["empty"] = fmt.empty.value
     if fmt.trim_empty:
         out["trim_empty"] = True
+    if fmt.sort_by_value:
+        out["sort_by_value"] = True
     axes = {side.value: _axis_dict(a) for side, a in fmt.axes.items() if _axis_dict(a)}
     if axes:
         out["axes"] = axes
+    if v.kpi.compare is not Compare.PREVIOUS:
+        out["kpi"] = {"compare": v.kpi.compare.value}
     if fmt.share and "columns" in out:
         split = fields[col]
         out["share"] = ({"values": [_share_value(split, x) for x in fmt.share.values]}
@@ -573,8 +584,9 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
             skipped.append(f"{rid}: grain {g!r} on {f!r} is not allowed")
     if "hide_partial" in s:
         keep("hide_partial", "hide_partial", isinstance(s["hide_partial"], bool), s["hide_partial"])
-    if "trim_empty" in s:
-        keep("trim_empty", "trim_empty", isinstance(s["trim_empty"], bool), s["trim_empty"])
+    for flag in ("trim_empty", "sort_by_value"):
+        if flag in s:
+            keep(flag, flag, isinstance(s[flag], bool), s[flag])
     if "page_size" in s:
         keep("page_size", "page_size", s["page_size"] in PAGE_SIZES, s["page_size"])
     if "columns" in s:

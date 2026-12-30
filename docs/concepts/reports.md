@@ -52,6 +52,7 @@ view:                            # what the report opens on
 | Key | What it does |
 |---|---|
 | `id`, `title`, `description` | Identity. The sidebar lists reports by folder, then title: a report in a sub-directory shows as `audit - Cost`. Hidden directories are skipped |
+| `owner`, `tags`, `deprecated` | Who answers for the report, words to find it by, and whether to stop using it: see [below](#owner-tags-and-deprecated-reports) |
 | `datasource` | A connection of `datasources.yml` (see [Datasources](datasources.md)) |
 | `sources` | Instead of `datasource`: a query on each of several datasources, or a request to an [API](../how-to/rest-api.md), joined by `sql`. See [Join several datasources](../how-to/join-datasources.md) |
 | `sql` | The query. Its columns are the result columns. `:name` binds a parameter; write `cast(:name as date)`, not `:name::date` |
@@ -63,6 +64,23 @@ view:                            # what the report opens on
 | `rights` | Who may see the report: see [Sign-in and rights](sign-in.md) |
 
 Every key, its type and default: the [report YAML reference](../reference/report-yaml.md).
+
+## Owner, tags and deprecated reports
+
+```yaml
+owner: Finance data team, finance-data@example.com
+tags: [finance, monthly]
+deprecated: Use Sales by region instead.    # or true
+```
+
+- `owner` is free text under the title. Every reader who may see the report sees it: name a team rather than a person.
+- `tags` are shown beside it. As soon as a report has one, the sidebar offers a *Tags* filter above the list: with
+  several tags picked, it lists the reports that have any of them. The report you have open stays in the list. Case does
+  not count.
+- `deprecated` shows a warning on the report and a mark on its dashboard charts, and puts the report last in the list. It
+  still opens and runs, links included. To hide a report, use `active: false`.
+
+None of them changes who may see a report: that is [`rights`](sign-in.md).
 
 ## Names and case
 

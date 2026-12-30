@@ -139,7 +139,8 @@
             "field": "*",
             "aggregation": "count",
             "chart": null,
-            "axis": "primary"
+            "axis": "primary",
+            "good": null
           },
           "description": "The number checked; default: the row count"
         },
@@ -273,6 +274,142 @@
         "notify"
       ],
       "title": "Alert",
+      "type": "object"
+    },
+    "AsReader": {
+      "additionalProperties": false,
+      "description": "The signed-in reader a data test runs as: an account, whose rights and values `access.yml` gives, or the values\nthemselves (`values`), as `yamlboard sql -r` takes them. What is written of an account is taken as vouched for by\nits provider.",
+      "oneOf": [
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "email": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "email"
+              ]
+            },
+            {
+              "properties": {
+                "domain": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "domain"
+              ]
+            },
+            {
+              "properties": {
+                "groups": {
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "groups"
+              ]
+            },
+            {
+              "properties": {
+                "roles": {
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "roles"
+              ]
+            }
+          ]
+        },
+        {
+          "properties": {
+            "values": {
+              "minProperties": 1,
+              "type": "object"
+            }
+          },
+          "required": [
+            "values"
+          ]
+        }
+      ],
+      "properties": {
+        "email": {
+          "default": null,
+          "description": "The account's email address, any case",
+          "pattern": "^\\s*[^\\s@]+@[^\\s@]+\\s*$",
+          "patternErrorMessage": "Write an email address",
+          "title": "Email",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "domain": {
+          "default": null,
+          "description": "The account's domain; default: the email's",
+          "pattern": "^\\s*@?[^\\s@]+\\s*$",
+          "patternErrorMessage": "Write a domain, such as example.com",
+          "title": "Domain",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groups": {
+          "default": [],
+          "description": "The group object ids of the account",
+          "items": {
+            "type": "string"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "description": "The Entra ID app roles of the account",
+          "items": {
+            "type": "string"
+          },
+          "title": "Roles",
+          "type": "array"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "In place of an account: each reader value the report binds, by name without `reader_`; `[]` for none. `access.yml` is not read",
+          "title": "Values"
+        }
+      },
+      "title": "AsReader",
       "type": "object"
     },
     "AxisDef": {
@@ -449,11 +586,12 @@
             "line",
             "area",
             "pie",
-            "donut"
+            "donut",
+            "kpi"
           ]
         },
         {
-          "pattern": "^\\s*([Cc][Oo][Ll][Uu][Mm][Nn]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Cc][Oo][Ll][Uu][Mm][Nn]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Cc][Oo][Ll][Uu][Mm][Nn]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Cc][Oo][Ll][Uu][Mm][Nn]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Bb][Aa][Rr]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Bb][Aa][Rr]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Bb][Aa][Rr]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Bb][Aa][Rr]|[Cc][Oo][Ll][Uu][Mm][Nn]-100|[Bb][Aa][Rr]-100|[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]_[Hh]|[Dd][Oo][Nn][Uu][Tt]|[Aa][Rr][Ee][Aa]|[Ll][Ii][Nn][Ee]|[Bb][Aa][Rr]|[Pp][Ii][Ee])\\s*$",
+          "pattern": "^\\s*([Cc][Oo][Ll][Uu][Mm][Nn]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Cc][Oo][Ll][Uu][Mm][Nn]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Cc][Oo][Ll][Uu][Mm][Nn]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Cc][Oo][Ll][Uu][Mm][Nn]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]-[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Bb][Aa][Rr]-[Ss][Tt][Aa][Cc][Kk][Ee][Dd]|[Bb][Aa][Rr]_[Pp][Ee][Rr][Cc][Ee][Nn][Tt]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]-[Bb][Aa][Rr]|[Ss][Tt][Aa][Cc][Kk][Ee][Dd]_[Bb][Aa][Rr]|[Cc][Oo][Ll][Uu][Mm][Nn]-100|[Bb][Aa][Rr]-100|[Cc][Oo][Ll][Uu][Mm][Nn]|[Bb][Aa][Rr]_[Hh]|[Dd][Oo][Nn][Uu][Tt]|[Aa][Rr][Ee][Aa]|[Ll][Ii][Nn][Ee]|[Bb][Aa][Rr]|[Kk][Pp][Ii]|[Pp][Ii][Ee])\\s*$",
           "type": "string"
         }
       ],
@@ -497,6 +635,15 @@
       ],
       "title": "Column",
       "type": "object"
+    },
+    "Compare": {
+      "description": "What the KPI cards compare their numbers with.",
+      "enum": [
+        "previous",
+        "none"
+      ],
+      "title": "Compare",
+      "type": "string"
     },
     "Condition": {
       "additionalProperties": false,
@@ -746,6 +893,11 @@
         },
         {
           "required": [
+            "sees"
+          ]
+        },
+        {
+          "required": [
             "row_count"
           ]
         },
@@ -805,6 +957,18 @@
           "title": "Accepted Values",
           "type": "object"
         },
+        "sees": {
+          "additionalProperties": {
+            "items": {},
+            "minItems": 1,
+            "type": "array"
+          },
+          "default": {},
+          "description": "Per column, exactly the values it holds: fails on any other value, and on a value listed that no row has. A NULL is another value, unless the list has `null`",
+          "minProperties": 1,
+          "title": "Sees",
+          "type": "object"
+        },
         "row_count": {
           "$ref": "#/$defs/RowCount",
           "default": null,
@@ -816,6 +980,18 @@
           "pattern": "\\S",
           "title": "Expression",
           "type": "string"
+        },
+        "reader": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AsReader"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Run the test as this signed-in reader; without it, a report binding `:reader_` values skips the test"
         }
       },
       "title": "DataTest",
@@ -1381,6 +1557,15 @@
       "title": "GanttDef",
       "type": "object"
     },
+    "Good": {
+      "description": "The way a measure's change is good: what a KPI card's colour says.",
+      "enum": [
+        "up",
+        "down"
+      ],
+      "title": "Good",
+      "type": "string"
+    },
     "Grain": {
       "anyOf": [
         {
@@ -1485,6 +1670,18 @@
         "target"
       ],
       "title": "GraphDef",
+      "type": "object"
+    },
+    "KpiDef": {
+      "description": "How the KPI cards of a view compare their numbers (`chart: kpi`).",
+      "properties": {
+        "compare": {
+          "$ref": "#/$defs/Compare",
+          "default": "previous",
+          "description": "`previous`: the change since the period before; `none`: the numbers alone"
+        }
+      },
+      "title": "KpiDef",
       "type": "object"
     },
     "LinkHeaderPaging": {
@@ -1673,6 +1870,18 @@
           ],
           "default": "primary",
           "description": "The value axis it is drawn on"
+        },
+        "good": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Good"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a KPI card, the way that is good, `up` or `down`: its change is green that way, red the other; none: grey"
         },
         "uniqueName": {
           "description": "The older name of `field`",
@@ -2782,7 +2991,8 @@
               "field": "*",
               "aggregation": "count",
               "chart": null,
-              "axis": "primary"
+              "axis": "primary",
+              "good": null
             }
           ],
           "description": "The measures shown; several: not split",
@@ -2873,6 +3083,20 @@
             "integer"
           ]
         },
+        "sort_by_value": {
+          "default": false,
+          "description": "A bar or column chart on a field that is no date: its bars from the highest first measure to the lowest, not in the field's order",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Sort By Value",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
         "axes": {
           "anyOf": [
             {
@@ -2903,6 +3127,13 @@
           ],
           "default": null,
           "description": "A line over the columns: the share of some values of the split field"
+        },
+        "kpi": {
+          "$ref": "#/$defs/KpiDef",
+          "default": {
+            "compare": "previous"
+          },
+          "description": "How KPI cards compare (`chart: kpi`)"
         }
       },
       "title": "View",
@@ -3409,6 +3640,34 @@
       "title": "Description",
       "type": "string"
     },
+    "owner": {
+      "default": "",
+      "description": "Who answers for the report, shown under its title to every reader who sees it",
+      "title": "Owner",
+      "type": "string"
+    },
+    "tags": {
+      "default": [],
+      "description": "Words to find it by: the sidebar filters the reports on them, any case",
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "deprecated": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "default": false,
+      "description": "`true`, or a text saying what to use instead: the report shows a warning and goes last in the list. It still opens",
+      "title": "Deprecated"
+    },
     "active": {
       "default": true,
       "description": "`false` hides the report",
@@ -3441,11 +3700,14 @@
           "type": "object"
         },
         {
+          "const": "shared"
+        },
+        {
           "type": "null"
         }
       ],
       "default": {},
-      "description": "Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table",
+      "description": "Queries on several datasources, or requests to APIs, by table name: `sql` then runs in an in-memory DuckDB that holds each one's rows as a table. Or the word `shared`: all those of `snippets/sources.yml` in the reports folder",
       "title": "Sources"
     },
     "sql": {
@@ -3551,7 +3813,8 @@
             "aggregation": "count",
             "axis": "primary",
             "chart": null,
-            "field": "*"
+            "field": "*",
+            "good": null
           }
         ],
         "chart": "column",
@@ -3561,8 +3824,12 @@
         "hide_partial": false,
         "empty": "gaps",
         "trim_empty": false,
+        "sort_by_value": false,
         "axes": {},
-        "share": null
+        "share": null,
+        "kpi": {
+          "compare": "previous"
+        }
       },
       "description": "What the report opens on"
     },

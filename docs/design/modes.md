@@ -11,7 +11,7 @@ storage on.
 |---|---|---|---|
 | Starts with | A web page | `yamlboard run DIR` | `yamlboard run DIR --store URL` |
 | Runs on | The reader's browser | One process | One or more replicas |
-| Storage | None | None | A PostgreSQL database |
+| Storage | None | None | A PostgreSQL database ([design](storage.md)) |
 | A report reopens as it was left | No | Today: in the same browser | On any machine, per user |
 | Dashboards | None | Files, the same for everyone | Files, plus personal and shared ones |
 | Who may do what | Whoever has the file | Rights per report (`access.yml`) | The same, plus profiles: admin, editor, reader |
