@@ -744,7 +744,7 @@ def chart_settings(cell: Cell) -> None:
             offered = settings.measures(report)
             state[k + "e:measures"] = [m.alias for m in plan.measures]
             st.multiselect(tr("Values"), list(offered), key=k + "e:measures", placeholder=tr("Pick a measure"), on_change=change_view,
-                           args=(cell, "measures", k + "e:measures"), format_func=lambda a: measure_label(report, offered[a]),
+                           args=(cell, "measures", k + "e:measures"), format_func=charts.series_names(report, offered.values()).get,
                            help=tr("A pie or a donut shows the first one."))
         if plan.mode == "Chart" and plan.kind.cards:
             st.caption(tr("One number per value, over the whole period, and its change since the period before."))

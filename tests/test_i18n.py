@@ -407,6 +407,7 @@ def test_a_measure_has_the_same_key_in_every_language(speak):
     drawn = json.dumps(spec, ensure_ascii=False)
     scale = next(s for s in _found(spec, "scale") if "Nombre de lignes" in s.get("domain", ()))
     assert dict(zip(scale["domain"], scale["range"], strict=True))["Nombre de lignes"] == "#123456" and "Row count" not in drawn
+    pytest.importorskip("plotly")
     from yamlboard import charts_plotly
     figure = charts_plotly.build(df, ChartType.LINE, report, "region", measures, colors=chosen)
     assert {s.name: s.line.color for s in figure.data}["Nombre de lignes"] == "#123456"
@@ -434,6 +435,21 @@ def test_a_link_made_in_one_language_opens_in_the_other(board, speak, lang, char
     # Its reader copies it in their own words.
     assert board.query_params["sales:chart"] == ["Bar" if lang == "en" else "Barres"]
     assert board.query_params["sales:measures"] == ["Average of «Orders»" if lang == "en" else "«Orders» (moyenne)"]
+
+
+def test_two_measures_called_alike_are_both_picked(board, speak, tmp_path):
+    """The report's own ``moyenne``, beside the built-in average: the page tells them apart, and so does its link."""
+    path = tmp_path / "reports" / "sales.yml"
+    path.write_text(REPORT.replace("measures: [sum, avg]", "measures: [sum, avg, mine]") +
+                    "aggregations:\n  mine: {function: avg, label: moyenne, types: [integer]}\n", encoding="utf-8")
+    speak("fr")
+    both = ["«Orders» (moyenne) (avg)", "«Orders» (moyenne) (mine)"]
+    board.query_params.update({"report": "«Sales»", "sales:measures": both})
+    board.run()
+    assert not board.exception
+    picker = board.multiselect(key="sales:measures")
+    assert picker.value == ["avg_n", "mine_n"] and len(set(picker.options)) == len(picker.options)
+    assert board.query_params["sales:measures"] == both
 
 
 def test_a_link_that_names_nothing_opens_the_report_s_own_view(board, speak):

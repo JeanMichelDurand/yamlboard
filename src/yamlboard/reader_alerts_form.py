@@ -118,7 +118,7 @@ def _form(report: Report) -> None:
             state.pop(K + key, None)
         state[K + "report"] = report.id
     row = st.container(horizontal=True, vertical_alignment="bottom")
-    row.selectbox(tr("When"), list(offered), key=K + "measure", format_func=lambda a: charts.measure_label(report, offered[a]),
+    row.selectbox(tr("When"), list(offered), key=K + "measure", format_func=charts.series_names(report, offered.values()).get,
                   width=220)
     offered_periods = _offered(report, dates)
     how = row.selectbox(tr("Condition"), list(WHEN) if len(offered_periods) > 1 else ["above", "below"], key=K + "when", format_func=lambda w: known(WHEN[w]), width=200)

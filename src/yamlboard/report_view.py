@@ -167,6 +167,11 @@ def _reworded(key: str, options: Mapping[Any, Callable[[], str]]) -> bool:
     return True
 
 
+def _series_name(report: Report, measures: Mapping[str, q.Measure], alias: str) -> str:
+    """What the list of measures calls one of them: two of the same label are told apart, or only the first is picked."""
+    return charts.series_names(report, measures.values())[alias]
+
+
 def key_class(key: str) -> str:
     """The CSS class Streamlit gives an element keyed ``key`` (its frontend's rule)."""
     return "st-key-" + re.sub(r"[^a-zA-Z0-9_-]", "-", key.strip())
@@ -551,7 +556,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     measures = settings.measures(report)
     view = report.view
     if not source.framed and any([_reworded(f"{rid}:chart", {c: functools.partial(charts.chart_name, c) for c in ChartType}),
-            _reworded(f"{rid}:measures", {a: functools.partial(measure_label, report, m) for a, m in measures.items()})]):
+            _reworded(f"{rid}:measures", {a: functools.partial(_series_name, report, measures, a) for a in measures})]):
         st.rerun()  # a control reads the address as it was when the run began
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
@@ -577,7 +582,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def pick_measures() -> list[q.Measure]:
         return [measures[a] for a in top.multiselect(
             tr("Measures"), list(measures), default=settings.default_measures(report), placeholder=tr("Pick a measure"),
-            format_func=lambda a: measure_label(report, measures[a]), key=f"{rid}:measures", width=300, **bound,
+            format_func=charts.series_names(report, measures.values()).get, key=f"{rid}:measures", width=300, **bound,
             help=tr("Several: one series each, unsplit, or the first one split and the others over it (*Split the first "
                  "measure*); the chart's format (:material/tune:) "
                  "puts each on its own chart and axis. A map shows the first."),
