@@ -35,7 +35,7 @@ are merged.
 |---|---|---|---|
 | 1. Safe to try | 1.7, 1.8 | "We tried it on our data, and the project looks serious" | Every database in the README has run on a real server; 5 newcomers timed from install to first report |
 | 2. Useful every day | 1.8, 1.9 | "It tells us when a number is wrong, with the charts we know" | 3 companies use it every week, one of them in place of an earlier Dash or Plotly app |
-| 3. Replaces the reporting portal | 1.10 | "Everyone finds their reports and dashboards as they left them" | 1 company turns off its earlier reporting tool |
+| 3. Replaces the reporting portal | 1.10, 1.11 | "Everyone finds their reports and dashboards as they left them" | 1 company turns off its earlier reporting tool |
 | 4. Ready for production | 1.11 | "It stays up under load" | 1 company runs several replicas in production |
 | 5. Approved by security | 1.12 | "It passed our review" | 1 company's security review passed; OpenSSF Best Practices badge; a second maintainer |
 | 6. Easy to adopt | 1.13 | "We moved our reports over in a day" | 10 companies in `ADOPTERS.md`; 1 migration from another tool written up |
@@ -98,47 +98,64 @@ month or more); sizes are estimates.
   allows. Each person's message holds their own rows and nobody else's.
 - None of this needs storage. The Gantt chart and the alerts to a person do not wait for the datasources.
 
-## 1.10: full mode
+## 1.10: reports and dashboards edited in the browser
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL | Merged |
+| Edit a report from its own page, in a popup of `yamlboard run --edit`, with forms for its fields and chart | Change a report where it is read, without going to its YAML | P1 | L | Merged |
+| "Send to dashboard" on a report | Collect charts while exploring, arrange them later | P1 | M | Merged |
+| `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M | Merged |
+| Run log to standard output only | Replicas cannot share one rotating log file | P1 | S | Merged |
+| No text from the database runs as a formula in what the board and `yamlboard export` write, Excel or CSV | A value typed by anyone in the source system could run on the reader's machine | P1 | S | Merged |
+
+- Creating and setting up reports and dashboards by hand was the weakest part of yamlboard, so this version is about it.
+- Reports stay files in Git: the editor writes the same files, and only where the board is started with `--edit`.
+
+## Proof before more features
+
+Milestone 1 asks for proof that is still missing: 5 newcomers timed from install to first report, and every database
+of the README run on a real server. It comes before any other feature that is not started; the DBA
+report pack is built first, because it is part of the proof:
+
+- Databricks, BigQuery, SQL Server and Snowflake on a real account; ServiceNow and a GraphQL API on a real instance;
+  an alert sent for real by email, Slack and Teams.
+- The DBA report pack (1.11) used by a DBA on a company's own Oracle 19c, which the automatic tests do not cover, and
+  PostgreSQL: every report opens with a read-only account, and its figures match what the DBA already trusts.
+- 5 people who have never seen yamlboard, timed, and what stopped them fixed.
+- [Datasources](docs/concepts/datasources.md) says for each one what it has been tested on.
+
+## 1.11: full mode, several replicas
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
-| Dashboard editor with drag and drop, and the list of reports beside it | Arrange a dashboard without editing a file | P1 | XL |
-| Edit a report from its own page, in a popup of `yamlboard dev`, with forms for its fields and chart | Change a report where it is read, without going to its YAML | P1 | L |
-| Optional storage in PostgreSQL | What the rest of this version needs. Without it, the board works as today | P1 | L |
+| Optional storage in PostgreSQL | What saved states, personal dashboards and profiles need. Without it, the board works as today | P1 | L |
 | Each report reopens as its reader left it, on any machine | Today the state stays in one browser | P1 | M |
 | Personal and shared dashboards | People build their own, and share the good ones | P1 | L |
-| "Send to dashboard" on a report, into a worklist the editor opens | Collect charts while exploring, arrange them later | P1 | M |
 | Profiles: admin, editor, reader | Who may share, and who may only read | P1 | M |
+| Several board replicas behind a load balancer: supported, tested in CI, with a Kubernetes example | Many readers at once, and no outage when one replica stops | P1 | L |
+| Load test, published: readers and queries per replica | A company sizes its cluster from a measure | P1 | M |
+| Compatibility promise: what a 1.x upgrade never breaks, with a test that loads the reports of older versions | A company upgrades without rereading its reports | P1 | M |
+| Time limit on a query, for each datasource | One slow report cannot hold a database | P1 | M |
+| KPI cards: one number, and its change since the period before | What a manager reads first | P1 | M |
+| "Data as of": when the result shown was read from the database | A reader knows how old a cached number is | P1 | S |
+| Links from a value to another report, filtered on it | From a total to what it is made of | P1 | M |
 | InfluxDB 3 datasource | Needed by a team that had no connector for it: time series next to business data, queried in SQL | P1 | M |
 | InfluxDB 2 datasource | Needed by the same team, which runs both versions. It has no SQL, so it uses the same route as the REST API | P1 | M |
+| Report pack for DBAs, Oracle and PostgreSQL: active sessions and waits, heaviest queries, locks, space, and a dashboard for each | A DBA has something useful on the first day, and it tests yamlboard on real servers. Starts from the activity examples. On Oracle, the reports that need the Diagnostics Pack licence are kept apart, so the others run without it | P1 | M |
+| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P2 | L |
+| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P2 | L |
+| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
+| Prometheus metrics, which Datadog's Agent also reads; Datadog events for alerts | Watch yamlboard with the tools that watch everything else | P2 | M |
 | Amazon Redshift datasource | A common warehouse still missing | P2 | M |
 | JSON Schema listed on SchemaStore | Editors find it with no setting | P2 | XS |
 | Embed a report or a dashboard in a web application, with an Angular example | Readers stay in the application they already use | P2 | L |
 | Reader identity from the host application, through a signed token | Rights and row-level security apply when embedded, with no second sign-in | P2 | M |
 | Run in Streamlit in Snowflake and in Databricks Apps | The board runs next to the data, under the platform's own security | P2 | L |
 
-- The dashboard editor and the report popup come first: creating and setting up reports and dashboards by hand is the
-  weakest part of yamlboard today.
-- Embedding, left from 1.8, comes next, with the reader identity and the Snowflake and Databricks apps.
-- Reports stay files in Git. The storage holds people's states and dashboards, never a report's SQL or its results.
+- The storage holds people's states and dashboards, never a report's SQL or its results.
 - A shared dashboard shows each reader only the reports and rows they may see.
 - Storage and datasources are separate work: neither waits for the other.
-
-## 1.11: cluster mode, sharing
-
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| Several board replicas behind a load balancer: supported, tested in CI, with a Kubernetes example | Many readers at once, and no outage when one replica stops | P1 | L |
-| Run log to standard output only | Replicas cannot share one rotating log file | P1 | S |
-| Load test, published: readers and queries per replica | A company sizes its cluster from a measure | P1 | M |
-| Compatibility promise: what a 1.x upgrade never breaks, with a test that loads the reports of older versions | A company upgrades without rereading its reports | P1 | M |
-| Share a dashboard by email, once or on a schedule | Readers get it without opening the board | P1 | L |
-| Alerts a reader sets on the board, for themselves | Each person watches their own numbers and rows | P1 | L |
-| Shared dashboards in Slack and Microsoft Teams | Where many teams already look | P2 | S |
-| Prometheus metrics, which Datadog's Agent also reads; Datadog events for alerts | Watch yamlboard with the tools that watch everything else | P2 | M |
-| Static HTML and PDF export of a report | A snapshot for people without access to the app | P2 | L |
-| Result cache shared between replicas | Each replica has its own cache today; the load test says whether it is worth it | P2 | L |
-
 - A Streamlit session lives in one process, so the load balancer must keep a reader on the same replica. With storage
   on, a reader whose replica stops finds their saved state on another.
 - A shared dashboard, or an alert a reader sets, is computed with the rights of the person who receives it. If that cannot be done, it is not
@@ -154,6 +171,9 @@ month or more); sizes are estimates.
 | Secrets from files and from the main cloud vaults | Many companies forbid passwords in environment variables | P2 | M |
 | Accessibility: an audit against WCAG 2.2 AA, then its fixes | Often required, in the public sector above all | P2 | L |
 | Theming: logo and colours | Company branding | P2 | S |
+| Row-level security tested in CI: `yamlboard test` run as a given reader | A mistake in who sees which rows is caught before it is published | P1 | M |
+| Owner, tags and "deprecated" on a report | Readers know whom to ask, and what to stop using | P2 | S |
+| Usage report, read from the run log | See which reports are read, and which can go | P2 | S |
 | User-defined aggregation functions (UDF) in the explorer | Readers aggregate with a function the database defines | P3 | M |
 
 ## 1.13: easy to adopt
@@ -161,9 +181,8 @@ month or more); sizes are estimates.
 | Feature | Why | Priority | Size |
 |---|---|---|---|
 | Import from Metabase and Redash: each saved SQL question becomes a draft report | Nobody rewrites a hundred reports by hand | P1 | L |
-| `yamlboard init`: a ready project with a report, sign-in, CI and Docker files | From nothing to a deployable board in one command | P1 | M |
 | conda-forge and winget packages | Installs the way each company already does | P1 | M |
-| Report packs to copy: PostgreSQL activity, warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
+| Report packs to copy: warehouse costs, dbt runs | Useful on the first day, before anyone writes SQL | P2 | M |
 | UI translations, French first | Readers are not all English speakers | P2 | M |
 | ClickHouse and Trino datasources, the most requested first | Fewer companies stopped by their database | P2 | L |
 
@@ -186,11 +205,16 @@ month or more); sizes are estimates.
 | Draft a report from a question with an AI model and your own key, in the dev app | Optional helper | P3 | L |
 | macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |
 | Custom chart types (plugins) | Only if the core charts prove too limited | P3 | XL |
+| Static HTML and PDF export of a report | A snapshot for people without access to the app | P3 | L |
+| Result cache shared between replicas | Each replica has its own cache today; the load test says whether it is worth it | P3 | L |
+| Plugins for datasources and alert channels | Once outside contributors need it: a plugin interface has to be kept stable for years | P3 | L |
+| Sign-in from the headers of a reverse proxy | Only if a company cannot use OpenID Connect: a small mistake in the setup lets anyone pass for someone else | P3 | M |
+| Results computed ahead, on a schedule | Only if the load test shows the need | P3 | M |
 
 ## Not planned
 
 - A drag-and-drop report editor: reports are files someone writes, reviews and versions. The dev app drafts them. The
-  dashboard editor of 1.10 only arranges reports that exist.
+  dashboard editor of 1.10 only arranges reports that exist; its report editor is forms and SQL, on the same files.
 - Storage as a requirement: lite and light keep working with none.
 - On-call schedules, escalation and silences: yamlboard sends the alert, Alertmanager, Datadog and others manage it.
 

@@ -228,16 +228,26 @@ _CACHE_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 def cache_seconds(value: Any) -> int | None:
     """A ``cache`` setting in seconds: ``10m``, ``90s``, ``2h``, ``1d`` or a bare number of seconds; ``0``, ``off``
     or ``false``: never from the cache. None: not set."""
+    return _duration("cache", value, "the longest a result is reused")
+
+
+def timeout_seconds(value: Any) -> int | None:
+    """A database datasource's ``timeout``, the time one statement may take, written as a ``cache`` is; None: no limit
+    (not set, ``0``, ``off``)."""
+    return _duration("timeout", value, "the longest limit a statement can have") or None
+
+
+def _duration(key: str, value: Any, longest: str) -> int | None:
     if value is None:
         return None
     if value is False or (isinstance(value, str) and value.strip().lower() in ("off", "false", "no")):
         return 0
     m = None if isinstance(value, bool) else _CACHE.match(str(value))
     if not m:
-        raise ValueError(f"cache: not a duration: {value!r} (write 90s, 10m, 2h or off)")
+        raise ValueError(f"{key}: not a duration: {value!r} (write 90s, 10m, 2h or off)")
     seconds = int(m.group(1)) * _CACHE_UNITS[m.group(2)]
     if seconds > MAX_CACHE:
-        raise ValueError(f"cache: {value!r} is over a day, the longest a result is reused")
+        raise ValueError(f"{key}: {value!r} is over a day, {longest}")
     return seconds
 
 

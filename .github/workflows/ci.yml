@@ -162,11 +162,27 @@ jobs:
       - run: python -m pip install ".[oracle]" pytest
       - run: python -m pytest -m db -rs
 
+  # The dashboard editor's drag and drop, which AppTest cannot run: it runs no JavaScript.
+  browser:
+    runs-on: ubuntu-latest
+    env:
+      YAMLBOARD_TEST_BROWSER: chromium
+      YAMLBOARD_TEST_REQUIRE: browser
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --upgrade pip    # --group needs pip 25.1
+      - run: python -m pip install . "pytest>=9.1" --group browser
+      - run: python -m playwright install --with-deps --only-shell chromium
+      - run: python -m pytest -m browser -rs
+
   # The one check branch protection requires (.github/rulesets/main.json): green only when every
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test, floor, databases, oracle, docs]
+    needs: [lint, test, floor, databases, oracle, browser, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

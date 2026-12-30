@@ -6,6 +6,34 @@
 - **Row-level security can be tested.** A data test takes a `reader`, an account that `access.yml` resolves or the values
   themselves, and the new kind `sees` says exactly which values a column shows them. `yamlboard test` and the GitHub Action
   fail when the SQL or `access.yml` shows a reader too much or too little. See `docs/how-to/data-tests.md`.
+- **A time limit on queries, per datasource.** `timeout: 30s` on a database's entry of `datasources.yml` stops a query
+  past it, by the database itself where it can, and says so to the reader: on the board, and in `export`, `alert`,
+  `check` and `test`. Without it nothing changes. Tried on DuckDB, SQLite, PostgreSQL, MariaDB, MySQL and Oracle; not
+  on Snowflake, Databricks, BigQuery and SQL Server. See `docs/how-to/query-timeout.md`.
+
+### Security
+- The Map view loads MapLibre from unpkg.com with its hash: the browser refuses a file that is not the one published.
+
+## 1.10.0 (2026-12-30)
+
+### Added
+- **`yamlboard run REPORTS --edit`: the board, with editing.** Whoever opens it writes the folder's files and runs SQL,
+  so it does not start on another address than this machine's, nor on a folder with access rules. Without `--edit`,
+  nothing changes.
+- **Edit a report from its own page.** With `--edit`, *Edit* opens the report's file in a dialog: its fields, the chart
+  it opens on (what the page shows, in one click), its title, parameters and periods, its SQL with a test run, and the
+  whole YAML. Only the lines that change are written, comments and unknown keys stay, and a report that does not load or
+  whose query does not run is not saved. *New report*, in the sidebar, drafts one from a table or a query. See
+  `docs/how-to/edit-reports.md`.
+- The dev app's fields table edits labels, and names its columns in plain words.
+- **Build a dashboard by dragging reports onto it.** *New dashboard* and *Edit*, on the Dashboards page, open an editor:
+  drag a report from the list, move and resize the charts with the mouse, a finger or the keyboard, and set what the
+  selected one shows (title, chart, values, grouping, period), with the real charts below. With `--edit`, *Save* writes
+  the file, and never over someone else's change; without it, the dashboard is downloaded. It replaces *Edit layout*.
+- **Send to dashboard.** A button on a report's page puts the chart as shown on a new dashboard, or on one that exists,
+  and opens the editor to place it.
+- Two dashboards with the same name are both listed, with their files' names; one hid the other.
+- What yamlboard does not know in a dashboard's file is kept when it is saved.
 - **`yamlboard init [FOLDER]`** writes a ready project: a report on sample data, `datasources.yml`, sign-in examples
   (off until filled in), a CI workflow that validates, checks and tests, a Dockerfile and a compose file. It overwrites
   nothing, and keeps a repository's README.md, .gitignore, LICENSE and .git. See `docs/how-to/new-project.md`.
@@ -16,7 +44,22 @@
   for containers and replicas. `yamlboard log --log-dir -` reads such a log from standard input. A folder named `-` is
   now written `./-`. The log file stays the default.
 
+### Security
+- A reader shut out by a change to `access.yml` or to a report's `rights`, or given other rows by it, could go on paging
+  and sorting the *Detail* they had open, with their former access, until something else reran the page. Each click there
+  now checks their access again, as the page does.
+- **A text from the database could run as a formula in a downloaded file.** A value such as `=HYPERLINK(…)` was a live
+  formula in an Excel download or export; it is now a text, unchanged. In a CSV file, a text that starts with `=`, `+`,
+  `-`, `@`, a tab or a line break gets an apostrophe in front, column names and `yamlboard log --format csv` included;
+  numbers and phone numbers do not. The same goes for a formula after a `;`, a tab or a line break inside a text,
+  where some spreadsheets start another cell. JSON is unchanged. The table of the *Pivot* view no longer has a CSV
+  button of its own, which wrote the file without this: use *Download*. If a program reads your CSV files, check that it
+  accepts the apostrophe.
+
 ### Fixed
+- On Python 3.10, a text holding a carriage return alone cut its row in two in a CSV file; it is written as a line
+  break.
+- With `--charts plotly`, a dashboard with the same chart twice stopped with an error.
 - `yamlboard log` could list a run that never happened, under any reader's name, when a database error quoted a value
   holding a carriage return. Logs already written are read safely too.
 - A database password with an `@` that is not percent-encoded in its URL put a part of itself in the connection error,

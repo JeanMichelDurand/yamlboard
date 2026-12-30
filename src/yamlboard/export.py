@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import re
+import sys
 from collections.abc import Iterable
 from decimal import Decimal
 
@@ -23,13 +25,54 @@ def formats(declared: Iterable[str]) -> list[str]:
     return [f for f in FORMATS if f in wanted] if wanted else list(FORMATS)
 
 
+# What a spreadsheet may run when a CSV cell starts with it (OWASP, "CSV injection"), full-width forms included.
+_FORMULA = re.compile(r"[=+\-@\t\r\n＝＋－＠]")
+# A signed number or a phone number, "-12.50" or "+33 6 12 34 56 78": left as it is.
+_SIGNED_NUMBER = re.compile(r"[+-] ?[0-9][0-9 .,]*(?:[eE][+-]?[0-9]+)?%?")
+
+# Inside a text, where a spreadsheet that splits on `;` or tabs (Excel in most of Europe) starts another cell. What is
+# not after an `=` does harm only with a call, a DDE link or another sheet: "- call Bob (urgent)" on its own line stays
+# as it is, and so does a line of `=` under a title.
+_INNER_FORMULA = re.compile(r"([;\t\r\n][\"]*)(?=[=＝](?!=*[ \t]*(?:[\r\n]|$))"
+                            r"|[+\-@＋－＠][^;\t\r\n]*(?:\w\(|\||!\S))")
+
+
+def csv_text(value: object) -> object:
+    """``value`` for a CSV cell: a text a spreadsheet would run as a formula gets an apostrophe in front of it, since a
+    CSV file cannot say that a cell is text. Anything that is not a text is returned as it is."""
+    if not isinstance(value, str):
+        return value
+    if sys.version_info < (3, 11) and "\r" in value and "\n" not in value:
+        value = value.replace("\r", "\n")  # Python 3.10's csv does not quote a carriage return: it would cut the row
+    safe = _INNER_FORMULA.sub(r"\1'", value)
+    if _FORMULA.match(value) and value != "-" and not _SIGNED_NUMBER.fullmatch(value):
+        safe = "'" + safe
+    return safe
+
+
+def _csv_safe(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    for i, dtype in enumerate(df.dtypes):
+        if not (pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_datetime64_any_dtype(dtype)):
+            col = df.iloc[:, i]
+            if any(isinstance(v, str) and csv_text(v) != v for v in col):
+                out.isetitem(i, col.astype(object).map(csv_text))
+    return out.set_axis([csv_text(c) for c in df.columns], axis=1)
+
+
 def to_xlsx(df: pd.DataFrame, sheet: str = "data") -> bytes:
-    """One sheet, no index. Timestamps are written as UTC without a zone: Excel cells have none."""
+    """One sheet, no index. Timestamps are written as UTC without a zone: Excel cells have none. A text that starts
+    with ``=`` stays a text: openpyxl would write a formula, which Excel runs."""
     naive = {name: col.dt.tz_convert("UTC").dt.tz_localize(None)
              for name, col in df.items() if isinstance(col.dtype, pd.DatetimeTZDtype)}
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         (df.assign(**naive) if naive else df).to_excel(writer, sheet_name=sheet[:31], index=False)
+        for row in writer.sheets[sheet[:31]].iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+                    cell.quotePrefix = True  # still a text once someone edits the cell
     return buf.getvalue()
 
 
@@ -38,7 +81,7 @@ def render(df: pd.DataFrame, fmt: str, sheet: str = "data") -> str | bytes:
     if fmt == "XLSX":
         return to_xlsx(df, sheet)
     df = times.for_export(df)
-    return df.to_csv(index=False) if fmt == "CSV" else _decimals_as_numbers(df).to_json(orient="records")
+    return _csv_safe(df).to_csv(index=False) if fmt == "CSV" else _decimals_as_numbers(df).to_json(orient="records")
 
 
 def _decimals_as_numbers(df: pd.DataFrame) -> pd.DataFrame:
