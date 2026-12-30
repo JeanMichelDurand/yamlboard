@@ -71,6 +71,38 @@ def test_a_key_yamlboard_does_not_know_is_named_with_its_file(folder, capsys, ol
     assert code == 1 and f"error  {folder / 'sales.yml'}: {said}" in text
 
 
+@pytest.mark.parametrize(("more", "said"), [
+    ("slice: {zz: 1, rows: [day]}", "unknown key slice.zz\n"),
+    ("options: {chart: {typ: line}}", "unknown key options.chart.typ: did you mean type?"),
+    ("customParametersFormType: [{type: DATE_RANGE, paramsId: s, optionalParamsId: e, feild: day}]",
+     "unknown key customParametersFormType.0.feild: did you mean field?"),
+    ("metadata: {team: a}", "unknown key metadata\n"),
+])
+def test_the_older_sections_are_read_too(folder, capsys, more, said):
+    (folder / "sales.yml").write_text(REPORT + "parameters: [{name: s, type: date}, {name: e, type: date}]\n" + more, "utf-8")
+    code, text = strict(folder, capsys)
+    assert code == 1 and said in text and text.count("unknown key") == 1
+
+
+def test_a_key_of_the_authors_own_starts_with_x(folder, capsys):
+    (folder / "sales.yml").write_text("x-base: &b {type: integer, anything: 1}\n" + REPORT, "utf-8")
+    assert strict(folder, capsys)[0] == 0
+    (folder / "sales.yml").write_text(REPORT.replace("{name: product}", "{name: product, x-note: 1}"), "utf-8")
+    assert "unknown key result_columns.2.x-note" in strict(folder, capsys)[1]
+
+
+def test_a_key_written_twice(folder, capsys):
+    (folder / "sales.yml").write_text(REPORT + "title: Other\n", "utf-8")
+    code, text = strict(folder, capsys)
+    assert code == 1 and f"{folder / 'sales.yml'}: line {len(REPORT.splitlines()) + 1}: this key is written twice" in text
+
+
+def test_a_mistake_the_model_refuses_is_said_once(folder, capsys):
+    (folder / "sales.yml").write_text(REPORT + "alerts: [{name: a, wen: {above: 1}, notify: [x]}]\n", "utf-8")
+    code, text = strict(folder, capsys)
+    assert code == 1 and "alerts.0.wen" in text and "unknown key" not in text
+
+
 def test_without_the_option_nothing_changes(folder, capsys):
     (folder / "sales.yml").write_text(REPORT + "zzz: 1\n", "utf-8")
     board(folder, cells=[{"report": "nope"}])
@@ -97,6 +129,11 @@ fields:
     ({"report": "sales", "view": {"row": "product"}}, "chart 1 (sales): sales: row 'product' is not allowed"),
     ({"report": "sales", "view": {"measures": ["avg_amount"]}}, "sales: measures ['avg_amount'] is not allowed"),
     ({"report": "sales", "view": {"rows": ["region"]}}, "unknown key view.rows: did you mean row?"),
+    ({"report": "sales", "view": {"sort": [{"field": "day", "desc": True}]}}, "unknown key view.sort.0.desc"),
+    ({"report": "sales", "view": {"axes": {"primary": {"unts": "thousands"}}}}, "view.axes.primary.unts: did you mean units?"),
+    ({"report": "sales", "view": {"series": {"sum_amount": {"chrt": "line"}}}}, "view.series.sum_amount.chrt: did you mean chart?"),
+    ({"report": "sales", "view": {"filters": [{"field": "region", "op": "in", "values": ["North"], "valus": []}]}},
+     "unknown key view.filters.0.valus: did you mean values?"),
     ({"report": "sales", "titel": "x"}, "unknown key titel: did you mean title?"),
     ({"report": "sales", "settings": {"period": "last_week"}}, "chart 1 (sales): period 'last_week' is none of"),
     ({"view": "views/none.json"}, "view file 'views/none.json'"),
@@ -115,6 +152,39 @@ def test_the_dashboards_own_mistakes(folder, capsys):
     assert "dashboards/d.json: unknown key variable: did you mean variables?" in text
     assert "dashboards/d.json: variable regio: no chart's report has a filterable field of that name" in text
     assert "dashboards/bad.json: not JSON" in text
+
+
+def test_the_dashboards_own_mistakes_one_level_down(folder, capsys):
+    board(folder, cells=[{"report": "sales"}], grid={"colums": 3}, colors={"regio": {"North": "#2a78d6"}, "__measure": {"a": "#2a78d6"}},
+          variables=[{"field": "region", "values": [], "label": "R"}])
+    code, text = strict(folder, capsys)
+    assert code == 1 and text.count("error ") == 3
+    assert "unknown key grid.colums: did you mean columns?" in text and "unknown key variables.0.label" in text
+    assert "colors.regio: no chart's report has a field of that name" in text
+
+
+@pytest.mark.parametrize("doc", [
+    {"cells": [{"report": "sales", "view": {"filters": [{"field": "product", "op": "in", "values": ["SECRETV"]}]}}]},
+    {"cells": [{"report": "sales", "view": {"filters": [{"field": "day", "op": "between", "values": ["SECRETV", None]}]}}]},
+    {"cells": [{"report": "sales", "view": {"filters": {"SECRETV": 1}}}]},
+    {"cells": [{"report": "sales", "view": {"share": {"day": ["SECRETV"]}}}]},
+    {"cells": [{"report": "sales", "view": {"colors": {"region": {"SECRETV": "red"}}}}]},
+    {"cells": [{"report": "sales"}], "variables": [{"field": "day", "values": ["SECRETV", "SECRETV"]}]},
+    {"cells": [{"report": "sales"}], "variables": [{"feild": "day", "values": ["SECRETV"]}]},
+    {"cells": [{"report": "sales"}], "colors": {"region": ["SECRETV"]}},
+    {"cells": [["SECRETV"]]},
+])
+def test_no_message_quotes_a_value(folder, capsys, doc):
+    board(folder, **doc)
+    text = strict(folder, capsys)[1]
+    assert re.search("(error|warn) +dashboards/d.json: ", text) and "SECRETV" not in text
+
+
+def test_a_report_that_did_not_load_is_not_said_to_be_missing(folder, capsys):
+    (folder / "sales.yml").write_text(REPORT.replace("title: Sales\n", ""), "utf-8")
+    board(folder, cells=[{"report": "sales"}])
+    text = strict(folder, capsys)[1]
+    assert "chart 1 (sales): its report did not load" in text and "no such report" not in text
 
 
 def test_a_report_that_is_not_active_is_not_drawn(folder, capsys):

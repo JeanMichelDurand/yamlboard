@@ -36,11 +36,14 @@ error  reports/sales.yml: unknown key result_columns.2.filtrable: did you mean f
 error  dashboards/overview.json: chart 1 (sales): sales: row 'product' is not allowed
 ```
 
-- **Reports**: each key yamlboard does not know, at any level. Names that are yours, such as those of `colors` and `snippets`, are free.
+- **Reports**: each key yamlboard does not know, at any level, and a key written twice. Names that are yours, such as those of `colors` and
+  `snippets`, are free. So is a key of the top level that starts with `x-`, the usual place for YAML anchors.
 - **Dashboards**: a file that does not load, a report that does not exist, a misspelt key, and what a chart would leave out because its report
   does not allow it: a field, a measure, a grain. The board says the same on the chart, once someone opens it.
 - A filter or a period of the whole dashboard that one chart cannot take is a warning: the other charts may use it. A filter that no
   chart can take is an error.
+
+The messages on dashboards name fields, never the values of a filter: they can be customers, and a CI log is read widely.
 
 It needs no database. Without `--strict`, `validate` does what it always did.
 

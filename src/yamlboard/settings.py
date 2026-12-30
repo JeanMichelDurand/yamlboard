@@ -74,6 +74,8 @@ AXIS_PROPS = tuple(AxisDef.model_fields)  # min, max, log, units, decimals, pref
 KEYS = ("axes", "chart", "colors", "column", "columns", "decimals", "descending", "empty", "filters", "grains", "graph_decimals",
         "graph_number_style", "graph_wrap", "hide_partial", "measure", "measures", "number_style", "page_size", "periods", "row",
         "series", "share", "sort", "sort_by_value", "split_first", "trim_empty", "views")
+# And, in those that hold mappings, what each one may hold.
+NESTED = {"axes": AXIS_PROPS, "series": ("chart", "axis"), "sort": ("field", "descending"), "filters": ("field", "op", "values")}
 
 
 def measures(report: Report) -> dict[str, Measure]:

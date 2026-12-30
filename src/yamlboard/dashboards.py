@@ -59,6 +59,8 @@ DEFAULT_HEIGHT = 320
 HEIGHTS = (150, 1200)  # the chart's height in pixels, bounds included
 KNOWN = ("yamlboard_dashboard", "name", "description", "grid", "settings", "variables", "colors", "cells")
 CELL_KEYS = ("report", "title", "view", "width", "height", "settings")
+GRID_KEYS = ("columns", "height")
+VARIABLE_KEYS = ("field", "values")
 
 
 class DashboardError(ValueError):
@@ -306,7 +308,7 @@ def load(text: str | bytes, base: Path | None = None, name: str = "", folder: st
         colors=read_colors(doc.get("colors")),
         sig=hashlib.sha1(text if isinstance(text, bytes) else text.encode()).hexdigest()[:12],
         extra={k: v for k, v in doc.items() if k not in KNOWN},
-        grid={k: v for k, v in grid.items() if k not in ("columns", "height")},
+        grid={k: v for k, v in grid.items() if k not in GRID_KEYS},
     )
 
 

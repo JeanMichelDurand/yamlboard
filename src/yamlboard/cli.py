@@ -135,9 +135,9 @@ def _validate(args: argparse.Namespace) -> int:
     if args.strict:
         from yamlboard import strict
 
-        files = dict.fromkeys([*(r.path for r in ws.reports.values()), *map(ws.file_of, ws.errors)])
-        errors += strict.report_problems(f for f in files if f)
-        wrong, notes = strict.dashboard_problems(args.reports, ws.reports)
+        unloaded = [f for f in map(ws.file_of, ws.errors) if f and f not in {r.path for r in ws.reports.values()}]
+        errors += strict.report_problems(dict.fromkeys([*(r.path for r in ws.reports.values()), *unloaded]))
+        wrong, notes = strict.dashboard_problems(args.reports, ws.reports, unloaded)
         errors, warnings = errors + wrong, warnings + notes
     if look := Path(args.theme) if args.theme else theme.find(args.reports):
         try:
