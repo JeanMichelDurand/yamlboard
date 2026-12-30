@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import EXAMPLES
-from yamlboard import dashboards, settings
+from yamlboard import charts, dashboards, settings
 from yamlboard import query as q
 from yamlboard.dashboard_editor import Card
 from yamlboard.dashboards import Cell, DashboardError, Settings, Variable
@@ -883,6 +883,47 @@ def test_a_dashboard_chart_sorts_its_bars_by_value(folder):
     reports = Workspace.open(EXAMPLES).reports
     assert [dashboards.plan(c, reports["sales"], c.settings).fmt.sort_by_value for c in d.cells] == [True, False]
     assert d.cells[0].settings.to_dict() == {"sort_by_value": True}
+
+
+PARTIAL = """id: gaps
+title: Gaps
+sql: >-
+  select d::date as d, v from (select unnest(range(date '2026-01-10', date '2026-02-01', interval 1 day)) as d, 'a' as v
+  union all select unnest(range(date '2026-03-01', date '2026-04-01', interval 1 day)), unnest(['a', 'b'])
+  union all select unnest(range(date '2026-04-01', date '2026-04-06', interval 1 day)), 'b') t
+result_columns:
+  - {name: d, type: date, groupable: true, grains: [month]}
+  - {name: v, groupable: true}
+view: {rows: [d], columns: [v], chart: line, measures: [{field: "*"}]}
+"""
+
+
+def test_the_page_says_what_a_chart_leaves_out(folder, board, monkeypatch):
+    """January and April are cut, each with one value of the two: the empty cells drawn for the other are not counted."""
+    (folder / "gaps.yml").write_text(PARTIAL, encoding="utf-8")
+    for f in (folder / "dashboards").glob("*.json"):
+        f.unlink()
+    (folder / "dashboards" / "gaps.json").write_text(doc(cells=[
+        {"report": "gaps", "settings": {"hide_partial": True}}, {"report": "gaps"}]), encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    board.run()
+    assert not board.exception and len(charts_of(board)) == 2
+    assert [c.value for c in board.caption if "partial" in c.value] == ["2 partial hidden"]
+    assert not any("empty cells" in c.value for c in board.caption)
+    monkeypatch.setattr(charts, "fill", lambda *_, **__: None)
+    board.run()
+    assert not board.exception and len([c for c in board.caption if "would pass 10,000 groups" in c.value]) == 2
+
+
+def test_a_chart_with_no_row_says_nothing_of_its_cells(folder, board, monkeypatch):
+    (folder / "gaps.yml").write_text(PARTIAL.replace("'b') t", "'b') t where v = 'none'"), encoding="utf-8")
+    for f in (folder / "dashboards").glob("*.json"):
+        f.unlink()
+    (folder / "dashboards" / "gaps.json").write_text(doc(cells=[{"report": "gaps"}]), encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    monkeypatch.setattr(charts, "fill", lambda *_, **__: None)
+    board.run()
+    assert not board.exception and not any("would pass" in c.value for c in board.caption)
 
 
 # --- graphs --------------------------------------------------------------------------------------------------------

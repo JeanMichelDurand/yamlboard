@@ -1152,19 +1152,28 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     said = [note, *said] if note else said
     spans = dict(spans)
     totals = spans.pop("totals", None)
+    result = df  # without its empty cells
     if plan.kept:
         totals = q.numbers(report, totals, plan.shown[1:])
-        df, _ = charts.fill_split(df, totals, plan.kind, report, x.field, plan.shown, color.field, x.grain, plan.fmt.empty,
-                                  span, trim=plan.fmt.trim_empty)
+        df, whole_cells = charts.fill_split(df, totals, plan.kind, report, x.field, plan.shown, color.field, x.grain,
+                                            plan.fmt.empty, span, trim=plan.fmt.trim_empty)
     else:
         filled = charts.fill(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain, plan.fmt.empty,
                              span, trim=plan.fmt.trim_empty)
-        df = df if filled is None else filled
+        df, whole_cells = (df, False) if filled is None else (filled, True)
     if spans:  # the periods the result holds only part of, left out
-        keep = pd.Series(True, index=df.index)
-        for g, data in spans.items():
-            keep &= q.complete_periods(df[g.field], report, g.field, g.grain, p.params, plan.filters, spans=data)
-        df = df[keep]
+        def whole(frame: pd.DataFrame) -> pd.Series:
+            keep = pd.Series(True, index=frame.index)
+            for g, data in spans.items():
+                keep &= q.complete_periods(frame[g.field], report, g.field, g.grain, p.params, plan.filters, spans=data)
+            return keep
+
+        df = df[whole(df)]
+        if hidden := int((~whole(result)).sum()):
+            said = [*said, trn("{n} partial hidden", "{n} partial hidden", hidden)]
+    if not whole_cells and not nothing:
+        said = [tr("With its empty cells, the chart would pass {n} groups: they are not drawn. Use a coarser grain.",
+                   n=amount(q.MAX_GROUPS)), *said]
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
     mine = plan.colors.get(dim or charts.SERIES)

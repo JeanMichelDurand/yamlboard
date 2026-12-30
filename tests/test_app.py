@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import EXAMPLES
+from yamlboard import charts, times
 from yamlboard import query as q
-from yamlboard import times
 from yamlboard.schema import Aggregation, AxisSide, ChartType, Empty, Grain, Report, Units
 
 APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
@@ -606,3 +606,20 @@ def test_an_imported_folder_replaces_the_previous_one(monkeypatch, tmp_path):
     at.session_state["report"] = "sales"
     at.run()
     assert not at.exception and at.title[0].value == "Sales"
+
+
+@pytest.mark.parametrize("where, said", [("true", 1), ("false", 0)])
+def test_empty_cells_not_drawn_are_said_only_with_rows(app, monkeypatch, tmp_path, where, said):
+    (tmp_path / "days.yml").write_text(f"""id: days
+title: Days
+sql: select * from (values (date '2026-01-10', 1), (date '2026-03-01', 2)) t(d, n) where {where}
+result_columns:
+  - {{name: d, type: date, groupable: true, grains: [month]}}
+  - {{name: n, type: integer, measures: [sum]}}
+view: {{rows: [d], chart: bar, measures: [{{field: n, aggregation: sum}}]}}
+""", encoding="utf-8")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))
+    monkeypatch.setattr(charts, "fill", lambda *_, **__: None)
+    app.run()
+    assert not app.exception and app.title[0].value == "Days"
+    assert len([c for c in app.caption if "would pass 10,000 groups" in c.value]) == said
