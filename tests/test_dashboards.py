@@ -360,6 +360,20 @@ def saved(folder, name):
     return json.loads((folder / "dashboards" / name).read_text(encoding="utf-8"))
 
 
+def test_a_kpi_card_has_its_own_period_in_the_editor(editing_board, arranged):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    arranged["to"] = lambda layout: replace(layout, cards=(report_card("1"),), selected="new-1")
+    at.run()
+    d = at.session_state["dash:draft"].dashboard
+    k = f"dash:{d.label}:{d.sig}:cnew-1:"
+    at.selectbox(key=k + "e:chart").set_value(ChartType.KPI).run()
+    assert not at.exception and not at.error and at.metric
+    assert not [s for s in at.selectbox if s.label in ("Group by", "Split by")]
+    at.selectbox(key=k + "period").set_value("last_month").run()
+    assert not at.exception and any("Last month" in c.value for c in at.caption)
+
+
 def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
     at = editing_board
     at.button(key="dashboard:new").click().run()
@@ -377,7 +391,7 @@ def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
     at.selectbox(key=chart + "row").set_value("region").run()
     at.multiselect(key=chart + "measures").set_value(["count"]).run()
     assert not at.exception and not at.error and len(charts_of(at)) == 2
-    assert "Row count by Region · Last year" in [c.value for c in at.caption]  # the preview
+    assert any(c.value.startswith("Row count by Region · Last year · as of ") for c in at.caption)  # the preview
     at.text_input(key=prefix + "name").set_value(" ").run()
     at.button(key="dashboard:write").click().run()
     assert any("give the dashboard a name" in m.value for m in [*at.error, *at.warning, *at.info])
@@ -896,7 +910,7 @@ def test_a_dashboard_draws_a_graph_and_says_when_nobody_waits(board, chains, mon
     assert not board.exception and not board.error and not board.main.warning
     drawn = board.get("graphviz_chart")
     assert len(drawn) == 1 and drawn[0].proto.spec.count("->") == 3   # the third cell shows its number, as before
-    assert "Max of n by link" in [c.value for c in board.caption]
+    assert any(x.startswith("Max of n by link · as of ") for x in [c.value for c in board.caption])
     assert sum("No links to show" in m.value for m in board.markdown) == 1 and len(board.metric) == 1
 
 
