@@ -36,6 +36,10 @@ def test_names_and_fragments():
     assert db.contains("c", ":p").endswith("ESCAPE '\\\\'") and "ESCAPE" not in bq.contains("c", ":p")
     assert ms.contains("c", ":p").endswith("ESCAPE '\\'")
     assert db.median("x") == "median(x)" and not bq.has_median and not ms.has_median
+    assert db.aggregate(A.P90, "x") == "percentile(x, 0.9)"
+    for d in (bq, ms):
+        with pytest.raises(ValueError, match="no exact percentile"):
+            d.aggregate(A.P95, "x")
     assert ms.aggregate(A.AVG, "x") == "avg(CAST(x AS FLOAT))" and bq.aggregate(A.AVG, "x") == "avg(x)"
     # SQL Server keeps an INT's sum and a count in INT, which overflows past 2^31.
     assert ms.aggregate(A.SUM, "x", integer=True) == "sum(CAST(x AS BIGINT))" and ms.aggregate(A.SUM, "x") == "sum(x)"
@@ -62,6 +66,18 @@ def test_sql_server_escapes_its_bracket_wildcard():
     assert "%[a]%" in duck.binds.values()
 
 
+@pytest.mark.parametrize("name", ["bigquery", "mssql", "mariadb"])
+def test_a_percentile_is_refused_where_there_is_no_median(tmp_path, name):
+    field = {"name": "v", "type": "number", "measures": ["p90"]}
+    report = {"id": "r", "title": "R", "datasource": "db", "sql": "select 1 as v", "fields": [field]}
+    (tmp_path / "r.yml").write_text(yaml.safe_dump(report), encoding="utf-8")
+    url = {"bigquery": "bigquery://p/d", "mssql": "mssql+pyodbc://u:${NOT_SET}@h/d",
+           "mariadb": "mariadb+pymysql://u:${NOT_SET}@h/d"}[name]
+    (tmp_path / "datasources.yml").write_text(f'db: "{url}"\n', encoding="utf-8")
+    ws = Workspace.open(tmp_path)
+    assert f"p90 is not available on {name} (fields v)" in ws.errors["r"]
+
+
 def _statements(name: str) -> list[q.Statement]:
     d, report = for_name(name), _report(name)
     measure = A.MEDIAN if d.has_median else A.SUM
@@ -74,6 +90,7 @@ def _statements(name: str) -> list[q.Statement]:
         q.detail(report, d, P, order=[("qty", True)], limit=20, offset=40),
         q.detail(report, d, P, filters=[q.Filter("KIND", "not_contains", ("x",))], limit=20),
         q.count(report, d, P),
+        *([q.aggregate(report, d, P, measures=[q.Measure("qty", A.P90)])] if d.has_median else []),
         q.distinct_values(report, d, P, "KIND"),
     ]
 

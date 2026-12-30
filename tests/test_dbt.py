@@ -9,7 +9,7 @@ import pytest
 
 from yamlboard import dbt
 from yamlboard.cli import main
-from yamlboard.schema import Aggregation, FieldType, load_report
+from yamlboard.schema import FieldType, default_measures, load_report
 
 
 def model(name, columns, **node):
@@ -67,7 +67,7 @@ def test_drafted_reports_validate_and_run(tmp_path, monkeypatch, capsys):
     fields = report.field_map
     assert fields["order_id"].measures == ("count_distinct",)
     assert fields["amount"].type is FieldType.NUMBER
-    assert fields["amount"].measures == tuple(Aggregation)  # none listed: all its type allows
+    assert fields["amount"].measures == default_measures(FieldType.NUMBER)  # none listed: what its type offers
     assert not fields["tags"].filterable and not fields["tags"].groupable_rows
     assert fields["tags"].measures == ()  # nor counted: not every database can count an array distinct
     assert report.view.rows == ("ordered_on",) and report.view.measures[0].field == "amount"

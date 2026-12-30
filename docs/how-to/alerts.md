@@ -47,7 +47,7 @@ The period goes through the report's `ranges` when it has one, else it filters `
 | `{change: {above: 30}}`, `{change: {below: 30}}` | it rose, or fell, by more than 30 % against the period before (both keys: either way) |
 | `{no_data: true}` | the period has no row |
 
-With no row, a count or a sum is 0. An average, a minimum, a maximum or a median has no value: the alert keeps the
+With no row, a count or a sum is 0. An average, a minimum, a maximum, a median or a percentile has no value: the alert keeps the
 state it had. Add a `no_data` alert if the absence matters. A change from 0 to more than 0 counts as a rise.
 
 With `by`, the groups are those of the period, of the period before it, and those still on. So a region with no order

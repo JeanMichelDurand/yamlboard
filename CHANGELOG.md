@@ -12,6 +12,22 @@
   and the error's class and code, or the API's status, not the text; the reader's page still shows it. Reports
   without reader values are logged as before. Logs already written keep what they hold.
 
+### Added
+- **Your database's own aggregates.** A report declares an aggregate function of PostgreSQL, Oracle or DuckDB under
+  `aggregations` (its name, a label, the fields or types it applies to), and readers pick it next to sum, avg and count: in
+  the board on both chart engines, dashboards, saved views, links, exports and alerts. The function takes one argument
+  and returns a number. A chart that would add its results up (pie, donut, percent, stacked or area with a split, several
+  bars in one stack) says so in place of a wrong figure, unless the report declares the function `additive`.
+  `yamlboard check` runs each one. See `docs/how-to/aggregations.md`.
+- **Audit trail.** `yamlboard run --audit FILE` (`-` for standard output, or `YAMLBOARD_AUDIT`) records sign-ins, refusals,
+  reports read, files exported, and dashboards of the storage saved, shared, changed or deleted, as JSON lines, with who,
+  which report and the run id, for a security team's own tools;
+  `yamlboard export` too. Never SQL, values or rows. Off by default; once on, nothing is shown or exported that cannot
+  be recorded. See `docs/how-to/audit-trail.md`.
+- **90th and 95th percentiles.** `p90` and `p95` in a field's `measures`, exact, on the databases that have a median. A field
+  offers them only when it lists them, and a chart that would add them up (pie, donut, percent, stacked or area with a
+  split, several bars in one stack) says so instead. See `docs/concepts/fields.md`.
+
 ## 1.11.0 (2026-12-30)
 
 ### Added

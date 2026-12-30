@@ -315,6 +315,8 @@ class MapMeasure:
 def map_measure(field: str, aggregation: Aggregation, label: str) -> MapMeasure:
     if field == "*":
         return MapMeasure("count", label)
+    if not isinstance(aggregation, Aggregation):  # a report's own, additive: the cells' values add up
+        return MapMeasure("sum", label)
     return MapMeasure("count_field" if aggregation is Aggregation.COUNT else aggregation.value, label)
 
 
