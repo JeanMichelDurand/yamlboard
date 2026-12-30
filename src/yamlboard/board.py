@@ -237,7 +237,8 @@ def recheck(report: Report) -> None:
         rules = _access(str(folder)) if folder is not None else None
     except access.AccessError:
         st.rerun(scope="app")
-    signed = claims() if rules else None
+    # Nobody was signed in: the page decides. Without `[auth]` in secrets.toml, which it checks first, `claims` raises.
+    signed = claims() if rules and held is not None else None
     if rules is None:
         same = held is None
     elif signed is None:

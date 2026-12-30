@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import streamlit as st
 import yaml
 
 from yamlboard import access, settings
@@ -483,6 +484,24 @@ def test_a_page_opened_before_the_folder_had_access_rules_asks_to_sign_in(open_d
 
     at, seen = open_detail(closed, first=open_to_all)
     assert not seen and [b.label for b in at.button] == ["Sign in with Google"]
+
+
+def test_access_rules_added_without_the_sign_in_s_settings_show_the_page_s_message(open_detail, monkeypatch):
+    from yamlboard import board
+
+    rules = (RLS / "access.yml").read_text(encoding="utf-8")
+
+    def open_to_all(folder):
+        (folder / "access.yml").unlink()
+        edit("regional_sales.yml", "where region in (:reader_regions)", "")(folder)
+
+    def closed(folder):
+        (folder / "access.yml").write_text(rules, encoding="utf-8")
+        monkeypatch.setattr(board, "missing_providers", lambda names: names)
+        monkeypatch.setattr(board, "claims", lambda: st.user.no_such_attribute)   # as st.user.is_logged_in there
+
+    at, seen = open_detail(closed, first=open_to_all)
+    assert not seen and not at.exception and any("does not configure" in e.value for e in at.error)
 
 
 def test_a_click_in_the_detail_reads_no_file(open_detail, monkeypatch):
