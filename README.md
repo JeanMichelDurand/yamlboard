@@ -8,7 +8,7 @@
 
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
 what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
-fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino and SQLite: CSV,
+fields the report allows, and nothing else. Open-source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Databricks SQL, BigQuery, SQL Server/Azure SQL, Oracle, MariaDB/MySQL, Amazon Redshift (not yet run on a real service), ClickHouse, Trino and SQLite: CSV,
 Parquet, JSON and log files included.
 
 ![A YAML report goes in, a dashboard comes out: the dev app edits a report, the board draws it, a JSON file lays out a dashboard](https://raw.githubusercontent.com/JeanMichelDurand/yamlboard/main/docs/images/demo.gif)
@@ -31,7 +31,7 @@ pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"
 
 Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `databricks` (databricks-sqlalchemy),
 `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, for SQL Server and Azure SQL), `oracle` (oracledb, no Oracle client needed),
-`mariadb` (PyMySQL, for MariaDB and MySQL), `clickhouse` (clickhouse-connect), `trino` (trino), `redshift` (redshift-connector), one per database driver; `auth` (Authlib, for sign-in);
+`mariadb` (PyMySQL, for MariaDB and MySQL), `clickhouse` (clickhouse-connect), `trino` (trino), `redshift` (redshift-connector, not yet run on a real service), one per database driver; `auth` (Authlib, for sign-in);
 `ssh` (paramiko, for `yamlboard fetch`). DuckDB,
 SQLite and Streamlit (1.61 or later) come with the base package.
 

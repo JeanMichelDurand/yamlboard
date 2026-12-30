@@ -8,7 +8,7 @@ description: "yamlboard serves SQL reports declared in YAML as a self-service St
 **SQL reports declared in YAML, served as a self-service Streamlit dashboard.** Write a query and say, per column,
 what readers may do with it; yamlboard gives them a chart, a pivot and a table they can filter and aggregate, on the
 fields the report allows, and nothing else. Open source (MIT), Python, on DuckDB, PostgreSQL, Snowflake, Oracle,
-MariaDB/MySQL, Amazon Redshift, ClickHouse, Trino and SQLite: CSV, Parquet, JSON and log files included.
+MariaDB/MySQL, Amazon Redshift (not yet run on a real service), ClickHouse, Trino and SQLite: CSV, Parquet, JSON and log files included.
 
 ![A YAML report goes in, a dashboard comes out: the dev app edits a report, the board draws it, a JSON file lays out a dashboard](images/demo.gif)
 

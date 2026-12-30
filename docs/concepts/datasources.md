@@ -73,7 +73,7 @@ crm:
 ## Databases
 
 Each database but DuckDB and SQLite needs its driver, an extra of the package. Connect with a **read-only
-account**: yamlboard rolls back every transaction, but the report SQL runs as written.
+account**: yamlboard rolls back every statement, except on ClickHouse and Trino, which commit each one, and the report SQL runs as written.
 
 | Database | Extra | How-to | What differs | Tested on |
 |---|---|---|---|---|

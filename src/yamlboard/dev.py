@@ -2,8 +2,8 @@
 
 Run with ``yamlboard dev [--url URL | --file PATH] [--yaml FILE]``. A file (CSV, JSON, Parquet, or a log cut
 by a pattern) is read by an in-memory DuckDB: see ``files.py``. It is for whoever writes the reports, not for their
-readers: it runs whatever SQL is typed in, on the connection given. Every statement is rolled back, but
-connect with a read-only account (or ``?access_mode=read_only`` on a DuckDB file) anyway.
+readers: it runs whatever SQL is typed in, on the connection given. Every statement is rolled back (not on ClickHouse
+and Trino, which commit each one): connect with a read-only account (or ``?access_mode=read_only`` on a DuckDB file) anyway.
 """
 
 from __future__ import annotations

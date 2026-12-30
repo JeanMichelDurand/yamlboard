@@ -889,9 +889,9 @@ def _set_clickhouse(client: Any, name: str, value: str) -> None:
 
 
 class Trino(Dialect):
-    """Trino, on one catalog. Names match ignoring case, quoted or not. The driver sends the values apart from the SQL
-    (``EXECUTE IMMEDIATE '...' USING``). Each statement is a transaction of its own, committed: a read-only account is
-    what keeps the board from writing."""
+    """Trino, on one catalog. Names match ignoring case, quoted or not. The driver sends the values quoted, after the
+    statement (``EXECUTE IMMEDIATE '...' USING``): Trino's query list shows them. Each
+    statement is a transaction of its own, committed: a read-only account is what keeps the board from writing."""
 
     name = "trino"
     timeout_codes = ("EXCEEDED_TIME_LIMIT",)

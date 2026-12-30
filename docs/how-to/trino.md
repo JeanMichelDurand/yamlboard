@@ -50,6 +50,8 @@ The last line keeps the other accounts as they were. The catalog's own account, 
 - **Periods are UTC's**, also for a `timestamp with time zone` in another zone. In the report's own SQL,
   `date_trunc('month', at)` on such a column is the month in the zone of each value: write `at AT TIME ZONE 'UTC'`.
 - A statement's `OFFSET` goes before its `LIMIT`.
+- **Trino's own query list shows the values.** Its driver sends them quoted, in the text of the statement: whoever reads Trino's web
+  page or its event log sees those that readers chose and those of row-level security.
 - When a query with [row-level security](../concepts/row-level-security.md) values fails, the run log keeps the name of Trino's error,
   not its message, which can quote the values.
 

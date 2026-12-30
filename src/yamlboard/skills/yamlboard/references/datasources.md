@@ -22,7 +22,7 @@ files: "duckdb:///:memory:"
 | MariaDB, MySQL | `mariadb+pymysql://reporting:${MARIADB_PASSWORD}@db:3306/shop`, `mysql+pymysql://…` |
 | ClickHouse | `clickhousedb://reporting:${CLICKHOUSE_PASSWORD}@clickhouse:8123/sales` |
 | Trino | `trino://reporting:${TRINO_PASSWORD}@trino.example.com:443/hive/sales` |
-| Amazon Redshift | `redshift+redshift_connector://reporting:${REDSHIFT_PASSWORD}@HOST:5439/dev` |
+| Amazon Redshift (never run on it: tell the person) | `redshift+redshift_connector://reporting:${REDSHIFT_PASSWORD}@HOST:5439/dev` |
 
 - Quote each address: it holds `:` and `?`.
 - Three slashes then the path is a relative path (`duckdb:///data/shop.duckdb`), four an absolute one
