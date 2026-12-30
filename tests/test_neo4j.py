@@ -118,6 +118,21 @@ def test_a_parameter_the_query_does_not_use_is_refused(cypher):
         Request(cypher=cypher, params=params)
 
 
+@pytest.mark.parametrize("cypher", [
+    "LOAD CSV FROM $a AS l RETURN l", "load csv\n WITH HEADERS FROM 'https://example.com/' + $a AS l RETURN l",
+    "CALL apoc.load.json($a) YIELD value RETURN value", "CALL apoc.load.json('https://example.com/' + $a, '$.b') YIELD value RETURN value"])
+def test_a_value_does_not_choose_what_the_server_fetches(cypher):
+    with pytest.raises(ValidationError, match="must not choose what the server fetches"):
+        Request(cypher=cypher, params={"a": ":a"})
+
+
+@pytest.mark.parametrize("cypher", [
+    "LOAD CSV FROM 'file:///a.csv' AS l WITH l WHERE l[0] = $a RETURN l",
+    "CALL apoc.load.jsonParams('https://example.com/', {}, $a) YIELD value RETURN value"])
+def test_a_value_beside_a_fixed_address(cypher):
+    assert Request(cypher=cypher, params={"a": ":a"}).parameters == {"a"}
+
+
 @pytest.mark.parametrize(("over", "message"), [
     ({"cypher": "RETURN $a + $b AS n", "params": {"a": 1}}, "no value for \\$b"),
     ({"cypher": "RETURN 1 AS n", "path": "/x"}, "`path` does not go with `cypher`"),

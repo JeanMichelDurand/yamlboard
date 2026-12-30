@@ -98,8 +98,21 @@ Sign in with an account that can only read all the same. On Enterprise and Aura,
 can do everything there: the access mode is then what protects the data. For a server that only serves reports,
 `server.databases.read_only=neo4j` in its configuration refuses every write, whoever asks (tried on 5.26).
 
-Read access is not about data alone. `LOAD CSV` reads a file or an address from the server, and `SHOW` and some procedures
-tell about it. Only the author of a report writes its query: review reports as you review code.
+Read access protects the graph, not the rest of the server. Tried on 5.26 and 2026.11, it lets these through:
+
+| Query | What it does | How to stop it |
+|---|---|---|
+| `LOAD CSV` | The server fetches an address, or reads a file of its import folder | `dbms.security.allow_csv_import_from_file_urls=false` stops the files |
+| `apoc.load.json` | The same, with APOC installed | Do not install APOC, or leave `apoc.import.file.enabled` off: that stops the files |
+| `apoc.export.csv.query`, `apoc.export.json.all` | **Writes a file on the server** | Leave `apoc.export.file.enabled` off, as it is by default |
+| `SHOW USERS`, `SHOW TRANSACTIONS`, `TERMINATE TRANSACTIONS` | Tells about the server, or stops a query | An account without these rights (Enterprise, Aura) |
+
+The first two still reach addresses on the network: a firewall around the server is what stops that.
+APOC's ways to write to the graph (`apoc.create.node`, `apoc.cypher.runWrite`, `apoc.periodic.iterate`...) are refused.
+
+Only the author of a report writes its query: review reports as you review code. A reader's value must not become an address:
+`validate` refuses a parameter in the address of a `LOAD CSV` or an `apoc.load`. It does not see one that goes through a
+variable first (`WITH $x AS address LOAD CSV FROM address`), nor one given to another procedure.
 
 ## Columns
 

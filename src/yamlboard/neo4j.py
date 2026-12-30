@@ -23,6 +23,8 @@ MEDIA = "application/vnd.neo4j.query"  # the typed JSON
 DATABASE = "neo4j"  # the name a server gives its first database
 _NOT_CODE = re.compile(r"""'(?:[^'\\]|\\.)*' | "(?:[^"\\]|\\.)*" | `[^`]*` | //[^\n\r]* | /\*.*?\*/""", re.DOTALL | re.VERBOSE)
 _PARAMETER = re.compile(r"\$([^\W\d]\w*)")
+# An address the server fetches, or a file it reads, made from a parameter. Read access lets both through.
+_FETCHED = re.compile(r"\bLOAD\s+CSV\b(?:(?!\bAS\b).)*?\$|\bapoc\s*\.\s*load\b[\w\s.]*\([^,)]*\$", re.IGNORECASE | re.DOTALL)
 _LONGITUDE_LATITUDE = (4326, 4979)  # WGS 84, without and with a height
 _POINT = re.compile(r"SRID=([0-9]+);\s*POINT(?: Z)?\s*\(([^()]*)\)")
 _MOMENT = re.compile(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(:\d\d)?(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d(?::\d\d)?)?", re.ASCII)
@@ -34,8 +36,13 @@ def path(database: str | None) -> str:
 
 
 def parameters(cypher: str) -> set[str]:
-    """The names of the parameters the statement uses, ``$name``: not those in its texts, quoted names and comments."""
-    return set(_PARAMETER.findall(_NOT_CODE.sub(" ", cypher)))
+    """The names of the parameters the statement uses, ``$name``: not those in its texts, quoted names and comments.
+    ``ValueError`` when one is in the address of a ``LOAD CSV`` or an ``apoc.load``."""
+    code = _NOT_CODE.sub(" ", cypher)
+    if _FETCHED.search(code):
+        raise ValueError("cypher: write the address of LOAD CSV or apoc.load in the query, without a parameter: a value must "
+                         "not choose what the server fetches")
+    return set(_PARAMETER.findall(code))
 
 
 # --- what is sent -----------------------------------------------------------------------------------------------
