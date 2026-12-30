@@ -17,7 +17,8 @@ Commit the files, so that your team has them. Then ask, in your own words:
 
 - *Install yamlboard here and make a report on my orders table.*
 - *Add a dashboard with the sales of the month, by region and by product.*
-- *Move this Metabase question to yamlboard, and check that the figures are the same.*
+- *Move this Metabase question to yamlboard, and check that the figures are the same.* The guides it follows are also
+  [yours to read](migrate.md): Power BI, Tableau, Superset, Dash and Streamlit apps have a page each.
 
 ## The command
 

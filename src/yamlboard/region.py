@@ -51,7 +51,7 @@ REGIONS = {r: {"money": next((k for k, rs in _MONEY.items() if r in rs), "1 €"
                "dates": next((k for k, rs in _DATES.items() if r in rs), "31/12/2026")} for r, day in FIRST_DAYS.items()}
 
 
-_UTC = (None, "UTC", "Etc/UTC", "UCT", "Etc/UCT", "Universal", "Etc/Universal", "Zulu", "Etc/Zulu")
+UTC_NAMES = ("UTC", "Etc/UTC", "UCT", "Etc/UCT", "Universal", "Etc/Universal", "Zulu", "Etc/Zulu")
 
 
 def example(value: Any, key: str) -> str | None:
@@ -130,7 +130,7 @@ class Board(BaseModel):
     @property
     def zone(self) -> str | None:
         """The board's zone; None: UTC, written or not."""
-        return None if self.time_zone in _UTC else self.time_zone
+        return None if self.time_zone in UTC_NAMES else self.time_zone
 
     def said(self) -> str:
         """``weeks start on Sunday (region: en-US)``."""

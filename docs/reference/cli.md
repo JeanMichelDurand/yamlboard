@@ -1,6 +1,6 @@
 ---
 title: "Command line: every yamlboard command"
-description: "The yamlboard commands: init, assistant, import, validate, check, sql, dbt, schema, run, dev, theme, lite, log, export, store, send, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: init, assistant, import, validate, check, sql, dbt, schema, run, dev, theme, lite, log, export, compare, store, send, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -36,6 +36,12 @@ yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv]
 yamlboard export REPORT --reports DIR --format csv|xlsx|html -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
                  [--datasources FILE] [--log-dir DIR] [--audit FILE]
+# a report beside the one it replaces: a CSV or Excel export, a SQL query, another report
+yamlboard compare REPORT OLD --reports DIR [-p NAME=VALUE]... [--rights NAME[,NAME]] [--datasources FILE]
+                  [--view aggregate|detail] [--by FIELD[:GRAIN]]... [--measure FIELD:AGG]... [--filter FIELD=VALUE]...
+                  [--key COLUMN]... [--column OLD=NEW]... [--ignore COLUMN]... [--tolerance N]
+                  [--old-complete] [--report-complete]
+                  [--decimal .|,] [--date-format FORMAT] [--timezone ZONE] [--empty TEXT]... [--sheet NAME] [--show N] [--audit FILE]
 # the storage's tables
 yamlboard store upgrade|status [--store URL]
 yamlboard store downgrade --to N [--yes] [--store URL]
@@ -69,6 +75,7 @@ to Streamlit.
 | `schema` | Prints the [JSON Schema](../how-to/editor.md) of a report file; `-o FILE` writes it |
 | `log` | Lists who ran what, when, from the [run log](../how-to/run-log.md#read-it-back-yamlboard-log) |
 | `export` | Runs a report headless and writes a CSV, Excel or HTML file, or a dashboard as an HTML file: [scheduled exports](../how-to/export.md); exit codes there |
+| `compare` | [Compares a report](../how-to/compare-reports.md) with the one it replaces: the same, different or not proved, with the differences; exit codes there |
 | `store` | Makes, upgrades and empties the tables of the [storage](../how-to/storage.md); exit codes there |
 | `send` | [Sends the dashboards](../how-to/send-dashboards.md) that people asked for on the board, by email or to Slack and Teams; exit codes there |
 | `fetch`, `cases` | [Production logs](../how-to/fetch.md) over SSH, and the cases they leave |
@@ -78,7 +85,7 @@ to Streamlit.
 | Option | Variable | Meaning |
 |---|---|---|
 | `--log-dir DIR` | `YAMLBOARD_LOG_DIR` | Where the [run log](../how-to/run-log.md) is written (default `logs/`); `-`: [standard output only](../how-to/run-log.md#in-a-container-standard-output-only), and for `log`, read from standard input |
-| `--audit FILE` | `YAMLBOARD_AUDIT` | Where the [audit trail](../how-to/audit-trail.md) is written, on `run` and `export`; `-`: standard output (default: none) |
+| `--audit FILE` | `YAMLBOARD_AUDIT` | Where the [audit trail](../how-to/audit-trail.md) is written, on `run`, `export` and `compare`; `-`: standard output (default: none) |
 | | `YAMLBOARD_LOG_LEVEL` | `WARNING` keeps only the failures |
 | `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |

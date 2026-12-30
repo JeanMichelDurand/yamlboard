@@ -904,6 +904,19 @@ def _seconds(text: str) -> int:
 IMPORT_VAR = "YAMLBOARD_IMPORT"  # set: the board offers to import a folder (board.import_folder)
 
 
+def _tolerance(text: str) -> float:
+    value = float(text)
+    if not 0 <= value < float("inf"):
+        raise argparse.ArgumentTypeError("a number, 0 or more")
+    return value
+
+
+def _count(text: str) -> int:
+    if (value := int(text)) < 0:
+        raise argparse.ArgumentTypeError("0 or more")
+    return value
+
+
 def _address(extra: list[str]) -> str | None:
     """The address Streamlit is told to listen on, as its own command line reads it: the last ``--server.address``
     option, else its variable, else none."""
@@ -1366,6 +1379,44 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--log-dir", help=LOG_HELP)
     p.add_argument("--audit", metavar="FILE", help=AUDIT_HELP)
 
+    p = sub.add_parser("compare", help="compare a report with the one it replaces: the old tool's CSV or Excel export, a SQL "
+                       "query or another report (exit 0: the same, 1: different, 2: not compared, 3: not proved)")
+    p.add_argument("report", help="a report id of the reports folder, or a report file in it")
+    p.add_argument("old", metavar="OLD", help="what it replaces: a .csv, .tsv or .xlsx file; a .sql file, run on the report's "
+                   "datasource with its parameters; or a .yml report file of the same folder")
+    p.add_argument("--reports", required=True, metavar="DIR", help="directory of report YAML files, with its datasources.yml and access.yml")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("-p", "--param", action="append", default=[], metavar="NAME=VALUE")
+    p.add_argument("--rights", action="append", default=[], metavar="NAME[,NAME]", help="as in export")
+    g = p.add_argument_group("what the report shows")
+    g.add_argument("--view", default="aggregate", choices=["aggregate", "detail"],
+                   help="aggregate (default: the report's opening view) or detail (its rows, 200,000 at most)")
+    g.add_argument("--by", action="append", default=[], metavar="FIELD[:GRAIN]", help="group by this field in place of the opening "
+                   "view's, as order_date:month; repeat it. none: no group")
+    g.add_argument("--measure", action="append", default=[], metavar="FIELD:AGG", help="this measure in place of the opening view's, "
+                   "as amount:sum, or count; repeat it")
+    g.add_argument("--filter", action="append", default=[], metavar="FIELD=VALUE", help="only the rows with this value, as a reader "
+                   "would filter them; repeat it for several values or fields")
+    g = p.add_argument_group("what is compared")
+    g.add_argument("--key", action="append", default=[], metavar="COLUMN", help="a column that names a row; repeat it (default: the "
+                   "groups; in detail, whole rows are paired)")
+    g.add_argument("--column", action="append", default=[], metavar="OLD=NEW", help="the old column OLD is the report's NEW")
+    g.add_argument("--ignore", action="append", default=[], metavar="COLUMN", help="leave out a column of either side")
+    g.add_argument("--tolerance", type=_tolerance, default=0.0, metavar="N", help="numbers this far apart are the same: 0.005 for "
+                   "figures the old tool rounds to two decimals")
+    g.add_argument("--old-complete", action="store_true", help="the old side is whole, though its number of rows "
+                   "looks like a limit, or the limit of its SQL is meant")
+    g.add_argument("--report-complete", action="store_true", help="the row limit of the report's SQL is meant: a top 10, say")
+    g = p.add_argument_group("how the old file is written")
+    g.add_argument("--decimal", choices=[".", ","], help="its decimal mark (default: found from its numbers, or asked)")
+    g.add_argument("--date-format", metavar="FORMAT", help="its dates, as Python writes them: '%%d/%%m/%%Y' (default: ISO, 2026-03-31)")
+    g.add_argument("--timezone", metavar="ZONE", help="the zone of the old file's times that name none, as Europe/Paris (default: UTC). The report's are the board's (board.yml)")
+    g.add_argument("--empty", action="append", default=[], metavar="TEXT", help="this text means no value, as N/A; repeat it")
+    g.add_argument("--sheet", metavar="NAME", help="the sheet of an Excel file (default: the first)")
+    p.add_argument("--show", type=_count, default=20, metavar="N", help="how many differences to list (default 20). 0: print no value "
+                   "of either side, for a CI log")
+    p.add_argument("--audit", metavar="FILE", help=AUDIT_HELP)
+
     p = sub.add_parser("run", help="open the reports in the Streamlit app (extra args go to streamlit)")
     p.add_argument("reports", nargs="?", help="directory of report YAML files (none: start empty and import a "
                    "folder from the sidebar)")
@@ -1517,6 +1568,10 @@ def _main(argv: list[str]) -> int:
         return import_cmd.command(args)
     if args.command == "export":
         return _export(args)
+    if args.command == "compare":
+        from yamlboard import compare_cmd
+
+        return compare_cmd.main(args)
     if args.command == "fetch":
         return _fetch(args)
     if args.command == "cases":

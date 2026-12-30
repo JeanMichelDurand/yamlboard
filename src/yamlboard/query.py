@@ -920,11 +920,13 @@ def detail(
     offset: int = 0,
     columns_map: Mapping[str, str] | None = None,
     order: Sequence[tuple[str, bool]] = (),
+    most: int = MAX_PAGE,
 ) -> Statement:
     """The report's rows, filtered, one page at a time, sorted by ``order``: (field, descending) pairs, the first
-    one first. ``order_by`` and ``descending``: a single sort key, as before ``order``."""
-    if not 0 < limit <= MAX_PAGE or offset < 0:
-        raise NotAllowed(f"limit must be between 1 and {MAX_PAGE}, offset not negative")
+    one first. ``order_by`` and ``descending``: a single sort key, as before ``order``. ``most``: the largest page, more
+    than a reader's for ``yamlboard compare``, which reads the rows in one go."""
+    if not 0 < limit <= most or offset < 0:
+        raise NotAllowed(f"limit must be between 1 and {most}, offset not negative")
     b = _Builder(report, dialect, params, columns_map)
     cols = ", ".join(f"{b.col(name)} AS {dialect.quote(name)}" for name in report.field_map)
     sql = [f"SELECT {cols}", b.source(), b.where(filters)]
