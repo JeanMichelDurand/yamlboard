@@ -98,7 +98,7 @@ start.
 
 Streamlit writes lines of its own to standard error, not to yamlboard's log files: a column that mixes types, a page that fails.
 The error behind such a line can quote a cell, so yamlboard leaves its text out, for every report, and keeps its class and the
-lines of code: `ArrowInvalid (its text is left out: it can quote the data)`. The page shows a failure's whole text. Streamlit's
+lines of code, and those of the errors that led to it: `ArrowInvalid (its text is left out: it can quote the data)`. The page shows a failure's whole text. Streamlit's
 `logger.enableRich` stays off for the same reason. Errors of the sign-in and of the settings are written whole.
 
 ## Finding a run
