@@ -81,6 +81,7 @@ and *Save* it into a `reports/` folder. Then serve the folder:
 ```bash
 yamlboard validate reports               # checks every file
 yamlboard run reports                    # the board, on http://localhost:8501
+yamlboard run reports --edit             # the same, to change reports and lay out dashboards in the browser
 ```
 
 **With an AI assistant** (Claude Code, Codex, GitHub Copilot, Kiro, Snowflake CoCo, Databricks Genie Code): `yamlboard assistant --for

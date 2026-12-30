@@ -32,6 +32,7 @@ from yamlboard.names import THEME_VAR as VAR
 from yamlboard.schema import color_hex, is_theme
 
 LIGHT, DARK = "light", "dark"
+SIDE = "YAMLBOARD_THEME_SIDE"  # set by the command: yamlboard's own colours on this side, for a board without a theme file
 IMAGES = (".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif")
 FONTS = {".woff2": (b"wOF2",), ".woff": (b"wOFF",), ".ttf": (b"\0\1\0\0", b"true"), ".otf": (b"OTTO",)}  # how each starts
 FONT_BYTES = 1_000_000  # of one file: every reader's browser loads it, before sign-in too
@@ -690,9 +691,10 @@ def _read(path: str) -> Theme:
 
 
 def current(env: Mapping[str, str] = os.environ) -> Theme:
-    """The board's theme: ``yamlboard run`` names its file, checked, in ``$YAMLBOARD_THEME``."""
+    """The board's theme: ``yamlboard run`` names its file, checked, in ``$YAMLBOARD_THEME``. Without a file, yamlboard's own, on
+    the side that Streamlit's ``theme.base`` asked the command for."""
     path = env.get(VAR)
-    return _read(path) if path else Theme()
+    return _read(path) if path else Theme(dark=Side()) if env.get(SIDE) == DARK else Theme()
 
 
 def _reader_mode() -> str | None:

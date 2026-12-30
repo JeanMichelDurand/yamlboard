@@ -1834,6 +1834,7 @@ def shared_sources(shared: sn.Shared) -> dict[str, SourceDef]:
                 found[str(name)] = SourceDef.model_validate(node)
             except ValidationError as e:
                 problems += [f"{'.'.join((str(name), *map(str, err['loc'])))}: {err['msg']}" for err in e.errors()]
+                problems += [f"{name}: {said}" for said in _misspelt(e, node, "SourceDef")]
         problems += _source_problems({str(n): found.get(str(n)) for n in data})
         if problems:
             raise SharedSourcesError(f"{path}: {'; '.join(problems)}")
@@ -1869,6 +1870,13 @@ def _sql_line(text: str, line: int, *keys: str) -> int | None:
     return None if node is None else node.start_mark.line + 1 + (line if node.style == "|" else 0)
 
 
+def _misspelt(e: ValidationError, data: Any, model: str = "") -> list[str]:
+    """The keys written beside a missing one that are probably it, misspelt."""
+    from yamlboard import strict  # it reads this module
+
+    return list(strict.misspelt(data, [err["loc"][:-1] for err in e.errors() if err["type"] == "missing"], model))
+
+
 def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snippet] | None = None) -> Report:
     """A report from YAML text; ``source`` names it in error messages, ``shared`` are the snippets of its folder."""
     try:
@@ -1893,7 +1901,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
     try:
         return Report.model_validate(data)
     except ValidationError as e:
-        details = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg']}" for err in e.errors())
+        details = "; ".join([*(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg']}" for err in e.errors()), *_misspelt(e, data)])
         raise ReportError(f"{source}: {details}") from e
     except (TypeError, AttributeError) as e:  # a shape no validator expected: this file fails, not the directory
         raise ReportError(f"{source}: malformed report: {e}") from e

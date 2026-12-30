@@ -352,6 +352,55 @@ def editing_board(board, folder, monkeypatch):
     return board.run()
 
 
+def test_a_board_that_does_not_write_says_so_on_the_page(board, monkeypatch):
+    """It was said on hover only, while the sidebar asked to save."""
+    monkeypatch.delenv("YAMLBOARD_EDIT", raising=False)
+    board.run()
+    board.button(key="dashboard:new").click().run()
+    assert any("--edit" in i.value and "`dashboards/`" in i.value for i in board.main.info)
+    [said] = [c.value for c in board.sidebar.caption if c.value.startswith("Editing")]
+    assert "download it" in said and "save" not in said
+
+
+def test_a_board_that_writes_offers_to_save(editing_board):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    assert not at.main.info or not any("--edit" in i.value for i in at.main.info)
+    assert any("save it" in c.value for c in at.sidebar.caption)
+
+
+def filtered(folder, *cells, **more):
+    (folder / "dashboards" / "a.json").write_text(json.dumps({
+        "yamlboard_dashboard": 1, "name": "A", "cells": [{"report": c} for c in cells], **more}), encoding="utf-8")
+
+
+def test_a_chart_says_which_filter_it_cannot_take(editing_board, folder):
+    at = editing_board
+    filtered(folder, "sales", "ash-activity", variables=[{"field": "region", "values": ["East"]}])
+    at.run()
+    at.selectbox(key="dashboard").set_value("A").run()
+    assert at.title[0].value == "A" and not at.exception
+    said = {c.value.partition(" by ")[0]: "Not filtered by Region" in c.value for c in at.main.caption}
+    assert said["Sum of Amount"] is False and said["Row count"] is True
+    assert not any("not applied" in m.value for m in at.markdown)  # said once
+    at.multiselect(key=next(m.key for m in at.multiselect if m.key.endswith("var:region"))).set_value([]).run()
+    assert not any("Not filtered" in c.value for c in at.main.caption)
+
+
+def test_a_filter_no_report_allows_is_not_offered(editing_board, folder):
+    """The field was filterable when the dashboard was made."""
+    at = editing_board
+    filtered(folder, "sales", variables=[{"field": "region"}, {"field": "seller", "values": ["Ana"]}])
+    at.run()
+    at.selectbox(key="dashboard").set_value("A").run()
+    assert [m.label for m in at.main.multiselect] == ["Region"] and not at.exception
+    assert any("Not filtered by seller" in c.value for c in at.main.caption)
+    assert not any("Not shown to readers" in c.value for c in at.main.caption)
+    at.button(key="dashboard:edit").click().run()
+    assert any("Not shown to readers" in c.value and "seller" in c.value for c in at.main.caption)
+    assert [v.field for v in at.session_state["dash:draft"].dashboard.variables] == ["region", "seller"]
+
+
 def report_card(key, report="sales"):
     return Card("new-" + key, "Any", source=f"report:{report}")
 

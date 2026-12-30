@@ -13,8 +13,8 @@ A local web page in three tabs, on a database (`--url`) or a file (`--file`).
 
 - **Schema**: the tables and views the connection can see; select one for its columns and types, then *Query this
   table*. With a file, the **File** tab replaces it.
-- **Query**: run any SQL on its first rows. `:name` binds get a type and a value. *Draft the YAML* writes a report
-  from the query: one field per column, every `:name` a required parameter.
+- **Query**: run any SQL on its first rows. `:name` binds get a type and a value. *Draft the YAML*, beside *Run*, writes a report
+  from the query, which it runs first when it has to: one field per column, every `:name` a required parameter.
 - **Report**: edit a report YAML, see whether it loads and what each field allows, and below it the report **as
   `yamlboard run` shows it**. The fields table is editable, and *Update the YAML* writes it back, with the chart,
   groups, measures, grains and filters into `view`. *Save* writes the file on this machine; *Download* sends it to

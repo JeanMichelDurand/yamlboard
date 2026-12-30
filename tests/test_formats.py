@@ -251,7 +251,7 @@ def test_the_detail_the_pivot_and_the_filters(page):
     page.run()
     page.segmented_control(key="r:mode:advanced").set_value(["Chart", "Pivot", "Detail"]).run()
     assert not page.exception and not page.error
-    assert detail_of(page).iloc[1].tolist() == ["02.04.2026", "02.04.2026 09:00:00+00:00", "b", "2.000.000,25"]
+    assert detail_of(page).iloc[1].tolist() == ["02.04.2026", "02.04.2026 09:00:00", "b", "2.000.000,25"]
     assert page.selectbox(key="r:number_style").value == "1.234,56"
     assert charts_of(page)
     styled = page.dataframe[0].proto.arrow_data.styler  # the texts Streamlit shows in place of the values

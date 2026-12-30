@@ -431,6 +431,7 @@ class Plan:
     fmt: ChartFormat = field(default_factory=ChartFormat)
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
+    unfiltered: dict[str, str] = field(default_factory=dict)  # of ``unapplied``, the filters on no field of the report: their fields' titles
     period_filter: q.Filter | None = None  # the dashboard's period, on a report without a range: one of ``filters``
     mode: str = "Chart"  # "Map", "Gantt", "Graph": the cell shows the report's own, as its view was saved on it
 
@@ -451,7 +452,7 @@ class Plan:
 
 
 def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[Variable],
-                      unapplied: list[str]) -> set[str]:
+                      unapplied: list[str], unfiltered: dict[str, str], titles: Mapping[str, str]) -> set[str]:
     """Each variable with values in place of the view's filters on its field, where the report can filter on it. The
     fields filtered."""
     done = set()
@@ -462,6 +463,7 @@ def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[
         f = fields.get(v.field)
         if f is None or not f.filterable:
             unapplied.append(tr("filter on {field}: the report has no such filter", field=v.field))
+            unfiltered[unapplied[-1]] = titles.get(v.field) or (f.title if f else v.field)
             continue
         try:
             values = tuple(None if x is None else settings._typed(f, x) for x in v.values)
@@ -545,11 +547,11 @@ def colourable(seen: Mapping[str, Mapping[str, Any]], coloured: Mapping[str, Map
 
 
 def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Sequence[Variable] = (),
-         colors: Mapping[str, Mapping[str, str]] | None = None) -> Plan:
+         colors: Mapping[str, Mapping[str, str]] | None = None, titles: Mapping[str, str] | None = None) -> Plan:
     """The chart a cell shows: ``over`` (the chart's settings over the dashboard's), ``variables`` and ``colors``
     (the dashboard's ``palette``) over its view's settings over the report's own, as the Reports page opens them.
     What of ``over`` and ``variables`` the report cannot take (a period its rules refuse, a grain its field does
-    not offer) is left out, and said in ``unapplied``.
+    not offer) is left out, and said in ``unapplied``. ``titles``: what the dashboard calls each variable (``filter_titles``).
 
     A period filters the parameters of the report's ``ranges``; without one, a date field (``period_field``)."""
     rid = report.id
@@ -557,10 +559,11 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     keys, skipped = _restored(cell, report)
     view = report.view
     unapplied: list[str] = []
+    unfiltered: dict[str, str] = {}
     if over.chart is not None:
         keys[f"{rid}:chart"] = over.chart
     keys |= {f"{rid}:{flag}": mine for flag in FLAGS if (mine := getattr(over, flag)) is not None}
-    picked = _variable_filters(keys, report, variables, unapplied)
+    picked = _variable_filters(keys, report, variables, unapplied, unfiltered, titles or {})
     mine = keys.get(f"{rid}:colors", {})
     shared = {f: c for f, c in (colors or {}).items() if f in report.field_map or f == charts.MEASURE}
     if shared:  # the Reports page opens on them too
@@ -634,7 +637,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     fmt, problems = settings.format_of(keys, report)
     return Plan(raw, filters, kind, row, column, measures, grains, setting("colors", {}), keys,
                 skipped + [f"{rid}: {p}" for p in problems], period, fmt, bool(setting("hide_partial", view.hide_partial)),
-                unapplied, own, cell_mode(keys, report))
+                unapplied, unfiltered, own, cell_mode(keys, report))
 
 
 def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
@@ -699,6 +702,22 @@ def filter_text(f: q.Filter, report: Report, most: int = MAX_FILTER_VALUES) -> s
     shown = ", ".join(values[:most]) + (f" +{len(values) - most}" if len(values) > most else "")
     word = _OP_WORDS.get(f.op)
     return f"{title}: {shown}" if word is None else known(word, field=title, values=shown)
+
+
+def filter_titles(reports: Iterable[Report]) -> dict[str, str]:
+    """The fields that a dashboard of ``reports`` can filter on, with the title the first one gives each."""
+    out: dict[str, str] = {}
+    for report in reports:
+        for f in report.fields:
+            if f.filterable:
+                out.setdefault(f.name, f.title)
+    return out
+
+
+def not_filtered(p: Plan) -> str:
+    """The dashboard's filters that leave this chart as it is, for want of their field: its figures are of everything. Empty
+    without any."""
+    return tr("Not filtered by {fields}", fields=", ".join(p.unfiltered.values())) if p.unfiltered else ""
 
 
 def chart_title(p: Plan, report: Report) -> str:
