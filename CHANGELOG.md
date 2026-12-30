@@ -25,6 +25,10 @@
 - Vega-Lite: with the columns of a report's chart on the second axis alone, a click on one did not filter.
 - Plotly: with *Sort by value*, a line of a chart of several measures joined its points in the field's own order, and
   crossed back over itself.
+- A text in a column declared `number` or `integer` (SQLite holds one in any column, `max` of a text column returns one)
+  stopped the whole report page or dashboard. The chart, pivot, KPI card, map or graph that needs the numbers now names
+  the field and what to change in the YAML, never the value, and the rest is drawn. So do an export and an alert, and
+  `yamlboard check` fails for such a measure of the default view: before, it said `ok`. See `docs/concepts/fields.md`.
 
 ## 1.11.0 (2026-12-30)
 

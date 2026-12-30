@@ -303,7 +303,9 @@ def evaluate(report: Report, alert: Alert, url: str | Mapping[str, str], known: 
         engine = engine_at(q.place(report, url, at.params))  # a joined report's sources, loaded for this period
         if columns_map is None:
             columns_map = columns_for(engine, report, q.coerce_parameters(report, at.params))
-        results.append(_groups(alert, run(engine, _statement(report, alert, dialect_of(engine), at, columns_map))))
+        df = run(engine, _statement(report, alert, dialect_of(engine), at, columns_map))
+        q.numbers(report, df, [q.Measure(alert.measure.field, alert.measure.aggregation)])  # or refused, naming the field
+        results.append(_groups(alert, df))
     now, before = results[0], results[1] if len(results) > 1 else {}
     groups = {k: v[0] for k, v in {**before, **now}.items()} if alert.by else {_key(None): None}
     groups = {**{k: v for k, v in known.items() if alert.by}, **groups}

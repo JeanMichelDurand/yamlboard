@@ -273,9 +273,17 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             engine = engine_at(q.place(report, ws.url(report), values))
             warnings += [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
-            if not args.probe_only:
-                run(engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
+            shown = None if args.probe_only else run(
+                engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
             failed = _aggregation_errors(report, engine, values, cmap, rows=not args.probe_only)
+            if shown is not None and not failed:
+                plan = q.default_plan(report, values)
+                q.numbers(report, shown, plan.measures)
+                for g in [*plan.rows, *plan.columns]:  # the pivot shows them, most charts do not
+                    try:
+                        q.ordered(report, shown, g.field)
+                    except q.ColumnMismatch as e:
+                        warnings.append((report.path, str(e)))
         except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
             message, prefix = redact(str(e)), f"report {report.id!r}: "  # no secret of the URL in a CI log
             errors.append((report.path, message if message.startswith(prefix) else prefix + message))

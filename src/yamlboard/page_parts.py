@@ -110,7 +110,7 @@ def view_chart(report: Report, df: pd.DataFrame, params: dict[str, Any]) -> None
         color = split[0] if split else None
         filters = settings.view_filters(report)
         x_grain = q.default_grain(report, x, params, filters)
-        df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in shown})
+        df = q.numbers(report, df, shown)
         fmt = view.chart_format()
         span = q.timeframe(report, x, params, filters) if x_grain else None
         filled = charts.fill(df, view.chart, report, x, shown, color, x_grain, fmt.empty, span, trim=fmt.trim_empty)

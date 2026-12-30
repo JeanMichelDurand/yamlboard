@@ -161,7 +161,9 @@ def compare(report: Report, dialect: Dialect, url: str | Mapping[str, str | ApiS
     except (q.InvalidParameters, q.NotAllowed):
         return Compared(note=f"{span_text(b.now)}. No comparison: this report does not go back to {span_text(b.was)}.")
     try:
-        return Compared(values(run(place, stmt), measures), dates)
+        return Compared(values(q.numbers(report, run(place, stmt), measures), measures), dates)
+    except q.ColumnMismatch as e:
+        return Compared(note=f"{span_text(b.now)}. No comparison with {span_text(b.was)}: {e}.")
     except errors as e:
         run_id = getattr(e, "run_id", None)
         return Compared(note=f"{span_text(b.now)}. No comparison: {span_text(b.was)} could not be read"

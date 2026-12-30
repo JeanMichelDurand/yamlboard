@@ -125,7 +125,7 @@ def _aggregate(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.Dat
     df = run(engine, stmt)
     truncated = len(df) > q.MAX_GROUPS
     df = df.head(q.MAX_GROUPS)
-    df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.measures})
+    df = q.numbers(report, df, plan.measures)
     if report.view.hide_partial:
         keep = pd.Series(True, index=df.index)
         for g in [g for g in plan.rows + plan.columns if g.grain and g.grain in q.PERIODS]:

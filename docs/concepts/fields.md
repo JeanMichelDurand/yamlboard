@@ -19,6 +19,12 @@ Each entry of `result_columns` names a column of the SQL result and what a reade
 Types: `string`, `integer`, `number`, `boolean`, `date`, `timestamp`. A number named as an identifier (`id`,
 `customer_id`, `uuid`, …) is best left to `count_distinct`: summing it means nothing.
 
+The type is what the report says of the column; the database may hold something else, as a text in a column declared
+`number`. A chart, a pivot or a card that needs those numbers then names the field in its place, never the value, and
+the rest of the page and the other charts of a dashboard are drawn; an export stops, an alert fails, and
+[`yamlboard check`](../how-to/ci.md) reports it. Turn the column into a number in the report's SQL (a cast, or NULL where
+it is not one), or declare the field `type: string`.
+
 ## Measures
 
 A field that lists no `measures` offers every aggregation its type allows, but `p90` and `p95`. To offer fewer, or these
