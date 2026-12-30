@@ -47,7 +47,7 @@ yamlboard sql reports/sales.yml -p start=2026-01-01 -p end=2026-01-31 --dialect 
 ```
 
 A report with `rights` needs `--rights NAME` here once there is an `access.yml`, and refuses the option before. A report that binds `:reader_`
-values is never exported. `export` writes what the report opens on, grouped (`--view detail` writes rows, 10,000 at most). `sql` prints the query that
+values is never exported. `export` writes what the report opens on, grouped (`--view detail` writes rows, 100,000 at most). `sql` prints the query that
 yamlboard sends; `--dialect` is `duckdb` (default), `postgresql`, `snowflake`, `oracle`, `mariadb` or `sqlite`. Do not leave the
 exported file in the project: it holds data. `export` and `run` also write `logs/` where they are run, with the SQL and its values; `--log-dir` puts it elsewhere.
 

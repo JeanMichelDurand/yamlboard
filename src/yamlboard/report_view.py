@@ -799,13 +799,16 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def card_header(heading: str, subtitle: str, df: pd.DataFrame, name: str, slot: Any,
                     tools: Callable[[Any], pd.DataFrame] | None = None, view: str | None = None,
                     table: pd.DataFrame | None = None, dates: export.Columns | None = None,
-                    page: Callable[[], Callable[[], str]] | None = None) -> pd.DataFrame:
+                    page: Callable[[], Callable[[], str]] | None = None,
+                    files: Callable[[list[str], pd.DataFrame], bool] | None = None) -> pd.DataFrame:
         """The card's title and subtitle on the left, its tools and downloads on the right.
 
         ``tools`` draws more icons in the header and returns the frame to show and download. ``view``: the view the
         card's full-screen icon shows alone. ``table``: the numbers of its chart, for a reader who does not see it.
         ``dates``: the columns that hold some, for the files of a board with a time zone.
         ``page``, called once the tools are drawn: what builds the HTML file; None: this card has none.
+        ``files``: draws the downloads of a card that shows a page of its rows, given the formats and the page; True: those
+        of the page alone are to follow.
         """
         header = slot.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
         text = header.container(gap=None)
@@ -818,9 +821,15 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             df = tools(icons)
         if table is not None:
             chart_table.button(icons, table, heading, f"{rid}:{name}:table", fm)
-        base = report.filename or report.id
         offered = [f for f in export.formats(report.formats) if f != "HTML" or page is not None]
         with icons.popover(tr("Download"), icon=":material/download:", type="tertiary") if offered else contextlib.nullcontext():
+            part = ""
+            if files and offered:
+                if files(offered, df):
+                    st.caption(trn("This page ({n} row)", "This page ({n} rows)", len(df)))
+                    part = "-page"
+                else:
+                    offered = []
             for fmt in offered:
                 # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second. Where
                 # the source cannot (lite), every run builds each file: no Excel past EAGER_XLSX_CELLS.
@@ -831,9 +840,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                                                        zone=report.time_zone)
                 if source.recorded:
                     build = source.recorded(name, fmt, df, build)
-                st.download_button(known(export.LABELS[fmt]), data(f"{name}.{fmt}", build),
-                                   f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
-                                   key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
+                file_button(name + part, fmt, data(f"{name}{part}.{fmt}", build))
         if view:  # rerun the whole page, from the detail's fragment too
             st.html(ui.NO_FULL_SCREEN)
             full = st.session_state.get(focus_key) == view
@@ -842,6 +849,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 st.session_state[focus_key] = None if full else view
                 st.rerun(scope="app")
         return df
+
+
+    def file_button(name: str, fmt: str, content: Any, label: str = "", part: str = "") -> None:
+        st.download_button(label or known(export.LABELS[fmt]), content, f"{report.filename or report.id}-{name}{part}.{fmt.lower()}", export.MIME[fmt],
+                           icon=":material/download:", key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
 
 
     def show_sql(stmt: q.Statement, df: pd.DataFrame, label: str = "SQL") -> None:
@@ -1440,9 +1452,55 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                     width=160, help=tr("None on an integer column"), **KEEP)
                 return df[picked or shown]
 
+            def detail_files(offered: list[str], shown: pd.DataFrame) -> bool:
+                """The files of every row, not of the page: read on the click, in one statement. Each says before it how many
+                it has; one that is cut, in its name too. True: the page has fewer."""
+                most, columns = export.max_rows(), list(shown.columns)
+                kept = min(total, most)
+                part = f"-first-{most}" if total > most else ""
+                if part:
+                    st.caption(trn("The first row of {total}", "The first {n} of {total} rows", most, total=amount(total)))
+                rows = q.EveryRow(report, dialect, params, filters, most, columns, order, settled=total > most, columns_map=cmap)
+                stmt = rows.statement()
+                dates = {name: (f, None) for name, f in fields.items()}
+                for fmt in offered:
+                    write = functools.partial(export.render, fmt=fmt, sheet="detail", columns=dates, zone=report.time_zone)
+                    name, kind = f"detail.{fmt}", known(export.LABELS[fmt])
+                    label = (trn("{format}, first row", "{format}, first {n} rows", most, format=kind) if part else
+                             trn("{format}, {n} row", "{format}, {n} rows", total, format=kind))
+                    if source.whole:
+                        file_button("detail", fmt, data(name, source.whole(given, place, rows, kept, report.cache, fmt, write)), label, part)
+                        why, note = ui.last_click(rid, name)
+                        if why:
+                            st.error(why, icon=":material/error:")
+                        elif note:
+                            st.caption(note)
+                        continue
+                    if fmt == "XLSX" and kept * len(columns) > EAGER_XLSX_CELLS:
+                        st.caption(tr("Excel: up to {n} cells here (rows × columns); take the CSV.", n=amount(EAGER_XLSX_CELLS)))
+                        continue
+                    # No file on a click here (``Source.deferred_downloads``): a first one prepares it, a second one takes it.
+                    ready, asked = f"{rid}:{name}:ready", (fmt, stmt.sql, repr(sorted(stmt.binds.items())))
+                    held = st.session_state.get(ready)
+                    if not held or held[0] != asked:
+                        st.session_state.pop(ready, None)
+                        if not st.button(tr("Prepare {file}", file=label), key=f"{rid}:{name}:prepare",
+                                         width="stretch"):
+                            continue
+                        held = st.session_state[ready] = (asked, None)  # kept: a source that cannot wait runs the page again
+                    if held[1] is None:
+                        try:
+                            with st.spinner(tr("Running query…")):
+                                held = st.session_state[ready] = (asked, write(fetch(place, stmt.sql, stmt.binds).head(most)))
+                        except Exception:
+                            del st.session_state[ready]
+                            raise
+                    file_button("detail", fmt, held[1], label, part)
+                return len(shown) < kept
+
             page_rows = df  # with the columns not shown: a link may read them
             df = card_header(tr("Detail"), filtered(), df, "detail", header, detail_tools,
-                             view="Detail", dates={name: (f, None) for name, f in fields.items()})
+                             view="Detail", files=detail_files)
             number = NumberFormat(st.session_state.get(f"{rid}:decimals", NumberFormat.decimals),
                                   st.session_state.get(f"{rid}:number_style", fm.numbers or NumberFormat.style))
 

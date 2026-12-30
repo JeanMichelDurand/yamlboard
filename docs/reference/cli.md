@@ -21,8 +21,9 @@ yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--sel
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
 yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
-              [--theme FILE] [--language en|fr|auto] [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT]
+              [--max-rows N] [--theme FILE] [--language en|fr|auto] [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
+              [--max-rows N]
 # every component and chart in a folder's theme, with its contrasts
 yamlboard theme FOLDER [--theme FILE]
 yamlboard lite OUT [--url https://host/path/] [--gallery DIR] [--charts ENGINE]
@@ -35,7 +36,7 @@ yamlboard log [--since WHEN] [--reader WHO] [--report ID] [--format table|csv]
 # a report to a file, no browser
 yamlboard export REPORT --reports DIR --format csv|xlsx|html -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
-                 [--datasources FILE] [--log-dir DIR] [--audit FILE]
+                 [--max-rows N] [--datasources FILE] [--log-dir DIR] [--audit FILE]
 # a report beside the one it replaces: a CSV or Excel export, a SQL query, another report
 yamlboard compare REPORT OLD --reports DIR [-p NAME=VALUE]... [--rights NAME[,NAME]] [--datasources FILE]
                   [--view aggregate|detail] [--by FIELD[:GRAIN]]... [--measure FIELD:AGG]... [--filter FIELD=VALUE]...
@@ -88,6 +89,7 @@ to Streamlit.
 | `--audit FILE` | `YAMLBOARD_AUDIT` | Where the [audit trail](../how-to/audit-trail.md) is written, on `run`, `export` and `compare`; `-`: standard output (default: none) |
 | | `YAMLBOARD_LOG_LEVEL` | `WARNING` keeps only the failures |
 | `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
+| `--max-rows N` | `YAMLBOARD_MAX_ROWS` | [The most rows](../how-to/export.md#how-many-rows) in a file of a report's rows, on `run`, `dev` and `export`: 100,000 by default, 1,000,000 at most |
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
 | `--charts ENGINE` | `YAMLBOARD_CHARTS` | What draws the charts: `vega` (default) or [`plotly`](../how-to/plotly.md), on `run` and `dev`; `lite` takes the option only |
 | `--theme FILE` | `YAMLBOARD_THEME` | The board's [logo and colours](../how-to/theme.md), on `run`; `validate` takes the option only. Default: `theme.yml` in the reports folder, if any |

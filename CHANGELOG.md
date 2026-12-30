@@ -18,6 +18,8 @@
   part of the month before. What a report opens on does not change. See `docs/concepts/board.md`.
 - **A filter changed in its place.** *Edit*, beside *Remove* in *Filters*, opens a filter on its values; *Apply* keeps them. It had to be
   removed and added again.
+- `--max-rows N`, or `YAMLBOARD_MAX_ROWS`, on `run`, `dev` and `export`: the most rows in a file of a report's rows. 100,000 by
+  default, 1,000,000 at most. See `docs/how-to/export.md`.
 
 ### Changed
 - Three periods have a name that says what they have always been, beside the new ones: `last_year` is *Last 12 months*, `last_month` is
@@ -47,6 +49,14 @@
 - `STREAMLIT_THEME_BASE=dark` and `--theme.base=dark` make a board without a `theme.yml` dark, charts included. It stayed light, with
   the links of a dark page. A board that also sets its background keeps its colours.
 - Where a required key is missing, the board and `validate` name the misspelt one: *unknown key titel: did you mean title?* It took `--strict`.
+- **A download of the *Detail* had the page alone, 50 rows by default, without saying so.** It has every row that the parameters and
+  the filters keep, with the columns shown and the page's sort, up to 100,000. Each choice says how many before the click: *CSV, 12,340 rows*;
+  a cut file is *CSV, first 100,000 rows*, and its name ends in `-first-100000`. *This page* is still there, as a second choice. The rows are read on the click, with the reader's rights of that moment.
+- `yamlboard export --view detail` stops at 100,000 rows, not 10,000. A larger result is still cut, with exit code 3.
+- `yamlboard export --view detail` failed on a report with a column that the database cannot sort, such as PostgreSQL's `json`. It is left out
+  of the sort, and a file that is cut says so.
+- An Excel file takes far less memory to build: 13 MB for 100,000 rows of 15 columns, not 655, and 74 MB of the temporary folder meanwhile. A control character in a text, which an Excel
+  file cannot hold, is left out: it made the download fail.
 
 ## 1.14.0 (2026-12-31)
 

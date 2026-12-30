@@ -13,6 +13,8 @@ THEME_VAR = "YAMLBOARD_THEME"
 BOARD_FILE = "board.yml"  # the regional settings (region.py): not a report, unless it is one
 BOARD_FILES = (BOARD_FILE, "board.yaml")
 RULED_VAR = "YAMLBOARD_RULED"  # set by `yamlboard run` when the folder has access rules as it starts: they must not go away
+MAX_ROWS_VAR = "YAMLBOARD_MAX_ROWS"  # the rows a file of a report's rows holds at most (export.max_rows)
+MOST_ROWS = 1_000_000  # what it can say: an Excel sheet has 1,048,576 lines
 EMBED_VAR = "YAMLBOARD_EMBED"  # set by `yamlboard run` when `access.yml` has `embed`: only then are there pages for a frame
 
 
