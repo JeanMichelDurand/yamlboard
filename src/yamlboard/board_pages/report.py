@@ -58,6 +58,11 @@ with st.sidebar:
         st.stop()
     # Its label is in the page address: a "(deprecated)" in it would break the links to the report.
     by_id = {r.id: r for r in _tagged(reports)}
+    asked = st.query_params.get("report")
+    if "report" not in st.session_state and asked and asked not in {r.name for r in by_id.values()} and (
+            called := next((r for r in by_id.values() if asked in r.names()), by_id.get(asked))):
+        st.query_params["report"] = called.name  # a link made in another language, or with its id: an alert's
+        st.rerun()  # the list reads the address as it was when the run began
     rid = st.selectbox(
         tr("Report"), list(by_id), format_func=lambda i: by_id[i].name, key="report", bind="query-params",
     )

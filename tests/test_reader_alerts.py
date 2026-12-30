@@ -20,9 +20,10 @@ from tests.test_send import (  # noqa: F401 — fixtures
     pg,
     smtp,
     to,
+    with_french,
     world,
 )
-from yamlboard import alerts, board, mailings_pg, reader_alerts, reader_alerts_run, times
+from yamlboard import alerts, board, i18n, mailings_pg, reader_alerts, reader_alerts_run, times
 from yamlboard import query as q
 from yamlboard.cli import main
 from yamlboard.engine import Workspace
@@ -119,6 +120,15 @@ def test_each_one_is_told_of_their_own_rows_once(mine, world, smtp, capsys):  # 
     assert smtp.sent[0]["Subject"] == "Too much"
     assert mine.run() == 0 and len(smtp.sent) == 2
     assert [a.told != {} for a in mine.kept.mine(ben)] == [True]
+
+
+@pg
+def test_it_is_told_in_the_reports_words_of_its_language(mine, world, smtp, monkeypatch):  # noqa: F811
+    with_french(world.folder)
+    monkeypatch.setenv(i18n.VAR, "fr")
+    mine.kept.add(world.sign_in(person("ana", "g-all")), "mine", "Too much", doc(by="region"))
+    assert mine.run() == 0
+    assert "Région: North" in body(smtp.sent[0]) and "Les miennes" in body(smtp.sent[0])
 
 
 @pg

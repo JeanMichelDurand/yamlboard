@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
 from typing import Any
 
@@ -40,7 +40,7 @@ from yamlboard import query as q
 from yamlboard.charts import measure_label
 from yamlboard.dialects import as_offered
 from yamlboard.formats import NUMBER_STYLES
-from yamlboard.i18n import LANGUAGES, known, later, mark, spoken, tr, trn, within
+from yamlboard.i18n import LANGUAGES, known, language, later, mark, spoken, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format here
 from yamlboard.schema import (
     MAX_DECIMALS,
@@ -154,6 +154,10 @@ def _reworded(key: str, *names: Callable[[], Mapping[Any, str]]) -> bool:
                     meant.setdefault(text, option)
     st.query_params[key] = list(dict.fromkeys(labels[meant[g]] for g in given if g in meant))
     return True
+
+
+def _titles(report: Report, names: Iterable[str]) -> dict[str, str]:
+    return {n: report.field_map[n].title for n in names}
 
 
 def key_class(key: str) -> str:
@@ -414,7 +418,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     try:
         with st.spinner(tr("Loading the sources…")) if report.sources else contextlib.nullcontext():
-            cmap = source.resolved_columns(place, report.model_dump_json(), params)
+            cmap = source.resolved_columns(place, report.own.model_dump_json(), params)
     except (q.ColumnMismatch, q.NotAllowed) as e:  # NotAllowed: the failure cannot be recorded (``board.NotAudited``)
         st.error(str(e), icon=":material/error:")
         st.stop()
@@ -592,8 +596,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     view = report.view
     if not source.framed and any([
             _reworded(f"{rid}:chart", lambda: {c: charts.chart_name(c) for c in ChartType}),
-            _reworded(f"{rid}:measures", lambda: charts.series_names(report, measures.values()),
-                      lambda: {a: measure_label(report, m) for a, m in measures.items()})]):
+            *(_reworded(f"{rid}:{name}", lambda offered=offered: _titles(report.told(language()), offered),
+                        lambda offered=offered: _titles(report.own, offered)) for name, offered in (("row", row_fields), ("col", col_fields))),
+            _reworded(f"{rid}:measures", lambda: charts.series_names(report.told(language()), measures.values()),
+                      lambda: {a: measure_label(report.told(language()), m) for a, m in measures.items()},
+                      lambda: charts.series_names(report.own, measures.values()),
+                      lambda: {a: measure_label(report.own, m) for a, m in measures.items()})]):
         st.rerun()  # a control reads the address as it was when the run began
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
@@ -1190,9 +1198,13 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         edges = q.numbers(report, edges.head(q.MAX_EDGES), [m], ["yb_m"])
         nodes = len(set(edges["yb_source"].astype(str)) | set(edges["yb_target"].astype(str))) if len(edges) else 0
         subtitle = joined(tr("{nodes} nodes, {links} links", nodes=amount(nodes), links=amount(len(edges))), filtered())
-        shown = edges.rename(columns={"yb_source": fields[g.source].title, "yb_target": fields[g.target].title,
+
+        def named(of: Mapping[str, FieldDef]) -> pd.DataFrame:
+            return edges.rename(columns={"yb_source": of[g.source].title, "yb_target": of[g.target].title,
                                       "yb_n": "rows", "yb_m": charts.measure_key(report, m), "yb_source_kind": "source kind",
                                       "yb_target_kind": "target kind", "yb_label": "label"})
+
+        shown = named(report.own.field_map)  # a file's columns are the same in every language
         # Auto, one line, or a number of steps a line holds; the YAML's choice first.
         yaml_wrap = g.wrap or graphs.ONE_LINE
         wraps: list[int | str] = ["auto", graphs.ONE_LINE, *range(2, max(nodes, 2) + 1)]
@@ -1215,7 +1227,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
         with st.container(border=True):
             # The download keeps English names; the table is for the page.
-            table = shown.rename(columns={charts.measure_key(report, m): label, "rows": tr("Rows"), "source kind": tr("Source kind"),
+            table = named(fields).rename(columns={charts.measure_key(report, m): label, "rows": tr("Rows"), "source kind": tr("Source kind"),
                                           "target kind": tr("Target kind"), "label": tr("Label")})
             card_header(tr("{measure} by link", measure=label), subtitle, shown, "graph", st, graph_tools, view="Graph", table=table)
             number = NumberFormat(st.session_state.get(f"{rid}:graph_decimals", NumberFormat.decimals),
@@ -1247,10 +1259,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         subtitle = joined(tr("{bars} bars on {lines} lines", bars=amount(len(bars.rows)), lines=amount(len(bars.lines))), filtered())
         roles = {f"yb_{r}": getattr(g, r) for r in type(g).model_fields}
         shown = df.rename(columns={c: fields[n].title for c, n in roles.items() if n})
-        spans = {fields[n].title: fields[n] for n in roles.values() if n}
+        shown, table = (df.rename(columns={c: of[n].title for c, n in roles.items() if n}) for of in (report.own.field_map, fields))
         with st.container(border=True):
-            card_header(tr("Schedule by {field}", field=fields[g.label].title), subtitle, shown, "gantt", st, view="Gantt", table=by_clock(shown, spans),
-                        dates={c: (f, None) for c, f in spans.items()})
+            card_header(tr("Schedule by {field}", field=fields[g.label].title), subtitle, shown, "gantt", st, view="Gantt", table=table)
             if truncated:
                 st.warning(tr("More than {n} rows: showing the first {n} to start. Add a filter.", n=amount(q.MAX_BARS)),
                            icon=":material/warning:")

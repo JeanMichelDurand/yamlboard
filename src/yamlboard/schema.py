@@ -35,7 +35,7 @@ from pydantic_core import CoreSchema, core_schema
 from yamlboard import region, rest, times
 from yamlboard import snippets as sn
 from yamlboard.formats import DateStyle, MoneyStyle, NumberStyle
-from yamlboard.i18n import mark
+from yamlboard.i18n import LANGUAGES, mark
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 
 
@@ -1253,6 +1253,51 @@ class SourceDef(_Strict):
         return sorted(b.removeprefix(READER_PREFIX) for b in self.binds if b.startswith(READER_PREFIX))
 
 
+class LinkTexts(_Strict):
+    """A link's text in another language."""
+
+    label: str | None = F(None, min_length=1, max_length=60, description="What the link says when pointed at")
+
+
+class FieldTexts(_Strict):
+    """A field's texts in another language."""
+
+    label: str | None = F(None, min_length=1, description="What the board shows")
+    link: LinkTexts = F(LinkTexts(), description="Its link's text")
+
+
+class ParameterTexts(_Strict):
+    """A parameter's text in another language."""
+
+    label: str | None = F(None, min_length=1, description="What the board shows")
+
+
+class AggregationTexts(_Strict):
+    """The text of one of the report's own aggregations in another language."""
+
+    label: str | None = F(None, min_length=1, max_length=60, description="What the board shows")
+
+
+class ViewTexts(_Strict):
+    """The view's text in another language."""
+
+    share: LinkTexts = F(LinkTexts(), description="`label`: the share line's name")
+
+
+class Translation(_Strict):
+    """The report's texts in one language. A text left out is the report's own. Nothing else can be said here: names, SQL and
+    settings are the same in every language."""
+
+    title: str | None = F(None, min_length=1, description="The report's `title`")
+    description: str | None = F(None, min_length=1, description="Its `description`")
+    deprecated: str | None = F(None, min_length=1, description="Its `deprecated` text")
+    readme: str | None = F(None, min_length=1, description="Its `readme`")
+    fields: dict[str, FieldTexts] = F({}, description="Each field's texts, by the field's name")
+    parameters: dict[str, ParameterTexts] = F({}, description="Each parameter's text, by the parameter's name")
+    aggregations: dict[str, AggregationTexts] = F({}, description="The text of each of the report's `aggregations`, by its name")
+    view: ViewTexts = F(ViewTexts(), description="The view's text")
+
+
 class Report(_Model):
     id: str = F(description="The report's identifier: dashboards and saved views name it")
     title: str = F(description="Its name in the sidebar and on its page")
@@ -1306,7 +1351,11 @@ class Report(_Model):
     cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
+    translations: dict[str, Translation] = F({}, description=(
+        "The report's texts in other languages, by language (`fr`): who reads the board in that language sees them "
+        "(`yamlboard run --language`)"))
     filename: str | None = None
+    _own: Report | None = PrivateAttr(None)  # the report as its file has it, of one ``told`` made
 
     @field_validator("numbers", "dates", "money", mode="before")
     @classmethod
@@ -1321,6 +1370,13 @@ class Report(_Model):
                              "without its folder")
         if isinstance(value, str):
             raise ValueError(f"{value!r} is neither tables by name nor the word {SHARED}")  # noqa: TRY004 — pydantic's
+        return value
+
+    @field_validator("translations")
+    @classmethod
+    def _translations(cls, value: dict[str, Translation]) -> dict[str, Translation]:
+        if wrong := [lang for lang in value if lang not in LANGUAGES]:
+            raise ValueError(f"{wrong[0]!r} is not a language of the board, which has {', '.join(LANGUAGES)}")
         return value
 
     @field_validator("tags")
@@ -1502,6 +1558,7 @@ class Report(_Model):
             if not unknown:
                 problems += _rule_problems(r, by_name)
 
+        problems += _translation_problems(self)
         problems += _source_problems(self.sources)
         for n, s in self.sources.items():   # the request would get the day, and the SQL the reader's value
             if both := sorted(params & set(s.request.dates if s.request else ())):
@@ -1552,6 +1609,65 @@ class Report(_Model):
         self.__dict__["fields"] = tuple(fields)
 
     @property
+    def own(self) -> Report:
+        """The report with the texts of its file, whatever language ``told`` gave it: what is written to a file, and what a
+        key or a file's column is made of."""
+        return self._own or self
+
+    def told(self, lang: str) -> Report:
+        """The report with its texts in ``lang``, those it has no translation of as they are. Only texts change; the report
+        itself does not, and ``own`` gives it back."""
+        own = self.own
+        if (t := own.translations.get(lang)) is None:
+            return own
+
+        def said(item: Any, texts: Any) -> Any:
+            return item.model_copy(update={"label": texts.label}) if texts and texts.label else item
+
+        fields = []
+        for f in own.fields:
+            texts = t.fields.get(f.name)
+            f = said(f, texts)
+            if texts and texts.link.label and f.link:
+                f = f.model_copy(update={"link": said(f.link, texts.link)})
+            fields.append(f)
+        changed: dict[str, Any] = {k: v for k in ("title", "description", "readme") if (v := getattr(t, k))}
+        if t.deprecated and own.deprecated:
+            changed["deprecated"] = t.deprecated
+        if t.view.share.label and own.view.share:
+            changed["view"] = own.view.model_copy(update={"share": said(own.view.share, t.view.share)})
+        out = own.model_copy(update=changed | {
+            "fields": tuple(fields),
+            "parameters": tuple(said(p, t.parameters.get(p.name)) for p in own.parameters),
+            "aggregations": {k: said(a, t.aggregations.get(k)) for k, a in own.aggregations.items()}})
+        out._own = own
+        return out
+
+    def names(self) -> set[str]:
+        """Its ``name`` in every language: what an address may call it."""
+        return {self.own.name, *(self.told(lang).name for lang in self.translations)}
+
+    def untranslated(self) -> dict[str, list[str]]:
+        """The texts of the report that each of its ``translations`` leaves out, by language."""
+        own, out = self.own, {}
+        for lang, t in own.translations.items():
+            missing = [k for k in ("title", "description", "readme") if getattr(own, k) and not getattr(t, k)]
+            if isinstance(own.deprecated, str) and own.deprecated and not t.deprecated:
+                missing.append("deprecated")
+            for f in own.field_map.values():
+                texts = t.fields.get(f.name, FieldTexts())
+                missing += [f"fields.{f.name}.label"] * bool(f.label and not texts.label)
+                missing += [f"fields.{f.name}.link.label"] * bool(f.link and f.link.label and not texts.link.label)
+            for kind, items in (("parameters", own.param_map), ("aggregations", own.aggregations)):
+                texts = getattr(t, kind)
+                missing += [f"{kind}.{k}.label" for k, x in items.items() if x.label and not (k in texts and texts[k].label)]
+            if own.view.share and own.view.share.label and not t.view.share.label:
+                missing.append("view.share.label")
+            if missing:
+                out[lang] = missing
+        return out
+
+    @property
     def deprecation(self) -> str:
         """What a deprecated report says of itself; empty when it is not."""
         if not self.deprecated:
@@ -1599,6 +1715,20 @@ def _source_problems(sources: Mapping[str, SourceDef]) -> list[str]:
     if dupes := sorted({n for n in lower if lower.count(n) > 1}):
         problems.append(f"sources: the same table name in another case: {', '.join(dupes)}")
     return problems
+
+
+def _translation_problems(report: Report) -> list[str]:
+    """What ``translations`` names that the report has not: it would never show. Not the share line's label: a view kept from
+    the page may have none, and get one again."""
+    out = []
+    known = {"field": {f.name for f in report.fields}, "parameter": set(report.param_map), "aggregation": set(report.aggregations)}
+    linked = {f.name for f in report.fields if f.link}
+    for lang, t in report.translations.items():
+        at = f"translations.{lang}"
+        for kind, names in known.items():
+            out += [f"{at}.{kind}s: unknown {kind} {n!r}" for n in getattr(t, f"{kind}s") if n not in names]
+        out += [f"{at}.fields.{n}.link: the field has no link" for n, f in t.fields.items() if f.link.label and n in known["field"] - linked]
+    return out
 
 
 def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:

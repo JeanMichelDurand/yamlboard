@@ -113,6 +113,12 @@ def report_problems(paths: Iterable[str]) -> Iterator[tuple[str, str]]:
                 yield path, f"{path}: {said}"
 
 
+def missing_texts(reports: Iterable[Report]) -> list[tuple[str, str]]:
+    """The texts that a report's ``translations`` leave out, with its path: a warning, as the report's own show there."""
+    return [(r.path, f"report {r.id!r}: translations.{lang} leaves out {', '.join(missing)}")
+            for r in reports for lang, missing in r.untranslated().items()]
+
+
 def _hushed(said: str) -> str:
     """``said`` without what it quotes of a file whose shape is wrong, which can be a value: a mapping, a list, or the text
     found in the place of one."""

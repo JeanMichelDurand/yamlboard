@@ -44,7 +44,7 @@ from yamlboard import (
 )
 from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
-from yamlboard.i18n import known, mark, tr
+from yamlboard.i18n import known, language, mark, tr
 from yamlboard.names import RULED_VAR
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
@@ -93,12 +93,12 @@ def _every(folder: Path) -> Workspace:
 
 
 def workspace() -> Workspace:
-    """The reports of the folder this reader may see (``gate`` signed them in). With access control, the reports
+    """The reports of the folder this reader may see (``gate`` signed them in), their texts in the reader's language. With access control, the reports
     that failed to load are not listed: their errors name files the reader may not see (``yamlboard validate``)."""
     folder = reports_dir()
     if folder is None:
         return Workspace({}, {})
-    ws = _every(folder)
+    ws = _every(folder).told(language())
     held = held_rights()
     if held is access.REFUSED:
         return Workspace({}, {})
@@ -411,7 +411,7 @@ def _audit_gate(folder: Path | None) -> None:
         asked = st.query_params.get("report")
         if folder is None or not asked or embedding.framed():  # a frame's page opens no other one: it says so (`not_here`)
             return
-        named = [rid for rid, r in _every(folder).reports.items() if asked in (rid, r.name)]
+        named = [rid for rid, r in _every(folder).reports.items() if asked == rid or asked in r.names()]
         if not named:
             audited("read", "refused", reason="unknown_report")
         for rid in hidden_reports().intersection(named):
