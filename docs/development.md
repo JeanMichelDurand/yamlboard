@@ -56,6 +56,9 @@ create a table `yb_orders` in the URL's schema: give them a scratch schema. Thos
 further, on a throwaway server only: they create a database or a schema and the user `yamlboard_dba`, and on Oracle sign in as
 SYS with the URL's password.
 
+The test that runs the load tool ([Load](reference/load.md)) takes 16 s: it runs with `YAMLBOARD_TEST_LOAD=1`, which one CI job
+sets.
+
 The `replicas` tests need two containers of the image behind a proxy, and `YAMLBOARD_TEST_REPLICAS_URL`; CI runs them in a job of
 their own, which also checks `examples/kubernetes` against Kubernetes' schemas:
 
