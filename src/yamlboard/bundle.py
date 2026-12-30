@@ -29,7 +29,7 @@ MAX_BYTES = 20 * 1024 * 1024  # of all the files, unpacked; the example folders 
 MAX_MANIFEST = 20 * 1024 * 1024  # it holds the history
 MAX_FILES = 5_000
 MAX_ZIP = MAX_BYTES + MAX_MANIFEST  # what a storage hands over, at most
-CHANGE = ("id", "when", "who", "what", "why")  # a commit of a report's history, as ``history.Change``
+CHANGE = ("id", "when", "who", "what")  # a commit of a report's history: ``history.Change`` without its `why`
 COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 _BAD_CHARACTERS = re.compile(r'[\x00-\x1f\x7f\\:*?"<>|]')  # a separator, a drive or a stream on Windows, a control character
 
@@ -45,7 +45,7 @@ class Bundle:
     yamlboard: str
     sign_in: bool  # False only when whoever deployed it said so: a folder without access rules is open to all
     files: Mapping[str, bytes]
-    history: Mapping[str, list[dict[str, str]]] = field(default_factory=dict)  # by report id, the newest first: ``CHANGE``
+    history: Mapping[str, dict[str, Any]] = field(default_factory=dict)  # by report id: ``_history`` says what
 
     @property
     def hashes(self) -> dict[str, str]:
@@ -167,15 +167,19 @@ def _read(z: zipfile.ZipFile) -> Bundle:
     return found
 
 
-def _history(given: Any) -> dict[str, list[dict[str, str]]]:
+def _history(given: Any) -> dict[str, dict[str, Any]]:
+    """Each report's ``changes``, the newest first (``CHANGE``); ``more``: there are older ones; ``partial``: Git did not have them all."""
+    def change(c: Any) -> bool:
+        return isinstance(c, dict) and set(c) == set(CHANGE) and all(isinstance(v, str) for v in c.values())
+
     if not isinstance(given, dict) or not all(
-            isinstance(changes, list) and all(isinstance(c, dict) and set(c) == set(CHANGE) and all(isinstance(v, str) for v in c.values())
-                                              for c in changes) for changes in given.values()):
+            isinstance(one, dict) and set(one) == {"changes", "more", "partial"} and isinstance(one["changes"], list)
+            and all(map(change, one["changes"])) and isinstance(one["more"], bool) and isinstance(one["partial"], bool) for one in given.values()):
         raise BundleError("its history is not one of `yamlboard deploy`")
     return given
 
 
-def history_in(folder: Path) -> dict[str, list[dict[str, str]]] | None:
+def history_in(folder: Path) -> dict[str, dict[str, Any]] | None:
     """The history that came with the copy unpacked in ``folder``, by report id; None: the folder is not one. A report that is not
     in it has none: its past may be another report's."""
     try:

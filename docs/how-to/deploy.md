@@ -59,7 +59,7 @@ On Oracle, an account sees its own schema only: give the board's account a synon
 (`CREATE SYNONYM yamlboard_deployed FOR deployer.yamlboard_deployed`).
 
 Keep the copy private too. Whoever reads it sees the SQL, the email addresses in `access.yml`, and the history: for each report, its last 20
-commits, with the author's name and the message. Email addresses are taken out of the history.
+commits, with the author's name and the first line of the message. Email addresses are taken out of the history.
 
 ## With GitHub Actions
 

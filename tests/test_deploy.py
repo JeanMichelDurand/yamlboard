@@ -60,7 +60,20 @@ class Change(NamedTuple):
     when: datetime
     who: str
     what: str
-    why: str | None
+    why: str
+
+
+class History(NamedTuple):
+    """As ``history.History``, which is not iterated over either: its ``changes`` are."""
+
+    changes: tuple[Change, ...] = ()
+    more: bool = False
+    partial: bool = False
+    unsaved: bool = False
+
+
+class HistoryError(Exception):
+    pass
 
 
 class Commits(dict):
@@ -72,13 +85,16 @@ class Commits(dict):
 
     def of(self, path, report_id):
         self.asked.add((Path(path), report_id))
-        return self.get(report_id, [])
+        found = self.get(report_id, History())
+        if isinstance(found, Exception):
+            raise found
+        return found
 
 
 @pytest.fixture(autouse=True)
 def commits(monkeypatch):
     found, module = Commits(), types.ModuleType("yamlboard.history")
-    module.of = found.of
+    module.of, module.HistoryError = found.of, HistoryError
     monkeypatch.setitem(sys.modules, "yamlboard.history", module)
     monkeypatch.setattr("yamlboard.history", module, raising=False)
     return found
@@ -360,22 +376,29 @@ def test_the_history_comes_from_history_of_by_report(repo, storage, commits):
     """Never from a `git log` of its own: `history.of` knows since when a file holds that report."""
     repo.commit_files("Costs", {"team/costs.yml": REPORT.format(id="spending", title="Costs"), "notes.txt": "x"})
     paris = timezone(timedelta(hours=2))
-    commits["spending"] = [
-        Change("c2", datetime(2026, 7, 2, 1, 0, tzinfo=paris), "ben@example.com", "Ask ana@example.com", "Because.\n\nSigned-off-by: Ana <ana@example.com>"),
-        Change("c1", datetime(2026, 7, 1, 1, 0, tzinfo=paris), "Ana Lopez", "First", None)]
+    commits["spending"] = History((
+        Change("c2", datetime(2026, 7, 2, 1, 0, tzinfo=paris), "ben@example.com", "Ask ana@example.com", "A body nobody deploys."),
+        Change("c1", datetime(2026, 7, 1, 1, 0, tzinfo=paris), "Ana Lopez", "First", "")), partial=True)
     assert run(repo) == 0
     assert commits.asked == {(repo.reports / "sales.yml", "sales"), (repo.reports / "team" / "costs.yml", "spending")}
     history = deployed(storage).history
-    assert history == {"sales": [], "spending": [
-        {"id": "c2", "when": "2026-07-01T23:00:00Z", "who": "ben", "what": "Ask", "why": "Because.\n\nSigned-off-by: Ana"},
-        {"id": "c1", "when": "2026-06-30T23:00:00Z", "who": "Ana Lopez", "what": "First", "why": ""}]}
-    assert b"@example.com" not in str(history).encode()
+    assert history == {"sales": {"changes": [], "more": False, "partial": False}, "spending": {"more": False, "partial": True, "changes": [
+        {"id": "c2", "when": "2026-07-01T23:00:00Z", "who": "ben", "what": "Ask"},
+        {"id": "c1", "when": "2026-06-30T23:00:00Z", "who": "Ana Lopez", "what": "First"}]}}
 
 
-def test_the_history_keeps_the_last_commits_of_a_report(repo, storage, commits):
-    commits["sales"] = [Change(f"c{i}", datetime(2026, 7, 1, tzinfo=timezone.utc), "Ana", "x", "") for i in range(50)]
+@pytest.mark.parametrize(("count", "more", "said"), [(50, False, True), (20, False, False), (3, True, True)])
+def test_the_history_keeps_the_last_commits_of_a_report(repo, storage, commits, count, more, said):
+    commits["sales"] = History(tuple(Change(f"c{i}", datetime(2026, 7, 1, tzinfo=timezone.utc), "Ana", "x", "") for i in range(count)), more=more)
     run(repo)
-    assert [c["id"] for c in deployed(storage).history["sales"]] == [f"c{i}" for i in range(20)]
+    found = deployed(storage).history["sales"]
+    assert [c["id"] for c in found["changes"]] == [f"c{i}" for i in range(min(count, 20))] and found["more"] is said
+
+
+def test_a_history_that_cannot_be_read_deploys_nothing(repo, storage, commits, capsys):
+    commits["sales"] = HistoryError("no Git here")
+    assert run(repo) == 1 and storage.content is None
+    assert "the history of report 'sales': no Git here" in capsys.readouterr().err
 
 
 # --- what changes in access.yml ------------------------------------------------------------------------------------------

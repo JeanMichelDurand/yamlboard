@@ -15,7 +15,8 @@ COMMIT = "a" * 40
 FILES = {"access.yml": b"providers: [x]\n", "sales.yml": b"id: sales\n", "dashboards/a.json": b"{}"}
 
 
-HISTORY = {"sales": [{"id": COMMIT, "when": "x", "who": "Ana", "what": "é", "why": ""}]}
+CHANGED = {"id": COMMIT, "when": "x", "who": "Ana", "what": "é"}
+HISTORY = {"sales": {"changes": [CHANGED], "more": True, "partial": False}}
 
 
 def made(files=FILES, sign_in=True, **changes) -> Bundle:
@@ -126,8 +127,8 @@ def test_every_cut_and_every_changed_byte_is_refused_or_harmless():
 
 
 @pytest.mark.parametrize("manifest", [{"format": 2}, {"commit": "--output=x"}, {"commit": 3}, {"files": None}, {"deployed_at": "x" * 999},
-                                      {"history": None}, {"history": {"a": [{"id": "x"}]}}, {"history": {"a": "x"}},
-                                      {"history": {"a": [{**HISTORY["sales"][0], "what": ["x"]}]}}])
+                                      {"history": None}, {"history": {"a": [CHANGED]}}, {"history": {"a": {**HISTORY["sales"], "changes": [{"id": "x"}]}}},
+                                      {"history": {"a": {**HISTORY["sales"], "partial": "no"}}}])
 def test_a_manifest_of_another_kind_is_refused(manifest):
     with pytest.raises(BundleError):
         read(crafted(FILES, manifest=manifest))

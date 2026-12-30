@@ -32,7 +32,7 @@ A zip. Each file has its path in the reports folder, and `.yamlboard/manifest.js
 | `yamlboard`, `commit`, `deployed_at` | The version that made it, the full commit id, the time in UTC |
 | `sign_in` | `false` only with `--no-sign-in` |
 | `files` | Each path and its SHA-256 |
-| `history` | For each report, by its id, its last 20 commits: id, date, author's name, message. From `history.of`, which keeps a commit only while the file held that id: a report made from a restricted one does not bring its messages. The board finds it with `bundle.history_in` |
+| `history` | For each report, by its id, its last 20 commits: id, date, author's name, first line of the message, and whether older ones are missing. Not the rest of the message: the copy leaves the repository's own access rules, so it carries the least. From `history.of`, which keeps a commit only while the file held that id: a report made from a restricted one does not bring its messages. The board finds it with `bundle.history_in` |
 
 - Hidden files and folders are left out: the board reads none. The command names those it leaves out.
 - Links, submodules and Git LFS pointers are refused, since they are not the file itself. So are two paths that differ only by case.

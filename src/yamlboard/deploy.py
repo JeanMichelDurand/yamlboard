@@ -9,7 +9,6 @@ in the command; 3 refused: what is deployed is newer than this commit, or cannot
 from __future__ import annotations
 
 import argparse
-import itertools
 import os
 import re
 import subprocess
@@ -94,19 +93,27 @@ def _files(top: Path, commit: str, prefix: str) -> tuple[dict[str, bytes], list[
     return files, left_out
 
 
-def _histories(folder: Path, reports: Mapping[str, str]) -> dict[str, list[dict[str, str]]]:
+def _histories(folder: Path, reports: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """Each report's last commits, by its id. ``reports``: their files, by id. Only through ``history.of``, which keeps a commit while
-    the file held that id: a report made from a restricted one must not bring its messages."""
+    the file held that id: a report made from a restricted one must not bring its messages. Without the rest of the message: the copy
+    leaves the repository's own access rules."""
     from yamlboard import history
 
-    return {rid: [_change(c) for c in itertools.islice(history.of(folder / name, rid), COMMITS)] for rid, name in reports.items()}
+    out = {}
+    for rid, name in reports.items():
+        try:
+            found = history.of(folder / name, rid)
+        except history.HistoryError as e:
+            raise Stop(f"the history of report {rid!r}: {e}") from None
+        out[rid] = {"changes": [_change(c) for c in found.changes[:COMMITS]], "more": bool(found.more) or len(found.changes) > COMMITS,
+                    "partial": bool(found.partial)}
+    return out
 
 
 def _change(c: Any) -> dict[str, str]:
-    when = c.when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(c.when, datetime) else str(c.when)
-    who = _EMAIL.sub(lambda m: m[1], c.who or "")  # who wrote an address as their name keeps what is before the @
-    return {"id": str(c.id), "when": when, "who": who[:100], "what": _EMAIL.sub("", c.what or "").strip()[:200],
-            "why": _EMAIL.sub("", c.why or "").strip()[:2000]}
+    who = _EMAIL.sub(lambda m: m[1], c.who)  # who wrote an address as their name keeps what is before the @
+    return {"id": c.id, "when": c.when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "who": who[:100],
+            "what": _EMAIL.sub("", c.what).strip()[:200]}
 
 
 # --- passwords ---------------------------------------------------------------------------------------------------------
