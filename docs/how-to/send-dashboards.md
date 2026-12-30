@@ -55,6 +55,8 @@ month, at an hour in UTC. The same place lists what you send and what others sen
 
 - The dashboard is sent as it is saved, not with the filters changed on the page.
 - A table has 20 lines at most: the last ones for dates, the highest for the rest. A map, a schedule or a graph is only named.
+- With `split_first`, the first measure has a column for each value of the split, and the others one each, for all of them together, as on
+  the chart.
 - A person sends 20 dashboards at most, each to 50 people.
 
 ## To Slack or Teams

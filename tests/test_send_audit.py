@@ -3,6 +3,7 @@ percentiles become in an email. On a real PostgreSQL (YAMLBOARD_TEST_PG_URL) wit
 
 import json
 
+import duckdb
 import pytest
 import yaml
 
@@ -25,7 +26,8 @@ from tests.test_send import (  # noqa: F401 — fixtures
     world,
 )
 from tests.test_send_chat import SLACK, chat, posts  # noqa: F401 — fixtures
-from yamlboard import audit, board, metrics
+from yamlboard import alerts, audit, board, metrics, reader_alerts
+from yamlboard.engine import Workspace
 from yamlboard.mailings import Every, When
 from yamlboard.store import Person
 
@@ -182,8 +184,6 @@ def test_a_cached_result_that_is_not_recorded_is_not_counted(folder, monkeypatch
     monkeypatch.setattr(board.logs, "served", lambda run_id, fresh: True)
     hits = []
     monkeypatch.setattr(metrics, "hit", lambda: hits.append(1))
-    from yamlboard.engine import Workspace
-
     ws = Workspace.open(folder)
     place = board.q.place(ws.reports["sales"], ws.url(ws.reports["sales"]), {})
     board.fetch(place, "SELECT 1 AS a", {}, 0)
@@ -217,6 +217,45 @@ def test_own_aggregates_and_percentiles_in_an_email(own):
     [split] = shown(own, {"report": "mine", "view": {"row": "region", "column": "day", "grains": {"day": "month"},
                                                      "measures": ["Spread of amount"]}}, regions=("North", "South"))
     assert not split.failed and [r[0] for r in split.rows] == ["North", "South"]
+
+
+def test_the_first_measure_split_as_the_board_draws_it(own):
+    """The others are the row's own value, not the split's: a percentile of the parts says nothing of the whole."""
+    raw = yaml.safe_load((own / "mine.yml").read_text())
+    raw["view"] = {"rows": ["day"], "grains": {"day": "month"}, "columns": ["region"], "split_first": True, "measures": [
+        {"field": "amount", "aggregation": "sum"}, {"field": "amount", "aggregation": "p90"}]}
+    (own / "mine.yml").write_text(yaml.safe_dump(raw))
+    with duckdb.connect(str(own.parent / "shop.duckdb")) as con:
+        parts = con.execute("SELECT strftime(day, '%Y-%m') AS m, sum(amount) FILTER (region = 'North'), sum(amount) FILTER "
+                            "(region = 'South'), quantile_cont(amount, 0.9) FROM sale GROUP BY m ORDER BY m").fetchall()
+    [p] = shown(own, {"report": "mine"}, regions=("North", "South"))
+    assert p.header == ("day", "North", "South", "90th percentile of amount") and not p.failed
+    assert [(r[0], *(float(v.replace(",", "")) for v in r[1:])) for r in p.rows] == [
+        (m, a, b, pytest.approx(q, abs=0.05)) for m, a, b, q in parts]
+    assert "90th percentile of amount: all the values of region together" in p.note
+    [north] = shown(own, {"report": "mine"}, regions=("North",))
+    assert north.header == ("day", "North", "90th percentile of amount") and north.rows[0][2] != p.rows[0][3]
+    [off] = shown(own, {"report": "mine", "view": {"split_first": False}}, regions=("North", "South"))
+    assert off.header == ("day", "Sum of amount", "90th percentile of amount") and off.rows[0][2] == p.rows[0][3]
+
+    raw["view"] |= {"rows": ["region"], "columns": ["shop"], "grains": {}}
+    raw["result_columns"][1] |= {"groupable": True}
+    (own / "mine.yml").write_text(yaml.safe_dump(raw))
+    [many] = shown(own, {"report": "mine"})  # 15 shops: too many columns, one line each
+    assert many.header == ("region", "shop", "Sum of amount", "90th percentile of amount") and len(many.rows) == 15
+    assert {r[3] for r in many.rows} == {"160.20"} and "all the values of shop together" in many.note
+
+
+def test_an_alert_does_not_depend_on_what_the_view_splits(own):
+    raw = yaml.safe_load((own / "mine.yml").read_text())
+    raw["view"] |= {"rows": ["day"], "grains": {"day": "month"}, "columns": ["region"], "split_first": True}
+    (own / "mine.yml").write_text(yaml.safe_dump(raw))
+    ws = Workspace.open(own)
+    report, both = ws.reports["mine"], {"regions": ("North", "South"), "email": ()}
+    for by, expected in ((None, ["161.1"]), ("region", ["160.2", "161.2"])):  # 0 to 179, then the even and the odd ones
+        kept = doc(measure={"field": "amount", "aggregation": "p90"}, when={"above": 1}, **({"by": by} if by else {}))
+        alert, asker = reader_alerts.load(report, kept, both)
+        assert sorted(r.value for r in alerts.evaluate(report, alert, ws.url(report), {}, asker).values()) == expected
 
 
 @pg

@@ -117,8 +117,8 @@ def _table(title: str, about: str, report: Report, plan: Plan, params: dict[str,
     place = q.place(report, ws.url(report), params)
     dialect, cmap = dialect_of(engine_at(place)), read.columns(place, report, params)
     rows, columns = plan.groups()
-    df = read(place, q.aggregate(report, dialect, params, plan.filters, rows, columns, plan.shown, limit=q.MAX_GROUPS + 1,
-                                 columns_map=cmap))
+    df = read(place, q.aggregate(report, dialect, params, plan.filters, rows, columns, plan.shown[:1] if plan.kept else
+                                 plan.shown, limit=q.MAX_GROUPS + 1, columns_map=cmap))
     about = " · ".join(x for x in (about, times.as_of(df.attrs.get("read_at"))) if x)
     made = _drawn(title, about, report, plan, params, place, ws.url(report), dialect, cmap, df, read)
     return replace(made, report=report.id, read=len(df), run_id=df.attrs.get("run_id"))
@@ -133,6 +133,10 @@ def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str,
         return _cards(title, about, report, plan, kpi.values(df, plan.shown), was)
     more = len(df) > q.MAX_GROUPS
     df = df.head(q.MAX_GROUPS)
+    if plan.kept:  # `view.split_first`: the others are the row group's own value, as the board draws them
+        totals = read(place, q.aggregate(report, dialect, params, plan.filters, rows, (), plan.shown[1:],
+                                         limit=q.MAX_GROUPS + 1, columns_map=cmap))
+        df = df.merge(totals[[rows[0].field, *(m.alias for m in plan.shown[1:])]], on=rows[0].field, how="left")
     df = df.assign(**{m.alias: pd.to_numeric(df[m.alias]) for m in plan.shown})
     if plan.hide_partial:
         keep = pd.Series(True, index=df.index)
@@ -163,7 +167,7 @@ def _cards(title: str, about: str, report: Report, plan: Plan, now: dict[str, An
 
 def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, rows: list[q.Group],
           columns: list[q.Group], more: bool) -> Panel:
-    """The first group down, the second across when it has few values and there is one measure."""
+    """The first group down, the second across when it has few values and one measure is split."""
     groups, fields = rows + columns, report.field_map
 
     def texts(g: q.Group) -> pd.Series:
@@ -180,17 +184,24 @@ def _grid(title: str, about: str, report: Report, plan: Plan, df: pd.DataFrame, 
         said.append(f"The {'last' if dated else 'highest'} {MAX_ROWS} of {total:,}")
     if more:
         said.append(f"More than {q.MAX_GROUPS:,} groups: only the first were read")
+    others = plan.shown[1:] if plan.kept else []
+    if others:
+        said.append(f"{', '.join(charts.measure_label(report, x) for x in others)}: all the values of "
+                    f"{fields[columns[0].field].title} together")
     note = "; ".join(said) + ("." if said else "")
     across = list(dict.fromkeys(label[columns[0].field])) if rows and columns else []
-    if across and len(across) <= MAX_COLUMNS and len(plan.shown) == 1:
+    if across and len(across) <= MAX_COLUMNS and (others or len(plan.shown) == 1):
         cells = {(r, c): v for r, c, v in zip(label[first.field], label[columns[0].field], df[m.alias], strict=True)}
-        table = [(n, *(_number(plan, m, cells.get((n, c))) for c in across)) for n in names]
-        return Panel(title, about, (fields[first.field].title, *across), tuple(table), note)
+        whole = {(r, x): v for x in others for r, v in zip(label[first.field], df[x.alias], strict=True)}
+        table = [(n, *(_number(plan, m, cells.get((n, c))) for c in across),
+                  *(_number(plan, x, whole.get((n, x))) for x in others)) for n in names]
+        header = (fields[first.field].title, *across, *(charts.measure_label(report, x) for x in others))
+        return Panel(title, about, header, tuple(table), note)
     header = (*(fields[g.field].title for g in groups), *(charts.measure_label(report, x) for x in plan.shown))
     place = {n: i for i, n in enumerate(names)}
     lines = [(place[n], (*(label[g.field].loc[i] for g in groups), *(_number(plan, x, df[x.alias].loc[i]) for x in plan.shown)))
              for i, n in label[first.field].items() if n in place]
     lines.sort(key=lambda x: x[0])
     if len(lines) > MAX_ROWS:
-        note = f"The first {MAX_ROWS} lines of {len(lines):,}."
+        note = " ".join(x for x in (f"The first {MAX_ROWS} lines of {len(lines):,}.", said[-1] + "." if others else "") if x)
     return Panel(title, about, header, tuple(line for _, line in lines[:MAX_ROWS]), note)
