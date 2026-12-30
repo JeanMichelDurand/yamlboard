@@ -24,7 +24,7 @@ TITLES = ["Missing timesheets", "Time logged against estimate", "Progress of the
 
 
 @pytest.fixture(autouse=True)
-def fresh():
+def fresh(same_hour):
     sources.forget()
     yield
     sources.forget()
