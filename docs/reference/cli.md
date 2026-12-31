@@ -1,6 +1,6 @@
 ---
 title: "Command line: every yamlboard command"
-description: "The yamlboard commands: init, assistant, import, validate, check, mcp, sql, dbt, schema, run, dev, theme, lite, log, export, compare, store, send, fetch and cases, with their options and the environment variables they read."
+description: "The yamlboard commands: init, assistant, import, validate, check, deploy, mcp, sql, dbt, schema, run, dev, theme, lite, log, export, compare, store, send, fetch and cases, with their options and the environment variables they read."
 ---
 
 # Command line
@@ -17,14 +17,15 @@ yamlboard validate DIR [--datasources FILE] [--channels FILE] [--theme FILE] [--
 yamlboard check DIR [--datasources FILE] [-p [REPORT_ID:]NAME=VALUE]... [--probe-only] [--format text|github|json]
 yamlboard changes DIR --from REF [--post]
 yamlboard test DIR [--datasources FILE] [--select REPORT_ID]... [-p [REPORT_ID:]NAME=VALUE]... [--format text|github|json]
+yamlboard deploy DIR ADDRESS [--replace] [--no-sign-in] [--dry-run] [--strict] [--datasources FILE]
 # tools for an AI assistant, over MCP
 yamlboard mcp DIR [--datasources FILE] [--database]
 yamlboard alert DIR [--datasources FILE] [--channels FILE] [--state FILE] [--select REPORT_ID]...
                 [--store URL] [--audit FILE] [--dry-run] [--send-people-to ADDRESS]
 yamlboard dbt MANIFEST OUT [--datasource NAME] [--select MODEL]...
 yamlboard sql REPORT.yml [-p NAME=VALUE]... [-r NAME=V1,V2]... [--dialect NAME]
-yamlboard run [DIR] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
-              [--max-rows N] [--theme FILE] [--language en|fr|auto] [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT] [--history]
+yamlboard run [DIR|ADDRESS] [--datasources FILE] [--log-dir DIR] [--audit FILE] [--cache-ttl SECONDS] [--today DAY] [--charts ENGINE]
+              [--max-rows N] [--theme FILE] [--language en|fr|auto] [--store URL] [--store-keep DAYS] [--metrics [HOST:]PORT] [--history] [--copy-outage SECONDS]
               [--propose URL] [--propose-branch BRANCH] [--propose-folder FOLDER] [--propose-service github|gitlab]
 yamlboard dev [--url CONNECTION | --file PATH] [--yaml REPORT.yml] [--datasources FILE] [--log-dir DIR] [--cache-ttl SECONDS] [--charts ENGINE]
               [--max-rows N]
@@ -71,10 +72,11 @@ to Streamlit.
 | `validate` | Loads every report and `datasources.yml` of a folder and checks `access.yml`; prints what is wrong and exits 1. `--strict` also refuses [misspelt keys and dashboards that would leave something out](../how-to/ci.md#strict-misspelt-keys-and-dashboards) |
 | `check` | Runs each report on its database, a probe then the default view; exit 1 if any fails, or is not one query: [reports in CI](../how-to/ci.md) |
 | `mcp` | Serves the folder to an AI assistant [over MCP](../how-to/mcp.md), on standard input and output: no rows, no port. It runs a report on its database only with `--database` |
+| `deploy` | Checks a reports folder as it is in the last commit and [copies it](../how-to/deploy.md) to object storage or a database, for boards to read; exit codes there |
 | `alert` | Checks the reports' [alerts](../how-to/alerts.md) and tells their channels what started or ended; exit codes there |
 | `sql` | Prints the SQL of a report's default view, with its binds, for a dialect. `-r NAME=V1,V2` gives a reader value for a report that binds `:reader_NAME` (`NAME=` for none): [row-level security](../concepts/row-level-security.md) |
 | `dbt` | Drafts a report file per model of a dbt `manifest.json`; keeps what is already there: [reports from dbt](../how-to/dbt.md) |
-| `run` | The [board](../concepts/board.md). No folder: starts empty, imports one from the sidebar |
+| `run` | The [board](../concepts/board.md), on a folder or on a [deployed copy](../how-to/deploy.md#the-board). No folder: starts empty, imports one from the sidebar |
 | `dev` | The [dev app](../concepts/dev-app.md), on a database or a file; listens on localhost |
 | `lite` | Writes [yamlboard lite](../concepts/lite.md) as a static site into OUT (its `app/` is replaced); `--gallery`: the [example packs](../how-to/gallery.md) it offers |
 | `test` | Runs the [data tests](../how-to/data-tests.md) of the reports on their databases; exit 1 if one fails |
@@ -105,7 +107,8 @@ to Streamlit.
 | `--store-keep DAYS` | `YAMLBOARD_STORE_KEEP` | How long the storage keeps someone who no longer opens the board (default 365) |
 | `--metrics [HOST:]PORT` | `YAMLBOARD_METRICS` | Serves [Prometheus metrics](../how-to/metrics.md) on this port, on `run`: without sign-in, on this machine only unless HOST says otherwise (default: none) |
 | `--propose URL` | `YAMLBOARD_PROPOSE_TOKEN`: the token | On `run`: people [propose changes to reports](../how-to/propose.md) from the board, as pull or merge requests on this repository. `--propose-branch`, `--propose-folder` and `--propose-service` say more of it |
-| `--history` | | On `run`: readers see [who changed each report](../how-to/report-history.md), from the folder's Git history |
+| `--history` | | On `run`: readers see [who changed each report](../how-to/report-history.md), from the folder's Git history or the one in a deployed copy |
+| `--copy-outage SECONDS` | `YAMLBOARD_COPY_OUTAGE` | On `run` with a [deployed copy](../how-to/deploy.md#the-board): how long the board goes on when the storage does not answer (default 3600; `0`: not at all) |
 | `--datasources FILE` | | Default: `datasources.yml` in the reports folder |
 | | `YAMLBOARD_CASES` | Where `fetch` keeps its cases (default `~/yamlboard-cases`) |
 | `--server.address`, `--theme.*`, … | `STREAMLIT_*` | Streamlit's own options, passed through by `run` and `dev` |

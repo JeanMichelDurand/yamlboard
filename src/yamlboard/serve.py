@@ -14,7 +14,7 @@ from typing import Any
 import streamlit as st
 from starlette.middleware import Middleware
 
-from yamlboard import access
+from yamlboard import access, deployed
 
 FRAMES = ("embed", "embed-dashboard")  # the pages for other applications (app.py), the last part of their address
 _FRESH = 5  # seconds access.yml is not read again: a page is some twenty answers
@@ -37,9 +37,9 @@ class FrameAncestors:
             return "'self'"
         if time.monotonic() - self.read > _FRESH or not self.read:
             try:
-                rules = access.load(self.folder)
+                rules = access.load(copy.current().folder if (copy := deployed.known()) else self.folder)  # none yet: no page was drawn
                 origins = dict.fromkeys(o for host in rules.embed for o in host.origins) if rules else ()
-            except access.AccessError:
+            except (access.AccessError, deployed.Closed):
                 origins = ()
             self.sites, self.read = " ".join(origins) or "'none'", time.monotonic()
         return self.sites

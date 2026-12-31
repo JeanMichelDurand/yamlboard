@@ -29,6 +29,7 @@ from yamlboard import (
     audit,
     channels,
     dashboards,
+    deployed,
     embed_token,
     embedding,
     formats,
@@ -69,8 +70,43 @@ def reports_dir() -> Path | None:
     empty. Read on every run, not once: an import changes it, and so do the tests."""
     if st.session_state.get(IMPORTED) and can_import():
         return Path(st.session_state[IMPORTED])
+    if deployed.on():
+        return (st.session_state.get(VERSION) or deployed.follower().current()).folder
     env = os.environ.get("YAMLBOARD_REPORTS")
     return Path(env) if env else None
+
+
+VERSION = "yb:version"  # the version of a deployed copy this session shows (deployed.Version)
+
+
+def _settle_version() -> None:
+    """The version of a deployed copy this run of the page shows. It only ever refuses, when the board may show none, and stops
+    the page then: it gives no right."""
+    try:
+        version = deployed.follower().current()
+    except deployed.Closed:
+        st.session_state[RIGHTS] = access.REFUSED
+        st.error(tr("This board shows nothing for now: it cannot read its reports. Try again later."), icon=":material/lock:")
+        st.stop()
+    if version.signs_in:
+        _RULED.add(str(version.folder))
+    st.session_state[VERSION] = version
+
+
+def _moved_on() -> bool:
+    """A full run would show another version than this session does, or none."""
+    if not deployed.on():
+        return False
+    try:
+        return deployed.follower().current() is not st.session_state.get(VERSION)
+    except deployed.Closed:
+        return True
+
+
+def folder_name() -> str:
+    """The reports' folder, as the browser keeps this board's settings under it: a deployed copy's stays from one version to
+    the next."""
+    return deployed.name() if deployed.on() else str(reports_dir())
 
 
 def dashboards_dir() -> Path | None:
@@ -142,7 +178,10 @@ def _latest(folder: str) -> _Folder:
 
 
 def settle() -> None:
-    """First in each run of the page: the folder as all of this run shows it. A part that reruns alone keeps it (``recheck``)."""
+    """First in each run of the page: the folder as all of this run shows it, on a deployed copy that of one version. A part that
+    reruns alone keeps it (``recheck``)."""
+    if deployed.on():
+        _settle_version()
     folder = reports_dir()
     if folder is None:
         st.session_state.pop(READ, None)
@@ -1037,6 +1076,8 @@ def _still_there(report: Report, now: _Folder | None) -> bool:
 
 def _as_drawn(now: _Folder | None) -> bool:
     """Whether ``gate`` would give this reader what it gave them for the page on screen. ``now``: the folder; None: there is none."""
+    if _moved_on():
+        return False
     held, given = held_rights(), st.session_state.get(READER)
     try:
         rules = _part(now.rules) if now else None

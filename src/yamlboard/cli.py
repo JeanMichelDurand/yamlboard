@@ -19,9 +19,23 @@ import time
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
-from yamlboard import __version__, assistant, audit, cases, chart_engine, editing, i18n, logs, metrics, store_cmd, times
+from yamlboard import (
+    __version__,
+    assistant,
+    audit,
+    cases,
+    chart_engine,
+    deployed,
+    editing,
+    i18n,
+    logs,
+    metrics,
+    places,
+    store_cmd,
+    times,
+)
 from yamlboard.names import (
     ACCESS_FILE,
     ACCESS_FILES,
@@ -168,7 +182,7 @@ def _validate(args: argparse.Namespace) -> int:
     for report in ws.reports.values():
         text = None if args.strict else Path(report.path).read_text(encoding="utf-8")  # strict refuses it, with the unknown keys
         wrong, notes = _report_problems(report, ws.datasources, rules, broken, text)
-        if not any("rights" in p.path for p in wrong):  # nobody holds such a right: the report would show to no reader
+        if not any({"rights", "sql"} & set(p.path) for p in wrong):  # a right nobody holds, a value no reader has: nobody would see it
             out.ok(report.id, report.id, report.path)
         errors += [(report.path, p) for p in wrong]
         warnings += [(report.path, n) for n in notes]
@@ -1088,7 +1102,68 @@ def _proposals(args: argparse.Namespace) -> str | None:
     return target.dumps()
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        """Its message quotes what was typed: an address may hold a password, and a space."""
+        super().error(re.sub(r"\S*(://|:\S.*@).*", "***", message, flags=re.DOTALL))
+
+
+def _wrong_address(args: argparse.Namespace) -> str | None:
+    """Why an argument is no folder or file but an address this command does not read. A board must not start on it: it would be
+    empty, and open to all."""
+    for option in ("datasources", "channels", "theme"):
+        if places.typed_as_one(given := getattr(args, option, None) or "") and not Path(given).exists():
+            return f"--{option} {places.shown(given)}: expected a file, not an address"
+    for given in [getattr(args, name, None) or "" for name in ("report", "old")] if args.command in ("sql", "export", "compare") else []:
+        if places.typed_as_one(given) and not Path(given).exists():
+            return f"{places.shown(given)}: expected a report or a file, not an address"
+    given = getattr(args, "reports", None) or ""
+    if not places.typed_as_one(given) or Path(given).exists() or (places.is_address(given) and args.command in ("run", "alert", "export", "send")):
+        return None
+    return f"{places.shown(given)}: expected " + (
+        f"a folder, or the address of a deployed copy: {places.expected()}" if args.command in ("run", "alert", "export", "send")
+        else f"a folder: `yamlboard {args.command}` does not read an address")
+
+
+@contextlib.contextmanager
+def _copied(args: argparse.Namespace) -> Iterator[int]:
+    """``args.reports`` as a folder, when it is the address of a deployed copy: unpacked for as long as the block runs, and
+    all its files from one commit. 0, or an exit code: the copy cannot be used, which is said."""
+    if not places.is_address(args.reports):
+        yield 0
+        return
+    with deployed.private_folder() as root:
+        try:
+            version = deployed.fetch(args.reports, root, args.datasources)
+        except deployed.CopyError as e:
+            print(f"error  the deployed copy: {e}", file=sys.stderr)
+            yield 1
+            return
+        print(f"yamlboard: the deployed copy: commit {version.commit[:12]}", file=sys.stderr)
+        address, args.reports = args.reports, str(version.folder)
+        if args.command == "run":
+            args.copy = deployed.variables(address, version, args.copy_outage)
+        yield 0
+
+
+def _run_copy(args: argparse.Namespace, extra: list[str]) -> int:
+    """``yamlboard run`` on an address."""
+    if args.edit:
+        print("yamlboard run --edit: a deployed copy is not edited: change the reports in Git", file=sys.stderr)
+        return 2
+    if args.copy_outage is None:
+        try:
+            args.copy_outage = deployed.seconds(os.environ.get(deployed.OUTAGE_VAR, "").strip() or str(deployed.OUTAGE))
+        except ValueError as e:
+            print(f"yamlboard run: {deployed.OUTAGE_VAR}={e}", file=sys.stderr)
+            return 2
+    with _copied(args) as failed:
+        return failed or _run(args, extra)
+
+
 def _run(args: argparse.Namespace, extra: list[str]) -> int:
+    if places.is_address(args.reports):
+        return _run_copy(args, extra)
     if args.edit and (why := _no_edit(args.reports)):
         print(f"yamlboard run --edit: {why}", file=sys.stderr)
         return 2
@@ -1109,7 +1184,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     except audit.AuditError as e:
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
-    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR, PROPOSE_VAR):  # set from the arguments only, whatever the shell says
+    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR, PROPOSE_VAR, deployed.ADDRESS_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.history:
         env[HISTORY_VAR] = "1"
@@ -1119,6 +1194,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         if not Path(args.reports).is_dir():  # said, not refused: a volume may come after the board
             print(f"warn   {args.reports} is not a folder: the board shows no report until it is", file=sys.stderr)
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
+        env.update(getattr(args, "copy", {}))
         # Without the file, nothing that reads it is loaded: this process waits as long as the board runs.
         if any((Path(args.reports) / name).is_file() for name in BOARD_FILES) and (weeks := _region(args.reports)).week:
             print(f"yamlboard: {weeks.said()}", file=sys.stderr)
@@ -1566,7 +1642,7 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str]) -> int:
     if FROZEN and not argv:  # double-clicked: the board, empty, in the browser; a folder is imported from it
         argv = ["run"]
-    parser = argparse.ArgumentParser(prog="yamlboard", description="Serve SQL reports written in YAML. `yamlboard COMMAND --help` tells the options of a command.")
+    parser = _Parser(prog="yamlboard", description="Serve SQL reports written in YAML. `yamlboard COMMAND --help` tells the options of a command.")
     parser.add_argument("--version", action="version", version=f"yamlboard {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1593,6 +1669,20 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--theme", metavar="FILE", help="the board's theme file (default: <reports>/theme.yml, if any)")
     p.add_argument("--strict", action="store_true", help="also refuse the report keys yamlboard does not know, which it "
                    "otherwise ignores, and the dashboards whose charts would leave something out")
+
+    p = sub.add_parser("deploy", help="check a reports folder as it is in the last commit, then copy it whole where a board reads "
+                       "it: exit 1 if it was not deployed, 3 if what is deployed is newer or of another branch")
+    p.add_argument("reports", help="directory of report YAML files, in a Git repository with its whole history")
+    p.add_argument("to", help="where to: s3://BUCKET/NAME, azure://ACCOUNT/CONTAINER/NAME, gs://BUCKET/NAME, or a database's "
+                   "SQLAlchemy address, with ${VAR} for its password")
+    p.add_argument("--replace", action="store_true", help="deploy over a newer commit, to go back, or over a copy that cannot be read")
+    p.add_argument("--no-sign-in", action="store_true", help="the folder has no access.yml: whoever reaches the board sees every report")
+    p.add_argument("--dry-run", action="store_true", help="check and compare, and write nothing")
+    p.add_argument("--datasources", help="datasources file to check the reports with (default: <reports>/datasources.yml). It is not "
+                   "copied: give it to the board too")
+    p.add_argument("--strict", action="store_true", help="as for validate")
+    p.add_argument("--format", choices=["text", "github"], default="text",
+                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
 
     p = sub.add_parser("alert", help="check the reports' alerts and tell their channels what started or ended; exit "
                        "1 if a check failed, 3 if a delivery failed, 4 if both")
@@ -1741,8 +1831,11 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--audit", metavar="FILE", help=AUDIT_HELP)
 
     p = sub.add_parser("run", help="open the reports in the Streamlit app (extra args go to streamlit)")
-    p.add_argument("reports", nargs="?", help="directory of report YAML files (none: start empty and import a "
-                   "folder from the sidebar)")
+    p.add_argument("reports", nargs="?", help="directory of report YAML files, or the address of a copy that `yamlboard deploy` "
+                   "made (none: start empty and import a folder from the sidebar)")
+    p.add_argument("--copy-outage", type=_seconds, metavar="SECONDS", help="on a deployed copy: how long the board goes on with the "
+                   f"version it has when the storage does not answer (default: ${deployed.OUTAGE_VAR}, else {deployed.OUTAGE}; 0: not at "
+                   "all). A right taken away meanwhile does not count until then")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
     p.add_argument("--log-dir", help=LOG_HELP)
     p.add_argument("--audit", metavar="FILE", help=AUDIT_HELP)
@@ -1867,13 +1960,18 @@ def _main(argv: list[str]) -> int:
         return code
     if args.command == "run":
         _option_value_back(argv, args, extra)
+    if why := _wrong_address(args):
+        Output(args.command, getattr(args, "format", "")).close([(None, why)], [])
+        return 2
+    if args.command == "run":
         return _run(args, extra)
     if args.command == "dev":
         return _dev(args, extra)
     if args.command == "theme":
         return _theme_check(args, extra)
     if extra:
-        parser.error(f"unrecognized arguments: {' '.join(extra)}")
+        # an address with a space in its password, without quotes: the end of the password is one of them
+        parser.error("unrecognized arguments" + (": quote an address that has a space" if any("://" in a for a in argv) else f": {' '.join(extra)}"))
     if args.command in ("validate", "check", "test"):
         args.out = Output(args.command, args.format)
         if Path(args.reports).is_file():
@@ -1888,8 +1986,13 @@ def _main(argv: list[str]) -> int:
         return assistant.main(args.folder, args.tools)
     if args.command == "lite":
         return _lite(args)
+    if args.command == "deploy":
+        from yamlboard import deploy
+
+        return deploy.main(args)
     if args.command == "alert":
-        return _alert(args)
+        with _copied(args) as failed:
+            return failed or _alert(args)
     if args.command == "test":
         try:
             params = check_params(args.param)
@@ -1908,7 +2011,8 @@ def _main(argv: list[str]) -> int:
 
         return import_cmd.command(args)
     if args.command == "export":
-        return _export(args)
+        with _copied(args) as failed:
+            return failed or _export(args)
     if args.command == "compare":
         from yamlboard import compare_cmd
 
@@ -1922,7 +2026,8 @@ def _main(argv: list[str]) -> int:
     if args.command == "send":
         from yamlboard import send_cmd
 
-        return send_cmd.main(args)
+        with _copied(args) as failed:
+            return failed or send_cmd.main(args)
     if args.command == "store":
         return store_cmd.main(args)
     if args.command == "check":

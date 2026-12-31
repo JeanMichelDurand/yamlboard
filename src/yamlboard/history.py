@@ -1,6 +1,6 @@
 """Who changed a report, when and why, from the Git history of its folder. No Streamlit here.
 
-``of`` is the one door: a board whose folder comes without Git answers it from what came with the reports instead.
+``of`` is the one door: a deployed copy (``deployed``) has no Git, and answers it from what came with the reports (``bundle``).
 
 Git's ``--follow`` is not used: it takes a file that was copied for the one it was copied from, so a report started from
 a restricted one would show that one's messages. A change belongs to a report when its file held the report's ``id``.
@@ -20,7 +20,7 @@ from typing import Any
 
 import yaml
 
-from yamlboard import yaml_text
+from yamlboard import bundle, yaml_text
 
 MOST = 50  # changes shown: a choice. 0.05 to 0.25 s for a file of 30 to 200 commits among 10,000 (one machine, 2026-12-30)
 LOOK = 500  # versions read at most, those with a mistake included
@@ -63,6 +63,8 @@ class History:
 def offered(folder: Path) -> bool:
     """Whether ``folder`` may have a history to show, without running anything."""
     here = folder.resolve()
+    if _copy(here) is not None:
+        return True
     return shutil.which("git") is not None and any((d / ".git").exists() for d in (here, *here.parents))
 
 
@@ -70,6 +72,8 @@ def of(path: str | Path, report: str) -> History:
     """The changes of the report ``report``, which ``path`` holds."""
     file = Path(path).resolve()
     here = file.parent
+    if (copy := _copy(here)) is not None:
+        return _came_with(copy, report)
     top, prefix, shallow = git(here, "rev-parse", "--show-toplevel", "--show-prefix", "--git-path", "shallow").decode(
         "utf-8", "surrogateescape").split("\n")[:3]
     root, name = Path(top), prefix + file.name
@@ -111,6 +115,25 @@ def of(path: str | Path, report: str) -> History:
             break
         start, name, skip = f"{last}^", before, 0
     return History(tuple(changes[:MOST]), more=len(changes) > MOST or looked >= LOOK, partial=partial, unsaved=bool(state))
+
+
+def _copy(here: Path) -> Path | None:
+    """The deployed copy that ``here`` is in; None: it is in none."""
+    return next((d for d in (here, *here.parents) if (d / bundle.MANIFEST).is_file()), None)
+
+
+def _came_with(copy: Path, report: str) -> History:
+    """What ``yamlboard deploy`` wrote from ``of``, by the report's id. One that is not there has none: its file may have been another
+    report's. Its texts are cleaned again: the copy comes from another machine."""
+    try:
+        one = (bundle.history_in(copy) or {}).get(report)
+        if one is None:
+            return History(())
+        changes = [Change(c["id"], datetime.fromisoformat(c["when"].replace("Z", "+00:00")).astimezone(timezone.utc), _name(c["who"]),
+                          _text(c["what"])) for c in one["changes"]]
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as e:
+        raise HistoryError(f"the history of the deployed copy: {type(e).__name__}") from None
+    return History(tuple(changes[:MOST]), more=one["more"] or len(changes) > MOST, partial=one["partial"])
 
 
 def git(folder: Path, *args: str, given: bytes | None = None) -> bytes:

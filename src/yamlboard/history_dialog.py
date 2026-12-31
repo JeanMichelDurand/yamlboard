@@ -9,7 +9,7 @@ from typing import Any
 import streamlit as st
 
 from yamlboard import board, editing, embedding, formats, history, times
-from yamlboard.i18n import tr
+from yamlboard.i18n import tr, trn
 from yamlboard.kept_dashboards import as_text
 from yamlboard.names import HISTORY_VAR
 from yamlboard.schema import Report
@@ -53,7 +53,7 @@ def _show(report: Report) -> None:
     if found.partial:
         st.caption(tr("This copy of the folder does not hold older changes."))
     elif found.more:
-        st.caption(tr("The last {n} changes: older ones are in Git.", n=history.MOST))
+        st.caption(trn("The last change: older ones are in Git.", "The last {n} changes: older ones are in Git.", len(found.changes)))
     elif not found.changes:
         st.caption(tr("No change to this report is recorded yet."))
     if found.changes:

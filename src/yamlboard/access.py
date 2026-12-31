@@ -52,7 +52,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -61,6 +61,9 @@ from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, ACCESS_FILES
 from yamlboard.said import reasons, under
 from yamlboard.store import Profile
+
+if TYPE_CHECKING:
+    from yamlboard.schema import Report
 
 BUILTIN_VALUES = ("email",)  # reader values every signed-in reader has, from the identity alone
 _VALUE_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -378,6 +381,22 @@ def together(folder: str | Path, read: Callable[[], T], load: Callable[[Any], Ac
         if load(folder) == rules:
             return rules, found
     raise AccessError(f"{folder}: `{ACCESS_FILE}` changes while it is read")
+
+
+def problems(rules: Access | None, reports: Iterable[Report]) -> list[tuple[Report, str]]:
+    """The reports that these rules make unusable: nobody holds the right they name, or no reader has the value they bind.
+    ``rules`` None: the folder has none."""
+    out = []
+    for report in reports:
+        if rules and (undefined := rules.undefined(report.rights)):
+            out.append((report, f"report {report.id!r}: rights not defined in {ACCESS_FILE}: {', '.join(undefined)}"))
+        if report.reader_values and rules is None:
+            msg = (f"report {report.id!r} binds reader values ({', '.join(report.reader_values)}) but there is no "
+                   f"{ACCESS_FILE}: nobody signs in, so the board refuses it")
+            out.append((report, msg))
+        elif rules and (unknown := rules.undefined_values(report.reader_values)):
+            out.append((report, f"report {report.id!r}: reader values not defined in {ACCESS_FILE} `reader`: {', '.join(unknown)}"))
+    return out
 
 
 def load(folder: str | Path | None) -> Access | None:

@@ -23,6 +23,8 @@ curl http://127.0.0.1:9464/metrics
 | `yamlboard_query_duration_seconds` | histogram | `report`, `datasource` | The time each took, failed ones included, without the wait for another query on the same DuckDB file |
 | `yamlboard_cache_hits_total` | counter | `report`, `datasource` | Results that the [cache](cache.md) served, without a query |
 | `yamlboard_active_sessions` | gauge | | Browser tabs connected to this board |
+| `yamlboard_copy_info` | gauge | `commit` | On a [deployed copy](deploy.md), once a page was opened. Always 1: which commit the board shows |
+| `yamlboard_copy_up_to_date` | gauge | | The same: 0 when the storage does not answer, or holds a copy the board did not take |
 | `yamlboard_build_info` | gauge | `version` | Always 1: which version runs |
 
 - `report` is the report's `id`, `datasource` its name in `datasources.yml`. A report that [joins several

@@ -37,6 +37,9 @@ authority, set `SSL_CERT_FILE`.
 | `type: basic` | `user`, `password` |
 | `type: oauth2` | `token_url`, `client_id`, `client_secret`, optional `scope`; `credentials: header` sends the id and the secret as a Basic header and not in the body |
 
+A key goes here, or in `headers`, never in a report's `request`: `${VAR}` is not read there, and is sent as it is written. An API that takes its
+key only in the address (`?api_key=…`) or in the body is not supported yet.
+
 `oauth2` is the client credentials grant: the application signs in, not the reader. The token is kept until it
 expires, and asked for once more when the API refuses it (401).
 

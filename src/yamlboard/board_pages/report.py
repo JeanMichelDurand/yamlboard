@@ -9,6 +9,7 @@ import streamlit as st
 
 from yamlboard import (
     board,
+    deployed,
     drafts,
     editing,
     history_dialog,
@@ -20,7 +21,7 @@ from yamlboard import (
     theme,
     url_state,
 )
-from yamlboard.board import reports_dir, workspace
+from yamlboard.board import folder_name, reports_dir, workspace
 from yamlboard.i18n import tr, trn
 from yamlboard.schema import Report
 
@@ -57,7 +58,7 @@ if (meant := st.query_params.get(url_state.OPEN)) is not None:
         st.query_params["report"] = LABELS[named.id]  # what the list writes there, for who copies the address
 
 # Each report as its reader left it, in the board's storage or in this browser: read before anything is drawn.
-report_state.start(ws.reports, str(reports_dir()))
+report_state.start(ws.reports, folder_name())
 
 report_editor.after_save(ws.reports)
 
@@ -72,7 +73,8 @@ with st.sidebar:
         report_editor.new_button(st.container())
     if not reports:
         report_editor.dialog(ws, None)
-        st.info(tr("No report to show in `{folder}`.", folder=folder) if folder is not None
+        st.info(tr("No report to show.") if deployed.on()
+                else tr("No report to show in `{folder}`.", folder=folder) if folder is not None
                 else tr("Import a folder of reports to start.") if board.can_import()
                 else tr("No folder of reports: start with `yamlboard run FOLDER`."))
         board.import_folder()
@@ -95,7 +97,7 @@ with st.sidebar:
     if board.can_import():
         with st.expander(tr("Import another folder"), icon=":material/folder_open:"):
             board.import_folder()
-    report_state.follow(ws.reports, rid, advanced, str(folder))
+    report_state.follow(ws.reports, rid, advanced, folder_name())
 
 
 def _buttons(slot: Any) -> None:

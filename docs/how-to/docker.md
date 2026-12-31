@@ -61,6 +61,8 @@ volumes:
 - A password as a Docker secret, not a variable: write `${file:/run/secrets/pgpassword}` in `datasources.yml`
   ([Secrets from files](../concepts/datasources.md#secrets-from-files)). The user of the image, uid 10001, must be able to
   read it.
+- Reports deployed from Git, with no folder to mount: end the command with `run s3://BUCKET/NAME --server.address=0.0.0.0`, or
+  [another address](deploy.md).
 - Other extras: `docker build --build-arg EXTRAS="postgres auth" -t yamlboard .`.
 - A database on the host is `host.docker.internal` from the container (on Linux, add
   `--add-host=host.docker.internal:host-gateway`).

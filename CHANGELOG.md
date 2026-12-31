@@ -18,12 +18,21 @@
 - **History of a report.** *History*, beside a report's title, says who changed it, when and why, from the Git history of its
   folder. Always there with `--edit`; for readers, start the board with `--history`: they then read the names and the messages of
   the report's commits. Email addresses are left out. See `docs/how-to/report-history.md`.
+- **Reports deployed from Git.** `yamlboard deploy REPORTS ADDRESS`, and `deploy-to` in the GitHub Action, check the reports folder of
+  the last commit and copy it whole, `access.yml` included, to S3, Azure, Google Cloud, PostgreSQL, MySQL, MariaDB, Oracle or SQL
+  Server. `yamlboard run ADDRESS` reads that copy and takes a new version without a restart, reports and rights together.
+  One report that does not pass `validate`, a password in the folder, a commit older than the one deployed: nothing changes.
+  Tested on PostgreSQL 16, MariaDB and emulators of the three object storages; not on the real ones, on SQL Server or on Oracle 19c.
+  *History* works there too, without Git. See `docs/how-to/deploy.md`.
 
 ### Changed
 - **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A
   few lines of snippets that call each other could take all the memory. `yamlboard validate` names a report over a limit.
 - **`yamlboard run --edit` runs one query only.** *Test the SQL* and *Save* refuse, without running it, SQL that holds several statements or closes
   a parenthesis that it did not open, as `yamlboard check` does.
+- **An address where a command expects a folder or a file** is an error, exit code 2. `run` warned, and started an empty board.
+- **`yamlboard validate` no longer prints an "ok" line for a report that uses a value of the reader that `access.yml` does not define**, or in a folder without `access.yml`. It
+  printed the error and "ok" for the same report. With `--format json`, the report is no longer in `passed`. The error and the exit code are the same.
 
 ## 1.15.0 (2026-12-31)
 

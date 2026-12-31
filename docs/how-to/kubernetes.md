@@ -60,6 +60,10 @@ FROM ghcr.io/jeanmicheldurand/yamlboard:1.15.0
 COPY reports /reports
 ```
 
+Or [deploy the reports from Git](deploy.md) to object storage or a database, and start the board on that address
+(`args: [run, "s3://BUCKET/NAME", --server.address=0.0.0.0]`): a merged change then needs no image and no new pod. Each replica
+takes it by itself, within 30 seconds or so.
+
 ## The other choices
 
 | In the example | Why |
