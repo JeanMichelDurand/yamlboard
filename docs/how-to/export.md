@@ -61,7 +61,10 @@ that for two files. On [Kubernetes](kubernetes.md), `/tmp` is a volume of the po
 The number in the menu can be as old as the [cache](cache.md). When the file has another one, the menu says so once the page is drawn again; when
 the rows have come to pass the limit meanwhile, there is no file, and the page counts them again.
 
-A board makes two of these files at a time, in each of its processes. The others wait, for a minute at most, and are then told to try again.
+A board makes two of these files at a time, in each of its processes. The others wait, for 30 seconds at most, and are then told to try again. A
+browser tab has one at a time: a second click before the first file is there is refused at once.
+
+The reader's rights are checked again on the click. Not for *This page*: its rows are already on the screen, as a chart's numbers are.
 
 A file that is cut is sorted by every field, after the page's sort, so that it has the same rows each time. A column that the database cannot sort,
 such as `json` or `point` in PostgreSQL, is left out of that sort: rows that differ by it alone may then change from one file to the next. The menu
