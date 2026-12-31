@@ -783,7 +783,8 @@ def every_row(ask: Callable[[Statement], pd.DataFrame], rows: EveryRow, where: s
     """The rows of a file, asked with ``ask`` on ``where``, and the fields left out of the sort that settles them, as the database
     cannot sort them: PostgreSQL's json or point, Oracle's CLOB, SQL Server's xml. No error code says so for every database: a
     sort of no row at all is tried first, by every field, then by halves when it fails. What it finds is kept, by ``where``
-    and the report's SQL. A time limit or a lost connection is a failure as any other. ``where``: empty for the DuckDB that joins
+    and the report's SQL, until the rows fail with it: a column's type may have changed, so the sort is tried again, and the rows
+    are asked once more if it says otherwise. A time limit or a lost connection is a failure as any other. ``where``: empty for the DuckDB that joins
     several sources, which sorts every type."""
     if not (added := rows.added()) or not where:
         return ask(rows.statement()), []
@@ -803,10 +804,22 @@ def every_row(ask: Callable[[Statement], pd.DataFrame], rows: EveryRow, where: s
 
     every = list(rows.report.field_map)
     key = where, rows.sorting(every).sql
-    if (found := _UNSORTABLE.get(key)) is None:
-        found = unsortable(every)
-    left_out = [f for f in added if f in found]
-    df = ask(rows.statement(left_out))
+
+    def read(found: tuple[str, ...]) -> tuple[pd.DataFrame, list[str]]:
+        left_out = [f for f in added if f in found]
+        return ask(rows.statement(left_out)), left_out
+
+    kept = _UNSORTABLE.get(key)
+    found = unsortable(every) if kept is None else kept
+    try:
+        df, left_out = read(found)
+    except DB_ERRORS as e:
+        if kept is None or _lost(e):
+            raise
+        _UNSORTABLE.pop(key, None)
+        if (found := unsortable(every)) == kept:
+            raise
+        df, left_out = read(found)
     if len(_UNSORTABLE) >= 1000:
         _UNSORTABLE.clear()
     _UNSORTABLE[key] = found  # not before: SQL that fails whatever the sort says nothing of it
