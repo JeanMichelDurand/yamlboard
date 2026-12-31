@@ -31,6 +31,14 @@ REPORT = {
     "view": {"rows": ["team"], "measures": [{"field": "*"}]}}
 
 
+@pytest.fixture(autouse=True)
+def the_log_as_it_was(monkeypatch):
+    """The first page of a process sets the log up, on the stderr of the test that opens it: closed for the tests that follow."""
+    log = logging.getLogger("yamlboard")
+    monkeypatch.setattr(log, "_yamlboard_setup", True, raising=False)
+    monkeypatch.setattr(log, "propagate", True)  # to ``caplog``
+
+
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     path = tmp_path / "shop.duckdb"
