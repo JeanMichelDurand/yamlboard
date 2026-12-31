@@ -6,6 +6,7 @@ access rules nothing here runs SQL: the board's account reads more than the pers
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -24,7 +25,8 @@ from yamlboard.engine import url_dialect
 from yamlboard.forge import ForgeError
 from yamlboard.i18n import tr
 from yamlboard.names import PROPOSE_VAR, RULED_VAR
-from yamlboard.schema import Report, ReportError, parse_report
+from yamlboard.schema import SHARED, Report, ReportError, parse_report
+from yamlboard.snippets import Shared
 from yamlboard.store import SHARERS, StoreError
 
 log = logging.getLogger("yamlboard")
@@ -84,11 +86,18 @@ def _ask() -> None:
         raise Refused(tr("too many tries in the last hour: try again later"))
 
 
+def shared() -> Shared:
+    """``board.shared()`` for a draft: a few lines of snippets that call each other in many sources would hold the board for minutes."""
+    out = copy.copy(board.shared())
+    out.most = propose.LONG
+    return out
+
+
 def _parsed(text: str) -> Report | None:
     if too_much(text):
         return None
     try:
-        return parse_report(text, "report", board.shared())
+        return parse_report(text, "report", shared())
     except ReportError:
         return None
 
@@ -235,8 +244,22 @@ def _send(p: dict[str, Any], data: bytes, look: Callable[[], list[str]], check: 
     p["sent"] = (made.number, made.url)
 
 
-def _one_query(report: Report) -> bool | None:
-    """``propose.one_query``, on this board's datasources."""
+def _uses_shared(draft: str) -> bool:
+    """It takes a text of the board's other files: a snippet, or the shared sources."""
+    alone = shared()
+    alone.clear()
+    try:
+        parse_report(draft, "report", alone)
+    except ReportError:
+        return True
+    return yaml_text.load(draft).get("sources") == SHARED
+
+
+def _one_query(report: Report, draft: str) -> bool | None:
+    """``propose.one_query``, on this board's datasources. Not told either when ``draft`` uses a shared text that this person may not
+    read: refused or not, for a query written around it, would tell what it holds letter by letter."""
+    if not runs_sql() and _uses_shared(draft):
+        return None
     urls = board.workspace().datasources
 
     def database(name: str) -> str | None:
@@ -247,22 +270,22 @@ def _one_query(report: Report) -> bool | None:
     return propose.one_query(report, database)
 
 
-def several(report: Report) -> list[str]:
-    """What is wrong when the report is surely not one query. It names no source: a shared one may be news to this person."""
+def several(report: Report, draft: str) -> list[str]:
+    """What is wrong when the report, whose text is ``draft``, is surely not one query. It names no source."""
     return [tr("sql: a report is one query. This one holds several statements, or closes a parenthesis that it did not open")
-            ] if _one_query(report) is False else []
+            ] if _one_query(report, draft) is False else []
 
 
 def send(draft: str, after: Report, report: Report, p: dict[str, Any]) -> None:
     """Propose ``draft``, the text of the report ``after``."""
     if after.id != report.id:
         raise Refused(tr("the `id` of a report cannot be changed here"))
-    if why := several(after):
+    if why := several(after, draft):
         raise Refused(why[0])
 
     def look() -> list[str]:
         before = _parsed(p["data"].decode("utf-8-sig")) or report
-        unsure = propose.queries(before) != propose.queries(after) and _one_query(after) is None
+        unsure = propose.queries(before) != propose.queries(after) and _one_query(after, draft) is None
         return [propose.NOT_TOLD] * unsure + propose.changes(before, after)
 
     _send(p, propose.file_bytes(draft, p["data"]), look, lambda data: _theirs(data, report), report=report.id)

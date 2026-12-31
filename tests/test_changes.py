@@ -214,6 +214,13 @@ def test_nothing_stops_the_comparison(repo):
     assert "- `deep.yml`: it has over 100 levels" in text and "- `itself.yml`: it has over 100 levels" in text and "- `calls.yml`: it is not a report" in text
 
 
+def test_a_report_whose_queries_are_too_long_together(repo):
+    twice = "".join(f"  s{n}: \"{{{{ snippet('s{n - 1}') }}}} {{{{ snippet('s{n - 1}') }}}}\"\n" for n in range(1, 9))
+    many = "".join(f"  t{n}: {{datasource: a, sql: \"select 1 n {{{{ snippet('s8') }}}}\"}}\n" for n in range(40))
+    write(repo, "many.yml", "id: many\ntitle: M\nsql: select 1 n\nresult_columns: [{name: n}]\nsnippets:\n  s0: \"" + "a " * 900 + "\"\n" + twice + "sources:\n" + many)
+    assert "- `many.yml`: its snippets make over 10,000,000 characters of SQL" in said(repo)
+
+
 def test_two_files_with_one_id(repo):
     write(repo, "twin.yml", SALES)
     assert "- `twin.yml`: its `id` is already that of `sales.yml`" in said(repo)

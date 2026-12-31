@@ -3,6 +3,7 @@
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +12,7 @@ from tests.fake_forge import TOKEN, FakeForge
 from yamlboard import audit, board, cli, forge, propose, propose_dialog
 from yamlboard.names import PROPOSE_VAR
 from yamlboard.schema import load_report, parse_report
+from yamlboard.snippets import Shared
 
 APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
 SALES = "bi/reports/sales.yml"
@@ -481,11 +483,14 @@ def test_a_report_that_is_not_one_query_is_refused(page, fake, email, monkeypatc
     """It loads, and the board would run all of it once merged. Said in its tab, before any of it runs, and with nothing of the board's."""
     from yamlboard import report_editor
 
-    monkeypatch.setattr(report_editor, "_runs", lambda *_: pytest.fail("it was run"))
+    for name in ("columns_for", "engine_at"):
+        monkeypatch.setattr(report_editor, name, lambda *_: pytest.fail("it was run"))
     at = open_it(page(email))
     old = next(t for t in at.text_area if str(t.key).startswith("yb:edit:sql:")).value
     next(t for t in at.text_area if str(t.key).startswith("yb:edit:sql:")).input(old + "\n) x; delete from t; select * from (select 1 as n").run()
-    assert "a report is one query" in errors(at) and "demo" not in errors(at)
+    if email is None:
+        at.button(key="yb:edit_run").click().run()
+    assert errors(at).count("a report is one query") == 1 and "demo" not in errors(at)
     at.text_input(key="yb:edit_why").set_value("why")
     at.button(key="yb:edit_save").click().run()
     assert not at.exception and not fake.requests
@@ -493,7 +498,7 @@ def test_a_report_that_is_not_one_query_is_refused(page, fake, email, monkeypatc
 
 def test_the_last_look_is_when_it_is_sent(page, fake, monkeypatch):
     monkeypatch.setattr(propose_dialog, "_ask", lambda: pytest.fail("the service was asked"))
-    monkeypatch.setattr(propose_dialog, "_one_query", lambda _: False)
+    monkeypatch.setattr(propose_dialog, "_one_query", lambda *_: False)
     report = parse_report((EXAMPLES / "sales.yml").read_text(), "r")
     with pytest.raises(propose_dialog.Refused, match="one query"):
         propose_dialog.send("x", report, report, {"data": b""})
@@ -507,6 +512,8 @@ def one(sql, kind="postgresql", more=""):
 def test_one_query_or_not():
     assert one("select 1 n") is True and one(SEVERAL) is False
     assert one("select 1 n where 'a\\\\' = 'b'") is True and one("select 1 n where 'it\\'s' = '); x'") is None  # by its settings
+    half = "select 1 n -- " + "x" * (propose.LONG // 2)
+    assert one(half) is True and one(half, more=f"tests: [{{expression: {json.dumps(half)}}}]\n") is None  # all of them together
     assert one("select 1 n", None) is None and one("select 1 n -- " + "x" * propose.LONG) is None
     source = f"sources: {{t: {{datasource: a, sql: {json.dumps(SEVERAL)}}}}}\n"
     text = "id: r\ntitle: R\nsql: select n from t\nresult_columns: [{name: n}]\n" + source
@@ -514,8 +521,48 @@ def test_one_query_or_not():
     assert one("select 1 n", more="tests: [{expression: 'n > 0) x; delete from t; select * from (select 1'}]\n") is False
 
 
+def test_a_shared_text_is_not_guessed_by_what_is_refused(page, folder, fake):
+    """Refused or not, a query written around a snippet would tell its letters. Without rules, whoever is here may read it."""
+    (folder / "snippets").mkdir(exist_ok=True)
+    for name, text in (("a", "1"), ("b", "1) x; select (1")):
+        (folder / "snippets" / f"{name}.sql").write_text(text)
+    text = (folder / "sales.yml").read_text()
+    report = parse_report(text, "r")
+
+    def asked(name, email):
+        page(email)
+        draft = RULED.replace("select 1 as x", f"select ({{{{ snippet('{name}') }}}}) as x")
+        after = report.model_copy(update={"sql": f"select ({(folder / 'snippets' / f'{name}.sql').read_text()})"})
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(propose_dialog, "runs_sql", lambda: email is None)
+            m.setattr(propose_dialog, "shared", lambda: propose_dialog.copy.copy(Shared(folder)))
+            m.setattr(propose_dialog.board, "workspace", lambda: SimpleNamespace(datasources={report.datasource: "duckdb://"}))
+            return propose_dialog._one_query(after, draft)
+    assert [asked(n, "ana@example.com") for n in "ab"] == [None, None]
+    assert [asked(n, None) for n in "ab"] == [True, False]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(propose_dialog, "shared", lambda: propose_dialog.copy.copy(Shared(folder)))
+        own = RULED + "snippets: {a: '1'}\n"
+        assert not propose_dialog._uses_shared(own.replace("select 1 as x", "select {{ snippet('a') }} as x"))
+        (folder / "snippets" / "sources.yml").write_text("t: {datasource: a, sql: select 1 x}\n")
+        assert propose_dialog._uses_shared("id: r\ntitle: R\nsources: shared\nsql: select x from t\nresult_columns: [{name: x}]\n")
+
+
+def test_many_queries_do_not_hold_the_board(page, fake):
+    """Each source's query is within the limits; all of them took 34 s at each click."""
+    import time
+
+    at = open_it(page())
+    twice = "".join(f"  s{n}: \"{{{{ snippet('s{n - 1}') }}}} {{{{ snippet('s{n - 1}') }}}}\"\n" for n in range(1, 9))
+    text = ("id: sales\ntitle: S\nsql: select 1 n\nresult_columns: [{name: n}]\nsnippets:\n  s0: \"" + "a " * 900 + "\"\n" + twice + "sources:\n"
+            + "".join(f"  t{n}: {{datasource: demo, sql: \"select 1 n {{{{ snippet('s8') }}}}\"}}\n" for n in range(40)))
+    start = time.perf_counter()
+    next(t for t in at.text_area if str(t.key).startswith("yb:edit:yaml:")).input(text).run(timeout=60)
+    assert time.perf_counter() - start < 10 and "over 1,000,000 characters" in errors(at)
+
+
 def test_what_cannot_be_told_is_said_to_the_reviewer(page, fake, monkeypatch):
-    monkeypatch.setattr(propose_dialog, "_one_query", lambda _: None)
+    monkeypatch.setattr(propose_dialog, "_one_query", lambda *_: None)
     change(open_it(page("ana@example.com")))
     assert "cannot be told" not in fake.requests[0]["body"]  # the query is as it was
     at = open_it(page("ana@example.com"))

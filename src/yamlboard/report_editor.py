@@ -172,7 +172,7 @@ def _editor(ws: Workspace, page: Report | None) -> None:
     """``page``: the report as the page shows it, None for a new one."""
     edit = st.session_state[STATE]
     proposal = edit["proposal"]
-    shared = board.shared() if proposal else snippets.shared(editing.root() or Path())
+    shared = propose_dialog.shared() if proposal else snippets.shared(editing.root() or Path())
     if proposal and proposal["sent"]:
         propose_dialog.done(proposal)
         if st.button(tr("Close"), key="yb:edit_cancel"):
@@ -246,6 +246,8 @@ def _editor(ws: Workspace, page: Report | None) -> None:
     problems += found
     if report is not None:
         problems += _on_board(report, ws, edit)
+        if proposal:
+            problems += propose_dialog.several(report, draft)
     with tabs[CHART]:
         _chart(new, report, page, apply, any(p.startswith("view") for p in found))
     with tabs[SQL]:
@@ -314,7 +316,6 @@ def _on_board(report: Report, ws: Workspace, edit: Mapping[str, Any]) -> list[st
         out = [tr("sql: the report reads a datasource that this board cannot use for it")] if refusal(report, ws.datasources) else []
         if report.id != edit["id"]:
             out.append(tr("id: it cannot be changed in a proposal"))
-        out += propose_dialog.several(report)  # before the query is run, where it is
         return out + ([] if report.title.strip() else [tr("title: give the report a title")])
     out = [why] if (why := refusal(report, ws.datasources)) else []
     if not report.title.strip():
@@ -467,7 +468,8 @@ def _test(new: Mapping[str, Any], found: list[str], ws: Workspace, shared: Mappi
     if test is None or test["sql"] != new["sql"]:
         return raw
     if "error" in test:
-        st.error(test["error"], icon=":material/error:")
+        if not (edit["proposal"] and test["error"] in propose_dialog.several(report, "")):  # said below already
+            st.error(test["error"], icon=":material/error:")
         return raw
     result: pd.DataFrame = test["result"]
     added, gone = forms.field_gaps(report, [str(c) for c in result.columns])
@@ -491,6 +493,8 @@ def _page_values(rid: str | None) -> dict[str, Any]:
 def _placed(report: Report, ws: Workspace, raw: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
     if why := refusal(report, ws.datasources):
         raise ValueError(why)
+    if several := propose_dialog.several(report, ""):  # run, it would do what the others write
+        raise ValueError(several[0])
     params = q.coerce_parameters(report, {k: v for k, v in raw.items() if k in report.param_map})
     return engine_at(q.place(report, ws.url(report), params)), params
 

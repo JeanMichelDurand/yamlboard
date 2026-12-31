@@ -27,6 +27,7 @@ from yamlboard.names import ACCESS_FILES, BOARD_FILES, CHANNELS_FILE, DATASOURCE
 from yamlboard.propose import LONG, dashboard_changes, queries
 from yamlboard.region import RegionError
 from yamlboard.schema import Report, load_reports
+from yamlboard.snippets import MOST_TEXT
 
 MARK = "<!-- yamlboard:changes -->"  # first in the text: the comment to bring up to date (``comment``)
 MOST = 60_000  # characters: GitHub takes 65,536 in a comment
@@ -165,13 +166,13 @@ def _side(root: Path, commit: str, prefix: str, until: float) -> Side:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         try:
-            reports, errors = load_reports(here, in_time)
+            reports, errors = load_reports(here, in_time, MOST_TEXT)
         except RegionError:  # a board.yml that does not load: the reports are compared without it
             for name in BOARD_FILES:
                 if (here / name).exists():
                     (here / name).unlink()
                     side.unread[name] = _why(side.texts.get(name), "settings")
-            reports, errors = load_reports(here, in_time)
+            reports, errors = load_reports(here, in_time, MOST_TEXT)
         in_time()
         side.reports = {k: r.model_copy(update={"path": Path(r.path).relative_to(here).as_posix()}) for k, r in reports.items()}
         for path, error in errors.items():
@@ -179,6 +180,8 @@ def _side(root: Path, commit: str, prefix: str, until: float) -> Side:
             if error.startswith(f"{path}: duplicate report id "):
                 first = side.reports[ast.literal_eval(error.removeprefix(f"{path}: duplicate report id "))]
                 side.unread[rel] = f"its `id` is already that of {code(first.path, 200)}, and a report has its own"
+            elif f"{MOST_TEXT:,} characters of SQL" in error:
+                side.unread[rel] = f"its snippets make over {MOST_TEXT:,} characters of SQL"
             else:
                 side.unread[rel] = _why(side.texts.get(rel))
         found, errors = dashboards.load_dir(here / DASHBOARDS)
@@ -289,8 +292,10 @@ _SEVERAL = "**it is not one query**: it holds several statements, or closes a pa
 
 def _several(r: Report) -> bool:
     """Whatever their databases are, which nothing here says."""
-    return any(all((p := one_statement.problem(sql, d)) is not None and p.certain for d in (("duckdb",) if name is None else one_statement.READINGS))
-               for sql, name in queries(r) if len(sql) <= LONG)
+    asked = queries(r)
+    return sum(len(sql) for sql, _ in asked) <= LONG and any(
+        all((p := one_statement.problem(sql, d)) is not None and p.certain for d in (("duckdb",) if name is None else one_statement.READINGS))
+        for sql, name in asked)
 
 
 _RETURN = ("**a carriage return in its SQL** (`\\u000d` below): PostgreSQL and DuckDB end a `--` comment there, so what follows it on the "

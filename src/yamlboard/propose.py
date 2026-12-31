@@ -120,7 +120,7 @@ def changes(before: Report, after: Report) -> list[str]:
     return [text for changed, text in out if changed] + ([f"other keys: {', '.join(f'`{n}`' for n in also)}"] if also else [])
 
 
-LONG = 1_000_000  # characters of one query, snippets included, that are looked at: 0.3 to 1 s, by the database (Python 3.13, one machine, 2026-12-31)
+LONG = 1_000_000  # characters of a report's queries together, snippets included, that are looked at: 0.3 to 1 s, by the database (Python 3.13, one machine, 2026-12-31)
 NOT_TOLD = ("**whether the SQL is one query cannot be told**: look for a `;`, a parenthesis closed too early, and quotes or comments that hide one. "
             "`yamlboard check` says more")
 
@@ -135,8 +135,10 @@ def queries(report: Report) -> list[tuple[str, str | None]]:
 def one_query(report: Report, database: Callable[[str], str | None]) -> bool | None:
     """Whether each of its queries stays in the parentheses it is placed in (``one_statement``), as ``yamlboard check`` asks; None: it
     cannot be told. ``database``: the kind of a datasource."""
-    found = [one_statement.Problem("") if len(sql) > LONG else one_statement.problem(sql, "duckdb" if name is None else database(name))
-             for sql, name in queries(report)]
+    asked = queries(report)
+    if sum(len(sql) for sql, _ in asked) > LONG:  # the board waits, at each click
+        return None
+    found = [one_statement.problem(sql, "duckdb" if name is None else database(name)) for sql, name in asked]
     return False if any(p is not None and p.certain for p in found) else None if any(p is not None for p in found) else True
 
 

@@ -30,7 +30,8 @@ On a board that others use, people can [propose a change](propose.md) instead: i
 | YAML | The whole file, for the rest: colours, tests, alerts, a map |
 
 A mistake is shown in the tab that causes it, and *Save* writes nothing until it is corrected. When the query, a field or a
-parameter changed, *Save* runs the query first, with the values of the SQL tab, and does not save if it fails.
+parameter changed, *Save* runs the query first, with the values of the SQL tab, and does not save if it fails. *Test the SQL* and *Save* do not
+run SQL that holds several statements: a report is [one query](ci.md).
 
 Only the lines you change are written again. Comments, the order of the keys and the keys yamlboard does not know stay.
 If a comment must go with the lines it is on, the dialog says which before you save. If the file changed since you
