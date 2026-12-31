@@ -27,6 +27,7 @@ from yamlboard.channels import AddressRefused, Channels, DeliveryError, Line, Me
 from yamlboard.dialects import DIALECTS
 from yamlboard.engine import Workspace, columns_for, dialect_of, error_text, redact, run
 from yamlboard.i18n import tr
+from yamlboard.said import Said
 from yamlboard.schema import Aggregation, Alert, FieldType, Report
 from yamlboard.sources import engine_at
 
@@ -214,9 +215,10 @@ def channel_problems(alert: Alert, channels: Channels) -> list[str]:
 def problems(report: Report) -> list[str]:
     """What ``validate`` refuses in a report's alerts: what the report does not allow a reader."""
     if report.alerts and report.reader_values:
-        return [("alerts: the report's rows depend on the reader (:reader_ values): nobody is signed in when "
-                 "`yamlboard alert` runs")]
-    return [f"alert {alert.name!r}: {why}" for alert in report.alerts if (why := problem(report, alert))]
+        return [Said("alerts: the report's rows depend on the reader (:reader_ values): nobody is signed in when "
+                     "`yamlboard alert` runs", ("alerts",))]
+    return [Said(f"alert {alert.name!r}: {why}", ("alerts", i)) for i, alert in enumerate(report.alerts)
+            if (why := problem(report, alert))]
 
 
 def problem(report: Report, alert: Alert, asker: Asker = NO_ONE) -> str | None:

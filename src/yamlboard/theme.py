@@ -29,9 +29,11 @@ from yamlboard import yaml_text
 from yamlboard.i18n import mark
 from yamlboard.names import THEME_FILE, THEME_FILES
 from yamlboard.names import THEME_VAR as VAR
+from yamlboard.said import Said, refused
 from yamlboard.schema import color_hex, is_theme
 
 LIGHT, DARK = "light", "dark"
+SIDE = "YAMLBOARD_THEME_SIDE"  # set by the command: yamlboard's own colours on this side, for a board without a theme file
 IMAGES = (".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif")
 FONTS = {".woff2": (b"wOF2",), ".woff": (b"wOFF",), ".ttf": (b"\0\1\0\0", b"true"), ".otf": (b"OTTO",)}  # how each starts
 FONT_BYTES = 1_000_000  # of one file: every reader's browser loads it, before sign-in too
@@ -242,7 +244,7 @@ def load(path: str | Path) -> Theme:
         raise ThemeError(f"{path}: every key is a name ({e})") from e
     except ValidationError as e:
         problems = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg'].removeprefix('Value error, ')}" for x in e.errors())
-        raise ThemeError(f"{path}: {problems}") from e
+        raise ThemeError(Said(f"{path}: {problems}", parts=refused(e))) from e
     images = {k: _image(path, k, v) for k in ("logo", "icon") if (v := getattr(theme, k))}
     sides = {m: side.model_copy(update={"logo": _image(path, f"{m}.logo", side.logo)})
              for m in (LIGHT, DARK) if (side := getattr(theme, m)) and side.logo}
@@ -690,9 +692,10 @@ def _read(path: str) -> Theme:
 
 
 def current(env: Mapping[str, str] = os.environ) -> Theme:
-    """The board's theme: ``yamlboard run`` names its file, checked, in ``$YAMLBOARD_THEME``."""
+    """The board's theme: ``yamlboard run`` names its file, checked, in ``$YAMLBOARD_THEME``. Without a file, yamlboard's own, on
+    the side that Streamlit's ``theme.base`` asked the command for."""
     path = env.get(VAR)
-    return _read(path) if path else Theme()
+    return _read(path) if path else Theme(dark=Side()) if env.get(SIDE) == DARK else Theme()
 
 
 def _reader_mode() -> str | None:

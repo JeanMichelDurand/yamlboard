@@ -196,11 +196,15 @@ def test_a_link_and_a_dashboard_keep_a_calendar_period_by_its_name():
     assert dashboards.filter_text(plan(period="yesterday").filters[0], report()) == "Order date: Yesterday (2026-05-09)"
 
 
-def test_the_last_twelve_months_are_named_so_in_french_too():
-    assert times.period_name("last_year") == "Last 12 months"
+def test_a_period_that_ends_now_is_not_named_as_one_of_the_calendar():
+    """*Last month* beside *This month* reads as the calendar month before, and *Last day* beside *Yesterday* as yesterday."""
+    names = {n: times.period_name(n) for n in times.PERIODS}
+    assert [names[n] for n in ("last_day", "last_month", "last_year")] == ["Since yesterday", "One month to today", "Last 12 months"]
+    assert times.period_bounds("last_day", True) == (date(2026, 5, 9), date(2026, 5, 10))
     with i18n.spoken("fr"):
         assert [times.period_name(n) for n in ("yesterday", "this_month", "this_year", "last_year")] == [
             "Hier", "Ce mois-ci", "Cette année", "12 derniers mois"]
+        assert [times.period_name(n) for n in ("last_day", "last_month")] == ["Depuis hier", "Depuis un mois"]
 
 
 # --- the report page -------------------------------------------------------------
@@ -220,7 +224,7 @@ def test_the_report_page_offers_the_periods_then_dates(page):
     page.run()
     page.selectbox(key="orders:new_field").set_value("day").run()
     period = page.selectbox(key="orders:new:day:period")
-    assert period.options == ["Yesterday", "Last day", "Last 7 days", "This month", "Last month", "Last 3 months", "This year",
+    assert period.options == ["Yesterday", "Since yesterday", "Last 7 days", "This month", "One month to today", "Last 3 months", "This year",
                               "Last 12 months", "Custom dates"]
     assert any(c.value == "2026-05-03 to 2026-05-10, UTC" for c in page.caption)   # what the choice covers
     page.button(key="orders:add").click().run()
@@ -308,6 +312,39 @@ def test_a_changed_date_keeps_its_place_and_the_others_rules(page):
     assert page.button(key="orders:change:1").label == "Close"                     # it follows its filter
 
 
+@pytest.mark.parametrize("bounds", [(1, 9007199254740993), (1.5, 3), (-(2**53), None), (float("inf"), None), ("1", "3"),
+                                    (date(1, 1, 1), date(9999, 12, 31))])
+def test_a_bound_that_no_box_holds_has_no_edit(page, bounds):
+    """The box of whole numbers stops at 2**53 - 1, with an error on every run until a reload, and showed 1.5 as 1."""
+    page.run()
+    page.session_state["orders:filters"] = [q.Filter("day" if isinstance(bounds[0], date) else "n", "between", bounds)]
+    page.run()
+    assert not [b for b in page.button if b.key == "orders:change:0"] and [b for b in page.button if (b.key or "").startswith("orders:rm:0")]
+
+
+def test_a_bound_that_is_not_touched_stays_as_it_was(page):
+    ten = datetime(2026, 5, 1, 10)
+    page.run()
+    page.session_state["orders:filters"] = [
+        q.Filter("at", "between", (datetime(2026, 4, 1, 8), ten)), q.Filter("day", "between", (date(2010, 1, 1), date(2010, 12, 31))),
+        q.Filter("n", "between", (2**53 - 1, None))]
+    page.run()
+
+    def edit(i, box, value):
+        page.button(key=f"orders:change:{i}").click().run()
+        key = f"orders:changed:{page.session_state['orders:filter_changing'][0]}:{box}"
+        (page.date_input if i < 2 else page.number_input)(key=key).set_value(value).run()
+        page.button(key="orders:apply").click().run()
+        assert not page.exception
+        return page.session_state["orders:filters"][i].values
+
+    assert edit(0, "lo", date(2026, 4, 3)) == (datetime(2026, 4, 3), ten)
+    page.button(key="orders:change:0").click().run()                              # closed, then the other end
+    assert edit(0, "hi", date(2026, 5, 2)) == (datetime(2026, 4, 3), datetime(2026, 5, 2, 23, 59, 59, 999999))
+    assert edit(1, "hi", date(2026, 4, 3)) == (date(2010, 1, 1), date(2026, 4, 3))   # more than ten years on
+    assert edit(2, "lo", 5) == (5, None)
+
+
 def test_the_sidebar_says_which_dates_a_calendar_period_covers(folder, page, monkeypatch):
     (folder / "orders.yml").write_text(yaml.safe_dump(spec(
         parameters=[{"name": n, "type": "date", "required": True} for n in ("s", "e")], ranges=[{"start": "s", "end": "e", "field": "day"}])))
@@ -385,7 +422,7 @@ def test_a_report_with_a_range_is_as_before():
     r = report(parameters=[{"name": "s", "type": "date", "required": True}, {"name": "e", "type": "date", "required": True}],
                ranges=[{"start": "s", "end": "e", "field": "day"}])
     p = plan(r, period="last_month")
-    assert not p.filters and p.period == "Last month (2026-04-10 to 2026-05-10)" and p.raw_params["s"] == date(2026, 4, 10)
+    assert not p.filters and p.period == "One month to today (2026-04-10 to 2026-05-10)" and p.raw_params["s"] == date(2026, 4, 10)
 
 
 def test_the_dashboard_page_filters_and_says_it(folder, page, monkeypatch):
@@ -410,7 +447,7 @@ def test_the_dashboard_page_filters_and_says_it(folder, page, monkeypatch):
     assert 8 in [df["count"].sum() for df in ran if "count" in df]
     # the first chart's own settings win
     page.selectbox(key=prefix + "c0:period").set_value("last_day").run()
-    assert not page.exception and any("Order date: Last day" in c.value for c in page.caption)
+    assert not page.exception and any("Order date: Since yesterday" in c.value for c in page.caption)
 
 
 # --- Oracle ---------------------------------------------------------------------------

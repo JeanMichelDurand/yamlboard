@@ -56,7 +56,7 @@ List your files in `kustomization.yaml`: they become a ConfigMap, and a changed 
 1 MiB at most, and no subfolders. For more, build an image of your own and remove the `reports` volume and its mount:
 
 ```dockerfile
-FROM ghcr.io/jeanmicheldurand/yamlboard:1.14.0
+FROM ghcr.io/jeanmicheldurand/yamlboard:1.15.0
 COPY reports /reports
 ```
 
@@ -64,7 +64,7 @@ COPY reports /reports
 
 | In the example | Why |
 |---|---|
-| `readOnlyRootFilesystem`, no capability, uid 10001 | The board writes only to `/tmp`, a volume of the pod |
+| `readOnlyRootFilesystem`, no capability, uid 10001 | The board writes only to `/tmp`, a volume of the pod. A large Excel download [takes room there](export.md#how-many-rows) while it is made |
 | `YAMLBOARD_LOG_DIR=-` | The run log goes to [standard output](run-log.md#in-a-container-standard-output-only), for `kubectl logs`; needs 1.10.0 |
 | `STREAMLIT_BROWSER_SERVER_ADDRESS` | The address printed at start; without it, Streamlit asks an outside service for the machine's public address |
 | Probes on `/_stcore/health` | It says that the server answers, not that a database does: a database that is down must not restart the board |

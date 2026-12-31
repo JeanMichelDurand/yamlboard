@@ -8,7 +8,7 @@ so existing report files load unchanged.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import datetime
@@ -37,6 +37,8 @@ from yamlboard import snippets as sn
 from yamlboard.formats import DateStyle, MoneyStyle, NumberStyle
 from yamlboard.i18n import LANGUAGES, mark, tr
 from yamlboard.names import ACCESS_FILE, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
+from yamlboard.said import Said, joined, refused, under
+from yamlboard.said import of as said_of
 
 
 class ReportError(ValueError):
@@ -266,7 +268,13 @@ def _colors(v: Any) -> dict[str, str]:
         return {}
     if not isinstance(v, dict):
         raise ValueError(f"colors: expected 'value: \"#rrggbb\"' pairs, got {type(v).__name__}")  # noqa: TRY004
-    return {value_key(k): color_hex(c) for k, c in v.items()}
+    out = {}
+    for k, c in v.items():
+        try:
+            out[value_key(k)] = color_hex(c)
+        except ValueError as e:
+            raise ValueError(Said(str(e), (k,))) from None
+    return out
 
 
 def _names(items: Any) -> Any:
@@ -468,15 +476,16 @@ class FieldDef(_Clocked):
     @model_validator(mode="after")
     def _consistent(self) -> FieldDef:
         if self.grains and not self.type.temporal:
-            raise ValueError(f"field {self.name!r}: grains need a date or timestamp field, not {self.type.value}")
+            raise ValueError(Said(f"field {self.name!r}: grains need a date or timestamp field, not {self.type.value}", ("grains",)))
         numeric_only = NUMERIC_ONLY.intersection(self.measures)
         if numeric_only and not self.type.numeric:
             names = ", ".join(sorted(a.value for a in numeric_only))
-            raise ValueError(f"field {self.name!r}: {names} need a numeric field, not {self.type.value}")
+            raise ValueError(Said(f"field {self.name!r}: {names} need a numeric field, not {self.type.value}", ("measures",),
+                                  [a.value for a in Aggregation if a not in NUMERIC_ONLY]))
         if self.currency and not self.type.numeric:
-            raise ValueError(f"field {self.name!r}: `currency` needs an integer or number field, not {self.type.value}")
+            raise ValueError(Said(f"field {self.name!r}: `currency` needs an integer or number field, not {self.type.value}", ("currency",)))
         if self.local_time and self.type is not FieldType.TIMESTAMP:
-            raise ValueError(f"field {self.name!r}: `local_time` needs a timestamp field, not {self.type.value}")
+            raise ValueError(Said(f"field {self.name!r}: `local_time` needs a timestamp field, not {self.type.value}", ("local_time",)))
         if "measures" not in self.model_fields_set and self.visible:  # not marked as set: ``dialects.as_offered``
             self.__dict__["measures"] = default_measures(self.type)
         return self
@@ -506,7 +515,7 @@ class Parameter(_Clocked):
     @model_validator(mode="after")
     def _timed(self) -> Parameter:
         if self.local_time and self.type is not FieldType.TIMESTAMP:
-            raise ValueError(f"parameter {self.name!r}: `local_time` needs a timestamp, not {self.type.value}")
+            raise ValueError(Said(f"parameter {self.name!r}: `local_time` needs a timestamp, not {self.type.value}", ("local_time",)))
         return self
 
     @property
@@ -637,8 +646,8 @@ class DataTest(_Model):
     def _one_kind(self) -> DataTest:
         given = [k for k in DATA_TEST_KINDS if getattr(self, k)]
         if len(given) != 1:
-            raise ValueError("a test has exactly one of " + ", ".join(DATA_TEST_KINDS)
-                             + (f" (found {', '.join(given)})" if given else ""))
+            raise ValueError(Said("a test has exactly one of " + ", ".join(DATA_TEST_KINDS)
+                                  + (f" (found {', '.join(given)})" if given else ""), allowed=DATA_TEST_KINDS))
         if self.accepted_values and not all(self.accepted_values.values()):
             raise ValueError("accepted_values: every column needs at least one value")
         if any(v is None for values in self.accepted_values.values() for v in values):
@@ -802,41 +811,48 @@ def unknown_aggregation(name: str) -> str:
             "`aggregations`)")
 
 
-def _aggregation_problems(declared: Mapping[str, AggregationDef], fields: Mapping[str, FieldDef]) -> list[str]:
-    """What the declared aggregations and the fields' ``measures`` do not agree on."""
+def _known(declared: Iterable[str]) -> list[str]:
+    """The names a measure may have."""
+    return [*(a.value for a in Aggregation), *declared]
+
+
+def _aggregation_problems(declared: Mapping[str, AggregationDef], fields: Mapping[str, FieldDef],
+                          places: Mapping[str, tuple[Any, ...]]) -> list[str]:
+    """What the declared aggregations and the fields' ``measures`` do not agree on. ``places``: where each field is."""
     problems: list[str] = []
     labels = {v.lower(): k.value for k, v in AGG_LABELS.items()}
     for name, d in declared.items():
-        where = f"aggregations.{name}"
+        where, at = f"aggregations.{name}", ("aggregations", name)
         if not _AGGREGATION_NAME.fullmatch(name):
-            problems.append(f"aggregations: {name!r} is not a name (lower-case letters, digits and _, a letter first, "
-                            "30 at most)")
+            problems.append(Said(f"aggregations: {name!r} is not a name (lower-case letters, digits and _, a letter first, "
+                                 "30 at most)", at))
         elif name in _AGG_ALIASES or name in {a.value for a in Aggregation}:
-            problems.append(f"{where}: this name is a standard aggregation's")
+            problems.append(Said(f"{where}: this name is a standard aggregation's", at))
         if unknown := [f for f in d.fields if f not in fields]:
-            problems.append(f"{where}: not a field: {', '.join(unknown)}")
+            problems.append(Said(f"{where}: not a field: {', '.join(unknown)}", (*at, "fields"), fields))
         label = (d.label or name).lower()
         if label in labels:  # the board's address names a measure by its label
-            problems.append(f"{where}: its label is already the one of {labels[label]}")
+            problems.append(Said(f"{where}: its label is already the one of {labels[label]}", (*at, "label") if d.label else at))
         labels.setdefault(label, name)
         for f in d.fields:
             if f in fields and "measures" in fields[f].model_fields_set and name not in fields[f].measures:
-                problems.append(f"{where}: the field {f!r} lists its measures without it: add {name} to them")
+                problems.append(Said(f"{where}: the field {f!r} lists its measures without it: add {name} to them", (*at, "fields")))
         if not unknown and not any(name in f.measures for f in fields.values()):
-            problems.append(f"{where}: no field offers it")
+            problems.append(Said(f"{where}: no field offers it", at))
     taken = {f.lower(): f"the field {f!r}" for f in fields} | {"count": "the row count"}
     for f in fields.values():
         for agg in f.measures:
             custom = isinstance(agg, CustomAggregation)
             if custom and agg not in declared:
-                problems.append(f"field {f.name!r}: {unknown_aggregation(agg)}")
+                problems.append(Said(f"field {f.name!r}: {unknown_aggregation(agg)}", (*places[f.name], "measures"), _known(declared)))
                 continue
             if custom and f.name not in declared[agg].fields and f.type not in declared[agg].types:
-                problems.append(f"field {f.name!r}: aggregations.{agg.value} applies neither to it nor to its type, "
-                                f"{f.type.value}")
+                problems.append(Said(f"field {f.name!r}: aggregations.{agg.value} applies neither to it nor to its type, "
+                                     f"{f.type.value}", (*places[f.name], "measures")))
             alias, this = f"{agg.value}_{f.name}".lower(), f"{agg.value} of {f.name!r}"
             if alias in taken and (custom or " of " in taken[alias] and taken[alias].split(" of ")[0] in declared):
-                problems.append(f"aggregations: {this} would have the name of {taken[alias]} ({alias}): rename it")
+                problems.append(Said(f"aggregations: {this} would have the name of {taken[alias]} ({alias}): rename it",
+                                     ("aggregations", agg.value) if custom else places[f.name]))
             taken.setdefault(alias, this)
     return problems
 
@@ -1438,82 +1454,96 @@ class Report(_Model):
     @model_validator(mode="after")
     def _consistent(self) -> Report:
         problems: list[str] = []
-        for kind, names in (("field", [f.name for f in self.fields]), ("parameter", [p.name for p in self.parameters])):
+        for kind, key, names in (("field", "result_columns", [f.name for f in self.fields]),
+                                 ("parameter", "parameters", [p.name for p in self.parameters])):
             dupes = sorted({n for n in names if names.count(n) > 1})
             if dupes:
-                problems.append(f"duplicate {kind} names: {', '.join(dupes)}")
+                problems.append(Said(f"duplicate {kind} names: {', '.join(dupes)}", (key, _again(names, dupes[0]), "name")))
 
         alert_names = [a.name for a in self.alerts]
         if dupes := sorted({n for n in alert_names if alert_names.count(n) > 1}):
-            problems.append(f"duplicate alert names: {', '.join(dupes)}")
+            problems.append(Said(f"duplicate alert names: {', '.join(dupes)}", ("alerts", _again(alert_names, dupes[0]), "name")))
 
         if self.aggregations:
             self._offer_custom()
         fields = self.field_map
-        problems += _aggregation_problems(self.aggregations, fields)
+        places = {f.name: ("result_columns", i) for i, f in enumerate(self.fields)}
+        problems += _aggregation_problems(self.aggregations, fields, places)
         if self.aggregations and self.sources:
-            problems.append("aggregations: a report with `sources` is computed in an in-memory DuckDB, which has none of "
-                            "its databases' functions: call the function in a source's `sql`")
-        for name in self.view.rows:
+            problems.append(Said("aggregations: a report with `sources` is computed in an in-memory DuckDB, which has none of "
+                                 "its databases' functions: call the function in a source's `sql`", ("aggregations",)))
+        for i, name in enumerate(self.view.rows):
             if name not in fields or not fields[name].groupable_rows:
-                problems.append(f"view.rows: {name!r} is not a field with groupable_rows")
-        for name in self.view.columns:
+                problems.append(Said(f"view.rows: {name!r} is not a field with groupable_rows", ("view", "rows", i),
+                                     [f.name for f in fields.values() if f.groupable_rows]))
+        for i, name in enumerate(self.view.columns):
             if name not in fields or not fields[name].groupable_columns:
-                problems.append(f"view.columns: {name!r} is not a field with groupable_columns")
+                problems.append(Said(f"view.columns: {name!r} is not a field with groupable_columns", ("view", "columns", i),
+                                     [f.name for f in fields.values() if f.groupable_columns]))
         if self.view.share:
             split = fields.get(self.view.columns[0]) if self.view.columns else None
             if not self.view.columns:
-                problems.append("view.share: the chart has no split: name its field in view.columns")
+                problems.append(Said("view.share: the chart has no split: name its field in view.columns", ("view", "share")))
             elif split and split.type.temporal:
-                problems.append(f"view.share: {split.name!r} is a date, the values of a share are not dates")
+                problems.append(Said(f"view.share: {split.name!r} is a date, the values of a share are not dates", ("view", "share")))
         for name, grain in self.view.grains.items():
             if name not in fields or grain not in fields[name].grains:
-                problems.append(f"view.grains: {grain.value!r} is not a grain of field {name!r}")
-        for m in self.view.measures:
+                problems.append(Said(f"view.grains: {grain.value!r} is not a grain of field {name!r}", ("view", "grains", name),
+                                     [g.value for g in fields[name].grains] if name in fields else None))
+        for i, m in enumerate(self.view.measures):
+            at = ("view", "measures", i)
             if isinstance(m.aggregation, CustomAggregation) and m.aggregation not in self.aggregations:
-                problems.append(f"view.measures: {unknown_aggregation(m.aggregation)}")
+                problems.append(Said(f"view.measures: {unknown_aggregation(m.aggregation)}", (*at, "aggregation"),
+                                     _known(self.aggregations)))
                 continue
             if m.field == "*":
                 if m.aggregation is not Aggregation.COUNT:
-                    problems.append(f"view.measures: '*' only supports count, not {m.aggregation.value}")
+                    problems.append(Said(f"view.measures: '*' only supports count, not {m.aggregation.value}", (*at, "aggregation"),
+                                         ["count"]))
             elif m.field not in fields or m.aggregation not in fields[m.field].measures:
-                problems.append(f"view.measures: {m.aggregation.value} of {m.field!r} is not allowed by the field")
+                problems.append(_not_offered(f"view.measures: {m.aggregation.value} of {m.field!r} is not allowed by the field", m, fields, at))
 
-        for a in self.alerts:  # a standard one the field does not allow: ``alerts.problems``, where alerts are checked
+        for i, a in enumerate(self.alerts):  # a standard one the field does not allow: ``alerts.problems``, where alerts are checked
             if isinstance(agg := a.measure.aggregation, CustomAggregation):
+                at = ("alerts", i, "measure")
                 if agg not in self.aggregations:
-                    problems.append(f"alert {a.name!r}: {unknown_aggregation(agg)}")
+                    problems.append(Said(f"alert {a.name!r}: {unknown_aggregation(agg)}", (*at, "aggregation"), _known(self.aggregations)))
                 elif a.measure.field not in fields or agg not in fields[a.measure.field].measures:
-                    problems.append(f"alert {a.name!r}: {agg.value} of {a.measure.field!r} is not allowed by the field")
+                    problems.append(_not_offered(f"alert {a.name!r}: {agg.value} of {a.measure.field!r} is not allowed by the field",
+                                                 a.measure, fields, at))
 
         if self.map:
             for role in ("lat", "lon"):
                 name = getattr(self.map, role)
                 if name not in fields or not fields[name].type.numeric:
-                    problems.append(f"map.{role}: {name!r} is not a number field")
+                    problems.append(Said(f"map.{role}: {name!r} is not a number field", ("map", role),
+                                         [f.name for f in fields.values() if f.type.numeric]))
             if self.map.label and self.map.label not in fields:
-                problems.append(f"map.label: {self.map.label!r} is not a field")
+                problems.append(Said(f"map.label: {self.map.label!r} is not a field", ("map", "label"), fields))
         if self.graph:
             for role in ("source", "target", "source_kind", "target_kind", "label"):
                 name = getattr(self.graph, role)
                 if name and name not in fields:
-                    problems.append(f"graph.{role}: {name!r} is not a field")
+                    problems.append(Said(f"graph.{role}: {name!r} is not a field", ("graph", role), fields))
         if self.gantt:
             for role in ("start", "end", "planned_start", "planned_end"):
                 name = getattr(self.gantt, role)
                 if name is not None and (name not in fields or not fields[name].type.temporal):
-                    problems.append(f"gantt.{role}: {name!r} is not a date or timestamp field")
+                    problems.append(Said(f"gantt.{role}: {name!r} is not a date or timestamp field", ("gantt", role),
+                                         [f.name for f in fields.values() if f.type.temporal]))
             for role in ("label", "color"):
                 name = getattr(self.gantt, role)
                 if name is not None and name not in fields:
-                    problems.append(f"gantt.{role}: {name!r} is not a field")
+                    problems.append(Said(f"gantt.{role}: {name!r} is not a field", ("gantt", role), fields))
             if (self.gantt.planned_start is None) != (self.gantt.planned_end is None):
-                problems.append("gantt: planned_start and planned_end go together")
+                problems.append(Said("gantt: planned_start and planned_end go together", ("gantt",)))
 
         for f in self.field_map.values():
-            for source in (*f.link.filters.values(), *f.link.parameters.values()) if f.link else ():
-                if source not in self.field_map:
-                    problems.append(f"link of field {f.name!r}: {source!r} is not a field of this report")
+            for key in ("filters", "parameters") if f.link else ():
+                for name, source in getattr(f.link, key).items():
+                    if source not in self.field_map:
+                        problems.append(Said(f"link of field {f.name!r}: {source!r} is not a field of this report",
+                                             (*places[f.name], "link", key, name), self.field_map))
         if not problems:  # the filter checks read the fields: only once they are sound
             from yamlboard.query import (  # query imports this module
                 Filter,
@@ -1524,66 +1554,76 @@ class Report(_Model):
             )
 
             if problem := view_problem(self):
-                problems.append(problem)
+                problems.append(Said(problem, ("view", "measures" if problem.startswith("view.measures") else
+                                               "share" if problem.startswith("view.share") else "chart")))
             for v in self.view.share.values if self.view.share else ():
                 try:
                     coerce_value(fields[self.view.columns[0]].type, v, self.view.columns[0])
                 except NotAllowed as e:
-                    problems.append(f"view.share: {e}")
+                    problems.append(Said(f"view.share: {e}", ("view", "share", "values")))
                 if isinstance(v, bool) and fields[self.view.columns[0]].type is FieldType.STRING:
                     word = "Yes" if v else "No"
-                    problems.append(f"view.share: YAML reads an unquoted Yes, No, On, Off, True or False as true or false: "
-                                    f"quote it (values: [\"{word}\"]), or give {self.view.columns[0]!r} `type: boolean`")
+                    problems.append(Said(f"view.share: YAML reads an unquoted Yes, No, On, Off, True or False as true or false: "
+                                         f"quote it (values: [\"{word}\"]), or give {self.view.columns[0]!r} `type: boolean`",
+                                         ("view", "share", "values")))
 
-            for vf in self.view.filters:
+            for i, vf in enumerate(self.view.filters):
                 try:
                     _check_filter(self, Filter(vf.field, vf.op, vf.values))
                 except NotAllowed as e:
-                    problems.append(f"view.filters: {e}")
+                    problems.append(Said(f"view.filters: {e}", ("view", "filters", i)))
 
         params = {p.name for p in self.parameters}
         applied: set[str] = set()
-        for r in self.ranges:
-            problems += [f"ranges: unknown parameter {n!r}" for n in (r.start, r.end) if n not in params]
+        for i, r in enumerate(self.ranges):
+            problems += [Said(f"ranges: unknown parameter {n!r}", ("ranges", i, key), params)
+                         for key, n in (("start", r.start), ("end", r.end)) if n not in params]
             if r.field is not None:
                 if r.field not in fields or not fields[r.field].type.temporal:
-                    problems.append(f"ranges: {r.field!r} is not a date or timestamp field")
+                    problems.append(Said(f"ranges: {r.field!r} is not a date or timestamp field", ("ranges", i, "field"),
+                                         [f.name for f in fields.values() if f.type.temporal]))
                 applied |= {r.start, r.end}
         reserved = sorted(p for p in params if p.lower().startswith("yb_"))
         if reserved:
-            problems.append(f"parameter names starting with yb_ are reserved: {', '.join(reserved)}")
+            problems.append(Said(f"parameter names starting with yb_ are reserved: {', '.join(reserved)}",
+                                 self._parameter(reserved[0])))
         reserved = sorted(p for p in params if p.lower().startswith(READER_PREFIX))
         if reserved:
-            problems.append(f"parameter names starting with {READER_PREFIX} are the signed-in reader's values "
-                            f"(access.yml `reader`), not parameters: {', '.join(reserved)}")
+            problems.append(Said(f"parameter names starting with {READER_PREFIX} are the signed-in reader's values "
+                                 f"(access.yml `reader`), not parameters: {', '.join(reserved)}", self._parameter(reserved[0])))
         by_name = self.param_map
-        for r in self.rules:
-            unknown = [n for n in (r.param, *([r.other] if r.other else ())) if n not in params]
-            problems += [f"rules: unknown parameter {n!r}" for n in unknown]
+        for i, r in enumerate(self.rules):
+            unknown = [(key, n) for key, n in (("param", r.param), *([("other", r.other)] if r.other else ())) if n not in params]
+            problems += [Said(f"rules: unknown parameter {n!r}", ("rules", i, key), params) for key, n in unknown]
             if not unknown:
-                problems += _rule_problems(r, by_name)
+                problems += [under("", p, "rules", i) for p in _rule_problems(r, by_name)]
 
         problems += _translation_problems(self)
-        problems += _source_problems(self.sources)
+        problems += [under("", p, "sources") for p in _source_problems(self.sources)]
         for n, s in self.sources.items():   # the request would get the day, and the SQL the reader's value
             if both := sorted(params & set(s.request.dates if s.request else ())):
-                problems.append(f"sources.{n}.request.dates: {both[0]!r} is a parameter of the report too: give the date another name")
+                problems.append(Said(f"sources.{n}.request.dates: {both[0]!r} is a parameter of the report too: give the date another name",
+                                     ("sources", n, "request", "dates", both[0])))
         used = {b for b in sql_binds(self.sql).union(*(s.binds for s in self.sources.values()))
                 if not b.startswith(READER_PREFIX)}
-        for where, sql in (("", self.sql), *((f"sources.{n}: ", s.sql or "") for n, s in self.sources.items())):
+        for where, at, sql in (("", ("sql",), self.sql),
+                               *((f"sources.{n}: ", ("sources", n, "sql"), s.sql or "") for n, s in self.sources.items())):
             if outside := _reader_outside_in(sql):
-                problems.append(f"{where}reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
-                                f"{', '.join(':' + b for b in outside)}")
+                problems.append(Said(f"{where}reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
+                                     f"{', '.join(':' + b for b in outside)}", at))
         if used - params:
             where = "sql or a request" if any(s.request for s in self.sources.values()) else "sql"
-            problems.append(f"{where} uses undeclared parameters: {', '.join(sorted(used - params))}")
+            problems.append(Said(f"{where} uses undeclared parameters: {', '.join(sorted(used - params))}",
+                                 self._user_of(min(used - params)), sorted(params)))
         if params - used - applied:
-            problems.append(f"parameters never used in sql: {', '.join(sorted(params - used - applied))}")
+            problems.append(Said(f"parameters never used in sql: {', '.join(sorted(params - used - applied))}",
+                                 self._parameter(min(params - used - applied))))
         if used & applied:
-            problems.append(f"parameters both in sql and applied by ranges.field: {', '.join(sorted(used & applied))}")
+            problems.append(Said(f"parameters both in sql and applied by ranges.field: {', '.join(sorted(used & applied))}",
+                                 self._parameter(min(used & applied))))
 
         if problems:
-            raise ValueError("; ".join(problems))
+            raise ValueError(joined(problems))
         self._on_the_board_s_clock()
         return self
 
@@ -1600,6 +1640,15 @@ class Report(_Model):
         out = self.model_copy(update={"first_day": board.week, "time_zone": board.zone})
         out._on_the_board_s_clock()
         return out
+
+    def _parameter(self, name: str) -> tuple[Any, ...]:
+        """The place of a parameter's name."""
+        return "parameters", [p.name for p in self.parameters].index(name), "name"
+
+    def _user_of(self, bind: str) -> tuple[Any, ...]:
+        """The place of the SQL, or of the source, that uses ``:bind``."""
+        source = next((n for n, s in self.sources.items() if bind in s.binds), None)
+        return ("sql",) if source is None or bind in sql_binds(self.sql) else ("sources", source)
 
     def _offer_custom(self) -> None:
         """Each field that lists no ``measures`` offers the declared aggregations that apply to it. The list stays
@@ -1711,14 +1760,27 @@ class Report(_Model):
 
 
 
+def _again(names: Sequence[str], name: str) -> int:
+    """The second place of ``name``."""
+    return names.index(name, names.index(name) + 1)
+
+
+def _not_offered(text: str, m: MeasureDef, fields: Mapping[str, FieldDef], at: tuple[Any, ...]) -> Said:
+    """A measure of a field that is none (its place is ``field``), or that does not offer it."""
+    if m.field in fields:
+        return Said(text, (*at, "aggregation"), [a.value for a in fields[m.field].measures])
+    return Said(text, (*at, "field"), fields)
+
+
 def _source_problems(sources: Mapping[str, SourceDef]) -> list[str]:
     """The names no table of the joining DuckDB can have."""
-    problems = [f"sources: {n!r} is not a table name (letters, digits and _, a letter first, 63 at most)"
+    problems = [Said(f"sources: {n!r} is not a table name (letters, digits and _, a letter first, 63 at most)", (n,))
                 for n in sources if not _SOURCE_NAME.fullmatch(n)]
-    problems += [f"sources: names starting with yb_ are reserved: {n!r}" for n in sources if n.lower().startswith("yb_")]
+    problems += [Said(f"sources: names starting with yb_ are reserved: {n!r}", (n,)) for n in sources if n.lower().startswith("yb_")]
     lower = [n.lower() for n in sources]
     if dupes := sorted({n for n in lower if lower.count(n) > 1}):
-        problems.append(f"sources: the same table name in another case: {', '.join(dupes)}")
+        problems.append(Said(f"sources: the same table name in another case: {', '.join(dupes)}",
+                             ([*sources][_again(lower, dupes[0])],)))
     return problems
 
 
@@ -1731,42 +1793,45 @@ def _translation_problems(report: Report) -> list[str]:
     for lang, t in report.translations.items():
         at = f"translations.{lang}"
         for kind, names in known.items():
-            out += [f"{at}.{kind}s: unknown {kind} {n!r}" for n in getattr(t, f"{kind}s") if n not in names]
-        out += [f"{at}.fields.{n}.link: the field has no link" for n, f in t.fields.items() if f.link.label and n in known["field"] - linked]
+            out += [Said(f"{at}.{kind}s: unknown {kind} {n!r}", ("translations", lang, f"{kind}s", n), sorted(names))
+                    for n in getattr(t, f"{kind}s") if n not in names]
+        out += [Said(f"{at}.fields.{n}.link: the field has no link", ("translations", lang, "fields", n, "link"))
+                for n, f in t.fields.items() if f.link.label and n in known["field"] - linked]
     return out
 
 
 def _rule_problems(r: ParamRule, params: dict[str, Parameter]) -> list[str]:
     """What makes a rule unusable on its parameter's type: it would fail on the first run, not at load."""
     ptype = params[r.param].type
-    where = f"rules: {r.rule.value} on {r.param!r} ({ptype.value})"
+    where, at = f"rules: {r.rule.value} on {r.param!r} ({ptype.value})", ("value",)
     number = isinstance(r.value, int | float) and not isinstance(r.value, bool)
     if r.rule in (Rule.MIN, Rule.MAX):
         if ptype.numeric:
-            return [] if number else [f"{where}: {r.value!r} is not a number"]
+            return [] if number else [Said(f"{where}: {r.value!r} is not a number", at)]
         if ptype.temporal:
             try:
                 times.parse_timestamp(r.value) if ptype is FieldType.TIMESTAMP else times.parse_date(r.value)
             except ValueError:
-                return [f"{where}: {r.value!r} is not an ISO-8601 {ptype.value}"]
+                return [Said(f"{where}: {r.value!r} is not an ISO-8601 {ptype.value}", at)]
             return []
-        return [f"{where}: needs a number, date or timestamp parameter"]
+        return [Said(f"{where}: needs a number, date or timestamp parameter", ("param",))]
     if r.rule in (Rule.MIN_LENGTH, Rule.MAX_LENGTH):
         return [] if isinstance(r.value, int) and not isinstance(r.value, bool) and r.value >= 0 else [
-            f"{where}: {r.value!r} is not a length"]
+            Said(f"{where}: {r.value!r} is not a length", at)]
     if r.rule is Rule.PATTERN:
         try:
             re.compile(str(r.value))
         except re.error as e:
-            return [f"{where}: invalid pattern: {e}"]
+            return [Said(f"{where}: invalid pattern: {e}", at)]
         return []
     # max_days, max_hours: a span between two dates or timestamps
-    problems = [] if number and r.value >= 0 else [f"{where}: {r.value!r} is not a number of {r.rule.value[4:]}"]
-    for n in filter(None, (r.param, r.other)):
-        if not params[n].type.temporal:
-            problems.append(f"rules: {r.rule.value} needs date or timestamp parameters, {n!r} is {params[n].type.value}")
+    problems = [] if number and r.value >= 0 else [
+        Said(f"{where}: {r.value!r} is not a number of {r.rule.value[4:]}", at)]
+    for key, n in (("param", r.param), ("other", r.other)):
+        if n and not params[n].type.temporal:
+            problems.append(Said(f"rules: {r.rule.value} needs date or timestamp parameters, {n!r} is {params[n].type.value}", (key,)))
     if r.other and ptype.temporal and params[r.other].type.temporal and params[r.other].type is not ptype:
-        problems.append(f"{where}: {r.other!r} is {params[r.other].type.value}, both ends must be the same type")
+        problems.append(Said(f"{where}: {r.other!r} is {params[r.other].type.value}, both ends must be the same type", ("other",)))
     return problems
 
 
@@ -1800,7 +1865,7 @@ def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mappi
         except sn.SnippetError as e:
             line = _sql_line(text, e.line, *keys)
             where = f"{'.'.join((*keys, 'sql'))} line {e.line}" if line is None else f"line {line}"
-            raise ReportError(f"{source}: {where}: {e}") from e
+            raise ReportError(Said(f"{source}: {where}: {e}", (*keys, "sql"), line=line, bare=str(e))) from e
 
     data = expanded(data)
     if isinstance(data.get("sources"), dict):
@@ -1833,15 +1898,20 @@ def shared_sources(shared: sn.Shared) -> dict[str, SourceDef]:
                     node = {**node, "sql": sn.expand(node["sql"], shared)}
                 except sn.SnippetError as e:
                     line = _sql_line(text, e.line, str(name))
-                    problems.append(f"{name}.sql line {e.line}: {e}" if line is None else f"line {line}: {e}")
+                    problems.append(Said(f"{name}.sql line {e.line}: {e}" if line is None else f"line {line}: {e}", (name, "sql"),
+                                         line=line, bare=str(e)))
                     continue
             try:
                 found[str(name)] = SourceDef.model_validate(node)
             except ValidationError as e:
-                problems += [f"{'.'.join((str(name), *map(str, err['loc'])))}: {err['msg'].removeprefix('Value error, ')}" for err in e.errors()]
+                found_ = [under("", p, name) for p in [*refused(e), *_misspelt(e, node, "SourceDef")]]
+                text_ = "; ".join([*(f"{'.'.join((str(name), *map(str, err['loc'])))}: {err['msg'].removeprefix('Value error, ')}" for err in e.errors()),
+                                   *(f"{name}: {said}" for said in _misspelt(e, node, "SourceDef"))])
+                problems.append(Said(text_, parts=found_))
         problems += _source_problems({str(n): found.get(str(n)) for n in data})
         if problems:
-            raise SharedSourcesError(f"{path}: {'; '.join(problems)}")
+            parts = [q for p in problems for q in (getattr(p, "parts", ()) or (p,))]
+            raise SharedSourcesError(Said(f"{path}: {'; '.join(problems)}", parts=parts))
         shared.read = found
         return found
     except (FileNotFoundError, NotADirectoryError) as e:
@@ -1874,6 +1944,13 @@ def _sql_line(text: str, line: int, *keys: str) -> int | None:
     return None if node is None else node.start_mark.line + 1 + (line if node.style == "|" else 0)
 
 
+def _misspelt(e: ValidationError, data: Any, model: str = "") -> list[Said]:
+    """The keys written beside a missing one that are probably it, misspelt."""
+    from yamlboard import strict  # it reads this module
+
+    return list(strict.misspelt(data, [err["loc"][:-1] for err in e.errors() if err["type"] == "missing"], model))
+
+
 def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snippet] | None = None) -> Report:
     """A report from YAML text; ``source`` names it in error messages, ``shared`` are the snippets of its folder."""
     try:
@@ -1888,7 +1965,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
         except SharedSourcesError:
             raise
         except ReportError as e:
-            raise ReportError(f"{source}: {e}") from e
+            raise ReportError(Said(f"{source}: {e}", ("sources",), bare=str(e))) from e
     data = _expand_snippets(data, text, source, shared or {})
     if isinstance(shared, sn.Shared):  # its board's; a report's own `numbers` and `dates` win
         data = {**shared.formats, **{k: v for k, v in data.items() if v is not None or k not in shared.formats}, "first_day": shared.first_day,
@@ -1898,8 +1975,8 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
     try:
         return Report.model_validate(data)
     except ValidationError as e:
-        details = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg'].removeprefix('Value error, ')}" for err in e.errors())
-        raise ReportError(f"{source}: {details}") from e
+        details = "; ".join([*(f"{'.'.join(map(str, err['loc'])) or 'report'}: {err['msg'].removeprefix('Value error, ')}" for err in e.errors()), *(meant := _misspelt(e, data))])
+        raise ReportError(Said(f"{source}: {details}", parts=[*refused(e), *meant])) from e
     except (TypeError, AttributeError) as e:  # a shape no validator expected: this file fails, not the directory
         raise ReportError(f"{source}: malformed report: {e}") from e
 
@@ -1951,23 +2028,24 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
             without.append(rel.as_posix())
             continue
         except ReportError as e:
-            errors[str(path)] = str(e)
+            errors[str(path)] = said_of(e)
             continue
         if report.id in reports:
-            errors[str(path)] = f"{path}: duplicate report id {report.id!r}"
+            errors[str(path)] = Said(f"{path}: duplicate report id {report.id!r}", ("id",), bare=f"duplicate report id {report.id!r}")
             continue
         reports[report.id] = report
     if wrong:
-        errors[str(shared.sources)] = wrong + (f" (not loaded without it: {', '.join(without)})" if without else "")
+        left = f" (not loaded without it: {', '.join(without)})" if without else ""
+        errors[str(shared.sources)] = Said(wrong + left, wrong.path, wrong.allowed, wrong.line, wrong.parts, wrong.bare + left)
     return reports, errors
 
 
-def _wrong_sources(shared: sn.Shared) -> str | None:
+def _wrong_sources(shared: sn.Shared) -> Said | None:
     """What is wrong in the folder's shared sources, whether a report reads them or not."""
     try:
         shared_sources(shared)
     except SharedSourcesError as e:
-        return str(e)
+        return said_of(e)
     except ReportError:  # none, or a report of that name: said to the report that asks for them
         pass
     return None

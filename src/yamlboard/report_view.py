@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import re
-from collections.abc import Callable, Iterable, Mapping
-from datetime import date, datetime
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -64,6 +65,7 @@ DEFAULT_PAGE_SIZE = 50
 VIEWS = settings.VIEWS
 DETAIL = "detail-rows"  # the place of the detail in the page, for a link to it
 CUSTOM = settings.CUSTOM  # a range entered as two dates
+MOST_WHOLE = 2**53  # from there on, the number box of a browser refuses a whole number
 DATED = ("in", "between", "period")  # what keeps dates: a period takes the place of the others on its field
 MAX_SEGMENTS = 4  # more grains than this: a dropdown
 BASIC_VIEWS = ("Chart", "Map", "Graph", "Gantt", "Detail")  # the pivot and the SQL need the advanced mode
@@ -464,16 +466,38 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
 
     def changeable(f: q.Filter) -> bool:
-        """Whether ``filter_builder`` has the widgets for ``f``: not for a list of dates or of decimal numbers, from a click."""
+        """Whether ``filter_builder`` has the widgets for ``f``: not for a list of dates or of decimal numbers, from a click,
+        nor for a bound that its box cannot hold."""
         kind, ftype = q.NEGATED.get(f.op, f.op), fields[f.field].type
-        numeric = ftype in (FieldType.NUMBER, FieldType.INTEGER)
-        return not (kind == "in" and (ftype.temporal or ftype is FieldType.NUMBER) or kind == "between" and not (ftype.temporal or numeric))
+        if kind == "between":
+            if ftype.temporal:  # the box lists every year it reaches; 0001-01-01 and 9999-12-31 stand for no start and no end
+                return all(v in (None, "") or 1900 <= v.year < 2200 for v in f.values)
+            try:
+                return ftype in (FieldType.NUMBER, FieldType.INTEGER) and all(
+                    v in (None, "") or (abs(v) < MOST_WHOLE and v == int(v) if ftype is FieldType.INTEGER else math.isfinite(v)) for v in f.values)
+            except (TypeError, ValueError, OverflowError):  # not a number, or none that a float holds
+                return False
+        return kind != "in" or not (ftype.temporal or ftype is FieldType.NUMBER)
 
 
-    def in_days(f: q.Filter) -> q.Filter:
-        """``f`` with the days of its instants, a click's on an hour: all that its boxes show."""
-        days = (fields[f.field].clock(v) for v in f.values)
-        return q.Filter(f.field, f.op, tuple(v.date() if isinstance(v, datetime) else v for v in days))
+    def boxed(field: FieldDef, v: Any) -> Any:
+        """A bound as its box shows it: the day of an instant, a click's on an hour, or a number of the box's type."""
+        if v in (None, ""):
+            return None
+        if field.type.temporal:
+            day = field.clock(v)
+            return day.date() if isinstance(day, datetime) else day
+        return int(v) if field.type is FieldType.INTEGER else float(v)
+
+
+    def untouched(field: FieldDef, was: Sequence[Any], now: Sequence[Any]) -> tuple[Any, ...]:
+        """The bounds ``now`` in the boxes, each one that still shows ``was``'s as it was there: its time of day, or all its digits."""
+        lo, hi = (old if box == boxed(field, old) else box for old, box in zip(was, now, strict=True))
+        if isinstance(lo, datetime) and times.is_day(hi):  # one kind for both, as a filter's chip and its link keep them
+            hi = times.day_end(hi, field.zone) - timedelta(microseconds=1)
+        elif isinstance(hi, datetime) and times.is_day(lo):
+            lo = times.day_start(lo, field.zone)
+        return lo, hi
 
 
     def filter_builder(field: FieldDef, key: str, was: q.Filter | None = None) -> q.Filter | None:
@@ -484,7 +508,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         field can match empty (NULL) values; each one can be negated.
         """
         kind = q.NEGATED.get(was.op, was.op) if was else None
-        lo, hi = in_days(was).values if was and kind == "between" else (None, None)
+        bounds = was.values if was and kind == "between" else (None, None)
+        lo, hi = (boxed(field, v) for v in bounds)
         ranged = field.type.temporal or field.type is FieldType.NUMBER or kind == "between"  # whole numbers too, from the YAML
         row = st.container(horizontal=True)
         exclude = row.segmented_control(tr("Keep"), ["Include", "Exclude"], default="Exclude" if was and was.op != kind else "Include", key=f"{key}:not", format_func=known,
@@ -512,18 +537,20 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if ranged:
             row = st.container(horizontal=True)
             if field.type.temporal:  # UTC days; a timestamp keeps the whole "To" day
-                lo = row.date_input(tr("From ({zone})", zone=times.place(report.time_zone)), value=lo, key=f"{key}:lo", **fm.date_box)
-                hi = row.date_input(tr("To ({zone})", zone=times.place(report.time_zone)), value=hi, key=f"{key}:hi", **fm.date_box)
+                today = times.today(report.time_zone)  # by default a box reaches ten years around its first value, not to today
+                years = [today.year, *(v.year for v in (lo, hi) if v)]
+                reach = {"min_value": date(min(years) - 10, 1, 1), "max_value": date(max(years) + 10, 12, 31)}
+                lo = row.date_input(tr("From ({zone})", zone=times.place(report.time_zone)), value=lo, key=f"{key}:lo", **reach, **fm.date_box)
+                hi = row.date_input(tr("To ({zone})", zone=times.place(report.time_zone)), value=hi, key=f"{key}:hi", **reach, **fm.date_box)
             else:
                 of = {"step": 1} if field.type is FieldType.INTEGER else {}
-                lo, hi = (None if v is None else int(v) if of else float(v) for v in (lo, hi))
                 lo = row.number_input(tr("Min"), value=lo, **of, key=f"{key}:lo")
                 hi = row.number_input(tr("Max"), value=hi, **of, key=f"{key}:hi")
             if lo is not None and hi is not None and lo > hi:
                 st.caption(tr(":red[The start is after the end.]"))
                 return None
             op = "not_between" if exclude else "between"
-            return q.Filter(field.name, op, (lo, hi)) if lo is not None or hi is not None else None
+            return q.Filter(field.name, op, untouched(field, bounds, (lo, hi))) if lo is not None or hi is not None else None
 
         limit = 500
         others = [f for f in filters if f.field != field.name]  # this field's own filters would hide its values
@@ -580,6 +607,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.html(NEW_FILTER_CSS.replace("KEY", key_class(filters_open)).replace("NEW_WORD", tr("NEW")))
     with filter_slot.popover(ui.icon("filter_alt", tr("Filters"), len(filters)),
                              help=tr("Filters"), type="tertiary", key=filters_open):  # keyed: stays open
+        ui.enter_by_keyboard(f"{rid}:filters_enter")
         for i, f in enumerate(filters):
             row = st.container(horizontal=True, vertical_alignment="center")
             row.markdown(describe(f))
@@ -602,7 +630,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     if st.button(tr("Apply"), icon=":material/check:", key=f"{rid}:apply", type="primary"):
                         if new is None:
                             st.caption(tr("Choose a value first, or remove the filter."))
-                        elif new not in (f, in_days(f)):  # else nothing was changed: its hours stay
+                        elif new != f:
                             at = change_filter(i, new)
                             st.session_state[changing] = (n, at, was, filters[at])
                             st.rerun()
@@ -799,13 +827,16 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def card_header(heading: str, subtitle: str, df: pd.DataFrame, name: str, slot: Any,
                     tools: Callable[[Any], pd.DataFrame] | None = None, view: str | None = None,
                     table: pd.DataFrame | None = None, dates: export.Columns | None = None,
-                    page: Callable[[], Callable[[], str]] | None = None) -> pd.DataFrame:
+                    page: Callable[[], Callable[[], str]] | None = None,
+                    files: Callable[[list[str], pd.DataFrame], bool] | None = None) -> pd.DataFrame:
         """The card's title and subtitle on the left, its tools and downloads on the right.
 
         ``tools`` draws more icons in the header and returns the frame to show and download. ``view``: the view the
         card's full-screen icon shows alone. ``table``: the numbers of its chart, for a reader who does not see it.
         ``dates``: the columns that hold some, for the files of a board with a time zone.
         ``page``, called once the tools are drawn: what builds the HTML file; None: this card has none.
+        ``files``: draws the downloads of a card that shows a page of its rows, given the formats and the page; True: those
+        of the page alone are to follow.
         """
         header = slot.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
         text = header.container(gap=None)
@@ -818,9 +849,15 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             df = tools(icons)
         if table is not None:
             chart_table.button(icons, table, heading, f"{rid}:{name}:table", fm)
-        base = report.filename or report.id
         offered = [f for f in export.formats(report.formats) if f != "HTML" or page is not None]
         with icons.popover(tr("Download"), icon=":material/download:", type="tertiary") if offered else contextlib.nullcontext():
+            part = ""
+            if files and offered:
+                if files(offered, df):
+                    st.caption(trn("This page ({n} row)", "This page ({n} rows)", len(df)))
+                    part = "-page"
+                else:
+                    offered = []
             for fmt in offered:
                 # Built on click, not on every rerun: an Excel file of 10,000 rows takes about half a second. Where
                 # the source cannot (lite), every run builds each file: no Excel past EAGER_XLSX_CELLS.
@@ -831,16 +868,20 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                                                        zone=report.time_zone)
                 if source.recorded:
                     build = source.recorded(name, fmt, df, build)
-                st.download_button(known(export.LABELS[fmt]), data(f"{name}.{fmt}", build),
-                                   f"{base}-{name}.{fmt.lower()}", export.MIME[fmt], icon=":material/download:",
-                                   key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
+                file_button(name + part, fmt, data(f"{name}{part}.{fmt}", build))
         if view:  # rerun the whole page, from the detail's fragment too
+            st.html(ui.NO_FULL_SCREEN)
             full = st.session_state.get(focus_key) == view
             if icons.button(ui.icon("fullscreen_exit", tr("Leave full screen")) if full else ui.icon("fullscreen", tr("Full screen")), key=f"{rid}:focus:{name}",
                             help=tr("Leave full screen") if full else known(FOCUS_HELP[view]), type="tertiary"):
                 st.session_state[focus_key] = None if full else view
                 st.rerun(scope="app")
         return df
+
+
+    def file_button(name: str, fmt: str, content: Any, label: str = "", part: str = "") -> None:
+        st.download_button(label or known(export.LABELS[fmt]), content, f"{report.filename or report.id}-{name}{part}.{fmt.lower()}", export.MIME[fmt],
+                           icon=":material/download:", key=f"{rid}:{name}:{fmt.lower()}", on_click="ignore", width="stretch")
 
 
     def show_sql(stmt: q.Statement, df: pd.DataFrame, label: str = "SQL") -> None:
@@ -1439,9 +1480,55 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                     width=160, help=tr("None on an integer column"), **KEEP)
                 return df[picked or shown]
 
+            def detail_files(offered: list[str], shown: pd.DataFrame) -> bool:
+                """The files of every row, not of the page: read on the click, in one statement. Each says before it how many
+                it has; one that is cut, in its name too. True: the page has fewer."""
+                most, columns = export.max_rows(), list(shown.columns)
+                kept = min(total, most)
+                part = f"-first-{most}" if total > most else ""
+                if part:
+                    st.caption(trn("The first row of {total}", "The first {n} of {total} rows", most, total=amount(total)))
+                rows = q.EveryRow(report, dialect, params, filters, most, columns, order, settled=total > most, columns_map=cmap)
+                stmt = rows.statement()
+                dates = {name: (f, None) for name, f in fields.items()}
+                for fmt in offered:
+                    write = functools.partial(export.render, fmt=fmt, sheet="detail", columns=dates, zone=report.time_zone)
+                    name, kind = f"detail.{fmt}", known(export.LABELS[fmt])
+                    label = (trn("{format}, first row", "{format}, first {n} rows", most, format=kind) if part else
+                             trn("{format}, {n} row", "{format}, {n} rows", total, format=kind))
+                    if source.whole:
+                        file_button("detail", fmt, data(name, source.whole(given, place, rows, kept, report.cache, fmt, write)), label, part)
+                        why, note = ui.last_click(rid, name)
+                        if why:
+                            st.error(why, icon=":material/error:")
+                        elif note:
+                            st.caption(note)
+                        continue
+                    if fmt == "XLSX" and kept * len(columns) > EAGER_XLSX_CELLS:
+                        st.caption(tr("Excel: up to {n} cells here (rows × columns); take the CSV.", n=amount(EAGER_XLSX_CELLS)))
+                        continue
+                    # No file on a click here (``Source.deferred_downloads``): a first one prepares it, a second one takes it.
+                    ready, asked = f"{rid}:{name}:ready", (fmt, stmt.sql, repr(sorted(stmt.binds.items())))
+                    held = st.session_state.get(ready)
+                    if not held or held[0] != asked:
+                        st.session_state.pop(ready, None)
+                        if not st.button(tr("Prepare {file}", file=label), key=f"{rid}:{name}:prepare",
+                                         width="stretch"):
+                            continue
+                        held = st.session_state[ready] = (asked, None)  # kept: a source that cannot wait runs the page again
+                    if held[1] is None:
+                        try:
+                            with st.spinner(tr("Running query…")):
+                                held = st.session_state[ready] = (asked, write(fetch(place, stmt.sql, stmt.binds).head(most)))
+                        except Exception:
+                            del st.session_state[ready]
+                            raise
+                    file_button("detail", fmt, held[1], label, part)
+                return len(shown) < kept
+
             page_rows = df  # with the columns not shown: a link may read them
             df = card_header(tr("Detail"), filtered(), df, "detail", header, detail_tools,
-                             view="Detail", dates={name: (f, None) for name, f in fields.items()})
+                             view="Detail", files=detail_files)
             number = NumberFormat(st.session_state.get(f"{rid}:decimals", NumberFormat.decimals),
                                   st.session_state.get(f"{rid}:number_style", fm.numbers or NumberFormat.style))
 

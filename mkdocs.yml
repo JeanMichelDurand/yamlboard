@@ -84,6 +84,7 @@ nav:
       - Move from a Dash or Streamlit app: how-to/migrate-python-app.md
       - Compare with the old report: how-to/compare-reports.md
       - Write reports with an AI assistant: how-to/ai-assistants.md
+      - MCP server for assistants: how-to/mcp.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md
@@ -149,6 +150,7 @@ nav:
   - Reference:
       - Report YAML: reference/report-yaml.md
       - Command line: reference/cli.md
+      - Answers in JSON: reference/answer-json.md
       - Python library: reference/library.md
       - Compatibility: reference/compatibility.md
       - Load of one replica: reference/load.md

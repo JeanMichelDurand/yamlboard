@@ -50,7 +50,7 @@ file, the *File* tab shows its columns and first rows.
 
 ## 3. Draft the report
 
-Type a query on the *Query* tab (the file tab's *Query this file* starts one), run it, then press *Draft the YAML*.
+Type a query on the *Query* tab (the file tab's *Query this file* starts one), then press *Draft the YAML*, beside *Run*.
 yamlboard writes a report: one field per column, text and booleans filterable and groupable, dates grouped by
 grain, numbers summed and averaged. On the *Report* tab you see the report as your readers will, and the fields
 table lets you change what each column allows. *Update the YAML* writes the table back.
@@ -78,8 +78,19 @@ yamlboard run reports                    # the board, on http://localhost:8501
 The board answers on the network too: anyone who can reach this machine can open it. Add `--server.address localhost` to keep it to
 this machine, or ask for a [sign-in](concepts/sign-in.md).
 
+Change a report's file and reload the page: the board shows the new version. On a board with an `access.yml` it can take a minute.
+
 Readers pick a period, filter, group rows and split columns on the fields the report allows, switch between chart,
 pivot and table, and download CSV, JSON or Excel.
+
+## 6. Lay out a dashboard
+
+```bash
+yamlboard run reports --edit             # on this machine only
+```
+
+*New dashboard*, on the *Dashboards* page: drag your reports onto it, then *Save*. It is a file in `reports/dashboards/`. Without `--edit`,
+the board writes no file: the button is *Download*, and you put the file there yourself.
 
 ## Next
 

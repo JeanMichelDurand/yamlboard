@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from yamlboard import cli, init_cmd, settings
+from yamlboard.schema import load_reports
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDERS = sorted({p.parent for p in (ROOT / "examples").rglob("datasources.yml")}
@@ -56,6 +57,36 @@ def test_every_example_passes(example, tmp_path, capsys):
     assert code == 0, said
 
 
+@pytest.mark.parametrize(("was", "now", "hint"), [
+    ("title: Sales", "titel: Sales", "unknown key titel: did you mean title?"),
+    ("result_columns:", "result_colums:", "unknown key result_colums: did you mean result_columns?"),
+    ("{name: product}", "{nmae: product}", "unknown key result_columns.2.nmae: did you mean name?"),
+    ("id: sales", "id: sales\nmap: {latitde: amount, longitude: amount}", "unknown key map.latitde: did you mean lat"),
+    ("{name: product}", "{name: product, link: {reprt: r, filters: {a: b}}}", "unknown key result_columns.2.link.reprt: did you mean report?"),
+    ("id: sales", "id: sales\nsources: {s: {datasorce: x, sql: select 1}}", "unknown key sources.s.datasorce: did you mean datasource?")])
+def test_a_misspelt_key_is_named_where_one_is_missing(folder, capsys, was, now, hint):
+    """On the board and without ``--strict``: it only said that a key was required."""
+    assert was in REPORT
+    (folder / "sales.yml").write_text(REPORT.replace(was, now), "utf-8")
+    assert cli.main(["validate", str(folder)]) == 1
+    said = "".join(capsys.readouterr())
+    assert "Field required" in said and hint in said
+    assert hint in next(iter(load_reports(folder)[1].values()))
+    assert strict(folder, capsys)[1].count(hint) == 1
+
+
+def test_a_misspelt_key_in_the_shared_sources(folder, capsys):
+    (folder / "snippets").mkdir()
+    (folder / "snippets" / "sources.yml").write_text("s: {datasorce: x, sql: select 1}\n", "utf-8")
+    assert cli.main(["validate", str(folder)]) == 1
+    assert "s: unknown key datasorce: did you mean datasource?" in "".join(capsys.readouterr())
+
+
+def test_a_misspelt_key_that_is_not_needed_passes_as_before(folder, capsys):
+    (folder / "sales.yml").write_text(REPORT.replace("filterable", "filtrable"), "utf-8")
+    assert cli.main(["validate", str(folder)]) == 0 and "did you mean" not in "".join(capsys.readouterr())
+
+
 def test_a_new_project_passes_and_its_ci_asks_for_it(tmp_path, capsys):
     assert init_cmd.init(str(tmp_path / "p")) == 0
     assert strict(tmp_path / "p", capsys)[0] == 0
@@ -90,6 +121,14 @@ def test_the_older_sections_are_read_too(folder, capsys, more, said):
     assert code == 1 and said in text and text.count("unknown key") == 1
 
 
+def test_an_older_name_is_not_suggested(folder, capsys):
+    (folder / "sales.yml").write_text(REPORT.replace("filterable: true, groupable: true", "filterable: true, aggregations: [sum]", 1), "utf-8")
+    code, text = strict(folder, capsys)
+    assert code == 1
+    assert "unknown key result_columns.1.aggregations" in text
+    assert "agregation" not in text
+
+
 def test_a_key_of_the_authors_own_starts_with_x(folder, capsys):
     (folder / "sales.yml").write_text("x-base: &b {type: integer, anything: 1}\n" + REPORT, "utf-8")
     assert strict(folder, capsys)[0] == 0
@@ -106,7 +145,7 @@ def test_a_key_written_twice(folder, capsys):
 def test_a_mistake_the_model_refuses_is_said_once(folder, capsys):
     (folder / "sales.yml").write_text(REPORT + "alerts: [{name: a, wen: {above: 1}, notify: [x]}]\n", "utf-8")
     code, text = strict(folder, capsys)
-    assert code == 1 and "alerts.0.wen" in text and "unknown key" not in text
+    assert code == 1 and text.count("alerts.0.wen: did you mean when?") == 1
 
 
 def test_without_the_option_nothing_changes(folder, capsys):

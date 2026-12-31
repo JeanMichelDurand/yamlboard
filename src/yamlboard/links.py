@@ -22,6 +22,7 @@ import pandas as pd
 from yamlboard import query as q
 from yamlboard import settings, times, url_state
 from yamlboard.i18n import ENGLISH, tr
+from yamlboard.said import Said, under
 from yamlboard.schema import READER_PREFIX, FieldDef, FieldType, LinkDef, Parameter, Report
 
 # A longer address makes no link: nginx refuses a request line past 8 kB as it comes (large_client_header_buffers), and
@@ -47,14 +48,14 @@ class _NoLinkError(ValueError):
 def problems(report: Report, reports: Mapping[str, Report]) -> list[str]:
     """What is wrong in ``report``'s links, given every report of the folder."""
     out = []
-    for f in report.field_map.values():
-        if f.link:
+    for i, f in enumerate(report.fields):
+        if f.link and not f.exclude:
             target = reports.get(f.link.report)
             found = _problems(report, f.link, target)
             if target and not all(_named_alone(target.told(lang), {k: r.told(lang) for k, r in reports.items()})
                                   for lang in {ENGLISH, *target.translations}):
                 found.append(f"another report has the title of {target.id!r}: an address names a report by its title")
-            out += [f"link of field {f.name!r}: {p}" for p in found]
+            out += [under(f"link of field {f.name!r}: ", p, "result_columns", i, "link") for p in found]
     return out
 
 
@@ -64,25 +65,26 @@ def _named_alone(target: Report, reports: Mapping[str, Report]) -> bool:
 
 def _problems(report: Report, link: LinkDef, target: Report | None) -> list[str]:
     if target is None:
-        return [f"no report {link.report!r} (its id), or it does not load"]
+        return [Said(f"no report {link.report!r} (its id), or it does not load", ("report",))]
     out = []
+    can = [n for n, f in target.field_map.items() if f.filterable]
     for name, source in link.filters.items():
-        field = target.field_map.get(name)
+        field, at = target.field_map.get(name), ("filters", name)
         if field is None:
-            out.append(f"{name!r} is not a field of report {target.id!r}")
+            out.append(Said(f"{name!r} is not a field of report {target.id!r}", at, can))
         elif not field.filterable:
-            out.append(f"{name!r} is not filterable in report {target.id!r}")
+            out.append(Said(f"{name!r} is not filterable in report {target.id!r}", at, can))
         else:
-            out += _misfit(report.field_map[source], field.type, name)
+            out += [Said(p, at) for p in _misfit(report.field_map[source], field.type, name)]
     params = target.param_map
     for name, source in link.parameters.items():
         if name.startswith(READER_PREFIX) or name not in params:
-            out.append(f"{name!r} is not a parameter of report {target.id!r}")
+            out.append(Said(f"{name!r} is not a parameter of report {target.id!r}", ("parameters", name), params))
         else:
-            out += _misfit(report.field_map[source], params[name].type, name)
+            out += [Said(p, ("parameters", name)) for p in _misfit(report.field_map[source], params[name].type, name)]
     for r in target.ranges:
         if (r.start in link.parameters) is not (r.end in link.parameters):
-            out.append(f"{r.start!r} and {r.end!r} are one range of report {target.id!r}: give both")
+            out.append(Said(f"{r.start!r} and {r.end!r} are one range of report {target.id!r}: give both", ("parameters",)))
     return out
 
 

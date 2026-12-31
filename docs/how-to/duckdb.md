@@ -18,6 +18,18 @@ catalog: "duckdb:///${YAMLBOARD_DUCKDB}?access_mode=read_only"   # read-only, fr
 A DuckDB file is opened for each statement and closed after it, so the board never keeps a writer (a loader, a
 notebook) out between queries. Open it read-only (`access_mode=read_only`) when only the board reads it.
 
+## What the SQL can reach
+
+DuckDB has no accounts. A report's SQL can read and write the files that the board's own system account can, also when the database file is
+open with `access_mode=read_only`: that option protects this one file. If no report of a datasource reads other files, close them:
+
+```yaml
+catalog: "duckdb:///data/warehouse.duckdb?access_mode=read_only&enable_external_access=false"
+```
+
+A report of this datasource that reads a CSV or a Parquet file then fails. For the others, run the board with a system account, or in
+[a container](docker.md), that sees only the files it needs.
+
 ## Files
 
 Point a report at an in-memory datasource and read the files in its SQL:

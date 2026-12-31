@@ -141,6 +141,60 @@ def test_a_rounding_that_shows_is_said(old, new):
     assert any("last digits of a floating-point number, taken as the same: 1, by" in n for n in r.notes)
 
 
+@pytest.mark.parametrize("old, new", [
+    ("1234567890123456", Decimal("1234567890123456.51")), ("100000000000000.1", Decimal("100000000000000.12")),
+    ("100000000000000.1", 100000000000000), ("1234567890123460", Decimal("1234567890123456.51")),
+    ("12345678901234.5", Decimal("12345678901234.51")), ("1234567890123456.5", Decimal("1234567890123456.51"))])
+def test_long_numbers_are_compared_to_the_last_digit(old, new):
+    for before, after in ((old, new), (str(new), Decimal(old))):
+        for whole in (False, True):
+            assert cc.verdict(sides([("a", before)], [("a", after)], whole=whole))[0] == cc.DIFFERENT
+
+
+@pytest.mark.parametrize("old, new", [
+    ("12345.670000000002", Decimal("12345.67")), ("0.30000000000000004", Decimal("0.3")), ("3426.02842484248", Decimal("3426.0284248424842484")),
+    ("3426.0284248424843", Decimal("3426.0284248424842484"))])
+def test_only_a_file_can_have_passed_through_a_float(old, new):
+    assert "last digits" in cc.verdict(sides([("a", old)], [("a", new)]))[1]
+    names = ["region", "sum_amount"]  # an old query: the database's own decimals
+    exact = c.compare(Side(names, [("a", Decimal(old))]), Side(names, [("a", new)]), [REGION, AMOUNT])
+    assert cc.verdict(exact)[0] == cc.DIFFERENT
+
+
+@pytest.mark.parametrize("old, new, tolerance", [
+    ([("a", "5000123.4500000123"), ("b", "2.5")], [("a", Decimal("5000123.45")), ("b", Decimal("2.5"))], "0.0000001"),
+    ([("a", "4.440892098500626e-16")], [("a", Decimal("0.00"))], "0.000000000000001"),
+    ([("a", "-1e-12")], [("a", Decimal(0))], "0.000000000001"), ([("a", "0.00")], [("a", 4.440892098500626e-16)], "0.000000000000001"),
+    ([("a", "100000000.1000013"), ("a", "7.300000000000201")], [("a", Decimal("7.3")), ("a", Decimal("100000000.1"))], "0.00001")])
+@pytest.mark.parametrize("whole", [False, True])
+def test_sums_of_floats_are_said_and_the_tolerance_given_covers_them(old, new, tolerance, whole):
+    code, said = cc.verdict(sides(old, new, whole=whole))
+    assert code == cc.DIFFERENT and said.endswith(f"with --tolerance {tolerance} no value differs")
+    assert cc.verdict(sides(old, new, whole=whole, tolerance=float(tolerance)))[0] == cc.SAME
+
+
+@pytest.mark.parametrize("old, new", [
+    ([("a", "5000123.4500000123"), ("b", "2.51")], [("a", Decimal("5000123.45")), ("b", Decimal("2.5"))]),  # one that is not
+    ([("a", "5000123.4500000123"), ("b", "1")], [("a", Decimal("5000123.45"))]), ([("a", "5000123.4510000123")], [("a", Decimal("5000123.45"))]),
+    ([("a", "2.5001")], [("a", Decimal("2.5"))]), ([("a", "0.0001")], [("a", 0)]), ([("a", "")], [("a", 0)]),
+    ([("a", "5000123.45")], [("a", Decimal("5000123.4500000123"))]),  # the exact side
+    # rates and shares, each a real difference below a thousandth
+    ([("a", "0.1234567890123456")], [("a", Decimal("0.1239567890123456"))]), ([("a", "0.012345678901234567")], [("a", Decimal("0.0127"))]),
+    ([("a", "0.000123456789012345")], [("a", Decimal("0.000987"))]), ([("a", "0")], [("a", Decimal("0.000333333333333333"))]),
+    ([("a", "0.000333333333333333")], [("a", 0)]), ([("a", "0")], [("a", 0.0003333333333333333)]),
+    ([("a", "1.0833333333333333")], [("a", Decimal("1.0837"))]), ([("a", "1.0833333333333333")], [("a", 1.0837)]),
+    ([("a", "0.1234567890123456")], [("a", Decimal("0.1234567900"))]), ([("a", "1.23456789012345e-10")], [("a", Decimal("1.3e-10"))]),
+    ([("a", "5000123.4500000123"), ("b", "0.012345678901234567")], [("a", Decimal("5000123.45")), ("b", Decimal("0.0127"))])])
+def test_another_difference_is_not_said_to_be_a_sum_of_floats(old, new):
+    for whole in (False, True):
+        assert cc.verdict(sides(old, new, whole=whole)) == (cc.DIFFERENT, "DIFFERENT")
+
+
+def test_an_infinite_number_does_not_make_the_others_inexact():
+    old = [("a", "Infinity"), ("b", "1234567890123.51")]
+    assert cc.verdict(sides(old, [("a", float("inf")), ("b", Decimal("1234567890122.51"))]))[0] == cc.DIFFERENT
+
+
 def test_a_rounding_that_does_not_show_is_not():
     assert cc.verdict(sides([("a", "0.3"), ("b", "0.1")], [("a", 0.1 + 0.2), ("b", 0.1)]))[1] == "SAME: 2 rows, 2 columns"
     assert cc.verdict(sides([("a", 0.1 + 0.2)], [("a", Decimal("0.3"))]))[1] == "SAME: 1 row, 2 columns"  # an Excel file's number
@@ -632,7 +686,16 @@ def test_a_cut_that_was_read_is_not_settled_by_an_option(folder, warehouse_url, 
 @pytest.mark.parametrize("sql, limited", [
     ("select 1 limit 10", True), ("select 1\nLIMIT :n", True), ("select top 10 a from t", True), ("select top (:n) a from t", True),
     ("select 1 fetch first 5 rows only", True), ("select 1 where rownum <= 5", True), ("select a from t tablesample bernoulli (1)", True),
-    ("select 'limit 10' as a -- limit 5", False), ('select "limit", stop, topic from t', False), ("select unlimited from t", False)])
+    ("select 'limit 10' as a -- limit 5", False), ('select "limit", stop, topic from t', False), ("select unlimited from t", False),
+    ("select c.limit, c.top from c", False), ('select "c".limit from c', False), ("select 1 limit all", False), ("select 1 LIMIT NULL", False),
+    ("select 1 limit all offset 10", True), ("select 1 offset :n", True), ("select 1 offset 0", False), ("select c.limit from c limit 5", True),
+    ("select a from t sample (10)", True), ("select a from t sample row (:n rows)", True), ("select a from t sample block (0.5)", True),
+    ("select a from t SAMPLE 0.1", True), ("select sample, top from t", False), ("select sample::int, top::int from t", False),
+    ("select t.sample from t", False), ("select 1 offset (5)", True), ("select 1 offset ( 0 )", False), ("select 1 offset @n rows", True),
+    ("select 1 offset $1", True), ("select 1 offset ?", True), ("select top (@n) a from t", True), ("select top ? a from t", True),
+    ("select first 10 a from t", True), ("select skip 5 first 10 a from t", True), ("select skip 5 a from t", True),
+    ("select 1 fetch 5 rows only", True), ("select first, skip, fetch, a from t", False), ("select first(a) from t", False),
+    ("select a.first, offset from a", False)])
 def test_row_limits_are_seen_in_sql(sql, limited):
     assert cc.has_limit(sql) is limited
 

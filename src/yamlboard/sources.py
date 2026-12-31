@@ -56,6 +56,7 @@ from yamlboard.engine import (
     redact,
 )
 from yamlboard.query import READER_BIND, ApiQuery, Joined, Place, SourceQuery, Statement
+from yamlboard.said import Said, found_in, hushed, under
 from yamlboard.schema import READER_PREFIX, FieldType
 from yamlboard.times import parse_date, parse_timestamp
 
@@ -279,6 +280,14 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         if run_id := getattr(e, "run_id", None):
             error.run_id = run_id  # type: ignore[attr-defined]
             error.for_log = where + getattr(e, "for_log", message)  # type: ignore[attr-defined]
+        if isinstance(e, BadRows):
+            bare = said.bare if (said := found_in(e)) else message
+        else:
+            bare = getattr(e, "without_data", None) or hushed(message)
+            if isinstance(e, rest.RestError) and not isinstance(e, rest.SetupError):
+                bare = _without_numbers(hushed(bare))
+        error.without_data = where + bare  # type: ignore[attr-defined]
+        error.source = s.name  # type: ignore[attr-defined]
         return error
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pa.Table:
@@ -317,6 +326,11 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         raise fail(text, e) from None
 
 
+def _without_numbers(said: str) -> str:
+    """A message on an API's answer for an answer in JSON: a count or a total can be any number of the answer. The status stays."""
+    return re.sub(r"(?<!answered )(?<![\w`.])\d[\d,.]*(?!\w)", "…", said)
+
+
 def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
     """The rows of an API's answer, and the run's id."""
     _remember_secrets(s.source)
@@ -333,7 +347,7 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
         if not rows and not s.types and not declared:
             raise BadRows("no row, so no column: name the columns in the request's `fields`")
         if rows and (absent := [n for n, _ in s.types if n not in rows[0]]):
-            said.append(f"no row has {', '.join(absent)}, named in `types`: empty")
+            said.append(Said(f"no row has {', '.join(absent)}, named in `types`: empty", bare="no row has a column that `types` names: empty"))
         return from_dicts(rows, dict(s.types), s.max_rows, known=declared, shown=shown)
 
     def shown(text: str) -> str:
@@ -351,7 +365,7 @@ def _ask_api(s: ApiQuery, notes: list[str]) -> tuple[pa.Table, str]:
     long = {v: label for v, label in secrets.items() if len(v) >= rest.SHORT}
     with metrics.source(s.datasource):
         out = call(f"the API {s.datasource}", rest.written(s.request), binds, read)
-    notes += [f"source {s.name!r}: {redact(n)}" for n in said]
+    notes += [under(f"source {s.name!r}: ", Said(redact(n), bare=_without_numbers(redact(getattr(n, "bare", n))))) for n in said]
     return out
 
 
@@ -410,10 +424,12 @@ class Rows:
             raise BadRows("no column: write `types:` for the columns to have when there is no row")
         lower = [n.lower() for n in self.names]
         if dupes := sorted({n for n in lower if lower.count(n) > 1}):
-            raise BadRows(f"two columns named {', '.join(dupes)} (DuckDB ignores case): name each with AS")
+            raise BadRows(Said(f"two columns named {', '.join(dupes)} (DuckDB ignores case): name each with AS",
+                               bare="two columns have one name (DuckDB ignores case): name each with AS"))
         declared = {n.lower(): t for n, t in types.items()}
         if unknown := sorted(set(declared) - set(lower)):
-            raise BadRows(f"types: no such column: {', '.join(unknown)}; it has {', '.join(self.names)}")
+            wrong = f"types: no such column: {', '.join(unknown)}"
+            raise BadRows(Said(f"{wrong}; it has {', '.join(self.names)}", bare="types: a column that it names is not in the result"))
         self.declared = [declared.get(n) for n in lower]
         self.chunks: list[list[pa.Array]] = [[] for _ in self.names]
         self.kinds: list[set[str]] = [set() for _ in self.names]  # over every batch: rows in another order fail alike
@@ -432,8 +448,8 @@ class Rows:
             self.chunks[i].append(array)
             self.nbytes += array.nbytes
         if self.nbytes > self.max_bytes:
-            raise BadRows(f"more than {self.max_bytes // 1_000_000:,} MB at row {self.count:,}, the limit of a source: "
-                          "select fewer columns, aggregate or filter there")
+            size, what = f"more than {self.max_bytes // 1_000_000:,} MB", "the limit of a source: select fewer columns, aggregate or filter there"
+            raise BadRows(Said(f"{size} at row {self.count:,}, {what}", bare=f"{size}, {what}"))
 
     def table(self) -> pa.Table:
         columns = []
@@ -470,9 +486,9 @@ class Rows:
         if near == value or isinstance(value, Decimal) and (
                 Decimal(repr(near)) == value or not self.exact and abs(value) < 2**53):
             return near
-        raise BadRows(f"column {self.labels[column]!r}: {self.shown(str(value))[:50]} would be rounded (more digits than its column "
-                      "holds, or beside floating-point values): cast it in the source, or give the column the type string "
-                      "in `types:`")
+        said = "{} would be rounded (more digits than its column holds, or beside floating-point values): cast it in the source, or " \
+               "give the column the type string in `types:`"
+        raise self._refused(column, said, self.shown(str(value))[:50])
 
     def _as(self, declared: FieldType, value: Any, column: int) -> Any:
         """``value`` as its declared type; an empty text is NULL but in a text column."""
@@ -481,8 +497,15 @@ class Rows:
         try:
             return _CONVERT[declared](value)
         except (ValueError, TypeError, ArithmeticError, LookupError):
-            raise BadRows(f"column {self.labels[column]!r}: {self.shown(str(value))[:50]!r} is not a {declared.value}"
-                          + (" with a time and a zone, or a day" if declared is FieldType.TIMESTAMP else "")) from None
+            said = f"{{}} is not a {declared.value}" + (" with a time and a zone, or a day" if declared is FieldType.TIMESTAMP else "")
+            raise self._refused(column, said, repr(self.shown(str(value))[:50])) from None
+
+    def _refused(self, column: int, said: str, value: str) -> BadRows:
+        return BadRows(Said(f"column {self.labels[column]!r}: " + said.format(value), bare=f"{self._plain(column)}: " + said.format("a value")))
+
+    def _plain(self, column: int) -> str:
+        """The column for an answer in JSON: its name can come from a cell, but for one that ``types`` names."""
+        return f"column {self.names[column]!r}" if self.declared[column] is not None else f"column {column + 1}"
 
     def _array(self, values: Sequence[Any], column: int) -> pa.Array:
         kinds = {type(v) for v in values} - {type(None)}
@@ -517,8 +540,8 @@ class Rows:
         return pa.array([None if v is None else _text(v) for v in values], _TEXT)
 
     def _mixed(self, column: int, kinds: Collection[str]) -> BadRows:
-        return BadRows(f"column {self.labels[column]!r} mixes {' and '.join(sorted(kinds))}: cast it in the source, or give "
-                       "its type in `types:`")
+        said = f" mixes {' and '.join(sorted(kinds))}: cast it in the source, or give its type in `types:`"
+        return BadRows(Said(f"column {self.labels[column]!r}" + said, bare=self._plain(column) + said))
 
 
 _NUMBERS = {int, float, Decimal}
@@ -643,8 +666,8 @@ def _refuse_lost_zones(dialect: str, description: Iterable[Sequence[Any]]) -> No
     if not for_name(dialect).drops_zones:
         return
     if lost := [str(c[0]) for c in description if for_name(dialect).zoned(c[1])]:
-        raise BadRows(f"column {', '.join(map(repr, lost))}: Oracle's driver drops the zone of a TIMESTAMP WITH TIME ZONE. "
-                      f"Select it in UTC: sys_extract_utc({lost[0]}) as {lost[0]}")
+        why = "Oracle's driver drops the zone of a TIMESTAMP WITH TIME ZONE. Select it in UTC: sys_extract_utc("
+        raise BadRows(Said(f"column {', '.join(map(repr, lost))}: {why}{lost[0]}) as {lost[0]}", bare=f"{why}…) as …"))
 
 
 def _described(dialect: str, description: Iterable[Sequence[Any]]) -> list[pa.DataType | None]:

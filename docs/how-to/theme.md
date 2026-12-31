@@ -160,3 +160,5 @@ the sales example on DuckDB; the shared parts of the two processes of a board ar
   ([Streamlit's list](https://docs.streamlit.io/develop/concepts/configuration/theming)), which also set fonts and corners.
   With both sides, name the side: `STREAMLIT_THEME_DARK_PRIMARY_COLOR`, `--theme.dark.primaryColor`. The charts' axes and
   the links follow them; the series' colours and the contrast warnings do not.
+- On a board without a `theme.yml`, `STREAMLIT_THEME_BASE=dark` or `--theme.base=dark` puts yamlboard's dark colours everywhere, on the charts
+  too, unless you set the background yourself. With a `theme.yml`, its sides decide: write `dark:` in the file, not a base.

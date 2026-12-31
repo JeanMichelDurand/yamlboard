@@ -1,4 +1,4 @@
-{"version": "1.14.0",
+{"version": "1.15.0",
 "keys": {
 "Report": {
 "Report": {
@@ -542,7 +542,7 @@
 "validate": {
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
-"--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github"]},
+"--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github", "json"]},
 "--channels": {"nargs": null, "default": null, "required": false, "choices": null},
 "--theme": {"nargs": null, "default": null, "required": false, "choices": null},
 "--strict": {"nargs": 0, "default": false, "required": false, "choices": null}
@@ -564,7 +564,7 @@
 "-p": {"nargs": null, "default": [], "required": false, "choices": null},
 "--param": {"nargs": null, "default": [], "required": false, "choices": null},
 "--probe-only": {"nargs": 0, "default": false, "required": false, "choices": null},
-"--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github"]}
+"--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github", "json"]}
 },
 "test": {
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
@@ -572,7 +572,12 @@
 "--select": {"nargs": null, "default": [], "required": false, "choices": null},
 "-p": {"nargs": null, "default": [], "required": false, "choices": null},
 "--param": {"nargs": null, "default": [], "required": false, "choices": null},
-"--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github"]}
+"--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github", "json"]}
+},
+"mcp": {
+"reports": {"nargs": null, "default": null, "required": true, "choices": null},
+"--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
+"--database": {"nargs": 0, "default": false, "required": false, "choices": null}
 },
 "dbt": {
 "manifest": {"nargs": null, "default": null, "required": true, "choices": null},
@@ -606,6 +611,7 @@
 "--reports": {"nargs": null, "default": null, "required": true, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
 "--view": {"nargs": null, "default": "aggregate", "required": false, "choices": null},
+"--max-rows": {"nargs": null, "default": null, "required": false, "choices": null},
 "-p": {"nargs": null, "default": [], "required": false, "choices": null},
 "--param": {"nargs": null, "default": [], "required": false, "choices": null},
 "--format": {"nargs": null, "default": null, "required": true, "choices": ["csv", "xlsx", "html"]},
@@ -615,12 +621,39 @@
 "--log-dir": {"nargs": null, "default": null, "required": false, "choices": null},
 "--audit": {"nargs": null, "default": null, "required": false, "choices": null}
 },
+"compare": {
+"report": {"nargs": null, "default": null, "required": true, "choices": null},
+"old": {"nargs": null, "default": null, "required": true, "choices": null},
+"--reports": {"nargs": null, "default": null, "required": true, "choices": null},
+"--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
+"-p": {"nargs": null, "default": [], "required": false, "choices": null},
+"--param": {"nargs": null, "default": [], "required": false, "choices": null},
+"--rights": {"nargs": null, "default": [], "required": false, "choices": null},
+"--view": {"nargs": null, "default": "aggregate", "required": false, "choices": ["aggregate", "detail"]},
+"--by": {"nargs": null, "default": [], "required": false, "choices": null},
+"--measure": {"nargs": null, "default": [], "required": false, "choices": null},
+"--filter": {"nargs": null, "default": [], "required": false, "choices": null},
+"--key": {"nargs": null, "default": [], "required": false, "choices": null},
+"--column": {"nargs": null, "default": [], "required": false, "choices": null},
+"--ignore": {"nargs": null, "default": [], "required": false, "choices": null},
+"--tolerance": {"nargs": null, "default": 0.0, "required": false, "choices": null},
+"--old-complete": {"nargs": 0, "default": false, "required": false, "choices": null},
+"--report-complete": {"nargs": 0, "default": false, "required": false, "choices": null},
+"--decimal": {"nargs": null, "default": null, "required": false, "choices": [".", ","]},
+"--date-format": {"nargs": null, "default": null, "required": false, "choices": null},
+"--timezone": {"nargs": null, "default": null, "required": false, "choices": null},
+"--empty": {"nargs": null, "default": [], "required": false, "choices": null},
+"--sheet": {"nargs": null, "default": null, "required": false, "choices": null},
+"--show": {"nargs": null, "default": 20, "required": false, "choices": null},
+"--audit": {"nargs": null, "default": null, "required": false, "choices": null}
+},
 "run": {
 "reports": {"nargs": "?", "default": null, "required": false, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
 "--log-dir": {"nargs": null, "default": null, "required": false, "choices": null},
 "--audit": {"nargs": null, "default": null, "required": false, "choices": null},
 "--cache-ttl": {"nargs": null, "default": null, "required": false, "choices": null},
+"--max-rows": {"nargs": null, "default": null, "required": false, "choices": null},
 "--today": {"nargs": null, "default": null, "required": false, "choices": null},
 "--charts": {"nargs": null, "default": null, "required": false, "choices": ["vega", "plotly"]},
 "--theme": {"nargs": null, "default": null, "required": false, "choices": null},
@@ -637,6 +670,7 @@
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
 "--log-dir": {"nargs": null, "default": null, "required": false, "choices": null},
 "--cache-ttl": {"nargs": null, "default": null, "required": false, "choices": null},
+"--max-rows": {"nargs": null, "default": null, "required": false, "choices": null},
 "--today": {"nargs": null, "default": null, "required": false, "choices": null},
 "--charts": {"nargs": null, "default": null, "required": false, "choices": ["vega", "plotly"]}
 },

@@ -191,6 +191,20 @@ def test_missing_file_is_reported(dev_file, tmp_path):
     assert "no file matches" in dev.sidebar.error[0].value
 
 
+def test_a_draft_runs_the_query_that_has_not_run(dev):
+    """The button showed only after *Run*, under the rows."""
+    dev.run()
+    dev.switch_page("dev_pages/query.py").run()
+    assert button(dev, "Draft the YAML").disabled
+    dev.text_area[0].set_value("select region, amount from sales.nope").run()
+    button(dev, "Draft the YAML").click().run()
+    assert dev.error and not dev.exception
+    dev.text_area[0].set_value("select region, amount from sales.orders").run()
+    button(dev, "Draft the YAML").click().run()
+    assert not dev.exception
+    assert "name: amount" in dev.session_state["yaml_text"]
+
+
 def test_report_drafted_from_a_log_runs(dev_file, tmp_path):
     from tests.test_files import ACCESS
 

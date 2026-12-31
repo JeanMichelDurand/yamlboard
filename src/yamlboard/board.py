@@ -7,9 +7,11 @@ import functools
 import importlib.util
 import logging
 import os
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -20,7 +22,7 @@ from urllib.parse import urlsplit
 import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
-from streamlit.runtime.scriptrunner import get_script_run_ctx
+from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 
 from yamlboard import (
     access,
@@ -45,8 +47,8 @@ from yamlboard import (
     url_state,
 )
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, reader_text, run
-from yamlboard.i18n import known, language, mark, tr
+from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reader_text, run
+from yamlboard.i18n import known, language, later, mark, tr, trn
 from yamlboard.names import RULED_VAR
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
@@ -466,6 +468,113 @@ def _recorded(view: str, fmt: str, df: pd.DataFrame, build: Callable[[], Any]) -
     return recorded
 
 
+# The files of ``whole`` that a process makes at once: each takes a core and holds its rows. One of 100,000 rows of 15 columns
+# took 13 s alone, and four at once 70 s each (2026-12-30, 4 cores). The others wait, less than the 180 s a browser does. A
+# session has one at a time, and its other clicks do not wait: each would hold one of the few threads that make every download.
+_MAKING = threading.BoundedSemaphore(2)
+_MAKING_WAIT = 30  # seconds
+_MAKERS: set[str] = set()  # the sessions whose file is being made, or waits
+_MAKERS_LOCK = threading.Lock()
+
+
+def _maker(ctx: Any) -> str:
+    return ctx.session_id
+
+
+def whole(report: Report, place: q.Place, rows: q.EveryRow, announced: int, ttl: int | None, fmt: str,
+          write: Callable[[pd.DataFrame], str | bytes]) -> Callable[[], Any]:
+    """What builds, on a click, a file of ``rows``: ``Source.whole``. Streamlit calls it in a thread of its own pool, long
+    after the page: another one enters the reader's session, asks again whether they may still see ``report`` as the page was
+    given it, runs the statement and records the file with the rows it has. The result is not kept in the cache, which every
+    reader shares. ``announced``: the rows that the page says it has. ``ui.NoFile``: none was built, and why."""
+    ctx, asker, about = get_script_run_ctx(), for_cells(), logs.current()
+
+    def read() -> Any:
+        add_script_run_ctx(threading.current_thread(), ctx)
+        with asker(), logs.context(**about):
+            session = _maker(ctx)
+            with _MAKERS_LOCK:
+                if free := session not in _MAKERS:
+                    _MAKERS.add(session)
+            if not free:
+                _export_audit("failed", fmt, reason="busy")
+                raise ui.NoFile(tr("Another file of yours was being made: download this one again."))
+            try:
+                if not _MAKING.acquire(timeout=_MAKING_WAIT):
+                    _export_audit("failed", fmt, reason="busy")
+                    raise ui.NoFile(tr("Too many files were being made on this board: try again."))
+                try:
+                    return make()
+                finally:
+                    _MAKING.release()
+            finally:
+                with _MAKERS_LOCK:
+                    _MAKERS.discard(session)
+
+    def make() -> Any:
+        if not _unchanged(report):  # after the wait
+            _export_audit("refused", fmt, reason="rights")
+            raise ui.NoFile(tr("The report, or what your account may see, has changed: reload the page."))
+        try:
+            with logged_reader():
+                there = _now(place, cache_ttl(own=ttl), cache_key(own=ttl))
+                df, unsorted = every_row(lambda stmt: _query(there, stmt.sql, stmt.binds), rows,
+                                         place if isinstance(place, str) else "")
+        except q.NotAllowed as e:
+            raise ui.NoFile(str(e)) from None
+        except DB_ERRORS as e:  # its text can quote a row: the run's line of the log has what it may
+            _export_audit("failed", fmt, reason="database", run_id=getattr(e, "run_id", None))
+            raise ui.NoFile(tr("The database could not run this report: {why}", why=reader_text(e))) from None
+        run_id, cut = df.attrs.get("run_id"), len(df) > rows.most
+        if cut and not rows.settled:  # the page, whose count can be as old as the cache, said that the file has every row
+            _export_audit("failed", fmt, reason="conflict", run_id=run_id)
+            refresh()  # the page counts them again when it is drawn, which is when it says this
+            raise ui.NoFile(tr("There are more rows than when the page counted them, and more than a file takes ({n}): see the "
+                               "new count, and download again.", n=i18n.number(rows.most)))
+        df = df.head(rows.most)
+        try:
+            content = write(df)
+            if isinstance(content, str):
+                content = content.encode()  # as Streamlit does, but where a text that cannot be is said
+        except Exception as e:  # noqa: BLE001 — no memory, a full disk, a text that the format cannot hold
+            log = logging.getLogger(logs.LOGGER)
+            log.error("run %s: its %s file could not be made: %s", run_id, fmt, type(e).__name__)
+            _export_audit("failed", fmt, reason="error", run_id=run_id)
+            raise ui.NoFile(tr("The file could not be made: try another format, or fewer rows.")) from None
+        try:
+            _export_audit("ok", fmt, rows=len(df), run_id=run_id)
+        except NotAudited as e:
+            raise ui.NoFile(str(e)) from None
+        notes = []
+        if len(df) != announced:
+            notes.append(trn("The file has {n} row, not {announced}: they have changed since the page counted them.",
+                             "The file has {n} rows, not {announced}: they have changed since the page counted them.",
+                             len(df), announced=i18n.number(announced)))
+        if cut and unsorted:
+            notes.append(tr("The database cannot sort {fields}: another download may have other rows.",
+                            fields=", ".join(report.field_map[f].title for f in unsorted)))
+        return ui.Noted(content, " ".join(notes)) if notes else content
+
+    build = later(read)
+
+    def built() -> Any:
+        with ThreadPoolExecutor(1, thread_name_prefix="yamlboard-file") as thread:  # not Streamlit's, which would keep the session
+            return thread.submit(build).result()
+
+    return built
+
+
+def _export_audit(outcome: str, fmt: str, **known: Any) -> None:
+    if not audit.active():
+        return
+    with _named():
+        known = {**audit.fields(), "format": fmt.lower(), "session": _audit_session(), **known}
+    if outcome == "ok":
+        _write_audit("export", **known)
+    else:  # there is no file either way
+        _note("export", outcome, **known)
+
+
 def recorded_dashboard(name: str, id: str | None, read: Sequence[Mapping[str, Any]],
                        build: Callable[[], Any]) -> Callable[[], Any]:
     """``build``, a dashboard's file, recorded as a download is (``_recorded``): a line per chart in it, of ``read``: its
@@ -866,12 +975,16 @@ def recheck(report: Report) -> None:
     """For a fragment, which reruns without ``gate``: rerun the whole page, so that ``gate`` decides, when it would no
     longer give this reader what the page was drawn with (their rights, their values), or when ``report``, as the page
     was given it, was changed or taken from them. It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
+    if not _unchanged(report):
+        st.rerun(scope="app")
+
+
+def _unchanged(report: Report) -> bool:
     if not st.session_state.get(GATED):
-        return
+        return True
     folder = reports_dir()
     now = _latest(str(folder)) if folder is not None else None
-    if held_rights() is access.REFUSED or not _as_drawn(now) or not _still_there(report, now):
-        st.rerun(scope="app")
+    return held_rights() is not access.REFUSED and _as_drawn(now) and _still_there(report, now)
 
 
 def _still_there(report: Report, now: _Folder | None) -> bool:
@@ -1118,7 +1231,7 @@ def db_error(e: Exception) -> None:
 
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
-                reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded,
+                reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded, whole=whole,
                 html=html_report.write)
 
 

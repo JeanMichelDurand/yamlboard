@@ -32,7 +32,7 @@ Python 3.10 or later, from [PyPI](https://pypi.org/project/yamlboard/):
 
 ```bash
 pip install yamlboard                    # or: uv tool install yamlboard
-pip install "yamlboard[postgres,auth]"   # with extras: postgres, snowflake, oracle, mariadb, auth (sign-in), ssh, plotly
+pip install "yamlboard[postgres,auth]"   # with extras: postgres, snowflake, oracle, mariadb, auth (sign-in), ssh, plotly, mcp
 pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"   # the code not yet released
 ```
 
@@ -63,7 +63,7 @@ are left out ([how to add them](https://jeanmicheldurand.github.io/yamlboard/doc
 
 ```bash
 docker run -d -p 8501:8501 -v "$PWD/reports:/reports:ro" -v yamlboard-logs:/app/logs \
-  ghcr.io/jeanmicheldurand/yamlboard:1.14.0
+  ghcr.io/jeanmicheldurand/yamlboard:1.15.0
 ```
 
 Mounts, Compose, sign-in secrets and the health check: [Run in Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/).
@@ -85,6 +85,7 @@ and *Save* it as `reports/orders.yml`: the folder is made if it is not there. Th
 ```bash
 yamlboard validate reports               # checks every file
 yamlboard run reports                    # the board, on http://localhost:8501
+yamlboard run reports --edit             # the same, to change reports and lay out dashboards in the browser
 ```
 
 Anyone who can reach this machine can open that board. Add `--server.address localhost` to keep it to this machine, or ask
@@ -104,7 +105,7 @@ annotates each error on its file.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: JeanMichelDurand/yamlboard@v1.14.0
+- uses: JeanMichelDurand/yamlboard@v1.15.0
   with:
     reports: reports
     extras: postgres,auth            # your database's driver; auth reads access.yml

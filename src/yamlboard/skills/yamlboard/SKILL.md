@@ -32,11 +32,15 @@ reports. The files live in a folder, usually in git.
    `--strict`: without it, a misspelt key and a broken dashboard pass.
 4. `yamlboard check reports`: runs each report on its database.
 5. `yamlboard test reports`: runs the report's own `tests:`.
+
+   Add `--format json` to these three: each problem then has its file, its line, its key and what is allowed there. Correct from that, not
+   by guessing ([how](references/check.md#in-json)).
 6. **Look at the figures**, on the board or with `yamlboard export`, and compare one total with a query of your own.
 
 `reports` is the folder that holds `datasources.yml`: write `.` when that file is at the project's root, as in a project made by
-`yamlboard init`. The commands take the folder, never one file. If you cannot run
-commands, say so, and read [references/check.md](references/check.md#without-a-shell).
+`yamlboard init`. The commands take the folder, never one file. If you have the tools of yamlboard's MCP server (`check_draft`, `check_report`),
+use them for steps 3 and 4 ([how](references/check.md#with-the-mcp-server)). If you have neither them nor a shell,
+say so, and read [references/check.md](references/check.md#without-a-shell).
 
 ## Rules
 

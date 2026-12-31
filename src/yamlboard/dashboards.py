@@ -431,6 +431,8 @@ class Plan:
     fmt: ChartFormat = field(default_factory=ChartFormat)
     hide_partial: bool = False
     unapplied: list[str] = field(default_factory=list)  # the dashboard's settings and variables this chart cannot take
+    unfiltered: dict[str, str] = field(default_factory=dict)  # of ``unapplied``, the filters on no field of the report: their fields' titles, or ""
+    no_period: str = ""  # the period asked for that this chart does not have, as a caption says it
     period_filter: q.Filter | None = None  # the dashboard's period, on a report without a range: one of ``filters``
     mode: str = "Chart"  # "Map", "Gantt", "Graph": the cell shows the report's own, as its view was saved on it
 
@@ -451,7 +453,7 @@ class Plan:
 
 
 def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[Variable],
-                      unapplied: list[str]) -> set[str]:
+                      unapplied: list[str], unfiltered: dict[str, str], titles: Mapping[str, str]) -> set[str]:
     """Each variable with values in place of the view's filters on its field, where the report can filter on it. The
     fields filtered."""
     done = set()
@@ -462,6 +464,7 @@ def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[
         f = fields.get(v.field)
         if f is None or not f.filterable:
             unapplied.append(tr("filter on {field}: the report has no such filter", field=v.field))
+            unfiltered[unapplied[-1]] = titles.get(v.field, "")  # none: a field that no reader is offered is not named
             continue
         try:
             values = tuple(None if x is None else settings._typed(f, x) for x in v.values)
@@ -483,7 +486,7 @@ def _variable_filters(keys: dict[str, Any], report: Report, variables: Sequence[
 def period_field(report: Report, *groups: str | None) -> FieldDef | None:
     """The date field a dashboard's period filters in a report without a range: the first of ``groups`` (the chart's)
     that is one and filterable, else the report's only one. None: no such field, or several."""
-    dates = {f.name: f for f in report.fields if f.filterable and f.type.temporal}
+    dates = {f.name: f for f in report.field_map.values() if f.filterable and f.type.temporal}
     return next((dates[g] for g in groups if g in dates), next(iter(dates.values())) if len(dates) == 1 else None)
 
 
@@ -495,7 +498,7 @@ def _period_filter(report: Report, over: Settings, groups: Sequence[str | None],
              else tr("period {name}", name=times.period_name(over.period)))
     field = period_field(report, *groups)
     if field is None:
-        several = [f.title for f in report.fields if f.filterable and f.type.temporal]
+        several = [f.title for f in report.field_map.values() if f.filterable and f.type.temporal]
         unapplied.append(tr("{label}: the report has several dates ({fields}) and the chart is grouped by none of them", label=label,
                             fields=", ".join(several)) if several else
                          tr("{label}: the report has no date that can be filtered", label=label))
@@ -545,11 +548,11 @@ def colourable(seen: Mapping[str, Mapping[str, Any]], coloured: Mapping[str, Map
 
 
 def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Sequence[Variable] = (),
-         colors: Mapping[str, Mapping[str, str]] | None = None) -> Plan:
+         colors: Mapping[str, Mapping[str, str]] | None = None, titles: Mapping[str, str] | None = None) -> Plan:
     """The chart a cell shows: ``over`` (the chart's settings over the dashboard's), ``variables`` and ``colors``
     (the dashboard's ``palette``) over its view's settings over the report's own, as the Reports page opens them.
     What of ``over`` and ``variables`` the report cannot take (a period its rules refuse, a grain its field does
-    not offer) is left out, and said in ``unapplied``.
+    not offer) is left out, and said in ``unapplied``. ``titles``: what the dashboard calls each variable (``filter_titles``).
 
     A period filters the parameters of the report's ``ranges``; without one, a date field (``period_field``)."""
     rid = report.id
@@ -557,10 +560,11 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     keys, skipped = _restored(cell, report)
     view = report.view
     unapplied: list[str] = []
+    unfiltered: dict[str, str] = {}
     if over.chart is not None:
         keys[f"{rid}:chart"] = over.chart
     keys |= {f"{rid}:{flag}": mine for flag in FLAGS if (mine := getattr(over, flag)) is not None}
-    picked = _variable_filters(keys, report, variables, unapplied)
+    picked = _variable_filters(keys, report, variables, unapplied, unfiltered, titles or {})
     mine = keys.get(f"{rid}:colors", {})
     shared = {f: c for f, c in (colors or {}).items() if f in report.field_map or f == charts.MEASURE}
     if shared:  # the Reports page opens on them too
@@ -573,6 +577,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     period = ""
     params = report.param_map
     in_range = set()
+    refused = False  # the period asked for
     for rg in report.ranges:
         offered = settings.periods(report, rg)
         name = setting(f"period:{rg.start}", settings.default_period(report, rg, offered))
@@ -580,12 +585,14 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
         if over.period == settings.CUSTOM and over.dates:
             if problems := q.check_rules(report, dict(zip((rg.start, rg.end), over.dates, strict=True))):
                 unapplied.append(tr("dates {start} to {end}", start=over.dates[0], end=over.dates[1]) + f": {'; '.join(problems)}")
+                refused = True
             else:
                 name, dates = settings.CUSTOM, over.dates
         elif over.period in offered:
             name = over.period
         elif over.period not in (None, settings.CUSTOM):
             unapplied.append(tr("period {name}: the report does not allow it", name=times.period_name(over.period)))
+            refused = True
         if name == settings.CUSTOM and dates is None:  # its dates are not saved: the period the report opens on
             name = settings.default_period(report, rg, offered)
         if dates is not None:
@@ -615,9 +622,15 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     if column == row:
         column = None
     filters = setting("filters", settings.view_filters(report))
+    told = len(unapplied)
     own = None if report.ranges else _period_filter(report, over, (row, column), unapplied)
     if kind.cards:  # no group: the view's only told which date the dashboard's period filters
         row = None
+    if len(unapplied) > told:
+        refused = True
+    fm = formats.of(report)
+    no_period = "" if not refused else tr("{start} to {end}", start=fm.day(over.dates[0]), end=fm.day(over.dates[1])) if (
+        over.period == settings.CUSTOM) else times.period_name(over.period)
     if own and own.field in picked:  # the dashboard's filter on that date says more
         own = None
     if own:  # in place of what the view keeps of that date, not of what it leaves out
@@ -634,7 +647,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
     fmt, problems = settings.format_of(keys, report)
     return Plan(raw, filters, kind, row, column, measures, grains, setting("colors", {}), keys,
                 skipped + [f"{rid}: {p}" for p in problems], period, fmt, bool(setting("hide_partial", view.hide_partial)),
-                unapplied, own, cell_mode(keys, report))
+                unapplied, unfiltered, no_period, own, cell_mode(keys, report))
 
 
 def cell_mode(keys: Mapping[str, Any], report: Report) -> str:
@@ -699,6 +712,24 @@ def filter_text(f: q.Filter, report: Report, most: int = MAX_FILTER_VALUES) -> s
     shown = ", ".join(values[:most]) + (f" +{len(values) - most}" if len(values) > most else "")
     word = _OP_WORDS.get(f.op)
     return f"{title}: {shown}" if word is None else known(word, field=title, values=shown)
+
+
+def filter_titles(reports: Iterable[Report]) -> dict[str, str]:
+    """The fields that a dashboard of ``reports`` can filter on, with the title the first one gives each."""
+    out: dict[str, str] = {}
+    for report in reports:
+        for f in report.field_map.values():  # not ``fields``, which has the excluded ones
+            if f.filterable:
+                out.setdefault(f.name, f.title)
+    return out
+
+
+def not_applied(p: Plan) -> list[str]:
+    """What a chart says of the dashboard's filters that its report has no field for, and of a period it cannot take."""
+    named = [title for title in p.unfiltered.values() if title]
+    return [*([tr("Dashboard filter not applied: {fields}", fields=", ".join(named))] if named else []),
+            *([tr("A dashboard filter is not applied")] if len(named) < len(p.unfiltered) else []),
+            *([tr("Period not applied: {period}", period=p.no_period)] if p.no_period else [])]
 
 
 def chart_title(p: Plan, report: Report) -> str:

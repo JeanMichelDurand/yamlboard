@@ -66,7 +66,7 @@ view: {chart: line, rows: [day], measures: [{field: visits, aggregation: sum}]}
 
 ## A read-only account
 
-yamlboard rolls back every statement, but the SQL of a report runs as written: the account's rights are the limit. On
+yamlboard rolls back its transaction, but the SQL of a report runs as written: the account's rights are the limit. On
 PostgreSQL, a person who administers the database runs:
 
 ```sql

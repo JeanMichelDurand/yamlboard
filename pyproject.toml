@@ -1,6 +1,6 @@
 [project]
 name = "yamlboard"
-version = "1.14.0"
+version = "1.15.0"
 description = "Declare a SQL report in YAML; get a chart and a table you can filter and aggregate, on the fields the report allows."
 readme = "README.md"
 license = "MIT"
@@ -97,6 +97,9 @@ auth = [                # sign-in with Microsoft Entra ID, Google or any OpenID 
 ssh = [
     "paramiko>=3.4",
 ]
+mcp = [                 # `yamlboard mcp`, for the AI assistant of whoever writes the reports
+    "mcp>=2,<3",        # 1.x has another interface; 2.4 needs Python 3.11, 2.3 does not
+]
 
 [project.scripts]
 yamlboard = "yamlboard.cli:main"
@@ -106,6 +109,7 @@ dev = [
     "pytest>=9.1",      # 8.0.0 and 9.0.0 miss the log records three tests read, 9.1.0 does not (2026-12-23)
     "pytest-xdist>=3.8",  # `pytest -n 4`: the suite in four processes
     "yamlboard[plotly]",  # the Plotly engine's tests
+    "yamlboard[mcp]",   # the MCP server's tests, with the library's own client
     "yamlboard[auth]",  # the sign-in tests: a bare `uv sync` runs the whole suite (a lean install skips them)
     "sqlglot>=25",      # parses the SQL of the dialects no CI job runs (tests/test_more_databases.py)
     "jsonschema>=4",    # tests/test_report_schema.py imports it: streamlit and altair bring it, a lean install must not rely on that

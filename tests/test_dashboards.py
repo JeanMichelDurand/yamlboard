@@ -12,7 +12,7 @@ from yamlboard import query as q
 from yamlboard.dashboard_editor import Card
 from yamlboard.dashboards import Cell, DashboardError, Settings, Variable
 from yamlboard.engine import Workspace
-from yamlboard.schema import ChartType, Grain
+from yamlboard.schema import ChartType, Grain, parse_report
 
 APP = Path(__file__).parents[1] / "src" / "yamlboard" / "app.py"
 DASHBOARDS = EXAMPLES / "dashboards"
@@ -352,6 +352,98 @@ def editing_board(board, folder, monkeypatch):
     return board.run()
 
 
+def test_a_board_that_does_not_write_says_so_on_the_page(board, monkeypatch):
+    """It was said on hover only, while the sidebar asked to save."""
+    monkeypatch.delenv("YAMLBOARD_EDIT", raising=False)
+    board.run()
+    board.button(key="dashboard:new").click().run()
+    assert any("--edit" in i.value and "`dashboards/`" in i.value for i in board.main.info)
+    [said] = [c.value for c in board.sidebar.caption if c.value.startswith("Editing")]
+    assert "download it" in said and "save" not in said
+
+
+def test_a_board_that_writes_offers_to_save(editing_board):
+    at = editing_board
+    at.button(key="dashboard:new").click().run()
+    assert not at.main.info or not any("--edit" in i.value for i in at.main.info)
+    assert any("save it" in c.value for c in at.sidebar.caption)
+
+
+def filtered(folder, *cells, **more):
+    (folder / "dashboards" / "a.json").write_text(json.dumps({
+        "yamlboard_dashboard": 1, "name": "A", "cells": [{"report": c} for c in cells], **more}), encoding="utf-8")
+
+
+def test_a_chart_says_which_filter_it_cannot_take(editing_board, folder):
+    at = editing_board
+    filtered(folder, "sales", "ash-activity", variables=[{"field": "region", "values": ["East"]}])
+    at.run()
+    at.selectbox(key="dashboard").set_value("A").run()
+    assert at.title[0].value == "A" and not at.exception
+    said = {c.value.partition(" by ")[0]: "Dashboard filter not applied: Region" in c.value for c in at.main.caption}
+    assert said["Sum of Amount"] is False and said["Row count"] is True
+    assert not any("not applied" in m.value for m in at.markdown)  # said once
+    at.multiselect(key=next(m.key for m in at.multiselect if m.key.endswith("var:region"))).set_value([]).run()
+    assert not any("not applied" in c.value for c in at.main.caption)
+
+
+def test_a_filter_no_report_allows_is_not_offered(editing_board, folder):
+    """The field was filterable when the dashboard was made."""
+    at = editing_board
+    filtered(folder, "sales", variables=[{"field": "region"}, {"field": "seller", "values": ["Ana"]}])
+    at.run()
+    at.selectbox(key="dashboard").set_value("A").run()
+    assert [m.label for m in at.main.multiselect] == ["Region"] and not at.exception
+    assert any("A dashboard filter is not applied" in c.value and "seller" not in c.value for c in at.main.caption)
+    assert not any("Not shown to readers" in c.value for c in at.main.caption)
+    at.button(key="dashboard:edit").click().run()
+    assert any("Not shown to readers" in c.value and "seller" in c.value for c in at.main.caption)
+    assert [v.field for v in at.session_state["dash:draft"].dashboard.variables] == ["region", "seller"]
+
+
+EXCLUDED = """id: margins
+title: Margins
+sql: select 'Book' as product, 5 as secret, current_date as day, current_date as hidden
+result_columns:
+  - {name: product, label: Product, filterable: true, groupable: true}
+  - {name: secret, label: Secret margin, type: integer, filterable: true, exclude: true}
+  - {name: day, type: date, filterable: true}
+  - {name: hidden, label: Hidden day, type: date, filterable: true, exclude: true}
+view: {rows: [product]}
+"""
+
+
+def test_an_excluded_field_is_no_dashboard_filter(editing_board, folder):
+    """``exclude: true``: it was offered, and named under the charts."""
+    from yamlboard import board as b
+
+    (folder / "margins.yml").write_text(EXCLUDED, encoding="utf-8")
+    assert dashboards.filter_titles([parse_report(EXCLUDED)]) == {"product": "Product", "day": "day"}
+    filtered(folder, "margins", "sales", variables=[{"field": "secret", "values": [5]}])
+    b._workspace.clear()
+    at = editing_board
+    at.run()
+    at.selectbox(key="dashboard").set_value("A").run()
+    shown = [e.value for kind in (at.main.caption, at.main.markdown) for e in kind] + [m.label for m in at.main.multiselect]
+    assert not at.exception and sum("A dashboard filter is not applied" in x for x in shown) == 2
+    assert not any("secret" in x.lower() for x in shown)
+
+
+def test_an_excluded_date_does_not_count_for_the_period():
+    """The report had two dates, one that nobody sees: the period filtered neither, and named both."""
+    p = dashboards.plan(Cell("margins"), parse_report(EXCLUDED), Settings("last_month"))
+    assert p.period_filter.field == "day" and not dashboards.not_applied(p) and not p.unapplied
+
+
+def test_a_chart_says_that_it_cannot_take_the_period(editing_board, folder):
+    """Its badge did, which emails and HTML files have not."""
+    at = editing_board
+    filtered(folder, "sales", settings={"period": "last_hour"})
+    at.run()
+    at.selectbox(key="dashboard").set_value("A").run()
+    assert not at.exception and any("Period not applied: Last hour" in c.value for c in at.main.caption)
+
+
 def report_card(key, report="sales"):
     return Card("new-" + key, "Any", source=f"report:{report}")
 
@@ -371,7 +463,7 @@ def test_a_kpi_card_has_its_own_period_in_the_editor(editing_board, arranged):
     assert not at.exception and not at.error and at.metric
     assert not [s for s in at.selectbox if s.label in ("Group by", "Split by")]
     at.selectbox(key=k + "period").set_value("last_month").run()
-    assert not at.exception and any("Last month" in c.value for c in at.caption)
+    assert not at.exception and any("One month to today" in c.value for c in at.caption)
 
 
 def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):

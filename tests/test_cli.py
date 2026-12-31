@@ -285,13 +285,24 @@ def test_run_says_who_can_open_a_board_without_sign_in(monkeypatch, tmp_path, ca
 
     def said(*options: str) -> list[str]:
         assert main(["run", str(folder), "--log-dir", str(tmp_path / "logs"), *options]) == 0
-        return [line for line in capsys.readouterr().err.splitlines() if "anyone who can reach this machine" in line]
+        return [line for line in capsys.readouterr().err.splitlines() if "anyone who can reach this" in line]
 
+    monkeypatch.setattr(cli, "_in_container", lambda: False)
     [line] = said()
     assert "--server.address localhost" in line and "access.yml" in line
-    assert "STREAMLIT_SERVER_ADDRESS" not in seen["env"] and not any("address" in x for x in seen["cmd"])
+    with monkeypatch.context() as m:  # there, localhost would be out of everyone's reach
+        m.setattr(cli, "_in_container", lambda: True)
+        [line] = said("--server.address=0.0.0.0")
+        assert "--server.address localhost" not in line and "-p 127.0.0.1:8501:8501" in line and "access.yml" in line
+    assert said() and "STREAMLIT_SERVER_ADDRESS" not in seen["env"] and not any("address" in x for x in seen["cmd"])
     assert said("--server.address=0.0.0.0") and said("--server.address", "192.0.2.1")
     assert not said("--server.address", "localhost") and not said("--server.address=127.0.0.1")
+    assert said("--server.port", "8799", "--", "--server.address=localhost")    # the app's, not Streamlit's: it listens everywhere
+    monkeypatch.setenv("YAMLBOARD_LOG_DIR", str(tmp_path / "logs"))
+    assert main(["run", str(folder), "--", "--server.address", "localhost"]) == 0   # Python takes a -- right after the folder away
+    assert "anyone who can reach" not in capsys.readouterr().err and seen["cmd"][-2:] == ["--server.address", "localhost"]
+    for here in ("[::1]", "::1", "localhost.", "LOCALHOST", "ip6-localhost"):
+        assert not said("--server.address", here), here
     monkeypatch.setenv("STREAMLIT_SERVER_ADDRESS", "localhost")
     assert not said()
     monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS")
@@ -320,9 +331,9 @@ def test_a_streamlit_option_value_is_not_the_folder(monkeypatch, tmp_path):
     assert seen["cmd"][-2:] == ["--server.port", "8600"] and seen["env"]["YAMLBOARD_REPORTS"] == str(EXAMPLES)
 
 
-def test_readers_get_the_viewer_toolbar_the_dev_app_keeps_its_own(monkeypatch, tmp_path):
+def test_no_page_has_the_deploy_button(monkeypatch, tmp_path):
     """The board is for readers: Streamlit's Deploy button and developer menu are hidden ("viewer"). A deployer's
-    variable or option wins, and the dev app, the report writer's tool, keeps Streamlit's default toolbar."""
+    variable or option wins. In the dev app too: *Deploy* would publish the page and its connection."""
     from yamlboard import cli
 
     seen = {}
@@ -333,7 +344,7 @@ def test_readers_get_the_viewer_toolbar_the_dev_app_keeps_its_own(monkeypatch, t
     assert main(["run", "--log-dir", str(tmp_path)]) == 0  # the empty board too
     assert seen["env"]["STREAMLIT_CLIENT_TOOLBAR_MODE"] == "viewer"
     assert main(["dev", "--log-dir", str(tmp_path)]) == 0
-    assert "STREAMLIT_CLIENT_TOOLBAR_MODE" not in seen["env"]
+    assert seen["env"]["STREAMLIT_CLIENT_TOOLBAR_MODE"] == "viewer"
 
     monkeypatch.setenv("STREAMLIT_CLIENT_TOOLBAR_MODE", "minimal")
     assert main(["run", str(EXAMPLES / "reports"), "--log-dir", str(tmp_path)]) == 0

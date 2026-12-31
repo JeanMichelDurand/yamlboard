@@ -8,7 +8,7 @@ description: "yamlboard export runs a report headless and writes a CSV, Excel or
 ```bash
 yamlboard export REPORT --reports DIR --format csv|xlsx|html -o PATH
                  [--view aggregate|detail] [-p NAME=VALUE]... [--rights NAME[,NAME]]
-                 [--datasources FILE] [--log-dir DIR] [--audit FILE]
+                 [--max-rows N] [--datasources FILE] [--log-dir DIR] [--audit FILE]
 yamlboard export --dashboard NAME --reports DIR --format html -o PATH
                  [--rights NAME[,NAME]] [--datasources FILE] [--log-dir DIR] [--audit FILE]
 ```
@@ -18,8 +18,8 @@ with every value bound, the parameters coerced and checked by the report's `rule
 `--reports`. `REPORT` is a report id of that folder, or a report file in it.
 
 - `--view aggregate` (default) is the view the report opens on (its `view:` block, with its filters and
-  `hide_partial`), one row per group. `--view detail` is the visible fields' rows, 10,000 at most, sorted by every
-  field so a cut file holds the same rows each run. Map, Graph and Gantt are not exported.
+  `hide_partial`), one row per group. `--view detail` is the visible fields' rows, 100,000 at most, sorted by every
+  field so a cut file holds the same rows each run. [`--max-rows`](#how-many-rows) changes that number. Map, Graph and Gantt are not exported.
 - A range parameter you leave out takes the period the board opens on (for example the last 7 days, ending now).
 - Excel files have one sheet named after the view, and timestamps as UTC without a zone. CSV timestamps are ISO 8601
   in UTC. The extension must match `--format` (`.csv`, `.xlsx`, `.html`).
@@ -38,6 +38,37 @@ with every value bound, the parameters coerced and checked by the report's `rule
   `yamlboard-export.log` of the [log directory](run-log.md); its lines name the report, the view and `reader=export`
   in their text. `yamlboard log` reads the board's log, so search the export log with `grep`.
   With `--log-dir -` the log goes to [standard output](run-log.md#in-a-container-standard-output-only), success included.
+
+## How many rows
+
+*Download* in the board's *Detail*, and `--view detail`, write every row that the parameters and the filters keep, up to 100,000. Of more,
+the file has the first ones: the board says so before the click (*CSV, first 100,000 rows*) and in the file's name
+(`orders-detail-first-100000.csv`), and the command exits with 3. *This page*, below, gives only the rows on screen.
+
+`--max-rows N`, on `run`, `dev` and `export`, or `YAMLBOARD_MAX_ROWS`, sets another number, 1,000,000 at most; any other value is refused at the start. The board builds a file in
+the memory all its readers share, and a browser gives up after 3 minutes. Measured on 15 columns, on 4 cores, without the time of the query:
+
+| Rows | CSV | Excel | Temporary disk of the Excel file |
+|---|---|---|---|
+| 10,000 | 0.7 s | 1.5 s | 7 MB |
+| 100,000 | 1.9 s, 72 MB of memory | 13 s, 13 MB | 74 MB |
+| 500,000 | 11 s, 233 MB | 57 s, 45 MB | 381 MB |
+
+The rows themselves come on top: 20 MB of memory for 100,000 of them there, more with long texts. An Excel sheet is written to the
+temporary folder (`TMPDIR`, else `/tmp`) before it is compressed, and removed at once: count about 0.8 GB for 1,000,000 such rows, twice
+that for two files. On [Kubernetes](kubernetes.md), `/tmp` is a volume of the pod: give it that room.
+
+The number in the menu can be as old as the [cache](cache.md). When the file has another one, the menu says so once the page is drawn again; when
+the rows have come to pass the limit meanwhile, there is no file, and the page counts them again.
+
+A board makes two of these files at a time, in each of its processes. The others wait, for 30 seconds at most, and are then told to try again. A
+browser tab has one at a time: a second click before the first file is there is refused at once.
+
+The reader's rights are checked again on the click. Not for *This page*: its rows are already on the screen, as a chart's numbers are.
+
+A file that is cut is sorted by every field, after the page's sort, so that it has the same rows each time. A column that the database cannot sort,
+such as `json` or `point` in PostgreSQL, is left out of that sort: rows that differ by it alone may then change from one file to the next. The menu
+says so once the page is drawn again, and the command beside its *cut at*.
 
 ## An HTML file
 
@@ -115,7 +146,7 @@ that cannot be read, with 1: the file of the last good run stays.
 | 0 | written |
 | 1 | the database failed (connection, SQL), or an unexpected error (the log has the trace) |
 | 2 | usage or configuration: unknown report or view, invalid parameter, broken report, datasources or `access.yml` |
-| 3 | written, but cut: more than 10,000 groups or rows, or 2,000 rows in an HTML file's table |
+| 3 | written, but cut: more than 10,000 groups, more rows than `--max-rows`, or 2,000 rows in an HTML file's table |
 | 4 | refused by the access rules |
 | 5 | the file could not be written, or not recorded in the [audit trail](audit-trail.md) |
 

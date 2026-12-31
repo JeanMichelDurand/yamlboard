@@ -37,7 +37,10 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
 - **Full screen** shows one view alone across the window.
 - **Advanced mode** adds the *Pivot* view, the *SQL* of each result with its run id, and *Auto-refresh*.
 - **Downloads.** CSV and JSON (dates as ISO-8601 UTC strings), Excel (real dates and numbers, in UTC); the report's
-  `formats` limits them. A text that a spreadsheet would run as a formula stays a text in Excel, and gets an
+  `formats` limits them. In *Detail*, the file has every row that the parameters and the filters keep, not the page alone, with the columns
+  shown and the page's sort, up to [100,000 rows](../how-to/export.md#how-many-rows): each choice says how many. *This page* gives those on screen. The rows are read on
+  the click. When they cannot be, the button says *Failed to generate file for download*, and the menu says why once the page is drawn
+  again. A text that a spreadsheet would run as a formula stays a text in Excel, and gets an
   apostrophe in front in CSV.
 - **Saved views.** *Save this view* writes the report's choices to a JSON file; *Open a saved view* applies one. A
   period is saved by name, so *Last 7 days* ends when the view is opened.
@@ -48,6 +51,8 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
 
 ## Operating it
 
+- **Rows of a file.** `--max-rows N` sets how many rows a download of *Detail* holds at most (default 100,000):
+  [how many rows](../how-to/export.md#how-many-rows).
 - **Cache.** A query result is reused for 600 s; `--cache-ttl SECONDS` changes it, `0` turns it off. A report or
   its datasource can set its own `cache:`, which wins over any value but `0` ([Cache query results](../how-to/cache.md)).
 - **Clock.** `--today 2026-08-17` (or `YAMLBOARD_TODAY`) sets the board's today for data that stops on a known day,
@@ -58,8 +63,7 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   it, light and dark ([Your logo and colours](../how-to/theme.md)). A `STREAMLIT_THEME_*` variable or a `--theme.*`
   option wins.
 - **Toolbar.** `yamlboard run` shows readers Streamlit's viewer toolbar, without the *Deploy* button and the developer
-  options. `STREAMLIT_CLIENT_TOOLBAR_MODE` or `--client.toolbarMode` overrides it. `yamlboard dev` keeps Streamlit's
-  default.
+  options. So does `yamlboard dev`. `STREAMLIT_CLIENT_TOOLBAR_MODE` or `--client.toolbarMode` overrides it.
 - **Usage statistics.** `yamlboard run` and `yamlboard dev` turn Streamlit's usage statistics off.
   `STREAMLIT_BROWSER_GATHER_USAGE_STATS=true` or `--browser.gatherUsageStats=true` turns them on.
 - **Garbage collection.** Streamlit collects the memory of the whole process after each click, and every other reader waits.
@@ -67,5 +71,6 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   `STREAMLIT_RUNNER_POST_SCRIPT_GC=true` or Streamlit's `config.toml` turns it on again. Try it if the memory of a board with
   very large results grows.
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back to the server.
-- **Connect with a read-only account.** yamlboard rolls back every statement, except on ClickHouse and Trino, which commit each one.
-  The report SQL comes from the YAML file and runs as written.
+- **Connect with a read-only account.** The report SQL comes from the YAML file and runs as written. yamlboard opens a transaction and rolls
+  it back, except on ClickHouse and Trino, but only the account's rights protect the data. On DuckDB, SQL can also
+  [read and write files](../how-to/duckdb.md#what-the-sql-can-reach) of the server.

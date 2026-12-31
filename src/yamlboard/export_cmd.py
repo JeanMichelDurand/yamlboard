@@ -9,7 +9,7 @@ Exit codes, for a scheduler:
   0  written
   1  the database failed (connection, SQL)
   2  usage or configuration: unknown report or view, invalid parameters, a broken report, datasources or access.yml
-  3  written, but cut: more than ``query.MAX_GROUPS`` groups, ``query.MAX_PAGE`` rows, or ``html_report.MAX_ROWS``
+  3  written, but cut: more than ``query.MAX_GROUPS`` groups, ``export.max_rows()`` rows, or ``html_report.MAX_ROWS``
      rows in an HTML file's table
   4  refused by the access rules
   5  the output file, or the audit trail (``--audit``) once the export has run, could not be written
@@ -18,6 +18,7 @@ Exit codes, for a scheduler:
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 import sys
@@ -42,7 +43,7 @@ from yamlboard import (
     theme,
 )
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, run
+from yamlboard.engine import DB_ERRORS, SourceSetupError, Workspace, columns_for, dialect_of, error_text, every_row, run
 from yamlboard.i18n import language, mailed, spoken
 from yamlboard.schema import Report, ReportError, load_report
 from yamlboard.sources import engine_at
@@ -164,14 +165,14 @@ def _page(report: Report, engine, params: dict, cmap: dict, url: Any) -> tuple[p
 
 
 def _detail(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFrame, bool]:
-    """The visible fields' rows, one page of ``MAX_PAGE``, in the SQL's order of fields."""
-    dialect = dialect_of(engine)
-    total = int(run(engine, q.count(report, dialect, params, columns_map=cmap))["n"].iloc[0])
-    # Every field in the sort, so a cut file holds the same rows on each run, not whichever the database returns.
-    order = [(name, False) for name in report.field_map]
-    df = run(engine, q.detail(report, dialect, params, limit=q.MAX_PAGE, columns_map=cmap, order=order))
-    shown = [f.name for f in report.field_map.values() if f.visible and f.name in df.columns]
-    return df[shown or list(df.columns)], total > q.MAX_PAGE
+    """The visible fields' rows, ``export.max_rows()`` at most, in the SQL's order of fields: the file of the board's Detail.
+    Its ``attrs["unsorted"]``: the fields that the database cannot sort."""
+    shown = [f.name for f in report.field_map.values() if f.visible]
+    most = export.max_rows()
+    df, unsorted = every_row(functools.partial(run, engine), q.EveryRow(
+        report, dialect_of(engine), params, most=most, columns=shown, settled=True, columns_map=cmap), str(engine.url))
+    df.attrs["unsorted"] = unsorted
+    return df.head(most), len(df) > most
 
 
 def write(df: pd.DataFrame | None, fmt: str, path: Path, sheet: str, page: html_file.Page | None = None,
@@ -265,8 +266,10 @@ def export_report(folder: str, name: str, *, view: str, fmt: str, out: str, para
     if truncated:
         if page:
             return TRUNCATED, f"yamlboard export: wrote {out}, cut: the file says where"
-        limit = q.MAX_GROUPS if view == "aggregate" else q.MAX_PAGE
-        return TRUNCATED, f"yamlboard export: wrote {out}, cut at {limit:,} {'groups' if view == 'aggregate' else 'rows'}"
+        limit = q.MAX_GROUPS if view == "aggregate" else export.max_rows()
+        loose = ", ".join(df.attrs.get("unsorted", ()))
+        return TRUNCATED, (f"yamlboard export: wrote {out}, cut at {limit:,} {'groups' if view == 'aggregate' else 'rows'}" +
+                           (f"; the database cannot sort {loose}: another run may keep other rows" if loose else ""))
     return OK, ""
 
 

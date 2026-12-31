@@ -335,7 +335,7 @@ def planned(report: Report, plan: Plan, params: Mapping[str, Any], got: Read, li
 def about(report: Report, plan: Plan, params: Mapping[str, Any], read: float | None) -> str:
     """A dashboard's chart: what it shows, its parameters and filters, and when it was read."""
     said = [value if what == tr("Filter") else f"{what}: {value}" for what, value in context(report, params, plan.filters)]
-    return " · ".join(x for x in (dashboards.chart_title(plan, report), *said, read_at(report, read)) if x)
+    return " · ".join(x for x in (dashboards.chart_title(plan, report), *said, *dashboards.not_applied(plan), read_at(report, read)) if x)
 
 
 # --- the page -----------------------------------------------------------------

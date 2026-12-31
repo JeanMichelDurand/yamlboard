@@ -116,11 +116,13 @@ def each(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[Any
         return Panel(title, note=tr("This chart cannot be shown."), failed=True)
     opened = False
     try:
-        plan = dashboards.plan(cell, report, cell.settings.over(d.settings), d.variables, colors)
+        titles = dashboards.filter_titles(r for c in d.cells if (r := ws.reports.get(c.report or "")) and r.active)
+        plan = dashboards.plan(cell, report, cell.settings.over(d.settings), d.variables, colors, titles)
         params = q.coerce_parameters(report, plan.raw_params, values)
         plan = dashboards.with_grains(plan, report, params)
         about = " · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *(
-            dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map)) if x)
+            dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map),
+            *dashboards.not_applied(plan)) if x)
         if plan.mode != "Chart":
             return Panel(title, about, note=only_there(plan.mode))
         with logs.context(report=report.id, view="Dashboard", dashboard=d.label):

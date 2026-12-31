@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
+import math
+import os
 import re
 import sys
 from collections.abc import Iterable, Mapping
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 from yamlboard import times
 from yamlboard.i18n import mark
+from yamlboard.names import MAX_ROWS_VAR, MOST_ROWS
 from yamlboard.schema import FieldDef, FieldType, Grain
 
 FORMATS = ("CSV", "JSON", "XLSX", "HTML")
@@ -62,19 +71,70 @@ def _csv_safe(df: pd.DataFrame) -> pd.DataFrame:
     return out.set_axis([csv_text(c) for c in df.columns], axis=1)
 
 
+MAX_ROWS = 100_000  # of the Detail's download and of `yamlboard export --view detail`, unless the board says otherwise
+
+
+def max_rows() -> int:
+    """The rows a file of a report's rows holds at most. The file is built in the memory every reader shares, on a click that
+    Streamlit's page waits for 180 s at most. For 15 columns, on CPython 3.13 on 4 cores (2026-12-30), beside the result itself:
+    100,000 rows take 1.9 s and 72 MB as CSV, 13 s and 13 MB as Excel; 500,000 rows 11 s and 233 MB, 57 s and 45 MB."""
+    given = os.environ.get(MAX_ROWS_VAR, "").strip()
+    return min(max(int(given), 1), MOST_ROWS) if given.isdecimal() else MAX_ROWS
+
+
+_XLSX_ROWS = 5_000  # turned into Python values at a time
+
+
 def to_xlsx(df: pd.DataFrame, sheet: str = "data") -> bytes:
     """One sheet, no index. Timestamps are written as UTC without a zone: Excel cells have none. A text that starts
-    with ``=`` stays a text: openpyxl would write a formula, which Excel runs."""
-    naive = {name: col.dt.tz_convert("UTC").dt.tz_localize(None)
-             for name, col in df.items() if isinstance(col.dtype, pd.DatetimeTZDtype)}
+    with ``=`` stays a text: openpyxl would write a formula, which Excel runs. The rows are written as they are made: a sheet
+    held whole takes 655 MB for 100,000 rows of 15 columns, and this 13 (2026-12-30)."""
+    book = Workbook(write_only=True)
+    page = book.create_sheet(sheet[:31])
+
+    def cell(value: Any) -> Any:
+        """``value`` as openpyxl takes it: itself, or a cell when it needs a format."""
+        if isinstance(value, str):
+            value = ILLEGAL_CHARACTERS_RE.sub("", value)  # a control character, which Excel's files cannot hold
+            if not value.isascii():
+                value.encode("utf-8")  # half a character fails here: without lxml, openpyxl writes a file that does not open
+            if not value.startswith("="):
+                return value
+            made = WriteOnlyCell(page, value)
+            made.data_type, made.quotePrefix = "s", True  # still a text once someone edits the cell
+            return made
+        if value is None or isinstance(value, bool | int | Decimal):
+            return value if not isinstance(value, Decimal) or value.is_finite() else None if value.is_nan() else str(value).lower()
+        if isinstance(value, float):
+            return value if math.isfinite(value) else None if math.isnan(value) else "inf" if value > 0 else "-inf"
+        if value is pd.NaT or value is pd.NA:
+            return None
+        if isinstance(value, datetime | date | timedelta):
+            kind = "YYYY-MM-DD HH:MM:SS" if isinstance(value, datetime) else "YYYY-MM-DD" if isinstance(value, date) else "0"
+            made = WriteOnlyCell(page, value.total_seconds() / 86400 if isinstance(value, timedelta) else value)
+            made.number_format = kind
+            return made
+        return cell(value.item() if hasattr(value, "item") and getattr(value, "ndim", 0) == 0 else str(value))
+
     buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        (df.assign(**naive) if naive else df).to_excel(writer, sheet_name=sheet[:31], index=False)
-        for row in writer.sheets[sheet[:31]].iter_rows():
-            for cell in row:
-                if cell.data_type == "f":
-                    cell.data_type = "s"
-                    cell.quotePrefix = True  # still a text once someone edits the cell
+    try:
+        page.append([cell(str(c)) for c in df.columns])
+        for start in range(0, len(df), _XLSX_ROWS):
+            rows = df.iloc[start:start + _XLSX_ROWS]
+            columns = []
+            for i, dtype in enumerate(rows.dtypes):
+                col = rows.iloc[:, i]
+                if isinstance(dtype, pd.DatetimeTZDtype):
+                    col = col.dt.tz_convert("UTC").dt.tz_localize(None)
+                columns.append([cell(v) for v in col.tolist()])
+            for row in zip(*columns, strict=True):
+                page.append(row)
+        book.save(buf)
+    except BaseException:  # openpyxl keeps the sheet, in the temporary folder, until the process ends: a full disk would stay so
+        if (sheet_file := getattr(page._writer, "out", None)) and os.path.exists(sheet_file):
+            with contextlib.suppress(OSError):
+                page._writer.cleanup()
+        raise
     return buf.getvalue()
 
 

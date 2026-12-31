@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.15.0 (2026-12-31)
 
 ### Added
 - **Compare a migrated report with the one it replaces.** `yamlboard compare REPORT OLD` puts a report beside the old tool's CSV or
@@ -13,15 +13,26 @@
 - **The way to the rows.** When *Detail* is under a chart, a link beside the views, *See the rows*, goes to it.
 - **The missing driver, named.** A connection to a database whose driver is not installed says which extra to install, such as
   `pip install "yamlboard[postgres]"`. The quickstart lists the extra of each database.
-
 - **Yesterday, This month, This year.** Three more periods, in reports, filters and dashboards, by the board's time zone:
   `yesterday`, `this_month` and `this_year`. They are whole: *This month* runs to its last day, and a KPI card compares it with the same
   part of the month before. What a report opens on does not change. See `docs/concepts/board.md`.
-- **A filter changed in its place.** *Edit*, beside *Remove* in *Filters*, opens a filter on its values; *Apply* keeps them. It had to be
+- **A filter changed in its place.** *Edit*, beside *Remove* in *Filters*, opens a filter on its values; *Apply* keeps them, and a bound you do
+  not touch stays as it was, its time of day too. It had to be
   removed and added again.
+- `--max-rows N`, or `YAMLBOARD_MAX_ROWS`, on `run`, `dev` and `export`: the most rows in a file of a report's rows. 100,000 by
+  default, 1,000,000 at most. See `docs/how-to/export.md`.
+- **Answers in JSON.** `validate`, `check` and `test` take `--format json`: one document with, for each problem, the file, the line, the
+  key and what that key takes, so that a program or an AI assistant can correct the file. It holds no value of the data and no secret. Without it,
+  they answer in sentences, as before. See `docs/reference/answer-json.md`.
+- **An MCP server for whoever writes the reports.** `yamlboard mcp DIR` gives an AI assistant tools to list the reports, read the keys of a report
+  file and check a draft. It returns no rows, stays in the folder and opens no port. It uses no database, unless you start it with `--database`:
+  it can then run a saved report. Needs `pip install "yamlboard[mcp]"`. Claude Code connects to it; no other assistant was tried. See
+  `docs/how-to/mcp.md`.
+- The instructions for AI assistants (`yamlboard assistant`) use both. Run the command again to update yours.
 
 ### Changed
-- The period `last_year` is called *Last 12 months*, which is what it has always been. Its key and its results are the same.
+- Three periods have a name that says what they have always been, beside the new ones: `last_year` is *Last 12 months*, `last_month` is
+  *One month to today* and `last_day` is *Since yesterday*. Their keys and their results are the same.
 - A period says which dates it covers: beside its name in the filters and under a dashboard's charts, and in the box where a filter's
   period is picked.
 - `yamlboard run FOLDER` says at start who can open the board, when it has no `access.yml` and is not limited to this machine. The
@@ -29,6 +40,17 @@
 - After a connection that fails, the dev app's sidebar shows one message: the reason, and what the pages still use.
 - A report's error no longer starts with "Value error,". `yamlboard check` prints a database's error once, and `check` and `test` leave out
   SQLAlchemy's link.
+- On a chart, Streamlit's own table and its CSV, whose columns were named `__measure` and `__value`, are gone: ours is behind the *Table* icon.
+  On the Reports page, so is its second *Full screen*. The PNG stays.
+- The detail and the *Table* of a chart show a time to the second, without `+00:00`. Files keep the exact value.
+- In the dev app, *Draft the YAML* is beside *Run*, and runs the query when it has to. Streamlit's viewer toolbar takes the place of
+  its developer one: *Deploy*, *Rerun* and *Clear cache* are gone. `STREAMLIT_CLIENT_TOOLBAR_MODE=developer` brings them back.
+- A board without a `theme.yml`, started with `STREAMLIT_THEME_BASE=dark` or `--theme.base=dark`, looks different: it is dark, charts included. It
+  stayed light, with the links of a dark page. A board that also sets its background keeps its colours.
+- An empty filter of a dashboard that no chart's report allows any more is not shown to readers. The editor says why.
+- **A report must be one query.** `yamlboard check` and `yamlboard test` exit 1 for a report whose SQL holds several statements or closes a
+  parenthesis that it did not open, and do not run it. A `;` at the end is still accepted. Where the settings of the database decide how the
+  SQL is read, as with a quote after a backslash, they warn. The board does not change. See `docs/how-to/ci.md`.
 
 ### Fixed
 - `yamlboard import redash` drafts a report that opens on the dates saved with a date range. It opened on the last 7 days, and `check` and
@@ -36,6 +58,21 @@
 - *Save* in the dev app makes the folder of the file when it is not there, inside the directory the app was started in. It
   failed with "No such file or directory".
 - `yamlboard --help` no longer shows raw backquotes.
+- A dashboard's address always has its name: `/dashboard` alone opened another one, once one came first in the list.
+- A dashboard's chart that cannot take one of its filters says so under its title, *Dashboard filter not applied: Region*, and so does one that cannot
+  take the period. Emails and HTML files say it too.
+- A dashboard's period is no longer refused by, or put on, a date field with `exclude: true`.
+- On a board that does not write files, the editor of a dashboard says on the page that there is no *Save*, and what to do.
+- Where a required key is missing, the board and `validate` name the misspelt one: *unknown key titel: did you mean title?* It took `--strict`.
+- **A download of the *Detail* had the page alone, 50 rows by default, without saying so.** It has every row that the parameters and
+  the filters keep, with the columns shown and the page's sort, up to 100,000. Each choice says how many before the click: *CSV, 12,340 rows*;
+  a cut file is *CSV, first 100,000 rows*, and its name ends in `-first-100000`. *This page* is still there, as a second choice. The rows are read on the click, with the reader's rights of that moment.
+- `yamlboard export --view detail` stops at 100,000 rows, not 10,000. A larger result is still cut, with exit code 3.
+- `yamlboard export --view detail` failed on a report with a column that the database cannot sort, such as PostgreSQL's `json`. It is left out
+  of the sort, and a file that is cut says so.
+- An Excel file takes far less memory to build: 13 MB for 100,000 rows of 15 columns, not 655, and 74 MB of the temporary folder meanwhile. A control character in a text, which an Excel
+  file cannot hold, is left out: it made the download fail.
+- *Filters* opened with the keyboard takes the focus: it was 26 times *Tab* away.
 
 ## 1.14.0 (2026-12-31)
 

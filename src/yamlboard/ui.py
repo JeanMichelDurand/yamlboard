@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import weakref
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 import streamlit as st
 
@@ -23,10 +23,20 @@ NO_CSV_BUTTON = """<style>
 </style>"""
 
 
+# Beside our own *Full screen*, which leaves the title and the downloads around the chart.
+NO_FULL_SCREEN = """<style>
+[data-testid="stElementToolbarButton"]:has(button[aria-label="Fullscreen"]),
+.modebar-btn[data-title="Fullscreen"] { display: none !important; }
+</style>"""
+
+
 # A button that shows an icon alone still has a name: Streamlit reads out the icon's own ("filter_alt icon", 1.64.0) and
 # a tooltip is no name. ``icon`` writes the name after it in italics, which no other button uses, and this hides it from
 # the eye only; without the rule, the name shows.
+# Streamlit's own table of a Vega-Lite chart, and its CSV, have the columns the chart is drawn with (``__measure``): ours is behind
+# the *Table* icon. Its other buttons stay: the PNG, the specification, and the full screen of a dashboard's chart.
 NAME_CSS = """<style>
+[data-testid="stElementToolbarButton"]:has(button[aria-label="Show data"]) { display: none; }
 button [data-testid="stMarkdownContainer"] p > em { position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
 .yb-table { max-height: 24rem; overflow: auto; }
@@ -51,6 +61,8 @@ class _File:
     ``on_click``, it keeps neither the session nor the result's rows."""
 
     build: Callable[[], Any]
+    failed: str = ""  # why its last click gave no file
+    note: str = ""  # or what to know of the one it gave
 
     def on_click(self) -> Callable[[], Any]:
         held = weakref.ref(self)
@@ -58,9 +70,37 @@ class _File:
         def content() -> Any:
             if (file := held()) is None:
                 raise RuntimeError("this download's session has ended")
-            return file.build()
+            file.failed = file.note = ""
+            try:
+                made = file.build()
+                if isinstance(made, Noted):
+                    made, file.note = made.content, made.note
+                file.failed = ""  # a second click's, refused meanwhile
+                return made
+            except NoFile as e:
+                file.failed = str(e)
+                raise
 
         return content
+
+
+class NoFile(Exception):
+    """A download that cannot be built, and why, for its reader. Streamlit (1.61 to 1.69) shows ``Failed to generate file for
+    download`` under the button for 5 s, whatever is raised: the page says the reason when it is drawn again (``failure``)."""
+
+
+class Noted(NamedTuple):
+    """A download's file, and what its reader is to know of it: said as ``NoFile``'s reason is."""
+
+    content: Any
+    note: str
+
+
+def last_click(shown: str, name: str) -> tuple[str, str]:
+    """Why the last click on the download ``name`` of ``shown`` gave no file, and what to know of the one it gave; empty: nothing."""
+    of, files = st.session_state.get(FILES, ("", {}))
+    said = [(f.failed, f.note) for f in files.get(name, ()) if f.failed or f.note]
+    return said[0] if said and of == shown else ("", "")
 
 
 def on_click(shown: str, name: str, build: Callable[[], Any]) -> Callable[[], Any]:
@@ -101,6 +141,24 @@ export default function (component) {
   return () => watch.removeEventListener("transitionend", told)
 }
 """
+
+
+# Streamlit draws an open popover at the end of the page: from its button, the keyboard went through all that follows (26 times
+# Tab on a report's filters, 1.64.0). Escape brings the focus back to the button by itself. Opened with a mouse, nothing moves.
+ENTER_JS = """
+export default function (component) {
+  const opened = document.activeElement
+  const root = component.parentElement.getRootNode()
+  const body = (root.host ?? component.parentElement).closest('[data-testid="stPopoverBody"]')
+  if (body && opened?.matches('[data-testid="stPopoverButton"]:focus-visible'))
+    body.querySelector('input:not([disabled]), button:not([disabled]), textarea:not([disabled])')?.focus()
+}
+"""
+
+
+def enter_by_keyboard(key: str) -> None:
+    """In a popover: bring the focus into it when it was opened with the keyboard."""
+    st.components.v2.component("yamlboard_enter", js=ENTER_JS)(key=key, height=0)
 
 
 SPEAK_JS = """

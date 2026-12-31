@@ -133,6 +133,21 @@ An assistant that cannot run commands cannot know that its files load. Do not tr
 
 Give the errors back to the assistant: they say what to change.
 
+## How the assistant corrects itself
+
+- **In JSON.** With `--format json`, `validate`, `check` and `test` name the file, the line, the key and what is allowed there. The
+  instructions tell the assistant to use it: it corrects its draft without guessing. [What the JSON holds](../reference/answer-json.md): no value
+  of your data, no secret.
+- **With tools.** `yamlboard mcp` gives the same checks as tools, to an assistant that supports MCP servers: it lists the reports, reads
+  the keys of a report file and checks a draft before it saves it. It runs a report on your database only if you allow it. [Set it up](mcp.md).
+
+```bash
+pip install "yamlboard[mcp]"
+claude mcp add yamlboard -- yamlboard mcp reports      # Claude Code; the page has the file that other assistants read
+```
+
+Neither is needed: with the instructions alone, an assistant that has a shell reads the usual output.
+
 ## What to look at yourself
 
 The checks find a file that does not load. They do not find a wrong figure. Before you share a report:
@@ -146,4 +161,5 @@ The instructions tell the assistant to ask you when a definition is unclear, to 
 to leave commits to you. They are instructions, not a barrier: what protects your data is a **read-only database account**, and what your
 assistant is allowed to run.
 
-An assistant sends what it reads to its provider: your SQL, and rows when it runs a query. Follow your company's rules on that.
+An assistant sends what it reads to its provider: your SQL, and rows when it runs a query. The JSON and the MCP server hold no rows, but an
+assistant with a shell can still run a query of its own, and one that can run its own queries through the MCP server learns whether they run. Follow your company's rules on that.

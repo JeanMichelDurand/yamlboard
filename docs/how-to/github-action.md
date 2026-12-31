@@ -11,7 +11,7 @@ is a composite action: it runs on your runner, so `check` reaches the databases 
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: JeanMichelDurand/yamlboard@v1.14.0
+- uses: JeanMichelDurand/yamlboard@v1.15.0
   with:
     reports: reports
     extras: postgres,auth
@@ -47,7 +47,8 @@ Inputs are plain text, not shell: to pass a computed date, write it to `$GITHUB_
 `datasources.yml` reads the password from `${VAR}`; set `VAR` from a secret in the job's `env:`, and the action's
 steps see it. The job runs the pull request's own SQL with that password, so give it a **read-only login** and a
 protected environment with required reviewers, as [Check reports in CI](ci.md#check-on-a-staging-database) explains.
-Pull requests from forks get no secret: use `check: "false"` for them.
+Pull requests from forks get no secret: use `check: "false"` for them, also when the datasource needs no password
+([why](ci.md#pull-requests-from-people-you-do-not-trust)).
 
 ## Your own annotations
 

@@ -231,15 +231,14 @@ report pack is built first, because it is part of the proof:
 
 ## 1.15: work with an AI assistant
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| `validate`, `check` and `test` can answer in JSON: file, line, what is wrong, what is allowed there | An assistant corrects its own draft instead of guessing from a sentence | P1 | S |
-| Compare a migrated report with the one it replaces: same totals, same rows, or the list of differences | Nobody turns off the old tool on trust, whoever wrote the new report | P1 | M |
-| MCP server for authors, `yamlboard mcp`: list the reports, read the schema of a file, check a draft | Assistants use yamlboard as a tool, with no command line | P1 | L |
-| Migration instructions for Power BI, Tableau, Superset and in-house Dash or Streamlit apps | The importer of 1.13 covers Metabase and Redash only | P2 | M |
-| The same tasks given to several assistants before a release: install, report, dashboard, migration | Shows whether the instructions work, not only whether they are correct | P2 | M |
-| Draft a report from a question with an AI model and your own key, in the dev app | For people without an assistant in their editor | P2 | L |
-| Questions about the data through MCP, with the rights of the person who asks | An assistant answers from reviewed reports instead of writing its own SQL | P3 | L |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| `validate`, `check` and `test` can answer in JSON: file, line, what is wrong, what is allowed there | An assistant corrects its own draft instead of guessing from a sentence | P1 | S | Merged |
+| Compare a migrated report with the one it replaces: same totals, same rows, or the list of differences | Nobody turns off the old tool on trust, whoever wrote the new report | P1 | M | Merged; not tried on a real export of an old tool |
+| MCP server for authors, `yamlboard mcp`: list the reports, read the schema of a file, check a draft | Assistants use yamlboard as a tool, with no command line | P1 | L | Merged; no assistant has done a real task with it yet |
+| Migration instructions for Power BI, Tableau, Superset and in-house Dash or Streamlit apps | The importer of 1.13 covers Metabase and Redash only | P2 | M | Merged; not followed on a real migration |
+| Download every row of the *Detail*, not only the page on the screen | The file held only the page on the screen | P1 | M | Merged; 100,000 rows by default, 1,000,000 at most |
+| What a newcomer stumbles on, from the installation to a dashboard: the missing driver named, *Yesterday*, *This month* and *This year*, a filter changed in its place, a filter a chart cannot take said under it | A walk through 1.14.0 as a new user found 25 points | P1 | M | Merged for the most part; the rest is in 1.16 |
 
 - yamlboard works without AI, and calls no model unless you set one up with your own key.
 - The MCP server for authors returns no rows. Reading data through it is a separate feature, which is built only if it keeps each
@@ -255,6 +254,7 @@ report pack is built first, because it is part of the proof:
 | Deploy reports and dashboards with the GitHub Action: once a change is merged, they are checked, then copied to object storage (S3, Azure, Google Cloud) or to a database you already have | Reports as code, deployed like code, with nothing to do by hand | P1 | L |
 | The board reads its reports from that object storage or database, and takes a new version without a restart | Many servers can reach neither Git nor a shared folder | P1 | L |
 | Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection its page uses; from the board, the file is still written by hand | P1 | M |
+| A dashboard's filters in its address, and its pages used with the keyboard alone | A link opens what its sender saw | P2 | M |
 | First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What can stop a newcomer | P1 | M |
 | On a pull request, a comment with what changes: SQL, fields, and figures before and after | The reviewer sees the effect, not only the text | P2 | M |
 | History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S |
@@ -276,6 +276,9 @@ report pack is built first, because it is part of the proof:
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
+| The same tasks given to several assistants before a release: install, report, dashboard, migration | Shows whether the instructions work, not only whether they are correct | P2 | M |
+| Draft a report from a question with an AI model and your own key, in the dev app | For people without an assistant in their editor | P2 | L |
+| Questions about the data through MCP, with the rights of the person who asks | An assistant answers from reviewed reports instead of writing its own SQL | P3 | L |
 | Streamlit in Snowflake | Not possible today, for the reasons its [guide](docs/how-to/snowflake-services.md) gives | P3 | L |
 | Snowflake Native App | One install from Snowflake, after Streamlit in Snowflake. Custom components are not supported there, so with fewer features | P3 | L |
 | macOS executable and Homebrew package | On hold: the build times out. The PyPI package is the way to install on macOS | P3 | M |

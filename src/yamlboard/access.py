@@ -59,6 +59,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from yamlboard import yaml_text
 from yamlboard.i18n import mark
 from yamlboard.names import ACCESS_FILE, ACCESS_FILES
+from yamlboard.said import reasons, under
 from yamlboard.store import Profile
 
 BUILTIN_VALUES = ("email",)  # reader values every signed-in reader has, from the identity alone
@@ -402,5 +403,5 @@ def load(folder: str | Path | None) -> Access | None:
     except (OSError, UnicodeDecodeError) as e:
         raise AccessError(f"{path}: cannot be read: {yaml_text.unread(e)}") from None
     except ValidationError as e:
-        why = yaml_text.refused(e)
-    raise AccessError(f"{path}: {why}")  # out of the except: pydantic's error holds the values
+        why = reasons(e)
+    raise AccessError(under(f"{path}: ", why))  # out of the except: pydantic's error holds the values

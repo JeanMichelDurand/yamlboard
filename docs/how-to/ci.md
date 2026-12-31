@@ -45,7 +45,7 @@ error  dashboards/overview.json: chart 1 (sales): sales: row 'product' is not al
 
 The messages on dashboards name fields, never the values of a filter: they can be customers, and a CI log is read widely.
 
-It needs no database. Without `--strict`, `validate` does what it always did.
+It needs no database. Without `--strict`, `validate` names a misspelt key only when a required one is missing.
 
 ## check: on a staging database
 
@@ -67,11 +67,31 @@ parameter given neither keeps its `default`; a required one without a default fa
 add in the message, and so does a `REPORT_ID:NAME` the report does not declare. A report that binds a reader's values
 runs as a reader with none (`IN (NULL)`, no rows), but its SQL and columns are checked. The exit code is 1 when any report fails.
 
-Every statement is rolled back, as on the board, except on ClickHouse and Trino, which commit each one: give CI a **read-only login**
-in any case. The password comes
+**A report must be one query.** `check` and `test` refuse, without running it, SQL that holds several statements or closes a parenthesis
+that it did not open. A `;` at the end is accepted. They only warn when the settings of the database decide how the SQL is read, as with a
+quote after a backslash.
+
+yamlboard runs the query inside a transaction that it rolls back. That undoes what the query itself changed, on the databases that have
+transactions (not ClickHouse or Trino). It does not undo what a function writes outside the transaction (a sequence, a file, a remote call),
+and it does not make the account read-only: give CI a **read-only login** in any case. The password comes
 from a CI secret through `${VAR}` in `datasources.yml`, and the job runs the pull request's own code with it: the
 GitHub template asks for required reviewers on its `staging` environment, the GitLab one for a protected variable. The
 runner must reach the staging database: in practice a runner inside its network.
+
+### Pull requests from people you do not trust
+
+`check` and `test` run the SQL of the pull request, so treat them as you treat its code. On DuckDB that SQL can also read and write the
+files of the runner, and it needs no password for that.
+
+- Run only `validate` on them, `--strict` if you like: it runs no SQL.
+- Run `check` and `test` once a maintainer has read the change, or after the merge.
+- Do not run them on a runner of your own network, nor in a job that holds a secret. On GitHub, do not use `pull_request_target` to give a
+  fork's pull request your secrets.
+
+## In JSON, for a program
+
+`--format json`, on `validate`, `check` and `test`, prints one JSON document in place of the lines: each problem with its file, its line, the
+key it is about and what that key takes. It holds no value of the data and no secret: [what it holds](../reference/answer-json.md).
 
 ## Templates
 

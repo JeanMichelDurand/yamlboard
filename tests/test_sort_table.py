@@ -1,7 +1,10 @@
 """The detail's table: the sort a header click gives, and the cells it shows."""
 
+from datetime import date, datetime
+
 import pandas as pd
 
+from yamlboard import times
 from yamlboard.sort_table import CSS, cells, next_order
 
 
@@ -34,6 +37,15 @@ def test_cells_show_empty_values_as_none():
                        "s": ["x", None, "z"]})
     assert cells(df) == [["1", "2026-03-01 00:00:00", "x"], [None, None, None],
                          ["2.5", "2026-03-02 10:00:00", "z"]]
+
+
+def test_a_time_is_to_the_second():
+    """It had its microseconds and +00:00. The offset stays where the board has a time zone: an autumn's hour comes twice."""
+    at = pd.Series(pd.to_datetime(["2026-10-25 01:30:07.123456"], utc=True))
+    shown = {zone: cells(pd.DataFrame({"t": times.on_clock(at, zone)}))[0][0] for zone in (None, "Etc/UTC", "Europe/Paris", "Europe/London")}
+    assert shown == {None: "2026-10-25 01:30:07", "Etc/UTC": "2026-10-25 01:30:07", "Europe/Paris": "2026-10-25 02:30:07+01:00", "Europe/London": "2026-10-25 01:30:07+00:00"}
+    far = datetime(9999, 12, 31, 23, 59, 59, 999999)
+    assert cells(pd.DataFrame({"t": pd.Series([far, date(2026, 3, 1)], dtype=object)})) == [["9999-12-31 23:59:59"], ["2026-03-01"]]
 
 
 def test_numbers_read_with_two_decimals_and_spaced_thousands_by_default():

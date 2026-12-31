@@ -1,7 +1,7 @@
 """``yamlboard run`` and ``dev`` wait for the app they started, for as long as it runs: what they load by then stays in memory
 beside each board. Named by module, not by megabytes: a number would change with each machine.
 
-``run --edit``, a server address and a storage load more, which their checks need: Streamlit's own reading of its options and
+``run --edit``, the address of ``dev`` and a storage load more, which their checks need: Streamlit's own reading of its options and
 of its file, the database."""
 
 import json
@@ -67,7 +67,30 @@ def test_an_address_is_read_wherever_it_is_given(monkeypatch, args, variable, ad
     monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS", raising=False)
     if variable:
         monkeypatch.setenv("STREAMLIT_SERVER_ADDRESS", variable)
-    assert cli._address(args) == address
+    assert cli._address(args) == cli._named_address(args) == address
+
+
+@pytest.mark.parametrize("args", [
+    ["--server.address", "a", "--server.address=b"], ["--server.address=b", "--server.address", "a"], ["--browser.serverAddress", "x"],
+    ["--browser.serverAddress=x", "--server.address=a"], ["--server.port", "8600", "--server.address", "a", "--theme.base=dark"],
+    ["--server.address="], ["--server.port", "8799", "--", "--server.address=localhost"],
+    ["--server.address", "a", "--", "--server.address=b"]])
+def test_the_address_read_without_streamlit_is_the_one_it_reads(monkeypatch, args):
+    from yamlboard import cli
+
+    for variable in (None, "", "192.0.2.1"):
+        monkeypatch.delenv("STREAMLIT_SERVER_ADDRESS", raising=False)
+        if variable is not None:
+            monkeypatch.setenv("STREAMLIT_SERVER_ADDRESS", variable)
+        assert (cli._named_address(args) or None) == (cli._address(args) or None), variable
+
+
+@pytest.mark.parametrize("how", ["option", "variable"])
+def test_a_board_told_where_to_listen_does_not_keep_streamlit(tmp_path, monkeypatch, how):
+    """As the container image starts it: the line on who can open the board read the address with Streamlit, 43 MB more."""
+    if how == "variable":
+        monkeypatch.setenv("STREAMLIT_SERVER_ADDRESS", "0.0.0.0")
+    assert not {*HEAVY} & {*loaded(tmp_path, "run", str(tmp_path), *(["--server.address=0.0.0.0"] if how == "option" else []))}
 
 
 def test_the_databases_offered_are_those_of_the_dialects():

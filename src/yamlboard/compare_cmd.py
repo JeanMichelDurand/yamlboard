@@ -53,8 +53,11 @@ MAX_ROWS = 200_000
 
 _KINDS = {FieldType.INTEGER: Kind.NUMBER, FieldType.NUMBER: Kind.NUMBER, FieldType.DATE: Kind.DAY,
           FieldType.TIMESTAMP: Kind.INSTANT, FieldType.BOOLEAN: Kind.BOOLEAN, FieldType.STRING: Kind.TEXT}
-# A row limit in a SQL, its texts, comments and quoted names aside. One inside a view it reads is not seen.
-_LIMIT = re.compile(r"\b(?:limit\b|top\s*\(?\s*[\d:]|fetch\s+(?:first|next)\b|rownum\b|tablesample\b|using\s+sample\b)", re.IGNORECASE)
+# A row limit in a SQL, its texts, comments and quoted names aside; not a column (`c.limit`), nor `limit all`, which is none. One
+# inside a view it reads is not seen, nor a row number that is compared (`row_number() ... <= 10`): the page says both.
+_COUNT = r"(?:[\d.?@$]|:(?!:))"  # a number or a parameter, as databases write them, not a cast (`top::int`)
+_LIMIT = re.compile(rf"(?<!\.)\b(?:limit\b(?!\s+(?:all|null)\b)|offset\s*\(?\s*(?!0\b){_COUNT}|top\s*\(?\s*{_COUNT}|fetch\s+(?:first\b|next\b|{_COUNT})|rownum\b|"
+                    rf"select\s+(?:first|skip)\s*\(?\s*{_COUNT}|tablesample\b|using\s+sample\b|sample\s*(?:(?:bernoulli|system|block|row)\s*)?\(?\s*{_COUNT})", re.IGNORECASE)
 _QUOTED = re.compile(r'"[^"]*"|`[^`]*`|\[[^\]]*\]')
 
 
@@ -291,10 +294,11 @@ def lines(r: Result, most: int, zone: str | None = None) -> list[str]:
 
 
 def verdict(r: Result) -> tuple[int, str]:
+    sums = f". It looks like sums of floating-point numbers: with --tolerance {r.float_sums:f} no value differs" if r.float_sums else ""
     if r.certain:
-        return DIFFERENT, "DIFFERENT"
+        return DIFFERENT, f"DIFFERENT{sums}"
     if r.differs:
-        return NOT_PROVED, "NOT PROVED: they differ, but rows are missing on a side that is cut, which may be why"
+        return NOT_PROVED, f"NOT PROVED: they differ, but rows are missing on a side that is cut, which may be why{sums}"
     if r.reasons():
         return NOT_PROVED, "NOT PROVED: no difference in what was compared, but not everything was"
     but = [t for t, n in (("within the tolerance", r.tolerated), ("but for the last digits of floating-point numbers", r.rounded)) if n]

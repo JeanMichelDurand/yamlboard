@@ -374,14 +374,32 @@ def test_our_links_and_messages_are_for_our_backgrounds(started, tmp_path, monke
     monkeypatch.delenv(theme.VAR, raising=False)
     monkeypatch.chdir(tmp_path)
     assert started("run", str(tmp_path)).keys() >= TINTED
-    for argv in (["--theme.base=dark"], ["--theme.base", "dark"], ["--theme.backgroundColor=#0E1117"]):
-        assert not started("run", str(tmp_path), *argv).keys() & TINTED, argv
-    assert "STREAMLIT_THEME_BASE" not in started("run", str(tmp_path), "--theme.base=dark")
+    for argv in (["--theme.backgroundColor=#0E1117"], ["--theme.base=dark", "--theme.backgroundColor=#0E1117"], ["--theme.base=light"]):
+        env = started("run", str(tmp_path), *argv)
+        assert not env.keys() & TINTED and theme.SIDE not in env, argv
     assert started("run", str(tmp_path), "--theme.primaryColor=#008000").keys() >= TINTED
     for k, v in DARK.items():
         monkeypatch.setenv(k, v)
     env = started("run", str(tmp_path))
     assert not env.keys() & TINTED and {k: env[k] for k in DARK} == DARK
+
+
+@pytest.mark.parametrize("how", ["variable", "one word", "two words"])
+def test_a_dark_base_makes_the_board_dark(started, tmp_path, monkeypatch, how):
+    """It stayed light, with the links and the messages of a dark page. A theme file says its own sides."""
+    monkeypatch.delenv(theme.VAR, raising=False)
+    monkeypatch.chdir(tmp_path)
+    if how == "variable":
+        monkeypatch.setenv("STREAMLIT_THEME_BASE", "dark")
+    argv = {"variable": [], "one word": ["--theme.base=dark"], "two words": ["--theme.base", "light", "--theme.base", "dark"]}[how]
+    dark = theme.Theme.model_validate({"dark": None})
+    env = started("run", str(tmp_path), *argv)
+    assert env.items() >= theme.variables(dark).items() and theme.current(env) == dark
+    assert started("run", str(tmp_path), *argv, "--theme.primaryColor=red").items() >= {
+        "STREAMLIT_THEME_BACKGROUND_COLOR": theme.PAGE["dark"]["background"]}.items()
+    (tmp_path / "theme.yml").write_text("light: {primary: '#0f766e'}\n")
+    env = started("run", str(tmp_path), *argv)
+    assert theme.SIDE not in env and list(theme.current(env).sides) == ["light"]
 
 
 def test_a_board_without_a_theme_has_the_themes_own_colours():

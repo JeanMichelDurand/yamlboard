@@ -69,6 +69,8 @@ one the chart is grouped by, else the only one that is `filterable`, in place of
 field. A chart with no such field, or with several and grouped by none, is not filtered and says so. A dashboard
 variable with values on the same date field wins over the period.
 
+The address of the page has the dashboard's name, so a link you copy opens this one.
+
 On the page, readers change the period, the grain and one filter per variable. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
 put the file in `dashboards/` to make it everyone's. Two dashboards of the same name are listed with their files' names. A cell that cannot be drawn (no such report, a missing view
 file) says why; the others are drawn. The cells' queries run four at a time.
@@ -80,7 +82,9 @@ charts of reports the reader may not see. The example is
 
 Under its title a cell says what it shows: the chart, its period with its dates, and every filter it runs with, the saved view's
 and the dashboard's variables (`Region: North, South`, `Amount: 10 to 50`, `City is empty`; a long list reads
-`A, B, C, D +7`). A legend of many values wraps into rows to the cell's width.
+`A, B, C, D +7`). When its report cannot be filtered on a variable that has a value, it says *Dashboard filter
+not applied: Region*: only the report's own filters and SQL limit its figures. When it cannot take the period, it says *Period not applied:
+Last hour*. Emails and HTML files say both too. A variable that no chart's report can be filtered on any more is not shown to readers; the editor names it. A legend of many values wraps into rows to the cell's width.
 
 ## Maps
 
