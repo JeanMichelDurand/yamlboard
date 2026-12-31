@@ -154,7 +154,7 @@ datasource: default              # a name from datasources.yml
 parameters:                      # bound into the SQL as :name
   - {name: start, type: date, required: true, label: From}
   - {name: end,   type: date, required: true, label: To}
-ranges:                          # shown as one period: Last month, Last year, … or two dates
+ranges:                          # shown as one period: This month, Last 12 months, … or two dates
   - {start: start, end: end}
 sql: |
   select order_id, order_date, region, amount

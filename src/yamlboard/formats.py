@@ -15,6 +15,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+from yamlboard import times
+from yamlboard.i18n import tr
+
 # How a number reads, by its look: the thousands separator, the decimal point. The space is a narrow no-break one,
 # so a number never wraps.
 NUMBER_STYLES = {"1 234.56": ("\u202f", "."), "1,234.56": (",", "."), "1 234,56": ("\u202f", ","),
@@ -87,6 +90,17 @@ class Formats:
     def day(self, value: date) -> str:
         """A day, or an instant to the minute."""
         return self.say(f"{value:%Y-%m-%d %H:%M}" if isinstance(value, datetime) else value.isoformat())
+
+    def span(self, name: str, lo: date, hi: date) -> str:
+        """The dates a period (``times.PERIODS``) covers, its two bounds as the board's clock shows them: one day alone, and the
+        time only of the last hour."""
+        if isinstance(lo, datetime) and isinstance(hi, datetime) and name != "last_hour":
+            lo, hi = lo.date(), hi.date()
+        return self.day(lo) if lo == hi else tr("{start} to {end}", start=self.day(lo), end=self.day(hi))
+
+    def period(self, name: str, lo: date, hi: date) -> str:
+        """A period and the dates it covers now: ``Last 7 days (2026-05-03 to 2026-05-10)``."""
+        return f"{times.period_name(name)} ({self.span(name, lo, hi)})"
 
     # --- in a chart ---------------------------------------------------------------------------------------------------
 

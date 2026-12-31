@@ -94,7 +94,7 @@ def test_the_plan_takes_the_view_over_the_report(reports):
     assert (p.kind, p.row, p.column, [m.alias for m in p.measures]) == (ChartType.COLUMN_STACKED, "order_date",
                                                                          "region", ["sum_amount"])
     assert p.grains == {"order_date": Grain.MONTH} and p.colors == {"region": {"North": "#d00000"}}
-    assert p.period == "Last year" and p.skipped == []
+    assert p.period.startswith("Last 12 months (") and p.skipped == []
     assert p.keys["sales:chart"] is ChartType.COLUMN_STACKED                  # to open it on the Reports page
 
 
@@ -128,7 +128,7 @@ def test_the_clock_set_to_a_day_ends_the_period_on_it(reports, monkeypatch):
     monkeypatch.setenv(times.TODAY_VAR, "2026-08-17")
     p = dashboards.plan(Cell("sales", view={"periods": {"start": "last_3_months"}}), reports["sales"])
     assert (p.raw_params["start"], p.raw_params["end"]) == (date(2026, 5, 17), date(2026, 8, 17))
-    assert p.period == "Last 3 months"
+    assert p.period == "Last 3 months (2026-05-17 to 2026-08-17)"
 
 
 def test_a_dashboard_made_from_saved_views():
@@ -193,7 +193,7 @@ def test_the_captions_say_when_the_clock_is_set(board, monkeypatch):
     monkeypatch.setenv(times.TODAY_VAR, "2026-08-17")
     board.run()
     assert not board.exception
-    assert any("Last year to 2026-08-17" in c.value for c in board.caption)
+    assert any("Last 12 months (2025-08-17 to 2026-08-17)" in c.value for c in board.caption)
 
 
 def test_a_cell_opens_its_view_on_the_reports_page(board):
@@ -261,8 +261,8 @@ def test_the_plan_takes_the_settings_over_the_view(reports):
     cell = dashboards.load_dir(DASHBOARDS)[0][0].cells[0]                      # monthly, last year, stacked
     p = dashboards.plan(cell, reports["sales"], Settings("last_3_months", grain=Grain.WEEK, chart=ChartType.LINE,
                                                          hide_partial=True))
-    assert (p.kind, p.grains, p.period, p.hide_partial) == (ChartType.LINE, {"order_date": Grain.WEEK},
-                                                            "Last 3 months", True)
+    assert (p.kind, p.grains, p.hide_partial) == (ChartType.LINE, {"order_date": Grain.WEEK}, True)
+    assert p.period.startswith("Last 3 months (")
     assert p.keys["sales:period:start"] == "last_3_months" and p.unapplied == []
 
 
@@ -391,7 +391,7 @@ def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
     at.selectbox(key=chart + "row").set_value("region").run()
     at.multiselect(key=chart + "measures").set_value(["count"]).run()
     assert not at.exception and not at.error and len(charts_of(at)) == 2
-    assert any(c.value.startswith("Row count by Region · Last year · as of ") for c in at.caption)  # the preview
+    assert any(c.value.startswith("Row count by Region · Last 12 months (") for c in at.caption)  # the preview
     at.text_input(key=prefix + "name").set_value(" ").run()
     at.button(key="dashboard:write").click().run()
     assert any("give the dashboard a name" in m.value for m in [*at.error, *at.warning, *at.info])

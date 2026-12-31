@@ -159,7 +159,7 @@ def test_a_named_period_has_its_dates(monkeypatch):
     monkeypatch.setenv("YAMLBOARD_TODAY", "2026-03-31")
     r = Report.model_validate(YAML)
     said = html_report.context(r, {}, [q.Filter("d", "period", ("last_7_days",))])
-    assert said[-1] == ("Filter", "Day: Last 7 days to 2026-03-31 (2026-03-24 to 2026-03-31)")
+    assert said[-1] == ("Filter", "Day: Last 7 days (2026-03-24 to 2026-03-31)")
 
 
 # --- the figures ------------------------------------------------------------------------------------------------------

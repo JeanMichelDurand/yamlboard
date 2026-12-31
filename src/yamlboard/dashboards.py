@@ -597,7 +597,7 @@ def plan(cell: Cell, report: Report, over: Settings | None = None, variables: Se
             bounds = settings.default_range(report, params[rg.start])
         else:
             bounds = settings.period_ends(report, rg, name)
-            period = period or times.period_name(name)
+            period = period or formats.of(report).period(name, params[rg.start].clock(bounds[0]), params[rg.end].clock(bounds[1]))
         keys[f"{rid}:period:{rg.start}"] = name
         raw[rg.start], raw[rg.end] = bounds
         in_range |= {rg.start, rg.end}
@@ -686,9 +686,9 @@ def filter_text(f: q.Filter, report: Report, most: int = MAX_FILTER_VALUES) -> s
     if f.op == "not_null":
         return tr("{field} is not empty", field=title)
     if f.op == "period":
-        day = times.frozen()
-        name = times.period_name(f.values[0])
-        return f"{title}: " + (tr("{start} to {end}", start=name, end=day) if day else name)
+        if (of := report.field_map.get(f.field)) is None:
+            return f"{title}: {times.period_name(f.values[0])}"
+        return f"{title}: {fm.period(f.values[0], *map(of.clock, q.dated(of, f).values))}"
     if f.op in ("between", "not_between") and len(f.values) == 2:
         lo, hi = f.values
         span = ((tr("{start} to {end}", start=_bound(lo, fm, zone), end=_bound(hi, fm, zone)) if isinstance(lo, date) else

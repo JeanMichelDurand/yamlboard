@@ -54,7 +54,7 @@ Five kinds, each with its negation but `period`:
 |---|---|---|
 | `in` / `not_in` | any; the board offers it on text, integer and boolean fields | `col IN (…)` / `col NOT IN (…)` |
 | `between` / `not_between` | date, timestamp and number fields; either bound may be left open | `col BETWEEN … AND …` |
-| `period` | date and timestamp fields: one of `last_hour` (timestamps only), `last_day`, `last_7_days`, `last_month`, `last_3_months`, `last_year` | `col BETWEEN … AND …`, ending now |
+| `period` | date and timestamp fields: one of `last_hour` (timestamps only), `last_day`, `last_7_days`, `last_month`, `last_3_months`, `last_year`, which end now, or `yesterday`, `this_month`, `this_year`, which are whole | `col BETWEEN … AND …` |
 | `is_null` / `not_null` | any (*Empty* in the board) | `col IS NULL` / `col IS NOT NULL` |
 | `contains` / `not_contains` | text fields: one text, any case; `%` and `_` are plain characters | `CAST(col AS VARCHAR) ILIKE '%…%'`, or `lower(…) LIKE lower(…)` |
 
@@ -69,7 +69,8 @@ How they combine:
   `DATE` has a time of day.
 - A `period` is kept by its name, in the file, a saved view, a link: its two bounds are computed on every run, so it
   never goes stale. Days are UTC days, and on a `date` field both ends are whole days: `last_7_days` is today and the
-  7 days before. In the board a period and other dates of the same field replace each other.
+  7 days before. `last_year` is the last 12 months. `this_month` runs from its first day to its last, so it holds rows dated
+  later than today, if there are any. In the board a period and other dates of the same field replace each other.
 - A number typed in a column's search box of the detail takes a comma as the decimal mark: `1,234` is read as 1.234. Type
   `1234`, or set the board's [`numbers`](../how-to/region.md#numbers-and-dates): it is then read as the board writes it.
 

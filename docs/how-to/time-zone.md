@@ -80,7 +80,7 @@ Then run:
 
 - Charts, pivots, tables and downloads by day, week, month, quarter and year; a click on a bar, and the days picked in a filter.
 - The [days counted from today](rest-api.md#days-counted-from-today) of a request to an API, [Neo4j](neo4j.md) and [ArangoDB](arangodb.md) included: `today-7d` is the zone's day, `today-7d 00:00` its first instant there.
-- *Today*, *Last 7 days* and the other periods, a date box that opens on today, `--today`.
+- *Today*, *Yesterday*, *This month*, *Last 7 days* and the other periods, a date box that opens on today, `--today`.
 - The periods of [alerts](alerts.md#periods) and of [readers' alerts](reader-alerts.md): *yesterday* is yours.
 - Every time shown: the detail, with its offset, tooltips, an axis by hour, filters, Gantt charts, *as of 09:32 New York*, and the emails and [HTML files](export.md#an-html-file) that hold them.
   The date boxes say *(New York)* in place of *(UTC)*.

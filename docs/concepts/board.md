@@ -19,11 +19,12 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
 
 ## What a reader gets
 
-- **Parameters.** A range is a *period ending now* (*Last hour* to *Last year*) or *Custom dates*. A period is kept
+- **Parameters.** A range is a *period ending now* (*Last hour* to *Last 12 months*), a period of the calendar (*Yesterday*, *This month*,
+  *This year*, whole) or *Custom dates*. The dates it covers are written under it, in the board's [time zone](../how-to/time-zone.md). A period is kept
   by its name and turned into two bounds on every run, so it never goes stale. Only the periods the report's rules
   allow are offered.
 - **Filters.** On a date field, *Filters* offers the same periods, then *Custom dates*; no setting is needed in the
-  report beyond `filterable: true`.
+  report beyond `filterable: true`. *Edit* changes the values of a filter where it is; *Apply* runs the report on them.
 - **Group rows by**, **Split columns by**, **Measures**, and a grain for each date (see
   [Dates, times and grains](time.md)).
 - **Views.** *Chart*, *Map*, *Graph*, *Gantt* where the report has them, and *Detail*; *Pivot* in advanced mode. Several can be

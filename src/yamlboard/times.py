@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from calendar import monthrange
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
@@ -419,16 +420,22 @@ def auto_grain(first: datetime, last: datetime, grains: Iterable[Any], first_day
     return next((g for g in ordered if period_count(first, last, g, first_day, zone) <= AUTO_PERIODS), ordered[-1])
 
 
-# Periods ending now: the UI keeps the name and resolves it on every run (``period_bounds``), so a period
+# Periods of now: the UI keeps the name and resolves it on every run (``period_bounds``), so a period
 # picked an hour ago still ends now. Two dates would go stale.
 PERIODS: dict[str, tuple[str, dict[str, int]]] = {  # its label, and how long it is (a pandas DateOffset)
     "last_hour": (mark("Last hour"), {"hours": 1}),
+    "yesterday": (mark("Yesterday"), {}),
     "last_day": (mark("Last day"), {"days": 1}),
     "last_7_days": (mark("Last 7 days"), {"days": 7}),
+    "this_month": (mark("This month"), {}),
     "last_month": (mark("Last month"), {"months": 1}),
     "last_3_months": (mark("Last 3 months"), {"months": 3}),
-    "last_year": (mark("Last year"), {"years": 1}),
+    "this_year": (mark("This year"), {}),
+    "last_year": (mark("Last 12 months"), {"years": 1}),
 }
+# Those of the calendar, whole, from their first day to their last one, today over or not: a number of this month is then
+# compared with the same part of the month before (``kpi``). The others end now.
+CALENDAR = ("yesterday", "this_month", "this_year")
 DAY_PERIODS = tuple(p for p in PERIODS if p != "last_hour")  # a date parameter has no hour
 
 
@@ -455,9 +462,21 @@ def as_of(when: float | None, zone: str | None = None) -> str:
     return tr("as of {time} {zone}", zone=place(zone), time=f"{at:%H:%M}" if at.date() == current.date() else f"{at:%Y-%m-%d %H:%M}")
 
 
+_TICK = timedelta(microseconds=1)  # what the last instant of a period is before the next one
+
+
+def _calendar(name: str, today: date) -> tuple[date, date]:
+    """The first and the last day of a period of ``CALENDAR``."""
+    if name == "yesterday":
+        return today - timedelta(days=1), today - timedelta(days=1)
+    if name == "this_year":
+        return date(today.year, 1, 1), date(today.year, 12, 31)
+    return today.replace(day=1), today.replace(day=monthrange(today.year, today.month)[1])
+
+
 def period_bounds(name: str, days: bool, at: datetime | None = None, zone: str | None = None,
                   local: bool = False) -> tuple[Any, Any]:
-    """The start and end of a period ending ``at`` (default: ``now()``).
+    """The start and end of a period ending ``at`` (default: ``now()``), or of one of ``CALENDAR`` around it.
 
     ``days``: for date parameters, the start's day to today; else two naive UTC instants. In a ``zone``, days are counted
     there: *last 7 days* starts at the same time of its clock. ``local``: two times of that clock in place of instants, for a
@@ -469,6 +488,12 @@ def period_bounds(name: str, days: bool, at: datetime | None = None, zone: str |
     if not days and not local and name == "last_hour":
         return end - timedelta(hours=1), end
     there = wall(end, zone)
+    if name in CALENDAR:
+        first, last = _calendar(name, there.date())
+        if days:
+            return first, last
+        start, after = (datetime(d.year, d.month, d.day) for d in (first, last + timedelta(days=1)))
+        return (start, after - _TICK) if local else (utc(start, zone), utc(after, zone) - _TICK)
     start = (pd.Timestamp(there) - pd.DateOffset(**PERIODS[name][1])).to_pydatetime()
     if days:
         return start.date(), there.date()

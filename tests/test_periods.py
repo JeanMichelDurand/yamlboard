@@ -1,7 +1,7 @@
 """Relative dates on a date field: the ``period`` filter, on the report page and in dashboards."""
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from tests.conftest import db_url
-from yamlboard import dashboards, export_cmd, settings, times, url_state
+from yamlboard import dashboards, export_cmd, i18n, kpi, settings, times, url_state
 from yamlboard import query as q
 from yamlboard.dashboards import Cell, Settings, Variable
 from yamlboard.dialects import for_name
@@ -74,7 +74,7 @@ def test_a_period_becomes_bounds_when_the_sql_is_written(monkeypatch):
 
 
 @pytest.mark.parametrize("field, values, message", [
-    ("day", ("last_hour",), "takes one of last_day"), ("day", ("x' or 1=1",), "takes one of last_day"),
+    ("day", ("last_hour",), "takes one of yesterday"), ("day", ("x' or 1=1",), "takes one of yesterday"),
     ("day", (), "got nothing"), ("at", ("last_day", "last_year"), "takes one of last_hour"),
     ("n", ("last_day",), "needs a date or timestamp field"), ("region", ("last_day",), "needs a date or timestamp"),
 ])
@@ -135,6 +135,74 @@ def test_an_export_of_a_view_with_a_period(folder):
     assert out.read_text().splitlines()[1:] == ["North,4", "South,4"]  # 3 to 10 May, a row a day
 
 
+# --- those of the calendar --------------------------------------------------------
+
+
+def test_a_calendar_period_is_whole_and_follows_the_clock(folder, monkeypatch):
+    r, d = report(), for_name("duckdb")
+    bounds = lambda field, name: list(q.count(r, d, {}, [q.Filter(field, "period", (name,))]).binds.values())
+    assert bounds("day", "yesterday") == [date(2026, 5, 9)] * 2
+    assert bounds("day", "this_month") == [date(2026, 5, 1), date(2026, 5, 31)]
+    assert bounds("day", "this_year") == [date(2026, 1, 1), date(2026, 12, 31)]
+    assert bounds("at", "yesterday") == [datetime(2026, 5, 9), datetime(2026, 5, 9, 23, 59, 59, 999999)]   # not today's midnight
+    engine = engine_for(f"duckdb:///{folder}/o.duckdb?access_mode=read_only")
+    cmap = columns_for(engine, r, {})
+    count = lambda name: [int(run(engine, q.count(r, d, {}, [q.Filter(f, "period", (name,))], columns_map=cmap)).iloc[0, 0]) for f in ("day", "at")]
+    assert (count("yesterday"), count("this_month"), count("this_year")) == ([1, 1], [10, 10], [ROWS, ROWS])
+    monkeypatch.setenv(times.TODAY_VAR, "2028-03-01")
+    assert bounds("day", "yesterday") == [date(2028, 2, 29)] * 2
+
+
+def test_a_calendar_period_is_the_boards_day(monkeypatch):
+    """At 02:00 UTC on 1 March, New York is still in February; and its clock changes on 8 March."""
+    zone, at = "America/New_York", datetime(2026, 3, 1, 2)
+    assert times.period_bounds("this_month", True, at, zone) == (date(2026, 2, 1), date(2026, 2, 28))
+    assert times.period_bounds("yesterday", False, at, zone) == (datetime(2026, 2, 27, 5), datetime(2026, 2, 28, 4, 59, 59, 999999))
+    assert times.period_bounds("yesterday", False, at, zone, local=True) == (
+        datetime(2026, 2, 27), datetime(2026, 2, 27, 23, 59, 59, 999999))
+    lo, hi = times.period_bounds("yesterday", False, datetime(2026, 3, 9, 12), zone)
+    assert hi - lo == timedelta(hours=23) - timedelta(microseconds=1)
+
+
+def test_a_number_of_this_month_is_compared_with_the_same_part_of_the_last(monkeypatch):
+    for name, was in (("yesterday", (date(2026, 5, 8), date(2026, 5, 8))), ("this_month", (date(2026, 4, 1), date(2026, 4, 10))),
+                      ("this_year", (date(2025, 1, 1), date(2025, 5, 10)))):
+        b = kpi.before(report(), {}, [q.Filter("day", "period", (name,))])
+        assert b.filters == [q.Filter("day", "between", was)], name
+
+
+def ranged(rules=()) -> Report:
+    return report(parameters=[{"name": n, "type": "date", "required": True} for n in ("s", "e")],
+                  ranges=[{"start": "s", "end": "e", "field": "day"}], rules=list(rules))
+
+
+def test_the_new_periods_do_not_change_what_a_report_opens_on():
+    """A longest period of 31 days opened on the last month, the last one of the list."""
+    offered = lambda r: settings.periods(r, r.ranges[0])
+    r = ranged([{"param": "s", "rule": "max_days", "value": 31, "other": "e"}])
+    assert offered(r) == ["yesterday", "last_day", "last_7_days", "this_month", "last_month"]
+    assert settings.default_period(r, r.ranges[0], offered(r)) == "last_month"
+    r = ranged([{"param": "s", "rule": "max_days", "value": 400, "other": "e"}])
+    assert settings.default_period(r, r.ranges[0], offered(r)) == "last_year"
+    assert settings.default_period(r, r.ranges[0], ["yesterday"]) == settings.CUSTOM
+
+
+def test_a_link_and_a_dashboard_keep_a_calendar_period_by_its_name():
+    r = ranged()
+    link = url_state.write(r, [], {"s": "this_month"}, {}, {})
+    assert link["orders:period:s"] == "this_month" and url_state.read(r, link).periods == {"s": "this_month"}
+    p = plan(r, period="this_month")
+    assert p.period == "This month (2026-05-01 to 2026-05-31)" and p.raw_params == {"s": date(2026, 5, 1), "e": date(2026, 5, 31)}
+    assert dashboards.filter_text(plan(period="yesterday").filters[0], report()) == "Order date: Yesterday (2026-05-09)"
+
+
+def test_the_last_twelve_months_are_named_so_in_french_too():
+    assert times.period_name("last_year") == "Last 12 months"
+    with i18n.spoken("fr"):
+        assert [times.period_name(n) for n in ("yesterday", "this_month", "this_year", "last_year")] == [
+            "Hier", "Ce mois-ci", "Cette année", "12 derniers mois"]
+
+
 # --- the report page -------------------------------------------------------------
 
 
@@ -152,7 +220,9 @@ def test_the_report_page_offers_the_periods_then_dates(page):
     page.run()
     page.selectbox(key="orders:new_field").set_value("day").run()
     period = page.selectbox(key="orders:new:day:period")
-    assert period.options == ["Last day", "Last 7 days", "Last month", "Last 3 months", "Last year", "Custom dates"]
+    assert period.options == ["Yesterday", "Last day", "Last 7 days", "This month", "Last month", "Last 3 months", "This year",
+                              "Last 12 months", "Custom dates"]
+    assert any(c.value == "2026-05-03 to 2026-05-10, UTC" for c in page.caption)   # what the choice covers
     page.button(key="orders:add").click().run()
     assert not page.exception and page.session_state["orders:filters"] == [WEEK]
     assert any("Order date: Last 7 days" in c.value for c in page.caption)
@@ -171,6 +241,82 @@ def test_the_report_page_offers_the_periods_then_dates(page):
     page.selectbox(key="orders:new_field").set_value("at").run()
     assert page.selectbox(key="orders:new:at:period").options[0] == "Last hour"
     assert not page.exception and not page.error
+
+
+def test_a_filter_is_changed_in_its_place(page):
+    """It could only be removed and added again."""
+    page.run()
+    page.session_state["orders:filters"] = [
+        q.Filter("region", "in", ("North",)), WEEK, q.Filter("n", "between", (1, None)), q.Filter("region", "not_contains", ("x",)),
+        q.Filter("day", "not_null")]
+    page.run()
+    state = page.session_state
+
+    def edit(i: int, *steps, apply=True):
+        page.button(key=f"orders:change:{i}").click().run()
+        key = f"orders:changed:{state['orders:filter_changing'][0]}:"
+        for kind, name, value in steps:
+            getattr(page, kind)(key=key + name).set_value(value).run()
+        if apply:
+            page.button(key="orders:apply").click().run()
+        assert not page.exception and not page.error
+        return key
+
+    key = edit(0, apply=False)
+    assert page.multiselect(key=key + "values").value == ["North"]                  # opens on its values
+    assert page.button(key="orders:change:0").label == "Close"
+    page.multiselect(key=key + "values").set_value(["South"]).run()
+    assert state["orders:filters"][0].values == ("North",)                          # not before Apply
+    page.button(key="orders:apply").click().run()
+    assert state["orders:filters"][0] == q.Filter("region", "in", ("South",))
+    page.multiselect(key=key + "values").set_value([]).run()                        # still open
+    page.button(key="orders:apply").click().run()
+    assert state["orders:filters"][0].values == ("South",) and any("Choose a value first" in c.value for c in page.caption)
+    page.button(key="orders:change:0").click().run()
+    assert not [b for b in page.button if b.key == "orders:apply"]
+
+    edit(1, ("selectbox", "period", "this_month"))
+    edit(2, ("number_input", "hi", 50))
+    key = edit(3, apply=False)
+    assert (page.segmented_control(key=key + "not").value, page.text_input(key=key + "text").value) == ("Exclude", "x")
+    page.text_input(key=key + "text").set_value("y").run()
+    page.button(key="orders:apply").click().run()
+    assert state["orders:filters"] == [
+        q.Filter("region", "in", ("South",)), q.Filter("day", "period", ("this_month",)), q.Filter("n", "between", (1, 50)),
+        q.Filter("region", "not_contains", ("y",)), q.Filter("day", "not_null")]
+    assert "this_month" in str(page.query_params["orders:filters"])
+
+
+def test_a_changed_date_keeps_its_place_and_the_others_rules(page):
+    hours = q.Filter("at", "between", (datetime(2026, 5, 1, 10), datetime(2026, 5, 1, 10, 59, 59, 999999)))
+    page.run()
+    page.session_state["orders:filters"] = [
+        hours, q.Filter("day", "between", (date(2026, 5, 1), date(2026, 5, 2))), q.Filter("day", "between", (date(2026, 4, 1), None)),
+        q.Filter("day", "in", (date(2026, 5, 4),)), q.Filter("region", "is_null")]
+    page.run()
+    keys = {b.key for b in page.button}
+    assert "orders:change:2" in keys and "orders:change:3" not in keys              # no box for a list of days
+    page.button(key="orders:change:0").click().run()
+    page.button(key="orders:apply").click().run()
+    assert page.session_state["orders:filters"][0] == hours                        # nothing changed: its hours stay
+    page.button(key="orders:change:2").click().run()
+    n = page.session_state["orders:filter_changing"][0]
+    page.selectbox(key=f"orders:changed:{n}:period").set_value("yesterday").run()
+    page.button(key="orders:apply").click().run()
+    assert not page.exception
+    assert page.session_state["orders:filters"] == [hours, q.Filter("day", "period", ("yesterday",)), q.Filter("region", "is_null")]
+    assert page.button(key="orders:change:1").label == "Close"                     # it follows its filter
+
+
+def test_the_sidebar_says_which_dates_a_calendar_period_covers(folder, page, monkeypatch):
+    (folder / "orders.yml").write_text(yaml.safe_dump(spec(
+        parameters=[{"name": n, "type": "date", "required": True} for n in ("s", "e")], ranges=[{"start": "s", "end": "e", "field": "day"}])))
+    monkeypatch.delenv(times.TODAY_VAR)
+    monkeypatch.setattr(times, "now", lambda zone=None: datetime(2026, 5, 10, 9, 30))
+    page.run()
+    for name, said in (("yesterday", "2026-05-09, UTC"), ("this_year", "2026-01-01 to 2026-12-31, UTC"), ("last_day", "2026-05-09 to today, UTC")):
+        page.selectbox(key="orders:period:s").set_value(name).run()
+        assert not page.exception and said in [c.value for c in page.sidebar.caption]
 
 
 def test_leaving_a_period_out_takes_two_dates(page):
@@ -192,7 +338,7 @@ def plan(r=None, *, view=None, variables=(), **over) -> dashboards.Plan:
 def test_a_dashboards_period_filters_a_report_without_a_range():
     p = plan(period="last_7_days")
     assert p.filters == [WEEK] == p.keys["orders:filters"] and not p.unapplied
-    assert dashboards.filter_text(p.filters[0], report()) == f"Order date: Last 7 days to {TODAY}"
+    assert dashboards.filter_text(p.filters[0], report()) == f"Order date: Last 7 days (2026-05-03 to {TODAY})"
     assert dashboards.with_grains(p, report(), {}).grains == {"day": Grain.DAY}
     days = (date(2026, 2, 1), date(2026, 2, 3))
     assert plan(period="custom", dates=days).filters == [q.Filter("day", "between", days)]
@@ -239,7 +385,7 @@ def test_a_report_with_a_range_is_as_before():
     r = report(parameters=[{"name": "s", "type": "date", "required": True}, {"name": "e", "type": "date", "required": True}],
                ranges=[{"start": "s", "end": "e", "field": "day"}])
     p = plan(r, period="last_month")
-    assert not p.filters and p.period == "Last month" and p.raw_params["s"] == date(2026, 4, 10)
+    assert not p.filters and p.period == "Last month (2026-04-10 to 2026-05-10)" and p.raw_params["s"] == date(2026, 4, 10)
 
 
 def test_the_dashboard_page_filters_and_says_it(folder, page, monkeypatch):

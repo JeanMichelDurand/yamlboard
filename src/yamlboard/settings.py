@@ -89,7 +89,7 @@ def day_range(report: Report, rg: ParamRange) -> bool:
 
 
 def periods(report: Report, rg: ParamRange) -> list[str]:
-    """The periods ending now offered for a range: those its rules accept."""
+    """The periods offered for a range: those its rules accept."""
     days = day_range(report, rg)
     names = times.DAY_PERIODS if days else tuple(times.PERIODS)
     return [n for n in names
@@ -97,15 +97,16 @@ def periods(report: Report, rg: ParamRange) -> list[str]:
 
 
 def period_ends(report: Report, rg: ParamRange, name: str) -> tuple[Any, Any]:
-    """The two values a period ending now gives a range."""
+    """The two values a period gives a range."""
     days, params = day_range(report, rg), report.param_map
     return params[rg.start].period(name, days)[0], params[rg.end].period(name, days)[1]
 
 
 def default_period(report: Report, rg: ParamRange, offered: list[str]) -> str:
-    """The longest period a span rule allows, else 7 days (as the custom range); custom when none fits."""
+    """The longest period ending now a span rule allows, else 7 days (as the custom range); custom when none fits."""
     capped = any({r.param, r.other} == {rg.start, rg.end} and r.rule in (Rule.MAX_DAYS, Rule.MAX_HOURS)
                  for r in report.rules)
+    offered = [n for n in offered if n not in times.CALENDAR]  # picked by a reader, never what a report opens on
     if not offered:
         return CUSTOM
     return offered[-1] if capped or "last_7_days" not in offered else "last_7_days"
