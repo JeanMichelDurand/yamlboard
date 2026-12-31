@@ -161,7 +161,9 @@ def secrets(files: Mapping[str, bytes]) -> list[tuple[str, str]]:
             data = _yaml(content)
             named = "datasource" in base  # datasources.yml, or another copy of it
             if _is_report(data, named):  # its keys are its columns' names, its words in another language
-                out += [(name, why) for why in _in_addresses(data)]
+                sources = data.get("sources") if isinstance(data.get("sources"), dict) else {}
+                asked = {f"sources.{k}.request": s["request"] for k, s in sources.items() if isinstance(s, dict) and "request" in s}
+                out += [(name, why) for why in [*_in_keys(asked, plain=True)] or _in_addresses(data)]
                 continue
             found = list(_in_keys(data, top=named, plain="/snippets/" in f"/{name}"))
             for key, entry in data.items():
@@ -237,9 +239,10 @@ def _in_addresses(data: Any) -> Iterator[str]:
 
 
 def _in_json(content: bytes, dashboard: bool) -> Iterator[str]:
-    """``dashboard``: below its own keys are its reports' parameters and columns, by name."""
+    """``dashboard``: what its own keys hold are its reports' parameters and columns, by name."""
     import json
 
+    from yamlboard.dashboards import KNOWN
     from yamlboard.embed_token import _PRIVATE
 
     try:
@@ -249,8 +252,8 @@ def _in_json(content: bytes, dashboard: bool) -> Iterator[str]:
     keys = data.get("keys") if isinstance(data, dict) else None
     if any(isinstance(k, dict) and "kty" in k and (_PRIVATE & set(k) or k["kty"] == "oct") for k in (keys if isinstance(keys, list) else [data])):
         yield "a private or shared key"
-    top = {k: v for k, v in data.items() if not isinstance(v, dict | list)} if dashboard and isinstance(data, dict) else {}
-    yield from _in_keys(top if dashboard else data)
+    unknown = {k: v for k, v in data.items() if k not in KNOWN} if dashboard and isinstance(data, dict) else data
+    yield from _in_keys(unknown, plain=True)
     yield from _in_addresses(data)
 
 

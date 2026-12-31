@@ -400,6 +400,7 @@ def test_a_folder_that_is_too_large(repo, storage, monkeypatch, capsys):
     ("channels.yml", "channels: {ops: {type: slack, webhook: 'https://hooks.example/hunter2/${B}'}}"),
     ("access.yml", ACCESS + "embed: [{issuer: a, secret: hunter2}]\n"),
     ("creds.json", '{"password": "hunter2"}'), ("team/creds.json", '[{"db": {"api_key": "hunter2"}}]'), ("dashboards/creds.json", '{"token": "hunter2"}'),
+    ("dashboards/creds.json", '{"cells": [], "db": {"password": "hunter2"}}'), ("dashboards/creds.json", '[{"password": "hunter2"}]'),
     ("snippets/sources.yml", "t: {datasource: d, request: {query: {api_key: hunter2}}}"),
     ("datasources.yml", 'sql: "postgresql+psycopg://yb:hunter2@db/yb"'),
     ("portal.json", '{"keys": [{"kid": "a", "kty": "EC", "d": "hunter2"}]}'), ("portal.jwks", '{"kty": "oct", "k": "hunter2"}'),
@@ -440,10 +441,23 @@ def test_a_report_may_have_a_column_named_key(columns, more):
     assert schema.parse_report(report) and deploy.secrets({"a.yml": report.encode()}) == []
 
 
+@pytest.mark.parametrize("columns", ["fields", "result_columns"])
+@pytest.mark.parametrize(("request_", "secret"), [
+    ("query: {api_key: hunter2}", True), ("body: {token: hunter2, x: {password: hunter2}}", True), ("body: [{a: {password: hunter2}}]", True),
+    ("variables: {access_token: 'hunter2${X}'}", True), ("query: {api_key: ':k', token: '${T}', project_key: ABC}", False),
+    ("fields: {api_key: a.b}", False),
+])
+def test_a_secret_in_a_reports_request(columns, request_, secret):
+    report = f"id: a\nsources: {{t: {{datasource: api, request: {{path: /x, {request_}}}}}}}\n{columns}: [{{name: n}}]\n"
+    found = deploy.secrets({"a.yml": report.encode()})
+    assert bool(found) is secret and "hunter2" not in str(found)
+
+
 def test_a_parameter_named_key_is_no_secret():
     sources = "t: {datasource: d, types: {api_key: string}, request: {variables: {project_key: ABC, api_key: ':k'}, fields: {api_key: a.b}}}"
     view = b'{"name": "A", "cells": [{"filters": {"customer_key": "x", "token": "y"}}]}'
-    assert deploy.secrets({"snippets/sources.yml": sources.encode(), "dashboards/a.json": view}) == []
+    assert deploy.secrets({"snippets/sources.yml": sources.encode(), "dashboards/a.json": view,
+                           "map.json": b'{"properties": {"region_key": "FR"}}'}) == []
 
 
 def test_the_examples_hold_no_secret():
