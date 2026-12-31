@@ -43,7 +43,10 @@
 - On a chart, Streamlit's own table and its CSV, whose columns were named `__measure` and `__value`, are gone: ours is behind the *Table* icon.
   On the Reports page, so is its second *Full screen*. The PNG stays.
 - The detail and the *Table* of a chart show a time to the second, without `+00:00`. Files keep the exact value.
-- In the dev app, *Draft the YAML* is beside *Run*, and runs the query when it has to. The *Deploy* button is gone.
+- In the dev app, *Draft the YAML* is beside *Run*, and runs the query when it has to. Streamlit's viewer toolbar takes the place of
+  its developer one: *Deploy*, *Rerun* and *Clear cache* are gone. `STREAMLIT_CLIENT_TOOLBAR_MODE=developer` brings them back.
+- A board without a `theme.yml`, started with `STREAMLIT_THEME_BASE=dark` or `--theme.base=dark`, looks different: it is dark, charts included. It
+  stayed light, with the links of a dark page. A board that also sets its background keeps its colours.
 - An empty filter of a dashboard that no chart's report allows any more is not shown to readers. The editor says why.
 - **A report must be one query.** `yamlboard check` and `yamlboard test` exit 1 for a report whose SQL holds several statements or closes a
   parenthesis that it did not open, and do not run it. A `;` at the end is still accepted. Where the settings of the database decide how the
@@ -56,10 +59,10 @@
   failed with "No such file or directory".
 - `yamlboard --help` no longer shows raw backquotes.
 - A dashboard's address always has its name: `/dashboard` alone opened another one, once one came first in the list.
-- A dashboard's chart that cannot take one of its filters says so under its title, *Not filtered by Region*, in emails and HTML files too.
+- A dashboard's chart that cannot take one of its filters says so under its title, *Dashboard filter not applied: Region*, and so does one that cannot
+  take the period. Emails and HTML files say it too.
+- A dashboard's period is no longer refused by, or put on, a date field with `exclude: true`.
 - On a board that does not write files, the editor of a dashboard says on the page that there is no *Save*, and what to do.
-- `STREAMLIT_THEME_BASE=dark` and `--theme.base=dark` make a board without a `theme.yml` dark, charts included. It stayed light, with
-  the links of a dark page. A board that also sets its background keeps its colours.
 - Where a required key is missing, the board and `validate` name the misspelt one: *unknown key titel: did you mean title?* It took `--strict`.
 - **A download of the *Detail* had the page alone, 50 rows by default, without saying so.** It has every row that the parameters and
   the filters keep, with the columns shown and the page's sort, up to 100,000. Each choice says how many before the click: *CSV, 12,340 rows*;
@@ -69,6 +72,7 @@
   of the sort, and a file that is cut says so.
 - An Excel file takes far less memory to build: 13 MB for 100,000 rows of 15 columns, not 655, and 74 MB of the temporary folder meanwhile. A control character in a text, which an Excel
   file cannot hold, is left out: it made the download fail.
+- *Filters* opened with the keyboard takes the focus: it was 26 times *Tab* away.
 
 ## 1.14.0 (2026-12-31)
 

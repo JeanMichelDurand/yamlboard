@@ -122,7 +122,7 @@ def each(cell: Cell, d: Dashboard, ws: Workspace, values: Mapping[str, tuple[Any
         plan = dashboards.with_grains(plan, report, params)
         about = " · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *(
             dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map),
-            dashboards.not_filtered(plan)) if x)
+            *dashboards.not_applied(plan)) if x)
         if plan.mode != "Chart":
             return Panel(title, about, note=only_there(plan.mode))
         with logs.context(report=report.id, view="Dashboard", dashboard=d.label):
