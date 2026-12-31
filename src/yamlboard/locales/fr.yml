@@ -461,6 +461,7 @@
 "Reading the history…": "Lecture de l'historique…"
 "The file has changes that are not in the history yet.": "Le fichier a des modifications qui ne sont pas encore dans l'historique."
 "The history cannot be read. The board's log says why.": "L'historique ne peut pas être lu. Le journal du site dit pourquoi."
+"The last change: older ones are in Git.": "La dernière modification : les plus anciennes sont dans Git."
 "The last {n} changes: older ones are in Git.": "Les {n} dernières modifications : les plus anciennes sont dans Git."
 "This copy of the folder does not hold older changes.": "Cette copie du dossier ne contient pas les modifications plus anciennes."
 "Who changed this report, when and why": "Qui a modifié ce rapport, quand et pourquoi"

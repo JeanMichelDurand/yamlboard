@@ -450,12 +450,17 @@ def test_a_report_may_have_a_column_named_key(columns, more):
     ("variables: {access_token: 'hunter2${X}'}", True), ("query: {token: '${T}'}", True), ("query: {Ocp-Apim-Subscription-Key: hunter2}", True),
     ("query: {api_key: ':k', project_key: ABC, key: ABC}", False),
     ("fields: {api_key: a.b}", False),
+    ("query: {page_token: 1, next_token: abc, pageToken: x, cursor: a, continuation_token: b, $skiptoken: c}", False),
+    ("query: {page_token: '${T}'}", True), ("query: {token: 1}", True), ("query: {refresh_token: hunter2}", True),
+    ("query: {page_token: 1, access_token: hunter2}", True),
+    ("path: '/x?a=b&api_key=hunter2'", True), ("path: '/x?token=${T}'", True),
+    ("path: '/x?page_token=1&project_key=ABC&api_key=:k'", False), ("path: /api_key/x", False),
 ])
 def test_a_secret_in_a_reports_request(columns, request_, secret):
-    report = f"id: a\nsources: {{t: {{datasource: api, request: {{path: /x, {request_}}}}}}}\n{columns}: [{{name: n}}]\n"
+    report = f"id: a\nsources: {{t: {{datasource: api, request: {{{request_}}}}}}}\n{columns}: [{{name: n}}]\n"
     found = deploy.secrets({"a.yml": report.encode()})
     assert bool(found) is secret and "hunter2" not in str(found)
-    shared = deploy.secrets({"snippets/sources.yml": f"t: {{datasource: api, request: {{path: /x, {request_}}}}}".encode()})
+    shared = deploy.secrets({"snippets/sources.yml": f"t: {{datasource: api, request: {{{request_}}}}}".encode()})
     assert bool(shared) is secret
     assert all("`auth` or `headers` of the API's entry" in why for _, why in found + shared)
 

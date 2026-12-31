@@ -548,7 +548,7 @@ def test_the_history_that_came_with_the_copy(board, storage, monkeypatch):
     one.check()
     at = board.page("ben@example.com")
     said, captions = dialog(at)
-    assert "**The first reason**" in said and "The last 1 changes: older ones are in Git." in captions
+    assert "**The first reason**" in said and "The last change: older ones are in Git." in captions
     storage.content = version("3", "Another reason")
     one.check()
     said, _ = dialog(at.run())

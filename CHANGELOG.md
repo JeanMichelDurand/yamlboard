@@ -29,6 +29,8 @@
 - **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A
   few lines of snippets that call each other could take all the memory. `yamlboard validate` names a report over a limit.
 - **An address where a command expects a folder or a file** is an error, exit code 2. `run` warned, and started an empty board.
+- **`yamlboard validate` no longer prints an "ok" line for a report that uses a value of the reader that `access.yml` does not define**, or in a folder without `access.yml`. It
+  printed the error and "ok" for the same report. With `--format json`, the report is no longer in `passed`. The error and the exit code are the same.
 
 ## 1.15.0 (2026-12-31)
 

@@ -40,6 +40,7 @@ _PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _SECRET_HEADER = re.compile(r"auth|cookie|token|secret|key|password", re.IGNORECASE)
 _SECRET_NAME = re.compile(r"(^|[_-])key$|webhook$|^sig(nature)?$", re.IGNORECASE)  # beside ``engine.SECRET_KEY``
 _SCHEME = re.compile(r"^\s*(Bearer|Token|Basic|Key|Api-?Key|Bot|SSWS|Splunk|GenieKey)\s+", re.IGNORECASE)  # of an Authorization header
+_PAGE_NAME = re.compile(r"^\$?(next|prev(ious)?|page|cursor|continuation|sync|skip|start(ing)?)[-_]?(page[-_]?)?token$", re.IGNORECASE)  # where a list goes on
 _QUERY = re.compile(r"[?&]([^=&\s]+)=([^&\s]*)")
 _LOGIN = re.compile(r"://[^\s/@:]*:([^\s/@]+)@")
 
@@ -223,8 +224,15 @@ def _in_keys(data: Any, top: bool = False, plain: bool = False, requests: bool =
         if above == "headers":
             if _SECRET_HEADER.search(key) and _written(_SCHEME.sub("", str(value))):
                 yield f"{where}: write ${{VAR}} alone, or after a word such as Bearer"
-        elif requests and ".request." in where and SECRET_KEY.search(key) and value not in (None, "") and not isinstance(value, bool):
+            continue
+        asked = requests and ".request." in where
+        if asked and _PAGE_NAME.search(key) and "${" not in str(value):  # `page_token: 1`
+            continue
+        if asked and SECRET_KEY.search(key) and value not in (None, "") and not isinstance(value, bool):
             yield f"{where} is written in it{IN_REQUEST}"
+        elif asked and key == "path" and any(  # `validate` refuses it too, and would send the key to `query`
+                SECRET_KEY.search(m[1]) and not _PAGE_NAME.search(m[1]) and m[2] and not m[2].startswith(":") for m in _QUERY.finditer(str(value))):
+            yield f"{where}: a key is written in it{IN_REQUEST}"
         elif (SECRET_KEY.search(key) or (not plain and _SECRET_NAME.search(key))) and not (top and where == key) and _written(value):
             yield f"{where} is written in it"
         elif isinstance(value, str) and "://" in value and any(
