@@ -107,7 +107,7 @@ to Streamlit.
 | `--store-keep DAYS` | `YAMLBOARD_STORE_KEEP` | How long the storage keeps someone who no longer opens the board (default 365) |
 | `--metrics [HOST:]PORT` | `YAMLBOARD_METRICS` | Serves [Prometheus metrics](../how-to/metrics.md) on this port, on `run`: without sign-in, on this machine only unless HOST says otherwise (default: none) |
 | `--propose URL` | `YAMLBOARD_PROPOSE_TOKEN`: the token | On `run`: people [propose changes to reports](../how-to/propose.md) from the board, as pull or merge requests on this repository. `--propose-branch`, `--propose-folder` and `--propose-service` say more of it |
-| `--history` | | On `run`: readers see [who changed each report](../how-to/report-history.md), from the folder's Git history |
+| `--history` | | On `run`: readers see [who changed each report](../how-to/report-history.md), from the folder's Git history or the one in a deployed copy |
 | `--copy-outage SECONDS` | `YAMLBOARD_COPY_OUTAGE` | On `run` with a [deployed copy](../how-to/deploy.md#the-board): how long the board goes on when the storage does not answer (default 3600; `0`: not at all) |
 | `--datasources FILE` | | Default: `datasources.yml` in the reports folder |
 | | `YAMLBOARD_CASES` | Where `fetch` keeps its cases (default `~/yamlboard-cases`) |

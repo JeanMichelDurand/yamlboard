@@ -1114,8 +1114,9 @@ def _wrong_address(args: argparse.Namespace) -> str | None:
     for option in ("datasources", "channels", "theme"):
         if places.typed_as_one(given := getattr(args, option, None) or "") and not Path(given).exists():
             return f"--{option} {places.shown(given)}: expected a file, not an address"
-    if args.command in ("sql", "export") and places.typed_as_one(given := args.report or "") and not Path(given).exists():
-        return f"{places.shown(given)}: expected a report, not an address"
+    for given in [getattr(args, name, None) or "" for name in ("report", "old")] if args.command in ("sql", "export", "compare") else []:
+        if places.typed_as_one(given) and not Path(given).exists():
+            return f"{places.shown(given)}: expected a report or a file, not an address"
     given = getattr(args, "reports", None) or ""
     if not places.typed_as_one(given) or Path(given).exists() or (places.is_address(given) and args.command in ("run", "alert", "export", "send")):
         return None
@@ -1960,7 +1961,7 @@ def _main(argv: list[str]) -> int:
     if args.command == "run":
         _option_value_back(argv, args, extra)
     if why := _wrong_address(args):
-        _problems([(None, why)], [], getattr(args, "format", ""))
+        Output(args.command, getattr(args, "format", "")).close([(None, why)], [])
         return 2
     if args.command == "run":
         return _run(args, extra)

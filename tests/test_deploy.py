@@ -92,7 +92,9 @@ class Commits(dict):
 
 
 @pytest.fixture(autouse=True)
-def commits(monkeypatch):
+def commits(request, monkeypatch):
+    if "real_history" in request.fixturenames:
+        return None
     found, module = Commits(), types.ModuleType("yamlboard.history")
     module.of, module.HistoryError = found.of, HistoryError
     monkeypatch.setitem(sys.modules, "yamlboard.history", module)
@@ -510,6 +512,33 @@ def test_a_history_that_cannot_be_read_deploys_nothing(repo, storage, commits, c
     commits["sales"] = HistoryError("no Git here")
     assert run(repo) == 1 and storage.content is None
     assert "the history of report 'sales': no Git here" in capsys.readouterr().err
+
+
+@pytest.fixture
+def real_history():
+    """``history.of`` itself, on the repository made here."""
+
+
+def test_the_real_history_there_and_back(real_history, repo, storage, tmp_path):
+    """Read back on the board, without Git: by the report's id, never by the file's past."""
+    from yamlboard import history
+
+    secret = REPORT.format(id="pay", title="Pay") + "rights: [dba]\n"
+    repo.commit_files("Salaries of Ben <ben@example.com>\n\nA body nobody deploys.", {"team/pay.yml": secret})
+    repo.git("mv", "reports/team/pay.yml", "reports/costs.yml")
+    repo.commit_files("Costs, from the pay report", {"costs.yml": REPORT.format(id="costs", title="Costs")})
+    repo.commit_files("Sales renamed", {"sales.yml": REPORT.format(id="sales", title="Sales 2")})
+    assert run(repo) == 0
+    bundle.unpack(deployed(storage), tmp_path / "copy")
+    board = tmp_path / "copy"
+    assert history.offered(board) and history.offered(board / "team") and not (board / ".git").exists()
+    sales, costs = (history.of(board / f"{name}.yml", name) for name in ("sales", "costs"))
+    assert [(c.who, c.what, c.why) for c in sales.changes] == [("Ana Lopez", "Sales renamed", ""), ("Ana Lopez", "First", "")]
+    assert [c.what for c in costs.changes] == ["Costs, from the pay report"]  # not the restricted report's messages
+    here = history.of(repo.reports / "sales.yml", "sales")
+    assert [(c.id, c.when) for c in here.changes] == [(c.id, c.when) for c in sales.changes]
+    assert history.of(board / "sales.yml", "other") == history.History(())  # no guess
+    assert b"Salaries" not in storage.content and "Salaries" not in str(deployed(storage).history) and "nobody" not in str(deployed(storage).history)
 
 
 # --- what changes in access.yml ------------------------------------------------------------------------------------------

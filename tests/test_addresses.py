@@ -1,5 +1,6 @@
 """An address typed wrong never shows its password, and never starts a board: every form of it, on every command."""
 
+import json
 import logging
 
 import pytest
@@ -22,6 +23,10 @@ COMMANDS = {
     "store": ["store", "status", "--store", "{}"], "run store": ["run", ".", "--store", "{}"], "sql": ["sql", "{}"], "export": ["export", "sales", "--reports", "{}", "-o", "x.csv"],
     "export report": ["export", "{}", "--reports", ".", "-o", "x.csv"],
     "deploy from": ["deploy", "{}", "s3://b/x"], "deploy to": ["deploy", ".", "{}"], "deploy to github": ["deploy", ".", "{}", "--format", "github"],
+    "compare": ["compare", "{}", "old.csv", "--reports", "."], "compare old": ["compare", "sales", "{}", "--reports", "."],
+    "compare reports": ["compare", "sales", "old.csv", "--reports", "{}"], "changes": ["changes", "{}", "--from", "main"],
+    "mcp": ["mcp", "{}"], "validate json": ["validate", "{}", "--format", "json"], "check json": ["check", "{}", "--format", "json"],
+    "propose": ["run", ".", "--propose", "{}"],
     "more": ["deploy", ".", "s3://b/x", "{}"], "option": ["validate", ".", "--to={}"], "no command": ["{}"],
     "datasources": ["validate", ".", "--datasources", "{}"], "run datasources": ["run", ".", "--datasources", "{}"],
 }
@@ -64,6 +69,12 @@ def test_a_password_cut_in_two_by_the_shell(command, capsys):
         main(typed)
     said = "".join(capsys.readouterr())
     assert stopped.value.code == 2 and "unrecognized arguments: quote an address" in said and PW not in said
+
+
+def test_the_answer_in_json_says_it_in_json(capsys):
+    assert main(["validate", f"postgres://u:{PW}@h/db", "--format", "json"]) == 2
+    said = capsys.readouterr()
+    assert "postgres://***@h/db" in json.loads(said.out)["problems"][0]["message"] and said.err == ""
 
 
 @pytest.mark.parametrize("form", [f for f in FORMS if not places.is_address(f)])

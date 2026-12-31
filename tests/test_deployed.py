@@ -5,6 +5,7 @@ import gc
 import logging
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -522,6 +523,55 @@ def test_a_part_that_shows_rows_sends_the_page_back_to_its_start(board, storage,
     one.check()
     b.recheck(b.workspace().reports["sales"])
     assert reruns == ["app", "app"]
+
+
+def test_the_history_that_came_with_the_copy(board, storage, monkeypatch):
+    """*History* without Git, of the version shown: a new one sends the page back to its start."""
+    from yamlboard import history
+    from yamlboard.names import HISTORY_VAR
+
+    def version(n, what):
+        change = {"id": n * 40, "when": "2026-07-01T10:00:00Z", "who": "Ana", "what": what}
+        made = bundle.read(copy(RULED, n))
+        return bundle.pack(replace(made, history={"sales": {"changes": [change], "more": True, "partial": False}}))
+
+    def dialog(at):
+        at.button(key="yb:history").click().run()
+        assert not at.exception
+        return [m.value for m in at.markdown], [c.value for c in at.caption]
+
+    monkeypatch.setattr(history, "git", lambda *_, **__: pytest.fail("Git was asked"))
+    one = board(RULED)
+    assert not [b for b in board.page("ben@example.com").button if b.key == "yb:history"]  # `run --history` only
+    monkeypatch.setenv(HISTORY_VAR, "1")
+    storage.content = version("2", "The first reason")
+    one.check()
+    at = board.page("ben@example.com")
+    said, captions = dialog(at)
+    assert "**The first reason**" in said and "The last 1 changes: older ones are in Git." in captions
+    storage.content = version("3", "Another reason")
+    one.check()
+    said, _ = dialog(at.run())
+    assert "**Another reason**" in said and "**The first reason**" not in said
+
+
+def test_a_download_does_not_cross_versions(board, storage, monkeypatch):
+    """``board.whole`` asks ``_unchanged`` on the click, long after the page."""
+    from yamlboard import board as b
+
+    one = board(OPEN)
+    monkeypatch.setattr(b.st, "session_state", {b.GATED: True})
+    b.settle()
+    report = b.workspace().reports["sales"]
+    assert b._unchanged(report)
+    storage.content = copy({**OPEN, "new.yml": REPORT.format(id="new", title="New")}, "2")
+    one.check()
+    assert not b._unchanged(report)
+    b.settle()
+    assert b._unchanged(b.workspace().reports["sales"])
+    storage.fails = places.Refused("403")
+    one.check()
+    assert not b._unchanged(b.workspace().reports["sales"])
 
 
 def test_the_settings_of_the_week_and_the_dashboards_change_with_the_reports(board, storage):

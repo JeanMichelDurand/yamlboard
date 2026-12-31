@@ -226,6 +226,31 @@ def test_the_shell_does_not_point_elsewhere(repo, monkeypatch, tmp_path):
     assert said(history.of(path, "sales")) == ["Made"]
 
 
+def test_a_deployed_copy_brings_its_own(tmp_path, monkeypatch):
+    """Even where Git is, and the copy lies in a repository."""
+    from yamlboard import bundle
+
+    def made(changes, name="v", **more):
+        one = {"changes": changes, "more": False, "partial": False, **more}
+        bundle.unpack(bundle.Bundle("a" * 40, "x", "1", False, {"team/sales.yml": b"id: sales\n"}, {"sales": one}), tmp_path / name)
+        return tmp_path / name / "team" / "sales.yml"
+
+    change = {"id": "c1", "when": "2026-07-01T23:00:00Z", "who": "ana@example.com", "what": "Ask ben@example.com \u202enow"}
+    monkeypatch.setattr(history, "git", lambda *_, **__: pytest.fail("Git was asked"))
+    path = made([change], more=True)
+    found = history.of(path, "sales")
+    assert (found.changes[0].who, found.changes[0].what, found.changes[0].when.hour) == ("ana", "Ask … now", 23)
+    assert found.more and not found.partial and not found.unsaved
+    assert history.of(path, "costs") == history.History(())
+    monkeypatch.setattr(history.shutil, "which", lambda _: None)
+    assert history.offered(path.parent)
+    with pytest.raises(history.HistoryError):
+        history.of(made([{**change, "when": "yesterday"}], "w"), "sales")
+    (tmp_path / "v" / bundle.MANIFEST).write_text("{}")
+    with pytest.raises(history.HistoryError):
+        history.of(path, "sales")
+
+
 # --- on the page ------------------------------------------------------------------------------------------------------
 
 @pytest.fixture

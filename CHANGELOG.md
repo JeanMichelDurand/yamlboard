@@ -23,7 +23,7 @@
   Server. `yamlboard run ADDRESS` reads that copy and takes a new version without a restart, reports and rights together.
   One report that does not pass `validate`, a password in the folder, a commit older than the one deployed: nothing changes.
   Tested on PostgreSQL 16, MariaDB and emulators of the three object storages; not on the real ones, on SQL Server or on Oracle 19c.
-  See `docs/how-to/deploy.md`.
+  *History* works there too, without Git. See `docs/how-to/deploy.md`.
 
 ### Changed
 - **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A

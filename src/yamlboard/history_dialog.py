@@ -53,7 +53,7 @@ def _show(report: Report) -> None:
     if found.partial:
         st.caption(tr("This copy of the folder does not hold older changes."))
     elif found.more:
-        st.caption(tr("The last {n} changes: older ones are in Git.", n=history.MOST))
+        st.caption(tr("The last {n} changes: older ones are in Git.", n=len(found.changes)))
     elif not found.changes:
         st.caption(tr("No change to this report is recorded yet."))
     if found.changes:

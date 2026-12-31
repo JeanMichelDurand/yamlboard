@@ -61,7 +61,8 @@ On Oracle, an account sees its own schema only: give the board's account a synon
 (`CREATE SYNONYM yamlboard_deployed FOR deployer.yamlboard_deployed`).
 
 Keep the copy private too. Whoever reads it sees the SQL, the email addresses in `access.yml`, and the history: for each report, its last 20
-commits, with the author's name and the first line of the message. Email addresses are taken out of the history.
+commits, with the author's name and the first line of the message. Email addresses are taken out of the history. The board shows that history
+to its readers only with [`--history`](report-history.md).
 
 ## With GitHub Actions
 
@@ -90,7 +91,7 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::123456789012:role/deploy-reports
           aws-region: eu-west-1
-      - uses: JeanMichelDurand/yamlboard@v1.14.0
+      - uses: JeanMichelDurand/yamlboard@v1.15.0
         with:
           reports: reports
           extras: auth,s3
@@ -113,7 +114,7 @@ deploy-reports:
   variables:
     GIT_DEPTH: 0                     # the whole history
   script:
-    - python -m pip install "yamlboard[auth,s3]==1.14.0"
+    - python -m pip install "yamlboard[auth,s3]==1.15.0"
     - yamlboard deploy reports s3://acme-boards/sales.zip
 ```
 

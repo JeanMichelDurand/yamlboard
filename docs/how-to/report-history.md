@@ -39,6 +39,16 @@ readers too.
 
 There is no button when the command or the repository is missing.
 
+## On a deployed copy
+
+A board on a [deployed copy](deploy.md) needs neither Git nor a repository: `yamlboard deploy` puts the history in the copy.
+`yamlboard run ADDRESS --history` shows it, with some differences:
+
+- 20 changes at most, those of the commit that was deployed;
+- the first line of each message only, not the rest of it.
+
+## When it cannot be read
+
 If the page says that the history cannot be read, the board's log has Git's answer. The usual one is *dubious ownership*: the
 folder belongs to another account than the board's. If you trust the folder, run this as the board's account:
 
