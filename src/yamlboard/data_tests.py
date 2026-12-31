@@ -12,12 +12,13 @@ fails where it would prove nothing: a reader the board refuses, or one who gets 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from yamlboard import query as q
 from yamlboard.access import ACCESS_FILE, Access, Reader, can_see
 from yamlboard.dialects import Dialect
+from yamlboard.said import hushed
 from yamlboard.schema import AsReader, DataTest, Report
 
 
@@ -30,6 +31,8 @@ class Check:
     bounds: tuple[int | None, int | None] | None = None  # row_count: the number is the rows, not the failures
     listed: int | None = None  # sees: the number is how many of the listed values have a row
     needs_rows: bool = True  # with no row at all it would pass on nothing
+    at: int | None = None  # the test's place in the report's ``tests``
+    plain: str = ""  # the label without its reader, who can be a person, and without a text of its expression
 
 
 @dataclass(frozen=True)
@@ -116,7 +119,10 @@ def build(report: Report, dialect: Dialect, params: Mapping[str, Any],
     out: list[Check] = []
     source, binds = q.base_query(report, dialect, params)
     for test in report.tests if tests is None else tests:
-        out += _checks(test, dialect, source, binds)
+        place = next((i for i, t in enumerate(report.tests) if t is test), None)
+        whose = f"as {test.reader.label}: " if test.reader else ""
+        out += [replace(c, at=place, plain=hushed(c.label.removeprefix(whose), quotes="'"))
+                for c in _checks(test, dialect, source, binds)]
     return out
 
 

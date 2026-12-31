@@ -32,8 +32,8 @@ Each item has one kind and an optional `name`. An expression may end in a `-- co
 | `expression: "<SQL>"` | the condition is false or NULL on a row; it is written on the report's columns and may use `:parameters` | rows that break it |
 
 Columns are written as the report's SQL names them. Each test is one query on the report's SQL as a subquery, so
-nothing is read into Python and the datasource does the counting. The tests only read, and every run is
-rolled back, except on ClickHouse and Trino, which commit each one.
+nothing is read into Python and the datasource does the counting. yamlboard opens a transaction and
+rolls it back, except on ClickHouse and Trino, but the SQL runs as written: use a read-only account.
 
 ## Run them
 

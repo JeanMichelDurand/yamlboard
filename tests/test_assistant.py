@@ -343,3 +343,17 @@ def test_the_record_says_what_it_is(tmp_path):
     assistant.main(str(tmp_path), ["kiro"])
     record = json.loads((tmp_path / ".kiro/skills/yamlboard" / assistant.RECORD).read_text("utf-8"))
     assert set(record["files"]) == set(FILES)
+
+
+def test_the_tools_and_the_keys_it_names_exist():
+    from yamlboard import answers
+    from yamlboard.mcp_server import Folder
+
+    check = TEXTS["references/check.md"]
+    in_json = check.partition("## In JSON")[2].partition("\n## ")[0]
+    assert {"file", "line", "key", "allowed", "message"} <= set(answers.SCHEMA["properties"]["problems"]["items"]["properties"])
+    assert all(f"`{k}`" in in_json for k in ("ok", "problems", "file", "line", "key", "allowed", "message"))
+    tools = check.partition("## With the MCP server")[2].partition("\n## ")[0]
+    named = {n for n in re.findall(r"`(\w+)`", tools) if re.match(r"(list|read|check|report)_", n)}
+    assert named == {"list_reports", "report_schema", "read_report", "check_draft", "check_report"}
+    assert all(callable(getattr(Folder, n)) for n in named)

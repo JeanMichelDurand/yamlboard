@@ -8,7 +8,7 @@ description: "Run the yamlboard board from a container image for amd64 and arm64
 An image of the board, for amd64 and arm64: `yamlboard run /reports` on port 8501, on every interface, as a user that
 is not root (uid 10001), with the drivers of PostgreSQL, Snowflake, Oracle, MariaDB, ClickHouse and Trino, `auth`, `ssh` and `plotly`.
 The Databricks, BigQuery, Redshift and SQL Server drivers are left out (SQL Server's also needs Microsoft's ODBC driver,
-not in the image): add them with `--build-arg EXTRAS`. Releases push it to
+not in the image): add them with `--build-arg EXTRAS`. So is `mcp`, for a [server](mcp.md) that runs beside an author's assistant, not the board. Releases push it to
 `ghcr.io/jeanmicheldurand/yamlboard` (tags: the version, and `latest`); until a release has, build it from a checkout
 with `docker build -t yamlboard .`. The arm64 image is built in CI only (under QEMU): it has not run on an arm64
 machine yet.

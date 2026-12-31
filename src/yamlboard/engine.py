@@ -31,6 +31,7 @@ from yamlboard.i18n import tr
 from yamlboard.names import DRIVER_ALIASES, DRIVERS
 from yamlboard.query import READER_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
+from yamlboard.said import Said, found_in, hushed, under
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
@@ -568,13 +569,14 @@ def _unsupported(report: Report, url: str) -> str | None:
     if not (dialect := url_dialect(url)):
         return None
     if report.aggregations and not dialect.has_functions:
-        return (f"aggregations: a report's own aggregations are not available on {dialect.name}, only on PostgreSQL, "
-                "Oracle and DuckDB")
+        return Said(f"aggregations: a report's own aggregations are not available on {dialect.name}, only on PostgreSQL, "
+                    "Oracle and DuckDB", ("aggregations",))
     for f in report.fields if dialect.name_bytes else ():
         for agg in f.measures:
             if agg in report.aggregations and len(f"{agg.value}_{f.name}".encode()) > dialect.name_bytes:
-                return (f"aggregations.{agg.value}: with the field {f.name!r}, its column would have a name longer than the "
-                        f"{dialect.name_bytes} bytes of {dialect.name}: shorten the aggregation's name or the field's")
+                return Said(f"aggregations.{agg.value}: with the field {f.name!r}, its column would have a name longer than the "
+                            f"{dialect.name_bytes} bytes of {dialect.name}: shorten the aggregation's name or the field's",
+                            ("aggregations", agg.value))
     if dialect.has_median:
         return None
     for agg in QUANTILES:
@@ -721,6 +723,74 @@ def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
     no search finds them all: with one in the query, or in the rows it reads, only the error's class and code are kept."""
     if isinstance(e, TimeLimit) or not (engine in _HOLDS_READER or any(k.startswith(READER_BIND) for k in binds)):
         return redact(str(e))
+    return f"{_codes(e, engine)}. {LEFT_OUT.format('Its text is', 'it')}"
+
+
+# What an answer in JSON says of an error about the statement itself: one of these sentences, by the codes of the databases that have
+# one for it, by how the text starts for the others. Nothing of the text is shown, not even a word that is also in the report's SQL: an
+# error names what the database looked for, and that name can come from a cell (a pivot's column, a cast to ``regclass``).
+_KINDS = [(sentence, re.compile(codes), re.compile(starts, re.DOTALL)) for sentence, codes, starts in (
+    ("a column that the SQL names does not exist",
+     r"42703|42S22|ORA-00904|mysql 1054|clickhouse 47|COLUMN_NOT_FOUND",
+     (r"Binder Error: (Referenced column |(Table|Values list) .* does not have a column)|no such column|\[UNRESOLVED_COLUMN|"
+      r"(.*?: |\d+ )*Unrecognized name")),
+    ("a table or a schema that the SQL names does not exist",
+     r"42P01|42S02|3F000|ORA-00942|mysql 1146|clickhouse 60|(TABLE|SCHEMA|CATALOG)_NOT_FOUND",
+     r"Catalog Error: Table with name |no such table|\[TABLE_OR_VIEW_NOT_FOUND|(.*?: |\d+ )*Not found: (Table|Dataset)"),
+    ("a function that the SQL calls does not exist, or not for these types",
+     r"42883|mysql (1305|1582)|clickhouse 46|FUNCTION_NOT_FOUND",
+     (r"Catalog Error: \w+ (Function|Macro) with name |Binder Error: No function matches|no such function|wrong number of arg|misuse of|"
+      r"\[UNRESOLVED_ROUTINE|(.*?: |\d+ )*(No matching signature|Not found: Function)")),
+    ("a column that the SQL names is in several tables: write the table before it",
+     r"42702|ORA-00918|mysql 1052", r"Binder Error: Ambiguous reference |ambiguous column"),
+    ("a column is neither in the GROUP BY nor in an aggregate",
+     r"42803|ORA-00979|ORA-00937|mysql 1055|clickhouse 215|EXPRESSION_NOT_AGGREGATE", r"Binder Error: column .* must appear in the GROUP BY"),
+    ("the account may not read this", r"42501|ORA-01031|mysql (1044|1142)", r"(?!)"),
+    ("the SQL has a syntax error",
+     r"42601|ORA-009\d\d|mysql 1064|clickhouse 62|SYNTAX_ERROR",
+     r"Parser Error: |near |incomplete input|\[PARSE_SYNTAX_ERROR|(.*?: |\d+ )*Syntax error"),
+    ("the database refuses the SQL as it is written", r"42[0-9A-Z]{3}", r"(Binder|Catalog|Syntax) Error: |\[UNRESOLVED_"),
+)]
+
+
+def _kind_of(e: BaseException, engine: Engine) -> str | None:
+    """The sentence of ``_KINDS`` for the error of a statement that is refused as it is written; None for another error."""
+    name = engine.dialect.name
+    first = e.args[0] if e.args else None
+    codes = [getattr(e, a, None) for a in ("sqlstate", "error_name")] + [getattr(first, "full_code", None)]
+    codes += for_name(name).error_codes(e)
+    if name in ("mysql", "mariadb"):
+        codes.append(f"mysql {first}")
+    elif name == "mssql":
+        codes.append(first)
+    elif found := re.search(r"\bcode: (\d+)", str(e), re.IGNORECASE) if name.startswith("clickhouse") else None:
+        codes.append(f"clickhouse {found[1]}")
+    codes = [c for c in codes if isinstance(c, str)]
+    text = str(e) if name in ("duckdb", "sqlite", "databricks", "bigquery") else None
+    return next((sentence for sentence, known, starts in _KINDS
+                 if any(known.fullmatch(c) for c in codes) or text is not None and starts.match(text)), None)
+
+
+def _without_data(e: BaseException, engine: Engine, opened: bool) -> str:
+    """A failure as an answer in JSON may hold it (``answers``): its class, its codes and, when the statement is refused as it is
+    written, a sentence of ours. A database quotes a cell in an error about a value, each in its own way."""
+    if isinstance(e, TimeLimit):
+        return str(e)
+    if not opened and str(getattr(e, "statement", "")).startswith("excel "):  # it reads the cells as it opens
+        missing = isinstance(getattr(e, "orig", None), FileNotFoundError)
+        return "the workbook is not there" if missing else "the workbook cannot be read. `yamlboard check` without `--format json` says why"
+    codes = _codes(e, engine)
+    while (inner := getattr(e, "orig", None) or e.__cause__) is not None:
+        e = inner
+    if not opened:
+        return hushed(error_text(e))
+    kind = _kind_of(e, engine)
+    return (f"{codes}{f': {kind}' if kind else ''}. Its text is left out: it can quote the data. The same command without `--format json` "
+            "shows it")
+
+
+def _codes(e: BaseException, engine: Engine) -> str:
+    """The class and the codes of a database's error, which hold nothing of a value."""
     at: BaseException | None = e
     codes, driver, names, of = [], None, [], for_name(engine.dialect.name)
     while at is not None:
@@ -732,8 +802,7 @@ def _for_log(e: BaseException, engine: Engine, binds: Mapping[str, Any]) -> str:
         at = getattr(at, "orig", None) or at.__cause__
     codes = [str(int(c)) if isinstance(c, int) else c for c in codes if isinstance(c, int | str)]
     known = [c for c in codes if re.fullmatch(r"\d+|SQLITE_[A-Z_]+|(?=.*\d)[0-9A-Z]{5}|[A-Z]{3}-\d+", c)]
-    name = " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known + names)])
-    return f"{name}. {LEFT_OUT.format('Its text is', 'it')}"
+    return " ".join([engine.dialect.name, "error", type(driver).__name__ if driver else said, *dict.fromkeys(known + names)])
 
 
 def execute(engine: Engine, statement: Statement,
@@ -755,10 +824,11 @@ def execute(engine: Engine, statement: Statement,
         start = time.perf_counter()
         logs.ran(run_id)
         sent: Mapping[str, Any] = {}
+        opened = False
         d = for_name(engine.dialect.name)
         try:  # opening the connection can fail too: a missing file, a lock, a refused login
             with engine.connect() as con:
-                sent = statement.binds
+                sent, opened = statement.binds, True
                 try:
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
                     with _limited(con, d, sent):
@@ -767,6 +837,7 @@ def execute(engine: Engine, statement: Statement,
                     con.rollback()
         except Exception as e:
             failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
+            failure.without_data = _without_data(e, engine, opened)  # type: ignore[attr-defined]
             _failed(run_id, start, failure, _for_log(e, engine, sent))
             if failure is not e:
                 raise failure from None
@@ -864,13 +935,15 @@ def clocks(engine: Engine, report: Report, params: dict) -> dict[str, bool | Non
 def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> dict[str, str | ApiSource]:
     """The URL, or the API, of each of the report's ``sources``, by table name. ``ValueError``: one names an unknown
     datasource, or asks an API for SQL or a database for a ``request``."""
-    if unknown := [f"{s.datasource!r} (source {name!r})" for name, s in report.sources.items()
-                   if s.datasource not in datasources]:
-        raise ValueError(f"unknown datasource {', '.join(unknown)}")
+    if unknown := {name: f"{s.datasource!r} (source {name!r})" for name, s in report.sources.items()
+                   if s.datasource not in datasources}:
+        raise ValueError(Said(f"unknown datasource {', '.join(unknown.values())}", parts=[
+            Said(f"unknown datasource {said}", ("sources", name, "datasource"), datasources) for name, said in unknown.items()]))
     for name, s in report.sources.items():
         if (s.request is None) == isinstance(datasources[s.datasource], ApiSource):
-            raise ValueError(f"source {name!r}: the datasource {s.datasource!r} is " + (
-                "an API: write a `request`, not `sql`" if s.request is None else "a database: write `sql`, not a `request`"))
+            raise ValueError(Said(f"source {name!r}: the datasource {s.datasource!r} is " + (
+                "an API: write a `request`, not `sql`" if s.request is None else "a database: write `sql`, not a `request`"),
+                ("sources", name)))
     return {name: datasources[s.datasource] for name, s in report.sources.items()}
 
 
@@ -879,11 +952,11 @@ def refusal(report: Report, datasources: Mapping[str, str | ApiSource]) -> str |
     try:
         url = source_urls(report, datasources) if report.sources else datasources[report.datasource]
     except KeyError as e:
-        return f"unknown datasource {e.args[0]!r}"
+        return Said(f"unknown datasource {e.args[0]!r}", ("datasource",), datasources)
     except ValueError as e:
-        return str(e)
+        return found_in(e) or str(e)
     if isinstance(url, ApiSource):
-        return f"the datasource {report.datasource!r} is an API: read it with `sources` and a `request`"
+        return Said(f"the datasource {report.datasource!r} is an API: read it with `sources` and a `request`", ("datasource",))
     return None if report.sources else _unsupported(report, url)  # DuckDB, which joins, lacks nothing
 
 
@@ -932,9 +1005,11 @@ class Workspace:
             shared = shared_sources_of(reports_dir) if shared is None else shared
             if report.sources and report.sources == shared:  # the same for each of them: said once, of their file
                 file, unshared = str(Path(reports_dir) / snippets.SOURCES), [*unshared, report.id]
-                errors[file] = f"{file}: {problem} (not loaded without it: {', '.join(unshared)})"
+                left = f" (not loaded without it: {', '.join(unshared)})"
+                own = [Said(p + left, p.path[1:], p.allowed) for p in getattr(problem, "parts", ()) or (under("", problem),)]
+                errors[file] = Said(f"{file}: {problem}{left}", parts=own)
             else:
-                errors[report.id] = f"report {report.id!r}: {problem}"
+                errors[report.id] = under(f"report {report.id!r}: ", problem)
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
                     if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()})
 

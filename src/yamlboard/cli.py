@@ -19,7 +19,7 @@ import time
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from yamlboard import __version__, assistant, audit, cases, chart_engine, editing, i18n, logs, metrics, store_cmd, times
 from yamlboard.names import (
@@ -46,8 +46,10 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
     from yamlboard import data_tests, region
+    from yamlboard.access import Access
     from yamlboard.channels import Channels
     from yamlboard.engine import Workspace
+    from yamlboard.said import Said
     from yamlboard.schema import Report, SourceDef
 
 LOG_HELP = ("directory of the run log (run id, SQL, binds, rows, time), rotated; default: logs/ here. "
@@ -58,7 +60,47 @@ AUDIT_HELP = ("record who signed in, was refused, read and exported which report
 ROWS_HELP = f"the most rows in a file of a report's rows (1 to {MOST_ROWS:,}; default: ${MAX_ROWS_VAR}, else 100,000)"
 
 
-Problem = tuple[str | None, str]  # (the file it is about, if any; the message)
+Problem = tuple[str | None, str]  # (the file it is about, if any; the message, a ``said.Said`` where it knows its place)
+
+
+class Output:
+    """What ``validate``, ``check`` and ``test`` answer: lines as they go, or, with ``--format json``, one document at the end
+    (``answers``) and nothing else, on standard error either. ``shown`` False: the document is only kept, in ``document``."""
+
+    def __init__(self, command: str, fmt: str = "text", shown: bool = True):
+        self.command, self.format, self.shown = command, fmt, shown
+        self.passed: list[dict[str, str | None]] = []
+        self.warnings: list[Problem] = []
+        self.document: dict[str, Any] = {}
+        if fmt == "json":  # else a failed run's log lines, with the database's own words, reach standard error
+            logging.getLogger("yamlboard").addHandler(logging.NullHandler())
+
+    def line(self, text: str) -> None:
+        if self.format != "json":
+            print(text)
+
+    def ok(self, text: str, report: str | None = None, file: str | None = None, key: str | None = None,
+           test: str | None = None) -> None:
+        self.passed.append({"file": file, "report": report, "key": key, "test": test})
+        self.line(f"ok     {text}")
+
+    def warn(self, message: str) -> None:
+        """A warning about the command itself, before it starts."""
+        if self.format == "json":
+            self.warnings.append((None, message))
+        else:
+            print(f"warn   {message}", file=sys.stderr)
+
+    def close(self, errors: list[Problem], warnings: list[Problem]) -> int:
+        """Say what is wrong; the exit code."""
+        if self.format != "json":
+            return _problems(errors, warnings, self.format)
+        from yamlboard import answers
+
+        self.document = answers.document(self.command, errors, [*self.warnings, *warnings], self.passed)
+        if self.shown:
+            print(answers.dumps(self.document))
+        return 1 if errors else 0
 
 
 def _schema(args: argparse.Namespace) -> int:
@@ -74,78 +116,61 @@ def _schema(args: argparse.Namespace) -> int:
     return 0
 
 
-def _missing(reports: str, fmt: str) -> bool:
+def _missing(reports: str, out: Output) -> bool:
     """Say that ``reports`` is not there, if so: no report was found, so none was wrong. (A file in its place is said by
     ``main`` and returns 0, as 1.11.0 does.)"""
     if Path(reports).exists():
         return False
-    _problems([(None, f"{reports} is not there: nothing was checked")], [], fmt)
+    out.close([(None, f"{reports} is not there: nothing was checked")], [])
     return True
 
 
-def _open(args: argparse.Namespace) -> Workspace | None:
+def _open(args: argparse.Namespace, out: Output) -> Workspace | None:
     """The folder of ``validate``, ``check`` and ``test``; None when its datasources file cannot be read, which is said."""
+    from yamlboard import said
     from yamlboard.engine import Workspace, redact
 
     try:
         return Workspace.open(args.reports, args.datasources)
     except (OSError, ValueError) as e:
-        _problems([(None, redact(str(e)))], [], args.format)
+        file = str(Path(args.reports) / BOARD_FILE) if isinstance(e, RegionError) else (
+            args.datasources or str(Path(args.reports) / DATASOURCES_FILE))
+        out.close([(file, said.of(e)) if out.format == "json" else (None, redact(str(e)))], [])
         return None
 
 
 def _validate(args: argparse.Namespace) -> int:
-    import yaml
+    from yamlboard import access, region, said, theme
 
-    from yamlboard import access, links, region, theme
-    from yamlboard import query as q
-
-    if _missing(args.reports, args.format):
+    out: Output = args.out
+    if _missing(args.reports, out):
         return 1
     try:
         weeks = region.load(args.reports)
     except RegionError as e:  # no report loads without it: its week could start on another day
-        return _problems([(str(Path(args.reports) / BOARD_FILE), str(e))], [], args.format)
-    ws = _open(args)
+        return out.close([(str(Path(args.reports) / BOARD_FILE), said.of(e))], [])
+    ws = _open(args, out)
     if ws is None:
         return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
     if board_file := region.find(args.reports):
-        print(f"ok     {board_file.name}: {weeks.said()}")
+        out.ok(f"{board_file.name}: {weeks.said()}", file=str(board_file))
     access_file = str(Path(args.reports) / ACCESS_FILE)
     broken = False
     try:
         rules = access.load(args.reports)
     except access.AccessError as e:
         rules, broken = None, True
-        errors.append((access_file, str(e)))
+        errors.append((access_file, said.of(e)))
     warnings: list[Problem] = [(access_file, w) for w in rules.warnings()] if rules else []
     for report in ws.reports.values():
-        undefined = rules.undefined(report.rights) if rules else []
-        if undefined:  # nobody holds such a right: the report would show to no reader
-            msg = f"report {report.id!r}: rights not defined in {ACCESS_FILE}: {', '.join(undefined)}"
-            errors.append((report.path, msg))
-        else:
-            print(f"ok     {report.id}")
-        if (note := _weeks_refused(ws, report)):
-            errors.append((report.path, f"report {report.id!r}: {note}"))
-        if note := q.view_note(report):
-            warnings.append((report.path, f"report {report.id!r}: {note}"))
-        warnings += [(report.path, f"report {report.id!r}: {note}") for note in q.clock_notes(report)]
-        if not args.strict:  # which refuses it, with the keys nobody knows
-            warnings += [(report.path, f"report {report.id!r}: {note}")
-                         for note in region.misplaced(yaml.safe_load(Path(report.path).read_text(encoding="utf-8")), report.path)]
-        if report.rights and rules is None and not broken:
-            msg = f"report {report.id!r} names rights but there is no {ACCESS_FILE}: every reader sees it"
-            warnings.append((report.path, msg))
-        if report.reader_values and rules is None and not broken:
-            msg = (f"report {report.id!r} binds reader values ({', '.join(report.reader_values)}) but there is no "
-                   f"{ACCESS_FILE}: nobody signs in, so the board refuses it")
-            errors.append((report.path, msg))
-        elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
-            msg = f"report {report.id!r}: reader values not defined in {ACCESS_FILE} `reader`: {', '.join(unknown)}"
-            errors.append((report.path, msg))
-    errors += [(r.path, f"report {r.id!r}: {p}") for r in ws.reports.values() for p in links.problems(r, ws.reports)]
+        text = None if args.strict else Path(report.path).read_text(encoding="utf-8")  # strict refuses it, with the unknown keys
+        wrong, notes = _report_problems(report, ws.datasources, rules, broken, text)
+        if not any("rights" in p.path for p in wrong):  # nobody holds such a right: the report would show to no reader
+            out.ok(report.id, report.id, report.path)
+        errors += [(report.path, p) for p in wrong]
+        warnings += [(report.path, n) for n in notes]
+    errors += [(r.path, p) for r in ws.reports.values() for p in _link_problems(r, ws.reports)]
     _validate_alerts(ws, args, errors, warnings)
     if args.strict:
         from yamlboard import strict
@@ -158,13 +183,13 @@ def _validate(args: argparse.Namespace) -> int:
         wrong, notes, fine = strict.dashboard_problems(args.reports, ws.reports, unloaded)
         errors, warnings = errors + wrong, warnings + notes
         for name in fine:
-            print(f"ok     {name}")
+            out.ok(name, file=str(Path(args.reports) / name))
     if look := Path(args.theme) if args.theme else theme.find(args.reports):
         try:
             warnings += [(str(look), f"{look.name}: {w}") for w in theme.warnings(theme.load(look))]
-            print(f"ok     {look.name}")
+            out.ok(look.name, file=str(look))
         except theme.ThemeError as e:
-            errors.append((str(look), str(e)))
+            errors.append((str(look), said.of(e)))
     if rules:
         from yamlboard import embed_token
 
@@ -177,18 +202,54 @@ def _validate(args: argparse.Namespace) -> int:
             warnings.append((access_file, "embed: the keys are not fully checked without `pip install \"yamlboard[auth]\"`"))
         ways = [f"sign-in with {', '.join(rules.providers)}"] if rules.providers else []
         ways += [f"embedded in {', '.join(h.issuer for h in rules.embed)}"] if rules.embed else []
-        print(f"ok     {ACCESS_FILE}: {'; '.join(ways)}")
-    return _problems(errors, warnings, args.format)
+        out.ok(f"{ACCESS_FILE}: {'; '.join(ways)}", file=access_file)
+    return out.close(errors, warnings)
 
 
-def _weeks_refused(ws: Workspace, report: Report) -> str | None:
+def _report_problems(report: Report, datasources: Mapping[str, Any], rules: Access | None, broken: bool = False,
+                     text: str | None = None) -> tuple[list[Said], list[Said]]:
+    """What is wrong in a report that loads, given the folder's datasources and ``rules``, and what to say of it. ``broken``: the
+    rules do not load. ``text``: the file's, to look for keys that are not a report's."""
+    from yamlboard import query as q
+    from yamlboard import region, yaml_text
+    from yamlboard.said import Said
+
+    whose = f"report {report.id!r}"
+    wrong, notes = [], []
+    if undefined := rules.undefined(report.rights) if rules else []:
+        wrong.append(Said(f"{whose}: rights not defined in {ACCESS_FILE}: {', '.join(undefined)}", ("rights",), rules.rights))
+    if note := _weeks_refused(datasources, report):
+        wrong.append(Said(f"{whose}: {note}", ("result_columns",)))
+    if note := q.view_note(report):
+        notes.append(Said(f"{whose}: {note}", ("view", "chart")))
+    notes += [Said(f"{whose}: {note}", ("parameters",)) for note in q.clock_notes(report)]
+    if text is not None:
+        notes += [Said(f"{whose}: {note}", (note.partition(" ")[0],)) for note in region.misplaced(yaml_text.load(text), report.path)]
+    if report.rights and rules is None and not broken:
+        notes.append(Said(f"{whose} names rights but there is no {ACCESS_FILE}: every reader sees it", ("rights",)))
+    if report.reader_values and rules is None and not broken:
+        wrong.append(Said(f"{whose} binds reader values ({', '.join(report.reader_values)}) but there is no "
+                          f"{ACCESS_FILE}: nobody signs in, so the board refuses it", ("sql",)))
+    elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
+        wrong.append(Said(f"{whose}: reader values not defined in {ACCESS_FILE} `reader`: {', '.join(unknown)}", ("sql",)))
+    return wrong, notes
+
+
+def _link_problems(report: Report, reports: Mapping[str, Report]) -> list[Said]:
+    from yamlboard import links
+    from yamlboard.said import under
+
+    return [under(f"report {report.id!r}: ", p) for p in links.problems(report, reports)]
+
+
+def _weeks_refused(datasources: Mapping[str, Any], report: Report) -> str | None:
     """A field grouped by week on a database that cannot cut the board's weeks: the page would refuse it."""
     from yamlboard import query as q
     from yamlboard.dialects import DIALECTS
     from yamlboard.engine import url_dialect
     from yamlboard.schema import Grain
 
-    dialect = DIALECTS["duckdb"] if report.sources else url_dialect(ws.datasources[report.datasource])
+    dialect = DIALECTS["duckdb"] if report.sources else url_dialect(datasources[report.datasource])
     weekly = [f.name for f in report.fields if Grain.WEEK in f.grains]
     why = q.no_weeks(report, dialect) if dialect and weekly else None
     if why or not dialect:
@@ -202,23 +263,33 @@ def _channels_file(args: argparse.Namespace) -> Path:
 
 def _validate_alerts(ws: Workspace, args: argparse.Namespace, errors: list[Problem], warnings: list[Problem]) -> None:
     """Refuse an alert its report does not allow, and one naming a channel ``channels.yml`` does not define."""
-    from yamlboard import alerts, channels
+    from yamlboard import channels, said
 
     path = _channels_file(args)
     try:
         found = channels.load(path)
     except channels.ChannelError as e:
-        errors.append((str(path), str(e)))
+        errors.append((str(path), said.of(e)))
         return
     errors += [(str(path), f"{CHANNELS_FILE}: {p}") for p in found.problems()]
     for report in ws.reports.values():
-        errors += [(report.path, f"report {report.id!r}: {p}") for p in alerts.problems(report)]
-        for alert in report.alerts:
-            errors += [(report.path, f"report {report.id!r}: alert {alert.name!r}: unknown channel {c!r}")
-                       for c in alert.notify if c not in found.entries]
-            errors += [(report.path, f"report {report.id!r}: {p}") for p in alerts.channel_problems(alert, found)]
+        errors += [(report.path, p) for p in _alert_problems(report, found)]
     if found.operations is None and any(r.alerts for r in ws.reports.values()):
         warnings.append((str(path), f"no `operations` channel in {CHANNELS_FILE}: a check that fails sends nothing"))
+
+
+def _alert_problems(report: Report, found: Channels) -> list[Said]:
+    """What is wrong in a report's alerts, given the channels there are."""
+    from yamlboard import alerts, said
+
+    whose = f"report {report.id!r}: "
+    out = [said.under(whose, p) for p in alerts.problems(report)]
+    for i, alert in enumerate(report.alerts):
+        at = ("alerts", i, "notify")
+        out += [said.Said(f"{whose}alert {alert.name!r}: unknown channel {c!r}", at, found.entries)
+                for c in alert.notify if c not in found.entries]
+        out += [said.under(whose, p, *at) for p in alerts.channel_problems(alert, found)]
+    return out
 
 
 def _alert(args: argparse.Namespace) -> int:
@@ -346,13 +417,14 @@ def _param_values(report: Report, given: dict[str, str],
 def _notes(engine: Engine, report: Report, shared: tuple[str, Mapping[str, SourceDef]]) -> list[Problem]:
     """What the report's sources say of themselves; of the folder's shared ones, as that file's: the same for each report
     that reads them. ``shared``: that file, and what it holds."""
+    from yamlboard.said import under
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import notes_of
 
     path, sources = shared
     if report.sources and report.sources == sources:
-        return [(path, f"{SOURCES}: {n}") for n in notes_of(engine)]
-    return [(report.path, f"report {report.id!r}: {n}") for n in notes_of(engine)]
+        return [(path, under(f"{SOURCES}: ", n)) for n in notes_of(engine)]
+    return [(report.path, under(f"report {report.id!r}: ", n, "sources")) for n in notes_of(engine)]
 
 
 def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: bool) -> list[str]:
@@ -360,59 +432,83 @@ def _aggregation_errors(report: Report, engine, values: dict, cmap: dict, rows: 
     not run, would else show only when a reader picks it."""
     from yamlboard import query as q
     from yamlboard.engine import dialect_of, error_text, run
+    from yamlboard.said import Said
 
     out = []
     for name, declared in report.aggregations.items():
+        bare = None
         try:
             problem = q.aggregation_problem(report, name, run(engine, q.try_aggregation(
                 report, dialect_of(engine), values, name, columns_map=cmap, rows=rows)))
         except Exception as e:  # noqa: BLE001 — the function's failure, reported with the others
-            problem = error_text(e)
+            problem, bare = error_text(e), _failure(e, "").bare
+        else:
+            bare = getattr(problem, "bare", None)
         if problem:
-            out.append(f"aggregations.{name} ({declared.function}): {problem}")
+            where = f"aggregations.{name} ({declared.function}): "
+            out.append(Said(where + problem, ("aggregations", name), bare=where + (bare or problem)))
     return out
 
 
-def _clock_notes(engine: Engine, report: Report, values: dict[str, object]) -> list[str]:
+def _clock_notes(engine: Engine, report: Report, values: dict[str, object]) -> list[Said]:
     """What the types of the columns say against the fields' ``local_time``, on a board with a time zone."""
     from yamlboard.engine import clocks
+    from yamlboard.said import Said
     from yamlboard.schema import FieldType
 
     if not any(f.type is FieldType.TIMESTAMP for f in report.fields):
         return []
-    out = []
+    out, places = [], {f.name: ("result_columns", i) for i, f in enumerate(report.fields)}
     for name, instants in clocks(engine, report, values).items():
         field = report.field_map[name]
         if instants and field.local_time:
-            out.append(f"{name!r} is `local_time`, but its column has a time zone: its values are instants, read hours off. Take the key out")
+            out.append(Said(f"{name!r} is `local_time`, but its column has a time zone: its values are instants, read hours off. Take the key "
+                            "out", (*places[name], "local_time")))
         if instants is False and "local_time" not in field.model_fields_set:
-            out.append(f"{name!r}: its column has no time zone, and is read as UTC. Write `local_time: true` if it holds the time of "
-                       f"{report.time_zone}, `local_time: false` if it is UTC")
+            out.append(Said(f"{name!r}: its column has no time zone, and is read as UTC. Write `local_time: true` if it holds the time of "
+                            f"{report.time_zone}, `local_time: false` if it is UTC", places[name], ("true", "false")))
     return out
 
 
-def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -> int:
+def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], only: str | None = None) -> int:
     """Run every report on its datasource: the probe (its SQL in ``WHERE 1 = 0``: no row, but the SQL must compile
-    there and each field must be a column of its result), then the default view unless ``--probe-only``."""
+    there and each field must be a column of its result), then the default view unless ``--probe-only``. ``only``: this
+    report alone, for an assistant that may have written it. It runs only what is one query for certain, and then says one thing at
+    most that the rows decide: several at once would be as many answers on them."""
     from yamlboard import query as q
     from yamlboard.engine import columns_for, dialect_of, redact, run, shared_sources_of
+    from yamlboard.said import Said, found_in, under
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import engine_at
 
-    if _missing(args.reports, args.format):
+    out: Output = args.out
+    if _missing(args.reports, out):
         return 1
-    ws = _open(args)
+    ws = _open(args, out)
     if ws is None:
         return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
+    if only is not None:
+        errors = []
     warnings: list[Problem] = []
+    steady: list[Problem] = []  # those of them that the rows do not decide
+    asked = False
     shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
     errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
-    for report in ws.reports.values():
+    for report in ws.reports.values() if only is None else [ws.reports[only]]:
         if stray := set(params.get(report.id, {})) - set(report.param_map):  # a typo would test the default
-            errors.append((report.path, f"report {report.id!r}: no parameter {', '.join(sorted(stray))}"))
+            errors.append((report.path, Said(f"report {report.id!r}: no parameter {', '.join(sorted(stray))}", ("parameters",),
+                                             report.param_map)))
             continue
+        wrong, unclear = _not_one_query(report, ws.datasources)
+        if only is not None:
+            wrong, unclear = wrong + unclear, []
+        warnings += [(report.path, p) for p in unclear]
+        if wrong:
+            errors += [(report.path, p) for p in wrong]
+            continue
+        asked = True
         given = {**params.get(None, {}), **params.get(report.id, {})}
         start = time.perf_counter()
         try:
@@ -421,7 +517,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
             warnings += [n for n in _notes(engine, report, shared) if n not in warnings]
             cmap = columns_for(engine, report, values)  # the probe; raises when a field is no column
             if report.time_zone and not report.sources:
-                warnings += [(report.path, f"report {report.id!r}: {n}") for n in _clock_notes(engine, report, values)]
+                clocks = [(report.path, under(f"report {report.id!r}: ", n)) for n in _clock_notes(engine, report, values)]
+                steady, warnings = steady + clocks, warnings + clocks
             shown = None if args.probe_only else run(
                 engine, q.default_view(report, dialect_of(engine), values, columns_map=cmap))
             failed = _aggregation_errors(report, engine, values, cmap, rows=not args.probe_only)
@@ -432,16 +529,61 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) -
                     try:
                         q.ordered(report, shown, g.field)
                     except q.ColumnMismatch as e:
-                        warnings.append((report.path, str(e)))
+                        warnings.append((report.path, found_in(e) or str(e)))
         except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
             message, prefix = _plain(redact(str(e))), f"report {report.id!r}: "  # no secret of the URL in a CI log
-            errors.append((report.path, message if message.startswith(prefix) else prefix + message))
+            errors.append((report.path, _failure(e, message if message.startswith(prefix) else prefix + message)))
             continue
         if failed:
-            errors += [(report.path, f"report {report.id!r}: {e}") for e in failed]
+            errors += [(report.path, under(f"report {report.id!r}: ", e)) for e in failed]
             continue
-        print(f"ok     {report.id} ({time.perf_counter() - start:.1f} s)")
-    return _problems(errors, warnings, args.format)
+        out.ok(f"{report.id} ({time.perf_counter() - start:.1f} s)", report.id, report.path)
+    if only is not None and asked:
+        by_rows = [] if errors else [w for w in warnings if w not in steady]
+        errors, warnings = errors[:1], steady + by_rows[-1:]
+    return out.close(errors, warnings)
+
+
+def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool = False) -> tuple[list[Said], list[Said]]:
+    """What is wrong in the report's SQL that leaves the parentheses it is placed in (``one_statement``): what it runs then is not
+    this one query, and may write. First what is certain, then what cannot be told. ``tests``: in the expressions of its data
+    tests too."""
+    from yamlboard import one_statement
+    from yamlboard.engine import url_dialect
+    from yamlboard.said import Said
+
+    def database(name: str) -> str | None:
+        url = datasources.get(name)
+        found = url_dialect(url) if isinstance(url, str) else None
+        return found.name if found else None
+
+    own = "duckdb" if report.sources else database(report.datasource)
+    texts = [(("sql",), report.sql, own)]
+    texts += [(("sources", n, "sql"), s.sql, database(s.datasource)) for n, s in report.sources.items() if s.sql]
+    texts += [(("tests", i, "expression"), t.expression, own) for i, t in enumerate(report.tests) if tests and t.expression]
+    out: tuple[list[Said], list[Said]] = [], []
+    for at, sql, name in texts:
+        if why := one_statement.problem(sql, name):
+            out[not why.certain].append(Said(f"report {report.id!r}: {'.'.join(map(str, at))}: {why}", at, bare=str(why)))
+    return out
+
+
+def _failure(e: Exception, text: str, *at: Any) -> Said:
+    """``text``, what the usual output says of a run that failed, with the key that ``e`` is about, and what of it an answer in
+    JSON holds: no text of a database that can quote a value. ``at``: the key when ``e`` does not know it."""
+    from yamlboard import query as q
+    from yamlboard.engine import DB_ERRORS, redact
+    from yamlboard.said import Said, found_in, hushed
+
+    if (known := found_in(e)) is not None:
+        return Said(text, known.path, known.allowed, known.line, known.parts, known.bare)
+    source = getattr(e, "source", None)
+    path = at or (("sources", source) if source else ("parameters",) if isinstance(e, q.InvalidParameters) else
+                  ("view", "filters") if isinstance(e, q.NotAllowed) else ("sql",))
+    if (told := getattr(e, "without_data", None)) is None:
+        ours = isinstance(e, (*DB_ERRORS, ImportError)) or type(e).__module__.partition(".")[0] == "yamlboard" or type(e) is ValueError
+        told = hushed(redact(str(e))) if ours else f"{type(e).__name__}. Its text is left out: it can quote the data"
+    return Said(text, path, bare=told)
 
 
 _MORE = re.compile(r"\n\(Background on this error at: https://sqlalche\.me/\S*\)\s*\Z")
@@ -489,12 +631,14 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     from yamlboard import access, data_tests
     from yamlboard import query as q
     from yamlboard.engine import dialect_of, run, shared_sources_of
+    from yamlboard.said import Said
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import engine_at
 
-    if _missing(args.reports, args.format):
+    out: Output = args.out
+    if _missing(args.reports, out):
         return 1
-    ws = _open(args)
+    ws = _open(args, out)
     if ws is None:
         return 1
     errors: list[Problem] = [(ws.file_of(k), e) for k, e in ws.errors.items()]
@@ -505,11 +649,17 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     for report in ws.reports.values():
         if not report.tests or (args.select and report.id not in args.select):
             continue
+        wrong, unclear = _not_one_query(report, ws.datasources, tests=True)
+        warnings += [(report.path, p) for p in unclear]
+        if wrong:
+            errors += [(report.path, p) for p in wrong]
+            continue
         given = {**params.get(None, {}), **params.get(report.id, {})}
         for reader, tests in data_tests.by_reader(report.tests):
             if reader is None and report.reader_values:  # no reader, no rows: all but row_count would pass on nothing
-                print(f"SKIP   {report.id}  {len(tests)} tests not run: it binds reader values (row-level security)")
-                warnings.append((report.path, f"report {report.id!r}: data tests skipped, the report binds reader values"))
+                out.line(f"SKIP   {report.id}  {len(tests)} tests not run: it binds reader values (row-level security)")
+                warnings.append((report.path, Said(f"report {report.id!r}: data tests skipped, the report binds reader values",
+                                                   ("tests",))))
                 continue
             who = None
             try:
@@ -524,11 +674,14 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
             except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others
                 whose = f"tests as {reader.label}: " if reader else ""
                 if reader:
-                    print(f"FAIL   {report.id}  {whose}not run")
-                errors.append((report.path, f"report {report.id!r}: {whose}{_said(e, who)}"))
+                    out.line(f"FAIL   {report.id}  {whose}not run")
+                place = next(i for i, t in enumerate(report.tests) if t is tests[0])
+                at = ("tests", place, "reader") if reader else ()
+                errors.append((report.path, _failure(e, f"report {report.id!r}: {whose}{_said(e, who)}", *at)))
                 continue
             for c in checks:
                 ran += 1
+                quiet = None
                 try:
                     if who and who.refused:
                         ok, detail = _refused(engine, report, c, who)
@@ -537,13 +690,33 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                     else:
                         ok, detail = data_tests.verdict(c, int(run(engine, c.statement).iloc[0, 0]))
                 except Exception as e:  # noqa: BLE001 — a query that fails is a failed test, with its reason
-                    ok, detail = False, f"error: {_said(e, who)}"
-                print(f"{'PASS' if ok else 'FAIL'}   {report.id}  {c.label}  ({detail})")
-                if not ok:
-                    errors.append((report.path, f"report {report.id!r}: test {c.label}: {detail}"))
+                    ok, detail, quiet = False, f"error: {_said(e, who)}", f"error: {_failure(e, '').bare}"
+                out.line(f"{'PASS' if ok else 'FAIL'}   {report.id}  {c.label}  ({detail})")
+                at = ("tests", c.at)
+                if ok:
+                    out.passed.append({"file": report.path, "report": report.id, "key": f"tests.{c.at}", "test": c.plain})
+                else:
+                    errors.append((report.path, Said(f"report {report.id!r}: test {c.label}: {detail}", at,
+                                                     bare=f"test {c.plain}: {quiet or detail}")))
     if not ran and not errors:
-        print("no data tests declared")
-    return _problems(errors, warnings, args.format)
+        out.line("no data tests declared")
+    return out.close(errors, warnings)
+
+
+def _mcp(args: argparse.Namespace) -> int:
+    """Serve the folder's files to an AI assistant, over standard input and output."""
+    if not Path(args.reports).is_dir():
+        print(f"error  {args.reports} is not a folder", file=sys.stderr)
+        return 1
+    if importlib.util.find_spec("mcp") is None:
+        print("error  the MCP server needs its library: pip install \"yamlboard[mcp]\"", file=sys.stderr)
+        return 1
+    from yamlboard import mcp_server
+
+    log = logging.getLogger("yamlboard")  # its own words of a failed run would reach the assistant's log
+    log.addHandler(logging.NullHandler())
+    log.propagate = False
+    return mcp_server.serve(args.reports, args.datasources, args.database)
 
 
 def _dbt(args: argparse.Namespace) -> int:
@@ -1344,8 +1517,9 @@ def _main(argv: list[str]) -> int:
     p = sub.add_parser("validate", help="load every report of a directory and report errors")
     p.add_argument("reports", help="directory of report YAML files")
     p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
-    p.add_argument("--format", choices=["text", "github"], default="text",
-                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
+    p.add_argument("--format", choices=["text", "github", "json"], default="text",
+                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action); json: one JSON "
+                   "document instead, with the file, the line, the key and what it takes")
     p.add_argument("--channels", help="channels file of the alerts (default: <reports>/channels.yml)")
     p.add_argument("--theme", metavar="FILE", help="the board's theme file (default: <reports>/theme.yml, if any)")
     p.add_argument("--strict", action="store_true", help="also refuse the report keys yamlboard does not know, which it "
@@ -1380,8 +1554,9 @@ def _main(argv: list[str]) -> int:
                         "repeat it. A parameter given neither keeps its default")
     p.add_argument("--probe-only", action="store_true",
                    help="only the SQL with no rows: skip the default view's aggregate")
-    p.add_argument("--format", choices=["text", "github"], default="text",
-                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action)")
+    p.add_argument("--format", choices=["text", "github", "json"], default="text",
+                   help="github: also each error as a GitHub Actions annotation on its file (the yamlboard action); json: one JSON "
+                   "document instead, with the file, the line, the key and what it takes")
 
     p = sub.add_parser("test", help="run the data tests of the reports (their `tests:` lists) on their databases: one "
                        "line per test, PASS or FAIL with the failing rows; exit 1 if any fails")
@@ -1392,8 +1567,16 @@ def _main(argv: list[str]) -> int:
     p.add_argument("-p", "--param", action="append", default=[], metavar="[REPORT_ID:]NAME=VALUE",
                    help="a parameter value for every report that declares NAME, or for REPORT_ID only (wins); "
                         "repeat it. A parameter given neither keeps its default")
-    p.add_argument("--format", choices=["text", "github"], default="text",
-                   help="github: also each failure as a GitHub Actions annotation on its file (the yamlboard action)")
+    p.add_argument("--format", choices=["text", "github", "json"], default="text",
+                   help="github: also each failure as a GitHub Actions annotation on its file (the yamlboard action); json: one JSON "
+                   "document instead, with the file, the line and the test")
+
+    p = sub.add_parser("mcp", help="serve a folder's reports to the AI assistant of whoever writes them (MCP, over standard input and "
+                       "output): list them, read the keys of a file, check a draft. It returns no rows, and uses no database without --database")
+    p.add_argument("reports", help="directory of report YAML files")
+    p.add_argument("--datasources", help="datasources file (default: <reports>/datasources.yml)")
+    p.add_argument("--database", action="store_true", help="let it run a saved report on its database, as `yamlboard check` does: it then "
+                   "learns whether any query it writes runs. Give it a read-only account (default: no database is asked)")
 
     p = sub.add_parser("dbt", help="draft a report file per model of a dbt manifest.json (dbt is not needed)")
     p.add_argument("manifest", help="the manifest.json dbt writes in target/")
@@ -1606,8 +1789,10 @@ def _main(argv: list[str]) -> int:
         return _theme_check(args, extra)
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
-    if args.command in ("validate", "check", "test") and Path(args.reports).is_file():
-        print(f"warn   {args.reports} is a file, not a folder of reports: nothing was checked. Give its folder", file=sys.stderr)
+    if args.command in ("validate", "check", "test"):
+        args.out = Output(args.command, args.format)
+        if Path(args.reports).is_file():
+            args.out.warn(f"{args.reports} is a file, not a folder of reports: nothing was checked. Give its folder")
     if args.command == "init":
         from yamlboard import init_cmd
 
@@ -1627,6 +1812,8 @@ def _main(argv: list[str]) -> int:
             return _test(args, params)
     if args.command == "schema":
         return _schema(args)
+    if args.command == "mcp":
+        return _mcp(args)
     if args.command == "dbt":
         return _dbt(args)
     if args.command == "import":

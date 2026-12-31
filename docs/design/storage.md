@@ -84,7 +84,7 @@ class Store(Protocol):
   pure; `owner_id` is in the SQL too). A hidden button is not a control.
 - The browser answers after a round trip, a store at once. `report_state.py` hides that from the page: `open`, `keep`
   and `forget`, in front of either.
-- The store has its own small connection pool. It does not use `engine.run`, which rolls back every statement and
+- The store has its own small connection pool. It does not use `engine.run`, which rolls back its transaction and
   writes its values to the run log. The run log gets who shared or deleted which dashboard, never a document.
 - Nothing here touches how a report's data is fetched, so the sources and API datasources of 1.9 change nothing: a
   view is a report id and settings, whatever the report reads.

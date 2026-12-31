@@ -710,3 +710,31 @@ def test_the_report_of_a_page_runs(page, server, tmp_path, monkeypatch):
         "data": {"items": [], "issues": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}})
     assert cli.main(["check", str(tmp_path), "-p", "team=core"]) == 0
     assert server.calls
+
+
+def test_what_an_assistant_reads_of_an_api(folder, server):
+    """``yamlboard mcp --database``: no value, no number and no name of the answer, nor the API's words or the secret."""
+    from yamlboard.mcp_server import Folder
+
+    tools = Folder(folder, database=True)
+    assert tools.check_report("tickets.yml")["ok"]
+    paging = {"type": "page", "param": "page", "size_param": "n", "size": 8, "total": "total"}
+    asked = {k: v for k, v in REQUEST.items() if k != "fields"}
+    plain = {"result_columns": [{"name": "zz"}], "view": {}}
+    for over, answer in (
+        ({}, lambda call: (400, {}, {"error": f"Zoe 4711 {SECRET}"})),
+        ({"sources": {"t": {"datasource": "desk", "request": {**REQUEST, "paging": paging}}}},
+         lambda call: (200, {}, {"total": 4711, "result": TICKETS if call.query["page"] == "1" else []})),
+        ({"sources": {"t": {"datasource": "desk", "request": asked}}, **plain}, lambda call: (200, {}, {"result": [{"Zoe 4711": 1}]})),
+        ({"sources": {"t": {"datasource": "desk", "request": asked, "types": {"zz": "date"}}}, **plain, "sql": "select 1 as zz from t"},
+         lambda call: (200, {}, {"result": [{"Zoe 4711": 1}]})),
+        ({}, lambda call: (200, {}, {"result": [{"id": 1, "cost": "Zoe 4711", "opened": "2026-12-01T00:00:00Z", "team": {"name": "x"}}]})),
+        ({}, lambda call: (200, {}, "Zoe 4711")),
+    ):
+        sources.forget()
+        server.answer = answer
+        write(folder, **over)
+        got = tools.check_report("tickets.yml")
+        assert got["problems"], over
+        said = json.dumps(got)
+        assert not any(w in said for w in ("Zoe", "4711", "4,711", SECRET, "zz")), said
