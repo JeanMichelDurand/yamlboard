@@ -20,13 +20,14 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from yamlboard import dashboards, yaml_text
+from yamlboard import dashboards, one_statement, yaml_text
 from yamlboard.dashboards import Dashboard
 from yamlboard.history import HistoryError, git
 from yamlboard.names import ACCESS_FILES, BOARD_FILES, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
-from yamlboard.propose import dashboard_changes
+from yamlboard.propose import LONG, dashboard_changes, queries
 from yamlboard.region import RegionError
 from yamlboard.schema import Report, load_reports
+from yamlboard.snippets import MOST_TEXT
 
 MARK = "<!-- yamlboard:changes -->"  # first in the text: the comment to bring up to date (``comment``)
 MOST = 60_000  # characters: GitHub takes 65,536 in a comment
@@ -165,13 +166,13 @@ def _side(root: Path, commit: str, prefix: str, until: float) -> Side:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         try:
-            reports, errors = load_reports(here, in_time)
+            reports, errors = load_reports(here, in_time, MOST_TEXT)
         except RegionError:  # a board.yml that does not load: the reports are compared without it
             for name in BOARD_FILES:
                 if (here / name).exists():
                     (here / name).unlink()
                     side.unread[name] = _why(side.texts.get(name), "settings")
-            reports, errors = load_reports(here, in_time)
+            reports, errors = load_reports(here, in_time, MOST_TEXT)
         in_time()
         side.reports = {k: r.model_copy(update={"path": Path(r.path).relative_to(here).as_posix()}) for k, r in reports.items()}
         for path, error in errors.items():
@@ -179,6 +180,8 @@ def _side(root: Path, commit: str, prefix: str, until: float) -> Side:
             if error.startswith(f"{path}: duplicate report id "):
                 first = side.reports[ast.literal_eval(error.removeprefix(f"{path}: duplicate report id "))]
                 side.unread[rel] = f"its `id` is already that of {code(first.path, 200)}, and a report has its own"
+            elif f"{MOST_TEXT:,} characters of SQL" in error:
+                side.unread[rel] = f"its snippets make over {MOST_TEXT:,} characters of SQL"
             else:
                 side.unread[rel] = _why(side.texts.get(rel))
         found, errors = dashboards.load_dir(here / DASHBOARDS)
@@ -259,8 +262,8 @@ def _report(old: Report, new: Report, was: Side, now: Side) -> Part | None:
                           "**what it reads** changes: its `sources`")
     if old.alerts != new.alerts:
         part.first.append("**its alerts**, or who gets them, change")
-    if _returns(new) and _queries(old) != _queries(new):
-        part.first.append(_RETURN)
+    if _queries(old) != _queries(new):
+        part.first += [_SEVERAL] * _several(new) + [_RETURN] * _returns(new)
     if same_file:
         part.lines.append("through a snippet or the shared sources: its own file is the same")
         return part
@@ -281,7 +284,18 @@ def _report(old: Report, new: Report, was: Side, now: Side) -> Part | None:
 
 
 def _queries(r: Report) -> list[str]:
-    return [r.sql, *(s.sql or "" for s in r.sources.values())]
+    return [sql for sql, _ in queries(r)]
+
+
+_SEVERAL = "**it is not one query**: it holds several statements, or closes a parenthesis that it did not open. `yamlboard check` refuses it"
+
+
+def _several(r: Report) -> bool:
+    """Whatever their databases are, which nothing here says."""
+    asked = queries(r)
+    return sum(len(sql) for sql, _ in asked) <= LONG and any(
+        all((p := one_statement.problem(sql, d)) is not None and p.certain for d in (("duckdb",) if name is None else one_statement.READINGS))
+        for sql, name in asked)
 
 
 _RETURN = ("**a carriage return in its SQL** (`\\u000d` below): PostgreSQL and DuckDB end a `--` comment there, so what follows it on the "
@@ -304,8 +318,7 @@ def _new(r: Report, side: Side) -> Part:
                       f"{_listed(sorted({s.datasource for s in r.sources.values()} or {r.datasource}))}")
     if r.alerts:
         part.first.append("**it has alerts**")
-    if _returns(r):
-        part.first.append(_RETURN)
+    part.first += [_SEVERAL] * _several(r) + [_RETURN] * _returns(r)
     lines = _lines(side.doc(r.path))
     if len(lines) > LINES:
         part.lines.append(f"**its SQL** is over {LINES:,} lines: only the first {LINES:,} are shown here")

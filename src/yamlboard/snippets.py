@@ -66,6 +66,7 @@ class Shared(dict[str, Snippet]):
         self.sources = reports / SOURCES
         board = region.load(reports)
         self.first_day, self.time_zone, self.formats = board.week, board.zone, board.formats
+        self.most: int | None = None  # characters of snippets in one report, all its queries together (``Budget``); None: in each query
         self.read: dict[str, object] | None = None  # what it holds, once a report asked (``schema.shared_sources``)
 
 
@@ -74,9 +75,18 @@ def shared(reports: Path) -> Shared:
     return Shared(reports)
 
 
-def expand(sql: str, snippets: Mapping[str, Snippet]) -> str:
+@dataclass
+class Budget:
+    """What may still be inserted: one for each query, or one for a whole report."""
+
+    text: int = MOST_TEXT
+    calls: int = 0
+    used: int = 0
+
+
+def expand(sql: str, snippets: Mapping[str, Snippet], budget: Budget | None = None) -> str:
     """``sql`` with each call replaced; any other ``{{ ... }}`` stays. Raises ``SnippetError``."""
-    return _expand(sql, snippets, None, set(), (), [0, 0])
+    return _expand(sql, snippets, None, set(), (), budget or Budget())
 
 
 def scanned(text: str) -> str:
@@ -104,7 +114,7 @@ def _closed(text: str) -> str:
 
 
 def _expand(text: str, snippets: Mapping[str, Snippet], args: Mapping[str, str] | None, used: set[str],
-            stack: tuple[str, ...], spent: list[int]) -> str:
+            stack: tuple[str, ...], spent: Budget) -> str:
     """``args``: the snippet's arguments, None in the report's own query; those read are added to ``used``. ``spent``: the calls and
     the characters so far, in the whole query."""
     out: list[str] = []
@@ -174,14 +184,14 @@ def _call(text: str, start: re.Match[str], value) -> tuple[str, dict[str, str], 
     return _unquote(name[1]), given, end.end()
 
 
-def _insert(name: str, given: Mapping[str, str], snippets: Mapping[str, Snippet], stack: tuple[str, ...], spent: list[int]) -> str:
+def _insert(name: str, given: Mapping[str, str], snippets: Mapping[str, Snippet], stack: tuple[str, ...], spent: Budget) -> str:
     """The text of one call. Its errors' lines are replaced by the call's own (``_expand``)."""
     if name in stack:
         raise SnippetError(f"snippets call each other in a cycle: {' -> '.join((*stack[stack.index(name):], name))}", 1)
     if name not in snippets:
         raise SnippetError(f"no snippet {name!r} (known: {', '.join(sorted(snippets)) or 'none'})", 1)
-    spent[0] += 1
-    if spent[0] > MOST_CALLS or len(stack) >= _DEEP:
+    spent.calls += 1
+    if spent.calls > MOST_CALLS or len(stack) >= _DEEP:
         raise SnippetError(f"too many snippet calls in one query (over {MOST_CALLS:,}, or {_DEEP} one inside another)", 1)
     snippet, used = snippets[name], set()
     try:
@@ -192,9 +202,9 @@ def _insert(name: str, given: Mapping[str, str], snippets: Mapping[str, Snippet]
         text = _expand(body, snippets, given, used, (*stack, name), spent)
     except SnippetError as e:
         raise SnippetError(f"{snippet.where} line {e.line}: {e}", 1) from e
-    spent[1] += len(text)
-    if spent[1] > MOST_TEXT:
-        raise SnippetError(f"the snippets make a query of over {MOST_TEXT:,} characters", 1)
+    spent.used += len(text)
+    if spent.used > spent.text:
+        raise SnippetError(f"the snippets make over {spent.text:,} characters of SQL", 1)
     if unknown := sorted(set(given) - used):
         raise SnippetError(f"snippet {name!r} has no argument {', '.join(map(repr, unknown))}", 1)
     return _closed(text)

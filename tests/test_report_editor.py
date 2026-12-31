@@ -282,6 +282,23 @@ def test_the_sql_is_tested_and_the_report_follows_it(app, folder):
     assert "extra" in names
 
 
+def test_several_statements_are_not_run(app, folder, monkeypatch):
+    """Neither to test them nor to save: what the second one writes stays."""
+    from yamlboard import report_editor
+
+    for name in ("columns_for", "engine_at"):
+        monkeypatch.setattr(report_editor, name, lambda *_: pytest.fail("it was run"))
+    before = (folder / "sales.yml").read_bytes()
+    app.run()
+    app.button(key="yb:edit_open").click().run()
+    sql = next(t for t in app.text_area if str(t.key).startswith("yb:edit:sql:"))
+    sql.input(sql.value + "\n) x; create table pwned as select 1 a; select * from (select 1 as n").run()
+    app.button(key="yb:edit_run").click().run()
+    assert any("a report is one query" in e for e in errors(app))
+    app.button(key="yb:edit_save").click().run()
+    assert any("Not saved" in e for e in errors(app)) and not app.exception and (folder / "sales.yml").read_bytes() == before
+
+
 def test_the_dialog_closes_once_the_folder_has_access_rules(app, folder, rerun_fragment):
     """It reruns alone, without the page's sign-in, and it runs SQL."""
     app.button(key="yb:edit_open").click().run()

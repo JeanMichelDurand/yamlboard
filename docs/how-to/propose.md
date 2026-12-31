@@ -26,6 +26,11 @@ it. Without `--propose`, nothing changes for them.
 database account of your CI. That account must read staging data only, or the job must
 [wait for an approval](ci.md#check-on-a-staging-database).
 
+**Run `yamlboard check` there.** A report must be [one query](ci.md): with several statements, the board would run them all, and what they write stays. The
+dialog refuses a query that is surely not one, and the request says so first when it cannot tell: on a board
+with `access.yml`, always for a changed query with a shared snippet or source. An API's `request` (Flux, Cypher, AQL) is not looked at. `check` also finds what only the database
+can say. On a board with `access.yml`, nothing has run the query before it.
+
 **Protect the main branch.** Ask for a review, and make no exception for the board's account. No token can be limited to some branches: on a
 branch without protection, whoever takes the token can write to it. The board warns you when it starts, and on each request, when it does not
 know the branch to be protected.
@@ -62,7 +67,8 @@ The address starts with `https://`. A server whose certificate this machine does
 
 - **With [`access.yml`](../concepts/sign-in.md)**: the people whose [profile](storage.md) is `editor` or `admin`, on the reports they may
   open.
-- **Without**: whoever opens the board. It then listens on this machine only, as with `--edit`.
+- **Without**: whoever opens the board. It then listens on this machine only, as with `--edit`. They can also run SQL from the dialog, with
+  the board's database account: do not put a proxy in front of such a board. To share it, write an `access.yml`.
 
 An editor who opens the dialog reads **the whole file of the report**: its SQL, the rules of its
 [row-level security](../concepts/row-level-security.md), its `rights` and who gets its alerts. Give the profile to people who may read that.
@@ -116,7 +122,7 @@ What the person typed stays in the dialog, and they can press *Propose* again: t
 | The service asks to wait | GitHub and GitLab limit how much an account may do |
 | Too many proposals | A board sends 20 an hour, and one person 5. With several replicas, each counts its own |
 | Too many tries | The same for opening the dialog and pressing *Propose*: 200 an hour for a board, 30 for one person |
-| The file is too long to be proposed, or holds too many values | Change this file in Git. The dialog takes 100,000 characters, and 20,000 values once the YAML aliases (`*name`) are replaced |
+| The file is too long to be proposed, or holds too many values | Change this file in Git. The dialog takes 100,000 characters, 20,000 values once the YAML aliases (`*name`) are replaced, and 1,000,000 characters of SQL once its snippets are |
 | A shared snippet or source needs an argument or a parameter | On a board with `access.yml`, the dialog does not say which one: this person may not read that file |
 
 ## What has been tried

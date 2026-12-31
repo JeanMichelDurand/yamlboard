@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from tests.test_history import Repo
-from tests.test_propose import ALIASES
+from tests.test_propose import ALIASES, SEVERAL
 from yamlboard import changes, cli, comment
 
 SALES = """id: sales
@@ -214,6 +214,13 @@ def test_nothing_stops_the_comparison(repo):
     assert "- `deep.yml`: it has over 100 levels" in text and "- `itself.yml`: it has over 100 levels" in text and "- `calls.yml`: it is not a report" in text
 
 
+def test_a_report_whose_queries_are_too_long_together(repo):
+    twice = "".join(f"  s{n}: \"{{{{ snippet('s{n - 1}') }}}} {{{{ snippet('s{n - 1}') }}}}\"\n" for n in range(1, 9))
+    many = "".join(f"  t{n}: {{datasource: a, sql: \"select 1 n {{{{ snippet('s8') }}}}\"}}\n" for n in range(40))
+    write(repo, "many.yml", "id: many\ntitle: M\nsql: select 1 n\nresult_columns: [{name: n}]\nsnippets:\n  s0: \"" + "a " * 900 + "\"\n" + twice + "sources:\n" + many)
+    assert "- `many.yml`: its snippets make over 10,000,000 characters of SQL" in said(repo)
+
+
 def test_two_files_with_one_id(repo):
     write(repo, "twin.yml", SALES)
     assert "- `twin.yml`: its `id` is already that of `sales.yml`" in said(repo)
@@ -243,6 +250,17 @@ def test_a_line_ends_where_the_database_ends_it(repo, char):
     text = said(repo)
     assert ("**a carriage return in its SQL**" in first(text)) == (char == "\\r")  # the one that ends a comment, in some databases
     assert "through a snippet" not in text and "~~~diff" in text and re.search(r"\+select .*-- ours\\u[0-9a-f]{4}and region in", text)
+
+
+def test_a_report_that_is_not_one_query(repo):
+    """Said without a database, when it is so in all of them."""
+    write(repo, "new.yml", f"id: new\ntitle: N\ndatasource: a\nsql: {json.dumps(SEVERAL)}\nresult_columns: [{{name: n}}]\n")
+    write(repo, "sales.yml", SALES.replace("from orders", "from (select 1)) x; delete from t; select * from (select 1"))
+    top = first(said(repo))
+    assert top.count("**it is not one query**") == 2
+    write(repo, "sales.yml", SALES.replace("from orders", "from orders where 'it\\'s' = '); x'"))
+    (repo.root / "reports" / "new.yml").unlink()
+    assert "one query" not in said(repo)
 
 
 def test_the_end_of_the_query(repo):

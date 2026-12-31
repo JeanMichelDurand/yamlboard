@@ -17,7 +17,7 @@ from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
-from yamlboard import discover, editing, json_edit, kept_dashboards
+from yamlboard import discover, editing, json_edit, kept_dashboards, one_statement
 from yamlboard.forge import PREFIX
 from yamlboard.names import ACCESS_FILES, BOARD_FILES, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
 from yamlboard.schema import Report
@@ -118,6 +118,28 @@ def changes(before: Report, after: Report) -> list[str]:
     told = {"rights", "datasource", "sources", "sql", "alerts", "tests", "path", "folder"}
     also = [n for n in type(after).model_fields if n not in told and getattr(before, n) != getattr(after, n)]
     return [text for changed, text in out if changed] + ([f"other keys: {', '.join(f'`{n}`' for n in also)}"] if also else [])
+
+
+LONG = 1_000_000  # characters of a report's queries together, snippets included, that are looked at: 0.3 to 1 s, by the database (Python 3.13, one machine, 2026-12-31)
+NOT_TOLD = ("**whether the SQL is one query cannot be told**: look for a `;`, a parenthesis closed too early, and quotes or comments that hide one. "
+            "`yamlboard check` says more")
+
+
+def queries(report: Report) -> list[tuple[str, str | None]]:
+    """What the report sends to a database, each with its datasource; None: the DuckDB that joins the report's sources."""
+    own = None if report.sources else report.datasource
+    return [(report.sql, own), *((s.sql, s.datasource) for s in report.sources.values() if s.sql),
+            *((t.expression, own) for t in report.tests if t.expression)]
+
+
+def one_query(report: Report, database: Callable[[str], str | None]) -> bool | None:
+    """Whether each of its queries stays in the parentheses it is placed in (``one_statement``), as ``yamlboard check`` asks; None: it
+    cannot be told. ``database``: the kind of a datasource."""
+    asked = queries(report)
+    if sum(len(sql) for sql, _ in asked) > LONG:  # the board waits, at each click
+        return None
+    found = [one_statement.problem(sql, "duckdb" if name is None else database(name)) for sql, name in asked]
+    return False if any(p is not None and p.certain for p in found) else None if any(p is not None for p in found) else True
 
 
 def dashboard_changes(before: Mapping[str, Any] | None, after: Mapping[str, Any]) -> list[str]:

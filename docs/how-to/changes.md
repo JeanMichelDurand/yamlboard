@@ -12,7 +12,7 @@ yamlboard changes reports --from origin/main
 says, in Markdown, what a branch changes in the reports since it left `main`. The GitHub Action puts it in one comment of the pull request, and
 brings it up to date at each push.
 
-It starts with what to look at: a report that more people will see, row-level security taken out, another datasource, alerts, and changes to
+It starts with what to look at: a report that more people will see, row-level security taken out, another datasource, alerts, SQL that is [not one query](ci.md) whatever the database, and changes to
 `access.yml`, `datasources.yml`, `channels.yml`, `board.yml` or your CI files. Then come the reports: parameters, fields, opening chart, SQL. It also names the
 reports that change through a [snippet](snippets.md), and the dashboards with a chart of a report that is gone.
 
