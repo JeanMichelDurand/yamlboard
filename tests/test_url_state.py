@@ -1,6 +1,7 @@
 """A report's filters, periods and parameters in the page address (``url_state``), and the board reading them."""
 
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -140,3 +141,34 @@ def test_switching_reports_drops_the_others_link_keys(monkeypatch):
     assert "sales:filters" in at.query_params
     at.selectbox(key="report").set_value("ash-activity").run()
     assert not at.exception and "sales:filters" not in at.query_params
+
+
+# A link is written by whoever sends it: what it holds is shown, never read as Markdown.
+HOSTILE = ["![i](http://e.example/pixel.png)", "[Sign in again](http://e.example/login)", "http://e.example/bare"]
+
+
+def _formatted(at) -> list[str]:
+    """The page's texts that Streamlit would make an image or a link of."""
+    texts = [str(e.value) for kind in ("caption", "markdown", "error", "warning", "info", "toast") for e in at.get(kind)]
+    return [t for t in texts if "e.example" in t.replace("\\", "") and re.search(r"(?<!\\)\]\(|https?://(?!\u2060)", t)]
+
+
+def test_a_links_filter_values_are_shown_as_text(monkeypatch):
+    at = _board(monkeypatch, EXAMPLES / "reports")
+    at.query_params["report"] = "Sales"
+    at.query_params["sales:filters"] = json.dumps([{"field": "region", "op": "in", "values": HOSTILE}])
+    at.run()
+    assert not at.exception and at.session_state["sales:filters"][0].values == tuple(HOSTILE)
+    assert any("Sign in again" in c.value for c in at.caption)
+    assert not _formatted(at)
+
+
+def test_a_links_refused_values_are_shown_as_text(monkeypatch):
+    at = _board(monkeypatch, EXAMPLES / "reports")
+    at.query_params["report"] = "Sales"
+    at.query_params["sales:filters"] = json.dumps([{"field": "quantity", "op": "in", "values": [HOSTILE[1]]}])
+    at.query_params["sales:period:start"] = HOSTILE[0]
+    at.query_params["sales:start"] = HOSTILE[1]
+    at.run()
+    assert not at.exception and any("Left out of the link" in w.value and "pixel" in w.value for w in at.warning)
+    assert not _formatted(at)

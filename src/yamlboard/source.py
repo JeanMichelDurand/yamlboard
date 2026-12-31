@@ -14,6 +14,7 @@ import streamlit as st
 
 from yamlboard import query as q
 from yamlboard.dialects import Dialect
+from yamlboard.plain_text import without_links
 from yamlboard.schema import Report
 
 
@@ -62,8 +63,8 @@ class Source:
         except q.NotAllowed as e:
             if self.refused:
                 self.refused(e)
-            st.error(str(e), icon=":material/block:")
+            st.error(without_links(str(e)), icon=":material/block:")
         except q.ColumnMismatch as e:
-            st.error(str(e), icon=":material/error:")
+            st.error(without_links(str(e)), icon=":material/error:")
         except self.errors as e:
             self.error(e)

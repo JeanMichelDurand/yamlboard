@@ -387,6 +387,17 @@ def test_a_chart_says_which_filter_it_cannot_take(editing_board, folder):
     assert not any("not applied" in c.value for c in at.main.caption)
 
 
+def test_a_filters_values_are_shown_as_text(editing_board, folder):
+    """A value is the data's, or whoever picked it wrote it: never an image or a link of the page."""
+    at = editing_board
+    filtered(folder, "sales", variables=[{"field": "region", "values": ["![i](http://e.example/p.png)", "[Sign in](http://e.example/)"]}])
+    at.run()
+    at.selectbox(key="dashboard").set_value("A").run()
+    said = [c.value for c in at.main.caption if "Sign in" in c.value]
+    assert said and not at.exception
+    assert not any("](" in c.replace("\\]\\(", "") or "http://e" in c for c in said)
+
+
 def test_a_filter_no_report_allows_is_not_offered(editing_board, folder):
     """The field was filterable when the dashboard was made."""
     at = editing_board

@@ -53,6 +53,8 @@
   SQL is read, as with a quote after a backslash, they warn. The board does not change. See `docs/how-to/ci.md`.
 
 ### Fixed
+- A filter's value is shown as it is written, on the reports and the dashboards: one that holds `*`, `[` or `$` was read as formatting. A
+  message that quotes a value makes no link of it.
 - `yamlboard import redash` drafts a report that opens on the dates saved with a date range. It opened on the last 7 days, and `check` and
   `export` read these too. To keep the choice of periods, add `ranges` to the draft: the import prints the line.
 - *Save* in the dev app makes the folder of the file when it is not there, inside the directory the app was started in. It

@@ -50,6 +50,7 @@ from yamlboard import query as q
 from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reader_text, run
 from yamlboard.i18n import known, language, later, mark, tr, trn
 from yamlboard.names import RULED_VAR
+from yamlboard.plain_text import without_links
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
@@ -1226,7 +1227,7 @@ def auto_refresh(key: str, every: float | None) -> None:
 def db_error(e: Exception) -> None:
     """The driver's message and the run in the log, not a traceback quoting the SQL to the report's readers."""
     run_id = getattr(e, "run_id", None)
-    st.error(tr("The database could not run this report: {why}", why=reader_text(e))
+    st.error(tr("The database could not run this report: {why}", why=without_links(reader_text(e)))
              + ("\n\n" + tr("Run `{run}` in the log.", run=run_id) if run_id else ""), icon=":material/error:")
 
 

@@ -92,6 +92,7 @@ from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when
 from yamlboard.i18n import known, later, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format there
+from yamlboard.plain_text import without_links
 from yamlboard.schema import ChartType, Grain, Report
 from yamlboard.sort_table import NumberFormat
 from yamlboard.sources import dialect_at
@@ -948,7 +949,7 @@ def frame(cell: Cell) -> Pending | None:
                 refused_request(e)
         st.markdown(f"**{plain(title_of(cell))}**")
         problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
-        st.error("\n".join(f"- {plain(p)}" for p in problems), icon=":material/error:")
+        st.error("\n".join(f"- {without_links(plain(p))}" for p in problems), icon=":material/error:")
         if not draft:  # else beside the editor
             with st.popover(ui.icon("tune", tr("This chart's settings")), help=tr("This chart's settings")):
                 tune(cell, report, plan)
@@ -958,8 +959,9 @@ def frame(cell: Cell) -> Pending | None:
     header = st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
     text = header.container(gap=None)
     text.markdown(f"**{plain(title_of(cell))}**")
-    filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
-    said = plain(" · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *filtered, *dashboards.not_applied(plan)) if x))
+    filtered = [dashboards.filter_text(f, report, text=kept_dashboards.as_text) for f in plan.filters if f.field in report.field_map]
+    about = plain(" · ".join(x for x in (dashboards.chart_title(plan, report), plan.period) if x))
+    said = " · ".join(x for x in (about, *filtered, *map(plain, dashboards.not_applied(plan))) if x)
     line = text.empty()  # written again with when its rows were read, once they are there (``draw``)
     line.caption(said)
     icons = header.container(horizontal=True, width="content", gap="small")
@@ -1122,7 +1124,7 @@ def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     try:
         return draw_result(p, future)
     except q.ColumnMismatch as e:  # this chart's own: the others are drawn
-        st.error(str(e), icon=":material/error:")
+        st.error(without_links(str(e)), icon=":material/error:")
         return None
 
 
