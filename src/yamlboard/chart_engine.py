@@ -75,7 +75,7 @@ def show_gantt(bars: Any, report: Any, colors: Any = None, legend_width: int | N
             st.plotly_chart(charts_plotly.gantt(bars, report, colors, width), height=tall, key=key)
         else:
             named = tr("Gantt chart: Schedule by {field}", field=report.field_map[report.gantt.label].title)
-            st.altair_chart(_named(charts.drawable(gantt.build(bars, report, colors, width)), named))
+            st.altair_chart(_named(charts.narrow_legends(charts.drawable(gantt.build(bars, report, colors, width)), width), named))
 
 
 def _refused(_df: Any, kind: Any, report: Any, x: str, measure: Any, color: str | None = None, x_grain: Any = None,
@@ -131,6 +131,7 @@ def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None]
         return
     chart = charts.drawable(charts.build(*args, selectable=on_pick is not None,
                                          legend_width=legend_width or charts.LEGEND_WIDTH, **kwargs))
+    chart = charts.narrow_legends(chart, legend_width or charts.LEGEND_WIDTH)
     _, kind, report, x, measure, color, x_grain, color_grain = (*args, None, None, None)[:8]
     what = charts.title(report, measure, x, x_grain, None if kind.one_dimension else color, color_grain)
     chart = _named(chart, tr("{kind} chart: {what}", kind=charts.chart_name(kind), what=what))

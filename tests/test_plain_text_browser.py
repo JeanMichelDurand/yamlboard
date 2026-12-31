@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -113,4 +114,33 @@ def test_an_address_puts_no_link_or_image_on_a_report(tmp_path, advanced):
             page.get_by_text("Binds:").first.wait_for(timeout=30_000)
         page.wait_for_timeout(1500)
         assert "Sign in again" in page.inner_text("body")
+        assert _outside(page) == [] and not [u for u in asked if "e.example" in u]
+
+
+def _dashboard(folder: Path) -> None:
+    """The examples and a dashboard whose filter is a text in one chart's report and a number in the other's."""
+    shutil.copytree(EXAMPLES, folder)
+    head, tail = (folder / "sales.yml").read_text(encoding="utf-8").split("- name: region", 1)
+    head = head.replace("order_date, region,", "order_date, 1 as region,", 1).replace("id: sales", "id: other", 1)
+    (folder / "other.yml").write_text(head + "- name: region\n    type: integer" + tail, encoding="utf-8")
+    (folder / "dashboards" / "B.json").write_text(json.dumps({
+        "yamlboard_dashboard": 1, "name": "B", "variables": [{"field": "region"}, {"field": "quantity"}],
+        "cells": [{"report": "sales"}, {"report": "other"}]}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("asked_for, said", [
+    ({"filter:region": json.dumps([IMAGE, LINK, BARE])}, "Sign in again"),  # taken by a chart, refused by the other
+    ({"filter:region": json.dumps([[LINK]]), "filter:quantity": json.dumps([IMAGE]), "period": IMAGE, "grain": LINK}, "the period"),
+    ({"period": "custom", "from": BARE, "to": LINK}, "the dates of the period"),
+    ({"filter:" + IMAGE: "[]", "filter:" + LINK: json.dumps([BARE])}, "a filter this dashboard does not have"),
+    ({"dashboard": LINK, "filter:region": json.dumps([IMAGE])}, "which is not here")])
+def test_an_address_puts_no_link_or_image_on_a_dashboard(tmp_path, asked_for, said):
+    _dashboard(tmp_path / "reports")
+    address = urllib.parse.urlencode({"dashboard": "B"} | asked_for)
+    with (_served(["yamlboard", "run", str(tmp_path / "reports"), "--log-dir", str(tmp_path / "logs")], tmp_path / "log") as url,
+          _page() as (page, asked)):
+        page.goto(f"{url}/dashboard?{address}")
+        page.get_by_text(said).first.wait_for(timeout=60_000)
+        page.locator("[data-testid=stVegaLiteChart], [data-testid=stAlert]").first.wait_for(timeout=30_000)
+        page.wait_for_timeout(2000)
         assert _outside(page) == [] and not [u for u in asked if "e.example" in u]

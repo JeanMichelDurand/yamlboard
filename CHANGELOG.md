@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **A link to a dashboard as you see it.** Its address holds the period, the grain and the filters picked, as a report's does. What the
+  dashboard or the reader's rights do not allow is left out, with a notice. See `docs/how-to/share-a-link.md`.
+
+### Changed
+- On a phone, a report's controls are two a line, and the chart starts higher.
+- The address of the Reports page always names its report. The first of the list was left out, so the link opened another one once one came
+  before it. An address that names a report that is not here says so, and opens the first.
+
+### Fixed
+- A link or a saved view whose filter has an infinite number (`1e999`) no longer stops the page: the filter is left out, with the notice.
+- With Vega-Lite, a chart's legend wraps to a phone's width: the names past the edge were cut.
+
 ## 1.15.0 (2026-12-31)
 
 ### Added

@@ -172,3 +172,38 @@ def test_a_links_refused_values_are_shown_as_text(monkeypatch):
     at.run()
     assert not at.exception and any("Left out of the link" in w.value and "pixel" in w.value for w in at.warning)
     assert not _formatted(at)
+
+
+def test_an_infinite_number_in_a_link_is_left_out(sales):
+    link = url_state.read(sales, {"sales:filters": '[{"field":"quantity","op":"in","values":[1e999]}]'})
+    assert link.filters == [] and "quantity" in link.skipped[0]
+
+
+def test_a_link_nested_too_deep_is_left_out(sales):
+    link = url_state.read(sales, {"sales:filters": "[" * 200_000})
+    assert link.filters is None and len(link.skipped) == 1
+
+
+def test_the_address_names_the_report_that_opens(monkeypatch):
+    pytest.importorskip("streamlit")
+
+    def address(at):
+        text = at.query_params.get("report")
+        return text[0] if isinstance(text, list) else text
+
+    at = _board(monkeypatch, EXAMPLES / "reports").run()
+    first = at.selectbox(key="report")
+    assert not at.exception and first.value and address(at) == first.options[0]
+
+
+def test_an_address_that_names_no_report_opens_the_first_and_says_so(monkeypatch):
+    pytest.importorskip("streamlit")
+    at = _board(monkeypatch, EXAMPLES / "reports")
+    at.query_params["report"] = "Nothing of the kind"
+    at.run()
+    name = at.query_params["report"]
+    assert not at.exception and (name if isinstance(name, str) else name[0]) == at.selectbox(key="report").options[0]
+    [said] = [w.value for w in at.warning if "address" in w.value]
+    assert "Nothing" not in said
+    at.run()
+    assert not [w for w in at.warning if "address" in w.value]

@@ -129,6 +129,13 @@ section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], hea
 .CONTROLS { display: none !important; }
 [data-testid="stMainBlockContainer"] { max-width: none; padding: 1rem 1.5rem; }
 </style>"""
+# On a phone, two controls a line, but for a list of several values: each was as wide as on a laptop, most of them alone on theirs.
+PHONE_CSS = """<style>@media (max-width: 640px) {
+[data-testid="stMainBlockContainer"] { padding-top: 4.5rem; }
+.CONTROLS > div { flex: 1 1 calc(50% - 1rem); min-width: calc(50% - 1rem) !important; width: auto !important; }
+.CONTROLS > div:has([data-testid="stMultiSelect"]) { flex-basis: 100%; }
+.CONTROLS [data-testid="stCheckbox"] p { white-space: normal; }
+}</style>"""
 FOCUS_HEIGHT = "calc(100vh - 13rem)"  # the card's chart, map or table in full screen: the window less the lines above
 FOCUS_TABLE_HEIGHT = "calc(100vh - 17rem)"  # the table's pager stays in sight below it
 # A chart's height is in pixels: Streamlit's height="stretch" leaves it 0 high in a container set to the window's.
@@ -691,6 +698,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
     top = st.container(horizontal=True, vertical_alignment="bottom", key=f"{rid}:controls")
+    st.html(PHONE_CSS.replace("CONTROLS", key_class(f"{rid}:controls")))
     offered = [v for v in (VIEWS if advanced else BASIC_VIEWS)
                if (v != "Map" or report.map) and (v != "Graph" or report.graph) and (v != "Gantt" or report.gantt)]
     picked = top.segmented_control(  # one key per mode: the basic one has no pivot to keep
