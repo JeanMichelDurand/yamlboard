@@ -64,7 +64,7 @@ are left out ([how to add them](https://jeanmicheldurand.github.io/yamlboard/doc
 
 ```bash
 docker run -d -p 8501:8501 -v "$PWD/reports:/reports:ro" -v yamlboard-logs:/app/logs \
-  ghcr.io/jeanmicheldurand/yamlboard:1.15.0
+  ghcr.io/jeanmicheldurand/yamlboard:1.16.0
 ```
 
 Mounts, Compose, sign-in secrets and the health check: [Run in Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/).
@@ -106,7 +106,7 @@ annotates each error on its file.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: JeanMichelDurand/yamlboard@v1.15.0
+- uses: JeanMichelDurand/yamlboard@v1.16.0
   with:
     reports: reports
     extras: postgres,auth            # your database's driver; auth reads access.yml

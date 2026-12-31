@@ -247,18 +247,16 @@ report pack is built first, because it is part of the proof:
 
 ## 1.16: from the browser to Git, from Git to the board
 
-| Feature | Why | Priority | Size |
-|---|---|---|---|
-| Propose a change from the board: the editor opens a pull request on GitHub or GitLab | People who do not use Git can contribute, and the review stays | P1 | L |
-| The board follows a Git branch: a merged change appears with no deployment at all | The simplest route, where the server can reach Git | P2 | M |
-| Deploy reports and dashboards with the GitHub Action: once a change is merged, they are checked, then copied to object storage (S3, Azure, Google Cloud) or to a database you already have | Reports as code, deployed like code, with nothing to do by hand | P1 | L |
-| The board reads its reports from that object storage or database, and takes a new version without a restart | Many servers can reach neither Git nor a shared folder | P1 | L |
-| Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection its page uses; from the board, the file is still written by hand | P1 | M |
-| A dashboard's filters in its address, and its pages used with the keyboard alone | A link opens what its sender saw | P2 | M |
-| First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What can stop a newcomer | P1 | M |
-| On a pull request, a comment with what changes: who may read, what is read, fields and SQL ([design](docs/design/changes-comment.md)) | The reviewer sees the effect, not only the text | P2 | M |
-| History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S |
-| Run as a service on Linux and Windows, documented | A small team has a server, not a cluster | P2 | S |
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| Propose a change from the board: the editor opens a pull request on GitHub or GitLab | People who do not use Git can contribute, and the review stays | P1 | L | Merged; tried on an imitation of both services, not on the real ones |
+| Deploy reports and dashboards with the GitHub Action: once a change is merged, they are checked, then copied to object storage (S3, Azure, Google Cloud) or to a database you already have | Reports as code, deployed like code, with nothing to do by hand | P1 | L | Merged; not run on GitHub, nor on a real cloud storage |
+| The board reads its reports from that object storage or database, and takes a new version without a restart | Many servers can reach neither Git nor a shared folder | P1 | L | Merged; tested on PostgreSQL, MariaDB and emulators of the three storages |
+| Add a datasource on screen and test its connection; the password stays in a variable | The dev app saves the connection its page uses; from the board, the file is still written by hand | P1 | M | Merged |
+| A dashboard's filters in its address, and its pages used with the keyboard alone | A link opens what its sender saw | P2 | M | Merged |
+| First-use fixes: choose the opening chart from the chart itself, one word for one thing on reports and dashboards, no edit lost when the page reloads | What can stop a newcomer | P1 | M | Merged |
+| On a pull request, a comment with what changes: who may read, what is read, fields and SQL ([design](docs/design/changes-comment.md)) | The reviewer sees the effect, not only the text | P2 | M | Merged; not run on GitHub or GitLab |
+| History of a report on its page: who changed it, when and why | "Why did this number change?" is answered without opening Git | P2 | S | Merged |
 
 - Reports are code: Git is their source, and a folder of files still works as today. A change proposed as a pull request never goes to the main branch
   directly: the repository's own review rules apply. `yamlboard run --edit` keeps writing to its folder, as today.
@@ -277,6 +275,8 @@ report pack is built first, because it is part of the proof:
 
 | Feature | Why | Priority | Size |
 |---|---|---|---|
+| The board follows a Git branch: a merged change appears with no deployment at all | The simplest route, where the server can reach Git | P2 | M |
+| Run as a service on Linux and Windows, documented | A small team has a server, not a cluster | P2 | S |
 | The same tasks given to several assistants before a release: install, report, dashboard, migration | Shows whether the instructions work, not only whether they are correct | P2 | M |
 | Draft a report from a question with an AI model and your own key, in the dev app | For people without an assistant in their editor | P2 | L |
 | Questions about the data through MCP, with the rights of the person who asks | An assistant answers from reviewed reports instead of writing its own SQL | P3 | L |

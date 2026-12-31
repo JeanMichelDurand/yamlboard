@@ -1,4 +1,4 @@
-{"version": "1.15.0",
+{"version": "1.16.0",
 "keys": {
 "Report": {
 "Report": {
@@ -547,6 +547,16 @@
 "--theme": {"nargs": null, "default": null, "required": false, "choices": null},
 "--strict": {"nargs": 0, "default": false, "required": false, "choices": null}
 },
+"deploy": {
+"reports": {"nargs": null, "default": null, "required": true, "choices": null},
+"to": {"nargs": null, "default": null, "required": true, "choices": null},
+"--replace": {"nargs": 0, "default": false, "required": false, "choices": null},
+"--no-sign-in": {"nargs": 0, "default": false, "required": false, "choices": null},
+"--dry-run": {"nargs": 0, "default": false, "required": false, "choices": null},
+"--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
+"--strict": {"nargs": 0, "default": false, "required": false, "choices": null},
+"--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github"]}
+},
 "alert": {
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
@@ -565,6 +575,11 @@
 "--param": {"nargs": null, "default": [], "required": false, "choices": null},
 "--probe-only": {"nargs": 0, "default": false, "required": false, "choices": null},
 "--format": {"nargs": null, "default": "text", "required": false, "choices": ["text", "github", "json"]}
+},
+"changes": {
+"reports": {"nargs": null, "default": null, "required": true, "choices": null},
+"--from": {"nargs": null, "default": null, "required": true, "choices": null},
+"--post": {"nargs": 0, "default": false, "required": false, "choices": null}
 },
 "test": {
 "reports": {"nargs": null, "default": null, "required": true, "choices": null},
@@ -649,6 +664,7 @@
 },
 "run": {
 "reports": {"nargs": "?", "default": null, "required": false, "choices": null},
+"--copy-outage": {"nargs": null, "default": null, "required": false, "choices": null},
 "--datasources": {"nargs": null, "default": null, "required": false, "choices": null},
 "--log-dir": {"nargs": null, "default": null, "required": false, "choices": null},
 "--audit": {"nargs": null, "default": null, "required": false, "choices": null},
@@ -661,7 +677,12 @@
 "--store": {"nargs": null, "default": null, "required": false, "choices": null},
 "--store-keep": {"nargs": null, "default": null, "required": false, "choices": null},
 "--metrics": {"nargs": null, "default": null, "required": false, "choices": null},
-"--edit": {"nargs": 0, "default": false, "required": false, "choices": null}
+"--edit": {"nargs": 0, "default": false, "required": false, "choices": null},
+"--propose": {"nargs": null, "default": null, "required": false, "choices": null},
+"--propose-branch": {"nargs": null, "default": null, "required": false, "choices": null},
+"--propose-folder": {"nargs": null, "default": null, "required": false, "choices": null},
+"--propose-service": {"nargs": null, "default": null, "required": false, "choices": ["github", "gitlab"]},
+"--history": {"nargs": 0, "default": false, "required": false, "choices": null}
 },
 "dev": {
 "--url": {"nargs": null, "default": null, "required": false, "choices": null},

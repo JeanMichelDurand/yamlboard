@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.0 (2027-01-01)
 
 ### Added
 - **What a pull request changes, in a comment.** `yamlboard changes DIR --from origin/main` says who may read each report now, what it reads,
