@@ -525,6 +525,9 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
                     except q.ColumnMismatch as e:
                         warnings.append((report.path, found_in(e) or str(e)))
         except Exception as e:  # noqa: BLE001 — any failure is the report's, reported with the others
+            if only is not None and (unnamed := getattr(e, "unnamed", None)):
+                errors.append((report.path, unnamed))
+                continue
             message, prefix = redact(str(e)), f"report {report.id!r}: "  # no secret of the URL in a CI log
             errors.append((report.path, _failure(e, message if message.startswith(prefix) else prefix + message)))
             continue

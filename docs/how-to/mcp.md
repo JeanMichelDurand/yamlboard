@@ -70,13 +70,24 @@ yamlboard mcp reports --database
 ```
 
 It then runs what `yamlboard check` runs: the report's SQL with no row, then its opening view. A report must be one query: another is refused before
-anything runs. So is SQL that yamlboard cannot read with certainty. The tools say so without a database too.
+anything runs. The tools say so without a database too.
+
+SQL that yamlboard cannot read with certainty does not run either, even if it is valid: how a backslash is read depends on the settings of the
+database. Write it in a way that has one meaning:
+
+| Database | Not run | Write |
+|---|---|---|
+| MariaDB, MySQL | `'it\'s'` | `'it''s'` |
+| PostgreSQL | `like '10\%' escape '\'` | `like '10!%' escape '!'` |
+| PostgreSQL | `'C:\dir\'` | `E'C:\\dir\\'` |
+
+When a field of the report is not in the result, `check_report` does not say which one. `yamlboard check` says it.
 
 An assistant that can save files and run them can send any query it likes. Know what that means before you turn it on:
 
 - **It can ask questions of the data.** A query can be written to fail when a customer exists, and the assistant sees that it failed. In one run
-  it learns whether the query ran, how long it took, and, if something is wrong, one problem that depends on the rows: its kind, and which
-  part of the report it is about. Many runs add up. For data that must not leave your company, do not use `--database`.
+  it learns whether the query ran, how long it took, and, if something is wrong, one problem that depends on the rows: which error, by its
+  class and its code, and which part of the report it is about. That is more than a yes or a no, and many runs add up. For data that must not leave your company, do not use `--database`.
 - **On DuckDB, a query can read the files of your machine** that your own account can read, with `read_csv` or `read_text`. Their text is not
   returned, but the same questions can be asked of it.
 - **A single query can write.** On some databases a `select` can call a function that changes data. The transaction that yamlboard rolls back does

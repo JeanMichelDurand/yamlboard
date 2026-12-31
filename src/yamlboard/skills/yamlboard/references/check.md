@@ -45,6 +45,8 @@ The person may have connected you to `yamlboard mcp`. Its tools read the reports
 4. Save the file yourself, then `check_report`. It runs the report on its database only if the person started the server with `--database`. `command`
    in its answer says which: `check` when it ran, `validate` when it did not. If it did not, run `yamlboard check`, or say that the SQL was not run.
 
+If it says that a field is not in the result, it does not say which: compare each `name` with the columns of your SQL.
+
 Write only queries that read, and only for the report. Do not use a check to learn what the data holds.
 
 They do not check dashboards, nor run the `tests:`. For these, run the commands above, or say that they are not checked.

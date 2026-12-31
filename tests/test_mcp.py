@@ -177,10 +177,32 @@ def test_an_error_does_not_quote_the_data(folder, sql):
         assert "a column that the SQL names does not exist" in got["problems"][0]["message"]
 
 
-def test_a_missing_field_is_named_and_the_columns_are_not(folder):
-    got, _ = said_of(folder, "select amount, region from orders")
-    assert [(p["key"], p["allowed"]) for p in got["problems"]] == [("result_columns.0.name", None)]
-    assert "'n' is not in the SQL result" in got["problems"][0]["message"]
+@pytest.mark.parametrize("sql", ["select amount, region from orders", "select amount as x, region as X from orders"])
+def test_a_missing_field_is_not_named(folder, sql):
+    (folder / "sales.yml").write_text(with_fields(sql, ["x", "secret_name", "region"]), "utf-8")
+    got = Folder(folder, database=True).check_report("sales.yml")
+    assert [(p["key"], p["line"], p["allowed"]) for p in got["problems"]] == [("result_columns", 4, None)]
+    assert "secret_name" not in json.dumps(got)
+
+
+@pytest.mark.parametrize("read", ["read_csv('{0}.csv', header=true, all_varchar=true)", "'{0}.csv'", "read_json('{0}.json')", "'{0}.parquet'"])
+def test_the_names_that_a_file_gives_are_not_told(folder, read):
+    """The first line of a file is its columns, and can be cells: two files, one answer."""
+    base = folder.parent / "nohead"
+    names = ["Zoe", "Bob", "x4711", "x0815", "Lyon", "Metz", "a", "b", "c"]
+    told = []
+    for who, code, town in (("Zoe", "x4711", "Lyon"), ("Bob", "x0815", "Metz")):
+        base.with_suffix(".csv").write_text(f"{who},{code},{town}\nq,r,s\n", "utf-8")
+        base.with_suffix(".json").write_text(json.dumps([{who: 1, code: 2, town: 3}]), "utf-8")
+        base.with_suffix(".parquet").unlink(missing_ok=True)
+        engine = create_engine("duckdb:///:memory:")
+        with engine.connect() as con:
+            con.execute(text(f"copy (select 1 as {who}, 2 as {code}, 3 as {town}) to '{base.as_posix()}.parquet'"))
+        engine.dispose()
+        (folder / "sales.yml").write_text(with_fields("select * from " + read.format(base.as_posix()), names), "utf-8")
+        told.append(Folder(folder, database=True).check_report("sales.yml"))
+    assert told[0] == told[1]
+    assert [p["key"] for p in told[0]["problems"]] == ["result_columns"]
 
 
 HEX = "0123456789abcdef"
