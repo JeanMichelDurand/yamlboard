@@ -312,6 +312,7 @@ def test_another_number_of_rows_than_the_page_said_is_told(page, monkeypatch, mo
 # --- how many at once ---------------------------------------------------------------------------------------------------
 
 def test_two_files_at_once_and_the_others_wait_then_are_told(page, monkeypatch):
+    import itertools
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -322,6 +323,8 @@ def test_two_files_at_once_and_the_others_wait_then_are_told(page, monkeypatch):
 
     waits = []
     monkeypatch.setattr(board, "_MAKING", Places(2))
+    readers = itertools.count()
+    monkeypatch.setattr(board, "_maker", lambda ctx: f"reader {next(readers)}")  # AppTest has one session
     _, given = page()
     real, go, inside, most = board._query, threading.Event(), [], []
 
@@ -345,6 +348,34 @@ def test_two_files_at_once_and_the_others_wait_then_are_told(page, monkeypatch):
             given["JSON"]()
         go.set()
         assert [len(rows(f.result())) for f in asked] == [120] * 4 and max(most) == 2
+    assert not board._MAKERS
+
+
+def test_a_reader_has_one_file_at_a_time_and_the_next_click_does_not_wait(page, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    at, given = page()
+    csv_file, excel = given["CSV"], given["Excel"]
+    real, go, inside = board._query, threading.Event(), threading.Event()
+
+    def slow(*a):
+        inside.set()
+        go.wait(20)
+        return real(*a)
+
+    monkeypatch.setattr(board, "_query", slow)
+    with ThreadPoolExecutor(1) as thread:
+        first = thread.submit(csv_file)
+        assert inside.wait(20)
+        for other in (csv_file, excel):
+            with pytest.raises(ui.NoFile, match="Another file of yours"):
+                other()
+        go.set()
+        assert len(rows(first.result())) == 120
+    assert excel(), "after it"
+    at.run()
+    assert not at.error, "the first one came: its second click is not told any more"
 
 
 @pytest.mark.parametrize("broken", ["_query", "_unchanged", "_export_audit", "every_row"])
@@ -362,7 +393,7 @@ def test_a_failure_gives_its_place_back(page, monkeypatch, broken):
         m.setattr(board, broken, fails)
         with pytest.raises(RuntimeError, match="no"):
             given["CSV"]()
-    assert len(rows(given["CSV"]())) == 120
+    assert not board._MAKERS and len(rows(given["CSV"]())) == 120
 
 
 # --- what a database cannot sort ----------------------------------------------------------------------------------------
@@ -385,52 +416,89 @@ def every(**changes):
     return replace(q.EveryRow(report, for_name("duckdb"), {"least": 1}, most=5, settled=True), **changes)
 
 
-def test_the_fields_that_cannot_be_sorted_are_left_out_of_the_sort():
-    from sqlalchemy.exc import ProgrammingError
-
+@pytest.fixture
+def engine(monkeypatch):
     from yamlboard import engine
 
+    monkeypatch.setattr(engine, "_UNSORTABLE", {})
+    return engine
+
+
+def test_the_fields_that_cannot_be_sorted_are_left_out_of_the_sort_and_remembered(engine):
+    from sqlalchemy.exc import ProgrammingError
+
     ask, asked = stand_in(["note", "at"], ProgrammingError("", None, Exception("no ordering operator")))
-    _, out = engine.every_row(ask, every())
+    _, out = engine.every_row(ask, every(), "there")
     assert out == ["at", "note"] and asked[-1].count(" ASC") == 2 and "LIMIT 6" in asked[-1]
-    assert all("WHERE 1 = 0" in s for s in asked[1:-1])
+    assert len(asked) > 2 and all("WHERE 1 = 0" in s for s in asked[:-1])
+    asked.clear()
+    assert engine.every_row(ask, every(order=[("n", True)]), "there")[1] == ["at", "note"] and len(asked) == 1
+    engine.every_row(ask, every(), "elsewhere")
+    assert len(asked) > 2, "another datasource"
+    asked.clear()
+    other = parse_report(yaml.safe_dump({**REPORT, "sql": "select * from sale where n > :least"}))
+    engine.every_row(ask, every(report=other), "there")
+    assert len(asked) > 1, "another SQL"
+
+
+def test_a_file_that_is_whole_or_joined_tries_nothing(engine):
+    ask, asked = stand_in([], None)
+    engine.every_row(ask, every(settled=False), "there")
+    engine.every_row(ask, every(), "")
+    assert len(asked) == 2 and not any("1 = 0" in s for s in asked)
 
 
 @pytest.mark.parametrize("lost", ["time", "connection", "invalidated"])
-def test_a_time_limit_or_a_lost_connection_is_not_asked_again(lost):
+def test_a_time_limit_or_a_lost_connection_is_not_asked_again(engine, lost):
     from sqlalchemy.exc import DatabaseError, OperationalError
-
-    from yamlboard import engine
 
     error = {"time": engine.TimeLimit(5), "connection": OperationalError("", None, Exception("gone")),
              "invalidated": DatabaseError("", None, Exception("gone"), connection_invalidated=True)}[lost]
     ask, asked = stand_in(["note"], error)
     with pytest.raises(type(error)):
-        engine.every_row(ask, every())
-    assert len(asked) == 1
+        engine.every_row(ask, every(), "there")
+    assert len(asked) == 1 and not engine._UNSORTABLE
 
 
-def test_another_failure_is_the_one_told_and_the_rows_are_asked_once():
+def test_a_failure_of_the_rows_is_told_and_they_are_asked_once(engine):
     from sqlalchemy.exc import ProgrammingError
-
-    from yamlboard import engine
 
     asked = []
 
     def ask(stmt):
         asked.append(stmt.sql)
-        if "1 = 0" not in stmt.sql:
-            raise ProgrammingError("", None, Exception("division by zero"))
-        return pd.DataFrame()
+        raise ProgrammingError("", None, Exception("division by zero"))
 
     with pytest.raises(ProgrammingError, match="division"):
-        engine.every_row(ask, every())
-    assert len([s for s in asked if "1 = 0" not in s]) == 1
+        engine.every_row(ask, every(), "there")
+    assert len([s for s in asked if "1 = 0" not in s]) == 1 and not engine._UNSORTABLE, "it says nothing of the sort"
+
+
+def test_a_refused_try_is_no_failure_in_the_log_nor_in_the_metrics(engine, caplog, monkeypatch):
+    from sqlalchemy import create_engine
+
+    counted = []
+    monkeypatch.setattr(engine.metrics, "ran", lambda seconds, outcome=None: counted.append(outcome))
+    caplog.set_level(logging.INFO, "yamlboard")
+    db = create_engine("duckdb://")
+    token = engine._TRYING.set(True)
+    try:
+        with pytest.raises(engine.DB_ERRORS):
+            engine.run(db, q.Statement("select no_such_column from range(3) order by 1", {}))
+    finally:
+        engine._TRYING.reset(token)
+    assert counted == [None] and not [r for r in caplog.records if r.levelno > logging.INFO]
+    assert "was a try" in caplog.text
+    with pytest.raises(engine.DB_ERRORS):
+        engine.run(db, q.Statement("select no_such_column from range(3) order by 1", {}))
+    assert counted[-1] == engine.metrics.ERROR and "failed after" in caplog.text
 
 
 @pytest.mark.db("postgres")
-def test_postgresql_s_json_and_point(page, folder, monkeypatch, tmp_path, capsys):
+def test_postgresql_s_json_and_point(page, folder, monkeypatch, tmp_path, capsys, engine, caplog):
     import os
+
+    caplog.set_level(logging.INFO, "yamlboard")
 
     write(folder, sql="select i as n, '{}'::json as team, now() as at, point(i, i)::point as note from generate_series(1, 300) i where i >= :least")
     (folder / "datasources.yml").write_text(yaml.safe_dump({"shop": os.environ["YAMLBOARD_TEST_PG_URL"]}))
@@ -438,6 +506,10 @@ def test_postgresql_s_json_and_point(page, folder, monkeypatch, tmp_path, capsys
     at, given = page()
     assert given["labels"][0] == "CSV, first 100 rows"
     assert [int(r["n"]) for r in rows(given["CSV"]())] == list(range(1, 101))
+    before = len(ran(caplog))
+    given["CSV"]()
+    assert len(ran(caplog)) == before + 1, "known already"
+    assert not [r for r in caplog.records if r.name == "yamlboard" and r.levelno > logging.INFO]
     at.run()
     assert "The database cannot sort team, note: another download may have other rows." in captions(at)
     out = tmp_path / "out.csv"

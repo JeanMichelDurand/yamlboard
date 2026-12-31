@@ -75,6 +75,7 @@ class _File:
                 made = file.build()
                 if isinstance(made, Noted):
                     made, file.note = made.content, made.note
+                file.failed = ""  # a second click's, refused meanwhile
                 return made
             except NoFile as e:
                 file.failed = str(e)

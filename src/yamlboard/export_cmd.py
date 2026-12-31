@@ -170,7 +170,7 @@ def _detail(report: Report, engine, params: dict, cmap: dict) -> tuple[pd.DataFr
     shown = [f.name for f in report.field_map.values() if f.visible]
     most = export.max_rows()
     df, unsorted = every_row(functools.partial(run, engine), q.EveryRow(
-        report, dialect_of(engine), params, most=most, columns=shown, settled=True, columns_map=cmap))
+        report, dialect_of(engine), params, most=most, columns=shown, settled=True, columns_map=cmap), str(engine.url))
     df.attrs["unsorted"] = unsorted
     return df.head(most), len(df) > most
 

@@ -10,8 +10,9 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib.util import find_spec
@@ -668,6 +669,9 @@ def deadline(engine: Engine) -> Callable[[], None]:
     return check
 
 
+_TRYING: ContextVar[bool] = ContextVar("yamlboard_trying", default=False)  # a refusal is an answer, not a failure (``every_row``)
+
+
 def _failed(run_id: str, start: float, e: Exception, said: str) -> None:
     """Log and count a run that raised ``e``, which carries from now on its id and ``said``: its text without the reader's data."""
     seconds = time.perf_counter() - start
@@ -838,7 +842,11 @@ def execute(engine: Engine, statement: Statement,
         except Exception as e:
             failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
             failure.without_data = _without_data(e, engine, opened)  # type: ignore[attr-defined]
-            _failed(run_id, start, failure, _for_log(e, engine, sent))
+            if _TRYING.get() and isinstance(failure, DB_ERRORS) and not _lost(failure):
+                log.info("run %s was a try: the database cannot sort by all of its fields", run_id)
+                _done(run_id, start, 0)
+            else:
+                _failed(run_id, start, failure, _for_log(e, engine, sent))
             if failure is not e:
                 raise failure from None
             raise
@@ -868,31 +876,41 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     return df
 
 
-def every_row(ask: Callable[[Statement], pd.DataFrame], rows: EveryRow) -> tuple[pd.DataFrame, list[str]]:
-    """The rows of a file, asked with ``ask``, and the fields left out of the sort that settles them, as the database cannot sort
-    them: PostgreSQL's json or point, Oracle's CLOB, SQL Server's xml. No error code says so for every database: a statement
-    that fails is asked again without the fields whose sort fails on no row at all, and only when there are some. Not after a
-    time limit or a lost connection."""
-    try:
+_UNSORTABLE: dict[tuple[str, str], tuple[str, ...]] = {}  # by datasource and SQL, what ``every_row`` found; for the process's life
+
+
+def every_row(ask: Callable[[Statement], pd.DataFrame], rows: EveryRow, where: str) -> tuple[pd.DataFrame, list[str]]:
+    """The rows of a file, asked with ``ask`` on ``where``, and the fields left out of the sort that settles them, as the database
+    cannot sort them: PostgreSQL's json or point, Oracle's CLOB, SQL Server's xml. No error code says so for every database: a
+    sort of no row at all is tried first, by every field, then by halves when it fails. What it finds is kept, by ``where``
+    and the report's SQL. A time limit or a lost connection is a failure as any other. ``where``: empty for the DuckDB that joins
+    several sources, which sorts every type."""
+    if not (added := rows.added()) or not where:
         return ask(rows.statement()), []
-    except DB_ERRORS as e:
-        if not rows.added() or _lost(e):
-            raise
-        failed = e
 
-        def unsortable(fields: list[str]) -> list[str]:
-            try:
-                ask(rows.sorting(fields))
-                return []
-            except DB_ERRORS as why:
-                if _lost(why):
-                    raise failed from None
-            half = len(fields) // 2
-            return unsortable(fields[:half]) + unsortable(fields[half:]) if half else fields
+    def unsortable(fields: Sequence[str]) -> tuple[str, ...]:
+        token = _TRYING.set(True)
+        try:
+            ask(rows.sorting(fields))
+            return ()
+        except DB_ERRORS as e:
+            if _lost(e):
+                raise
+        finally:
+            _TRYING.reset(token)
+        half = len(fields) // 2
+        return unsortable(fields[:half]) + unsortable(fields[half:]) if half else tuple(fields)
 
-        if not (left_out := unsortable(rows.added())):
-            raise
-    return ask(rows.statement(left_out)), left_out
+    every = list(rows.report.field_map)
+    key = where, rows.sorting(every).sql
+    if (found := _UNSORTABLE.get(key)) is None:
+        found = unsortable(every)
+    left_out = [f for f in added if f in found]
+    df = ask(rows.statement(left_out))
+    if len(_UNSORTABLE) >= 1000:
+        _UNSORTABLE.clear()
+    _UNSORTABLE[key] = found  # not before: SQL that fails whatever the sort says nothing of it
+    return df, left_out
 
 
 def _lost(e: BaseException | None) -> bool:

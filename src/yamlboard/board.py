@@ -469,9 +469,16 @@ def _recorded(view: str, fmt: str, df: pd.DataFrame, build: Callable[[], Any]) -
 
 
 # The files of ``whole`` that a process makes at once: each takes a core and holds its rows. One of 100,000 rows of 15 columns
-# took 13 s alone, and four at once 70 s each (2026-12-30, 4 cores). The others wait, less than the 180 s a browser does.
+# took 13 s alone, and four at once 70 s each (2026-12-30, 4 cores). The others wait, less than the 180 s a browser does. A
+# session has one at a time, and its other clicks do not wait: each would hold one of the few threads that make every download.
 _MAKING = threading.BoundedSemaphore(2)
-_MAKING_WAIT = 60  # seconds
+_MAKING_WAIT = 30  # seconds
+_MAKERS: set[str] = set()  # the sessions whose file is being made, or waits
+_MAKERS_LOCK = threading.Lock()
+
+
+def _maker(ctx: Any) -> str:
+    return ctx.session_id
 
 
 def whole(report: Report, place: q.Place, rows: q.EveryRow, announced: int, ttl: int | None, fmt: str,
@@ -485,13 +492,24 @@ def whole(report: Report, place: q.Place, rows: q.EveryRow, announced: int, ttl:
     def read() -> Any:
         add_script_run_ctx(threading.current_thread(), ctx)
         with asker(), logs.context(**about):
-            if not _MAKING.acquire(timeout=_MAKING_WAIT):
+            session = _maker(ctx)
+            with _MAKERS_LOCK:
+                if free := session not in _MAKERS:
+                    _MAKERS.add(session)
+            if not free:
                 _export_audit("failed", fmt, reason="busy")
-                raise ui.NoFile(tr("Too many files are being made on this board: try again in a minute."))
+                raise ui.NoFile(tr("Another file of yours was being made: download this one again."))
             try:
-                return make()
+                if not _MAKING.acquire(timeout=_MAKING_WAIT):
+                    _export_audit("failed", fmt, reason="busy")
+                    raise ui.NoFile(tr("Too many files were being made on this board: try again."))
+                try:
+                    return make()
+                finally:
+                    _MAKING.release()
             finally:
-                _MAKING.release()
+                with _MAKERS_LOCK:
+                    _MAKERS.discard(session)
 
     def make() -> Any:
         if not _unchanged(report):  # after the wait
@@ -500,7 +518,8 @@ def whole(report: Report, place: q.Place, rows: q.EveryRow, announced: int, ttl:
         try:
             with logged_reader():
                 there = _now(place, cache_ttl(own=ttl), cache_key(own=ttl))
-                df, unsorted = every_row(lambda stmt: _query(there, stmt.sql, stmt.binds), rows)
+                df, unsorted = every_row(lambda stmt: _query(there, stmt.sql, stmt.binds), rows,
+                                         place if isinstance(place, str) else "")
         except q.NotAllowed as e:
             raise ui.NoFile(str(e)) from None
         except DB_ERRORS as e:  # its text can quote a row: the run's line of the log has what it may
