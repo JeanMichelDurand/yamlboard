@@ -55,7 +55,7 @@ def test_nothing(repo, capsys):
     write(repo, "readme.md", "x")
     repo.commit("Not a report")
     assert cli.main(["changes", str(repo.root / "reports"), "--from", "main"]) == 0
-    assert capsys.readouterr().out == f"Nothing changes in the reports of `{repo.root / 'reports'}`.\n"
+    assert capsys.readouterr().out == f"Nothing changes in the reports of {changes.code(str(repo.root / 'reports'))}.\n"  # a long path is cut
 
 
 def test_a_changed_report(repo):
