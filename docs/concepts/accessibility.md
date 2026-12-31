@@ -12,7 +12,8 @@ yamlboard claims no conformance to WCAG. This page says what was checked, how, a
 - **A chart's numbers.** The *Table* icon of a chart, a map, a graph or a Gantt chart opens them as a table, on a report
   and in a dashboard (its first 500 rows). With `split_first`, a row group is one row: a column for each split value, then the
   other measures once.
-- **Filters.** A click on a chart filters the report; the *Filters* button does the same from the keyboard.
+- **Filters.** A click on a chart filters the report; the *Filters* button does the same from the keyboard: Enter opens it and goes in,
+  Escape closes it and comes back to the button.
 - **The detail.** Tab goes from a column to the next. Enter on its title sorts every row: ascending, descending, unsorted. Enter
   on the magnifier opens its filter, Escape closes it. The *Sort* icon sorts by several columns.
 - **The dashboard editor.** Tab to a chart: the arrows move it, Shift and the arrows size it, Delete removes it. Each change
@@ -56,6 +57,7 @@ From Streamlit, which yamlboard cannot change:
 
 - The sidebar has `aria-expanded`, which its role does not allow: the one fault axe-core reports on every page (4.1.2).
 - The name of a button starts with that of its icon: "login Sign in with Google".
+- The other panels that a button opens are drawn at the end of the page: the keyboard goes through what is between.
 - The button that folds the sidebar is named "keyboard_double_arrow_left".
 - A button without a border darkens under the pointer: 4.09:1 in dark.
 - A Plotly chart has no name of its own: its title is just above it.

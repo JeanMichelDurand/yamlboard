@@ -544,6 +544,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.html(NEW_FILTER_CSS.replace("KEY", key_class(filters_open)).replace("NEW_WORD", tr("NEW")))
     with filter_slot.popover(ui.icon("filter_alt", tr("Filters"), len(filters)),
                              help=tr("Filters"), type="tertiary", key=filters_open):  # keyed: stays open
+        ui.enter_by_keyboard(f"{rid}:filters_enter")
         for i, f in enumerate(filters):
             row = st.container(horizontal=True, vertical_alignment="center")
             row.markdown(describe(f))

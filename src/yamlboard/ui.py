@@ -113,6 +113,24 @@ export default function (component) {
 """
 
 
+# Streamlit draws an open popover at the end of the page: from its button, the keyboard went through all that follows (26 times
+# Tab on a report's filters, 1.64.0). Escape brings the focus back to the button by itself. Opened with a mouse, nothing moves.
+ENTER_JS = """
+export default function (component) {
+  const opened = document.activeElement
+  const root = component.parentElement.getRootNode()
+  const body = (root.host ?? component.parentElement).closest('[data-testid="stPopoverBody"]')
+  if (body && opened?.matches('[data-testid="stPopoverButton"]:focus-visible'))
+    body.querySelector('input:not([disabled]), button:not([disabled]), textarea:not([disabled])')?.focus()
+}
+"""
+
+
+def enter_by_keyboard(key: str) -> None:
+    """In a popover: bring the focus into it when it was opened with the keyboard."""
+    st.components.v2.component("yamlboard_enter", js=ENTER_JS)(key=key, height=0)
+
+
 SPEAK_JS = """
 export default function (component) { document.documentElement.lang = component.data.language }
 """

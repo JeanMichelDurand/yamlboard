@@ -107,3 +107,24 @@ def test_a_chart_has_no_second_table_nor_full_screen(board, page, engine):
     page.wait_for_timeout(1000)
     # A dashboard's chart has no full screen of ours.
     assert {PNG[engine], "Fullscreen"} <= set(page.evaluate(BUTTONS)) and "Show data" not in page.evaluate(BUTTONS)
+
+
+def test_the_filters_opened_with_the_keyboard_take_the_focus(board, page):
+    page.goto(f"{board}/?report=Sales")
+    opened(page, "Sales")
+    page.locator(CHART).first.wait_for(state="attached", timeout=30_000)
+    button = page.locator("[data-testid=stPopoverButton]").filter(has_text="Filters").first
+    inside = "() => !!document.activeElement.closest('[data-testid=stPopoverBody]')"
+    button.focus()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")
+    page.wait_for_function(inside, timeout=10_000)
+    page.keyboard.press("Escape")
+    page.wait_for_function("() => document.activeElement.dataset.testid === 'stPopoverButton'", timeout=10_000)
+    page.reload()
+    page.locator(CHART).first.wait_for(state="attached", timeout=30_000)
+    button.click()  # a mouse's leaves the focus where it is
+    page.locator("[data-testid=stPopoverBody]").wait_for(timeout=10_000)
+    page.wait_for_timeout(500)
+    assert not page.evaluate(inside)

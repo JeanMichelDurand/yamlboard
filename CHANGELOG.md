@@ -13,6 +13,7 @@
 - An empty filter of a dashboard that no chart's report allows any more is not shown to readers. The editor says why.
 
 ### Fixed
+- *Filters* opened with the keyboard takes the focus: it was 26 times *Tab* away.
 - A dashboard's address always has its name: `/dashboard` alone opened another one, once one came first in the list.
 - A dashboard's chart that cannot take one of its filters says so under its title, *Dashboard filter not applied: Region*, and so does one that cannot
   take the period. Emails and HTML files say it too.
