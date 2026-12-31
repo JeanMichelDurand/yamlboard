@@ -254,7 +254,7 @@ def card(report: Report, kind: ChartType, df: pd.DataFrame, rows: Sequence[q.Gro
     if any(np.isinf(f[m.alias].astype(float)).any() for f in (df, totals) if f is not None for m in shown if m.alias in f):
         notes.append(known(INFINITE))
     if unfilled:
-        notes.append(tr("With its empty cells, the chart would pass {n} groups: they are not drawn. Use a coarser grain.",
+        notes.append(tr("With its empty cells, the chart would pass {n} groups: they are not drawn. Use a coarser date step.",
                         n=number(q.MAX_GROUPS)))
     return Card(heading, chart=spec, alternative=alternative(report, kind, df, totals, rows, columns, shown, heading),
                 table=numbers, notes=notes)

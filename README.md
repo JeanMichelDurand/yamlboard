@@ -39,11 +39,12 @@ pip install "yamlboard @ git+https://github.com/JeanMichelDurand/yamlboard@main"
 Extras: `postgres` (psycopg), `snowflake` (snowflake-sqlalchemy), `databricks` (databricks-sqlalchemy),
 `bigquery` (sqlalchemy-bigquery), `mssql` (pyodbc, for SQL Server and Azure SQL), `oracle` (oracledb, no Oracle client needed),
 `mariadb` (PyMySQL, for MariaDB and MySQL), `clickhouse` (clickhouse-connect), `trino` (trino), `redshift` (redshift-connector, not yet run on a real service), one per database driver; `auth` (Authlib, for sign-in);
-`ssh` (paramiko, for `yamlboard fetch`). DuckDB,
+`ssh` (paramiko, for `yamlboard fetch`);
+`s3`, `azure`, `gcs` (for a [deployed copy](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/deploy/) of the reports). DuckDB,
 SQLite and Streamlit (1.61 or later) come with the base package.
 
 **No Python?** From 1.2.0, each release also carries one standalone executable per system, with
-the extras built in but `snowflake`, `clickhouse` and `trino` (about 186 MB on Linux: Python, Streamlit, DuckDB and pandas are inside):
+the extras built in but `snowflake`, `clickhouse`, `trino`, `s3`, `azure` and `gcs` (about 186 MB on Linux: Python, Streamlit, DuckDB and pandas are inside):
 
 | System | File |
 |---|---|
@@ -63,7 +64,7 @@ are left out ([how to add them](https://jeanmicheldurand.github.io/yamlboard/doc
 
 ```bash
 docker run -d -p 8501:8501 -v "$PWD/reports:/reports:ro" -v yamlboard-logs:/app/logs \
-  ghcr.io/jeanmicheldurand/yamlboard:1.15.0
+  ghcr.io/jeanmicheldurand/yamlboard:1.16.0
 ```
 
 Mounts, Compose, sign-in secrets and the health check: [Run in Docker](https://jeanmicheldurand.github.io/yamlboard/docs/how-to/docker/).
@@ -105,7 +106,7 @@ annotates each error on its file.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: JeanMichelDurand/yamlboard@v1.15.0
+- uses: JeanMichelDurand/yamlboard@v1.16.0
   with:
     reports: reports
     extras: postgres,auth            # your database's driver; auth reads access.yml

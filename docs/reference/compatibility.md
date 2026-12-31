@@ -22,6 +22,7 @@ compare every key and option with those of the last release.
 | **`board.yml`** | Every key, and the first day of the week of each region. The changes of a time zone follow its government's |
 | **`channels.yml`** | Every key of the email, Slack and Teams channels |
 | **Dashboards and saved views** | The JSON files the board saved: a later version opens them with all their charts and settings |
+| **Addresses** | The parameters of [a shared link](../how-to/share-a-link.md): `report`, `open`, `<id>:filters`, `<id>:period:<start>`, `<id>:param:<name>`; on the Dashboards page only, `dashboard`, `period`, `from`, `to`, `grain`, `filter:<field>`. `none` is a reserved word of `period` and `grain`. A JSON list in `filter:<field>` means "is one of" (on a date, from the first day to the last); a JSON object is refused with a notice, and reserved for later |
 | **Command line** | Every command and option, its default and its accepted values |
 | **Exit codes** | Those of the [command line](cli.md): 0 for success, and the same number for the same failure |
 | **State of the alerts** | A later version reads the file `yamlboard alert` keeps: an upgrade sends nothing twice |
@@ -72,6 +73,9 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.15.0 | `check` and `test` return 1 for a report that is not one query: several statements, or a parenthesis closed that it did not open. The board still opens it. | Write one `select`, with a `with` for the steps |
 | 1.15.0 | `yamlboard export --view detail` writes up to 100,000 rows. It stopped at 10,000, with exit code 3: a result between the two now comes whole, with exit code 0. | `--max-rows 10000`, or `YAMLBOARD_MAX_ROWS`, for the limit it had |
 | 1.15.0 | A board without a `theme.yml`, started with `STREAMLIT_THEME_BASE=dark` or `--theme.base=dark`, is dark, charts included. It stayed light. | Leave the setting out for a light board |
+| 1.16.0 | A query whose snippets make over 10,000 calls, 10,000,000 characters or 50 levels is refused. Such a report could stop the board. | Write a part of it in the query, or make a view in the database |
+| 1.16.0 | An address (`https://…`) given where a command expects a folder or a file is an error, with exit code 2. `run` warned, and started an empty board. | Give the path of the folder. `run`, `alert`, `send` and `export` read the address of [a deployed copy](../how-to/deploy.md), and `deploy` writes to it |
+| 1.16.0 | `validate --format json`: a report that uses a value of the reader that `access.yml` does not define, or in a folder without `access.yml`, is no longer in `passed`. It was there and in the errors. The exit code is the same. | |
 
 ## Before an upgrade
 

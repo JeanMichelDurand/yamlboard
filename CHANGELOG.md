@@ -1,5 +1,68 @@
 # Changelog
 
+## 1.16.0 (2027-01-01)
+
+### Added
+- **What a pull request changes, in a comment.** `yamlboard changes DIR --from origin/main` says who may read each report now, what it reads,
+  its fields and its SQL, and the reports and dashboards that change through a snippet or a view. The Action's `comment: true` puts it on the
+  pull request, in a job that needs no database. No figure is shown. Tried on a server of our own, not on GitHub or GitLab. See
+  `docs/how-to/changes.md`.
+- **Propose a change from the board.** With `yamlboard run DIR --propose https://github.com/acme/bi`, an editor changes a report or a dashboard on
+  its page, or makes a new dashboard, and the board opens a pull request on GitHub, or a merge request on GitLab. The main branch is never written to: the review stays. On a
+  board with `access.yml`, no query is run from a draft, and people propose only on reports they may open; a dashboard
+  keeps the charts they may not see, and says only how many. **With `--propose`,
+  the `editor` and `admin` profiles of `access.yml`, until now for dashboards only, also read the whole file of the reports they may open and propose
+  changes to it**: check who has them. The audit trail has a new event,
+  `propose`, and a new key, `proposal`. Tried on a server of our own that imitates both services, not on the real ones. See
+  `docs/how-to/propose.md`.
+- **History of a report.** *History*, beside a report's title, says who changed it, when and why, from the Git history of its
+  folder. Always there with `--edit`; for readers, start the board with `--history`: they then read the names and the messages of
+  the report's commits. Email addresses are left out. See `docs/how-to/report-history.md`.
+- **Reports deployed from Git.** `yamlboard deploy REPORTS ADDRESS`, and `deploy-to` in the GitHub Action, check the reports folder of
+  the last commit and copy it whole, `access.yml` included, to S3, Azure, Google Cloud, PostgreSQL, MySQL, MariaDB, Oracle or SQL
+  Server. `yamlboard run ADDRESS` reads that copy and takes a new version without a restart, reports and rights together.
+  One report that does not pass `validate`, a password in the folder, a commit older than the one deployed: nothing changes.
+  Tested on PostgreSQL 16, MariaDB and emulators of the three object storages; not on the real ones, on SQL Server or on Oracle 19c.
+  *History* works there too, without Git. See `docs/how-to/deploy.md`.
+- **The opening chart is chosen where you see it.** With `run --edit`, *Open on this chart* on a report's page makes the chart
+  shown the one it opens on, after showing both. The *Chart* tab of the report editor has the pickers too, also for a new
+  report. See `docs/how-to/edit-reports.md`.
+- **A reload no longer loses your edits.** The report editor and the dashboard editor open again on what was not saved. The
+  board keeps it in its memory for 12 hours; signing out deletes it. A change to a report or a dashboard that you propose
+  (`run --propose`) is not kept.
+- **Add a datasource on screen, and test it.** *Datasources*, in the sidebar of `run --edit`, asks for the fields of each
+  database instead of one long URL, names the driver that is missing, tests the connection and adds the line to
+  `datasources.yml`. The password stays in an environment variable or a file: the screen never asks for it, and never shows
+  it. `yamlboard dev` has the same form, under *Fill in the fields*. See `docs/how-to/add-a-datasource.md`.
+- **A link to a dashboard as you see it.** Its address holds the period, the grain and the filters picked, as a report's does. What the
+  dashboard or the reader's rights do not allow is left out, with a notice. See `docs/how-to/share-a-link.md`.
+
+### Changed
+- **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A
+  few lines of snippets that call each other could take all the memory. `yamlboard validate` names a report over a limit.
+- **`yamlboard run --edit` runs one query only.** *Test the SQL* and *Save* refuse, without running it, SQL that holds several statements or closes
+  a parenthesis that it did not open, as `yamlboard check` does.
+- **An address where a command expects a folder or a file** is an error, exit code 2. `run` warned, and started an empty board.
+- **`yamlboard validate` no longer prints an "ok" line for a report that uses a value of the reader that `access.yml` does not define**, or in a folder without `access.yml`. It
+  printed the error and "ok" for the same report. With `--format json`, the report is no longer in `passed`. The error and the exit code are the same.
+- A measure added to a chart that is split keeps the split: *Split the first measure* turns itself on. The reports' files
+  and the saved views mean what they meant. When you change to a chart that takes no split (a pie, a donut, KPI cards), the page says why.
+- **One word for one thing**, on reports, on dashboards and in their editors: *Measures* (it was also *Values*, *Calculations*), *Group by*,
+  *Split by*, *Date step* (it was also *Grain*), *View*, *Title*, *Close* (it was also *Cancel*, *Discard changes*). Only the screens change: the
+  files, the links and the saved views stay as they are.
+- The report editor has the title and the description at its top. An empty title gives one message, beside its box.
+- The *Fields* tab of the report editor says when the SQL changed and its columns were not read, or differ, and has the buttons
+  that read them and match them.
+- On a phone, a report's controls are two a line, and the chart starts higher.
+- The address of the Reports page always names its report. The first of the list was left out, so the link opened another one once one came
+  before it. An address that names a report that is not here says so, and opens the first.
+
+### Fixed
+- A link or a saved view whose filter has an infinite number (`1e999`) no longer stops the page: the filter is left out, with the notice. So is one with more than 1,000
+  values, or with a whole number of more than 38 digits: the charts showed the database's error.
+- On SQLite, a filter on a whole number of more than 64 bits says that the database could not run the report. It stopped the page.
+- With Vega-Lite, a chart's legend wraps to a phone's width: the names past the edge were cut.
+
 ## 1.15.0 (2026-12-31)
 
 ### Added

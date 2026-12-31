@@ -29,6 +29,7 @@ from yamlboard import (
     audit,
     channels,
     dashboards,
+    deployed,
     embed_token,
     embedding,
     formats,
@@ -40,6 +41,7 @@ from yamlboard import (
     metrics,
     reader_alerts,
     region,
+    snippets,
     store,
     theme,
     ui,
@@ -51,7 +53,7 @@ from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reade
 from yamlboard.i18n import known, language, later, mark, tr, trn
 from yamlboard.names import RULED_VAR
 from yamlboard.plain_text import without_links
-from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report
+from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report, ReportError, shared_sources
 from yamlboard.source import Source
 from yamlboard.sources import dialect_at, engine_at, refreshed_at
 
@@ -69,8 +71,43 @@ def reports_dir() -> Path | None:
     empty. Read on every run, not once: an import changes it, and so do the tests."""
     if st.session_state.get(IMPORTED) and can_import():
         return Path(st.session_state[IMPORTED])
+    if deployed.on():
+        return (st.session_state.get(VERSION) or deployed.follower().current()).folder
     env = os.environ.get("YAMLBOARD_REPORTS")
     return Path(env) if env else None
+
+
+VERSION = "yb:version"  # the version of a deployed copy this session shows (deployed.Version)
+
+
+def _settle_version() -> None:
+    """The version of a deployed copy this run of the page shows. It only ever refuses, when the board may show none, and stops
+    the page then: it gives no right."""
+    try:
+        version = deployed.follower().current()
+    except deployed.Closed:
+        st.session_state[RIGHTS] = access.REFUSED
+        st.error(tr("This board shows nothing for now: it cannot read its reports. Try again later."), icon=":material/lock:")
+        st.stop()
+    if version.signs_in:
+        _RULED.add(str(version.folder))
+    st.session_state[VERSION] = version
+
+
+def _moved_on() -> bool:
+    """A full run would show another version than this session does, or none."""
+    if not deployed.on():
+        return False
+    try:
+        return deployed.follower().current() is not st.session_state.get(VERSION)
+    except deployed.Closed:
+        return True
+
+
+def folder_name() -> str:
+    """The reports' folder, as the browser keeps this board's settings under it: a deployed copy's stays from one version to
+    the next."""
+    return deployed.name() if deployed.on() else str(reports_dir())
 
 
 def dashboards_dir() -> Path | None:
@@ -89,26 +126,41 @@ class _Folder:
     reports: Workspace | Exception
     board: region.Board | Exception  # board.yml, which the reports' weeks and days are counted by
     dashboards: tuple[list[dashboards.Dashboard], dict[str, str]]  # its files; of a folder without rules, they are read as they are asked for
+    shared: snippets.Shared | Exception  # its snippets and shared sources, for a draft of one of its reports
 
 
 @st.cache_resource(ttl=60)
 def _read(folder: str, datasources: str | None, _board: region.Board | Exception, board: str) -> _Folder:
     """The folder, kept for a minute: its reports, the access rules they are shown by, and its settings, always of one read.
     ``board``: what ``board.yml`` holds. Its change is read at once, with all the rest."""
-    def content() -> tuple[Workspace | Exception, tuple[list[dashboards.Dashboard], dict[str, str]]]:
+    def content() -> tuple[Workspace | Exception, tuple[list[dashboards.Dashboard], dict[str, str]], snippets.Shared | Exception]:
         try:
             ws: Workspace | Exception = Workspace.open(folder, datasources)
         except Exception as e:  # noqa: BLE001 — raised by ``_part``
             ws = e
-        return ws, dashboards.load_dir(Path(folder) / "dashboards")
+        return ws, dashboards.load_dir(Path(folder) / "dashboards"), _held(folder)
 
     try:
-        rules, (ws, files) = access.together(folder, content, _rules)
+        rules, (ws, files, shared) = access.together(folder, content, _rules)
     except access.AccessError as e:
-        rules, (ws, files) = e, content()
+        rules, (ws, files, shared) = e, content()
     if isinstance(ws, Workspace):
         metrics.declare({k: metrics.JOINED if r.sources else r.datasource for k, r in ws.reports.items()})
-    return _Folder(rules, ws, _board, files)
+    return _Folder(rules, ws, _board, files, shared)
+
+
+def _held(folder: str) -> snippets.Shared | Exception:
+    """What the folder's reports share, read now and not when a report asks."""
+    try:
+        shared = snippets.shared(Path(folder))
+        for name, s in shared.items():
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                shared[name] = replace(s, text=s.read(), path=None)
+        with contextlib.suppress(ReportError):  # wrong or not there: said to the report that asks for them
+            shared_sources(shared)
+    except Exception as e:  # noqa: BLE001 — raised by ``_part``
+        return e
+    return shared
 
 
 def _latest(folder: str) -> _Folder:
@@ -127,7 +179,10 @@ def _latest(folder: str) -> _Folder:
 
 
 def settle() -> None:
-    """First in each run of the page: the folder as all of this run shows it. A part that reruns alone keeps it (``recheck``)."""
+    """First in each run of the page: the folder as all of this run shows it, on a deployed copy that of one version. A part that
+    reruns alone keeps it (``recheck``)."""
+    if deployed.on():
+        _settle_version()
     folder = reports_dir()
     if folder is None:
         st.session_state.pop(READ, None)
@@ -162,6 +217,11 @@ def read_again() -> None:
     """A file of the folder was written here: this run reads it again too."""
     _read.clear()
     st.session_state.pop(READ, None)
+
+
+def shared() -> snippets.Shared:
+    """The folder's snippets and shared sources, those the reports of this page were read with."""
+    return _part(_shown(str(reports_dir())).shared)
 
 
 def dashboard_files() -> tuple[list[dashboards.Dashboard], dict[str, str]]:
@@ -434,6 +494,9 @@ def _around(event: str, about: Mapping[str, Any], do: Callable[[], T], ended: Ca
             reason = "conflict" if isinstance(e, (store.Conflict, store.Missing)) else "storage"
             _note(event, "failed", reason=reason, **known)
             raise
+        except Exception:
+            _note(event, "failed", reason="error", **known)
+            raise
         ended(done, known)
     return done
 
@@ -627,6 +690,9 @@ def _sign_out() -> None:
             audited("sign_out")
     except NotAudited:  # logged: a reader can always leave
         pass
+    from yamlboard import unsaved
+
+    unsaved.forget(person())
     st.logout()
 
 
@@ -684,6 +750,21 @@ def rights_without_access(folder: Path) -> list[str]:
 def person() -> store.Person:
     """Who ``gate`` signed in, as the storage knows them; ``store.NOBODY`` without a sign-in."""
     return st.session_state.get(PERSON, store.NOBODY)
+
+
+def profile() -> store.Profile:
+    """The profile ``access.yml`` gives the signed-in person now, in the folder as ``recheck`` looks at it: a part of a page that reruns
+    alone would go on with the one they had."""
+    folder = reports_dir()
+    try:
+        rules = _part(_latest(str(folder)).rules) if folder is not None else None
+    except access.AccessError:
+        rules = None
+    signed = claims() if rules else None
+    if rules is None or signed is None or embedding.framed():
+        return store.Profile.READER
+    who = rules.reader(signed)
+    return store.Profile.READER if _refusal(rules, who) else rules.profile_of(who)
 
 
 def storage() -> store.Store | None:
@@ -972,20 +1053,20 @@ def _forget() -> None:
     _sign_out()  # a session that went on would be a visit again
 
 
-def recheck(report: Report) -> None:
+def recheck(report: Report | None) -> None:
     """For a fragment, which reruns without ``gate``: rerun the whole page, so that ``gate`` decides, when it would no
     longer give this reader what the page was drawn with (their rights, their values), or when ``report``, as the page
-    was given it, was changed or taken from them. It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
+    was given it, was changed or taken from them (None: a fragment on no report in particular). It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
     if not _unchanged(report):
         st.rerun(scope="app")
 
 
-def _unchanged(report: Report) -> bool:
+def _unchanged(report: Report | None) -> bool:
     if not st.session_state.get(GATED):
         return True
     folder = reports_dir()
     now = _latest(str(folder)) if folder is not None else None
-    return held_rights() is not access.REFUSED and _as_drawn(now) and _still_there(report, now)
+    return held_rights() is not access.REFUSED and _as_drawn(now) and (report is None or _still_there(report, now))
 
 
 def _still_there(report: Report, now: _Folder | None) -> bool:
@@ -999,6 +1080,8 @@ def _still_there(report: Report, now: _Folder | None) -> bool:
 
 def _as_drawn(now: _Folder | None) -> bool:
     """Whether ``gate`` would give this reader what it gave them for the page on screen. ``now``: the folder; None: there is none."""
+    if _moved_on():
+        return False
     held, given = held_rights(), st.session_state.get(READER)
     try:
         rules = _part(now.rules) if now else None

@@ -23,8 +23,8 @@ from yamlboard import times
 from yamlboard.formats import NUMBER_STYLES
 from yamlboard.graphs import ONE_LINE
 from yamlboard.i18n import tr
-from yamlboard.query import OPS as QUERY_OPS
 from yamlboard.query import (
+    MAX_IN_VALUES,
     Filter,
     Measure,
     _check_filter,
@@ -34,6 +34,7 @@ from yamlboard.query import (
     same_parts,
     view_measures,
 )
+from yamlboard.query import OPS as QUERY_OPS
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -484,6 +485,7 @@ def checked_filters(report: Report, entries: Any) -> tuple[list[Filter], list[st
     fields = report.field_map
     filters: list[Filter] = []
     skipped: list[str] = []
+    listed: dict[tuple[str, str], set[Any]] = {}  # the values of all the filters on a field, as the query joins them
     for f in entries or []:
         entry = f if isinstance(f, dict) else {}
         name, op, values = entry.get("field"), entry.get("op"), entry.get("values", [])
@@ -497,7 +499,13 @@ def checked_filters(report: Report, entries: Any) -> tuple[list[Filter], list[st
             for v in () if op == "period" else new.values:  # a value of the field's type: "abc" on a number would fail the query
                 if not (v == "" and fields[name].type is FieldType.STRING):
                     coerce_value(fields[name].type, v, name)
-        except (TypeError, ValueError) as e:  # NotAllowed is one
+            if op in ("in", "not_in"):
+                together = listed.get((name, op), set()) | set(new.values)
+                if len(together) > MAX_IN_VALUES:
+                    skipped.append(tr("the filter on {field}: more than {n} values", field=fields[name].title, n=MAX_IN_VALUES))
+                    continue
+                listed[name, op] = together
+        except (TypeError, ValueError, OverflowError) as e:  # NotAllowed is one; 1e999 is infinite
             skipped.append(tr("filter on {field}: {why}", field=repr(name), why=e))
             continue
         filters.append(new)
@@ -613,7 +621,7 @@ def _restore_report(rid: str, s: dict[str, Any], r: Report, keys: dict[str, Any]
         if g in grains:
             keys[f"{rid}:grain:{f}"] = grains[g]
         else:
-            skipped.append(tr("{report}: grain {grain} on {field} is not allowed", report=rid, grain=repr(g), field=repr(f)))
+            skipped.append(tr("{report}: date step {grain} on {field} is not allowed", report=rid, grain=repr(g), field=repr(f)))
     if "hide_partial" in s:
         keep("hide_partial", "hide_partial", isinstance(s["hide_partial"], bool), s["hide_partial"])
     for flag in ("trim_empty", "sort_by_value", "split_first"):

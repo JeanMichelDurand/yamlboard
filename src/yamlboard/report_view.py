@@ -129,6 +129,13 @@ section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], hea
 .CONTROLS { display: none !important; }
 [data-testid="stMainBlockContainer"] { max-width: none; padding: 1rem 1.5rem; }
 </style>"""
+# On a phone, two controls a line, but for a list of several values: each was as wide as on a laptop, most of them alone on theirs.
+PHONE_CSS = """<style>@media (max-width: 640px) {
+[data-testid="stMainBlockContainer"] { padding-top: 4.5rem; }
+.CONTROLS > div { flex: 1 1 calc(50% - 1rem); min-width: calc(50% - 1rem) !important; width: auto !important; }
+.CONTROLS > div:has([data-testid="stMultiSelect"]) { flex-basis: 100%; }
+.CONTROLS [data-testid="stCheckbox"] p { white-space: normal; }
+}</style>"""
 FOCUS_HEIGHT = "calc(100vh - 13rem)"  # the card's chart, map or table in full screen: the window less the lines above
 FOCUS_TABLE_HEIGHT = "calc(100vh - 17rem)"  # the table's pager stays in sight below it
 # A chart's height is in pixels: Streamlit's height="stretch" leaves it 0 high in a container set to the window's.
@@ -381,7 +388,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             ui.icon("bookmark", tr("Save this view")),
             data("view", lambda: settings.dumps(settings.export(session.filtered_state, {rid: report}, rid))),
             f"{report.filename or rid}-view.json", "application/json", key=f"{rid}:save_view", on_click="ignore",
-            type="tertiary", help=tr("Save this view to a file: views, chart, grouping, measures, grains, partial periods hidden, "
+            type="tertiary", help=tr("Save this view to a file: views, chart, grouping, measures, date steps, partial periods hidden, "
             "colours, the chart's format, filters, period, detail columns, sort. Not custom dates: a period such as *Last 7 days* ends when the view is opened."),
         )
         kept = rid in st.session_state.get(local_settings.RESTORED, [])  # in words when the report is not as its YAML has it
@@ -691,6 +698,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
     top = st.container(horizontal=True, vertical_alignment="bottom", key=f"{rid}:controls")
+    st.html(PHONE_CSS.replace("CONTROLS", key_class(f"{rid}:controls")))
     offered = [v for v in (VIEWS if advanced else BASIC_VIEWS)
                if (v != "Map" or report.map) and (v != "Graph" or report.graph) and (v != "Gantt" or report.gantt)]
     picked = top.segmented_control(  # one key per mode: the basic one has no pivot to keep
@@ -711,10 +719,17 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     aggregated = "Chart" in modes or "Pivot" in modes
     mapped = "Map" in modes or "Graph" in modes
 
+    split_seen = f"yb:split:{rid}"  # the field the chart was last split by, and how many measures it showed
+
+    def measures_picked() -> None:
+        """A measure added beside one that is split: it stays split, the other one a line over it."""
+        if (st.session_state.get(split_seen) or ("", 0))[1] == 1 and len(st.session_state[f"{rid}:measures"]) > 1:
+            st.session_state[f"{rid}:split_first"] = True
+
     def pick_measures() -> list[q.Measure]:
         return [measures[a] for a in top.multiselect(
             tr("Measures"), list(measures), default=settings.default_measures(report), placeholder=tr("Pick a measure"),
-            format_func=charts.series_names(report, measures.values()).get, key=f"{rid}:measures", width=300, **bound,
+            format_func=charts.series_names(report, measures.values()).get, key=f"{rid}:measures", width=300, on_change=measures_picked, **bound,
             help=tr("Several: one series each, unsplit, or the first one split and the others over it (*Split the first "
                  "measure*); the chart's format (:material/tune:) "
                  "puts each on its own chart and axis. A map shows the first."),
@@ -728,16 +743,21 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         row_picked = col_picked = None
         if not (kind and kind.cards):  # cards: the whole period, no group
             row_picked = top.selectbox(
-                tr("Group rows by"), row_fields,
+                tr("Group by"), row_fields,
                 index=row_fields.index(view.rows[0]) if view.rows and view.rows[0] in row_fields else None,
                 format_func=title, placeholder=tr("None"), key=f"{rid}:row", width=200, **bound,
             )
         if not (kind and (kind.one_dimension or kind.cards)):  # a pie's only dimension is its slices: no split, and none kept
             col_picked = top.selectbox(
-                tr("Split columns by"), col_fields, index=col_fields.index(view.columns[0]) if view.columns else None,
+                tr("Split by"), col_fields, index=col_fields.index(view.columns[0]) if view.columns else None,
                 format_func=title, placeholder=tr("None"), key=f"{rid}:col", width=200, **bound,
             )
         chosen = pick_measures()
+        if not (kind and (kind.one_dimension or kind.cards)):
+            st.session_state[split_seen] = (col_picked, len(chosen)) if row_picked and col_picked and col_picked != row_picked else None
+        elif was := st.session_state.get(split_seen):
+            st.caption(tr("Not split by {field}: each card is one number.", field=title(was[0])) if kind.cards else
+                        tr("Not split by {field}: the slices are the groups.", field=title(was[0])))
         grains = {}
         kept = False  # several measures: the first one split, the others over it (``charts.keeps_split``)
         if row_picked and col_picked and col_picked != row_picked and len(chosen) > 1:
@@ -758,7 +778,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 st.session_state[key] = auto
             span = q.timeframe(report, f.name, params, filters)
             span = span and tuple(times.wall(t, f.zone) for t in span)
-            tip = (tr("Default: the finest grain with at most {n} periods from {start} to {end}.", n=times.AUTO_PERIODS,
+            tip = (tr("Default: the finest date step with at most {n} periods from {start} to {end}.", n=times.AUTO_PERIODS,
                       start=fm.day(span[0].date()), end=fm.day(span[1].date())) if span else None)
             if len(f.grains) <= MAX_SEGMENTS:
                 grains[f.name] = top.segmented_control(tr("{field} by", field=f.title), f.grains, format_func=charts.grain_name,
@@ -772,7 +792,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         elif col_picked and col_picked != row_picked:
             columns = [q.Group(col_picked, grains.get(col_picked))]
         elif col_picked:
-            st.caption(tr("{field} is already the row group: not split on columns.", field=title(col_picked)))
+            st.caption(tr("{field} already groups the chart: not split by it too.", field=title(col_picked)))
         if (kept and kind and kind not in charts.PERCENT) or (kind in charts.COMBO and len(chosen) > 1 and not kept):
             fmt, _ = settings.format_of(st.session_state, report)
             if all(fmt.axis_of(m.alias) is AxisSide.PRIMARY for m in chosen):
@@ -1122,7 +1142,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         dates={g.field: (fields[g.field], g.grain) for g in rows + columns},
                         page=html_page if source.html else None)
             if truncated:
-                st.warning(tr("More than {n} groups: showing the first {n}. Use a coarser grain or a filter.",
+                st.warning(tr("More than {n} groups: showing the first {n}. Use a coarser date step or a filter.",
                               n=amount(q.MAX_GROUPS)), icon=":material/warning:")
             if "Chart" in modes:
                 if as_kind.cards:
@@ -1133,11 +1153,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         value = df[m.alias].iloc[0] if len(df) else None
                         tiles.metric(measure_label(report, m), "–" if value is None or pd.isna(value) else formats.signed(fm.restyle(f"{value:,}"), charts.sign(report, m)))
                 elif not rows:
-                    st.info(tr("Pick a row group to draw a chart."), icon=":material/bar_chart:")
+                    st.info(tr("Pick a field in *Group by* to draw a chart."), icon=":material/bar_chart:")
                 else:
                     if unfilled and not df.empty:
                         st.caption(tr("With its empty cells, the chart would pass {n} groups: they are not drawn. Use a coarser "
-                                      "grain.", n=amount(q.MAX_GROUPS)))
+                                      "date step.", n=amount(q.MAX_GROUPS)))
                     mine = st.session_state.get(f"{rid}:colors", {}).get(dim or charts.SERIES)
                     split = None if as_kind.one_dimension else color
                     # A click is consumed once: the chart's key changes after each one, so its selection starts empty

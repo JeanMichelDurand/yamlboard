@@ -383,7 +383,7 @@ def test_the_partial_periods_left_out_are_said(folder, monkeypatch):
 
 @pytest.mark.parametrize("split_first", [False, True])
 def test_empty_cells_not_drawn_are_said(folder, monkeypatch, split_first):
-    said = "With its empty cells, the chart would pass 10,000 groups: they are not drawn. Use a coarser grain."
+    said = "With its empty cells, the chart would pass 10,000 groups: they are not drawn. Use a coarser date step."
     view = {**YAML["view"], "chart": "line", "split_first": split_first, "measures": YAML["view"]["measures"][:1 + split_first]}
     write(folder, view=view)
     assert said not in Parsed(exported(folder)).texts

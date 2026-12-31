@@ -369,3 +369,10 @@ def test_each_driver_has_its_extra_and_its_line_in_the_quickstart():
     assert set(DRIVERS) == set(DIALECT_NAMES) - {"duckdb", "sqlite"}
     for _, extra, _, _ in DRIVERS.values():
         assert re.search(rf"^{extra} = \[", project, re.MULTILINE) and f"yamlboard[{extra}]" in quickstart
+
+
+def test_a_number_sqlite_cannot_hold_is_a_database_error(tmp_path):
+    engine = engine_for(f"sqlite:///{tmp_path / 'a.db'}")
+    with pytest.raises(DB_ERRORS):
+        run(engine, Statement("select :n as n", {"n": 2**63}))
+    assert run(engine, Statement("select :n as n", {"n": 2**63 - 1})).iloc[0, 0] == 2**63 - 1

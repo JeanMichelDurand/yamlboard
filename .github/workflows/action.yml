@@ -65,6 +65,20 @@ jobs:
         with:
           reports: examples/rls
 
+  no-deploy-before-the-merge:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: action
+        uses: ./
+        continue-on-error: true
+        with:
+          reports: examples/rls
+          check: "false"
+          deploy-to: s3://no-such-bucket/copy.zip
+      - run: test "${{ steps.action.outcome }}" = failure
+
   must-fail:
     runs-on: ubuntu-latest
     steps:

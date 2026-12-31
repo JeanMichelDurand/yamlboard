@@ -1,6 +1,6 @@
 [project]
 name = "yamlboard"
-version = "1.15.0"
+version = "1.16.0"
 description = "Declare a SQL report in YAML; get a chart and a table you can filter and aggregate, on the fields the report allows."
 readme = "README.md"
 license = "MIT"
@@ -99,6 +99,16 @@ ssh = [
 ]
 mcp = [                 # `yamlboard mcp`, for the AI assistant of whoever writes the reports
     "mcp>=2,<3",        # 1.x has another interface; 2.4 needs Python 3.11, 2.3 does not
+]
+s3 = [                  # a deployed copy in S3 (places.py); 1.36: put_object has IfMatch
+    "boto3>=1.36",
+]
+azure = [               # in Azure Blob Storage
+    "azure-storage-blob>=12.20",
+    "azure-identity>=1.16",
+]
+gcs = [                 # in Google Cloud Storage
+    "google-cloud-storage>=2.16",
 ]
 
 [project.scripts]

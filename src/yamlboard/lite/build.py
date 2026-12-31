@@ -27,7 +27,9 @@ SERVER_ONLY = {"__main__.py", "access.py", "answers.py", "app.py", "audit.py", "
                "alerts.py", "drafts.py", "kept_dashboards.py", "sources.py", "editing.py", "report_editor.py", "data_tests.py", "report_state.py",
                "store_cmd.py", "store_pg.py", "store_schema.py", "mailings.py", "mailings_pg.py", "mailing_form.py",
                "dashboard_figures.py", "dashboard_mail.py", "send_cmd.py", "reader_alerts.py", "reader_alerts_pg.py",
-               "reader_alerts_form.py", "reader_alerts_run.py", "theme_check.py"}
+               "reader_alerts_form.py", "reader_alerts_run.py", "theme_check.py", "history.py", "history_dialog.py", "forge.py",
+               "propose.py", "propose_dialog.py", "changes.py", "comment.py", "unsaved.py", "connections.py",
+               "datasource_form.py", "bundle.py", "places.py", "deployed.py", "deploy.py"}
 
 
 def streamlit_config() -> dict[str, str]:

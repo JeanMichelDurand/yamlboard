@@ -1,6 +1,6 @@
 ---
 title: "Share a filtered view"
-description: "The board's page address holds a report's filters, period and parameters, so a copied link reopens the same filtered view; values the report no longer allows are left out with a notice."
+description: "The board's page address holds a report's or a dashboard's filters, period and parameters, so a copied link reopens the same filtered view; values the report no longer allows are left out with a notice."
 ---
 
 # Share a filtered view
@@ -9,7 +9,8 @@ Copy the page address and send it. The link opens the board on the same report, 
 the same **filters**, **period** and **parameters**. The board writes them in the address as they change, so there
 is no button to press.
 
-Each setting is a query parameter named after the report's id:
+`report` is the report, as the list names it: `report=Sales`. When no report here has that name, or not for this reader, the first one
+opens, with a notice. Each setting is a query parameter named after the report's id:
 
 | Parameter | Holds | Example |
 |---|---|---|
@@ -22,6 +23,29 @@ Only what differs from the report's YAML is written: a report opened as it is ha
 
 A filter with hundreds of values makes a long address. Some proxies refuse a request line over about
 8 KB: for such a view, send a saved view file instead.
+
+## A dashboard
+
+A dashboard's address holds its name, and what its reader changed above the grid:
+
+| Parameter | Holds | Example |
+|---|---|---|
+| `dashboard` | The dashboard, as the list names it | `dashboard=Overview` |
+| `period` | The period, by name; `none`: each chart's own | `period=last_month` |
+| `from`, `to` | The two days, with `period=custom` | `period=custom&from=2026-01-01&to=2026-01-31` |
+| `grain` | The date step: `minute`, `hour`, `day`, `week`, `month`, `quarter`, `year`; `none`: each chart's own | `grain=week` |
+| `filter:<field>` | The values of one of its filters, as JSON; two days for a date; `[]`: not filtered | `filter:region=["West"]` |
+
+A list in `filter:<field>` means "is one of". Any other JSON value is reserved, and left out today. `none` is reserved too: no period and no
+grain will have this name.
+
+What is as in the dashboard's file is not written: an address made before 1.16, with the name alone, opens as it did. The settings of one
+chart, the layout and the colours are not in the address: download the dashboard for these. A link only sets the filters that the dashboard
+has, on fields its reports let this reader filter, with 1,000 values at most in each. The rest is left out, with a notice. When the dashboard is not
+there, or not for this reader, another one opens as its file says, with a notice.
+
+A report's address, or a dashboard's, holds the values picked: the browser's history has them, and so may the log of a proxy in front of the
+board. yamlboard does not log the address; its [run log](run-log.md) has the values of each query, as for any filter.
 
 ## A link the report no longer allows
 

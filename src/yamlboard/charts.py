@@ -964,6 +964,24 @@ def fit_legend(labels: Sequence[str], width: int = LEGEND_WIDTH) -> alt.Legend:
     return alt.Legend(orient="top", title=None, columns=columns, labelLimit=int(longest) + 12)
 
 
+def narrow_legends(chart: Any, width: int) -> Any:
+    """``chart`` whose legends, laid out for ``width`` pixels, wrap further where the page gives it much less, as on a phone, which
+    only the browser knows: an entry past the edge was cut. An entry takes 24 px and 6.7 a character (Chromium, 2026-12-30)."""
+    for unit in _units(chart):
+        for name in ("color", "stroke", "strokeDash"):
+            legend, scale = (unit.encoding[name]._get(k) if unit.encoding[name] is not alt.Undefined else None for k in ("legend", "scale"))
+            if not isinstance(legend, alt.Legend) or not isinstance(columns := legend._get("columns"), int):
+                continue
+            labels = scale._get("domain") if isinstance(scale, alt.Scale) else None
+            if not isinstance(labels, list) or not labels:
+                continue
+            entry = round(24 + 6.7 * max(len(str(v)) for v in labels))
+            legend.columns = alt.ExprRef(f"width < {width * 0.7:.0f} ? max(1, min({columns}, floor(width / {entry}))) : {columns}")
+            if isinstance(limit := legend._get("labelLimit"), int | float):
+                legend.labelLimit = alt.ExprRef(f"min({limit}, max(40, width - 24))")
+    return chart
+
+
 # A chart of bars that run across names one a line. Streamlit's theme writes the labels 12 px high; its axis below and
 # that axis's title take 80 px (Vega-Lite) or 85 (Plotly) of the chart's height (Chromium, 2026-12-30).
 BAR_PX, AXIS_PX, LEGEND_ROW_PX = 14, 85, 22

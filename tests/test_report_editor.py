@@ -1,6 +1,7 @@
 """The report editor (report_editor.py, report_forms.py): a report changed from its own page, and a new one."""
 
 import json
+import pickle
 import shutil
 from pathlib import Path
 
@@ -9,7 +10,8 @@ import pytest
 import yaml
 
 from tests.conftest import EXAMPLES
-from yamlboard import board, editing, page_parts, report_editor, yaml_edit
+from tests.test_unsaved import browser_tab  # noqa: F401 — the fixture
+from yamlboard import board, editing, page_parts, report_editor, unsaved, yaml_edit
 from yamlboard import report_forms as forms
 from yamlboard.schema import ChartType, ReportError, load_report, parse_report
 
@@ -282,6 +284,23 @@ def test_the_sql_is_tested_and_the_report_follows_it(app, folder):
     assert "extra" in names
 
 
+def test_several_statements_are_not_run(app, folder, monkeypatch):
+    """Neither to test them nor to save: what the second one writes stays."""
+    from yamlboard import report_editor
+
+    for name in ("columns_for", "engine_at"):
+        monkeypatch.setattr(report_editor, name, lambda *_: pytest.fail("it was run"))
+    before = (folder / "sales.yml").read_bytes()
+    app.run()
+    app.button(key="yb:edit_open").click().run()
+    sql = next(t for t in app.text_area if str(t.key).startswith("yb:edit:sql:"))
+    sql.input(sql.value + "\n) x; create table pwned as select 1 a; select * from (select 1 as n").run()
+    app.button(key="yb:edit_run").click().run()
+    assert any("a report is one query" in e for e in errors(app))
+    app.button(key="yb:edit_save").click().run()
+    assert any("Not saved" in e for e in errors(app)) and not app.exception and (folder / "sales.yml").read_bytes() == before
+
+
 def test_the_dialog_closes_once_the_folder_has_access_rules(app, folder, rerun_fragment):
     """It reruns alone, without the page's sign-in, and it runs SQL."""
     app.button(key="yb:edit_open").click().run()
@@ -425,3 +444,152 @@ def test_a_mistake_is_shown_in_its_tab(change, tab):
     with pytest.raises(ReportError) as e:
         parse_report(yaml.safe_dump(yaml.safe_load(PARAMS) | change), "report")
     assert tab in {forms.tab_of(p) for p in forms.problems_of(e.value)}
+
+
+def frames(what):
+    """The tables anywhere in ``what``."""
+    if isinstance(what, pd.DataFrame):
+        return [what]
+    parts = what.values() if isinstance(what, dict) else what if isinstance(what, list | tuple) else ()
+    return [f for p in parts for f in frames(p)]
+
+
+def test_a_report_is_there_after_a_reload_without_its_rows(app, browser_tab):  # noqa: F811
+    from streamlit.testing.v1 import AppTest
+
+    at = app
+    at.button(key="yb:edit_open").click().run()
+    assert not unsaved._KEPT  # nothing changed yet
+    at.text_input(key="yb:edit:title:0").input("Not saved").run()
+    at.button(key="yb:edit_run").click().run()
+    assert at.session_state[report_editor.STATE]["test"]["result"].shape[0]
+    (kept,) = [pickle.loads(k.what) for k in unsaved._KEPT.values()]
+    assert "title: Not saved" in kept["base"] and not frames(kept) and "test" not in kept
+
+    again = AppTest.from_file(str(APP), default_timeout=60).run()  # opens on another report: it goes to the one edited
+    assert not again.exception and again.title[0].value == "Sales"
+    assert next(w for w in again.text_input if str(w.key).startswith("yb:edit:title:")).value == "Not saved"
+    again.button(key="yb:edit_cancel").click().run()
+    again.button(key="yb:edit_discard").click().run()
+    assert "yb:edit_save" not in keys(again) and not unsaved._KEPT
+
+
+def test_a_draft_is_not_put_back_once_the_board_edits_no_file(app, browser_tab, monkeypatch):  # noqa: F811
+    from streamlit.testing.v1 import AppTest
+
+    app.button(key="yb:edit_open").click().run()
+    app.text_input(key="yb:edit:title:0").input("Not saved").run()
+    monkeypatch.delenv("YAMLBOARD_EDIT")
+    again = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not again.exception and "yb:edit_save" not in keys(again)
+
+
+def test_a_new_report_s_query_is_there_after_a_reload(app, browser_tab):  # noqa: F811
+    from streamlit.testing.v1 import AppTest
+
+    app.button(key="yb:edit_new").click().run()
+    app.segmented_control(key="yb:edit_from").set_value("A query").run()
+    app.text_area(key="yb:edit_query").input("select 1 as one").run()
+    again = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert not again.exception and again.text_area(key="yb:edit_query").value == "select 1 as one"
+
+
+def picker(at, kind, name):
+    return next(w for w in at.get(kind) if str(w.key).startswith(f"yb:edit:opening:{name}:"))
+
+
+def test_the_opening_chart_is_picked_in_its_tab(app, folder):
+    before = yaml.safe_load((folder / "sales.yml").read_text(encoding="utf-8"))
+    app.button(key="yb:edit_open").click().run()
+    picker(app, "selectbox", "chart").set_value(ChartType.COLUMN_STACKED).run()
+    picker(app, "multiselect", "measures").set_value(["sum_amount", "count"]).run()
+    assert picker(app, "toggle", "split_first").value is True  # a second measure leaves the split
+    picker(app, "selectbox", "column").set_value("product").run()
+    assert not errors(app)
+    app.button(key="yb:edit_save").click().run()
+    assert not errors(app) and "yb:edit_save" not in keys(app)
+    after = yaml.safe_load((folder / "sales.yml").read_text(encoding="utf-8"))
+    view = after.pop("view")
+    assert (view.pop("chart"), view.pop("columns"), view.pop("split_first")) == ("column-stacked", ["product"], True)
+    assert view.pop("measures") == [{"field": "amount", "aggregation": "sum"}, {"field": "*"}]
+    was = before.pop("view")
+    assert view == {k: v for k, v in was.items() if k not in ("chart", "columns", "measures")} and after == before
+
+
+def test_a_field_ticked_is_offered_for_the_opening_chart(app):
+    app.button(key="yb:edit_open").click().run()
+    assert "quantity" not in picker(app, "selectbox", "row").options
+    edit_table(app, "fields", edited_rows={"4": {"rows": True}})
+    assert "Quantity" in picker(app, "selectbox", "row").options
+    picker(app, "selectbox", "row").set_value("quantity").run()
+    assert not errors(app) and yaml.safe_load(yaml_area(app).value)["view"]["rows"] == ["quantity"]
+
+
+def test_a_measure_no_longer_allowed_is_told_not_dropped(app):
+    app.button(key="yb:edit_open").click().run()
+    edit_table(app, "fields", edited_rows={"5": {"measures": ["max"]}})
+    assert picker(app, "multiselect", "measures").value == ["sum_amount"] and errors(app) and not_saved(app)
+
+
+def test_an_older_view_is_picked_too():
+    text = """\
+id: s
+title: T
+sql: select 1 as a, 2 as b
+result_columns:
+  - {name: a, groupable: true}
+  - {name: b, type: integer, measures: [sum]}
+slice: {rows: [{uniqueName: a}], measures: [{uniqueName: b, aggregation: sum}]}
+options: {chart: {type: line}}
+"""
+    report = parse_report(text, "s")
+    was = forms.opening(report)
+    out = forms.with_opening(forms.load(text), report, was, was | {"chart": ChartType.PIE}, {})
+    assert not {"slice", "options"} & set(out) and out["view"]["chart"] == "pie" and out["view"]["rows"] == ["a"]
+    assert out["view"]["measures"] == [{"field": "b", "aggregation": "sum"}]
+
+
+def opened(at):
+    """*Open on this chart* open, as the browser says it."""
+    at.session_state["yb:edit_opening"] = True
+    return at.run()
+
+
+def test_the_page_s_chart_is_kept_from_the_page(app, folder):
+    file = folder / "sales.yml"
+    before = file.read_bytes()
+    opened(app)
+    assert "yb:edit_opening_save" not in keys(app)  # it opens on that chart
+    app.selectbox(key="sales:chart").set_value(ChartType.BAR).run()
+    opened(app)
+    assert any(m.value.startswith("It will open on: **Bar**") for m in app.markdown) and file.read_bytes() == before
+    app.session_state["yb:edit_opening"] = True  # AppTest before Streamlit 1.69 forgets it at each run
+    app.button(key="yb:edit_opening_save").click().run()
+    assert not errors(app) and load_report(file).view.chart is ChartType.BAR
+
+
+def test_the_fields_tab_tells_of_a_new_column(app):
+    app.button(key="yb:edit_open").click().run()
+    assert "yb:edit_read" not in keys(app)
+    area = app.text_area(key="yb:edit:sql:0")
+    area.input(area.value.replace("select order_id,", "select 1 as extra, order_id,", 1)).run()
+    assert "yb:edit_read" in keys(app)
+    app.button(key="yb:edit_read").click().run()
+    assert "yb:edit_read" not in keys(app) and any("`extra`" in w.value for w in app.warning)
+    app.button(key="yb:edit_columns_here").click().run()
+    assert not errors(app) and "name: extra" in yaml_area(app).value
+    assert not {"yb:edit_read", "yb:edit_columns_here"} & keys(app)
+
+
+def test_the_fields_tab_tells_of_a_query_that_fails(app):
+    app.button(key="yb:edit_open").click().run()
+    area = app.text_area(key="yb:edit:sql:0")
+    area.input(area.value.replace("select order_id,", "select nothing_such, order_id,", 1)).run()
+    app.button(key="yb:edit_read").click().run()
+    assert any("does not run" in w.value for w in app.warning)
+
+
+def test_an_empty_title_gives_one_message(app):
+    app.button(key="yb:edit_open").click().run()
+    app.text_input(key="yb:edit:title:0").input("").run()
+    assert errors(app) == ["Give the report a title."] and not_saved(app)

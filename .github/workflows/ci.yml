@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:                            # oldest supported Python (requires-python) and newest, on DuckDB 1.x;
           - {python: "3.10", duckdb: "<2"}  # DuckDB 2 needs Python 3.11+ (its PyPI requires_python, 2.0.1)
-          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,trino,redshift,mssql,ssh", parser: "sqlglot>=25"}   # the drivers' own tests, no server
+          - {python: "3.13", duckdb: "<2", more: ",postgres,mariadb,oracle,bigquery,snowflake,clickhouse,trino,redshift,mssql,ssh,s3,azure,gcs", parser: "sqlglot>=25"}   # the drivers' own tests, no server
           - {python: "3.13", duckdb: ">=2,<3"}
           - {python: "3.14", duckdb: "<2"}
     name: test (Python ${{ matrix.python }}, duckdb${{ matrix.duckdb }})
@@ -168,6 +168,30 @@ jobs:
         env:
           YAMLBOARD_TEST_MARIADB_URL: mysql+pymysql://yb:yb@127.0.0.1:3307/yb
         run: python -m pytest -m db -k mariadb -rs
+
+  # A deployed copy on the three object storages, each an emulator that honours conditional writes (tests/test_places.py).
+  # Started by hand: a service takes no command, and fake-gcs-server speaks HTTPS without one.
+  storages:
+    runs-on: ubuntu-latest
+    env:
+      YAMLBOARD_TEST_S3_URL: http://127.0.0.1:5000
+      YAMLBOARD_TEST_AZURE_URL: http://127.0.0.1:10000
+      YAMLBOARD_TEST_GCS_URL: http://127.0.0.1:4443
+      YAMLBOARD_TEST_REQUIRE: s3,azure,gcs
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: |
+          docker run -d -p 5000:5000 motoserver/moto:latest
+          docker run -d -p 10000:10000 mcr.microsoft.com/azure-storage/azurite:latest azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          docker run -d -p 4443:4443 fsouza/fake-gcs-server:latest -scheme http -backend memory -public-host 127.0.0.1:4443
+          for port in 5000 10000 4443; do
+            for i in $(seq 60); do curl -s -o /dev/null "http://127.0.0.1:$port/" && break; sleep 1; done
+          done
+      - run: python -m pip install ".[s3,azure,gcs]" pytest
+      - run: python -m pytest tests/test_places.py -rs
 
   neo4j:
     runs-on: ubuntu-latest
@@ -342,7 +366,7 @@ jobs:
   # job above is, so adding or renaming a job never needs a settings change.
   ci-ok:
     if: always()
-    needs: [lint, test, floor, databases, oracle, trino, neo4j, arangodb, influxdb, browser, replicas, docs]
+    needs: [lint, test, floor, databases, storages, oracle, trino, neo4j, arangodb, influxdb, browser, replicas, docs]
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

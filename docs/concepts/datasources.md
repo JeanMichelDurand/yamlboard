@@ -5,7 +5,8 @@ description: "How yamlboard connects to DuckDB, PostgreSQL, Snowflake, Databrick
 
 # Datasources
 
-`datasources.yml`, next to the reports (or `--datasources FILE`), holds one SQLAlchemy URL per name. A report names
+`datasources.yml`, next to the reports (or `--datasources FILE`), holds one SQLAlchemy URL per name. A [form](../how-to/add-a-datasource.md) can write it
+for you. A report names
 its datasource with `datasource:` (default `default`). `${VAR}` is read from the environment, so no password is
 written in the file. Quote the URLs. A password is percent-encoded in a URL, in the variable too: `S3cr@t/9` is
 `S3cr%40t%2F9`. An entry can also be `name: {url: ..., cache: 10m}`: how long its reports

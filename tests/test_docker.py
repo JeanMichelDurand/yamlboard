@@ -53,10 +53,10 @@ def test_the_image_has_every_extra():
     assert image_extras() == set(metadata("yamlboard").get_all("Provides-Extra")) - NOT_IN_IMAGE
 
 
-def test_the_image_has_what_the_executables_have_plus_three():
+def test_the_image_has_what_the_executables_have_plus_six():
     # Snowflake: 21 MB on 230 in the image (Dockerfile comment), double the file in an executable. ClickHouse
-    # and Trino: their drivers were not tried in an executable.
-    assert image_extras() - executable_extras() == {"snowflake", "clickhouse", "trino"}
+    # and Trino, and the storages of a deployed copy: their drivers were not tried in an executable.
+    assert image_extras() - executable_extras() == {"snowflake", "clickhouse", "trino", "s3", "azure", "gcs"}
     assert executable_extras() <= image_extras()
 
 

@@ -801,6 +801,9 @@ class SQLite(Dialect):
     interrupts = True
     system_schemas = ()
 
+    def other_errors(self) -> tuple[type[Exception], ...]:
+        return (OverflowError,)  # a whole number of more than 64 bits, refused by Python's own driver
+
     def moved(self, expr: str, days: int) -> str:
         return f"date({expr}, '{days:+d} days')"  # its time of day goes: a week's start has none
 

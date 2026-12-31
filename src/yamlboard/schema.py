@@ -8,7 +8,7 @@ so existing report files load unchanged.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import datetime
@@ -1193,7 +1193,7 @@ _LITERALS = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
 def sql_binds(sql: str) -> set[str]:
-    return set(_BIND.findall(_LITERALS.sub(" ", sql)))
+    return set(_BIND.findall(_LITERALS.sub(" ", sn.scanned(sql))))
 
 
 # Row-level security: ``:reader_<name>`` binds the signed-in reader's values (access.yml ``reader``), a list, and
@@ -1204,14 +1204,14 @@ _READER_IN = re.compile(r"\bIN\s*\(\s*:(reader_\w+)\s*\)", re.IGNORECASE)
 
 def reader_binds(sql: str) -> list[str]:
     """The reader value names (without ``reader_``) ``sql`` binds, once each, in order."""
-    code = _LITERALS.sub(" ", sql)
+    code = _LITERALS.sub(" ", sn.scanned(sql))
     return list(dict.fromkeys(b.removeprefix(READER_PREFIX) for b in _BIND.findall(code)
                               if b.startswith(READER_PREFIX)))
 
 
 def _reader_outside_in(sql: str) -> list[str]:
     """The reader binds ``sql`` uses other than as ``IN (:reader_x)``."""
-    code = _LITERALS.sub(" ", sql)
+    code = _LITERALS.sub(" ", sn.scanned(sql))
     used = [b for b in _BIND.findall(code) if b.startswith(READER_PREFIX)]
     inside = _READER_IN.findall(code)
     return sorted({b for b in used if used.count(b) > inside.count(b)})
@@ -1855,13 +1855,14 @@ def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mappi
     if not isinstance(own, dict) or not all(isinstance(x, str) for item in own.items() for x in item):
         return data
     known = {**shared, **{k: sn.Snippet(f"snippets.{k}", v) for k, v in own.items()}}
+    whole = sn.Budget(most) if (most := getattr(shared, "most", None)) else None
 
     def expanded(node: dict[str, Any], *keys: str) -> dict[str, Any]:
         """``node``, the mapping under ``keys``, its ``sql`` expanded."""
         if not isinstance(node, dict) or not isinstance(node.get("sql"), str):
             return node
         try:
-            return {**node, "sql": sn.expand(node["sql"], known)}
+            return {**node, "sql": sn.expand(node["sql"], known, whole)}
         except sn.SnippetError as e:
             line = _sql_line(text, e.line, *keys)
             where = f"{'.'.join((*keys, 'sql'))} line {e.line}" if line is None else f"line {line}"
@@ -1892,10 +1893,11 @@ def shared_sources(shared: sn.Shared) -> dict[str, SourceDef]:
             raise SharedSourcesError(f"{path}: write the table names at the top level, without `sources:` above them")
         text = path.read_text(encoding="utf-8")
         found, problems = {}, []
+        whole = sn.Budget(shared.most) if shared.most else None
         for name, node in data.items():
             if isinstance(node, dict) and isinstance(node.get("sql"), str):
                 try:
-                    node = {**node, "sql": sn.expand(node["sql"], shared)}
+                    node = {**node, "sql": sn.expand(node["sql"], shared, whole)}
                 except sn.SnippetError as e:
                     line = _sql_line(text, e.line, str(name))
                     problems.append(Said(f"{name}.sql line {e.line}: {e}" if line is None else f"line {line}: {e}", (name, "sql"),
@@ -1966,7 +1968,7 @@ def parse_report(text: str, source: str = "<text>", shared: Mapping[str, sn.Snip
             raise
         except ReportError as e:
             raise ReportError(Said(f"{source}: {e}", ("sources",), bare=str(e))) from e
-    data = _expand_snippets(data, text, source, shared or {})
+    data = _expand_snippets(data, text, source, {} if shared is None else shared)  # an empty one has a limit too
     if isinstance(shared, sn.Shared):  # its board's; a report's own `numbers` and `dates` win
         data = {**shared.formats, **{k: v for k, v in data.items() if v is not None or k not in shared.formats}, "first_day": shared.first_day,
                 "time_zone": shared.time_zone}
@@ -2004,13 +2006,14 @@ def _load(path: Path, shared: sn.Shared) -> Report:
     return parse_report(read_report(path), str(path), shared)
 
 
-def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, str]]:
+def load_reports(directory: str | Path, before: Callable[[], None] | None = None, most: int | None = None) -> tuple[dict[str, Report], dict[str, str]]:
     """Every ``*.yml``/``*.yaml`` in ``directory`` and its sub-directories (not hidden ones): (reports by id,
-    errors by file). A report's ``folder`` is its sub-directory, ``a/b`` two levels down."""
+    errors by file). A report's ``folder`` is its sub-directory, ``a/b`` two levels down. ``before`` runs before each one; ``most``: ``snippets.Shared``'s."""
     root = Path(directory)
     reports: dict[str, Report] = {}
     errors: dict[str, str] = {}
     shared, board = sn.shared(root), region.find(root)
+    shared.most = most
     wrong, without = _wrong_sources(shared), []  # the mistake of the shared sources, the files that need them
     for path in sorted(root.rglob("*.y*ml")):
         rel = path.relative_to(root)
@@ -2021,6 +2024,8 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
             continue
         if path == shared.sources and (wrong or shared.read is not None):
             continue  # not a report
+        if before is not None:
+            before()
         try:
             report = _load(path, shared).model_copy(update={"folder": "" if top else rel.parent.as_posix(),
                                                             "path": str(path)})

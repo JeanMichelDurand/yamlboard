@@ -15,9 +15,9 @@ in the reports directory's `dashboards/` (and its sub-directories).
 
 Start the board with `yamlboard run REPORTS --edit`, open *Dashboards*, then:
 
-1. Press **New dashboard**, and name it.
+1. Press **New dashboard**, and give it a title.
 2. Drag a report from the list onto the grid, or press **+** beside it.
-3. Click a chart to set what it shows, beside the grid: its title, the chart, the values, the grouping, the period. The
+3. Click a chart to set what it shows, beside the grid: its title, the chart, the measures, the grouping, the period. The
    charts below the editor are the real ones.
 4. Drag a chart to move it, or its corner to resize it. From the keyboard: arrows move the selected chart, Shift and
    arrows resize it, Delete removes it. The buttons above the grid do the same.
@@ -27,12 +27,12 @@ On a report's page, *Send to dashboard*, beside its title, adds the chart as you
 one that exists, and opens the editor.
 
 **Edit** opens the editor on the dashboard shown. *Save* rewrites its file; if someone changed it meanwhile, nothing is
-overwritten and you can save yours as a copy. *Discard changes* writes nothing. Changes not saved are lost when the
-browser tab is closed or reloaded. A chart whose report is missing or broken is kept as the file has it.
+overwritten and you can save yours as a copy. *Close* writes nothing. Changes not saved
+[come back after a reload](../how-to/edit-reports.md#changes-not-saved), and are lost when the browser tab is closed. A chart whose report is missing or broken is kept as the file has it.
 
 The editor starts from the file: a period picked while reading the dashboard is not in it. *Save* writes what you
-changed; the rest stays as the file has it, with what yamlboard does not know and the charts it cannot draw. *Discard
-changes* asks first. 200 charts at most can be put on a dashboard; a file that has more keeps them.
+changed; the rest stays as the file has it, with what yamlboard does not know and the charts it cannot draw. *Close*
+asks first. 200 charts at most can be put on a dashboard; a file that has more keeps them.
 
 With a [storage](../how-to/storage.md) and sign-in, *Save* keeps the dashboard for its author without `--edit`, and who has the
 profile for it can share it with everyone.
@@ -67,11 +67,12 @@ a saved view file still does in the file downloaded: it opens from `dashboards/`
 The period sets the date range of a report that has one (`ranges`). In a report with none it filters a date field: the
 one the chart is grouped by, else the only one that is `filterable`, in place of the dates the saved view keeps on that
 field. A chart with no such field, or with several and grouped by none, is not filtered and says so. A dashboard
-variable with values on the same date field wins over the period.
+filter with values on the same date field wins over the period.
 
-The address of the page has the dashboard's name, so a link you copy opens this one.
+The address of the page has the dashboard's name and the period, the grain and the filters picked, so
+[a link you copy](../how-to/share-a-link.md#a-dashboard) opens the same view.
 
-On the page, readers change the period, the grain and one filter per variable. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
+On the page, readers change the period, the date step and one filter for each of `variables`. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
 put the file in `dashboards/` to make it everyone's. Two dashboards of the same name are listed with their files' names. A cell that cannot be drawn (no such report, a missing view
 file) says why; the others are drawn. The cells' queries run four at a time.
 The *HTML page* icon writes the charts and their figures in [one file](../how-to/export.md#an-html-file) that opens without the board. With sign-in, a dashboard drops the
@@ -81,10 +82,10 @@ charts of reports the reader may not see. The example is
 ## What a cell says
 
 Under its title a cell says what it shows: the chart, its period with its dates, and every filter it runs with, the saved view's
-and the dashboard's variables (`Region: North, South`, `Amount: 10 to 50`, `City is empty`; a long list reads
-`A, B, C, D +7`). When its report cannot be filtered on a variable that has a value, it says *Dashboard filter
+and the dashboard's filters (`Region: North, South`, `Amount: 10 to 50`, `City is empty`; a long list reads
+`A, B, C, D +7`). When its report cannot be filtered on one that has a value, it says *Dashboard filter
 not applied: Region*: only the report's own filters and SQL limit its figures. When it cannot take the period, it says *Period not applied:
-Last hour*. Emails and HTML files say both too. A variable that no chart's report can be filtered on any more is not shown to readers; the editor names it. A legend of many values wraps into rows to the cell's width.
+Last hour*. Emails and HTML files say both too. A dashboard filter that no chart's report can be filtered on any more is not shown to readers; the editor names it. A legend of many values wraps into rows to the cell's width.
 
 ## Maps
 
@@ -96,7 +97,7 @@ filters, as points or gathered by the report's `map.mode`, and has the cell's he
 ## Graphs
 
 A cell of a report with a `graph` section draws its links when its view says so: a view saved on the Graph without the
-Chart (`"views": {"basic": ["Graph"]}` in the cell's `view`), or *Show: Graph* in the editor. It never does by itself, so
+Chart (`"views": {"basic": ["Graph"]}` in the cell's `view`), or *View: Graph* in the editor. It never does by itself, so
 a dashboard made before keeps what it shows. A report whose own page opens on the Graph is added as a graph.
 
 The graph is scaled to the cell. When its names would be too small to read, the cell wraps it into lines, then keeps the

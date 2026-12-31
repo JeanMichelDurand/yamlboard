@@ -25,6 +25,8 @@ DB_URLS = {"postgres": "YAMLBOARD_TEST_PG_URL", "mariadb": "YAMLBOARD_TEST_MARIA
            "trino": "YAMLBOARD_TEST_TRINO_URL",
            "neo4j": "YAMLBOARD_TEST_NEO4J_URL",  # http://user:password@host:7474
            "arangodb": "YAMLBOARD_TEST_ARANGODB_URL",  # http://user:password@host:8529
+           "s3": "YAMLBOARD_TEST_S3_URL", "azure": "YAMLBOARD_TEST_AZURE_URL",  # an emulator's address: tests/test_places.py
+           "gcs": "YAMLBOARD_TEST_GCS_URL",
            "replicas": "YAMLBOARD_TEST_REPLICAS_URL"}  # not a database: two boards and a proxy, tests/test_replicas.py
 # ``@pytest.mark.browser``: the test drives a browser with Playwright, and runs only when this names one (chromium,
 # firefox, webkit). ``browser`` in YAMLBOARD_TEST_REQUIRE does as for a database.

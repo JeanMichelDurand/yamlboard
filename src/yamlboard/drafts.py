@@ -8,6 +8,7 @@ someone else wrote meanwhile is refused. What the reader changed is the page's s
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
@@ -16,7 +17,7 @@ from typing import Any
 
 import streamlit as st
 
-from yamlboard import board, dashboards, editing, kept_dashboards, settings
+from yamlboard import board, dashboards, editing, kept_dashboards, propose_dialog, settings, unsaved
 from yamlboard.board import dashboards_dir, hidden_reports, person
 from yamlboard.dashboards import Dashboard
 from yamlboard.i18n import tr
@@ -27,6 +28,9 @@ DRAFT = "dash:draft"
 INCOMING = "dash:incoming"  # what a report page sent, until the Dashboards page places it: report, title, view, settings
 DASHBOARD_PAGE = "board_pages/dashboard.py"  # for st.switch_page, relative to app.py
 _NEW = "\0new"
+# What the page holds of the draft (its keys under ``prefix``) that its author chose: not its buttons nor the editor's own.
+_CHOSEN = re.compile(r"(columns|height|height_was|layout|period|dates|grain|vars|colors|name|description|added|views|titles"
+                     r"|only_theirs|selected|var:.*|c.*:(period|dates|grain|chart|" + "|".join(dashboards.FLAGS) + "))", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -36,6 +40,7 @@ class Draft:
     kept: Stored | None = None  # the storage's dashboard it changes, as it was when taken
     personal: bool = False  # goes to the storage, on a board that edits its files too
     hidden: frozenset[str] = frozenset()  # the reports its author was not told of when taken, whatever they may see since
+    proposal: dict[str, Any] | None = None  # its file is on the repository's main branch, and it goes there (``propose_dialog``)
     left_out: int = 0  # the charts of such reports that a copy does not hold
 
 
@@ -45,6 +50,35 @@ def current() -> Draft | None:
 
 def stop() -> None:
     st.session_state.pop(DRAFT, None)
+    unsaved.drop(unsaved.DASHBOARD)
+
+
+def prefix(d: Dashboard) -> str:
+    """Of the page's state for ``d``: a copy of a file has its own."""
+    return f"dash:{d.label}:{d.sig}:"
+
+
+def keep_unsaved() -> None:
+    """The draft and what its author changed, over a reload of the page (``unsaved``).
+    Not a proposal: see ``report_editor.sync_unsaved``."""
+    state, draft = st.session_state, current()
+    if draft.proposal:
+        return
+    start = prefix(draft.dashboard)
+    held = {k: v for k, v in state.items() if str(k).startswith(start) and _CHOSEN.fullmatch(str(k)[len(start):])}
+    unsaved.keep(unsaved.DASHBOARD, {"draft": draft, "state": held, "from": state.get("dashboard_from"),
+                                     "folder": dashboards_dir()})
+
+
+def put_back(kept: Mapping[str, Any]) -> bool:
+    """Open again the draft that ``keep_unsaved`` kept, before the page runs."""
+    state, draft = st.session_state, kept["draft"]
+    if current() is not None or kept["folder"] != dashboards_dir() or (draft.version is not None and not editing.enabled()):
+        return False
+    state.update(kept["state"])
+    state[DRAFT] = state["dashboard_edited"] = draft  # the page starts over from a draft it did not edit
+    state["dashboard_from"] = kept["from"]
+    return True
 
 
 def new_name() -> str:
@@ -80,9 +114,15 @@ def take_kept(stored: Stored, hidden: Collection[str]) -> None:
     st.session_state[DRAFT] = Draft(seen, personal=True, left_out=len(d.cells) - len(seen.cells))
 
 
+def take_proposal(d: Dashboard) -> None:
+    """Change ``d`` as its file is on the repository's main branch, to propose it. Raises ``propose_dialog.Refused``."""
+    there, hidden, proposal = propose_dialog.opened_dashboard(d)
+    st.session_state[DRAFT] = Draft(there, hidden=hidden, proposal=proposal)
+
+
 def keeper(draft: Draft | None = None) -> Store | None:
     """The storage, when ``draft`` (a new one by default) is saved there: a board that edits its files writes a file."""
-    if editing.enabled() and not (draft and draft.personal):
+    if draft and draft.proposal or editing.enabled() and not (draft and draft.personal):
         return None
     kept = board.storage()
     return kept if kept is not None and kept.keeps_dashboards and may(person(), Action.BUILD) else None

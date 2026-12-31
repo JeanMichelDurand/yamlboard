@@ -13,7 +13,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from yamlboard import dev_state, files, logs, ui
+from yamlboard import datasource_form, dev_datasources, dev_state, files, logs, ui
 from yamlboard.engine import shown_url
 
 ASSETS = Path(__file__).with_name("assets")
@@ -86,6 +86,18 @@ def browse() -> None:
     st.rerun()
 
 
+def connections_file() -> datasource_form.Target:
+    """What the board's form adds to here: the file *Save* writes to. The page then opens the connection."""
+    given = os.environ.get("YAMLBOARD_DEV_DATASOURCES") if os.environ.get("YAMLBOARD_DEV_DATASOURCES_GIVEN") else None
+    report = Path(st.session_state.yaml_path or "report.yml").expanduser().resolve()
+    return datasource_form.Target(dev_datasources.file_for(report, given), lambda: True, dev_datasources.add,
+                                  done=lambda name, url: st.session_state.update(new_conn=url))
+
+
+if added := st.session_state.pop("new_conn", None):  # before its widget is drawn
+    st.session_state.conn = added
+    dev_state.connect(added)
+
 with st.sidebar:
     st.header(":material/construction: yamlboard dev")
     kind = st.segmented_control("Source", ["Database", "File"], required=True, key="source_kind",
@@ -100,6 +112,8 @@ with st.sidebar:
             )
             if st.form_submit_button("Connect", icon=":material/link:", type="primary"):
                 dev_state.connect(st.session_state.conn)
+        st.button("Fill in the fields", icon=":material/database:", on_click=datasource_form.start,
+                  help="Host, database, user… instead of a URL; the connection is added to `datasources.yml`")
     else:
         if picked := st.session_state.pop("picked_file", None):  # chosen in the browser, before its widget is drawn
             st.session_state.file_path = picked
@@ -134,4 +148,5 @@ with st.sidebar:
         dev_state.set_yaml(uploaded.getvalue().decode("utf-8"))
         st.switch_page(dev_state.page("report"))
 
+datasource_form.show(connections_file)
 page.run()

@@ -181,6 +181,16 @@ def test_a_dashboard_leaves_out_a_chart_without_its_right(site, reader):
     assert ana.board.get_by_role("button", name="New dashboard").count() == 0
 
 
+def test_a_frames_address_never_widens_its_readers_rows(site, reader):
+    ana = reader(site, "ana", "/dashboard")
+    ana.shows("Regions")
+    ana.page.evaluate("""() => { const f = document.querySelector('#board'); const u = new URL(f.src);
+        u.searchParams.set('filter:region', '["South"]'); u.searchParams.set('period', 'SECRET'); f.src = u; }""")
+    ana.shows("Left out of the link, not valid for this dashboard")
+    ana.until(lambda: ana.regions() == {"North"})
+    assert "SECRET" not in ana.text()
+
+
 def test_an_unknown_report_looks_like_a_forbidden_one(site, reader):
     said = []
     for report in ("margins", "nothing"):
@@ -223,7 +233,7 @@ def test_what_a_reader_picks_is_not_in_the_frames_address(site, reader):
     r = reader(site, "bob")
     r.until(lambda: r.regions() == {"South", "East"})
     before, steps = r.page.frames[1].url, r.page.evaluate("history.length")
-    r.board.get_by_role("combobox", name="Group rows by").click()
+    r.board.get_by_role("combobox", name="Group by").click()
     r.board.get_by_role("option", name="Product").click()
     r.until(lambda: "Lamps" in " ".join(r.board.locator("svg text").all_text_contents()))
     r.page.wait_for_timeout(500)
@@ -238,7 +248,7 @@ def test_a_frame_in_french(tmp_path, reader):
         r = reader(out, "bob")
         r.until(lambda: r.regions() == {"South", "East"})
         r.until(lambda: r.page.frames[1].evaluate("document.documentElement.lang") == "fr")
-        assert r.board.get_by_role("combobox", name="Lignes par").count() == 1
+        assert r.board.get_by_role("combobox", name="Regrouper par").count() == 1
         assert r.board.locator(".st-key-yb-language").evaluate("e => getComputedStyle(e).position") == "absolute"  # no gap above
         r.page.evaluate("(src) => document.getElementById('board').src = src", f"{out.board}/embed?report=sales&sales:chart=Bar")
         r.until(lambda: "chart=Bar" in r.page.frames[1].url and r.regions() == {"South", "East"})
@@ -389,7 +399,7 @@ def test_the_server_refuses_after_the_end_whatever_the_browser_does(brief, reade
     r.page.wait_for_timeout(1500)
     assert "the reader's session has ended" in brief.said()
     r.page.keyboard.press("Escape")
-    r.board.get_by_role("combobox", name="Group rows by").click()
+    r.board.get_by_role("combobox", name="Group by").click()
     r.board.get_by_role("option", name="Product").click()
     r.shows(WAITING)
 

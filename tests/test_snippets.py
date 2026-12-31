@@ -1,10 +1,13 @@
 """``{{ snippet('name', arg=...) }}`` in a report's SQL (``yamlboard.snippets``), and the loader that expands it."""
 
+import random
+import time
+
 import pytest
 
 from yamlboard.cli import main
-from yamlboard.schema import Report, ReportError, load_report, load_reports, parse_report
-from yamlboard.snippets import Snippet, SnippetError, expand
+from yamlboard.schema import _LITERALS, Report, ReportError, load_report, load_reports, parse_report, sql_binds
+from yamlboard.snippets import _TOKEN, Snippet, SnippetError, expand, scanned
 
 HEAD = "id: r\ntitle: R\nresult_columns: [{name: a}]\n"
 
@@ -126,3 +129,40 @@ def test_the_cli_validates_and_prints_expanded_sql(folder, capsys):
     assert main(["validate", str(folder)]) == 0
     assert main(["sql", str(folder / "sub" / "r.yml")]) == 0
     assert "select 1 as a" in capsys.readouterr().out
+
+
+def test_a_query_that_would_grow_for_ever():
+    """A few lines: thirty snippets that each call the one before twice make a billion."""
+    twice = {f"s{n}": Snippet(f"s{n}", f"{{{{ snippet('s{n - 1}') }}}} " * 2) for n in range(1, 31)}
+    for start in ("", "a" * 20_000):
+        with pytest.raises(SnippetError, match="too many snippet calls|over 10,000,000 characters"):
+            expand("{{ snippet('s30') }}", {"s0": Snippet("s0", start), **twice})
+    chain = {f"s{n}": Snippet(f"s{n}", f"{{{{ snippet('s{n - 1}') }}}}") for n in range(1, 2000)}
+    with pytest.raises(SnippetError, match="one inside another"):
+        expand("{{ snippet('s1999') }}", {"s0": Snippet("s0", "a"), **chain})
+
+
+def test_comments_never_closed():
+    """Each was looked for to the end of the text: 12 s."""
+    start = time.perf_counter()
+    for sql in ("select 1 " + "/*'" * 30_000, "select 1 " + '"/*" ' * 30_000):
+        assert expand(sql, {}) == sql and sql_binds(sql) == set()
+    assert time.perf_counter() - start < 3
+
+
+def test_what_loaded_before_still_does():
+    paths = ", ".join(f"'s3://b/{n}/*.csv'" for n in range(3000))
+    assert expand(f"select {{{{ snippet('a') }}}} in ({paths})", {"a": Snippet("a", "x")}) == f"select x in ({paths})"
+    comments = "-- /* x\n" * 5000
+    assert expand(comments + "{{ snippet('a') }}", {"a": Snippet("a", "x")}) == comments + "x"
+    big = "'a'," * 135_000
+    assert len(expand("{{ snippet('b') }} {{ snippet('b') }}", {"a": Snippet("a", big), "b": Snippet("b", "{{ snippet('a') }}")})) == 2 * len(big) + 1
+
+
+def test_a_comment_is_found_where_it_was():
+    """`scanned` only spares the search: the same comments, quotes and calls, at the same places."""
+    pick = random.Random(1)
+    for _ in range(20_000):
+        text = "".join(pick.choices(["/*", "*/", "/", "*", "'", '"', "--", "\n", ":a", " ", "{{ x }}"], k=12))
+        for pattern in (_TOKEN, _LITERALS):
+            assert [m.span() for m in pattern.finditer(text)] == [m.span() for m in pattern.finditer(scanned(text))], text

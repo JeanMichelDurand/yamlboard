@@ -109,6 +109,49 @@ def test_a_chart_has_no_second_table_nor_full_screen(board, page, engine):
     assert {PNG[engine], "Fullscreen"} <= set(page.evaluate(BUTTONS)) and "Show data" not in page.evaluate(BUTTONS)
 
 
+def test_a_link_opens_the_dashboard_as_it_was_shown(board, page):
+    from playwright.sync_api import expect
+
+    page.goto(f"{board}/dashboard?dashboard=Overview&period=last_month")
+    opened(page, "Overview")
+    period = page.get_by_role("combobox", name="Period")
+    expect(period).to_have_value("One month to today", timeout=10_000)
+    period.click()
+    page.get_by_role("option", name="Last 7 days").click()
+    expect(page).to_have_url(re.compile("period=last_7_days"), timeout=10_000)
+    link = page.url
+    page.goto("about:blank")
+    page.goto(link)
+    opened(page, "Overview")
+    expect(page.get_by_role("combobox", name="Period")).to_have_value("Last 7 days", timeout=10_000)
+    page.get_by_role("button", name="Back to the dashboard's file").click()
+    expect(page).to_have_url(f"{board}/dashboard?dashboard=Overview", timeout=10_000)
+
+
+def test_the_address_names_the_report_it_shows(board, page):
+    from playwright.sync_api import expect
+
+    def pick(name):
+        page.get_by_role("combobox", name="Report", exact=True).click()
+        page.get_by_role("option", name=name, exact=True).click()
+        opened(page, name)
+
+    page.goto(board)
+    expect(page).to_have_url(re.compile(r"[?&]report=\w"), timeout=30_000)
+    first = page.get_by_role("combobox", name="Report", exact=True).input_value()
+    opened(page, first)
+    pick("Sales")
+    expect(page).to_have_url(re.compile("[?&]report=Sales"), timeout=10_000)
+    pick(first)
+    expect(page).to_have_url(re.compile("[?&]report=" + first.replace(" ", r"(\+|%20)")), timeout=10_000)
+    page.reload()
+    opened(page, first)
+    page.goto(f"{board}/?report=Gone")
+    page.get_by_text("The report the address names is not here").wait_for(timeout=30_000)
+    opened(page, first)
+    expect(page).not_to_have_url(re.compile("Gone"), timeout=10_000)
+
+
 def test_the_filters_opened_with_the_keyboard_take_the_focus(board, page):
     page.goto(f"{board}/?report=Sales")
     opened(page, "Sales")

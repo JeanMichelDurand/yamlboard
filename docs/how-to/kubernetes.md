@@ -56,9 +56,13 @@ List your files in `kustomization.yaml`: they become a ConfigMap, and a changed 
 1 MiB at most, and no subfolders. For more, build an image of your own and remove the `reports` volume and its mount:
 
 ```dockerfile
-FROM ghcr.io/jeanmicheldurand/yamlboard:1.15.0
+FROM ghcr.io/jeanmicheldurand/yamlboard:1.16.0
 COPY reports /reports
 ```
+
+Or [deploy the reports from Git](deploy.md) to object storage or a database, and start the board on that address
+(`args: [run, "s3://BUCKET/NAME", --server.address=0.0.0.0]`): a merged change then needs no image and no new pod. Each replica
+takes it by itself, within 30 seconds or so.
 
 ## The other choices
 

@@ -1,4 +1,4 @@
-# The yamlboard GitHub Action: `uses: JeanMichelDurand/yamlboard@v1.15.0` in a workflow of the repository that holds
+# The yamlboard GitHub Action: `uses: JeanMichelDurand/yamlboard@v1.16.0` in a workflow of the repository that holds
 # the reports. A composite action: it runs on the caller's runner, so `check` reaches whatever database that runner
 # reaches. Docs: docs/how-to/github-action.md. Tested by .github/workflows/action.yml.
 name: yamlboard report check
@@ -46,10 +46,36 @@ inputs:
   probe-only:
     description: true runs only the SQL with no rows (WHERE 1 = 0), not the default view's aggregate.
     default: "false"
+  comment:
+    description: >-
+      true says what a pull request changes in the reports, in one comment of the request and in the job's summary. Give it a job of its
+      own, with `check: "false"`, no database password, `pull-requests: write`, and `fetch-depth: 0` in actions/checkout.
+    default: "false"
+  deploy-to:
+    description: >-
+      Where to copy the reports folder once all the rest passed, for a board that reads it there: s3://BUCKET/NAME,
+      azure://ACCOUNT/CONTAINER/NAME, gs://BUCKET/NAME or a database's address with ${VAR} for its password. Empty
+      deploys nothing. Refused on a pull request. Needs fetch-depth 0 on actions/checkout.
+    default: ""
+  deploy-no-sign-in:
+    description: true deploys a folder without access.yml, so whoever reaches the board sees every report.
+    default: "false"
 
 runs:
   using: composite
   steps:
+    # A reminder, not a protection: a pull request can change the workflow. The account that writes the copy must be out
+    # of its reach (docs/how-to/deploy.md).
+    - name: no deployment before the merge
+      if: ${{ inputs.deploy-to != '' }}
+      shell: bash
+      run: |
+        case "$GITHUB_EVENT_NAME" in
+          pull_request*|merge_group)
+            echo "::error::deploy-to is set on $GITHUB_EVENT_NAME: deploy only after the merge, on a push to the main branch"
+            exit 1 ;;
+        esac
+
     - uses: actions/setup-python@v7
       with:
         python-version: ${{ inputs.python-version }}
@@ -63,11 +89,34 @@ runs:
         VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
+        cd "$RUNNER_TEMP"   # `python -m` would import a pip.py of the pull request
         if [ -n "$VERSION" ]; then spec="yamlboard"; else spec="$ACTION_PATH"; fi
         if [ -n "$EXTRAS" ]; then spec="${spec}[${EXTRAS// /}]"; fi
         if [ -n "$VERSION" ]; then spec="${spec}==${VERSION}"; fi
         python -m pip install --disable-pip-version-check --quiet "$spec"
         python -c "import importlib.metadata as m; print('yamlboard', m.version('yamlboard'))"
+
+    # First, for a report that does not load is named there too. Never fails the job. Only this step sees the token.
+    - name: yamlboard changes
+      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        BASE: ${{ github.base_ref }}
+        CHECK: ${{ inputs.check }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -uo pipefail
+        if [ "$CHECK" = "true" ]; then
+          echo "::warning::comment and check in one job: the job that can write on the request also has the database's password. Give each its own job"
+        fi
+        if ! yamlboard changes --help > /dev/null 2>&1; then
+          echo "::notice::this yamlboard has no changes command (1.16.0 or later has): no comment"
+          exit 0
+        fi
+        yamlboard changes "$REPORTS" --from "origin/$BASE" --post >> "$GITHUB_STEP_SUMMARY" 2> "$RUNNER_TEMP/changes.err" \
+          || echo "::warning::yamlboard changes did not run: see this step's log"
+        cat "$RUNNER_TEMP/changes.err"
 
     - name: yamlboard validate
       shell: bash
@@ -122,3 +171,18 @@ runs:
           exit 0
         fi
         yamlboard test "${args[@]}"
+
+    - name: yamlboard deploy
+      if: ${{ inputs.deploy-to != '' }}
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        DATASOURCES: ${{ inputs.datasources }}
+        DEPLOY_TO: ${{ inputs.deploy-to }}
+        NO_SIGN_IN: ${{ inputs.deploy-no-sign-in }}
+      run: |
+        set -euo pipefail
+        args=("$REPORTS" "$DEPLOY_TO" --format github)
+        if [ -n "$DATASOURCES" ]; then args+=(--datasources "$DATASOURCES"); fi
+        if [ "$NO_SIGN_IN" = "true" ]; then args+=(--no-sign-in); fi
+        yamlboard deploy "${args[@]}"

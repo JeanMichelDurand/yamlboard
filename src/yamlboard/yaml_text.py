@@ -63,6 +63,40 @@ def load(text: str) -> Any:
     raise bad  # out of the except: it keeps no __context__, whose text would quote the file
 
 
+# Values and keys, each alias counted as what it stands for, and a hundred characters of a text as one more. 500 fields of 10 keys: 10,000
+NODES = 20_000
+LEVELS = 100
+
+
+def too_much(text: str, most: int) -> str | None:
+    """Why ``text``, from somebody whose word is not enough, is not to be loaded: a few lines of aliases stand for millions of values.
+    None: it may be, or ``load`` says what is wrong with it."""
+    if len(text) > most:
+        return f"it is over {most:,} characters"
+    try:
+        root = yaml.compose(text, yaml.SafeLoader)
+        if root is None or _size(root, {}, 1)[0] <= NODES:
+            return None
+    except RecursionError:
+        return f"it has over {LEVELS} levels"
+    except (yaml.YAMLError, ValueError):
+        return None
+    return f"it holds over {NODES:,} values, once each alias (*name) is replaced"
+
+
+def _size(node: yaml.Node, seen: dict[int, tuple[int, int] | None], level: int) -> tuple[int, int]:
+    """The values under ``node`` and its levels, aliases replaced. ``RecursionError``: too many levels, or an alias inside itself."""
+    if id(node) not in seen:
+        seen[id(node)] = None
+        under = [] if isinstance(node, yaml.ScalarNode) else [
+            _size(n, seen, level + 1) for item in node.value for n in (item if isinstance(item, tuple) else (item,))] if level <= LEVELS else [(0, LEVELS)]
+        seen[id(node)] = 1 + (len(node.value) // 100 if isinstance(node, yaml.ScalarNode) else 0) + sum(n for n, _ in under), 1 + max((deep for _, deep in under), default=0)
+    found = seen[id(node)]
+    if found is None or level + found[1] - 1 > LEVELS:
+        raise RecursionError
+    return found
+
+
 def unread(e: OSError | UnicodeDecodeError) -> str:
     """Why a file cannot be read; not the bytes, which Python quotes."""
     return "not UTF-8 text" if isinstance(e, UnicodeDecodeError) else str(e)

@@ -85,6 +85,7 @@ nav:
       - Compare with the old report: how-to/compare-reports.md
       - Write reports with an AI assistant: how-to/ai-assistants.md
       - MCP server for assistants: how-to/mcp.md
+      - Add a datasource on screen: how-to/add-a-datasource.md
       - DuckDB and files: how-to/duckdb.md
       - PostgreSQL: how-to/postgresql.md
       - Snowflake: how-to/snowflake.md
@@ -116,6 +117,7 @@ nav:
       - Reuse SQL with snippets: how-to/snippets.md
       - Check reports in CI: how-to/ci.md
       - The GitHub Action: how-to/github-action.md
+      - Deploy reports from Git: how-to/deploy.md
       - Schedule exports: how-to/export.md
       - Share a filtered view: how-to/share-a-link.md
       - Draw charts with Plotly: how-to/plotly.md
@@ -141,6 +143,9 @@ nav:
       - Examples gallery: how-to/gallery.md
       - Share a report from lite: how-to/share-link.md
       - Edit reports on the board: how-to/edit-reports.md
+      - Propose a change from the board: how-to/propose.md
+      - Say what a pull request changes: how-to/changes.md
+      - History of a report: how-to/report-history.md
       - Edit with completion: how-to/editor.md
       - Your database's own aggregates: how-to/aggregations.md
       - Data tests: how-to/data-tests.md

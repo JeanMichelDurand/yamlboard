@@ -1,17 +1,18 @@
 # yamlboard's board as a container image: `yamlboard run /reports` on port 8501, as a non-root user.
 # docs/how-to/docker.md says how to run it; release.yml builds and pushes it on a release (job `docker`).
 #
-# Extras: those of the standalone executables (release.yml, job `executable`) plus snowflake, clickhouse and trino; tests/test_docker.py
+# Extras: those of the standalone executables (release.yml, job `executable`) plus snowflake, clickhouse, trino, s3, azure and gcs; tests/test_docker.py
 # keeps them in step. The executables leave snowflake out because it roughly doubles the file; here it adds 21 MB to
 # 230 (+9%, measured with `docker image inspect` on 2026-12-23), as pyarrow, its big dependency, is already in for
 # Streamlit. plotly adds 12 MB compressed to 251, 81 MB on disk to 1,077 (Docker 29.10, 2026-12-24). clickhouse adds
 # 15 MB on disk, trino 25 more (their packages in a virtual environment, not an image; 2026-12-30).
+# s3, azure and gcs, for a deployed copy of the reports, add 46 MB on disk (681 to 727, measured the same way, 2026-12-30).
 # Another set: `docker build --build-arg EXTRAS="postgres auth" .`
 #
 # Plain `docker build` (no BuildKit-only syntax), so a machine without buildx builds it too.
 
 ARG PYTHON_VERSION=3.13
-ARG EXTRAS="postgres oracle mariadb snowflake clickhouse trino ssh auth plotly"
+ARG EXTRAS="postgres oracle mariadb snowflake clickhouse trino ssh auth plotly s3 azure gcs"
 
 # ---- build: the locked dependencies and yamlboard into /opt/venv -----------------------------------------------
 FROM python:${PYTHON_VERSION}-slim AS build

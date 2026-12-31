@@ -63,6 +63,9 @@ A report's own snippet is used instead of a shared one of the same name.
 
 Arguments are fixed in the file. A value the reader picks is a [parameter](../concepts/reports.md), always bound.
 
+One query takes at most 10,000 calls, 50 calls one inside another, and 10,000,000 characters of snippets, counted again each time a snippet goes
+into another one.
+
 Calls in SQL comments are left alone, and so is any other `{{ … }}`. A call inside quotes is an error.
 
 ## Errors
