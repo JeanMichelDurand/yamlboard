@@ -70,6 +70,8 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.14.0 | A `board.yml` in the reports folder that is not a report holds the board's regional settings, and the board shows nothing when they do not load. | Rename a file of yours that has this name |
 | 1.14.0 | On a board with an `access.yml`, a changed dashboard file shows within a minute. It showed at the next click. | |
 | 1.15.0 | `check` and `test` return 1 for a report that is not one query: several statements, or a parenthesis closed that it did not open. The board still opens it. | Write one `select`, with a `with` for the steps |
+| 1.15.0 | `yamlboard export --view detail` writes up to 100,000 rows. It stopped at 10,000, with exit code 3: a result between the two now comes whole, with exit code 0. | `--max-rows 10000`, or `YAMLBOARD_MAX_ROWS`, for the limit it had |
+| 1.15.0 | A board without a `theme.yml`, started with `STREAMLIT_THEME_BASE=dark` or `--theme.base=dark`, is dark, charts included. It stayed light. | Leave the setting out for a light board |
 
 ## Before an upgrade
 
