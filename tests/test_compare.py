@@ -161,6 +161,28 @@ def test_only_a_file_can_have_passed_through_a_float(old, new):
     assert cc.verdict(exact)[0] == cc.DIFFERENT
 
 
+@pytest.mark.parametrize("old, new, tolerance", [
+    ([("a", "5000123.4500000123"), ("b", "2.5")], [("a", Decimal("5000123.45")), ("b", Decimal("2.5"))], "0.0000001"),
+    ([("a", "4.440892098500626e-16")], [("a", Decimal("0.00"))], "0.000000000000001"),
+    ([("a", "-1e-12")], [("a", Decimal(0))], "0.000000000001"), ([("a", "0.00")], [("a", 4.440892098500626e-16)], "0.000000000000001"),
+    ([("a", "100000000.1000013"), ("a", "7.300000000000201")], [("a", Decimal("7.3")), ("a", Decimal("100000000.1"))], "0.00001")])
+@pytest.mark.parametrize("whole", [False, True])
+def test_sums_of_floats_are_said_and_the_tolerance_given_covers_them(old, new, tolerance, whole):
+    code, said = cc.verdict(sides(old, new, whole=whole))
+    assert code == cc.DIFFERENT and said.endswith(f"with --tolerance {tolerance} no value differs")
+    assert cc.verdict(sides(old, new, whole=whole, tolerance=float(tolerance)))[0] == cc.SAME
+
+
+@pytest.mark.parametrize("old, new", [
+    ([("a", "5000123.4500000123"), ("b", "2.51")], [("a", Decimal("5000123.45")), ("b", Decimal("2.5"))]),  # one that is not
+    ([("a", "5000123.4500000123"), ("b", "1")], [("a", Decimal("5000123.45"))]), ([("a", "5000123.4510000123")], [("a", Decimal("5000123.45"))]),
+    ([("a", "2.5001")], [("a", Decimal("2.5"))]), ([("a", "0.0001")], [("a", 0)]), ([("a", "")], [("a", 0)]),
+    ([("a", "5000123.45")], [("a", Decimal("5000123.4500000123"))])])  # the exact side
+def test_another_difference_is_not_said_to_be_a_sum_of_floats(old, new):
+    for whole in (False, True):
+        assert cc.verdict(sides(old, new, whole=whole)) == (cc.DIFFERENT, "DIFFERENT")
+
+
 def test_an_infinite_number_does_not_make_the_others_inexact():
     old = [("a", "Infinity"), ("b", "1234567890123.51")]
     assert cc.verdict(sides(old, [("a", float("inf")), ("b", Decimal("1234567890122.51"))]))[0] == cc.DIFFERENT
@@ -662,7 +684,11 @@ def test_a_cut_that_was_read_is_not_settled_by_an_option(folder, warehouse_url, 
     ("select 1 limit all offset 10", True), ("select 1 offset :n", True), ("select 1 offset 0", False), ("select c.limit from c limit 5", True),
     ("select a from t sample (10)", True), ("select a from t sample row (:n rows)", True), ("select a from t sample block (0.5)", True),
     ("select a from t SAMPLE 0.1", True), ("select sample, top from t", False), ("select sample::int, top::int from t", False),
-    ("select t.sample from t", False)])
+    ("select t.sample from t", False), ("select 1 offset (5)", True), ("select 1 offset ( 0 )", False), ("select 1 offset @n rows", True),
+    ("select 1 offset $1", True), ("select 1 offset ?", True), ("select top (@n) a from t", True), ("select top ? a from t", True),
+    ("select first 10 a from t", True), ("select skip 5 first 10 a from t", True), ("select skip 5 a from t", True),
+    ("select 1 fetch 5 rows only", True), ("select first, skip, fetch, a from t", False), ("select first(a) from t", False),
+    ("select a.first, offset from a", False)])
 def test_row_limits_are_seen_in_sql(sql, limited):
     assert cc.has_limit(sql) is limited
 

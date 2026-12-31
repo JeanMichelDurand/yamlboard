@@ -129,6 +129,7 @@ class Result:
     old_name: str = ""
     clocks: dict[int, str | None] = field(default_factory=dict)  # a column of times: the zone whose clock they are on, None for UTC
     certain: bool = False  # a difference that missing rows do not explain
+    float_sums: Decimal | None = None  # every difference looks like that of a sum of floating-point numbers: the tolerance that covers them
 
     @property
     def differs(self) -> bool:
@@ -771,6 +772,48 @@ class _Pairs:
         return out, news
 
 
+class _Seen(_Pairs):
+    """Pairs that are kept."""
+
+    def __init__(self, columns: Sequence[Column], tolerance: float, file: bool):
+        super().__init__(columns, tolerance, file)
+        self.pairs: list[tuple[tuple, tuple]] = []
+
+    def note(self, a: tuple, b: tuple) -> None:
+        self.pairs.append((a, b))
+
+
+def _of_a_sum(v: Any, other: Any, file: bool) -> bool:
+    """Whether a number looks like a sum of floating-point ones: a long tail, or almost 0 where the other side has 0."""
+    return (isinstance(v, float) or (file and isinstance(v, Decimal))) and (_figures(v) >= 15 or (other == 0 and abs(v) < 1e-9))
+
+
+def _float_sums(columns: Sequence[Column], differ: list[tuple[list[tuple], list[tuple]]], file: bool) -> Decimal | None:
+    """The tolerance, a power of ten, that makes all of ``differ`` the same (the rows of each key that found no equal), when every
+    number that differs does by less than a thousandth and looks like such a sum. It is said, never applied."""
+    widest = Decimal(0)
+    for before, after in differ:
+        if len(before) != len(after):
+            return None
+        near = _Seen(columns, 0.001, file)
+        if near.left(before, after) != ([], []):
+            return None
+        exact = _Pairs(columns, 0.0, file)
+        for a, b in near.pairs:
+            for i, x, y in exact.differ(a, b):
+                apart = gap(x, y)
+                if columns[i].kind is not Kind.NUMBER or not apart or apart >= Decimal("0.001") or \
+                        not (_of_a_sum(x, y, file) or _of_a_sum(y, x, False)):
+                    return None
+                widest = max(widest, apart)
+    if not widest:
+        return None
+    power = widest.adjusted()
+    enough = Decimal(1).scaleb(power if widest == Decimal(1).scaleb(power) else power + 1)
+    again = _Pairs(columns, float(enough), file)
+    return enough if all(again.left(before, after) == ([], []) for before, after in differ) else None
+
+
 def compare(old: Side, new: Side, columns: Sequence[Column], *, renamed: Mapping[str, str] | None = None,
             ignored: Iterable[str] = (), key: Sequence[str] = (), whole: bool = False, tolerance: float = 0.0,
             how: Reading | None = None, old_name: str = "the old file", first_day: int = 0) -> Result:
@@ -820,17 +863,22 @@ def compare(old: Side, new: Side, columns: Sequence[Column], *, renamed: Mapping
             grouped.setdefault(tuple(_key_value(r[i]) for i in keys), ([], []))[side].append(r)
     match_ = _Pairs(paired, tolerance, old.file)
     out.repeated = (sum(len(o) > 1 for o, _ in grouped.values()), sum(len(n) > 1 for _, n in grouped.values()))
+    differ = []
     for before, after in grouped.values():
         if len(before) > 1 or len(after) > 1:
             before, after = match_.left(before, after)
         if len(before) == len(after) == 1:
             if cells := match_.differ(before[0], after[0]):
                 out.changed.append((after[0], cells))
+                differ.append((before, after))
             else:
                 match_.note(before[0], after[0])
         else:
             out.only_old += before
             out.only_new += after
+            if before or after:
+                differ.append((before, after))
+    out.float_sums = _float_sums(paired, differ, old.file)
     out.tolerated, out.widest = match_.seen["tolerance"]
     out.rounded, out.rounding = match_.seen["rounded"]
     order = [*keys, *(i for i in range(len(paired)) if i not in keys)]
