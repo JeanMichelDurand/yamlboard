@@ -961,7 +961,7 @@ def frame(cell: Cell) -> Pending | None:
     day = times.frozen()
     period = tr("{start} to {end}", start=plan.period, end=day) if plan.period in map(times.period_name, times.PERIODS) and day else plan.period
     filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
-    said = plain(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered, dashboards.not_filtered(plan)) if x))
+    said = plain(" · ".join(x for x in (dashboards.chart_title(plan, report), period, *filtered, *dashboards.not_applied(plan)) if x))
     line = text.empty()  # written again with when its rows were read, once they are there (``draw``)
     line.caption(said)
     icons = header.container(horizontal=True, width="content", gap="small")

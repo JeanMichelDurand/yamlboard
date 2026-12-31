@@ -214,13 +214,16 @@ class NumberFormat:
         return text.replace(",", "\0").replace(".", point).replace("\0", thousands)
 
 
+UTC = {f"{etc}{name}" for etc in ("", "Etc/") for name in ("UTC", "UCT", "Universal", "Zulu")}  # its names in the IANA list
+
+
 def _cell(v: Any, number: NumberFormat | None, integer: bool, fm: Formats = PLAIN) -> str | None:
     """A value as the table shows it: text, ``None`` for an empty one. ``number``: the format of a number column; ``fm``: how a
     day is written."""
     if v is None or (pd.api.types.is_scalar(v) and pd.isna(v)):
         return None
     if isinstance(v, datetime):  # to the second, a file has the rest; no offset where all is in UTC
-        offset = "" if v.tzinfo is None or str(v.tzinfo) == "UTC" else re.sub(r"^.*T[\d:.]+", "", v.isoformat())
+        offset = "" if v.tzinfo is None or str(v.tzinfo) in UTC else re.sub(r"^.*T[\d:.]+", "", v.isoformat())
         return fm.say(v.replace(tzinfo=None).isoformat(sep=" ", timespec="seconds") + offset)
     if isinstance(v, date):
         return fm.say(str(v))
