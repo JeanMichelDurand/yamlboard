@@ -29,7 +29,8 @@ sees it: keep it in a repository, review its changes, and give the server a read
 - **It runs a report's query inside a transaction that it rolls back.** That undoes what the query itself changed, on the databases that
   have transactions (not ClickHouse or Trino). It does not undo what a function writes outside the transaction (a sequence, a file, a
   remote call), and it does not make the account read-only: **give the board an account that can only read**. A report must be one query:
-  [`yamlboard check`](../how-to/ci.md) refuses another.
+  [`yamlboard check`](../how-to/ci.md) refuses, without running it, SQL that holds several statements or closes a parenthesis that it did
+  not open. It only warns when the settings of the database decide how the SQL is read.
 - **Sign-in fails closed.** With `access.yml`, a file that does not load or a provider that is not configured stops
   the board. Claims a reader could set themselves are not trusted
   ([What the board trusts](sign-in.md#what-the-board-trusts)).

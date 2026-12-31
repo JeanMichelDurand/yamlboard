@@ -98,7 +98,8 @@ def problem(sql: str, dialect: str | None) -> Problem | None:
         return None
     if found[0] is None or not all(found):
         return Problem("it cannot be told whether this is one query: its quotes, comments or `$` are read in several ways, by the settings or "
-                       "the version of the database. A quote in a text is written twice (`''`), not after a backslash")
+                       "the version of the database. A quote in a text is written twice (`''`), not after a backslash, and "
+                       "a text does not end with a single backslash")
     return Problem(found[0], all(p is not None and p.certain for p in found))
 
 

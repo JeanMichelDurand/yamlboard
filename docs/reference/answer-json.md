@@ -61,8 +61,10 @@ The document goes to CI logs and to assistants, so it holds less than the usual 
 - **A database's error** is given as its kind and its code, as in `42703: a column that the SQL names does not exist`. Its text is left out: it can
   quote a cell, as in `invalid input syntax for type integer: "Alice"`, or a name made from one. Run the command without `--format json` to read it.
   An error of the connection keeps its text, without what it quotes.
-- **The columns of the result** are not listed: a pivot makes columns of cells. A field of the report that is not among them is named, unless
-  the data can make the names: a pivot, DuckDB's `COLUMNS(…)` and `query(…)`, an API's answer without `fields`.
+- **The columns of the result** are not listed: a pivot makes columns of cells. A field of the report that is not among them is named, but
+  not for a pivot, DuckDB's `COLUMNS(…)` and `query(…)`, nor an API's answer without `fields`. In other cases too the data can make the
+  names, as when DuckDB reads a file whose first line holds data: which fields are missing then says something of that data. The
+  [MCP server](../how-to/mcp.md) never names them.
 - **The numbers of an API's answer**, such as a total that does not match, are replaced by `…`.
 - **Values written in your files** are not quoted either: those of a filter, a colour, a parameter or a test. The line says where they are.
 - **A failed data test** gives the number of rows that break it, as the usual output does.

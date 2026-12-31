@@ -516,16 +516,20 @@ def resolve_columns(report: Report, actual: Sequence[str]) -> dict[str, str]:
     )
     if problems:
         places = {f.name: ("result_columns", i, "name") for i, f in enumerate(report.fields)}
-        # An answer in JSON never lists the columns: a name can be a cell. Where the data makes the names, neither does it say
-        # which fields are missing: a report with a field for each name that there can be would read the cell so.
+        # An answer in JSON never lists the columns: a name can be a cell. Where the SQL makes names of the rows, neither does it say
+        # which fields are missing: a report with a field for each name that there can be would read the cell so. ``unnamed`` is for
+        # an assistant, which is never told: the first line of a file can hold cells too.
+        unnamed = Said("a field is not in the SQL result, or matches several of its columns. Their names can come from the data, so it is "
+                       "not said which. `yamlboard check` without `--format json` says it", ("result_columns",))
         if _names_from_data(report):
-            parts = [Said("a field is not in the SQL result, or matches several of its columns. Their names can come from the data, so it is "
-                          "not said which. `yamlboard check` without `--format json` says it", ("result_columns",))]
+            parts = [unnamed]
         else:
             parts = [Said(f"field {n!r} is not in the SQL result", places[n]) for n in missing]
             parts += [Said(f"field {n!r} matches several columns of the SQL result", places[n])
                       for n in (a.partition(" (")[0] for a in ambiguous)]
-        raise ColumnMismatch(Said(f"report {report.id!r}: " + "; ".join(problems), parts=parts))
+        error = ColumnMismatch(Said(f"report {report.id!r}: " + "; ".join(problems), parts=parts))
+        error.unnamed = unnamed  # type: ignore[attr-defined]
+        raise error
     return resolved
 
 

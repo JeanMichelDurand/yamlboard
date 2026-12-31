@@ -77,6 +77,14 @@ def test_no_report_of_the_repository_is_refused():
     assert seen > 50
 
 
+@pytest.mark.parametrize("sql", [r"select n from t where n like '10!%' escape '!'", r"select n from t where n like '10\\%' escape E'\\'",
+                                 r"select E'C:\\dir\\' as n"])
+def test_what_the_docs_say_to_write_on_postgresql(sql):
+    assert problem(sql, "postgresql") is None
+    for other in (r"select n from t where n like '1' escape '\'", r"select 'C:\dir\' as n"):
+        assert not problem(other, "postgresql").certain
+
+
 def test_every_database_has_its_reading():
     from yamlboard.dialects import DIALECTS
     assert {d.name for d in DIALECTS.values()} <= set(READINGS)
