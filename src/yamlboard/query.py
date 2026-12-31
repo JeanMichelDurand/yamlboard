@@ -57,6 +57,7 @@ from yamlboard.schema import (
 MAX_GROUPS = 10_000
 MAX_PAGE = 10_000
 MAX_IN_VALUES = 1_000  # far below the bind limits of every supported database
+MAX_INTEGER = 10**38  # the 38 digits of the widest whole number of the supported databases
 READER_BIND = "yb_r_"  # the binds a reader value expands into; the run log shows them masked (engine.run)
 
 
@@ -145,7 +146,9 @@ def coerce(ftype: FieldType, value: Any) -> Any:
     if ftype is FieldType.TIMESTAMP:
         return times.parse_timestamp(value)
     if ftype is FieldType.INTEGER:
-        return int(value)
+        if abs(number := int(value)) >= MAX_INTEGER:
+            raise ValueError("a larger number than a database holds")
+        return number
     if ftype is FieldType.NUMBER:
         return float(value)
     if ftype is FieldType.BOOLEAN:

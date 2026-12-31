@@ -58,7 +58,8 @@
   before it. An address that names a report that is not here says so, and opens the first.
 
 ### Fixed
-- A link or a saved view whose filter has an infinite number (`1e999`) no longer stops the page: the filter is left out, with the notice.
+- A link or a saved view whose filter has an infinite number (`1e999`) no longer stops the page: the filter is left out, with the notice. So is one with more than 1,000
+  values, or with a whole number of more than 38 digits: the charts showed the database's error.
 - With Vega-Lite, a chart's legend wraps to a phone's width: the names past the edge were cut.
 
 ## 1.15.0 (2026-12-31)
