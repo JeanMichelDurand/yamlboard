@@ -36,7 +36,7 @@ On 30 December 2026, with Streamlit 1.64.0, in Chromium, light and dark, in yaml
 - **The keyboard**: the order of the stops, the focus in sight, sorting and filtering the detail, opening a table, moving,
   sizing and removing a chart in the editor, and leaving the report editor's grid.
 - **The names** the browser gives to the buttons and the charts.
-- **A window 320 pixels wide**: the report and the dashboard do not scroll sideways, though a chart's legend can be cut.
+- **A window 320 pixels wide**: the report and the dashboard do not scroll sideways. A chart's legend could be cut; since 1.16 it wraps, with Vega-Lite.
 
 Not checked: a real screen reader, a reader with a disability, Firefox and Safari, a phone, text spacing, a zoom of 200%,
 the map itself (its table was), the dev app, yamlboard lite, and the page of the identity provider.

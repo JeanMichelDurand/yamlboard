@@ -74,6 +74,8 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.15.0 | `yamlboard export --view detail` writes up to 100,000 rows. It stopped at 10,000, with exit code 3: a result between the two now comes whole, with exit code 0. | `--max-rows 10000`, or `YAMLBOARD_MAX_ROWS`, for the limit it had |
 | 1.15.0 | A board without a `theme.yml`, started with `STREAMLIT_THEME_BASE=dark` or `--theme.base=dark`, is dark, charts included. It stayed light. | Leave the setting out for a light board |
 | 1.16.0 | A query whose snippets make over 10,000 calls, 10,000,000 characters or 50 levels is refused. Such a report could stop the board. | Write a part of it in the query, or make a view in the database |
+| 1.16.0 | An address (`https://…`) given where a command expects a folder or a file is an error, with exit code 2. `run` warned, and started an empty board. | Give the path of the folder. `run` and `deploy` take the addresses of [a deployed copy](../how-to/deploy.md) |
+| 1.16.0 | `validate --format json`: a report that uses a value of the reader that `access.yml` does not define is no longer in `passed`. It was there and in the errors. The exit code is the same. | |
 
 ## Before an upgrade
 
