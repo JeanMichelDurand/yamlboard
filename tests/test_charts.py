@@ -423,3 +423,16 @@ def test_a_dates_tooltip_has_its_time(grain, stamps, said):
     assert f"'%d/%m/%Y{clock}')" in written and ("-18000000" in written) == (grain is not Grain.DAY)
     columns = charts.build(df, ChartType.COLUMN, r, "at", count, x_grain=grain).to_dict()["encoding"]["x"]
     assert (columns.get("axis") == {"labelLimit": 0}) == (grain is None), "a label cut before the seconds"
+
+
+def test_a_legend_wraps_further_on_a_phone():
+    """Laid out for a laptop, the second name was cut at the edge. Only the browser knows its width: ``width`` is Vega's."""
+    import altair as alt
+
+    names = ["Montant (somme)", "Montant (moyenne)"]
+    chart = alt.Chart(pd.DataFrame({"m": names, "n": [1, 2]})).mark_bar().encode(
+        x="n:Q", color=alt.Color("m:N", scale=alt.Scale(domain=names), legend=charts.fit_legend(names, 430)))
+    planned = charts.fit_legend(names, 430).columns
+    legend = charts.narrow_legends(alt.layer(chart), 430).to_dict()["layer"][0]["encoding"]["color"]["legend"]
+    assert planned == 2 and legend["columns"] == {"expr": "width < 301 ? max(1, min(2, floor(width / 138))) : 2"}
+    assert "width - 24" in legend["labelLimit"]["expr"]

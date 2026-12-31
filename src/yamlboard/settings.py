@@ -497,7 +497,7 @@ def checked_filters(report: Report, entries: Any) -> tuple[list[Filter], list[st
             for v in () if op == "period" else new.values:  # a value of the field's type: "abc" on a number would fail the query
                 if not (v == "" and fields[name].type is FieldType.STRING):
                     coerce_value(fields[name].type, v, name)
-        except (TypeError, ValueError) as e:  # NotAllowed is one
+        except (TypeError, ValueError, OverflowError) as e:  # NotAllowed is one; 1e999 is infinite
             skipped.append(tr("filter on {field}: {why}", field=repr(name), why=e))
             continue
         filters.append(new)

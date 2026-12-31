@@ -42,7 +42,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from pathlib import Path, PurePosixPath
@@ -689,8 +689,9 @@ def _bound(v: Any, fm: Formats, zone: str | None = None) -> str:
     return fm.day(v) if isinstance(v, date) else fm.number(v, str(v))
 
 
-def filter_text(f: q.Filter, report: Report, most: int = MAX_FILTER_VALUES) -> str:
-    """One filter as a cell's caption says it, with ``most`` of its values: ``Region: North, South``, ``Amount: 10 to 50``, ``City is empty``."""
+def filter_text(f: q.Filter, report: Report, most: int = MAX_FILTER_VALUES, text: Callable[[str], str] = str) -> str:
+    """One filter as a cell's caption says it, with ``most`` of its values: ``Region: North, South``, ``Amount: 10 to 50``, ``City is empty``.
+    ``text``: how a value that is a text is written, ``as_text`` where Markdown is read."""
     title = report.field_map[f.field].title if f.field in report.field_map else f.field
     zone = report.field_map[f.field].zone if f.field in report.field_map else None
     fm = formats.of(report)
@@ -708,7 +709,7 @@ def filter_text(f: q.Filter, report: Report, most: int = MAX_FILTER_VALUES) -> s
                  tr("{low} to {high}", low=_bound(lo, fm, zone), high=_bound(hi, fm, zone))) if lo is not None and hi is not None else
                 tr("from {start}", start=_bound(lo, fm, zone)) if lo is not None else tr("up to {end}", end=_bound(hi, fm, zone)))
         return tr("{field} not: {span}", field=title, span=span) if f.op == "not_between" else f"{title}: {span}"
-    values = [_bound(v, fm, zone) for v in f.values]
+    values = [text(v) if isinstance(v, str) else _bound(v, fm, zone) for v in f.values]
     shown = ", ".join(values[:most]) + (f" +{len(values) - most}" if len(values) > most else "")
     word = _OP_WORDS.get(f.op)
     return f"{title}: {shown}" if word is None else known(word, field=title, values=shown)

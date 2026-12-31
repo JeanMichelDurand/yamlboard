@@ -181,6 +181,16 @@ def test_a_dashboard_leaves_out_a_chart_without_its_right(site, reader):
     assert ana.board.get_by_role("button", name="New dashboard").count() == 0
 
 
+def test_a_frames_address_never_widens_its_readers_rows(site, reader):
+    ana = reader(site, "ana", "/dashboard")
+    ana.shows("Regions")
+    ana.page.evaluate("""() => { const f = document.querySelector('#board'); const u = new URL(f.src);
+        u.searchParams.set('filter:region', '["South"]'); u.searchParams.set('period', 'SECRET'); f.src = u; }""")
+    ana.shows("Left out of the link, not valid for this dashboard")
+    ana.until(lambda: ana.regions() == {"North"})
+    assert "SECRET" not in ana.text()
+
+
 def test_an_unknown_report_looks_like_a_forbidden_one(site, reader):
     said = []
     for report in ("margins", "nothing"):

@@ -64,6 +64,7 @@ from yamlboard import (
     times,
     ui,
     unsaved,
+    url_state,
 )
 from yamlboard import query as q
 from yamlboard.board import (
@@ -95,6 +96,7 @@ from yamlboard.dialects import Dialect
 from yamlboard.engine import DB_ERRORS, abandoned_when
 from yamlboard.i18n import known, later, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format there
+from yamlboard.plain_text import without_links
 from yamlboard.schema import ChartType, Grain, Report
 from yamlboard.sort_table import NumberFormat
 from yamlboard.sources import dialect_at
@@ -236,6 +238,9 @@ with st.sidebar:  # not shown in a frame
             gone = "dashboard" in st.query_params
             st.query_params["dashboard"] = listed(options[0])
             if gone:  # the list reads the address as it was when the run began, and would clear the name it does not know
+                state["dashboard_link"] = [tr("the dashboard it names, which is not here: this is another one")]
+                for k in [k for k in st.query_params if url_state.is_dashboard_key(k)]:
+                    del st.query_params[k]  # set on that one
                 st.rerun()
     # No option is the default: Streamlit leaves a default out of the address, which would open another dashboard once one
     # comes before it in the list.
@@ -366,6 +371,42 @@ def init() -> None:
             for flag in dashboards.FLAGS:
                 mine = getattr(own, flag)
                 state.setdefault(k + flag, view_flag(c, report, flag) if mine is None else mine)
+
+
+def follow_link() -> None:
+    """The dashboard as the address asks for it, read once a session: past that, the address follows the page (``write_address``)."""
+    if "dashboard_read" in state or draft or choice == UPLOADED:
+        return
+    state["dashboard_read"] = True
+    asked = {k: st.query_params[k] for k in st.query_params if url_state.is_dashboard_key(k)}
+    if not asked:
+        return
+    link = url_state.read_dashboard(asked, {v.field: next((
+        r for c in by_key.values() if (r := cell_report(c)) is not None and (f := r.field_map.get(v.field)) and f.filterable), None)
+        for v in dashboard.variables})
+    if link.period:
+        state[P + "period"] = UNSET if link.period == url_state.NONE else link.period
+    if link.dates:
+        state[P + "dates"] = link.dates
+    if link.grain:
+        state[P + "grain"] = UNSET if link.grain == url_state.NONE else Grain(link.grain)
+    for name, values in link.values.items():
+        state[P + f"var:{name}"] = days_of(values) if is_date(name) else values
+    if link.skipped:
+        state["dashboard_link"] = link.skipped
+
+
+def write_address() -> None:
+    """The address follows the period, the grain and the filters: a copied link opens the dashboard as it is shown. A frame's is
+    only read, as a report's."""
+    if FRAMED:
+        return
+    wanted = {} if draft or choice == UPLOADED else url_state.write_dashboard(dashboard.settings, shared(), dashboard.variables, variables())
+    for k in [k for k in st.query_params if url_state.is_dashboard_key(k) and k not in wanted]:
+        del st.query_params[k]
+    for k, v in wanted.items():
+        if st.query_params.get(k) != v:
+            st.query_params[k] = v
 
 
 def dates_of(key: str) -> tuple | None:
@@ -515,6 +556,7 @@ def place(key: int | str, width: int = 1, height: int | None = None) -> None:
 
 
 if dashboard:
+    follow_link()
     init()
     if draft and (sent := state.pop(drafts.INCOMING, None)):  # from Send to dashboard
         for new in sent:
@@ -537,6 +579,9 @@ if saved := state.pop("dashboard_saved", None):
     st.toast(saved, icon=":material/check:")
 if msg := state.pop("dashboard_msg", None):
     st.error(msg, icon=":material/error:")
+if skipped := state.pop("dashboard_link", None):
+    st.warning(tr("Left out of the link, not valid for this dashboard:") + "\n" + "\n".join(f"- {kept_dashboards.as_text(s)}" for s in skipped),
+               icon=":material/link_off:")
 LEFT_OUT = " " + tr("Charts of reports you may not open are not in the file.") if held_rights() is not None else ""
 if dashboard and not draft and not FRAMED:
     changes = stored is None or may(person(), Action.CHANGE, stored.entry)
@@ -935,6 +980,7 @@ for name in state[P + "vars"]:
                             help=tr("Filters every chart whose report has this field, in place of its own filter on it."))
 bar.button(ui.icon("restart_alt", tr("Back to the dashboard's file")), key=P + "reset", type="tertiary", on_click=reset,
            help=tr("Back to the dashboard's file: its settings, filters and layout."))
+write_address()
 
 
 if draft:
@@ -1006,7 +1052,7 @@ def frame(cell: Cell) -> Pending | None:
                 refused_request(e)
         st.markdown(f"**{plain(title_of(cell))}**")
         problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
-        st.error("\n".join(f"- {plain(p)}" for p in problems), icon=":material/error:")
+        st.error("\n".join(f"- {without_links(plain(p))}" for p in problems), icon=":material/error:")
         if not draft:  # else beside the editor
             with st.popover(ui.icon("tune", tr("This chart's settings")), help=tr("This chart's settings")):
                 tune(cell, report, plan)
@@ -1016,8 +1062,9 @@ def frame(cell: Cell) -> Pending | None:
     header = st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
     text = header.container(gap=None)
     text.markdown(f"**{plain(title_of(cell))}**")
-    filtered = [dashboards.filter_text(f, report) for f in plan.filters if f.field in report.field_map]
-    said = plain(" · ".join(x for x in (dashboards.chart_title(plan, report), plan.period, *filtered, *dashboards.not_applied(plan)) if x))
+    filtered = [dashboards.filter_text(f, report, text=kept_dashboards.as_text) for f in plan.filters if f.field in report.field_map]
+    about = plain(" · ".join(x for x in (dashboards.chart_title(plan, report), plan.period) if x))
+    said = " · ".join(x for x in (about, *filtered, *map(plain, dashboards.not_applied(plan))) if x)
     line = text.empty()  # written again with when its rows were read, once they are there (``draw``)
     line.caption(said)
     icons = header.container(horizontal=True, width="content", gap="small")
@@ -1028,7 +1075,8 @@ def frame(cell: Cell) -> Pending | None:
                     help=tr("Skipped, the report no longer allows it:") + "\n" + "\n".join(f"- {plain(s)}" for s in plan.skipped))
     if others := [s for s in plan.unapplied if s not in plan.unfiltered]:  # those are written under the title
         icons.badge(tr("{n} not applied", n=len(others)), icon=":material/info:", color="gray",
-                    help=tr("The dashboard's, not taken by this chart:") + "\n" + "\n".join(f"- {plain(s)}" for s in others))
+                    help=tr("The dashboard's, not taken by this chart:") + "\n" + "\n".join(
+                        f"- {kept_dashboards.as_text(s)}" for s in others))  # one can quote a value picked, or the address's
     mine = own(cell).to_dict(typed=True)
     if not draft:
         with icons.popover(ui.icon("tune", tr("This chart's settings")), type="tertiary",
@@ -1180,7 +1228,7 @@ def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     try:
         return draw_result(p, future)
     except q.ColumnMismatch as e:  # this chart's own: the others are drawn
-        st.error(str(e), icon=":material/error:")
+        st.error(without_links(str(e)), icon=":material/error:")
         return None
 
 
@@ -1303,8 +1351,9 @@ def colour_picker(seen: dict[str, dict[str, str]], titles: dict[str, str]) -> No
     st.color_picker(tr("Any colour"), hue, key=picker, on_change=store, args=(picker,),
                     help=tr("Pick, then click the swatch again to apply it."))
     if mine:
-        st.caption(plain(tr("Set on the dashboard: {values}", values="; ".join(
-            f"{titles.get(f, f)}: {', '.join(names.get(v, v) if f == charts.MEASURE else v for v in c)}" for f, c in mine.items()))))
+        st.caption(tr("Set on the dashboard: {values}", values="; ".join(  # the values are the data's, whoever wrote the dashboard
+            f"{plain(titles.get(f, f))}: {', '.join(kept_dashboards.as_text(names.get(v, v) if f == charts.MEASURE else v) for v in c)}"
+            for f, c in mine.items())))
         st.button(tr("Reset colours"), icon=":material/format_color_reset:", key=P + "color_reset", type="tertiary",
                   on_click=lambda: state[P + "colors"].clear(),
                   help=tr("Back to the charts' own colours: each value takes the first chart's that sets one."))

@@ -69,7 +69,8 @@ one the chart is grouped by, else the only one that is `filterable`, in place of
 field. A chart with no such field, or with several and grouped by none, is not filtered and says so. A dashboard
 filter with values on the same date field wins over the period.
 
-The address of the page has the dashboard's name, so a link you copy opens this one.
+The address of the page has the dashboard's name and the period, the grain and the filters picked, so
+[a link you copy](../how-to/share-a-link.md#a-dashboard) opens the same view.
 
 On the page, readers change the period, the date step and one filter for each of `variables`. The page keeps all of it while the session lasts, and the download icon saves the dashboard as shown:
 put the file in `dashboards/` to make it everyone's. Two dashboards of the same name are listed with their files' names. A cell that cannot be drawn (no such report, a missing view

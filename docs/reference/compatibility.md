@@ -22,6 +22,7 @@ compare every key and option with those of the last release.
 | **`board.yml`** | Every key, and the first day of the week of each region. The changes of a time zone follow its government's |
 | **`channels.yml`** | Every key of the email, Slack and Teams channels |
 | **Dashboards and saved views** | The JSON files the board saved: a later version opens them with all their charts and settings |
+| **Addresses** | The parameters of [a shared link](../how-to/share-a-link.md): `report`, `open`, `<id>:filters`, `<id>:period:<start>`, `<id>:param:<name>`; on the Dashboards page only, `dashboard`, `period`, `from`, `to`, `grain`, `filter:<field>`. `none` is a reserved word of `period` and `grain`. A JSON list in `filter:<field>` means "is one of" (on a date, from the first day to the last); a JSON object is refused with a notice, and reserved for later |
 | **Command line** | Every command and option, its default and its accepted values |
 | **Exit codes** | Those of the [command line](cli.md): 0 for success, and the same number for the same failure |
 | **State of the alerts** | A later version reads the file `yamlboard alert` keeps: an upgrade sends nothing twice |

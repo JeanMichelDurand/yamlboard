@@ -12,6 +12,9 @@ A value the report does not allow now (a field gone, a value not of its type, an
 ``read`` says why. The signed-in reader's row-level security values are never read from here: they are not report
 parameters, and ``query.coerce_parameters`` trusts only those the board's sign-in gives.
 
+A dashboard's address has ``period`` (a name, ``custom`` with ``from`` and ``to``, or ``none``: each chart's own), ``grain`` and
+``filter:<field>``, the values of one of its variables as JSON (``read_dashboard``, ``write_dashboard``).
+
 ``report`` names the report as the list shows it (``labels``). ``open`` names it by its id, once: the link of an alert,
 which another report's title cannot take.
 
@@ -22,14 +25,18 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import date
+from typing import TYPE_CHECKING, Any
 
 from yamlboard import query as q
 from yamlboard import settings, times
 from yamlboard.i18n import tr
-from yamlboard.schema import FieldType, Report
+from yamlboard.schema import FieldType, Grain, Report
+
+if TYPE_CHECKING:
+    from yamlboard.dashboards import Settings, Variable
 
 OPEN = "open"  # the address key that names a report by its id
 
@@ -96,7 +103,7 @@ def read(report: Report, query: Mapping[str, str]) -> Link:
     if (text := query.get(filters_key(rid))) is not None:
         try:
             entries = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):  # nested too deep
             link.skipped.append(tr("the filters are not readable"))
         else:
             link.filters, problems = settings.checked_filters(report, entries)
@@ -142,4 +149,98 @@ def write(report: Report, filters: list[q.Filter], periods: Mapping[str, str], p
         value = params.get(p.name)
         keep = (p.name in custom or p.name not in in_range) and value is not None and value != defaults.get(p.name)
         out[param_key(rid, p.name)] = _text(value) if keep else None
+    return out
+
+
+# --- a dashboard's ------------------------------------------------------------------------------------------------------
+
+PERIOD, FROM, TO, GRAIN, FILTER = "period", "from", "to", "grain", "filter:"
+NONE = "none"  # each chart's own, where the dashboard's file has one for them all
+
+
+def is_dashboard_key(key: str) -> bool:
+    return key in (PERIOD, FROM, TO, GRAIN) or key.startswith(FILTER)
+
+
+@dataclass
+class DashboardLink:
+    """What a page address sets of a dashboard; None or absent: it does not. ``NONE`` for a period or a grain."""
+
+    period: str | None = None
+    dates: tuple[date, date] | None = None  # of the custom period
+    grain: str | None = None
+    values: dict[str, list[Any]] = field(default_factory=dict)  # variable -> its values, or its two days; empty: not filtered
+    skipped: list[str] = field(default_factory=list)  # what was left out; no value is quoted
+
+
+def read_dashboard(query: Mapping[str, str], variables: Mapping[str, Report | None]) -> DashboardLink:
+    """The settings ``query`` (the page's query parameters) gives a dashboard. ``variables``: its filters, each with a report of
+    its charts that can be filtered on it, of those this reader may see, or None."""
+    link = DashboardLink()
+    if (name := query.get(PERIOD)) != settings.CUSTOM and (FROM in query or TO in query):
+        link.skipped.append(tr("the dates of the period"))  # they go with the custom one only
+    if name is not None:
+        if name == settings.CUSTOM:
+            try:
+                days = times.parse_date(query.get(FROM)), times.parse_date(query.get(TO))
+            except (TypeError, ValueError):
+                days = None
+            if days and days[0] <= days[1]:
+                link.period, link.dates = name, days
+            else:
+                link.skipped.append(tr("the dates of the period"))
+        elif name == NONE or name in times.PERIODS:
+            link.period = name
+        else:
+            link.skipped.append(tr("the period"))
+    if (grain := query.get(GRAIN)) is not None:
+        if grain == NONE or grain in {g.value for g in Grain}:
+            link.grain = grain
+        else:
+            link.skipped.append(tr("the grain"))
+    for key in query:
+        if not key.startswith(FILTER):
+            continue
+        name = key.removeprefix(FILTER)
+        if name not in variables:  # said once, without the name: it is whatever the link says
+            if (unknown := tr("a filter this dashboard does not have")) not in link.skipped:
+                link.skipped.append(unknown)
+            continue
+        if (report := variables[name]) is None:
+            link.skipped.append(tr("the filter on {field}: no chart here can be filtered on it", field=name))
+            continue
+        try:
+            values = json.loads(query[key])
+        except (ValueError, RecursionError):
+            values = None
+        if isinstance(values, list) and len(values) > q.MAX_IN_VALUES:  # what a report's filter takes
+            link.skipped.append(tr("the filter on {field}: more than {n} values", field=report.field_map[name].title, n=q.MAX_IN_VALUES))
+            continue
+        dated, texts = report.field_map[name].type.temporal, report.field_map[name].type is FieldType.STRING
+        found, _ = settings.checked_filters(report, [{"field": name, "op": "between" if dated else "in", "values": values}])
+        if values == []:
+            link.values[name] = []
+        elif (found and None not in (kept := found[0].values) and not (texts and any(not isinstance(v, str) for v in kept))
+              and not (dated and kept[0] > kept[1])):  # the page's picker would drop such days, and the filter with them
+            link.values[name] = list(kept if dated else dict.fromkeys(kept))
+        else:
+            link.skipped.append(tr("the filter on {field}: its values are not of its type", field=report.field_map[name].title))
+    return link
+
+
+def write_dashboard(filed: Settings, now: Settings, given: Sequence[Variable], values: Sequence[Variable]) -> dict[str, str]:
+    """The query parameters that hold what a reader changed of a dashboard: ``now`` and ``values`` where they are not its file's,
+    ``filed`` and ``given``."""
+    out: dict[str, str] = {}
+    if (now.period, now.dates) != (filed.period, filed.dates) and not (now.period == settings.CUSTOM and now.dates is None):
+        out[PERIOD] = now.period or NONE
+        if now.period == settings.CUSTOM:
+            out[FROM], out[TO] = (d.isoformat() for d in now.dates)
+    if now.grain != filed.grain:
+        out[GRAIN] = Grain(now.grain).value if now.grain else NONE
+    was = {v.field: v.values for v in given}
+    for v in values:
+        if v.values != was.get(v.field, ()):
+            out[FILTER + v.field] = json.dumps(settings.filter_entries([q.Filter(v.field, "in", v.values)])[0]["values"],
+                                               separators=(",", ":"), ensure_ascii=False)
     return out

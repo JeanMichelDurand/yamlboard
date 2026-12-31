@@ -34,6 +34,8 @@
   database instead of one long URL, names the driver that is missing, tests the connection and adds the line to
   `datasources.yml`. The password stays in an environment variable or a file: the screen never asks for it, and never shows
   it. `yamlboard dev` has the same form, under *Fill in the fields*. See `docs/how-to/add-a-datasource.md`.
+- **A link to a dashboard as you see it.** Its address holds the period, the grain and the filters picked, as a report's does. What the
+  dashboard or the reader's rights do not allow is left out, with a notice. See `docs/how-to/share-a-link.md`.
 
 ### Changed
 - **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A
@@ -51,6 +53,13 @@
 - The report editor has the title and the description at its top. An empty title gives one message, beside its box.
 - The *Fields* tab of the report editor says when the SQL changed and its columns were not read, or differ, and has the buttons
   that read them and match them.
+- On a phone, a report's controls are two a line, and the chart starts higher.
+- The address of the Reports page always names its report. The first of the list was left out, so the link opened another one once one came
+  before it. An address that names a report that is not here says so, and opens the first.
+
+### Fixed
+- A link or a saved view whose filter has an infinite number (`1e999`) no longer stops the page: the filter is left out, with the notice.
+- With Vega-Lite, a chart's legend wraps to a phone's width: the names past the edge were cut.
 
 ## 1.15.0 (2026-12-31)
 
@@ -105,6 +114,8 @@
   SQL is read, as with a quote after a backslash, they warn. The board does not change. See `docs/how-to/ci.md`.
 
 ### Fixed
+- A filter's value is shown as it is written, on the reports and the dashboards: one that holds `*`, `[` or `$` was read as formatting. A
+  message that quotes a value makes no link of it.
 - `yamlboard import redash` drafts a report that opens on the dates saved with a date range. It opened on the last 7 days, and `check` and
   `export` read these too. To keep the choice of periods, add `ranges` to the draft: the import prints the line.
 - *Save* in the dev app makes the folder of the file when it is not there, inside the directory the app was started in. It

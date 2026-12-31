@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import replace
 from typing import Any
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 from yamlboard import (
     board,
@@ -30,6 +32,7 @@ ws = workspace()
 reports = sorted((r for r in ws.reports.values() if r.active),
                  key=lambda r: (bool(r.deprecated), r.folder.lower(), r.title.lower()))
 
+ANOTHER = "yb:another_report"  # the address named a report that is not here: said once
 TAGS = "yb:tags"  # the tags picked above the list, in lower case
 
 
@@ -92,9 +95,20 @@ with st.sidebar:
         del st.query_params["report"]
         st.query_params[url_state.OPEN] = called.id
         st.rerun()  # the list reads the address as it was when the run began
-    rid = st.selectbox(
-        tr("Report"), list(by_id), format_func=LABELS.__getitem__, key="report", bind="query-params",
-    )
+    if (opens := st.session_state.get("report")) not in by_id and asked not in {LABELS[i] for i in by_id}:
+        opens = st.session_state["report"] = next(iter(by_id))
+        if asked:
+            with contextlib.suppress(StreamlitAPIException):  # the report open until now is gone: the list writes the address
+                st.query_params["report"] = LABELS[opens]
+                st.session_state[ANOTHER] = True  # the same words for a report this reader may not open and for one that never was
+                st.rerun()
+    if asked is None:
+        with contextlib.suppress(StreamlitAPIException):  # already the list's to write: it does, as its choice changes
+            st.query_params["report"] = LABELS[opens]
+    # No option is the default: Streamlit leaves a default out of the address, which would open another report once one
+    # comes before it in the list.
+    rid = st.selectbox(tr("Report"), list(by_id), None, format_func=LABELS.__getitem__, key="report", bind="query-params")
+    st.html('<style>.st-key-report button[aria-label="Clear value"] { display: none; }</style>')  # there is always one open
     report: Report = by_id[rid]
     advanced = st.toggle(tr("Advanced mode"), key="advanced",
                          help=tr("Adds the pivot view and the SQL of each result."))
@@ -118,6 +132,8 @@ def _buttons(slot: Any) -> None:
 
 
 st.set_page_config(page_title=f"{report.title} · {theme.current().title}")
+if st.session_state.pop(ANOTHER, False):
+    st.warning(tr("The report the address names is not here: this is another one."), icon=":material/link_off:")
 report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown
 datasource_form.show()
 with report_state.kept(report):

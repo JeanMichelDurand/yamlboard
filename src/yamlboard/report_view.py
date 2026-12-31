@@ -43,6 +43,7 @@ from yamlboard.dialects import as_offered
 from yamlboard.formats import NUMBER_STYLES
 from yamlboard.i18n import LANGUAGES, known, language, later, mark, spoken, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format here
+from yamlboard.plain_text import as_text, without_links
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -128,6 +129,13 @@ section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], hea
 .CONTROLS { display: none !important; }
 [data-testid="stMainBlockContainer"] { max-width: none; padding: 1rem 1.5rem; }
 </style>"""
+# On a phone, two controls a line, but for a list of several values: each was as wide as on a laptop, most of them alone on theirs.
+PHONE_CSS = """<style>@media (max-width: 640px) {
+[data-testid="stMainBlockContainer"] { padding-top: 4.5rem; }
+.CONTROLS > div { flex: 1 1 calc(50% - 1rem); min-width: calc(50% - 1rem) !important; width: auto !important; }
+.CONTROLS > div:has([data-testid="stMultiSelect"]) { flex-basis: 100%; }
+.CONTROLS [data-testid="stCheckbox"] p { white-space: normal; }
+}</style>"""
 FOCUS_HEIGHT = "calc(100vh - 13rem)"  # the card's chart, map or table in full screen: the window less the lines above
 FOCUS_TABLE_HEIGHT = "calc(100vh - 17rem)"  # the table's pager stays in sight below it
 # A chart's height is in pixels: Streamlit's height="stretch" leaves it 0 high in a container set to the window's.
@@ -406,12 +414,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     try:
         params = q.coerce_parameters(report, raw_params, source.reader() if source.reader else None)
     except q.InvalidParameters as e:
-        st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
+        st.error("\n".join(f"- {without_links(p)}" for p in e.problems), icon=":material/error:")
         st.stop()
     except q.NotAllowed as e:
         if source.refused:
             source.refused(e)
-        st.error(str(e), icon=":material/lock:")
+        st.error(without_links(str(e)), icon=":material/lock:")
         st.stop()
     if any(not params[k] for k in params if k.startswith(q.READER_PREFIX)):  # IN (NULL): no row can show
         st.info(tr("Your account gives you no rows in this report."), icon=":material/lock:")
@@ -426,7 +434,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         with st.spinner(tr("Loading the sources…")) if report.sources else contextlib.nullcontext():
             cmap = source.resolved_columns(place, report.own.model_dump_json(), params)
     except (q.ColumnMismatch, q.NotAllowed) as e:  # NotAllowed: the failure cannot be recorded (``board.NotAudited``)
-        st.error(str(e), icon=":material/error:")
+        st.error(without_links(str(e)), icon=":material/error:")
         st.stop()
     except source.errors as e:
         source.error(e)
@@ -448,7 +456,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         def said(v: Any) -> str:
             if isinstance(v, datetime):
                 v = times.wall(v, fields[f.field].zone)
-            return fm.day(v) if isinstance(v, date) else fm.number(v, str(v))
+            return fm.day(v) if isinstance(v, date) else as_text(v) if isinstance(v, str) else fm.number(v, str(v))
 
         values = ", ".join(tr("(empty)") if v is None else said(v) for v in f.values)
         if f.op in ("between", "not_between"):
@@ -652,7 +660,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.caption(":material/filter_alt: " + " · ".join(describe(f) for f in filters))
     if skipped := st.session_state.pop(f"{rid}:link_skipped", None):
         st.warning(tr("Left out of the link, not valid for this report:")
-                   + "\n" + "\n".join(f"- {s}" for s in skipped), icon=":material/link_off:")
+                   + "\n" + "\n".join(f"- {without_links(s)}" for s in skipped), icon=":material/link_off:")
     def write_address() -> None:
         periods = {rg.start: st.session_state.get(f"{rid}:period:{rg.start}") for rg in report.ranges}
         wanted = url_state.write(report, filters, periods, raw_params, {p.name: first_value(p) for p in report.parameters})
@@ -690,6 +698,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     # One row of controls, each as wide as its content needs; it wraps on a narrow screen.
     top = st.container(horizontal=True, vertical_alignment="bottom", key=f"{rid}:controls")
+    st.html(PHONE_CSS.replace("CONTROLS", key_class(f"{rid}:controls")))
     offered = [v for v in (VIEWS if advanced else BASIC_VIEWS)
                if (v != "Map" or report.map) and (v != "Graph" or report.graph) and (v != "Gantt" or report.gantt)]
     picked = top.segmented_control(  # one key per mode: the basic one has no pivot to keep
@@ -901,7 +910,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             return
         with st.expander(label, icon=":material/code:"):
             st.code(stmt.sql, language="sql")
-            st.caption(tr("Binds: {binds}", binds=stmt.binds))
+            st.caption(tr("Binds: {binds}", binds=as_text(str(stmt.binds))))
             if run_id := df.attrs.get("run_id"):
                 st.caption(tr("Run `{run}` in the log (an earlier run when the result came from the cache).", run=run_id))
 
@@ -935,7 +944,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.color_picker(tr("Any colour"), hues[target], key=picker, on_change=store, args=(picker, target),
                         help=tr("Pick, then click the swatch again to apply it."))
         if mine.get(key):
-            st.caption(tr("Changed: {values}", values=", ".join(names.get(v, v) for v in mine[key])))
+            st.caption(tr("Changed: {values}", values=", ".join(as_text(names.get(v, v)) for v in mine[key])))
             st.button(tr("Reset colours"), icon=":material/format_color_reset:", key=f"{rid}:color_reset:{key}",
                       type="tertiary", on_click=lambda: mine.pop(key, None))
 
@@ -1512,7 +1521,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         file_button("detail", fmt, data(name, source.whole(given, place, rows, kept, report.cache, fmt, write)), label, part)
                         why, note = ui.last_click(rid, name)
                         if why:
-                            st.error(why, icon=":material/error:")
+                            st.error(without_links(why), icon=":material/error:")
                         elif note:
                             st.caption(note)
                         continue
@@ -1548,7 +1557,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 try:
                     add_filter(q.search_filter(fields[name], text, fm))
                 except q.NotAllowed as e:
-                    st.toast(f"{fields[name].title}: {e}", icon=":material/error:")
+                    st.toast(f"{fields[name].title}: {without_links(str(e))}", icon=":material/error:")
                     return
                 st.session_state[page_key] = 1
                 st.session_state[refilter_key] = True  # the chart and the filter list are outside this fragment
