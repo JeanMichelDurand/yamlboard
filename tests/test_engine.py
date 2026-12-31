@@ -316,7 +316,12 @@ def test_a_driver_that_is_not_there_names_its_extra(scheme, monkeypatch):
 @pytest.mark.parametrize(("scheme", "written"), [
     ("postgres", "postgresql+psycopg"), ("timescaledb", "postgresql+psycopg"), ("PostgreSQL+psycopg", "postgresql+psycopg"),
     ("clickhouse", "clickhousedb"), ("sqlserver", "mssql+pyodbc")])
-def test_another_name_of_a_database_says_how_to_write_it(scheme, written):
+def test_another_name_of_a_database_says_how_to_write_it(scheme, written, monkeypatch):
+    """Raised here: once loaded, clickhouse-connect makes SQLAlchemy know ``clickhouse`` too, whatever test loaded it."""
+    def unknown(*args):
+        raise NoSuchModuleError(f"Can't load plugin: sqlalchemy.dialects:{scheme}")
+
+    monkeypatch.setattr(engine_module, "_engine", unknown)
     with pytest.raises(NoSuchModuleError, match=rf"start the address with {re.escape(written)}://$"):
         engine_for(f"{scheme}://u:s3cretpw@h/db")
 

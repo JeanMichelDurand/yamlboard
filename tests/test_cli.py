@@ -297,6 +297,10 @@ def test_run_says_who_can_open_a_board_without_sign_in(monkeypatch, tmp_path, ca
     assert said() and "STREAMLIT_SERVER_ADDRESS" not in seen["env"] and not any("address" in x for x in seen["cmd"])
     assert said("--server.address=0.0.0.0") and said("--server.address", "192.0.2.1")
     assert not said("--server.address", "localhost") and not said("--server.address=127.0.0.1")
+    assert said("--server.port", "8799", "--", "--server.address=localhost")    # the app's, not Streamlit's: it listens everywhere
+    monkeypatch.setenv("YAMLBOARD_LOG_DIR", str(tmp_path / "logs"))
+    assert main(["run", str(folder), "--", "--server.address", "localhost"]) == 0   # Python takes a -- right after the folder away
+    assert "anyone who can reach" not in capsys.readouterr().err and seen["cmd"][-2:] == ["--server.address", "localhost"]
     for here in ("[::1]", "::1", "localhost.", "LOCALHOST", "ip6-localhost"):
         assert not said("--server.address", here), here
     monkeypatch.setenv("STREAMLIT_SERVER_ADDRESS", "localhost")
