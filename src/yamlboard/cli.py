@@ -1969,7 +1969,8 @@ def _main(argv: list[str]) -> int:
     if args.command == "theme":
         return _theme_check(args, extra)
     if extra:
-        parser.error(f"unrecognized arguments: {' '.join(extra)}")
+        # an address with a space in its password, without quotes: the end of the password is one of them
+        parser.error("unrecognized arguments" + (": quote an address that has a space" if any("://" in a for a in argv) else f": {' '.join(extra)}"))
     if args.command in ("validate", "check", "test"):
         args.out = Output(args.command, args.format)
         if Path(args.reports).is_file():

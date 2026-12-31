@@ -181,11 +181,19 @@ def test_a_report_git_does_not_have_is_named(repo, storage, capsys):
 
 
 @pytest.mark.parametrize("name", ["prod.env", "prod.env.local", "pgpass", "pgpass.conf", "datasources.yml.bak", "datasources.yml~", "config.toml",
-                                  "secrets.toml", "store.p12", "key.txt", "dump.csv"])
+                                  "secrets.toml", "store.p12", "key.txt"])
 def test_a_file_no_board_reads_is_not_in_the_copy(repo, storage, capsys, name):
     repo.commit_files("More", {f"team/{name}": "hunter2"})
     assert run(repo) == 0 and f"do not read them: team/{name}\n".replace("do not", "does not") in capsys.readouterr().out
     assert set(deployed(storage).files) == {"access.yml", "datasources.yml", "sales.yml"}
+
+
+def test_a_data_file_beside_the_reports_is_said_to_be_missing(repo, storage, capsys):
+    repo.commit_files("Data", {"data/orders.csv": "a", "x.DuckDB": "b", "notes.txt": "c", ".hidden.csv": "d"})
+    assert run(repo) == 0
+    said = capsys.readouterr()
+    assert "do not read" not in said.out and "as a board does not read them: .hidden.csv, notes.txt\n" in said.out
+    assert "warn   data files are not in the copy: data/orders.csv, x.DuckDB. A report that reads one will not find it" in said.err
 
 
 def test_git_that_does_not_end_is_stopped(repo, storage, monkeypatch, capsys):
@@ -391,6 +399,9 @@ def test_a_folder_that_is_too_large(repo, storage, monkeypatch, capsys):
     ("datasources.yml", "d: {api: 'https://x.example?api_key=hunter2'}"),
     ("channels.yml", "channels: {ops: {type: slack, webhook: 'https://hooks.example/hunter2/${B}'}}"),
     ("access.yml", ACCESS + "embed: [{issuer: a, secret: hunter2}]\n"),
+    ("creds.json", '{"password": "hunter2"}'), ("team/creds.json", '[{"db": {"api_key": "hunter2"}}]'), ("dashboards/creds.json", '{"token": "hunter2"}'),
+    ("snippets/sources.yml", "t: {datasource: d, request: {query: {api_key: hunter2}}}"),
+    ("datasources.yml", 'sql: "postgresql+psycopg://yb:hunter2@db/yb"'),
     ("portal.json", '{"keys": [{"kid": "a", "kty": "EC", "d": "hunter2"}]}'), ("portal.jwks", '{"kty": "oct", "k": "hunter2"}'),
     ("query.sql", "-- -----BEGIN RSA PRIVATE KEY-----\nhunter2"),
     ("google.json", '{"private_key": "-----BEGIN PRIVATE KEY-----\\nhunter2"}')
@@ -415,7 +426,24 @@ def test_a_variable_is_no_secret(text):
 
 def test_a_reports_own_words_are_no_secret():
     report = "id: a\nfields: [{name: token}]\ntranslations: {fr: {Password: Mot de passe}}\n"
-    assert deploy.secrets({"a.yml": report.encode(), "datasource_usage.yml": report.encode(), "dashboards/a.json": b'{"token": "x", "a": ["b"]}', "bad.json": b"{"}) == []
+    assert deploy.secrets({"a.yml": report.encode(), "datasource_usage.yml": report.encode(), "dashboards/a.json": b'{"name": "x", "a": ["b"]}', "bad.json": b"{"}) == []
+
+
+@pytest.mark.parametrize("columns", ["fields", "result_columns"])
+@pytest.mark.parametrize("more", ["", "tests: [{accepted_values: {customer_key: [x, y]}}]\n", "snippets: {surrogate_key: \"md5({{ a }})\"}\n"])
+def test_a_report_may_have_a_column_named_key(columns, more):
+    from yamlboard import schema
+
+    report = f"id: a\ntitle: A\nsql: select 1 as n, 2 as customer_key\n{more}{columns}:\n  - {{name: customer_key, type: integer}}\n"
+    if not more:
+        report += "  - {name: n, type: integer, link: {report: b, filters: {customer_key: customer_key}}}\n"
+    assert schema.parse_report(report) and deploy.secrets({"a.yml": report.encode()}) == []
+
+
+def test_a_parameter_named_key_is_no_secret():
+    sources = "t: {datasource: d, types: {api_key: string}, request: {variables: {project_key: ABC, api_key: ':k'}, fields: {api_key: a.b}}}"
+    view = b'{"name": "A", "cells": [{"filters": {"customer_key": "x", "token": "y"}}]}'
+    assert deploy.secrets({"snippets/sources.yml": sources.encode(), "dashboards/a.json": view}) == []
 
 
 def test_the_examples_hold_no_secret():

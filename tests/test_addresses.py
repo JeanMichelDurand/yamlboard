@@ -56,6 +56,16 @@ def test_no_command_shows_the_password_of_an_address(command, started, capsys, c
     assert not shown and (not started or command == "run store")  # a board runs without its storage
 
 
+@pytest.mark.parametrize("command", [["deploy", ".", "{}"], ["export", "sales", "--format", "csv", "-o", "x.csv", "--reports", "{}"], ["alert", "{}"],
+                                     ["store", "status", "--store", "{}"]])
+def test_a_password_cut_in_two_by_the_shell(command, capsys):
+    typed = [part for a in command for part in a.replace("{}", f"postgresql://u:a {PW}@h/db").split(" ")]
+    with pytest.raises(SystemExit) as stopped:
+        main(typed)
+    said = "".join(capsys.readouterr())
+    assert stopped.value.code == 2 and "unrecognized arguments: quote an address" in said and PW not in said
+
+
 @pytest.mark.parametrize("form", [f for f in FORMS if not places.is_address(f)])
 def test_a_board_does_not_start_on_an_address_it_does_not_know(form, started, capsys):
     assert main(["run", form]) == 2 and started == []

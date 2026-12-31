@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from yamlboard.access import Access, Who
 
 FAILED, USAGE, REFUSED = 1, 2, 3
+DATA = (".csv", ".parquet", ".duckdb", ".db", ".sqlite", ".xlsx")  # a report's SQL or a datasource may name one
 SHOWN = 10  # names in one line of the log
 COMMITS = 20  # of each report's history
 GIT_TIME = 120  # seconds one Git command may take
@@ -155,20 +156,25 @@ def secrets(files: Mapping[str, bytes]) -> list[tuple[str, str]]:
         if _PRIVATE_KEY.search(content):
             out.append((name, "a private key"))
         elif suffix in ("json", "jwks"):
-            out += [(name, why) for why in _in_json(content)]
+            out += [(name, why) for why in _in_json(content, dashboard=name.startswith("dashboards/"))]
         elif suffix in ("yml", "yaml"):
             data = _yaml(content)
             named = "datasource" in base  # datasources.yml, or another copy of it
-            if "fields" in data:  # a report: its keys are its columns' names, its words in another language
+            if _is_report(data, named):  # its keys are its columns' names, its words in another language
                 out += [(name, why) for why in _in_addresses(data)]
                 continue
-            found = list(_in_keys(data, top=named))
+            found = list(_in_keys(data, top=named, plain="/snippets/" in f"/{name}"))
             for key, entry in data.items():
                 url = entry.get("url") if isinstance(entry, dict) else entry
                 if isinstance(url, str) and (named or "://" in url):
                     found += _in_url(url, str(key))
             out += [(name, why) for why in found or _in_addresses(data)]
     return out
+
+
+def _is_report(data: Mapping[str, Any], named: bool) -> bool:
+    """``named``: the file's name says datasources, and one of them may be called ``sql``."""
+    return any(isinstance(data.get(k), list) for k in ("result_columns", "fields")) or ("sql" in data and not named)
 
 
 def _yaml(content: bytes) -> Mapping[str, Any]:
@@ -201,17 +207,18 @@ def _inside(data: Any, path: str = "") -> Iterator[tuple[str, str, str, Any]]:
                      for k, v in pairs]
 
 
-def _in_keys(data: Mapping[str, Any], top: bool) -> Iterator[str]:
-    """``top``: the keys of ``data`` itself are names."""
+def _in_keys(data: Any, top: bool = False, plain: bool = False) -> Iterator[str]:
+    """``top``: the keys of ``data`` itself are names. ``plain``: a ``project_key`` there is a parameter or a column, as in the shared
+    sources: only a name such as ``password`` or ``api_key`` counts."""
     from yamlboard.engine import SECRET_KEY
 
     for where, above, key, value in _inside(data):
-        if ".fields." in where:  # the columns of a request's rows, by name
+        if plain and (above in ("fields", "types", "dates") or str(value).startswith(":")):  # columns by name, a parameter
             continue
         if above == "headers":
             if _SECRET_HEADER.search(key) and _written(_SCHEME.sub("", str(value))):
                 yield f"{where}: write ${{VAR}} alone, or after a word such as Bearer"
-        elif (SECRET_KEY.search(key) or _SECRET_NAME.search(key)) and not (top and where == key) and _written(value):
+        elif (SECRET_KEY.search(key) or (not plain and _SECRET_NAME.search(key))) and not (top and where == key) and _written(value):
             yield f"{where} is written in it"
         elif isinstance(value, str) and "://" in value and any(
                 (SECRET_KEY.search(m[1]) or _SECRET_NAME.search(m[1])) and _written(m[2]) for m in _QUERY.finditer(value)):
@@ -229,7 +236,8 @@ def _in_addresses(data: Any) -> Iterator[str]:
                 yield f"{where or 'it'}: a password is written in an address"
 
 
-def _in_json(content: bytes) -> Iterator[str]:
+def _in_json(content: bytes, dashboard: bool) -> Iterator[str]:
+    """``dashboard``: below its own keys are its reports' parameters and columns, by name."""
     import json
 
     from yamlboard.embed_token import _PRIVATE
@@ -241,6 +249,8 @@ def _in_json(content: bytes) -> Iterator[str]:
     keys = data.get("keys") if isinstance(data, dict) else None
     if any(isinstance(k, dict) and "kty" in k and (_PRIVATE & set(k) or k["kty"] == "oct") for k in (keys if isinstance(keys, list) else [data])):
         yield "a private or shared key"
+    top = {k: v for k, v in data.items() if not isinstance(v, dict | list)} if dashboard and isinstance(data, dict) else {}
+    yield from _in_keys(top if dashboard else data)
     yield from _in_addresses(data)
 
 
@@ -312,7 +322,12 @@ def _make(args: argparse.Namespace) -> tuple[Path, bundle.Bundle, str]:
     commit = _line(folder, "rev-parse", "--verify", "HEAD^{commit}")
     files, left_out = _files(top, commit, prefix)
     if left_out:
-        print(f"left out, as a board does not read them: {_some(left_out)}")
+        beside = [n for n in left_out if not bundle.hidden(n) and n.lower().endswith(DATA)]
+        if others := sorted(set(left_out) - set(beside)):
+            print(f"left out, as a board does not read them: {_some(others)}")
+        if beside:
+            print(f"warn   data files are not in the copy: {_some(beside)}. A report that reads one will not find it there: put the data in a "
+                  "database, or where the board can reach it", file=sys.stderr)
     if not files:
         raise Stop(f"{args.reports} has no file in commit {commit[:12]}: commit it first")
     if _git(folder, "status", "--porcelain", "--untracked-files=no", "--", ".").stdout.strip():

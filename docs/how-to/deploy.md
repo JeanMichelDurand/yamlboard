@@ -124,6 +124,8 @@ Protect the variables that hold the account, so that only the main branch gets t
 1. It takes the files **of the last commit**, not those on the disk. A file the job made, or a password it wrote into
    `datasources.yml`, is not in the copy. It takes the kinds of file a board reads: `.yml`, `.yaml`, `.sql`, `.json`, `.jwks`, and the images and
    fonts of a theme. The others, and hidden files, are left out, and named. A link, a submodule or a Git LFS pointer is refused.
+   Data files (`.csv`, `.parquet`, `.duckdb`, `.db`, `.sqlite`, `.xlsx`) are not copied either, and the command warns about them: a report that reads
+   `reports/data/orders.csv` does not find it in the copy. Put that data in a database, or at an address the board can reach.
    The command warns about a change you have not committed, and about a file a board would read that Git does not have: never added, or ignored.
 2. It looks for passwords, and stops if it finds one: a password, a token or a key in a YAML file, a password in an address, a private key.
    Write `${VAR}` or `${file:…}` alone in its place. Text around it is refused, except a word such as `Bearer` in a header. This catches
