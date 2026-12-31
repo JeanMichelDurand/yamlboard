@@ -36,6 +36,9 @@ A dashboard's address holds its name, and what its reader changed above the grid
 | `grain` | The date step: `minute`, `hour`, `day`, `week`, `month`, `quarter`, `year`; `none`: each chart's own | `grain=week` |
 | `filter:<field>` | The values of one of its filters, as JSON; two days for a date; `[]`: not filtered | `filter:region=["West"]` |
 
+A list in `filter:<field>` means "is one of". Any other JSON value is reserved, and left out today. `none` is reserved too: no period and no
+grain will have this name.
+
 What is as in the dashboard's file is not written: an address made before 1.16, with the name alone, opens as it did. The settings of one
 chart, the layout and the colours are not in the address: download the dashboard for these. A link only sets the filters that the dashboard
 has, on fields its reports let this reader filter, with 1,000 values at most in each. The rest is left out, with a notice. When the dashboard is not

@@ -135,6 +135,7 @@ def _dashboard(folder: Path) -> None:
     ({"filter:" + IMAGE: "[]", "filter:" + LINK: json.dumps([BARE])}, "a filter this dashboard does not have"),
     ({"dashboard": LINK, "filter:region": json.dumps([IMAGE])}, "which is not here")])
 def test_an_address_puts_no_link_or_image_on_a_dashboard(tmp_path, asked_for, said):
+    """The first case quotes the values. The others quote nothing of the address: they fail the day a notice does."""
     _dashboard(tmp_path / "reports")
     address = urllib.parse.urlencode({"dashboard": "B"} | asked_for)
     with (_served(["yamlboard", "run", str(tmp_path / "reports"), "--log-dir", str(tmp_path / "logs")], tmp_path / "log") as url,

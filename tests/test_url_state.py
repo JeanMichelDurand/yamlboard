@@ -184,6 +184,22 @@ def test_a_link_nested_too_deep_is_left_out(sales):
     assert link.filters is None and len(link.skipped) == 1
 
 
+@pytest.mark.parametrize("sizes, kept", [([1000], 1), ([1001], 0), ([600, 600], 1)])
+def test_a_link_with_more_values_than_a_filter_takes_is_left_out(sales, sizes, kept):
+    entries = [{"field": "region", "op": "in", "values": [f"{i}-{n}" for n in range(size)]} for i, size in enumerate(sizes)]
+    link = url_state.read(sales, {"sales:filters": json.dumps(entries)})
+    assert len(link.filters) == kept and len(link.skipped) == len(sizes) - kept
+    assert all("more than 1000 values" in s for s in link.skipped)
+
+
+@pytest.mark.parametrize("value, kept", [(10**38 - 1, 1), (-(10**38), 0), (1e308, 0)])
+def test_a_whole_number_that_no_database_holds_is_left_out(sales, value, kept):
+    link = url_state.read(sales, {"sales:filters": json.dumps([{"field": "quantity", "op": "in", "values": [value]}])})
+    assert len(link.filters) == kept and len(link.skipped) == 1 - kept
+    link = url_state.read_dashboard({"filter:quantity": json.dumps([value])}, {"quantity": sales})
+    assert len(link.values) == kept and len(link.skipped) == 1 - kept
+
+
 def test_the_address_names_the_report_that_opens(monkeypatch):
     pytest.importorskip("streamlit")
 
