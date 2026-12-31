@@ -43,6 +43,7 @@ from yamlboard.dialects import as_offered
 from yamlboard.formats import NUMBER_STYLES
 from yamlboard.i18n import LANGUAGES, known, language, later, mark, spoken, tr, trn, within
 from yamlboard.i18n import number as amount  # `number` is a format here
+from yamlboard.plain_text import as_text, without_links
 from yamlboard.schema import (
     MAX_DECIMALS,
     SERIES_CHARTS,
@@ -406,12 +407,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     try:
         params = q.coerce_parameters(report, raw_params, source.reader() if source.reader else None)
     except q.InvalidParameters as e:
-        st.error("\n".join(f"- {p}" for p in e.problems), icon=":material/error:")
+        st.error("\n".join(f"- {without_links(p)}" for p in e.problems), icon=":material/error:")
         st.stop()
     except q.NotAllowed as e:
         if source.refused:
             source.refused(e)
-        st.error(str(e), icon=":material/lock:")
+        st.error(without_links(str(e)), icon=":material/lock:")
         st.stop()
     if any(not params[k] for k in params if k.startswith(q.READER_PREFIX)):  # IN (NULL): no row can show
         st.info(tr("Your account gives you no rows in this report."), icon=":material/lock:")
@@ -426,7 +427,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         with st.spinner(tr("Loading the sources…")) if report.sources else contextlib.nullcontext():
             cmap = source.resolved_columns(place, report.own.model_dump_json(), params)
     except (q.ColumnMismatch, q.NotAllowed) as e:  # NotAllowed: the failure cannot be recorded (``board.NotAudited``)
-        st.error(str(e), icon=":material/error:")
+        st.error(without_links(str(e)), icon=":material/error:")
         st.stop()
     except source.errors as e:
         source.error(e)
@@ -448,7 +449,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         def said(v: Any) -> str:
             if isinstance(v, datetime):
                 v = times.wall(v, fields[f.field].zone)
-            return fm.day(v) if isinstance(v, date) else fm.number(v, str(v))
+            return fm.day(v) if isinstance(v, date) else as_text(v) if isinstance(v, str) else fm.number(v, str(v))
 
         values = ", ".join(tr("(empty)") if v is None else said(v) for v in f.values)
         if f.op in ("between", "not_between"):
@@ -652,7 +653,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.caption(":material/filter_alt: " + " · ".join(describe(f) for f in filters))
     if skipped := st.session_state.pop(f"{rid}:link_skipped", None):
         st.warning(tr("Left out of the link, not valid for this report:")
-                   + "\n" + "\n".join(f"- {s}" for s in skipped), icon=":material/link_off:")
+                   + "\n" + "\n".join(f"- {without_links(s)}" for s in skipped), icon=":material/link_off:")
     def write_address() -> None:
         periods = {rg.start: st.session_state.get(f"{rid}:period:{rg.start}") for rg in report.ranges}
         wanted = url_state.write(report, filters, periods, raw_params, {p.name: first_value(p) for p in report.parameters})
@@ -889,7 +890,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             return
         with st.expander(label, icon=":material/code:"):
             st.code(stmt.sql, language="sql")
-            st.caption(tr("Binds: {binds}", binds=stmt.binds))
+            st.caption(tr("Binds: {binds}", binds=as_text(str(stmt.binds))))
             if run_id := df.attrs.get("run_id"):
                 st.caption(tr("Run `{run}` in the log (an earlier run when the result came from the cache).", run=run_id))
 
@@ -923,7 +924,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         st.color_picker(tr("Any colour"), hues[target], key=picker, on_change=store, args=(picker, target),
                         help=tr("Pick, then click the swatch again to apply it."))
         if mine.get(key):
-            st.caption(tr("Changed: {values}", values=", ".join(names.get(v, v) for v in mine[key])))
+            st.caption(tr("Changed: {values}", values=", ".join(as_text(names.get(v, v)) for v in mine[key])))
             st.button(tr("Reset colours"), icon=":material/format_color_reset:", key=f"{rid}:color_reset:{key}",
                       type="tertiary", on_click=lambda: mine.pop(key, None))
 
@@ -1500,7 +1501,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         file_button("detail", fmt, data(name, source.whole(given, place, rows, kept, report.cache, fmt, write)), label, part)
                         why, note = ui.last_click(rid, name)
                         if why:
-                            st.error(why, icon=":material/error:")
+                            st.error(without_links(why), icon=":material/error:")
                         elif note:
                             st.caption(note)
                         continue
@@ -1536,7 +1537,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 try:
                     add_filter(q.search_filter(fields[name], text, fm))
                 except q.NotAllowed as e:
-                    st.toast(f"{fields[name].title}: {e}", icon=":material/error:")
+                    st.toast(f"{fields[name].title}: {without_links(str(e))}", icon=":material/error:")
                     return
                 st.session_state[page_key] = 1
                 st.session_state[refilter_key] = True  # the chart and the filter list are outside this fragment

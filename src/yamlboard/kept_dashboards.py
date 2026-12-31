@@ -10,26 +10,15 @@ Pure: no Streamlit.
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
 
 from yamlboard import charts, dashboards, settings
 from yamlboard.dashboards import Dashboard
 from yamlboard.i18n import tr
+from yamlboard.plain_text import as_text  # noqa: F401 — the pages take it from here
 from yamlboard.schema import Report
 from yamlboard.store import Entry, Person, Profile, Stored
-
-_MARKDOWN = re.compile(r"([\\`*_{}\[\]()<>#+\-.!|~:$&])")
-# Streamlit makes a link of a bare web address whatever is escaped in it (1.64.0): a word joiner, which does not show, after
-# what it looks for breaks it.
-_ADDRESS = re.compile(r"https?://|www(?=\.)", re.IGNORECASE)
-
-
-def as_text(text: str) -> str:
-    """``text`` where Streamlit reads Markdown: shown as it is, on one line, with no link, image or formula."""
-    text = _ADDRESS.sub(lambda m: m[0] + "\u2060", " ".join(text.split()))
-    return _MARKDOWN.sub(r"\\\1", text)
 
 
 def hidden_in(reports: Iterable[str | None], entry: Entry | None, who: Person | None, hidden: Collection[str],
