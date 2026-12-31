@@ -783,35 +783,50 @@ class _Seen(_Pairs):
         self.pairs.append((a, b))
 
 
-def _of_a_sum(v: Any, other: Any, file: bool) -> bool:
-    """Whether a number looks like a sum of floating-point ones: a long tail, or almost 0 where the other side has 0."""
-    return (isinstance(v, float) or (file and isinstance(v, Decimal))) and (_figures(v) >= 15 or (other == 0 and abs(v) < 1e-9))
-
-
-def _float_sums(columns: Sequence[Column], differ: list[tuple[list[tuple], list[tuple]]], file: bool) -> Decimal | None:
-    """The tolerance, a power of ten, that makes all of ``differ`` the same (the rows of each key that found no equal), when every
-    number that differs does by less than a thousandth and looks like such a sum. It is said, never applied."""
+def _of_a_sum(columns: Sequence[Column], cells: Iterable[tuple[int, Any, Any]], file: bool) -> Decimal | None:
+    """The widest gap of cells that differ, when each looks like a sum of floating-point numbers beside the exact one: a long tail, off by
+    less than a thousandth and a billionth of the value; or almost 0 beside 0. None: one of them does not."""
     widest = Decimal(0)
-    for before, after in differ:
-        if len(before) != len(after):
+    for i, x, y in cells:
+        apart = gap(x, y) if columns[i].kind is Kind.NUMBER else None
+        if not apart or apart >= Decimal("0.001"):
             return None
+        tails = [v for v, of_file in ((x, file), (y, False)) if isinstance(v, float) or (of_file and isinstance(v, Decimal))]
+        if x == 0 or y == 0:
+            if apart >= Decimal("1e-9") or not any(tails):
+                return None
+        elif apart > Decimal("1e-9") * max(abs(_exact(x)), abs(_exact(y))) or not any(_figures(v) >= 15 for v in tails):
+            return None
+        widest = max(widest, apart)
+    return widest
+
+
+def _float_sums(columns: Sequence[Column], changed: list[tuple[tuple, list[tuple[int, Any, Any]]]],
+                left: list[tuple[list[tuple], list[tuple]]], file: bool) -> Decimal | None:
+    """The tolerance, a power of ten, that makes everything that differs the same, when all of it looks like sums of floating-point
+    numbers (``_of_a_sum``). ``left``: the rows of each key with several that found no equal. It is said, never applied."""
+    if not (changed or left) or any(len(before) != len(after) for before, after in left):
+        return None
+    widest = Decimal(0)
+    exact = _Pairs(columns, 0.0, file)
+    for _, cells in changed:
+        if (apart := _of_a_sum(columns, cells, file)) is None:
+            return None
+        widest = max(widest, apart)
+    for before, after in left:
         near = _Seen(columns, 0.001, file)
         if near.left(before, after) != ([], []):
             return None
-        exact = _Pairs(columns, 0.0, file)
         for a, b in near.pairs:
-            for i, x, y in exact.differ(a, b):
-                apart = gap(x, y)
-                if columns[i].kind is not Kind.NUMBER or not apart or apart >= Decimal("0.001") or \
-                        not (_of_a_sum(x, y, file) or _of_a_sum(y, x, False)):
-                    return None
-                widest = max(widest, apart)
+            if (apart := _of_a_sum(columns, exact.differ(a, b), file)) is None:
+                return None
+            widest = max(widest, apart)
     if not widest:
         return None
     power = widest.adjusted()
     enough = Decimal(1).scaleb(power if widest == Decimal(1).scaleb(power) else power + 1)
     again = _Pairs(columns, float(enough), file)
-    return enough if all(again.left(before, after) == ([], []) for before, after in differ) else None
+    return enough if all(again.left(before, after) == ([], []) for before, after in left) else None
 
 
 def compare(old: Side, new: Side, columns: Sequence[Column], *, renamed: Mapping[str, str] | None = None,
@@ -863,22 +878,21 @@ def compare(old: Side, new: Side, columns: Sequence[Column], *, renamed: Mapping
             grouped.setdefault(tuple(_key_value(r[i]) for i in keys), ([], []))[side].append(r)
     match_ = _Pairs(paired, tolerance, old.file)
     out.repeated = (sum(len(o) > 1 for o, _ in grouped.values()), sum(len(n) > 1 for _, n in grouped.values()))
-    differ = []
+    left = []
     for before, after in grouped.values():
         if len(before) > 1 or len(after) > 1:
             before, after = match_.left(before, after)
         if len(before) == len(after) == 1:
             if cells := match_.differ(before[0], after[0]):
                 out.changed.append((after[0], cells))
-                differ.append((before, after))
             else:
                 match_.note(before[0], after[0])
         else:
             out.only_old += before
             out.only_new += after
             if before or after:
-                differ.append((before, after))
-    out.float_sums = _float_sums(paired, differ, old.file)
+                left.append((before, after))
+    out.float_sums = _float_sums(paired, out.changed, left, old.file)
     out.tolerated, out.widest = match_.seen["tolerance"]
     out.rounded, out.rounding = match_.seen["rounded"]
     order = [*keys, *(i for i in range(len(paired)) if i not in keys)]
