@@ -23,7 +23,7 @@
   default, 1,000,000 at most. See `docs/how-to/export.md`.
 - **Answers in JSON.** `validate`, `check` and `test` take `--format json`: one document with, for each problem, the file, the line, the
   key and what that key takes, so that a program or an AI assistant can correct the file. It holds no value of the data and no secret. Without it,
-  the output is the same as before. See `docs/reference/answer-json.md`.
+  they answer in sentences, as before. See `docs/reference/answer-json.md`.
 - **An MCP server for whoever writes the reports.** `yamlboard mcp DIR` gives an AI assistant tools to list the reports, read the keys of a report
   file and check a draft. It returns no rows, stays in the folder and opens no port. It uses no database, unless you start it with `--database`:
   it can then run a saved report. Needs `pip install "yamlboard[mcp]"`. Claude Code connects to it; no other assistant was tried. See

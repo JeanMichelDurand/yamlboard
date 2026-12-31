@@ -84,7 +84,7 @@ Under its title a cell says what it shows: the chart, its period with its dates,
 and the dashboard's variables (`Region: North, South`, `Amount: 10 to 50`, `City is empty`; a long list reads
 `A, B, C, D +7`). When its report cannot be filtered on a variable that has a value, it says *Dashboard filter
 not applied: Region*: only the report's own filters and SQL limit its figures. When it cannot take the period, it says *Period not applied:
-Last month*. Emails and HTML files say both too. A variable that no chart's report can be filtered on any more is not shown to readers; the editor names it. A legend of many values wraps into rows to the cell's width.
+Last hour*. Emails and HTML files say both too. A variable that no chart's report can be filtered on any more is not shown to readers; the editor names it. A legend of many values wraps into rows to the cell's width.
 
 ## Maps
 

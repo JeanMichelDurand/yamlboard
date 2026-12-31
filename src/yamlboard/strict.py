@@ -94,10 +94,11 @@ def misspelt(data: Any, places: Iterable[Sequence[Any]], model: str = "") -> Ite
                 held = held[step]
             except (LookupError, TypeError):  # a name of pydantic's own in the place, not a key of the file
                 held = None
-        known = {k for s in shapes for k in s.get("properties", {})}
+        known = {k: isinstance(v, dict) and v.get("doNotSuggest") for s in shapes for k, v in s.get("properties", {}).items()}
+        now = [k for k, older in known.items() if not older]
         for k in held if isinstance(held, dict) else ():
-            if k not in known and k not in report_schema._INTERNAL and (near := get_close_matches(str(k), known - set(held), n=1)):
-                yield Said(f"unknown key {''.join(f'{x}.' for x in place)}{yaml_text.key(k)}: did you mean {near[0]}?", (*place, k), near)
+            if k not in known and k not in report_schema._INTERNAL and (near := get_close_matches(str(k), [n for n in now if n not in held], n=1)):
+                yield Said(f"unknown key {''.join(f'{x}.' for x in place)}{yaml_text.key(k)}: did you mean {near[0]}?", (*place, k), now)
 
 
 def _twice(text: str) -> Iterator[Said]:

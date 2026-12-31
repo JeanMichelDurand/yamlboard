@@ -99,6 +99,16 @@ def test_a_draft_is_checked_and_not_run(folder, monkeypatch):
     assert (where["key"], where["line"], where["allowed"]) == ("datasource", 2, ["default", "other"])
 
 
+def test_a_draft_names_a_misspelt_key_once_and_never_an_old_one(folder):
+    draft = "id: a\ntitel: A\ndatasource: d\nsql: select 1 n\nfield: [{name: n, type: integer}]\n"
+    problems = Folder(folder).check_draft(draft)["problems"]
+    said = [p for p in problems if p["key"] in ("titel", "field")]
+    assert sorted(p["key"] for p in said) == ["field", "titel"]
+    titel = next(p for p in said if p["key"] == "titel")
+    assert "did you mean title?" in titel["message"] and {"title", "result_columns"} <= set(titel["allowed"])
+    assert "fields" not in titel["allowed"] and "did you mean fields" not in str(problems)
+
+
 def test_a_draft_is_checked_against_the_folder(folder):
     (folder / "access.yml").write_text("providers: [corp]\nrights: {finance: {domains: [example.com]}}\n", "utf-8")
     draft = REPORT.replace("id: sales", "id: more\nrights: [finances]") + (

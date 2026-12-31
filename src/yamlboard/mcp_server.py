@@ -209,7 +209,9 @@ class Folder:
         except ReportError as e:
             # A mistake of the shared sources is that file's.
             where = str(self.root / sn.SOURCES) if type(e) is not ReportError else file
-            return answer([(where, said.of(e)), *unknown])
+            told = said.of(e)
+            named = {p.path for p in told.parts or (told,)} if where == file else set()  # said once: the error may name the key
+            return answer([(where, told), *(u for u in unknown if u[1].path not in named)])
         folder = path.parent.relative_to(self.root).as_posix()
         report = report.model_copy(update={"folder": "" if folder == "." else folder, "path": file})
         errors: list[Any] = []
