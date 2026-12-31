@@ -78,6 +78,8 @@ yamlboard run reports                    # the board, on http://localhost:8501
 The board answers on the network too: anyone who can reach this machine can open it. Add `--server.address localhost` to keep it to
 this machine, or ask for a [sign-in](concepts/sign-in.md).
 
+Change a report's file and reload the page: the board shows the new version. On a board with an `access.yml` it can take a minute.
+
 Readers pick a period, filter, group rows and split columns on the fields the report allows, switch between chart,
 pivot and table, and download CSV, JSON or Excel.
 
