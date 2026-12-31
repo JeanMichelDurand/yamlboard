@@ -209,7 +209,8 @@ def test_nothing_stops_the_comparison(repo):
     write(repo, "calls.yml", SALES.replace("id: sales", "id: calls").replace("from orders", "from {{ snippet('s39') }}") + "snippets:\n  s0: a\n" + calls)
     text = said(repo)
     text.encode()
-    assert "`title`: `Sales` → `\\ud800`" in text and "- `dashboards/deep.json`: it has too many levels" in text
+    assert "`title`: `Sales` → `\\ud800`" in text
+    assert re.search(r"- `dashboards/deep.json`: it (has too many levels|is not a dashboard)", text)  # as deep as this Python reads
     assert "- `dashboards/deeper.json`: it has over 100 levels" in text and "- `aliases.yml`: it holds over 20,000 values" in text
     assert "- `deep.yml`: it has over 100 levels" in text and "- `itself.yml`: it has over 100 levels" in text and "- `calls.yml`: it is not a report" in text
 

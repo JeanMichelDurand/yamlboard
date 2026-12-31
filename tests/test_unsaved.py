@@ -39,7 +39,12 @@ def words(at):
         for e in getattr(block, "children", {}).values():
             yield e
             yield from every(e)
-    return " ".join(str(getattr(e, n, "")) for block in (at.main, at.sidebar) for e in every(block) for n in ("value", "label", "options", "help"))
+    def said(element, name):
+        try:
+            return str(getattr(element, name, ""))
+        except KeyError:  # the oldest Streamlit: an element without a state has no value
+            return ""
+    return " ".join(said(e, n) for block in (at.main, at.sidebar) for e in every(block) for n in ("value", "label", "options", "help"))
 
 
 def name_box(at):

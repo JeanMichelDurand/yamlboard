@@ -192,6 +192,7 @@ def test_a_name_in_use_and_a_connection_that_is_there(app, folder):  # noqa: F81
 def test_a_datasource_is_tested(app, monkeypatch):  # noqa: F811
     asked = []
     monkeypatch.setattr(datasource_form, "check_connection", lambda url: asked.append(url) or "refused")
+    monkeypatch.setattr(datasource_form.connections, "missing_driver", lambda kind: None)  # the drivers are extras
     fill(app, "PostgreSQL", name="shop", host="db", database="shop", user="rep")
     app.button(key="yb:ds:test").click().run()
     assert not asked and "not set yet" in said(app)
