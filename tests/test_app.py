@@ -331,7 +331,7 @@ def test_periods_end_now(app):
     assert "last_hour" not in period.options and "Last hour" not in period.options   # date parameters
     assert not app.date_input                                      # a name, not two dates
     t = times.today()
-    binds = next(c.value for c in app.caption if c.value.startswith("Binds:"))
+    binds = next(c.value.replace("\\", "") for c in app.caption if c.value.startswith("Binds:"))
     assert f"'end': datetime.date({t.year}, {t.month}, {t.day})" in binds         # ends today, whenever it runs
     period.set_value("custom").run()
     assert app.date_input(key="sales:range:start")                 # Custom: two dates
@@ -500,7 +500,7 @@ def test_the_clock_set_to_a_day_ends_the_period_and_says_so(app, monkeypatch):
     app.run()
     assert not app.exception
     assert "2025-08-17 to 2026-08-17, UTC: the board's clock is set to 2026-08-17" in [c.value for c in app.sidebar.caption]
-    binds = next(c.value for c in app.caption if c.value.startswith("Binds:"))
+    binds = next(c.value.replace("\\", "") for c in app.caption if c.value.startswith("Binds:"))
     assert "'start': datetime.date(2025, 8, 17), 'end': datetime.date(2026, 8, 17)" in binds
 
 

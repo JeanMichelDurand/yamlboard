@@ -890,7 +890,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             return
         with st.expander(label, icon=":material/code:"):
             st.code(stmt.sql, language="sql")
-            st.caption(tr("Binds: {binds}", binds=stmt.binds))
+            st.caption(tr("Binds: {binds}", binds=as_text(str(stmt.binds))))
             if run_id := df.attrs.get("run_id"):
                 st.caption(tr("Run `{run}` in the log (an earlier run when the result came from the cache).", run=run_id))
 
