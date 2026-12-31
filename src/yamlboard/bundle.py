@@ -28,6 +28,8 @@ MANIFEST = ".yamlboard/manifest.json"  # a hidden folder: no file of the reports
 MAX_BYTES = 20 * 1024 * 1024  # of all the files, unpacked; the example folders are 21 to 134 KB (2026-12-30)
 MAX_MANIFEST = 20 * 1024 * 1024  # it holds the history
 MAX_FILES = 5_000
+MAX_PATH, MAX_DEPTH = 500, 20  # bytes, and folders: every system can write it in a temporary directory
+MAX_PART = 240  # bytes of one name: 255 is the usual limit
 MAX_ZIP = MAX_BYTES + MAX_MANIFEST  # what a storage hands over, at most
 CHANGE = ("id", "when", "who", "what")  # a commit of a report's history: ``history.Change`` without its `why`
 COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
@@ -72,7 +74,10 @@ def check_names(names: Iterable[str]) -> None:
     files: set[str] = set()
     folders: set[str] = set()
     for name in names:
-        parts = name.split("/")
+        size = len(name.encode("utf-8", "replace"))
+        parts = name.split("/") if size <= MAX_PATH else []
+        if not 0 < len(parts) <= MAX_DEPTH or any(len(p.encode("utf-8", "replace")) > MAX_PART for p in parts):
+            raise BundleError(f"{name[:60]!r}...: its path is too long")
         if (not name or hidden(name) or _BAD_CHARACTERS.search(name) or any(not p or p != p.strip() or p.endswith(".") for p in parts)):
             raise BundleError(f"{name!r}: not a path of a file in the folder")
         if name in files:
@@ -149,6 +154,7 @@ def _read(z: zipfile.ZipFile) -> Bundle:
         raise BundleError("it has no manifest: it was not made by `yamlboard deploy`")
     check_names(n for n in names if n != MANIFEST)
     manifest = json.loads(_content(z, entries[names.index(MANIFEST)], MAX_MANIFEST))
+    _json(manifest)  # ValueError: a text that is not Unicode, which could be neither written nor shown
     if manifest["format"] != FORMAT:
         raise BundleError(f"its format is {manifest['format']!r}, and this yamlboard reads {FORMAT}: use the same version to "
                           "deploy and to run")

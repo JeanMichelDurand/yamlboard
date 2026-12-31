@@ -43,7 +43,7 @@ def test_what_is_packed_is_read_back():
 
 
 @pytest.mark.parametrize("name", ["../x.yml", "/x.yml", "a/../../x.yml", "a//x.yml", "./x.yml", "a\\x.yml", "C:x.yml", ".env", "a/.git/x",
-                                  "x.yml ", "a./x.yml", "x\n.yml", "a/", "aux?.yml"])
+                                  "x.yml ", "a./x.yml", "x\n.yml", "a/", "aux?.yml", "x" * 300 + ".yml", "é" * 130 + ".yml", "a/" * 3000 + "x.yml", "a/" * 20 + "x.yml"])
 def test_a_path_that_could_leave_the_folder_is_refused(name):
     with pytest.raises(BundleError):
         read(crafted({**FILES, name: b"x"}))
@@ -128,7 +128,8 @@ def test_every_cut_and_every_changed_byte_is_refused_or_harmless():
 
 @pytest.mark.parametrize("manifest", [{"format": 2}, {"commit": "--output=x"}, {"commit": 3}, {"files": None}, {"deployed_at": "x" * 999},
                                       {"history": None}, {"history": {"a": [CHANGED]}}, {"history": {"a": {**HISTORY["sales"], "changes": [{"id": "x"}]}}},
-                                      {"history": {"a": {**HISTORY["sales"], "partial": "no"}}}])
+                                      {"history": {"a": {**HISTORY["sales"], "partial": "no"}}},
+                                      {"history": {"\ud800": HISTORY["sales"]}}, {"yamlboard": "\ud800"}])
 def test_a_manifest_of_another_kind_is_refused(manifest):
     with pytest.raises(BundleError):
         read(crafted(FILES, manifest=manifest))

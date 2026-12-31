@@ -27,13 +27,18 @@ if TYPE_CHECKING:
     from yamlboard.access import Access, Who
 
 FAILED, USAGE, REFUSED = 1, 2, 3
+SHOWN = 10  # names in one line of the log
 COMMITS = 20  # of each report's history
+GIT_TIME = 120  # seconds one Git command may take
 TRIES = 5  # other deployments that may come in between, before this one gives up
 _LFS = b"version https://git-lfs.github.com/spec/"
 _EMAIL = re.compile(r"<?([^\s<>@]+)@[^\s<>@]+>?")
 _PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
-_KEY_FILES = (".p12", ".pfx", ".jks", ".keystore", ".kdbx")
 _SECRET_HEADER = re.compile(r"auth|cookie|token|secret|key|password", re.IGNORECASE)
+_SECRET_NAME = re.compile(r"(^|[_-])key$|webhook$|^sig(nature)?$", re.IGNORECASE)  # beside ``engine.SECRET_KEY``
+_SCHEME = re.compile(r"^\s*(Bearer|Token|Basic|Key|Api-?Key|Bot|SSWS|Splunk|GenieKey)\s+", re.IGNORECASE)  # of an Authorization header
+_QUERY = re.compile(r"[?&]([^=&\s]+)=([^&\s]*)")
+_LOGIN = re.compile(r"://[^\s/@:]*:([^\s/@]+)@")
 
 
 class Stop(Exception):
@@ -48,9 +53,12 @@ class Stop(Exception):
 
 def _git(folder: Path, *args: str, feed: bytes | None = None, ok: Collection[int] = (0,)) -> subprocess.CompletedProcess[bytes]:
     try:
-        done = subprocess.run(["git", "-C", str(folder), *args], input=feed, capture_output=True, check=False)
+        done = subprocess.run(["git", "-C", str(folder), *args], input=feed, capture_output=True, check=False, timeout=GIT_TIME,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})  # a partial clone fetches what it lacks
     except FileNotFoundError:
         raise Stop("git is not installed: the copy is made from a commit") from None
+    except subprocess.TimeoutExpired:
+        raise Stop(f"git {args[0]} did not end within {GIT_TIME} seconds") from None
     if done.returncode not in ok:
         raise Stop(f"git {args[0]}: {done.stderr.decode('utf-8', 'replace').strip() or done.returncode}")
     return done
@@ -61,17 +69,18 @@ def _line(folder: Path, *args: str) -> str:
 
 
 def _files(top: Path, commit: str, prefix: str) -> tuple[dict[str, bytes], list[str]]:
-    """The folder's files in the commit, and the hidden ones left out."""
+    """The folder's files in the commit, and those left out: a board reads neither a hidden file nor one of another kind, and what it does not
+    read may be a password (``prod.env.local``, ``datasources.yml.bak``)."""
     objects, left_out, size = {}, [], 0
     listed = _git(top, "ls-tree", "-r", "-z", "-l", "--full-tree", commit, *(["--", prefix] if prefix else [])).stdout
     for entry in filter(None, listed.split(b"\0")):
         about, _, raw = entry.partition(b"\t")
-        mode, _kind, oid, length = about.split()
+        mode, kind, oid, length = about.split()
         try:
             name = raw.decode("utf-8").removeprefix(prefix)
         except UnicodeDecodeError:
             raise Stop(f"{raw!r}: its name is not UTF-8") from None
-        if bundle.hidden(name):
+        if bundle.hidden(name) or (kind == b"blob" and mode != b"120000" and not _read_by_a_board(name)):
             left_out.append(name)
         elif mode == b"120000":
             raise Stop(f"{name} is a link: put the file itself in the folder", file=prefix + name)
@@ -93,6 +102,22 @@ def _files(top: Path, commit: str, prefix: str) -> tuple[dict[str, bytes], list[
     return files, left_out
 
 
+def _read_by_a_board(name: str) -> bool:
+    from yamlboard import theme
+
+    return name.lower().endswith((".yml", ".yaml", ".sql", ".json", ".jwks", *theme.IMAGES, *theme.FONTS))
+
+
+def _not_in_git(folder: Path) -> list[str]:
+    """The files on the disk that a board would read, and that Git does not have: never added, or ignored."""
+    found = _git(folder, "ls-files", "-z", "--others", "--", ".").stdout.decode("utf-8", "replace").split("\0")
+    return sorted(n for n in found if n and not bundle.hidden(n) and _read_by_a_board(n))
+
+
+def _some(names: list[str]) -> str:
+    return ", ".join(sorted(names)[:SHOWN]) + (f" and {len(names) - SHOWN} more" if len(names) > SHOWN else "")
+
+
 def _histories(folder: Path, reports: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """Each report's last commits, by its id. ``reports``: their files, by id. Only through ``history.of``, which keeps a commit while
     the file held that id: a report made from a restricted one must not bring its messages. Without the rest of the message: the copy
@@ -111,9 +136,12 @@ def _histories(folder: Path, reports: Mapping[str, str]) -> dict[str, dict[str, 
 
 
 def _change(c: Any) -> dict[str, str]:
-    who = _EMAIL.sub(lambda m: m[1], c.who)  # who wrote an address as their name keeps what is before the @
+    def plain(text: str) -> str:  # a commit may hold what is not UTF-8
+        return text.encode("utf-8", "replace").decode()
+
+    who = _EMAIL.sub(lambda m: m[1], plain(c.who))  # who wrote an address as their name keeps what is before the @
     return {"id": c.id, "when": c.when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "who": who[:100],
-            "what": _EMAIL.sub("", c.what).strip()[:200]}
+            "what": _EMAIL.sub("", plain(c.what)).strip()[:200]}
 
 
 # --- passwords ---------------------------------------------------------------------------------------------------------
@@ -123,15 +151,23 @@ def secrets(files: Mapping[str, bytes]) -> list[tuple[str, str]]:
     password in a report's SQL is not found."""
     out = []
     for name, content in files.items():
-        base = name.rpartition("/")[2].lower()
-        if base == "secrets.toml" or base.endswith((".env", *_KEY_FILES)):
-            out.append((name, "a file of secrets"))
-        elif _PRIVATE_KEY.search(content):
+        suffix, base = name.rpartition(".")[2].lower(), name.rpartition("/")[2].lower()
+        if _PRIVATE_KEY.search(content):
             out.append((name, "a private key"))
-        elif re.fullmatch(r"datasources.*\.ya?ml", base):
-            out += [(name, why) for why in _in_datasources(_yaml(content))]
-        elif re.fullmatch(r"channels.*\.ya?ml", base):
-            out += [(name, f"{key} is written in it") for key in _in_channels(_yaml(content))]
+        elif suffix in ("json", "jwks"):
+            out += [(name, why) for why in _in_json(content)]
+        elif suffix in ("yml", "yaml"):
+            data = _yaml(content)
+            named = "datasource" in base  # datasources.yml, or another copy of it
+            if "fields" in data:  # a report: its keys are its columns' names, its words in another language
+                out += [(name, why) for why in _in_addresses(data)]
+                continue
+            found = list(_in_keys(data, top=named))
+            for key, entry in data.items():
+                url = entry.get("url") if isinstance(entry, dict) else entry
+                if isinstance(url, str) and (named or "://" in url):
+                    found += _in_url(url, str(key))
+            out += [(name, why) for why in found or _in_addresses(data)]
     return out
 
 
@@ -144,10 +180,68 @@ def _yaml(content: bytes) -> Mapping[str, Any]:
 
 
 def _written(value: Any) -> bool:
-    """A text of its own, in place of a ``${VAR}``."""
+    """A text of its own, or around a ``${VAR}``: a secret is the variable alone."""
     from yamlboard import refs
 
-    return value not in (None, "") and not refs.REF.fullmatch(str(value).strip())
+    text = "" if value is None or isinstance(value, bool) else str(value).strip()
+    return bool(text) and not refs.REF.fullmatch(text) and not re.fullmatch(r"\$\{\{.*\}\}", text)  # the last: a CI workflow's
+
+
+def _inside(data: Any, path: str = "") -> Iterator[tuple[str, str, str, Any]]:
+    """Every value under ``data`` that is no list and no mapping: where, the key above it, its own, the value."""
+    todo, seen = [(path, "", "", data)], set()
+    while todo:
+        where, above, key, value = todo.pop()
+        if not isinstance(value, dict | list):
+            yield where, above, key, value
+        elif id(value) not in seen:  # a YAML alias may hold itself
+            seen.add(id(value))
+            pairs = value.items() if isinstance(value, dict) else ((key, v) for v in value)
+            todo += [(f"{where}.{k}" if where and isinstance(value, dict) else where or str(k), key if isinstance(value, dict) else above, str(k), v)
+                     for k, v in pairs]
+
+
+def _in_keys(data: Mapping[str, Any], top: bool) -> Iterator[str]:
+    """``top``: the keys of ``data`` itself are names."""
+    from yamlboard.engine import SECRET_KEY
+
+    for where, above, key, value in _inside(data):
+        if ".fields." in where:  # the columns of a request's rows, by name
+            continue
+        if above == "headers":
+            if _SECRET_HEADER.search(key) and _written(_SCHEME.sub("", str(value))):
+                yield f"{where}: write ${{VAR}} alone, or after a word such as Bearer"
+        elif (SECRET_KEY.search(key) or _SECRET_NAME.search(key)) and not (top and where == key) and _written(value):
+            yield f"{where} is written in it"
+        elif isinstance(value, str) and "://" in value and any(
+                (SECRET_KEY.search(m[1]) or _SECRET_NAME.search(m[1])) and _written(m[2]) for m in _QUERY.finditer(value)):
+            yield f"{where}: a key is written in its address"
+
+
+def _in_addresses(data: Any) -> Iterator[str]:
+    """An address anywhere in ``data`` that has a password."""
+    from yamlboard import refs
+
+    for where, _above, _key, value in _inside(data):
+        if isinstance(value, str) and "://" in value:
+            text, back = refs.mask(value)
+            if any(m[1] not in back for m in _LOGIN.finditer(text)):
+                yield f"{where or 'it'}: a password is written in an address"
+
+
+def _in_json(content: bytes) -> Iterator[str]:
+    import json
+
+    from yamlboard.embed_token import _PRIVATE
+
+    try:
+        data = json.loads(content)
+    except (ValueError, RecursionError):  # `validate` says why
+        return
+    keys = data.get("keys") if isinstance(data, dict) else None
+    if any(isinstance(k, dict) and "kty" in k and (_PRIVATE & set(k) or k["kty"] == "oct") for k in (keys if isinstance(keys, list) else [data])):
+        yield "a private or shared key"
+    yield from _in_addresses(data)
 
 
 def _in_url(url: str, name: str) -> Iterator[str]:
@@ -157,41 +251,9 @@ def _in_url(url: str, name: str) -> Iterator[str]:
         return
     try:
         if dev_datasources.without_secrets(url, name)[1]:
-            yield f"datasource {name!r}: a password or a key is written in its URL"
+            yield f"{name}: a password or a key is written in its URL"
     except ValueError as e:
-        yield f"datasource {name!r}: {e}"
-
-
-def _in_datasources(data: Mapping[str, Any]) -> Iterator[str]:
-    from yamlboard import refs
-
-    for name, entry in data.items():
-        if isinstance(entry, str):
-            yield from _in_url(entry, str(name))
-        elif isinstance(entry, dict):
-            if isinstance(entry.get("url"), str):
-                yield from _in_url(entry["url"], str(name))
-            auth = entry.get("auth") if isinstance(entry.get("auth"), dict) else {}
-            for key in ("token", "key", "password", "client_secret"):
-                if _written(auth.get(key)):
-                    yield f"datasource {name!r}: auth.{key} is written in it"
-            for url in (entry.get("api"), auth.get("token_url")):
-                if isinstance(url, str) and re.match(r"\w+://[^/@]*:[^/@]+@", refs.mask(url)[0]) and not re.match(r"\w+://[^/@:]*:\$\{[^}]*\}@", url):
-                    yield f"datasource {name!r}: a password is written in its address"
-            headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else {}
-            yield from (f"datasource {name!r}: the header {key} is written in it" for key, value in headers.items()
-                        if _SECRET_HEADER.search(str(key)) and not refs.REF.search(str(value)))
-
-
-def _in_channels(data: Any, path: str = "") -> Iterator[str]:
-    from yamlboard import refs
-
-    for key, value in data.items():
-        where = f"{path}{key}"
-        if isinstance(value, dict):
-            yield from _in_channels(value, f"{where}.")
-        elif (key == "password" and _written(value)) or (key == "webhook" and value and not refs.REF.search(str(value))):
-            yield where
+        yield f"{name}: {e}"
 
 
 # --- access.yml, from one version to the next ----------------------------------------------------------------------------
@@ -250,11 +312,13 @@ def _make(args: argparse.Namespace) -> tuple[Path, bundle.Bundle, str]:
     commit = _line(folder, "rev-parse", "--verify", "HEAD^{commit}")
     files, left_out = _files(top, commit, prefix)
     if left_out:
-        print(f"left out, as their names start with a dot: {', '.join(sorted(left_out))}")
+        print(f"left out, as a board does not read them: {_some(left_out)}")
     if not files:
         raise Stop(f"{args.reports} has no file in commit {commit[:12]}: commit it first")
     if _git(folder, "status", "--porcelain", "--untracked-files=no", "--", ".").stdout.strip():
         print(f"warn   {args.reports} has changes that are not committed: they are not deployed", file=sys.stderr)
+    if missing := _not_in_git(folder):
+        print(f"warn   not deployed, as Git does not have them (never added, or ignored): {_some(missing)}", file=sys.stderr)
     if found := secrets(files):
         for name, why in found[1:]:
             print(f"error  {name}: {why}", file=sys.stderr)
@@ -319,7 +383,7 @@ def _compare(top: Path, new: bundle.Bundle, there: places.Found | None, replace:
     print(f"commit {old.commit[:12]} of {old.deployed_at} is there now")
     try:
         changes = access_changes(_rules(old.files), _rules(new.files))
-    except ValueError:  # rules this version does not read
+    except (ValueError, yaml.YAMLError):  # rules this version does not read
         changes = ["the rules there now cannot be read by this yamlboard"]
     for change in changes:
         print(f"access.yml: {change}")
@@ -332,8 +396,7 @@ def _deploy(args: argparse.Namespace) -> None:
     except places.Setup as e:
         raise Stop(str(e), USAGE) from None
     if place is None:
-        raise Stop(f"{args.to}: expected {', '.join(places.FORMS.values())}, or the SQLAlchemy address of a database: "
-                   f"{', '.join(places.DATABASES)}", USAGE)
+        raise Stop(f"{places.shown(args.to)}: expected {places.expected()}", USAGE)
     top, made, prefix = _make(args)
     try:
         bundle.pack(made)  # its names and its size, before any of it is written

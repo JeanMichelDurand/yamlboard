@@ -5,6 +5,7 @@ emulator's address. No real S3, Azure or Google Cloud was tried."""
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -105,6 +106,28 @@ def test_of_writers_at_once_one_wins(address):
     with ThreadPoolExecutor(8) as pool:
         won = [w for w in pool.map(write, range(8)) if w]
     assert won == [place.read().content]
+
+
+def test_first_deployments_at_once(address):
+    """In a database, each finds no table and makes it."""
+    together = Barrier(8)
+
+    def write(i):
+        place = open_place(address)
+        together.wait()
+        try:
+            place.read()
+        except Missing:
+            pass
+        try:
+            place.write(b"writer %d" % i, None)
+        except Changed:
+            return None
+        return b"writer %d" % i
+
+    with ThreadPoolExecutor(8) as pool:
+        won = [w for w in pool.map(write, range(8)) if w]
+    assert won == [open_place(address).read().content]
 
 
 def test_a_copy_as_large_as_allowed(address):

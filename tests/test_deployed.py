@@ -1,5 +1,6 @@
 """A board on a deployed copy: which version it shows, when it takes the next one, and when it shows nothing."""
 
+import errno
 import gc
 import logging
 import os
@@ -90,6 +91,27 @@ def test_a_version_that_does_not_load_is_not_taken(started, storage, caplog, con
     storage.content = copy({**RULED, "sales.yml": REPORT.format(id="sales", title="Three")}, "3")
     one.check()
     assert one.current().commit == "3" * 40 and one.up_to_date
+
+
+@pytest.mark.parametrize(("error", "again"), [(OSError(errno.ENAMETOOLONG, "x"), False), (ValueError("x"), False), (RecursionError(), False),
+                                               (OSError(errno.ENOSPC, "x"), True)])
+def test_a_copy_that_cannot_be_written_is_read_again_only_if_that_may_help(started, storage, monkeypatch, caplog, error, again):
+    one, _ = started(RULED)
+    storage.content, reads = copy(RULED, "2"), []
+    unpack, read = bundle.unpack, storage.read
+    monkeypatch.setattr(storage, "read", lambda seen=None: reads.append(found := read(seen)) or found)
+
+    def fails(*_):
+        raise error
+
+    monkeypatch.setattr(bundle, "unpack", fails)
+    for _ in range(3):
+        one.check()
+    assert [r is not None for r in reads] == [True, again, again] and one.current().commit == "1" * 40 and not one.up_to_date
+    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
+    monkeypatch.setattr(bundle, "unpack", unpack)
+    one.check()
+    assert one.up_to_date is again  # the disk has room again
 
 
 def test_going_back_to_the_version_shown_after_a_wrong_one(started, storage):
@@ -312,6 +334,37 @@ def test_reports_and_rights_change_together(board, storage):
     board.who["email"] = "ben@example.com"
     ben.run()
     assert (offered(ana), offered(ben)) == (["Sales one"], ["Salaries", "Sales one"])
+
+
+def test_a_reader_taken_out_of_the_rules_sees_nothing_more(board, storage):
+    """Signed in, with a page open: the next click."""
+    one = board(RULED)
+    ana, ben = board.page("ana@example.com"), board.page("ben@example.com")
+    assert offered(ana) == ["Pay", "Sales one"]
+    storage.content = copy({**RULED, "access.yml": (RULES % "ben@example.com").replace("[ana@example.com, ben", "[ben")}, "2")
+    one.check()
+    board.who["email"] = "ana@example.com"
+    ana.run()
+    assert not ana.exception and offered(ana) == [] and "Sales one" not in str(ana.main) + str(ana.sidebar)
+    board.who["email"] = "ben@example.com"
+    ben.run()
+    assert offered(ben) == ["Pay", "Sales one"]
+
+
+def test_two_boards_on_one_copy(storage, tmp_path):
+    """Each takes the version when it looks, whole, and neither goes back."""
+    storage.content = copy(RULED)
+    boards = []
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        boards.append(Follower(lambda: storage, deployed.take(storage.content, tmp_path / name)))
+    for n in "234":
+        storage.content = copy({**RULED, "access.yml": RULES % f"ana{n}@example.com"}, n)
+        for i, one in enumerate(boards):
+            before = [b.current().commit[0] for b in boards]
+            one.check()
+            assert [b.current().commit[0] for b in boards] == [n if j <= i else c for j, c in enumerate(before)]
+            assert f"ana{n}@" in (one.current().folder / "access.yml").read_text()
 
 
 def test_a_part_that_reruns_alone_leaves_the_old_version(board, storage, rerun_fragment):

@@ -34,7 +34,8 @@ A zip. Each file has its path in the reports folder, and `.yamlboard/manifest.js
 | `files` | Each path and its SHA-256 |
 | `history` | For each report, by its id, its last 20 commits: id, date, author's name, first line of the message, and whether older ones are missing. Not the rest of the message: the copy leaves the repository's own access rules, so it carries the least. From `history.of`, which keeps a commit only while the file held that id: a report made from a restricted one does not bring its messages. The board finds it with `bundle.history_in` |
 
-- Hidden files and folders are left out: the board reads none. The command names those it leaves out.
+- Only the kinds of file a board reads go in: YAML, SQL, JSON, and a theme's images and fonts. The others are left out, as hidden files
+  are, and named. A list of what is wanted holds better than a list of the names a password file may have.
 - Links, submodules and Git LFS pointers are refused, since they are not the file itself. So are two paths that differ only by case.
 - 20 MB at most, unpacked. The example folders are 21 to 134 KB, 11 to 56 KB zipped (measured, 2 to 42 files).
 

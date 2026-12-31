@@ -20,7 +20,10 @@ from yamlboard import refs
 from yamlboard.bundle import MAX_ZIP
 
 DATABASES = ("postgresql", "mysql", "mariadb", "oracle", "mssql")
-_ADDRESS = re.compile(rf"(s3|azure|gs|(?:{'|'.join(DATABASES)})(?:\+\w+)?)://")
+_ADDRESS = re.compile(rf"(s3|azure|gs|postgres|(?:{'|'.join(DATABASES)})(?:\+\w+)?)://")
+# An address without a driver, as a host hands it out: the driver yamlboard's extra installs, not SQLAlchemy's default.
+_DRIVERS = {"postgres": "postgresql+psycopg", "postgresql": "postgresql+psycopg", "mysql": "mysql+pymysql", "mariadb": "mariadb+pymysql",
+            "oracle": "oracle+oracledb"}
 CONNECT, ANSWER = 5, 20  # seconds: a board asks twice a minute, and goes on with the version it has meanwhile
 TABLE = "yamlboard_deployed"
 EXTRAS = {"boto3": "s3", "azure": "azure", "google": "gcs"}  # the module that is missing -> what installs it
@@ -78,28 +81,57 @@ def is_address(text: str | None) -> bool:
     return bool(text and _ADDRESS.match(text))
 
 
+def typed_as_one(text: str) -> bool:
+    """Meant as an address, right or wrong: ``USER:PASSWORD@HOST``, or a slash forgotten, too."""
+    return "://" in text or bool(re.search(r":.*@", text, re.DOTALL))
+
+
+def shown(text: str) -> str:
+    """What a user gave as an address or a folder, for a message: without its user, password and options when it has a ``://``, of
+    whatever kind. Where they end is not always clear in an address typed by hand: then nothing but its start is shown."""
+    if "://" not in text:
+        return "***" if typed_as_one(text) else text
+    scheme, _, rest = text.partition("://")
+    if not re.fullmatch(r"[A-Za-z][\w+.-]*", scheme):
+        return "***"
+    where = re.split(r"[?#;]", rest, maxsplit=1)[0]
+    _login, at, place = where.rpartition("@")
+    if "@" in rest[len(where):] or (":" in place and not at):  # the password has a `?` or a `#`; or it may be KEY:PASSWORD
+        return f"{scheme}://***"
+    return f"{scheme}://{'***@' if at else ''}{place}"
+
+
+def expected() -> str:
+    return f"{', '.join(FORMS.values())}, or the SQLAlchemy address of a database: {', '.join(DATABASES)}"
+
+
 def open_place(address: str) -> Place:
     """``Setup``: the address cannot be used as it is. Its ``${VAR}`` are read here."""
-    scheme = address.partition("://")[0]
-    if scheme.partition("+")[0] in DATABASES:
-        return Table(address)
+    scheme, _, rest = address.partition("://")
+    name = shown(address)
+    if scheme == "postgres" or scheme.partition("+")[0] in DATABASES:
+        return Table(f"{_DRIVERS.get(scheme, scheme)}://{rest}")
     try:
-        url = urlsplit(refs.expand(address))
+        full = refs.expand(address)
     except ValueError as e:
-        raise Setup(f"{address}: {e}") from None
-    name = url.path.lstrip("/")
-    if url.query or url.fragment or url.username or not url.netloc or not name or name.endswith("/"):
-        raise Setup(f"{address}: expected {FORMS[scheme]}")
+        raise Setup(f"{name}: {e}") from None
+    try:
+        url = urlsplit(full)
+    except ValueError:  # its text quotes the address
+        raise Setup(f"{name}: expected {FORMS[scheme]}") from None
+    path = url.path.lstrip("/")
+    if url.query or url.fragment or re.search("[@:]", url.netloc) or not url.netloc or not path or path.endswith("/"):
+        raise Setup(f"{name}: expected {FORMS[scheme]}, without a user or a password")
     try:
         if scheme == "azure":
-            container, _, blob = name.partition("/")
+            container, _, blob = path.partition("/")
             if not blob:
-                raise Setup(f"{address}: expected {FORMS[scheme]}")
-            return Azure(address, url.netloc, container, blob)
-        return {"s3": S3, "gs": Google}[scheme](address, url.netloc, name)
+                raise Setup(f"{name}: expected {FORMS[scheme]}")
+            return Azure(name, url.netloc, container, blob)
+        return {"s3": S3, "gs": Google}[scheme](name, url.netloc, path)
     except ImportError as e:
         extra = EXTRAS.get((e.name or "").partition(".")[0], scheme)
-        raise Setup(f"{address} needs a library that is not installed: pip install \"yamlboard[{extra}]\"") from None
+        raise Setup(f"{name} needs a library that is not installed: pip install \"yamlboard[{extra}]\"") from None
 
 
 FORMS = {"s3": "s3://BUCKET/NAME", "azure": "azure://ACCOUNT/CONTAINER/NAME", "gs": "gs://BUCKET/NAME"}
@@ -113,17 +145,19 @@ def _by_status(status: int | None, said: str) -> PlaceError:
 
 
 class S3:
-    def __init__(self, address: str, bucket: str, key: str):
+    def __init__(self, shown: str, bucket: str, key: str):
         import boto3
         from botocore.config import Config
         from botocore.exceptions import BotoCoreError
 
-        self.shown, self._at = address, {"Bucket": bucket, "Key": key}
+        self.shown, self._at = shown, {"Bucket": bucket, "Key": key}
         try:
             self._client = boto3.client("s3", config=Config(connect_timeout=CONNECT, read_timeout=ANSWER,
                                                             retries={"mode": "standard", "total_max_attempts": 2}))
-        except (BotoCoreError, ValueError) as e:
-            raise Setup(f"{address}: {e}") from None
+        except BotoCoreError as e:
+            raise Setup(f"{shown}: {e}") from None
+        except ValueError:  # its text quotes AWS_ENDPOINT_URL
+            raise Setup(f"{shown}: AWS_ENDPOINT_URL is not an address") from None
 
     @contextmanager
     def _asking(self) -> Iterator[None]:
@@ -164,12 +198,12 @@ class S3:
 
 
 class Azure:
-    def __init__(self, address: str, account: str, container: str, blob: str):
+    def __init__(self, shown: str, account: str, container: str, blob: str):
         import os
 
         from azure.storage.blob import BlobServiceClient
 
-        self.shown = address
+        self.shown = shown
         limits = {"connection_timeout": CONNECT, "read_timeout": ANSWER, "retry_total": 1}
         if given := os.environ.get("AZURE_STORAGE_CONNECTION_STRING"):
             try:
@@ -177,7 +211,7 @@ class Azure:
             except ValueError:
                 raise Setup("AZURE_STORAGE_CONNECTION_STRING is not a connection string") from None
             if service.account_name != account:  # the copy of another account, silently
-                raise Setup(f"{address}: AZURE_STORAGE_CONNECTION_STRING is for the account {service.account_name!r}")
+                raise Setup(f"{shown}: AZURE_STORAGE_CONNECTION_STRING is for the account {service.account_name!r}")
         else:
             from azure.identity import DefaultAzureCredential
 
@@ -227,19 +261,19 @@ class Azure:
 
 
 class Google:
-    def __init__(self, address: str, bucket: str, name: str):
+    def __init__(self, shown: str, bucket: str, name: str):
         import os
 
         from google.auth.credentials import AnonymousCredentials
         from google.auth.exceptions import GoogleAuthError
         from google.cloud import storage
 
-        self.shown, self._name = address, name
+        self.shown, self._name = shown, name
         emulated = {"credentials": AnonymousCredentials(), "project": "local"} if os.environ.get("STORAGE_EMULATOR_HOST") else {}
         try:
             self._bucket = storage.Client(**emulated).bucket(bucket)
         except (GoogleAuthError, OSError) as e:
-            raise Setup(f"{address}: no Google Cloud account to sign in with ({type(e).__name__})") from None
+            raise Setup(f"{shown}: no Google Cloud account to sign in with ({type(e).__name__})") from None
 
     @contextmanager
     def _asking(self) -> Iterator[None]:
@@ -305,9 +339,9 @@ class Table:
         import sqlalchemy as sa
         from sqlalchemy.dialects import mysql
 
-        from yamlboard.engine import LimitedUrl, engine_for, shown_url
+        from yamlboard.engine import LimitedUrl, engine_for
 
-        self.shown = shown_url(address)
+        self.shown = shown(address)
         try:
             self._engine = engine_for(LimitedUrl(_limited(address), ANSWER))
         except ImportError as e:
@@ -331,6 +365,8 @@ class Table:
             raise _by_database(e, self.shown) from None
         except (SQLAlchemyError, OSError) as e:
             raise Unreachable(f"{self.shown}: {type(e).__name__}") from None
+        except (TypeError, ValueError) as e:
+            raise Setup(f"{self.shown}: the driver does not take an option of the address ({type(e).__name__})") from None
 
     def _exists(self) -> bool:
         import sqlalchemy as sa
@@ -339,19 +375,22 @@ class Table:
             return sa.inspect(con).has_table(TABLE)
 
     def read(self, seen: str | None = None) -> Found | None:
-        import sqlalchemy as sa
-
-        t = self._table
         try:
-            with self._asking() as con:
-                now = con.execute(sa.select(t.c.revision).where(t.c.id == 1)).scalar()
-                if now is not None and now == seen:
-                    return None
-                row = None if now is None else con.execute(sa.select(t.c.revision, t.c.content).where(t.c.id == 1)).one_or_none()
+            return self._read(seen)
         except Unreachable:  # each database has its own word for a table that is not there
             if not self._exists():
                 raise Missing(f"{self.shown}: no table {TABLE}") from None
-            raise
+        return self._read(seen)  # another deployment may have made it in between
+
+    def _read(self, seen: str | None) -> Found | None:
+        import sqlalchemy as sa
+
+        t = self._table
+        with self._asking() as con:
+            now = con.execute(sa.select(t.c.revision).where(t.c.id == 1)).scalar()
+            if now is not None and now == seen:
+                return None
+            row = None if now is None else con.execute(sa.select(t.c.revision, t.c.content).where(t.c.id == 1)).one_or_none()
         if row is None:
             raise Missing(f"{self.shown}: {TABLE} is empty")
         return Found(bytes(row.content), row.revision)
@@ -361,8 +400,12 @@ class Table:
         self._room_for(content)
         if seen is None:
             if not self._exists():
-                with self._asking() as con:
-                    t.create(con)
+                try:
+                    with self._asking() as con:
+                        t.create(con)
+                except PlaceError:
+                    if not self._exists():  # else another deployment has just made it
+                        raise
             with self._asking() as con:  # another deployment that made the row first: ``Changed``
                 con.execute(t.insert().values(id=1, revision=revision, content=content))
             return

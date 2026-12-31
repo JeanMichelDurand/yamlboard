@@ -34,6 +34,8 @@ Git stays the only source. Nobody edits the copy: the next deployment replaces i
   their usual variables. For a server that speaks S3, set `AWS_ENDPOINT_URL`.
 - In single quotes, the shell leaves `${PASSWORD}` as it is, and yamlboard reads the variable. The password then
   stays out of the process list.
+- The address a host gives you, `postgres://…` or `mysql://…` without a driver, works as it is: yamlboard takes the driver in the table.
+  An address of another kind is an error, exit code 2. Messages show an address without its user, password and options.
 
 What was tried: PostgreSQL 16 and MariaDB for real, and S3, Azure and Google Cloud on emulators (moto, Azurite,
 fake-gcs-server). The real three were not tried, nor SQL Server, nor Oracle 19c. The automatic tests run on Oracle 18c and 23ai, and on
@@ -120,9 +122,12 @@ Protect the variables that hold the account, so that only the main branch gets t
 ## What the command does
 
 1. It takes the files **of the last commit**, not those on the disk. A file the job made, or a password it wrote into
-   `datasources.yml`, is not in the copy. Hidden files are left out, and named. A link, a submodule or a Git LFS pointer is refused.
-2. It looks for passwords, and stops if it finds one: written in `datasources.yml` or `channels.yml` in place of `${VAR}` or
-   `${file:…}`, a private key, `secrets.toml`, a `.env` file. This catches accidents. It does not find a password in a report's SQL.
+   `datasources.yml`, is not in the copy. It takes the kinds of file a board reads: `.yml`, `.yaml`, `.sql`, `.json`, `.jwks`, and the images and
+   fonts of a theme. The others, and hidden files, are left out, and named. A link, a submodule or a Git LFS pointer is refused.
+   The command warns about a change you have not committed, and about a file a board would read that Git does not have: never added, or ignored.
+2. It looks for passwords, and stops if it finds one: a password, a token or a key in a YAML file, a password in an address, a private key.
+   Write `${VAR}` or `${file:…}` alone in its place. Text around it is refused, except a word such as `Bearer` in a header. This catches
+   accidents. It does not find a password in a report's SQL.
 3. It runs [`yamlboard validate`](ci.md). One error, and nothing is deployed: the board keeps the version it has.
 4. It compares commits. The one that is deployed must be in the history of the new one, so an old job that runs again does not
    bring old rights back.
@@ -138,7 +143,7 @@ Protect the variables that hold the account, so that only the main branch gets t
 `--dry-run` does all but the writing. `--strict` is `validate`'s. `--datasources FILE` checks the reports with another file, which is
 not copied: give it to the board too.
 
-The files may take 20 MB in all. MySQL and MariaDB refuse a statement larger than their `max_allowed_packet` (16 MB by default in
+The files may take 20 MB in all, and a path 500 bytes. A Git command that takes more than two minutes is stopped, and nothing is deployed. MySQL and MariaDB refuse a statement larger than their `max_allowed_packet` (16 MB by default in
 MariaDB): the command says so before it writes.
 
 ### Go back

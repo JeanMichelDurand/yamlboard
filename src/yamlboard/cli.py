@@ -19,7 +19,7 @@ import time
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from yamlboard import (
     __version__,
@@ -1102,6 +1102,28 @@ def _proposals(args: argparse.Namespace) -> str | None:
     return target.dumps()
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        """Its message quotes what was typed: an address may hold a password, and a space."""
+        super().error(re.sub(r"\S*(://|:\S.*@).*", "***", message, flags=re.DOTALL))
+
+
+def _wrong_address(args: argparse.Namespace) -> str | None:
+    """Why an argument is no folder or file but an address this command does not read. A board must not start on it: it would be
+    empty, and open to all."""
+    for option in ("datasources", "channels", "theme"):
+        if places.typed_as_one(given := getattr(args, option, None) or "") and not Path(given).exists():
+            return f"--{option} {places.shown(given)}: expected a file, not an address"
+    if args.command in ("sql", "export") and places.typed_as_one(given := args.report or "") and not Path(given).exists():
+        return f"{places.shown(given)}: expected a report, not an address"
+    given = getattr(args, "reports", None) or ""
+    if not places.typed_as_one(given) or Path(given).exists() or (places.is_address(given) and args.command in ("run", "alert", "export", "send")):
+        return None
+    return f"{places.shown(given)}: expected " + (
+        f"a folder, or the address of a deployed copy: {places.expected()}" if args.command in ("run", "alert", "export", "send")
+        else f"a folder: `yamlboard {args.command}` does not read an address")
+
+
 @contextlib.contextmanager
 def _copied(args: argparse.Namespace) -> Iterator[int]:
     """``args.reports`` as a folder, when it is the address of a deployed copy: unpacked for as long as the block runs, and
@@ -1619,7 +1641,7 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str]) -> int:
     if FROZEN and not argv:  # double-clicked: the board, empty, in the browser; a folder is imported from it
         argv = ["run"]
-    parser = argparse.ArgumentParser(prog="yamlboard", description="Serve SQL reports written in YAML. `yamlboard COMMAND --help` tells the options of a command.")
+    parser = _Parser(prog="yamlboard", description="Serve SQL reports written in YAML. `yamlboard COMMAND --help` tells the options of a command.")
     parser.add_argument("--version", action="version", version=f"yamlboard {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1937,6 +1959,10 @@ def _main(argv: list[str]) -> int:
         return code
     if args.command == "run":
         _option_value_back(argv, args, extra)
+    if why := _wrong_address(args):
+        _problems([(None, why)], [], getattr(args, "format", ""))
+        return 2
+    if args.command == "run":
         return _run(args, extra)
     if args.command == "dev":
         return _dev(args, extra)

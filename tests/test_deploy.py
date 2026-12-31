@@ -145,14 +145,14 @@ def deployed(storage):
 
 def test_the_folder_of_the_commit_is_deployed_whole(repo, storage, capsys):
     commit = repo.commit_files("Second", {"team/costs.yml": REPORT.format(id="costs", title="Costs"), "dashboards/a.json": "{}",
-                                          ".hidden": "x", "logo.png": b"\x89PNG\r\n\0"})
+                                          ".hidden": "x", "README.md": "x", "logo.png": b"\x89PNG\r\n\0"})
     assert run(repo) == 0
     there = deployed(storage)
     assert (there.commit, there.sign_in) == (commit, True)
     assert set(there.files) == {"access.yml", "datasources.yml", "sales.yml", "team/costs.yml", "dashboards/a.json", "logo.png"}
     assert there.files["logo.png"] == b"\x89PNG\r\n\0"
     said = capsys.readouterr().out
-    assert "left out, as their names start with a dot: .hidden" in said and f"deployed: commit {commit[:12]}, 6 files" in said
+    assert "left out, as a board does not read them: .hidden, README.md\n" in said and f"deployed: commit {commit[:12]}, 6 files" in said
     assert run(repo) == 0
     assert "is deployed already" in capsys.readouterr().out and storage.writes == 1
 
@@ -163,8 +163,37 @@ def test_what_the_job_wrote_on_the_disk_is_not_in_the_copy(repo, storage, capsys
     (repo.reports / "new.yml").write_text("not a report")
     assert run(repo) == 0
     assert deployed(storage).files["datasources.yml"].decode() == DATASOURCES
-    assert "changes that are not committed" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert "changes that are not committed" in said and "never added, or ignored): new.yml\n" in said
     assert b"hunter2" not in storage.content
+
+
+def test_a_report_git_does_not_have_is_named(repo, storage, capsys):
+    """Even when there is nothing else to deploy: the job would end green without it."""
+    repo.commit_files("Ignore", {".gitignore": "costs.yml\n"})
+    run(repo)
+    (repo.reports / "costs.yml").write_text(REPORT.format(id="costs", title="Costs"))
+    (repo.reports / "notes.txt").write_text("x")
+    capsys.readouterr()
+    assert run(repo) == 0
+    said = capsys.readouterr()
+    assert "is deployed already" in said.out and "(never added, or ignored): costs.yml\n" in said.err
+
+
+@pytest.mark.parametrize("name", ["prod.env", "prod.env.local", "pgpass", "pgpass.conf", "datasources.yml.bak", "datasources.yml~", "config.toml",
+                                  "secrets.toml", "store.p12", "key.txt", "dump.csv"])
+def test_a_file_no_board_reads_is_not_in_the_copy(repo, storage, capsys, name):
+    repo.commit_files("More", {f"team/{name}": "hunter2"})
+    assert run(repo) == 0 and f"do not read them: team/{name}\n".replace("do not", "does not") in capsys.readouterr().out
+    assert set(deployed(storage).files) == {"access.yml", "datasources.yml", "sales.yml"}
+
+
+def test_git_that_does_not_end_is_stopped(repo, storage, monkeypatch, capsys):
+    def slow(args, *, timeout, **_):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(deploy.subprocess, "run", slow)
+    assert main(["deploy", str(repo.reports), TO]) == 1 and "did not end within" in capsys.readouterr().err
 
 
 def test_a_repository_that_is_the_reports_folder(tmp_path, storage, commits):
@@ -285,6 +314,16 @@ def test_a_copy_that_cannot_be_read_is_replaced_only_when_asked(repo, storage):
     assert run(repo, "--replace") == 0 and deployed(storage).sign_in
 
 
+@pytest.mark.parametrize("rules", ["providers: [google", "- a", "providers: 3", b"\xff"])
+def test_a_copy_whose_rules_cannot_be_read_is_repaired(repo, storage, capsys, rules):
+    """Whoever put it there: the command does not."""
+    there = {"access.yml": rules if isinstance(rules, bytes) else rules.encode(), "sales.yml": b"id: sales\n"}
+    storage.content = bundle.pack(bundle.Bundle("a" * 40, "x", "1", True, there))
+    assert run(repo) == 3 and run(repo, "--replace") == 0
+    assert "the rules there now cannot be read by this yamlboard" in capsys.readouterr().out
+    assert deployed(storage).files["access.yml"].decode() == ACCESS
+
+
 def test_rules_lost_by_mistake_stop_the_deployment(repo, storage, capsys):
     run(repo)
     before = storage.content
@@ -324,7 +363,7 @@ def test_links_submodules_and_lfs_pointers_are_refused(repo, storage, capsys):
 
 def test_a_folder_that_is_too_large(repo, storage, monkeypatch, capsys):
     monkeypatch.setattr(bundle, "MAX_BYTES", 1000)
-    repo.commit_files("Big", {"big.csv": "0" * 2000})
+    repo.commit_files("Big", {"big.json": "0" * 2000})
     assert run(repo) == 1 and "at most" in capsys.readouterr().err
 
 
@@ -342,8 +381,19 @@ def test_a_folder_that_is_too_large(repo, storage, monkeypatch, capsys):
     ("datasources.yml", "d: {api: 'https://x.example', headers: {X-Api-Key: hunter2}}"),
     ("channels.yml", "ops: {type: slack, webhook: 'https://hooks.example/hunter2'}"),
     ("channels.yml", "channels: {ops: {type: email, password: hunter2}}"),
-    (".streamlit/../secrets.toml", "hunter2"), ("prod.env", "hunter2"), ("key.txt", "-----BEGIN RSA PRIVATE KEY-----\nhunter2"),
-    ("google.json", '{"private_key": "-----BEGIN PRIVATE KEY-----\\nhunter2"}'), ("store.p12", "hunter2"),
+    ("prod-datasources.yml", 'default: "postgresql+psycopg://yb:hunter2@db/yb"'),
+    ("connections.yml", 'prod: "postgresql+psycopg://yb:hunter2@db/yb"'),
+    ("snippets/x.yml", "a: [{b: 'https://yb:hunter2@db.example/x'}]"),
+    ("datasources.yml", 'default: "postgresql+psycopg://yb:hunter2${X}@db/yb"'),
+    ("datasources.yml", "d: {api: 'https://x.example', headers: {Authorization: 'Bearer hunter2${X}'}}"),
+    ("datasources.yml", "d: {api: 'https://x.example', headers: {Authorization: 'hunter2 ${X}'}}"),
+    ("datasources.yml", "d: {api: 'https://x.example', auth: {type: bearer, token: 'hunter2${X}'}}"),
+    ("datasources.yml", "d: {api: 'https://x.example?api_key=hunter2'}"),
+    ("channels.yml", "channels: {ops: {type: slack, webhook: 'https://hooks.example/hunter2/${B}'}}"),
+    ("access.yml", ACCESS + "embed: [{issuer: a, secret: hunter2}]\n"),
+    ("portal.json", '{"keys": [{"kid": "a", "kty": "EC", "d": "hunter2"}]}'), ("portal.jwks", '{"kty": "oct", "k": "hunter2"}'),
+    ("query.sql", "-- -----BEGIN RSA PRIVATE KEY-----\nhunter2"),
+    ("google.json", '{"private_key": "-----BEGIN PRIVATE KEY-----\\nhunter2"}')
 ])
 def test_a_secret_is_refused_and_never_quoted(repo, storage, capsys, name, text):
     repo.commit_files("Secret", {name: text})
@@ -356,10 +406,16 @@ def test_a_secret_is_refused_and_never_quoted(repo, storage, capsys, name, text)
     'd: "postgresql+psycopg://yb:${PG_PASSWORD}@db/yb"', 'd: "postgresql+psycopg://yb:${file:/run/secrets/pg}@db/yb"', 'd: "${WHOLE_URL}"',
     'd: "postgresql+psycopg://yb@db/yb?sslmode=require"', 'd: "duckdb:///data.duckdb"', DATASOURCES,
     "d: {api: 'https://x.example', auth: {type: bearer, token: '${TOKEN}'}, headers: {Accept: application/json, Authorization: 'Token ${T}'}}",
-    "d: {api: 'https://yb:${PW}@x.example'}",
+    "d: {api: 'https://yb:${PW}@x.example'}", "token: 'duckdb:///x.duckdb'", "d: {api: 'https://x.example?api_key=${K}'}",
+    "d: {api: 'https://yb:${file:/run/secrets/pw}@x.example', headers: {Authorization: 'Bearer ${T}'}}", "a: &a [*a]",
 ])
 def test_a_variable_is_no_secret(text):
     assert deploy.secrets({"datasources.yml": text.encode()}) == []
+
+
+def test_a_reports_own_words_are_no_secret():
+    report = "id: a\nfields: [{name: token}]\ntranslations: {fr: {Password: Mot de passe}}\n"
+    assert deploy.secrets({"a.yml": report.encode(), "datasource_usage.yml": report.encode(), "dashboards/a.json": b'{"token": "x", "a": ["b"]}', "bad.json": b"{"}) == []
 
 
 def test_the_examples_hold_no_secret():

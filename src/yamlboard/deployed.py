@@ -8,6 +8,7 @@ the board may not vouch for it any more. No Streamlit here: ``board.settle`` kee
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import logging
 import os
@@ -86,6 +87,14 @@ def take(content: bytes, root: Path, datasources: str | Path | None = None, rule
         bundle.unpack(found, folder)
         if wrong := problems(folder, datasources):
             raise CopyError(f"commit {found.commit[:12]} does not load here ({len(wrong)} problem(s)): {wrong[0]}")
+    except (ValueError, RecursionError) as e:  # what it holds: the same at the next look
+        shutil.rmtree(folder, ignore_errors=True)
+        raise CopyError(f"commit {found.commit[:12]} does not load here ({type(e).__name__})") from None
+    except OSError as e:
+        shutil.rmtree(folder, ignore_errors=True)
+        if e.errno not in (errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ):  # the disk: another time may do
+            raise
+        raise CopyError(f"commit {found.commit[:12]} has a file this system cannot write") from None
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -272,8 +281,9 @@ def known() -> Follower | None:
 
 
 def name() -> str:
-    """What a browser keeps this board's settings under: the same for each version, and it does not tell the address."""
-    return "copy:" + hashlib.sha256(os.environ[ADDRESS_VAR].encode()).hexdigest()[:16]
+    """What a browser keeps this board's settings under: the same for each version, and it does not tell the address, nor
+    anything made from its password."""
+    return "copy:" + hashlib.sha256(places.shown(os.environ[ADDRESS_VAR]).encode()).hexdigest()[:16]
 
 
 @contextlib.contextmanager
