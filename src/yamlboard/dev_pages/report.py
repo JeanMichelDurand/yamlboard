@@ -36,9 +36,7 @@ def save_file(rid: str) -> None:
         try:
             text = add_connection(path, text, new, notes)
         except (OSError, ValueError) as e:
-            why = ("the file is not valid YAML" if isinstance(e.__cause__, yaml.YAMLError)  # which quotes its lines
-                   else dev_state.error_text(e))
-            notes.append(("warning", f"The connection was not added to `datasources.yml`: {why}"))
+            notes.append(("warning", f"The connection was not added to `datasources.yml`: {dev_datasources.unreadable(e)}"))
     try:
         path.write_text(text, encoding="utf-8")
     except OSError as e:

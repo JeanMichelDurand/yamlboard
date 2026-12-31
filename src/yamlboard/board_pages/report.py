@@ -9,6 +9,7 @@ import streamlit as st
 
 from yamlboard import (
     board,
+    datasource_form,
     deployed,
     drafts,
     editing,
@@ -60,6 +61,7 @@ if (meant := st.query_params.get(url_state.OPEN)) is not None:
 # Each report as its reader left it, in the board's storage or in this browser: read before anything is drawn.
 report_state.start(ws.reports, folder_name())
 
+report_editor.sync_unsaved()
 report_editor.after_save(ws.reports)
 
 with st.sidebar:
@@ -71,8 +73,10 @@ with st.sidebar:
     folder = reports_dir()
     if editing.enabled():
         report_editor.new_button(st.container())
+        datasource_form.button(st.container())
     if not reports:
         report_editor.dialog(ws, None)
+        datasource_form.show()
         st.info(tr("No report to show.") if deployed.on()
                 else tr("No report to show in `{folder}`.", folder=folder) if folder is not None
                 else tr("Import a folder of reports to start.") if board.can_import()
@@ -103,6 +107,7 @@ with st.sidebar:
 def _buttons(slot: Any) -> None:
     if editing.enabled():
         report_editor.edit_button(slot, report)
+        report_editor.opening_button(slot, report)
     elif propose_dialog.enabled():
         report_editor.propose_button(slot, report)
     if history_dialog.offered():
@@ -114,6 +119,7 @@ def _buttons(slot: Any) -> None:
 
 st.set_page_config(page_title=f"{report.title} · {theme.current().title}")
 report_editor.dialog(ws, report)  # before the report, which stops the page where it cannot be shown
+datasource_form.show()
 with report_state.kept(report):
     report_view.show(report, ws.url(report), ws.reports, advanced,
                      replace(board.SOURCE, drawn=report_state.drawn, forget=report_state.forget), actions=_buttons,

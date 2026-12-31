@@ -23,6 +23,9 @@ A local web page in three tabs, on a database (`--url`) or a file (`--file`).
 
 *Save* makes the folder of the file when it is not there, inside the directory the app was started in only.
 
+*Fill in the fields*, in the sidebar, asks for a database's fields instead of its URL, tests the connection and adds it to
+`datasources.yml`: see [Add a datasource](../how-to/add-a-datasource.md).
+
 *Save* also puts the page's connection in `datasources.yml`, so `yamlboard run` finds it: the file given by
 `--datasources`, else the nearest one in the report's folder or above, else a new one beside the report.
 

@@ -20,7 +20,7 @@ import duckdb
 import yaml
 from sqlalchemy import make_url
 
-from yamlboard import refs
+from yamlboard import refs, yaml_text
 from yamlboard.discover import _UNQUOTES_DATABASE, _sqlite_url
 from yamlboard.engine import (
     _ENV,
@@ -29,6 +29,7 @@ from yamlboard.engine import (
     _misread_password,
     _placeholders,
     _restore,
+    error_text,
     expand_env,
     read_datasources,
 )
@@ -264,20 +265,35 @@ def plan(path: Path, name: str, url: str, report: Path | None = None) -> Change:
     return Change(path, name, line, variables)
 
 
-def add(change: Change) -> None:
-    """Write the line at the end of the file, the rest of it untouched. ``ValueError``: the file is written in a way
-    that takes no such line (``{a: b}`` on one line)."""
-    if change.line is None:
-        return
-    old = change.path.read_bytes().decode("utf-8") if change.path.exists() else ""
+def unreadable(error: Exception) -> str:
+    """Why ``plan`` or ``add`` refused, to show: of a YAML error, the reason and the line (``yaml_text``), never PyYAML's own,
+    which quotes the file and so a password."""
+    why = error.__cause__
+    if isinstance(why, yaml.YAMLError):
+        return f"it is not valid YAML: {why}" if isinstance(why, yaml_text.BadYaml) else "it is not valid YAML"
+    return error_text(error)
+
+
+def appended(old: str, line: str) -> str:
+    """What to add at the end of the file that holds ``old`` for it to have ``line``. ``ValueError``: the file is written
+    in a way that takes no such line (``{a: b}`` on one line)."""
     newline = "\r\n" if "\r\n" in old else "\n"
-    text = (newline if old and not old.endswith("\n") else "") + change.line.replace("\n", newline)
+    text = (newline if old and not old.endswith("\n") else "") + line.replace("\n", newline)
     try:
         before, after = yaml.safe_load(old) or {}, yaml.safe_load(old + text)
     except yaml.YAMLError:
         before = after = None
-    if not isinstance(after, dict) or after != before | yaml.safe_load(change.line):
+    if not isinstance(after, dict) or after != before | yaml.safe_load(line):
         raise ValueError("a line cannot be added at its end")
+    return text
+
+
+def add(change: Change) -> None:
+    """Write the line at the end of the file, the rest of it untouched. ``ValueError``: see ``appended``."""
+    if change.line is None:
+        return
+    old = change.path.read_bytes().decode("utf-8") if change.path.exists() else ""
+    text = appended(old, change.line)
     with change.path.open("ab") as f:
         f.write(text.encode("utf-8"))
 

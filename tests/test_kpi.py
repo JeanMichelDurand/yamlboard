@@ -266,7 +266,7 @@ def test_the_board(folder):
     assert average.proto.color != count.proto.color  # good: down, and none
     said = [c.value for c in at.caption]
     assert "Before: 17.50" in said and any("compared with 2026-02-01 to 2026-02-28" in c for c in said)
-    assert not [s for s in at.selectbox if s.label in ("Group rows by", "Split columns by")]
+    assert not [s for s in at.selectbox if s.label in ("Group by", "Split by")]
 
 
 def test_a_dashboard(folder):

@@ -10,7 +10,7 @@ export YAMLBOARD_PROPOSE_TOKEN=...
 yamlboard run reports --propose https://github.com/acme/bi --propose-folder reports
 ```
 
-*Propose a change*, beside the title of a report or of a dashboard, opens the same editor as [*Edit*](edit-reports.md). The person makes the change,
+*Propose a change*, beside the title of a report or of a dashboard, opens the same editor as [*Edit*](edit-reports.md), without what writes files: *Open on this chart* and *Datasources*. The person makes the change,
 says why in a sentence and presses *Propose*. The board opens a pull request on GitHub, or a merge request on GitLab, and shows its link. Your
 team reviews it there, as any change. The person needs no Git, and no account on the service.
 
@@ -89,6 +89,12 @@ file, with their filters and colours. Whoever can read the repository sees the w
 
 Only the lines that change are written again, in a dashboard too. The editor opens the file **as it is on the main branch**, and says so when the board shows another version. If somebody changes the file at the same
 time, Git merges the two, or the request shows a conflict: nothing is written over.
+
+## A reload loses the proposal
+
+If you reload the page before you press *Propose*, your change to a report, or to a dashboard of the `dashboards/` folder, is lost. The board
+does not keep it, as [*Edit*](edit-reports.md#changes-not-saved) does: it would hold a copy of a file that you may no longer be allowed to read.
+A dashboard that is in no file yet does come back, without the reason you typed.
 
 ## Review a proposal
 

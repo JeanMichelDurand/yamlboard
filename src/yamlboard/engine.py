@@ -336,19 +336,21 @@ def _no_driver(url: str) -> str | None:
     return f"the driver of {name} is not there: {', and '.join(todo)}" if todo else None
 
 
-def engine_for(url: str) -> Engine:
+def engine_for(url: str, once: bool = False) -> Engine:
     """An engine whose every connection runs in UTC, one per URL once ``${VAR}`` is expanded, and per ``timeout``
     (``LimitedUrl``).
 
     Cached on the expanded URL: a variable or a file changed since the last call builds a new engine. An error while
     building it quotes no secret (``redact``) and chains no exception that did; its type stays. Nor does an error
-    while connecting quote a part of a password that is not percent-encoded (``_misread_password``).
+    while connecting quote a part of a password that is not percent-encoded (``_misread_password``). ``once``: an engine
+    of its own, not kept (``check_connection``).
     """
+    make = _engine.__wrapped__ if once else _engine
     values: dict[str, str] = {}
     full = expand_env(url, values)
     _remember_secrets(url, values)  # the values used: a file may change before it is read again
     try:
-        engine = _engine(full, limit) if (limit := getattr(url, "timeout", None)) else _engine(full)
+        engine = make(full, limit) if (limit := getattr(url, "timeout", None)) else make(full)
     except Exception as e:  # noqa: BLE001 — any cause: re-raised as itself, its secrets taken out
         # Not every ``ImportError``: a driver that is there may miss a library of the system, and says which.
         missing = isinstance(e, ModuleNotFoundError | NoSuchModuleError) or (isinstance(e, ImportError) and str(e).startswith("No module named"))
@@ -364,6 +366,41 @@ def engine_for(url: str) -> Engine:
         raise e.with_traceback(None) from None
     _SHOWN.setdefault(engine, shown_url(url))
     return engine
+
+
+CHECK_SECONDS = 10  # a server that drops what it is sent never answers: the page does not wait for the driver to give up
+_CHECKS = threading.BoundedSemaphore(4)  # running at once, those the page no longer waits for included
+
+
+def check_connection(url: str, seconds: float = CHECK_SECONDS) -> str | None:
+    """Connect to ``url`` once and run its database's ``ping_sql``, nothing else; None: it answered, else why not, its
+    secrets taken out (``error_text``). Only for whoever may write the datasources: the answer tells what is on the
+    network. The connection is closed after."""
+    if not _CHECKS.acquire(blocking=False):
+        return tr("Earlier tests are still waiting for an answer. Try again in a moment.")
+    said: list[str | None] = []
+
+    def ask() -> None:
+        engine = None
+        try:
+            engine = engine_for(url, once=True)
+            with engine.connect() as con:
+                con.execute(text(dialect_of(engine).ping_sql())).fetchall()
+                con.rollback()
+            said.append(None)
+        except Exception as e:  # noqa: BLE001 — any driver, any cause: shown to the author
+            said.append(error_text(e))
+        finally:
+            if engine is not None:
+                with suppress(Exception):
+                    engine.dispose()
+            _CHECKS.release()
+
+    asking = threading.Thread(target=ask, name="yamlboard-check", daemon=True)
+    asking.start()
+    asking.join(seconds)
+    return said[0] if said else tr("No answer in {seconds} s: check the host, the port, and that this machine may reach them.",
+                                   seconds=f"{seconds:g}")
 
 
 @lru_cache(maxsize=16)

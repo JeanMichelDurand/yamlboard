@@ -24,6 +24,16 @@
   One report that does not pass `validate`, a password in the folder, a commit older than the one deployed: nothing changes.
   Tested on PostgreSQL 16, MariaDB and emulators of the three object storages; not on the real ones, on SQL Server or on Oracle 19c.
   *History* works there too, without Git. See `docs/how-to/deploy.md`.
+- **The opening chart is chosen where you see it.** With `run --edit`, *Open on this chart* on a report's page makes the chart
+  shown the one it opens on, after showing both. The *Chart* tab of the report editor has the pickers too, also for a new
+  report. See `docs/how-to/edit-reports.md`.
+- **A reload no longer loses your edits.** The report editor and the dashboard editor open again on what was not saved. The
+  board keeps it in its memory for 12 hours; signing out deletes it. A change to a report or a dashboard that you propose
+  (`run --propose`) is not kept.
+- **Add a datasource on screen, and test it.** *Datasources*, in the sidebar of `run --edit`, asks for the fields of each
+  database instead of one long URL, names the driver that is missing, tests the connection and adds the line to
+  `datasources.yml`. The password stays in an environment variable or a file: the screen never asks for it, and never shows
+  it. `yamlboard dev` has the same form, under *Fill in the fields*. See `docs/how-to/add-a-datasource.md`.
 
 ### Changed
 - **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A
@@ -33,6 +43,14 @@
 - **An address where a command expects a folder or a file** is an error, exit code 2. `run` warned, and started an empty board.
 - **`yamlboard validate` no longer prints an "ok" line for a report that uses a value of the reader that `access.yml` does not define**, or in a folder without `access.yml`. It
   printed the error and "ok" for the same report. With `--format json`, the report is no longer in `passed`. The error and the exit code are the same.
+- A measure added to a chart that is split keeps the split: *Split the first measure* turns itself on. The reports' files
+  and the saved views mean what they meant. When you change to a chart that takes no split (a pie, a donut, KPI cards), the page says why.
+- **One word for one thing**, on reports, on dashboards and in their editors: *Measures* (it was also *Values*, *Calculations*), *Group by*,
+  *Split by*, *Date step* (it was also *Grain*), *View*, *Title*, *Close* (it was also *Cancel*, *Discard changes*). Only the screens change: the
+  files, the links and the saved views stay as they are.
+- The report editor has the title and the description at its top. An empty title gives one message, beside its box.
+- The *Fields* tab of the report editor says when the SQL changed and its columns were not read, or differ, and has the buttons
+  that read them and match them.
 
 ## 1.15.0 (2026-12-31)
 

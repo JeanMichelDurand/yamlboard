@@ -12,7 +12,7 @@ take it again (after a UI change), with Playwright's Chromium:
     uv run --with playwright python docs/images/social_preview.py --shoot
 
 --shoot starts `yamlboard run examples/reports` (example data only), opens the Sales report at a narrow width and
-twice the pixel density, and stacks two crops of it: the "Group rows by / Split columns by" line and the chart.
+twice the pixel density, and stacks two crops of it: the "Group by / Split by" line and the chart.
 No text may come out under 14 px in the card: the page's smallest text (the chart's 12 px axis labels, measured
 in the page) fixes how wide a crop can be, and --shoot refuses a picture that breaks the rule.
 """
@@ -96,7 +96,7 @@ MEASURE = """() => {
   const union = rs => ({left: Math.min(...rs.map(r => r.left)), top: Math.min(...rs.map(r => r.top)),
                         right: Math.max(...rs.map(r => r.right)), bottom: Math.max(...rs.map(r => r.bottom))});
   const selects = [...document.querySelectorAll('[data-testid="stSelectbox"]')]
-    .filter(e => /^(Group rows by|Split columns by)/.test(e.innerText.trim()));
+    .filter(e => /^(Group by|Split by)/.test(e.innerText.trim()));
   const chart = document.querySelector('.vega-embed');
   if (selects.length !== 2 || !chart) return null;
   const boxes = [union(selects.map(e => e.getBoundingClientRect())), union([chart.getBoundingClientRect()])];

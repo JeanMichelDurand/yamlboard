@@ -486,7 +486,7 @@ def test_a_new_dashboard_is_built_and_saved(editing_board, arranged, folder):
     assert any(c.value.startswith("Row count by Region · Last 12 months (") for c in at.caption)  # the preview
     at.text_input(key=prefix + "name").set_value(" ").run()
     at.button(key="dashboard:write").click().run()
-    assert any("give the dashboard a name" in m.value for m in [*at.error, *at.warning, *at.info])
+    assert any("give the dashboard a title" in m.value for m in [*at.error, *at.warning, *at.info])
     assert not (folder / "dashboards/new-dashboard.json").exists()
     at.text_input(key=prefix + "name").set_value("Sales, day by day").run()
     at.button(key="dashboard:write").click().run()
@@ -510,7 +510,7 @@ def test_an_existing_dashboard_is_edited(editing_board, arranged, folder):
     arranged["to"] = lambda layout: replace(layout, cards=(
         layout.cards[1], replace(layout.cards[0], width=2, height=600), layout.cards[3]), selected=layout.cards[0].key)
     at.run()
-    assert at.button(key="dashboard:discard").label == "Yes, discard them"  # asked first, under Discard changes
+    assert at.button(key="dashboard:discard").label == "Yes, discard them"  # asked first, under Close
     column = next(s for s in at.selectbox if s.label == "Split by")
     column.set_value("channel").run()
     assert 600 in [json.loads(c.proto.spec)["height"] for c in charts_of(at)]
@@ -564,7 +564,7 @@ def test_saving_keeps_what_the_page_does_not_know_or_cannot_draw(editing_board, 
         arranged["to"] = lambda layout, card=card: replace(layout, selected=card.key)
         at.run()
         assert not at.exception, card
-        assert (card.title in ("Sales",)) == any(t.label == "Title" for t in at.text_input), card
+        assert (card.title in ("Sales",)) == any(t.label == "Title of the chart" for t in at.text_input), card
     assert at.button(key="dashboard:discard").label == "Close"
     at.text_input(key=prefix + "name").set_value("Odd 2").run()
     at.button(key="dashboard:write").click().run()
@@ -1093,7 +1093,7 @@ def test_a_graph_added_in_the_editor_is_saved_as_one(chains, editing_board, arra
     arranged["to"] = lambda layout: replace(layout, cards=(report_card("1", "chain"),), selected="new-1")
     at.run()
     assert not at.exception and at.get("graphviz_chart")
-    shown = next(s for s in at.get("button_group") if s.label == "Show")
+    shown = next(s for s in at.get("button_group") if s.label == "View")
     assert shown.value == "Graph"
     at.button(key="dashboard:write").click().run()
     assert not at.exception
