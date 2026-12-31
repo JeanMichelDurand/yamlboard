@@ -16,6 +16,7 @@ import tempfile
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -144,13 +145,13 @@ def _too_much(rel: str, text: str) -> str | None:
     return None
 
 
+def _in_time(until: float) -> None:
+    if time.monotonic() > until:
+        raise ChangesError(f"the reports take more than {BUDGET} seconds to read and compare")
+
+
 def _side(root: Path, commit: str, prefix: str, until: float) -> Side:
-    side = Side()
-
-    def in_time() -> None:
-        if time.monotonic() > until:
-            raise ChangesError(f"the files take more than {BUDGET} seconds to read")
-
+    side, in_time = Side(), partial(_in_time, until)
     with tempfile.TemporaryDirectory(prefix="yamlboard-changes-") as folder:
         here = Path(folder)
         for rel, data in _files(root, commit, prefix, side).items():
@@ -258,6 +259,8 @@ def _report(old: Report, new: Report, was: Side, now: Side) -> Part | None:
                           "**what it reads** changes: its `sources`")
     if old.alerts != new.alerts:
         part.first.append("**its alerts**, or who gets them, change")
+    if _returns(new) and _queries(old) != _queries(new):
+        part.first.append(_RETURN)
     if same_file:
         part.lines.append("through a snippet or the shared sources: its own file is the same")
         return part
@@ -277,9 +280,21 @@ def _report(old: Report, new: Report, was: Side, now: Side) -> Part | None:
     return part
 
 
+def _queries(r: Report) -> list[str]:
+    return [r.sql, *(s.sql or "" for s in r.sources.values())]
+
+
+_RETURN = ("**a carriage return in its SQL** (`\\u000d` below): PostgreSQL and DuckDB end a `--` comment there, so what follows it on the "
+           "line applies")
+
+
+def _returns(r: Report) -> bool:
+    return any(re.search(r"\r(?!\n)", sql) for sql in _queries(r))
+
+
 def _lines(doc: Mapping[Any, Any]) -> list[str]:
-    """The lines of a query. Python's own ``splitlines`` also cuts at characters that do not end a ``--`` comment: what follows one would
-    be read as a condition that applies."""
+    """The lines of a query. Python's own ``splitlines`` also cuts at characters that end a ``--`` comment in no database: what follows one
+    would be read as a condition that applies. A lone carriage return ends one in some only: ``_RETURN`` says it."""
     return str(doc.get("sql") or "").rstrip("\n").split("\n")
 
 
@@ -289,6 +304,8 @@ def _new(r: Report, side: Side) -> Part:
                       f"{_listed(sorted({s.datasource for s in r.sources.values()} or {r.datasource}))}")
     if r.alerts:
         part.first.append("**it has alerts**")
+    if _returns(r):
+        part.first.append(_RETURN)
     lines = _lines(side.doc(r.path))
     if len(lines) > LINES:
         part.lines.append(f"**its SQL** is over {LINES:,} lines: only the first {LINES:,} are shown here")
@@ -317,10 +334,11 @@ def _dashboards(was: Side, now: Side) -> list[str]:
     return out + [f"{code(path, 200)}: taken out" for path in was.dashboards if path not in now.dashboards and path not in now.unread]
 
 
-def _compared(was: Side, now: Side, others: list[str]) -> str:
+def _compared(was: Side, now: Side, others: list[str], until: float) -> str:
     """The whole text. ``others``: files changed outside of the reports, or beside them, which say more than their diff."""
     parts, through = [], []
     for id, new in now.reports.items():
+        _in_time(until)
         old = was.reports.get(id)
         part = _new(new, now) if old is None else _report(old, new, was, now)
         if part and part.lines and part.lines[-1].startswith("through a snippet") and not part.first:
@@ -417,6 +435,6 @@ def text(folder: str | Path, since: str) -> str:
             raise ChangesError(f"this copy of the repository does not hold {since}, or where the branch left it: fetch the whole history "
                                "(fetch-depth: 0 in actions/checkout, GIT_DEPTH: 0 on GitLab)") from None
         until = time.monotonic() + BUDGET
-        return _compared(_side(root, base, prefix, until), _side(root, "HEAD", prefix, until), _others(root, base, prefix))
+        return _compared(_side(root, base, prefix, until), _side(root, "HEAD", prefix, until), _others(root, base, prefix), until)
     except HistoryError as e:
         raise ChangesError(str(e)) from None

@@ -84,5 +84,5 @@ def test_the_pinned_versions_are_the_last_release():
     # A page on what the next version brings may name it, and says from which version it works
     ahead = {f"{path.relative_to(ROOT)}": set(re.findall(r"needs yamlboard (\d+\.\d+) or later", path.read_text(encoding="utf-8"))) for path in files}
     old = [f"{where} ({version})" for where, version in pins if version != latest and not (
-        [*map(int, version.split("."))] > [*map(int, latest.split("."))] and version.rpartition(".")[0] in ahead[where.rpartition(":")[0]])]
+        [*map(int, re.findall(r"\d+", version))] > [*map(int, re.findall(r"\d+", latest))] and version.rpartition(".")[0] in ahead[where.rpartition(":")[0]])]
     assert not old, f"pins that are not {latest}: {', '.join(old)}"

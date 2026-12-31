@@ -234,12 +234,14 @@ def test_a_line_ends_where_the_database_ends_it(repo, char):
     plain = SALES[:SALES.index("sql: |")] + "%s" + SALES[SALES.index("result_columns"):]
     write(repo, "new.yml", plain.replace("id: sales", "id: new") % (sql % char).replace("\u2028", "\\u2028").replace("\x85", "\\x85"))
     text = said(repo)
+    assert ("**a carriage return in its SQL**" in first(text)) == (char == "\\r")
     assert re.search(r"-- ours\\u[0-9a-f]{4}and region in", text) and "\n+and region" not in text
     write(repo, "sales.yml", plain % (sql % "\\n"))
     repo.commit("As it was")
     repo.git("branch", "-f", "main")
     write(repo, "sales.yml", plain % (sql % char).replace("\u2028", "\\u2028").replace("\x85", "\\x85"))
     text = said(repo)
+    assert ("**a carriage return in its SQL**" in first(text)) == (char == "\\r")  # the one that ends a comment, in some databases
     assert "through a snippet" not in text and "~~~diff" in text and re.search(r"\+select .*-- ours\\u[0-9a-f]{4}and region in", text)
 
 
@@ -262,6 +264,15 @@ def test_a_submodule_is_named(repo):
     repo.git("rm", "-q", "--cached", "reports/more")
     repo.git("commit", "-q", "-m", "No more")
     assert "`reports/more` was another repository (a submodule)" in first(changes.text(repo.root / "reports", "main"))
+
+
+def test_the_time_is_looked_at_while_comparing(repo, monkeypatch):
+    late = []
+    monkeypatch.setattr(changes, "_others", lambda *_: late.append(1) or [])
+    real = changes.time.monotonic
+    monkeypatch.setattr(changes.time, "monotonic", lambda: real() + 1000 * len(late))
+    with pytest.raises(changes.ChangesError, match="read and compare"):
+        said(repo)
 
 
 def test_the_time_is_looked_at_while_reports_load(repo, monkeypatch):
