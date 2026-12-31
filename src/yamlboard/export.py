@@ -96,6 +96,8 @@ def to_xlsx(df: pd.DataFrame, sheet: str = "data") -> bytes:
         """``value`` as openpyxl takes it: itself, or a cell when it needs a format."""
         if isinstance(value, str):
             value = ILLEGAL_CHARACTERS_RE.sub("", value)  # a control character, which Excel's files cannot hold
+            if not value.isascii():
+                value.encode("utf-8")  # half a character fails here: without lxml, openpyxl writes a file that does not open
             if not value.startswith("="):
                 return value
             made = WriteOnlyCell(page, value)
