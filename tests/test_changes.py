@@ -223,6 +223,53 @@ def test_a_very_long_query(repo):
     write(repo, "sales.yml", SALES.replace("  from orders\n", "  from orders\n" * (changes.LINES + 1)))
     text = said(repo)
     assert "**its SQL**, not shown here: it is over 2,000 lines" in text and "~~~" not in text
+    write(repo, "new.yml", SALES.replace("id: sales", "id: new").replace("  from orders\n", "  from orders\n" * (changes.LINES + 1)))
+    assert "**its SQL** is over 2,000 lines: only the first 2,000 are shown here" in said(repo)
+
+
+@pytest.mark.parametrize("char", ["\u2028", "\x85", "\\f", "\\r", "\\v"])
+def test_a_line_ends_where_the_database_ends_it(repo, char):
+    """What is still in the comment is not shown as a condition."""
+    sql = 'sql: "select region, amount from orders where 1=1 -- ours%sand region in (:reader_region)"\n'
+    plain = SALES[:SALES.index("sql: |")] + "%s" + SALES[SALES.index("result_columns"):]
+    write(repo, "new.yml", plain.replace("id: sales", "id: new") % (sql % char).replace("\u2028", "\\u2028").replace("\x85", "\\x85"))
+    text = said(repo)
+    assert re.search(r"-- ours\\u[0-9a-f]{4}and region in", text) and "\n+and region" not in text
+    write(repo, "sales.yml", plain % (sql % "\\n"))
+    repo.commit("As it was")
+    repo.git("branch", "-f", "main")
+    write(repo, "sales.yml", plain % (sql % char).replace("\u2028", "\\u2028").replace("\x85", "\\x85"))
+    text = said(repo)
+    assert "through a snippet" not in text and "~~~diff" in text and re.search(r"\+select .*-- ours\\u[0-9a-f]{4}and region in", text)
+
+
+def test_the_end_of_the_query(repo):
+    write(repo, "sales.yml", SALES.replace("sql: |", "sql: |-"))
+    text = said(repo)
+    assert "its SQL: only the line breaks at its end" in text and "snippet" not in text
+
+
+def test_a_submodule_is_named(repo):
+    """Even one that asks Git not to be told of."""
+    commit = repo.git("rev-parse", "HEAD").strip()
+    write(repo, ".gitmodules", '[submodule "x"]\n\tpath = reports/more\n\turl = https://x.example/y\n\tignore = all\n', ".")
+    repo.git("add", ".gitmodules")
+    repo.git("update-index", "--add", "--cacheinfo", f"160000,{commit},reports/more")
+    repo.git("commit", "-q", "-m", "More reports")
+    text = changes.text(repo.root / "reports", "main")
+    assert "`reports/more` is another repository (a submodule): it is not read here" in first(text)
+    repo.git("branch", "-f", "main")
+    repo.git("rm", "-q", "--cached", "reports/more")
+    repo.git("commit", "-q", "-m", "No more")
+    assert "`reports/more` was another repository (a submodule)" in first(changes.text(repo.root / "reports", "main"))
+
+
+def test_the_time_is_looked_at_while_reports_load(repo, monkeypatch):
+    clock = iter(range(1000))
+    monkeypatch.setattr(changes.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(changes, "BUDGET", 2)  # the one file is read in time, and loaded too late
+    with pytest.raises(changes.ChangesError, match="more than 2 seconds"):
+        said(repo)
 
 
 def test_a_link_is_not_followed(repo, tmp_path):

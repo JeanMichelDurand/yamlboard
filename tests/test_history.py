@@ -130,6 +130,27 @@ def test_nothing_older_says_whose_it_was(repo):
     assert said(history.of(path, "sales")) == ["Mended"]
 
 
+def test_an_id_that_is_no_text(repo):
+    """Written out, it would take all the memory."""
+    path = repo.write("sales.yml")
+    repo.commit("Made")
+    bomb = "x0: &x0 [a, a]\n" + "".join(f"x{n}: &x{n} [{', '.join([f'*x{n - 1}'] * 10)}]\n" for n in range(1, 12))
+    path.write_text(bomb + "? id\n: *x11\n")
+    repo.commit("Large")
+    one_line = "{b: &b0 {k: v}, " + ", ".join(f"c{n}: &b{n} {{<<: [{', '.join([f'*b{n - 1}'] * 10)}]}}" for n in range(1, 12)) + "}"
+    path.write_text(f"id: {one_line}\n")
+    repo.commit("Merged")
+    path.write_text("id: 12\n")
+    repo.commit("A number")
+    assert history.of(path, "12").changes[0].what == "A number" and len(history.of(path, "12").changes) == 1
+    repo.write("sales.yml")
+    repo.commit("Again")
+    assert said(history.of(path, "sales")) == ["Again"]
+    path.write_text(path.read_text().replace("id: sales", "id: sales # x"))
+    for text in (bomb + "? id\n: *x11\n", f"id: {one_line}\n"):
+        assert history._id(text.encode()) is history.UNREADABLE
+
+
 def test_many_versions_with_a_mistake(repo, monkeypatch):
     """Looked through a few at a time, across a rename, and not for ever."""
     monkeypatch.setattr(history, "MOST", 3)

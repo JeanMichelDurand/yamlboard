@@ -30,8 +30,8 @@ _ARG = re.compile(r"\{\{\s*([A-Za-z_]\w*)\s*\}\}")
 _STRING = r"""'(?:[^']|'')*'|"(?:[^"]|"")*\""""
 _NAME = re.compile(rf"\s*({_STRING})\s*", re.DOTALL)
 _KEYWORD = re.compile(rf",\s*([A-Za-z_]\w*)\s*=\s*({_STRING}|-?\d+(?:\.\d+)?|[A-Za-z_]\w*)\s*", re.DOTALL)
-MOST_CALLS, MOST_TEXT = 10_000, 1_000_000  # calls and characters in one query: thirty snippets that each call the one before twice make a billion
-_UNCLOSED = 1_000  # `/*` that no `*/` follows: each is looked for to the end of the text, 12 s for 30,000 of them
+# Calls, and characters each time a snippet's text goes in another, in one query: thirty snippets that each call the one before twice make a billion
+MOST_CALLS, MOST_TEXT = 10_000, 10_000_000
 _DEEP = 50  # snippets that call one another
 _END = re.compile(r"(?:,\s*)?\)\s*\}\}")
 
@@ -76,14 +76,14 @@ def shared(reports: Path) -> Shared:
 
 def expand(sql: str, snippets: Mapping[str, Snippet]) -> str:
     """``sql`` with each call replaced; any other ``{{ ... }}`` stays. Raises ``SnippetError``."""
-    text = _expand(_closing(sql), snippets, None, set(), (), [0, 0])
-    return _closing(text)
+    return _expand(sql, snippets, None, set(), (), [0, 0])
 
 
-def _closing(text: str) -> str:
-    if text.count("/*", text.rfind("*/") + 2 if "*/" in text else 0) > _UNCLOSED:
-        raise SnippetError("too many comments (/*) that are not closed", 1)
-    return text
+def scanned(text: str) -> str:
+    """``text`` to look for comments and quotes in, each character at its place: a ``/*`` that no ``*/`` follows opens no comment, and
+    does not look like one. A pattern would look for the end of each, up to the end of the text: 12 s for 30,000 of them."""
+    end = text.rfind("*/") + 2 if "*/" in text else 0
+    return text[:end] + text[end:].replace("/*", "/\0")
 
 
 def _unquote(text: str) -> str:
@@ -92,14 +92,14 @@ def _unquote(text: str) -> str:
 
 def _without_semicolon(text: str) -> str:
     """``text`` without its final ``;``, a comment after it kept."""
-    code = _TOKEN.sub(lambda m: (" " if m["comment"] else "x") * len(m[0]), text)  # same length: same positions
+    code = _TOKEN.sub(lambda m: (" " if m["comment"] else "x") * len(m[0]), scanned(text))  # same length: same positions
     end = len(code.rstrip("; \t\r\n"))
     return text[:end] + "".join(c for c, seen in zip(text[end:], code[end:], strict=True) if seen != ";")
 
 
 def _closed(text: str) -> str:
     """``text``, with a line break after a final ``--`` comment: it would swallow what follows the call."""
-    open_comment = any(m.end() == len(text) and m[0].startswith("--") for m in _TOKEN.finditer(text))
+    open_comment = any(m.end() == len(text) and m[0].startswith("--") for m in _TOKEN.finditer(scanned(text)))
     return text + "\n" if open_comment else text
 
 
@@ -108,7 +108,7 @@ def _expand(text: str, snippets: Mapping[str, Snippet], args: Mapping[str, str] 
     """``args``: the snippet's arguments, None in the report's own query; those read are added to ``used``. ``spent``: the calls and
     the characters so far, in the whole query."""
     out: list[str] = []
-    pos = 0
+    pos, seen = 0, scanned(text)
 
     def value(name: str, at: int) -> str:
         if args is None or name not in args:
@@ -116,7 +116,8 @@ def _expand(text: str, snippets: Mapping[str, Snippet], args: Mapping[str, str] 
         used.add(name)
         return args[name]
 
-    while m := _TOKEN.search(text, pos):
+    while m := _TOKEN.search(seen, pos):
+        found = text[m.start():m.end()]
         out.append(text[pos:m.start()])
         pos = m.end()
         if m["call"]:
@@ -127,14 +128,14 @@ def _expand(text: str, snippets: Mapping[str, Snippet], args: Mapping[str, str] 
                 raise SnippetError(str(e), _line(text, m.start())) from e
         elif args is not None and m["arg"]:
             out.append(_closed(value(m["arg"], m.start())))
-        elif m["quoted"] and _CALL.search(m[0]):  # MySQL's \' ends the text here, not there: never pass it on silently
+        elif m["quoted"] and _CALL.search(found):  # MySQL's \' ends the text here, not there: never pass it on silently
             raise SnippetError("a snippet call inside quotes is not expanded (a quote escaped as \\' before it? "
                                "write it doubled, '')", _line(text, m.start()))
         elif args is not None and m["quoted"]:  # an argument inside quotes stays inside them
-            quote, start = m[0][0], m.start()
-            out.append(_ARG.sub(lambda a: value(a[1], start + a.start()).replace(quote, quote * 2), m[0]))  # noqa: B023
+            quote, start = found[0], m.start()
+            out.append(_ARG.sub(lambda a: value(a[1], start + a.start()).replace(quote, quote * 2), found))  # noqa: B023
         else:
-            out.append(m[0])
+            out.append(found)
     return "".join(out) + text[pos:]
 
 
@@ -188,7 +189,7 @@ def _insert(name: str, given: Mapping[str, str], snippets: Mapping[str, Snippet]
     except (OSError, UnicodeDecodeError) as e:
         raise SnippetError(f"{snippet.where} cannot be read: {e}", 1) from e
     try:
-        text = _expand(_closing(body), snippets, given, used, (*stack, name), spent)
+        text = _expand(body, snippets, given, used, (*stack, name), spent)
     except SnippetError as e:
         raise SnippetError(f"{snippet.where} line {e.line}: {e}", 1) from e
     spent[1] += len(text)

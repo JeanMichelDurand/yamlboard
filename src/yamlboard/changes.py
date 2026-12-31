@@ -59,7 +59,7 @@ def _seen(text: str) -> str:
 def code(value: Any, most: int = 80) -> str:
     """A value in a code span, on one line: no command, mention, link or HTML is read there."""
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    text = _seen(" ".join(text.split())).replace("`", "'")
+    text = _seen(re.sub(r"[ \t\n]+", " ", text).strip(" ")).replace("`", "'")
     return f"`{text if len(text) <= most else text[:most - 1] + '…'}`" if text else "(empty)"
 
 
@@ -146,6 +146,11 @@ def _too_much(rel: str, text: str) -> str | None:
 
 def _side(root: Path, commit: str, prefix: str, until: float) -> Side:
     side = Side()
+
+    def in_time() -> None:
+        if time.monotonic() > until:
+            raise ChangesError(f"the files take more than {BUDGET} seconds to read")
+
     with tempfile.TemporaryDirectory(prefix="yamlboard-changes-") as folder:
         here = Path(folder)
         for rel, data in _files(root, commit, prefix, side).items():
@@ -154,19 +159,19 @@ def _side(root: Path, commit: str, prefix: str, until: float) -> Side:
                 if why := _too_much(rel, text):
                     side.unread[rel] = why
                     continue
-            if time.monotonic() > until:
-                raise ChangesError(f"the files take more than {BUDGET} seconds to read")
+            in_time()
             path = here / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         try:
-            reports, errors = load_reports(here)
+            reports, errors = load_reports(here, in_time)
         except RegionError:  # a board.yml that does not load: the reports are compared without it
             for name in BOARD_FILES:
                 if (here / name).exists():
                     (here / name).unlink()
                     side.unread[name] = _why(side.texts.get(name), "settings")
-            reports, errors = load_reports(here)
+            reports, errors = load_reports(here, in_time)
+        in_time()
         side.reports = {k: r.model_copy(update={"path": Path(r.path).relative_to(here).as_posix()}) for k, r in reports.items()}
         for path, error in errors.items():
             rel = Path(path).relative_to(here).as_posix()
@@ -260,14 +265,22 @@ def _report(old: Report, new: Report, was: Side, now: Side) -> Part | None:
         part.lines += _items(what, *({i["name"]: i for i in side[key]} for side in (before, after)))
     told = {"rights", "datasource", "sources", "alerts", "parameters", "fields", "sql"}
     part.lines += _differences(*({k: v for k, v in side.items() if k not in told} for side in (before, after)))
-    texts = [str(d.get("sql") or "").splitlines() for d in docs]
+    texts = [_lines(d) for d in docs]
+    if texts[0] == texts[1] and docs[0].get("sql") != docs[1].get("sql"):
+        part.lines.append("its SQL: only the line breaks at its end")
     if texts[0] != texts[1] and max(map(len, texts)) > LINES:
         part.lines.append(f"**its SQL**, not shown here: it is over {LINES:,} lines")
     elif texts[0] != texts[1]:
         part.sql = block(line for line in list(difflib.unified_diff(*texts, lineterm="", n=2))[2:])
-    elif old.sql != new.sql:
+    elif old.sql.rstrip("\n") != new.sql.rstrip("\n"):
         part.lines.append("its SQL, through a snippet")
     return part
+
+
+def _lines(doc: Mapping[Any, Any]) -> list[str]:
+    """The lines of a query. Python's own ``splitlines`` also cuts at characters that do not end a ``--`` comment: what follows one would
+    be read as a condition that applies."""
+    return str(doc.get("sql") or "").rstrip("\n").split("\n")
 
 
 def _new(r: Report, side: Side) -> Part:
@@ -276,7 +289,10 @@ def _new(r: Report, side: Side) -> Part:
                       f"{_listed(sorted({s.datasource for s in r.sources.values()} or {r.datasource}))}")
     if r.alerts:
         part.first.append("**it has alerts**")
-    part.sql = block(f"+{line}" for line in str(side.doc(r.path).get("sql") or "").splitlines()[:LINES])
+    lines = _lines(side.doc(r.path))
+    if len(lines) > LINES:
+        part.lines.append(f"**its SQL** is over {LINES:,} lines: only the first {LINES:,} are shown here")
+    part.sql = block(f"+{line}" for line in lines[:LINES])
     return part
 
 
@@ -367,7 +383,8 @@ def _within(out: list[str], parts: list[Part]) -> str:
 
 def _others(root: Path, base: str, prefix: str) -> list[str]:
     """What else changed that a reviewer of reports should know, by the files' names."""
-    changed = _names(root, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", base, "HEAD")
+    changed = _names(root, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base,
+                     "HEAD")
     out = [f"{code(n, 200)} changes: it is what runs in CI, with its secrets" for n in changed if _CI.fullmatch(n)]
     for n in changed:
         rel = n.removeprefix(prefix) if n.startswith(prefix) else ""
@@ -375,9 +392,14 @@ def _others(root: Path, base: str, prefix: str) -> list[str]:
             out.append(f"{code(n, 200)} changes: {why}")
         elif rel in THEME_FILES:
             out.append(f"{code(n, 200)} changes: the board's look")
-    links = [n for e in _names(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD", "--", *([prefix] if prefix else []))
-             if e.startswith("120000 ") and (n := e.partition("\t")[2]) in changed]
-    return out + [f"{code(n, 200)} is a link to another file: it is not read here" for n in links]
+    def unfollowed(commit: str) -> dict[str, str]:
+        kinds = {"120000": "a link to another file", "160000": "another repository (a submodule)"}
+        found = (e.partition("\t") for e in _names(root, "ls-tree", "-r", "-z", "--full-tree", commit, "--", *([prefix] if prefix else [])))
+        return {name: kinds[about[:6]] for about, _, name in found if about[:6] in kinds and name in changed}
+
+    before, after = unfollowed(base), unfollowed("HEAD")
+    return out + [f"{code(n, 200)} is {what}: it is not read here" for n, what in after.items()] + [
+        f"{code(n, 200)} was {what}, which is not read here" for n, what in before.items() if n not in after]
 
 
 def text(folder: str | Path, since: str) -> str:

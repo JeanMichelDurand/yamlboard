@@ -20,8 +20,11 @@ from typing import Any
 
 import yaml
 
+from yamlboard import yaml_text
+
 MOST = 50  # changes shown: a choice. 0.05 to 0.25 s for a file of 30 to 200 commits among 10,000 (one machine, 2026-12-30)
 LOOK = 500  # versions read at most, those with a mistake included
+LARGE = 1_000_000  # characters of a version without an `id` line of its own, which is read whole
 MESSAGE = 3000  # characters of a message that are looked at
 TIMEOUT = 10  # seconds for each Git command: a reader waits
 WHY = 600  # characters of a message's body
@@ -179,10 +182,12 @@ def _id(data: bytes) -> Any:
     """The ``id`` of a report's text: from its line where it has one, which a large file is not parsed for."""
     line = _ID.search(data)
     try:
-        doc = yaml.safe_load(line[0] if line else data)
+        text = (line[0] if line else data).decode("utf-8-sig")
+        doc = None if yaml_text.too_much(text, LARGE) else yaml.safe_load(text)
     except (yaml.YAMLError, ValueError, RecursionError):
         return UNREADABLE
-    return str(doc["id"]) if isinstance(doc, dict) and doc.get("id") is not None else UNREADABLE
+    id = doc.get("id") if isinstance(doc, dict) else None
+    return str(id) if isinstance(id, (str, int, float)) else UNREADABLE
 
 
 def _renamed_from(root: Path, commit: str, name: str, report: str) -> str | None:

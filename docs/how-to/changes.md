@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {fetch-depth: 0}      # the history, to find where the branch started
-      - uses: JeanMichelDurand/yamlboard@v1.15.0
+      - uses: JeanMichelDurand/yamlboard@v1.16.0
         with:
           reports: reports
           check: "false"
@@ -69,7 +69,7 @@ unprotected variable: use a token of this project only.
 
 - What is not committed: it reads commits, on both sides.
 - What a file that does not load says: it gives its name, and the line of a mistake in its YAML. [`validate`](ci.md) says why.
-- What is in a file it does not read. It names the file under *Not compared*, with the reason: over 1 MB, a link, a `\` in its name, too
+- What is in a file it does not read. It names the file under *Not compared*, with the reason: over 1 MB, a link, a submodule, a `\` in its name, too
   many levels, or over 20,000 values once the YAML aliases are replaced.
 - Everything, when a change is very large: a comment holds 60,000 characters. The longest SQL is left out first, and the text says so.
 

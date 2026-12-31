@@ -19,6 +19,10 @@
   folder. Always there with `--edit`; for readers, start the board with `--history`: they then read the names and the messages of
   the report's commits. Email addresses are left out. See `docs/how-to/report-history.md`.
 
+### Changed
+- **Limits on snippets.** One query takes at most 10,000 snippet calls, 50 of them one inside another, and 10,000,000 characters of snippets. A
+  few lines of snippets that call each other could take all the memory. `yamlboard validate` names a report over a limit.
+
 ## 1.15.0 (2026-12-31)
 
 ### Added

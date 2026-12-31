@@ -8,7 +8,7 @@ so existing report files load unchanged.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import datetime
@@ -1193,7 +1193,7 @@ _LITERALS = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
 def sql_binds(sql: str) -> set[str]:
-    return set(_BIND.findall(_LITERALS.sub(" ", sql)))
+    return set(_BIND.findall(_LITERALS.sub(" ", sn.scanned(sql))))
 
 
 # Row-level security: ``:reader_<name>`` binds the signed-in reader's values (access.yml ``reader``), a list, and
@@ -1204,14 +1204,14 @@ _READER_IN = re.compile(r"\bIN\s*\(\s*:(reader_\w+)\s*\)", re.IGNORECASE)
 
 def reader_binds(sql: str) -> list[str]:
     """The reader value names (without ``reader_``) ``sql`` binds, once each, in order."""
-    code = _LITERALS.sub(" ", sql)
+    code = _LITERALS.sub(" ", sn.scanned(sql))
     return list(dict.fromkeys(b.removeprefix(READER_PREFIX) for b in _BIND.findall(code)
                               if b.startswith(READER_PREFIX)))
 
 
 def _reader_outside_in(sql: str) -> list[str]:
     """The reader binds ``sql`` uses other than as ``IN (:reader_x)``."""
-    code = _LITERALS.sub(" ", sql)
+    code = _LITERALS.sub(" ", sn.scanned(sql))
     used = [b for b in _BIND.findall(code) if b.startswith(READER_PREFIX)]
     inside = _READER_IN.findall(code)
     return sorted({b for b in used if used.count(b) > inside.count(b)})
@@ -2004,9 +2004,9 @@ def _load(path: Path, shared: sn.Shared) -> Report:
     return parse_report(read_report(path), str(path), shared)
 
 
-def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, str]]:
+def load_reports(directory: str | Path, before: Callable[[], None] | None = None) -> tuple[dict[str, Report], dict[str, str]]:
     """Every ``*.yml``/``*.yaml`` in ``directory`` and its sub-directories (not hidden ones): (reports by id,
-    errors by file). A report's ``folder`` is its sub-directory, ``a/b`` two levels down."""
+    errors by file). A report's ``folder`` is its sub-directory, ``a/b`` two levels down. ``before`` runs before each one."""
     root = Path(directory)
     reports: dict[str, Report] = {}
     errors: dict[str, str] = {}
@@ -2021,6 +2021,8 @@ def load_reports(directory: str | Path) -> tuple[dict[str, Report], dict[str, st
             continue
         if path == shared.sources and (wrong or shared.read is not None):
             continue  # not a report
+        if before is not None:
+            before()
         try:
             report = _load(path, shared).model_copy(update={"folder": "" if top else rel.parent.as_posix(),
                                                             "path": str(path)})
