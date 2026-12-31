@@ -403,6 +403,7 @@ def test_a_folder_that_is_too_large(repo, storage, monkeypatch, capsys):
     ("dashboards/creds.json", '{"cells": [], "db": {"password": "hunter2"}}'), ("dashboards/creds.json", '[{"password": "hunter2"}]'),
     ("snippets/sources.yml", "t: {datasource: d, request: {query: {api_key: hunter2}}}"),
     ("datasources.yml", 'sql: "postgresql+psycopg://yb:hunter2@db/yb"'),
+    ("creds.json", '{"api-key": "hunter2"}'), ("creds.json", '{"subscription_key": "hunter2"}'),
     ("portal.json", '{"keys": [{"kid": "a", "kty": "EC", "d": "hunter2"}]}'), ("portal.jwks", '{"kty": "oct", "k": "hunter2"}'),
     ("query.sql", "-- -----BEGIN RSA PRIVATE KEY-----\nhunter2"),
     ("google.json", '{"private_key": "-----BEGIN PRIVATE KEY-----\\nhunter2"}')
@@ -444,13 +445,25 @@ def test_a_report_may_have_a_column_named_key(columns, more):
 @pytest.mark.parametrize("columns", ["fields", "result_columns"])
 @pytest.mark.parametrize(("request_", "secret"), [
     ("query: {api_key: hunter2}", True), ("body: {token: hunter2, x: {password: hunter2}}", True), ("body: [{a: {password: hunter2}}]", True),
-    ("variables: {access_token: 'hunter2${X}'}", True), ("query: {api_key: ':k', token: '${T}', project_key: ABC}", False),
+    ("variables: {access_token: 'hunter2${X}'}", True), ("query: {token: '${T}'}", True), ("query: {Ocp-Apim-Subscription-Key: hunter2}", True),
+    ("query: {api_key: ':k', project_key: ABC, key: ABC}", False),
     ("fields: {api_key: a.b}", False),
 ])
 def test_a_secret_in_a_reports_request(columns, request_, secret):
     report = f"id: a\nsources: {{t: {{datasource: api, request: {{path: /x, {request_}}}}}}}\n{columns}: [{{name: n}}]\n"
     found = deploy.secrets({"a.yml": report.encode()})
     assert bool(found) is secret and "hunter2" not in str(found)
+    shared = deploy.secrets({"snippets/sources.yml": f"t: {{datasource: api, request: {{path: /x, {request_}}}}}".encode()})
+    assert bool(shared) is secret
+    assert all("`auth` or `headers` of the API's entry" in why for _, why in found + shared)
+
+
+def test_the_advice_for_a_request_is_not_a_variable(repo, storage, capsys):
+    """A request sends `${VAR}` as it is."""
+    repo.commit_files("Key", {"api.yml": "id: api\nsources: {t: {datasource: a, request: {path: /x, query: {api_key: '${T}'}}}}\nfields: [{name: n}]\n"})
+    assert run(repo) == 1 and storage.content is None
+    said = capsys.readouterr().err
+    assert "sources.t.request.query.api_key is written in it. A request does not read ${VAR}" in said and "write ${VAR}" not in said
 
 
 def test_a_parameter_named_key_is_no_secret():

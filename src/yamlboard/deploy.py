@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 FAILED, USAGE, REFUSED = 1, 2, 3
 DATA = (".csv", ".parquet", ".duckdb", ".db", ".sqlite", ".xlsx")  # a report's SQL or a datasource may name one
+# What to do about a secret in a request: its end tells ``_make`` that the usual advice does not hold.
+IN_REQUEST = ". A request does not read ${VAR}: put the key in `auth` or `headers` of the API's entry in datasources.yml"
 SHOWN = 10  # names in one line of the log
 COMMITS = 20  # of each report's history
 GIT_TIME = 120  # seconds one Git command may take
@@ -163,9 +165,9 @@ def secrets(files: Mapping[str, bytes]) -> list[tuple[str, str]]:
             if _is_report(data, named):  # its keys are its columns' names, its words in another language
                 sources = data.get("sources") if isinstance(data.get("sources"), dict) else {}
                 asked = {f"sources.{k}.request": s["request"] for k, s in sources.items() if isinstance(s, dict) and "request" in s}
-                out += [(name, why) for why in [*_in_keys(asked, plain=True)] or _in_addresses(data)]
+                out += [(name, why) for why in [*_in_keys(asked, plain=True, requests=True)] or _in_addresses(data)]
                 continue
-            found = list(_in_keys(data, top=named, plain="/snippets/" in f"/{name}"))
+            found = list(_in_keys(data, top=named, plain="/snippets/" in f"/{name}", requests="/snippets/" in f"/{name}"))
             for key, entry in data.items():
                 url = entry.get("url") if isinstance(entry, dict) else entry
                 if isinstance(url, str) and (named or "://" in url):
@@ -209,9 +211,10 @@ def _inside(data: Any, path: str = "") -> Iterator[tuple[str, str, str, Any]]:
                      for k, v in pairs]
 
 
-def _in_keys(data: Any, top: bool = False, plain: bool = False) -> Iterator[str]:
+def _in_keys(data: Any, top: bool = False, plain: bool = False, requests: bool = False) -> Iterator[str]:
     """``top``: the keys of ``data`` itself are names. ``plain``: a ``project_key`` there is a parameter or a column, as in the shared
-    sources: only a name such as ``password`` or ``api_key`` counts."""
+    sources: only a name such as ``password`` or ``api_key`` counts. ``requests``: a ``${VAR}`` under a ``request`` is sent as it is, so
+    it is no way to write a secret there."""
     from yamlboard.engine import SECRET_KEY
 
     for where, above, key, value in _inside(data):
@@ -220,6 +223,8 @@ def _in_keys(data: Any, top: bool = False, plain: bool = False) -> Iterator[str]
         if above == "headers":
             if _SECRET_HEADER.search(key) and _written(_SCHEME.sub("", str(value))):
                 yield f"{where}: write ${{VAR}} alone, or after a word such as Bearer"
+        elif requests and ".request." in where and SECRET_KEY.search(key) and value not in (None, "") and not isinstance(value, bool):
+            yield f"{where} is written in it{IN_REQUEST}"
         elif (SECRET_KEY.search(key) or (not plain and _SECRET_NAME.search(key))) and not (top and where == key) and _written(value):
             yield f"{where} is written in it"
         elif isinstance(value, str) and "://" in value and any(
@@ -340,8 +345,11 @@ def _make(args: argparse.Namespace) -> tuple[Path, bundle.Bundle, str]:
     if found := secrets(files):
         for name, why in found[1:]:
             print(f"error  {name}: {why}", file=sys.stderr)
-        raise Stop(f"{found[0][0]}: {found[0][1]}. Nothing secret goes into the copy: write ${{VAR}}, and set the variable where the "
-                   "board runs. It is in Git too: change that secret", file=prefix + found[0][0])
+        name, why = found[0]
+        advice = ("Nothing secret goes into the copy. A key written in the file is in Git too: change it" if why.endswith(IN_REQUEST) else
+                  "Nothing secret goes into the copy: write ${VAR}, and set the variable where the board runs. It is in Git too: change that "
+                  "secret")
+        raise Stop(f"{name}: {why}. {advice}", file=prefix + name)
     signs_in = bundle.has_rules(files)
     if not signs_in and not args.no_sign_in:
         raise Stop("no access.yml in the folder: whoever reaches the board would see every report. If that is what you want, "

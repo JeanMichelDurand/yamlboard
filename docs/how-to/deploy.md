@@ -128,7 +128,8 @@ Protect the variables that hold the account, so that only the main branch gets t
    `reports/data/orders.csv` does not find it in the copy. Put that data in a database, or at an address the board can reach.
    The command warns about a change you have not committed, and about a file a board would read that Git does not have: never added, or ignored.
 2. It looks for passwords, and stops if it finds one: a password, a token or a key in a YAML file, a password in an address, a private key.
-   Write `${VAR}` or `${file:…}` alone in its place. Text around it is refused, except a word such as `Bearer` in a header. This catches
+   Write `${VAR}` or `${file:…}` alone in its place. Text around it is refused, except a word such as `Bearer` in a header.
+   In a report's request to an API, neither works: put the key in [`auth` or `headers`](rest-api.md) of `datasources.yml`. This catches
    accidents. It does not find a password in a report's SQL.
 3. It runs [`yamlboard validate`](ci.md). One error, and nothing is deployed: the board keeps the version it has.
 4. It compares commits. The one that is deployed must be in the history of the new one, so an old job that runs again does not
