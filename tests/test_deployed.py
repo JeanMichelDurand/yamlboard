@@ -74,7 +74,7 @@ def test_a_new_version_is_taken_whole(started, storage):
     copy({**RULED, "access.yml": "providers: 3"}, "2"),
     copy({**RULED, "access.yml": RULES.replace("hr", "boss") % "a@b.example"}, "2"),  # a right nobody holds
     copy({"access.yml": RULED["access.yml"]}, "2"),  # no report
-])
+], ids=["garbage", "empty", "cut", "bad report", "bad access.yml", "unknown right", "no report"])  # a copy has the time in it
 def test_a_version_that_does_not_load_is_not_taken(started, storage, caplog, content):
     one, clock = started(RULED)
     first = one.current()

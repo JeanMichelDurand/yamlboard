@@ -60,6 +60,7 @@
 ### Fixed
 - A link or a saved view whose filter has an infinite number (`1e999`) no longer stops the page: the filter is left out, with the notice. So is one with more than 1,000
   values, or with a whole number of more than 38 digits: the charts showed the database's error.
+- On SQLite, a filter on a whole number of more than 64 bits says that the database could not run the report. It stopped the page.
 - With Vega-Lite, a chart's legend wraps to a phone's width: the names past the edge were cut.
 
 ## 1.15.0 (2026-12-31)
