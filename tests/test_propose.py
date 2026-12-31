@@ -9,7 +9,7 @@ import pytest
 
 from tests.conftest import EXAMPLES
 from tests.fake_forge import TOKEN, FakeForge
-from tests.test_unsaved import browser_tab  # noqa: F401 — the fixture
+from tests.test_unsaved import browser_tab, words  # noqa: F401 — the fixture
 from yamlboard import audit, board, cli, forge, propose, propose_dialog, unsaved
 from yamlboard.names import PROPOSE_VAR
 from yamlboard.schema import load_report, parse_report
@@ -306,15 +306,6 @@ def change(at, title="Net sales", why="Finance asked"):
     at.button(key="yb:edit_save").click().run()
     assert not at.exception, at.exception
     return at
-
-
-def words(at):
-    """The words of the page: ``str(at.main)`` has none of them."""
-    def every(block):
-        for e in getattr(block, "children", {}).values():
-            yield e
-            yield from every(e)
-    return " ".join(str(getattr(e, n, "")) for block in (at.main, at.sidebar) for e in every(block) for n in ("value", "label", "options", "help"))
 
 
 def errors(at):

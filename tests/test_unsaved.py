@@ -1,11 +1,13 @@
 """What an editor has not saved, over a reload of the page (unsaved.py). AppTest runs no JavaScript: ``browser_tab`` stands for
 the browser's session storage. The script itself is tried in tests/test_dashboard_editor_browser.py."""
 
+import json
+
 import pytest
 import streamlit as st
 
-from tests.store_contract import ANA, BEN, MemoryStore
-from tests.test_kept_dashboards import folder, page, shared, told  # noqa: F401 — the fixtures
+from tests.store_contract import ANA, BEN, CLEO, MemoryStore
+from tests.test_kept_dashboards import SALES, SECRET, folder, page, shared, told  # noqa: F401 — the fixtures
 from yamlboard import board, store, unsaved
 
 
@@ -29,6 +31,15 @@ def browser_tab(monkeypatch):
     unsaved._KEPT.clear()
     yield held
     unsaved._KEPT.clear()
+
+
+def words(at):
+    """The words of the page: ``str(at.main)`` has none of them."""
+    def every(block):
+        for e in getattr(block, "children", {}).values():
+            yield e
+            yield from every(e)
+    return " ".join(str(getattr(e, n, "")) for block in (at.main, at.sidebar) for e in every(block) for n in ("value", "label", "options", "help"))
 
 
 def name_box(at):
@@ -76,19 +87,56 @@ def test_another_tab_finds_nothing(edited, page, browser_tab):  # noqa: F811
 
 def test_someone_no_other_could_be_told_from_keeps_nothing(monkeypatch):
     monkeypatch.setattr(st, "session_state", {unsaved.KEY: "k", board.PERSON: store.Person("https://idp", "")})
-    unsaved.keep(unsaved.REPORT, {"a": 1}, 1)
+    unsaved.keep(unsaved.REPORT, {"a": 1})
     assert not unsaved._KEPT
+
+
+def test_one_person_pushes_nobody_out(monkeypatch):
+    unsaved._KEPT.clear()
+    state = {unsaved.KEY: "ben's", board.PERSON: BEN}
+    monkeypatch.setattr(st, "session_state", state)
+    unsaved.keep(unsaved.DASHBOARD, {"n": "ben's"})
+    state[board.PERSON] = ANA
+    for n in range(unsaved.MAX_DRAFTS + 1):
+        state[unsaved.KEY] = f"k{n}"
+        unsaved.keep(unsaved.REPORT, {"n": n})
+    assert len(unsaved._KEPT) == unsaved.MAX_EACH + 1 and unsaved._held(unsaved.REPORT) == {"n": n}
+    state[unsaved.KEY] = f"k{n - unsaved.MAX_EACH}"
+    assert unsaved._held(unsaved.REPORT) is None  # her oldest
+    state.update({unsaved.KEY: "ben's", board.PERSON: BEN})
+    assert unsaved._held(unsaved.DASHBOARD) == {"n": "ben's"}
+    unsaved._KEPT.clear()
+
+
+def test_a_right_that_went_away_before_the_reload(page, browser_tab):  # noqa: F811
+    """Neither the chart nor its report's title comes back; saving keeps what the dashboard had, unseen."""
+    kept = MemoryStore()
+    entry = shared(kept, SALES, SECRET, who=CLEO)
+    at = page(kept, CLEO, "boss", show="Team (shared)")
+    at.button(key="dashboard:edit").click().run()
+    name_box(at).input("Changed").run()
+    assert "Payroll plan" in words(at) and unsaved._KEPT
+    at = page(kept, CLEO)
+    assert not at.exception and name_box(at).value == "Changed"
+    assert not {"Payroll plan", "planning", "Planning"} & {w for w in ("Payroll plan", "planning", "Planning") if w in words(at)}
+    assert "1 chart of a report you may not open is not shown here" in words(at)
+    at.button(key="dashboard:write").click().run()
+    assert not at.exception
+    saved = json.loads(kept.dashboard(CLEO, entry.id).doc)
+    assert saved["name"] == "Changed" and [c["report"] for c in saved["cells"]] == ["sales", "planning"]
 
 
 def test_the_limits(monkeypatch):
     state, now = {unsaved.KEY: "k0"}, [100.0]
     monkeypatch.setattr(st, "session_state", state)
     monkeypatch.setattr(unsaved.time, "monotonic", lambda: now[0])
-    unsaved.keep(unsaved.REPORT, {"a": 1}, unsaved.MAX_SIZE + 1)
+    unsaved.keep(unsaved.REPORT, {"title": "a" * unsaved.MAX_SIZE})
+    assert not unsaved._KEPT
+    unsaved.keep(unsaved.REPORT, {"no data": lambda: 1})
     assert not unsaved._KEPT
     for n in range(unsaved.MAX_DRAFTS + 2):
         state[unsaved.KEY] = f"k{n}"
-        unsaved.keep(unsaved.REPORT, {"n": n}, 1)
+        unsaved.keep(unsaved.REPORT, {"n": n})
     assert len(unsaved._KEPT) == unsaved.MAX_DRAFTS and unsaved._held(unsaved.REPORT) == {"n": n}
     state[unsaved.KEY] = "k0"
     assert unsaved._held(unsaved.REPORT) is None  # the oldest went

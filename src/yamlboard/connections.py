@@ -7,6 +7,8 @@ field is refused, and never quoted. No Streamlit.
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
@@ -105,7 +107,15 @@ KINDS: tuple[Kind, ...] = (
 BY_NAME = {k.name: k for k in KINDS}
 _OPTIONS = ("sslmode", "driver", "service_name", "warehouse", "role", "http_path", "catalog", "credentials_path", "secure")
 _VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]*")  # in capitals: a password typed there by mistake is mostly refused
-_NOT_A_HOST = re.compile(r"[\s/@?#:\\]")
+_NOT_A_HOST = re.compile(r"[\s/@?#:\\\[\]]")
+
+
+def _bare(host: str) -> str:
+    """A whole ``[IPv6]`` without its brackets, which the URL puts back; anything else as it is."""
+    if host.startswith("[") and host.endswith("]") and "%" not in host:
+        with contextlib.suppress(ValueError):
+            return str(ipaddress.IPv6Address(host[1:-1]))
+    return host
 
 
 class Wrong(ValueError):
@@ -160,6 +170,9 @@ def _checked(kind: Kind, values: Mapping[str, str]) -> dict[str, str]:
         if f.required and not value:
             raise Wrong(tr("{field}: to fill in.", field=label))
         plain = refs.REF.sub("x", value)
+        if f is HOST and (bare := _bare(value)) != value:
+            out[f.key] = bare
+            continue
         if f.key == "host" and _NOT_A_HOST.search(plain):
             raise Wrong(tr("{field}: the name alone, without an address around it, a user or a password.", field=label))
         if f.key == "port" and value and not re.fullmatch(r"\d{1,5}", value):  # nor a variable: SQLAlchemy reads a number

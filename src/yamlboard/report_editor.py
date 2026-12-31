@@ -152,8 +152,8 @@ def sync_unsaved() -> None:
         unsaved.sync(editor, {unsaved.DASHBOARD: drafts.put_back, unsaved.REPORT: _put_back})
 
 
-def _keep_unsaved(what: Mapping[str, Any], size: int) -> None:
-    unsaved.keep(unsaved.REPORT, {**what, "root": editing.root()}, size)
+def _keep_unsaved(what: Mapping[str, Any]) -> None:
+    unsaved.keep(unsaved.REPORT, {**what, "root": editing.root()})
 
 
 def _put_back(kept: Mapping[str, Any]) -> bool:
@@ -365,7 +365,7 @@ def _editor(ws: Workspace, page: Report | None) -> None:
         _told_lost(lost)
         if not proposal:
             _keep_unsaved({"id": edit["id"], "path": edit["path"], "base": draft, "saved": edit["saved"], "version": edit["version"],
-                           "lost": lost, "matched": edit["matched"]}, len(draft) + len(edit["saved"]))
+                           "lost": lost, "matched": edit["matched"]})
     elif not unwritten:
         unsaved.drop(unsaved.REPORT)
     if set(where.values()) - {TITLE}:  # the title's is beside its box, whatever the tab
@@ -776,7 +776,7 @@ def _start(ws: Workspace) -> None:
     typed = {k: st.session_state[k] for k in ("yb:edit_title", "yb:edit_from", "yb:edit_query", "yb:edit_datasource")
              if st.session_state.get(k)}
     if typed.get("yb:edit_title") or typed.get("yb:edit_query"):
-        _keep_unsaved({"typed": typed}, sum(map(len, typed.values())))
+        _keep_unsaved({"typed": typed})
     said, row = st.container(), st.container(horizontal=True)
     if row.button(tr("Continue"), type="primary", key="yb:edit_continue"):
         if not (title.strip() and sql.strip()):

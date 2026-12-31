@@ -55,6 +55,8 @@ had not saved.
   is restarted, when the tab is closed, and when a board on several replicas answers from another one.
 - The browser tab holds only a random key. With sign-in, your changes come back for you alone, and signing out deletes them.
 - They hold what you typed and picked, filter values included. The rows of a test run are never kept.
+- The board keeps 500 of them for everyone, and 20 for each person who signs in; the oldest go first. One that takes more than
+  200,000 bytes is not kept. Without sign-in, the board cannot tell people apart: one visitor who opens many can push the others' out.
 - [A proposal](propose.md#a-reload-loses-the-proposal) is not kept.
 
 ## Start a report

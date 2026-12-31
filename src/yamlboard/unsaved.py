@@ -11,7 +11,8 @@ A board started again has forgotten them, and so has another replica.
 
 from __future__ import annotations
 
-import copy
+import logging
+import pickle
 import secrets
 import threading
 import time
@@ -31,7 +32,9 @@ COMPONENT = "yb:unsaved_tab"  # the component's
 BACK = "yb:unsaved_back"  # the editors whose draft was put back: each says so until it is saved or dropped
 KEPT_FOR = 12 * 3600  # seconds since the last change: a working day
 MAX_DRAFTS = 500  # of everyone; the oldest goes
-MAX_SIZE = 200_000  # characters of a draft's text, 25 times the longest example report (2026-12-30): 100 MB in all
+MAX_EACH = 20  # of one person who signed in, whose oldest goes: they push nobody else's out
+MAX_SIZE = 200_000  # bytes of a draft with all it holds, 60 times the largest example dashboard (2026-12-31): 100 MB in all
+log = logging.getLogger("yamlboard")
 
 # A trigger only when the tab has a key the session does not know: a page without a draft costs no other run.
 JS = """
@@ -50,7 +53,7 @@ export default function (component) {
 
 @dataclass
 class _Kept:
-    what: Any
+    what: bytes  # pickled: a copy, and its size with it. Written and read here only
     at: float
 
 
@@ -65,7 +68,12 @@ def _owner() -> tuple[str, str] | None:
     return (who.issuer, who.subject) if who.known or who is store.NOBODY else None
 
 
-def _tidy(now: float) -> None:
+def _tidy(now: float, owner: tuple[str, str] | None = None) -> None:
+    """``owner``: who has just kept a draft. Those of people who did not sign in are told apart by nothing a browser does not
+    choose: they share ``MAX_DRAFTS``."""
+    if owner and owner != (store.NOBODY.issuer, store.NOBODY.subject):
+        for name in [n for n in _KEPT if n[:2] == owner][:-MAX_EACH]:
+            del _KEPT[name]
     while _KEPT and (len(_KEPT) > MAX_DRAFTS or now - next(iter(_KEPT.values())).at > KEPT_FOR):
         _KEPT.popitem(last=False)
 
@@ -75,15 +83,20 @@ def _name(editor: str) -> _Name | None:
     return (*owner, key, editor) if key and owner else None
 
 
-def keep(editor: str, what: Any, size: int) -> None:
-    """Keep ``what`` this editor holds, in place of what it held. ``size``: its text's length; too long, it is not kept."""
+def keep(editor: str, what: Any) -> None:
+    """Keep ``what`` this editor holds, in place of what it held. Too large, it is not kept."""
     if (name := _name(editor)) is None:
         return
+    try:
+        held = pickle.dumps(what)
+    except Exception:  # an object that is no plain data: the editor goes on without
+        log.exception("the changes of the %s editor are not kept", editor)
+        held = None
     with _LOCK:
         _KEPT.pop(name, None)
-        if size <= MAX_SIZE:
-            _KEPT[name] = _Kept(copy.deepcopy(what), time.monotonic())
-        _tidy(time.monotonic())
+        if held is not None and len(held) <= MAX_SIZE:
+            _KEPT[name] = _Kept(held, time.monotonic())
+        _tidy(time.monotonic(), name[:2])
 
 
 def drop(editor: str) -> None:
@@ -113,7 +126,7 @@ def _held(editor: str) -> Any | None:
     with _LOCK:
         _tidy(time.monotonic())
         kept = _KEPT.get(name)
-        return copy.deepcopy(kept.what) if kept else None
+        return pickle.loads(kept.what) if kept else None
 
 
 def _tab(key: str | None, found: Callable[[str], None]) -> None:

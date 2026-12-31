@@ -855,7 +855,7 @@ if draft:
         unsaved.drop(unsaved.DASHBOARD)
         save_slot.button(tr("Close"), key="dashboard:discard", on_click=forget)
     else:
-        drafts.keep_unsaved(len(as_shown()))
+        drafts.keep_unsaved()
         with save_slot.popover(tr("Close")):
             st.markdown(tr("Your change is not proposed.") if draft.proposal else
                         tr("Your changes are not saved. The dashboard goes back to what it was."))

@@ -58,8 +58,8 @@ def prefix(d: Dashboard) -> str:
     return f"dash:{d.label}:{d.sig}:"
 
 
-def keep_unsaved(size: int) -> None:
-    """The draft and what its author changed, over a reload of the page (``unsaved``). ``size``: its text's length.
+def keep_unsaved() -> None:
+    """The draft and what its author changed, over a reload of the page (``unsaved``).
     Not a proposal: see ``report_editor.sync_unsaved``."""
     state, draft = st.session_state, current()
     if draft.proposal:
@@ -67,7 +67,7 @@ def keep_unsaved(size: int) -> None:
     start = prefix(draft.dashboard)
     held = {k: v for k, v in state.items() if str(k).startswith(start) and _CHOSEN.fullmatch(str(k)[len(start):])}
     unsaved.keep(unsaved.DASHBOARD, {"draft": draft, "state": held, "from": state.get("dashboard_from"),
-                                     "folder": dashboards_dir()}, size)
+                                     "folder": dashboards_dir()})
 
 
 def put_back(kept: Mapping[str, Any]) -> bool:

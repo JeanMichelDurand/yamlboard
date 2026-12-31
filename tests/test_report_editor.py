@@ -1,6 +1,7 @@
 """The report editor (report_editor.py, report_forms.py): a report changed from its own page, and a new one."""
 
 import json
+import pickle
 import shutil
 from pathlib import Path
 
@@ -445,8 +446,8 @@ def test_a_report_is_there_after_a_reload_without_its_rows(app, browser_tab):  #
     at.text_input(key="yb:edit:title:0").input("Not saved").run()
     at.button(key="yb:edit_run").click().run()
     assert at.session_state[report_editor.STATE]["test"]["result"].shape[0]
-    (kept,) = unsaved._KEPT.values()
-    assert "title: Not saved" in kept.what["base"] and not frames(kept.what) and "test" not in kept.what
+    (kept,) = [pickle.loads(k.what) for k in unsaved._KEPT.values()]
+    assert "title: Not saved" in kept["base"] and not frames(kept) and "test" not in kept
 
     again = AppTest.from_file(str(APP), default_timeout=60).run()  # opens on another report: it goes to the one edited
     assert not again.exception and again.title[0].value == "Sales"

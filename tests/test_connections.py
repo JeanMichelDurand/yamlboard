@@ -67,6 +67,7 @@ def test_a_file_is_opened_read_only_by_its_whole_path(name, tmp_path, monkeypatc
 
 @pytest.mark.parametrize(("field", "typed"), [
     ("host", "postgresql://u:hunter2@db/x"), ("host", "u:hunter2@db"), ("host", "db/hunter2"), ("host", "db:5432"),
+    ("host", "db[hunter2]"), ("host", "[hunter2]"), ("host", "[::1"), ("host", "::1]"), ("host", "[::1]hunter2"), ("host", "[::1%hunter2]"),
     ("user", "rep:hunter2"), ("database", "x?password=hunter2"), ("database", "u:hunter2@db"), ("port", "hunter2"), ("port", "${hunter2}"), ("host", ""),
     ("user", "a\nhunter2")])
 def test_a_password_in_another_field_is_refused_and_not_quoted(field, typed):
@@ -74,6 +75,12 @@ def test_a_password_in_another_field_is_refused_and_not_quoted(field, typed):
     with pytest.raises(Wrong) as e:
         connections.url_of(pg, filled(pg, **{field: typed}), "${PW}")
     assert "hunter2" not in str(e.value)
+
+
+def test_an_ipv6_address():
+    pg = BY_NAME["PostgreSQL"]
+    url = connections.url_of(pg, filled(pg, host="[2001:db8::1]"), "${PW}")
+    assert "@[2001:db8::1]:1234/" in url and make_url(url).host == "2001:db8::1"
 
 
 def test_a_variable_is_kept_in_any_field():
@@ -211,6 +218,25 @@ def test_nobody_tests_or_saves_once_the_board_edits_no_file(app, folder, monkeyp
     assert len(stopped) == 2 and not asked and (folder / "datasources.yml").read_bytes() == before
     with pytest.raises(editing.EditError):
         target.add(dev_datasources.Change(target.path, "x", 'x: "duckdb:///:memory:"\n'))
+
+
+def test_who_may_propose_tests_no_connection(folder, monkeypatch):  # noqa: F811
+    """A board that readers reach: what answers on its network is not theirs to know, editor or admin."""
+    from yamlboard import propose_dialog
+    from yamlboard.names import PROPOSE_VAR
+
+    monkeypatch.delenv("YAMLBOARD_EDIT")
+    monkeypatch.setenv(PROPOSE_VAR, "{}")
+    monkeypatch.delenv("YAMLBOARD_RULED", raising=False)
+    asked = []
+    monkeypatch.setattr(datasource_form, "check_connection", asked.append)
+    monkeypatch.setattr(datasource_form.st, "rerun", lambda **_: (_ for _ in ()).throw(RuntimeError))
+    assert propose_dialog.enabled()
+    target = datasource_form._board()
+    assert not target.allowed()
+    with pytest.raises(RuntimeError):
+        datasource_form._test(target, "postgresql://10.0.0.1/x")
+    assert not asked
 
 
 def test_no_button_without_edit(app, monkeypatch):  # noqa: F811
