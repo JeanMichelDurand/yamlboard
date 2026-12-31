@@ -11,7 +11,7 @@ is a composite action: it runs on your runner, so `check` reaches the databases 
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: JeanMichelDurand/yamlboard@v1.14.0
+- uses: JeanMichelDurand/yamlboard@v1.15.0
   with:
     reports: reports
     extras: postgres,auth

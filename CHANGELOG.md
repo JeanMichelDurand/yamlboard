@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.15.0 (2026-12-31)
 
 ### Added
 - **Compare a migrated report with the one it replaces.** `yamlboard compare REPORT OLD` puts a report beside the old tool's CSV or
