@@ -78,10 +78,13 @@ reader's values is refused.
 - **A row whose values are all empty** is a row. A line with nothing at all is none, nor are the empty rows at the end of an Excel sheet.
 - **Rows** are paired by the groups of the report. With `--view detail`, by `--key COLUMN` (repeat it) or, without one, by all that is not a number.
   Two equal rows on one side need two on the other. Their order does not count.
-- **Whole numbers and decimals** (`integer`, `numeric`, `decimal`) must be equal to the last digit. **Floating-point numbers** (`double`, `float`, `real`, the numbers of an
-  Excel file) hold 15 digits, and their sums change a little with the order of the rows: they are the same to 12 digits, and the result says
-  *but for the last digits of floating-point numbers*, with how many and by how much, when a digit you can see differs. So does a decimal
-  that a floating-point program wrote in the file: `12345.670000000002` for 12345.67, or the first 15 to 17 digits of a longer one. It must be less than a thousandth away.
+- **Whole numbers and decimals** (`integer`, `numeric`, `decimal`) must be equal to the last digit. **Floating-point numbers** hold about 15 digits, and
+  their sums change a little with the order of the rows. When the report's column or the Excel file has such numbers (`double`, `float`, `real`), two values are the
+  same to 12 digits, and the result says *but for the last digits of floating-point numbers*, with how many and by how much, when a digit you can see differs.
+- **A CSV file beside an exact decimal** is compared more strictly. A number that a floating-point program wrote is the same when only its last digits are off:
+  `12345.670000000002` for 12345.67, or the first 15 to 17 digits of a longer one, less than a thousandth away. **A sum of many such numbers is
+  further off**, 5000123.4500000123 for 5000123.45 or 4.4e-16 for 0, and is *different*. When every difference looks like that, the result says so and gives the
+  `--tolerance` that covers them all. Run again with it if the old tool did add up floating-point numbers.
 - When the old tool rounds, give `--tolerance`: `0.005` for two decimals. The result then says *same within the tolerance*, with how many values needed it.
 - **No value is not 0.** In a file, no value and an empty text are written the same, so they count as the same. `--empty N/A` reads a
   text as no value.
@@ -117,7 +120,8 @@ Many tools stop at a number of rows without saying so in the file. The result is
 - there are no rows on either side.
 
 `compare` cannot see everything: an old file cut at 1,234 rows, a limit inside a view of the database, or rows chosen by their number
-(`row_number() ... <= 10`, in a `where` or a `qualify`) look whole.
+(`row_number() ... <= 10`, in a `where` or a `qualify`) look whole. A limit is looked for in the words of the SQL, so a
+rare way to write one can be missed.
 
 ## Exit codes
 
