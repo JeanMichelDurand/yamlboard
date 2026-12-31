@@ -73,7 +73,8 @@ def test_an_address_is_read_wherever_it_is_given(monkeypatch, args, variable, ad
 @pytest.mark.parametrize("args", [
     ["--server.address", "a", "--server.address=b"], ["--server.address=b", "--server.address", "a"], ["--browser.serverAddress", "x"],
     ["--browser.serverAddress=x", "--server.address=a"], ["--server.port", "8600", "--server.address", "a", "--theme.base=dark"],
-    ["--server.address="]])
+    ["--server.address="], ["--server.port", "8799", "--", "--server.address=localhost"],
+    ["--server.address", "a", "--", "--server.address=b"]])
 def test_the_address_read_without_streamlit_is_the_one_it_reads(monkeypatch, args):
     from yamlboard import cli
 

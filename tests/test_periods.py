@@ -312,6 +312,39 @@ def test_a_changed_date_keeps_its_place_and_the_others_rules(page):
     assert page.button(key="orders:change:1").label == "Close"                     # it follows its filter
 
 
+@pytest.mark.parametrize("bounds", [(1, 9007199254740993), (1.5, 3), (-(2**53), None), (float("inf"), None), ("1", "3"),
+                                    (date(1, 1, 1), date(9999, 12, 31))])
+def test_a_bound_that_no_box_holds_has_no_edit(page, bounds):
+    """The box of whole numbers stops at 2**53 - 1, with an error on every run until a reload, and showed 1.5 as 1."""
+    page.run()
+    page.session_state["orders:filters"] = [q.Filter("day" if isinstance(bounds[0], date) else "n", "between", bounds)]
+    page.run()
+    assert not [b for b in page.button if b.key == "orders:change:0"] and [b for b in page.button if (b.key or "").startswith("orders:rm:0")]
+
+
+def test_a_bound_that_is_not_touched_stays_as_it_was(page):
+    ten = datetime(2026, 5, 1, 10)
+    page.run()
+    page.session_state["orders:filters"] = [
+        q.Filter("at", "between", (datetime(2026, 4, 1, 8), ten)), q.Filter("day", "between", (date(2010, 1, 1), date(2010, 12, 31))),
+        q.Filter("n", "between", (2**53 - 1, None))]
+    page.run()
+
+    def edit(i, box, value):
+        page.button(key=f"orders:change:{i}").click().run()
+        key = f"orders:changed:{page.session_state['orders:filter_changing'][0]}:{box}"
+        (page.date_input if i < 2 else page.number_input)(key=key).set_value(value).run()
+        page.button(key="orders:apply").click().run()
+        assert not page.exception
+        return page.session_state["orders:filters"][i].values
+
+    assert edit(0, "lo", date(2026, 4, 3)) == (datetime(2026, 4, 3), ten)
+    page.button(key="orders:change:0").click().run()                              # closed, then the other end
+    assert edit(0, "hi", date(2026, 5, 2)) == (datetime(2026, 4, 3), datetime(2026, 5, 2, 23, 59, 59, 999999))
+    assert edit(1, "hi", date(2026, 4, 3)) == (date(2010, 1, 1), date(2026, 4, 3))   # more than ten years on
+    assert edit(2, "lo", 5) == (5, None)
+
+
 def test_the_sidebar_says_which_dates_a_calendar_period_covers(folder, page, monkeypatch):
     (folder / "orders.yml").write_text(yaml.safe_dump(spec(
         parameters=[{"name": n, "type": "date", "required": True} for n in ("s", "e")], ranges=[{"start": "s", "end": "e", "field": "day"}])))

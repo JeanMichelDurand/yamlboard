@@ -16,7 +16,8 @@
 - **Yesterday, This month, This year.** Three more periods, in reports, filters and dashboards, by the board's time zone:
   `yesterday`, `this_month` and `this_year`. They are whole: *This month* runs to its last day, and a KPI card compares it with the same
   part of the month before. What a report opens on does not change. See `docs/concepts/board.md`.
-- **A filter changed in its place.** *Edit*, beside *Remove* in *Filters*, opens a filter on its values; *Apply* keeps them. It had to be
+- **A filter changed in its place.** *Edit*, beside *Remove* in *Filters*, opens a filter on its values; *Apply* keeps them, and a bound you do
+  not touch stays as it was, its time of day too. It had to be
   removed and added again.
 - `--max-rows N`, or `YAMLBOARD_MAX_ROWS`, on `run`, `dev` and `export`: the most rows in a file of a report's rows. 100,000 by
   default, 1,000,000 at most. See `docs/how-to/export.md`.

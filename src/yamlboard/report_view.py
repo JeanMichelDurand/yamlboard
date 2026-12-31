@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import re
-from collections.abc import Callable, Iterable, Mapping
-from datetime import date, datetime
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -64,6 +65,7 @@ DEFAULT_PAGE_SIZE = 50
 VIEWS = settings.VIEWS
 DETAIL = "detail-rows"  # the place of the detail in the page, for a link to it
 CUSTOM = settings.CUSTOM  # a range entered as two dates
+MOST_WHOLE = 2**53  # from there on, the number box of a browser refuses a whole number
 DATED = ("in", "between", "period")  # what keeps dates: a period takes the place of the others on its field
 MAX_SEGMENTS = 4  # more grains than this: a dropdown
 BASIC_VIEWS = ("Chart", "Map", "Graph", "Gantt", "Detail")  # the pivot and the SQL need the advanced mode
@@ -464,16 +466,38 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
 
     def changeable(f: q.Filter) -> bool:
-        """Whether ``filter_builder`` has the widgets for ``f``: not for a list of dates or of decimal numbers, from a click."""
+        """Whether ``filter_builder`` has the widgets for ``f``: not for a list of dates or of decimal numbers, from a click,
+        nor for a bound that its box cannot hold."""
         kind, ftype = q.NEGATED.get(f.op, f.op), fields[f.field].type
-        numeric = ftype in (FieldType.NUMBER, FieldType.INTEGER)
-        return not (kind == "in" and (ftype.temporal or ftype is FieldType.NUMBER) or kind == "between" and not (ftype.temporal or numeric))
+        if kind == "between":
+            if ftype.temporal:  # the box lists every year it reaches; 0001-01-01 and 9999-12-31 stand for no start and no end
+                return all(v in (None, "") or 1900 <= v.year < 2200 for v in f.values)
+            try:
+                return ftype in (FieldType.NUMBER, FieldType.INTEGER) and all(
+                    v in (None, "") or (abs(v) < MOST_WHOLE and v == int(v) if ftype is FieldType.INTEGER else math.isfinite(v)) for v in f.values)
+            except (TypeError, ValueError, OverflowError):  # not a number, or none that a float holds
+                return False
+        return kind != "in" or not (ftype.temporal or ftype is FieldType.NUMBER)
 
 
-    def in_days(f: q.Filter) -> q.Filter:
-        """``f`` with the days of its instants, a click's on an hour: all that its boxes show."""
-        days = (fields[f.field].clock(v) for v in f.values)
-        return q.Filter(f.field, f.op, tuple(v.date() if isinstance(v, datetime) else v for v in days))
+    def boxed(field: FieldDef, v: Any) -> Any:
+        """A bound as its box shows it: the day of an instant, a click's on an hour, or a number of the box's type."""
+        if v in (None, ""):
+            return None
+        if field.type.temporal:
+            day = field.clock(v)
+            return day.date() if isinstance(day, datetime) else day
+        return int(v) if field.type is FieldType.INTEGER else float(v)
+
+
+    def untouched(field: FieldDef, was: Sequence[Any], now: Sequence[Any]) -> tuple[Any, ...]:
+        """The bounds ``now`` in the boxes, each one that still shows ``was``'s as it was there: its time of day, or all its digits."""
+        lo, hi = (old if box == boxed(field, old) else box for old, box in zip(was, now, strict=True))
+        if isinstance(lo, datetime) and times.is_day(hi):  # one kind for both, as a filter's chip and its link keep them
+            hi = times.day_end(hi, field.zone) - timedelta(microseconds=1)
+        elif isinstance(hi, datetime) and times.is_day(lo):
+            lo = times.day_start(lo, field.zone)
+        return lo, hi
 
 
     def filter_builder(field: FieldDef, key: str, was: q.Filter | None = None) -> q.Filter | None:
@@ -484,7 +508,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         field can match empty (NULL) values; each one can be negated.
         """
         kind = q.NEGATED.get(was.op, was.op) if was else None
-        lo, hi = in_days(was).values if was and kind == "between" else (None, None)
+        bounds = was.values if was and kind == "between" else (None, None)
+        lo, hi = (boxed(field, v) for v in bounds)
         ranged = field.type.temporal or field.type is FieldType.NUMBER or kind == "between"  # whole numbers too, from the YAML
         row = st.container(horizontal=True)
         exclude = row.segmented_control(tr("Keep"), ["Include", "Exclude"], default="Exclude" if was and was.op != kind else "Include", key=f"{key}:not", format_func=known,
@@ -512,18 +537,20 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if ranged:
             row = st.container(horizontal=True)
             if field.type.temporal:  # UTC days; a timestamp keeps the whole "To" day
-                lo = row.date_input(tr("From ({zone})", zone=times.place(report.time_zone)), value=lo, key=f"{key}:lo", **fm.date_box)
-                hi = row.date_input(tr("To ({zone})", zone=times.place(report.time_zone)), value=hi, key=f"{key}:hi", **fm.date_box)
+                today = times.today(report.time_zone)  # by default a box reaches ten years around its first value, not to today
+                years = [today.year, *(v.year for v in (lo, hi) if v)]
+                reach = {"min_value": date(min(years) - 10, 1, 1), "max_value": date(max(years) + 10, 12, 31)}
+                lo = row.date_input(tr("From ({zone})", zone=times.place(report.time_zone)), value=lo, key=f"{key}:lo", **reach, **fm.date_box)
+                hi = row.date_input(tr("To ({zone})", zone=times.place(report.time_zone)), value=hi, key=f"{key}:hi", **reach, **fm.date_box)
             else:
                 of = {"step": 1} if field.type is FieldType.INTEGER else {}
-                lo, hi = (None if v is None else int(v) if of else float(v) for v in (lo, hi))
                 lo = row.number_input(tr("Min"), value=lo, **of, key=f"{key}:lo")
                 hi = row.number_input(tr("Max"), value=hi, **of, key=f"{key}:hi")
             if lo is not None and hi is not None and lo > hi:
                 st.caption(tr(":red[The start is after the end.]"))
                 return None
             op = "not_between" if exclude else "between"
-            return q.Filter(field.name, op, (lo, hi)) if lo is not None or hi is not None else None
+            return q.Filter(field.name, op, untouched(field, bounds, (lo, hi))) if lo is not None or hi is not None else None
 
         limit = 500
         others = [f for f in filters if f.field != field.name]  # this field's own filters would hide its values
@@ -602,7 +629,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     if st.button(tr("Apply"), icon=":material/check:", key=f"{rid}:apply", type="primary"):
                         if new is None:
                             st.caption(tr("Choose a value first, or remove the filter."))
-                        elif new not in (f, in_days(f)):  # else nothing was changed: its hours stay
+                        elif new != f:
                             at = change_filter(i, new)
                             st.session_state[changing] = (n, at, was, filters[at])
                             st.rerun()

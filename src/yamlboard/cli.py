@@ -1185,6 +1185,8 @@ def _named_address(extra: list[str]) -> str | None:
     would keep Streamlit's 45 MB for as long as it waits. What must not be wrong asks ``_address``."""
     given = None
     for i, arg in enumerate(extra):
+        if arg == "--":  # what follows is the app's, for Streamlit too
+            break
         name, has_value, value = arg.partition("=")
         if name == "--server.address":
             given = value if has_value else next(iter(extra[i + 1:]), None)
