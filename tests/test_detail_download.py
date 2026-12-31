@@ -441,6 +441,39 @@ def test_the_fields_that_cannot_be_sorted_are_left_out_of_the_sort_and_remembere
     assert len(asked) > 1, "another SQL"
 
 
+def test_a_remembered_sort_that_stops_working_is_tried_again(engine):
+    from sqlalchemy.exc import ProgrammingError
+
+    bad, error = [], ProgrammingError("", None, Exception("no ordering operator"))
+    ask, asked = stand_in(bad, error)
+    assert engine.every_row(ask, every(), "there")[1] == []
+    bad.append("note")  # its type has changed
+    asked.clear()
+    assert engine.every_row(ask, every(), "there")[1] == ["note"]
+    assert len([s for s in asked if "1 = 0" not in s]) == 2
+    asked.clear()
+    assert engine.every_row(ask, every(), "there")[1] == ["note"] and len(asked) == 1, "remembered in its turn"
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_rows_that_fail_for_another_reason_are_asked_once_with_a_remembered_sort(engine, lost):
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    engine.every_row(stand_in([], None)[0], every(), "there")
+    asked, kind = [], OperationalError if lost else ProgrammingError
+
+    def ask(stmt):
+        asked.append(stmt.sql)
+        if "1 = 0" not in stmt.sql:
+            raise kind("", None, Exception("division by zero"))
+        return pd.DataFrame()
+
+    with pytest.raises(kind, match="division"):
+        engine.every_row(ask, every(), "there")
+    assert len([s for s in asked if "1 = 0" not in s]) == 1 and len(asked) == (1 if lost else 2)
+    assert bool(engine._UNSORTABLE) is lost, "a lost connection says nothing of the sort"
+
+
 def test_a_file_that_is_whole_or_joined_tries_nothing(engine):
     ask, asked = stand_in([], None)
     engine.every_row(ask, every(settled=False), "there")
@@ -516,6 +549,36 @@ def test_postgresql_s_json_and_point(page, folder, monkeypatch, tmp_path, capsys
     assert main(["export", "orders", "--reports", str(folder), "--view", "detail", "--format", "csv", "-o", str(out)]) == export_cmd.TRUNCATED
     assert "cannot sort team, note: another run may keep other rows" in capsys.readouterr().err
     assert [int(r["n"]) for r in rows(out.read_text())] == list(range(1, 101))
+
+
+@pytest.mark.db("postgres")
+def test_a_postgresql_column_that_becomes_json(page, folder, monkeypatch, engine):
+    import os
+
+    from sqlalchemy import create_engine, text
+
+    url = os.environ["YAMLBOARD_TEST_PG_URL"]
+    db = create_engine(url)
+
+    def do(*statements):
+        with db.begin() as con:
+            for s in statements:
+                con.execute(text(s))
+
+    do("drop table if exists yb_becomes_json", "create table yb_becomes_json as select i as n, 'red'::text as team, now() as at, "
+       "'{}'::text as note from generate_series(1, 300) i")
+    try:
+        write(folder, sql="select * from yb_becomes_json where n >= :least")
+        (folder / "datasources.yml").write_text(yaml.safe_dump({"shop": url}))
+        monkeypatch.setenv(names.MAX_ROWS_VAR, "100")
+        _, given = page()
+        first = given["CSV"]()
+        do("alter table yb_becomes_json alter column note type json using note::json")
+        assert given["CSV"]() == first == given["CSV"]()
+        assert engine._UNSORTABLE and list(engine._UNSORTABLE.values()) == [("note",)]
+    finally:
+        do("drop table if exists yb_becomes_json")
+        db.dispose()
 
 
 # --- a page without downloads on a click (lite) ---------------------------------------------------------------------------
