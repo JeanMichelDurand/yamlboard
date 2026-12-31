@@ -83,7 +83,7 @@ reader's values is refused.
   same to 12 digits, and the result says *but for the last digits of floating-point numbers*, with how many and by how much, when a digit you can see differs.
 - **A CSV file beside an exact decimal** is compared more strictly. A number that a floating-point program wrote is the same when only its last digits are off:
   `12345.670000000002` for 12345.67, or the first 15 to 17 digits of a longer one, less than a thousandth away. **A sum of many such numbers is
-  further off**, 5000123.4500000123 for 5000123.45 or 4.4e-16 for 0, and is *different*. When every difference looks like that, the result says so and gives the
+  further off**, 5000123.4500000123 for 5000123.45 or 4.4e-16 for 0, and is *different*. When every difference looks like that (at most a billionth of the value), the result says so and gives the
   `--tolerance` that covers them all. Run again with it if the old tool did add up floating-point numbers.
 - When the old tool rounds, give `--tolerance`: `0.005` for two decimals. The result then says *same within the tolerance*, with how many values needed it.
 - **No value is not 0.** In a file, no value and an empty text are written the same, so they count as the same. `--empty N/A` reads a
