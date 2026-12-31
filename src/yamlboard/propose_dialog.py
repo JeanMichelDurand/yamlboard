@@ -20,6 +20,7 @@ import streamlit as st
 
 from yamlboard import access, audit, board, dashboards, editing, embedding, forge, propose, yaml_text
 from yamlboard.dashboards import Dashboard
+from yamlboard.engine import url_dialect
 from yamlboard.forge import ForgeError
 from yamlboard.i18n import tr
 from yamlboard.names import PROPOSE_VAR, RULED_VAR
@@ -234,12 +235,37 @@ def _send(p: dict[str, Any], data: bytes, look: Callable[[], list[str]], check: 
     p["sent"] = (made.number, made.url)
 
 
+def _one_query(report: Report) -> bool | None:
+    """``propose.one_query``, on this board's datasources."""
+    urls = board.workspace().datasources
+
+    def database(name: str) -> str | None:
+        url = urls.get(name)
+        found = url_dialect(url) if isinstance(url, str) else None
+        return found.name if found else None
+
+    return propose.one_query(report, database)
+
+
+def several(report: Report) -> list[str]:
+    """What is wrong when the report is surely not one query. It names no source: a shared one may be news to this person."""
+    return [tr("sql: a report is one query. This one holds several statements, or closes a parenthesis that it did not open")
+            ] if _one_query(report) is False else []
+
+
 def send(draft: str, after: Report, report: Report, p: dict[str, Any]) -> None:
     """Propose ``draft``, the text of the report ``after``."""
     if after.id != report.id:
         raise Refused(tr("the `id` of a report cannot be changed here"))
-    _send(p, propose.file_bytes(draft, p["data"]), lambda: propose.changes(_parsed(p["data"].decode("utf-8-sig")) or report, after),
-          lambda data: _theirs(data, report), report=report.id)
+    if why := several(after):
+        raise Refused(why[0])
+
+    def look() -> list[str]:
+        before = _parsed(p["data"].decode("utf-8-sig")) or report
+        unsure = propose.queries(before) != propose.queries(after) and _one_query(after) is None
+        return [propose.NOT_TOLD] * unsure + propose.changes(before, after)
+
+    _send(p, propose.file_bytes(draft, p["data"]), look, lambda data: _theirs(data, report), report=report.id)
 
 
 # --- dashboards -------------------------------------------------------------------------------------------------------

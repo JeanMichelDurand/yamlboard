@@ -26,6 +26,10 @@ it. Without `--propose`, nothing changes for them.
 database account of your CI. That account must read staging data only, or the job must
 [wait for an approval](ci.md#check-on-a-staging-database).
 
+**Run `yamlboard check` there.** A report must be [one query](ci.md): with several statements, the board would run them all, and what they write stays. The
+dialog refuses a query that is surely not one, and the request says so first when it cannot tell. `check` also finds what only the database
+can say. On a board with `access.yml`, nothing has run the query before it.
+
 **Protect the main branch.** Ask for a review, and make no exception for the board's account. No token can be limited to some branches: on a
 branch without protection, whoever takes the token can write to it. The board warns you when it starts, and on each request, when it does not
 know the branch to be protected.

@@ -473,6 +473,60 @@ def test_a_snippet_by_a_guessed_name_tells_nothing(page, folder):
     assert "mine" in typed("select :mine as region")  # their own words
 
 
+SEVERAL = "select 1 n) x; delete from t; select * from (select 1 n"
+
+
+@pytest.mark.parametrize("email", [None, "ana@example.com"])
+def test_a_report_that_is_not_one_query_is_refused(page, fake, email, monkeypatch):
+    """It loads, and the board would run all of it once merged. Said in its tab, before any of it runs, and with nothing of the board's."""
+    from yamlboard import report_editor
+
+    monkeypatch.setattr(report_editor, "_runs", lambda *_: pytest.fail("it was run"))
+    at = open_it(page(email))
+    old = next(t for t in at.text_area if str(t.key).startswith("yb:edit:sql:")).value
+    next(t for t in at.text_area if str(t.key).startswith("yb:edit:sql:")).input(old + "\n) x; delete from t; select * from (select 1 as n").run()
+    assert "a report is one query" in errors(at) and "demo" not in errors(at)
+    at.text_input(key="yb:edit_why").set_value("why")
+    at.button(key="yb:edit_save").click().run()
+    assert not at.exception and not fake.requests
+
+
+def test_the_last_look_is_when_it_is_sent(page, fake, monkeypatch):
+    monkeypatch.setattr(propose_dialog, "_ask", lambda: pytest.fail("the service was asked"))
+    monkeypatch.setattr(propose_dialog, "_one_query", lambda _: False)
+    report = parse_report((EXAMPLES / "sales.yml").read_text(), "r")
+    with pytest.raises(propose_dialog.Refused, match="one query"):
+        propose_dialog.send("x", report, report, {"data": b""})
+
+
+def one(sql, kind="postgresql", more=""):
+    text = f"id: r\ntitle: R\ndatasource: a\nsql: {json.dumps(sql)}\nresult_columns: [{{name: n}}]\n{more}"
+    return propose.one_query(parse_report(text, "r"), lambda _: kind)
+
+
+def test_one_query_or_not():
+    assert one("select 1 n") is True and one(SEVERAL) is False
+    assert one("select 1 n where 'a\\\\' = 'b'") is True and one("select 1 n where 'it\\'s' = '); x'") is None  # by its settings
+    assert one("select 1 n", None) is None and one("select 1 n -- " + "x" * propose.LONG) is None
+    source = f"sources: {{t: {{datasource: a, sql: {json.dumps(SEVERAL)}}}}}\n"
+    text = "id: r\ntitle: R\nsql: select n from t\nresult_columns: [{name: n}]\n" + source
+    assert propose.one_query(parse_report(text, "r"), lambda _: "oracle") is False
+    assert one("select 1 n", more="tests: [{expression: 'n > 0) x; delete from t; select * from (select 1'}]\n") is False
+
+
+def test_what_cannot_be_told_is_said_to_the_reviewer(page, fake, monkeypatch):
+    monkeypatch.setattr(propose_dialog, "_one_query", lambda _: None)
+    change(open_it(page("ana@example.com")))
+    assert "cannot be told" not in fake.requests[0]["body"]  # the query is as it was
+    at = open_it(page("ana@example.com"))
+    sql = next(t for t in at.text_area if str(t.key).startswith("yb:edit:sql:"))
+    sql.input(sql.value + "\n-- x").run()
+    at.text_input(key="yb:edit_why").set_value("why")
+    at.button(key="yb:edit_save").click().run()
+    body = fake.requests[1]["body"]
+    assert body.index("whether the SQL is one query cannot be told") < body.index("the SQL query")
+
+
 ALIASES = "x0: &x0 [a, a, a, a, a, a, a, a, a, a]\n" + "".join(f"x{n}: &x{n} [{', '.join([f'*x{n - 1}'] * 10)}]\n" for n in range(1, 9))
 
 

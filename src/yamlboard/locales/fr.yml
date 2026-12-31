@@ -619,6 +619,7 @@
 "this file cannot be proposed from here": "ce fichier ne peut pas être proposé d'ici"
 "its file is not on the main branch under this name: it was renamed, moved or deleted. Ask the people who keep the reports": "son fichier n'est pas sur la branche principale sous ce nom : il a été renommé, déplacé ou supprimé. Demandez aux personnes qui gèrent les rapports"
 "too many proposals in the last hour: try again later": "trop de propositions depuis une heure : réessayez plus tard"
+"sql: a report is one query. This one holds several statements, or closes a parenthesis that it did not open": "sql : un rapport est une seule requête. Celle-ci contient plusieurs instructions, ou ferme une parenthèse qu'elle n'a pas ouverte"
 "too many tries in the last hour: try again later": "trop d'essais depuis une heure : réessayez plus tard"
 "the file is too long to be proposed, or holds too many values: at most {n} characters, and {m} values once its YAML aliases (`*name`) are replaced": "le fichier est trop long pour être proposé, ou contient trop de valeurs : au plus {n} caractères, et {m} valeurs une fois ses alias YAML (`*name`) remplacés"
 "sql: a shared snippet or source that this report uses needs an argument or a parameter that it does not give. Its text is not shown here: ask the people who keep the reports": "sql : un extrait ou une source partagés que ce rapport utilise demande un argument ou un paramètre qu'il ne donne pas. Son texte n'est pas montré ici : demandez aux personnes qui gèrent les rapports"

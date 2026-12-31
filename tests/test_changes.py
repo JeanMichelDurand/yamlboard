@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from tests.test_history import Repo
-from tests.test_propose import ALIASES
+from tests.test_propose import ALIASES, SEVERAL
 from yamlboard import changes, cli, comment
 
 SALES = """id: sales
@@ -243,6 +243,17 @@ def test_a_line_ends_where_the_database_ends_it(repo, char):
     text = said(repo)
     assert ("**a carriage return in its SQL**" in first(text)) == (char == "\\r")  # the one that ends a comment, in some databases
     assert "through a snippet" not in text and "~~~diff" in text and re.search(r"\+select .*-- ours\\u[0-9a-f]{4}and region in", text)
+
+
+def test_a_report_that_is_not_one_query(repo):
+    """Said without a database, when it is so in all of them."""
+    write(repo, "new.yml", f"id: new\ntitle: N\ndatasource: a\nsql: {json.dumps(SEVERAL)}\nresult_columns: [{{name: n}}]\n")
+    write(repo, "sales.yml", SALES.replace("from orders", "from (select 1)) x; delete from t; select * from (select 1"))
+    top = first(said(repo))
+    assert top.count("**it is not one query**") == 2
+    write(repo, "sales.yml", SALES.replace("from orders", "from orders where 'it\\'s' = '); x'"))
+    (repo.root / "reports" / "new.yml").unlink()
+    assert "one query" not in said(repo)
 
 
 def test_the_end_of_the_query(repo):

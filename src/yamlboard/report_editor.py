@@ -314,6 +314,7 @@ def _on_board(report: Report, ws: Workspace, edit: Mapping[str, Any]) -> list[st
         out = [tr("sql: the report reads a datasource that this board cannot use for it")] if refusal(report, ws.datasources) else []
         if report.id != edit["id"]:
             out.append(tr("id: it cannot be changed in a proposal"))
+        out += propose_dialog.several(report)  # before the query is run, where it is
         return out + ([] if report.title.strip() else [tr("title: give the report a title")])
     out = [why] if (why := refusal(report, ws.datasources)) else []
     if not report.title.strip():
