@@ -271,6 +271,15 @@ report pack is built first, because it is part of the proof:
 - A pull request's comment has no figures before and after: the job that can write on the request must not hold the database's
   password, and everyone who can read the repository would read them.
 
+## 1.17: faster dashboards
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| A finished chart is kept while its rows, settings, language and colours are the same | Most of the server's time on a dashboard went into building the same charts again | Must | S | Done |
+| A chart's settings and its table made once they are opened | Every reader's page carried those of every chart | Must | S | Done |
+| 100 readers at once, measured | The figures so far are of one reader | Should | S | Planned |
+| The charts on screen drawn first | Past ten charts, most of the time left is the browser's | Could | M | To design, on the figures above |
+
 ## Later, on demand
 
 | Feature | Why | Priority | Size |

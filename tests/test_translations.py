@@ -388,7 +388,7 @@ def test_a_schedule_keeps_the_boards_clock_in_every_language(folder, opened, mon
     (folder / "board.yml").write_text("time_zone: America/New_York\n")
     board._workspace.clear()
     tables, files, button, real = [], [], chart_table.button, export.render
-    monkeypatch.setattr(chart_table, "button", lambda slot, table, *a, **k: tables.append(table) or button(slot, table, *a, **k))
+    monkeypatch.setattr(chart_table, "button", lambda slot, table, *a, **k: tables.append(table()) or button(slot, table, *a, **k))
     monkeypatch.setattr(export, "render", lambda df, *a, **k: files.append((list(df.columns), k.get("columns"))) or real(df, *a, **k))
     monkeypatch.setattr(ui, "on_click", lambda shown, name, build: build() if "xcel" in name or "XLSX" in name else b"")
     at = opened(lang, report="Sales")

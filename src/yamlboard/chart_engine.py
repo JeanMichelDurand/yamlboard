@@ -10,13 +10,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from yamlboard.i18n import tr
+from yamlboard import keep
+from yamlboard.i18n import language, tr
 
 VEGA, PLOTLY = "vega", "plotly"
 ENGINES = (VEGA, PLOTLY)
 VAR = "YAMLBOARD_CHARTS"
 # yamlboard lite has no environment to set: its build writes the engine into this file of the page.
 MARKER = "chart_engine.txt"
+# The Vega-Lite charts last drawn: one is 5 to 20 kB with the rows of a usual chart.
+_DRAWN = keep.Keep(size=32 * 2**20, seconds=3600)
 PAGE_HEIGHT, PAGE_LIMIT = 300, 560  # pixels: a chart on the Reports page, at least; past the limit (a map's) it scrolls
 
 
@@ -129,16 +132,46 @@ def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None]
 
         charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, every_label=every_label, **kwargs)
         return
-    chart = charts.drawable(charts.build(*args, selectable=on_pick is not None,
-                                         legend_width=legend_width or charts.LEGEND_WIDTH, **kwargs))
-    chart = charts.narrow_legends(chart, legend_width or charts.LEGEND_WIDTH)
-    _, kind, report, x, measure, color, x_grain, color_grain = (*args, None, None, None)[:8]
-    what = charts.title(report, measure, x, x_grain, None if kind.one_dimension else color, color_grain)
-    chart = _named(chart, tr("{kind} chart: {what}", kind=charts.chart_name(kind), what=what))
-    if every_label:  # Vega drops every other one from about 19 px a bar (Chromium, 2026-12-30)
-        chart = chart.configure_axisYBand(labelOverlap=False, labelFlush=False, labelBound=False)  # nor moves the first
-    if key is None:  # a chart alone, or a dashboard's cell: its height is part of the chart
-        st.altair_chart(chart if height == "content" else chart.properties(height=height))
+    own_height = key is None and height != "content"  # a chart alone, or a dashboard's cell: its height is part of the chart
+
+    def make() -> Any:
+        chart = charts.drawable(charts.build(*args, selectable=on_pick is not None,
+                                             legend_width=legend_width or charts.LEGEND_WIDTH, **kwargs))
+        chart = charts.narrow_legends(chart, legend_width or charts.LEGEND_WIDTH)
+        _, kind, report, x, measure, color, x_grain, color_grain = (*args, None, None, None)[:8]
+        what = charts.title(report, measure, x, x_grain, None if kind.one_dimension else color, color_grain)
+        chart = _named(chart, tr("{kind} chart: {what}", kind=charts.chart_name(kind), what=what))
+        if every_label:  # Vega drops every other one from about 19 px a bar (Chromium, 2026-12-30)
+            chart = chart.configure_axisYBand(labelOverlap=False, labelFlush=False, labelBound=False)  # nor moves the first
+        return chart.properties(height=height) if own_height else chart
+
+    options: dict[str, Any] = {} if key is None else {
+        "key": key, "height": height, "on_select": (lambda: on_pick(st.session_state[key].selection)) if on_pick else "ignore"}
+    if (written := _writer()) is None:
+        st.altair_chart(make(), **options)
         return
-    st.altair_chart(chart, key=key, height=height,
-                    on_select=(lambda: on_pick(st.session_state[key].selection)) if on_pick else "ignore")
+    name = keep.key(_bare(args[0]), args[1:], kwargs, on_pick is not None, legend_width, every_label, own_height and height,
+                    _around())
+    st.vega_lite_chart(_DRAWN.get(name, lambda: written(make())), **options)
+
+
+def _writer() -> Callable[[Any], dict[str, Any]] | None:
+    """Streamlit's own step from an Altair chart to what it sends, most of the time a chart takes; None in a Streamlit that
+    has it no more: the charts are then made again each time. Without it a chart's rows would go as text, not as Arrow."""
+    from streamlit.elements import vega_charts
+
+    return getattr(vega_charts, "_convert_altair_to_vega_lite_spec", None)
+
+
+def _bare(df: Any) -> Any:
+    """``df`` without the notes of its run (its id, when it was read), which no chart shows."""
+    out = df.copy(deep=False)
+    out.attrs = {}
+    return out
+
+
+def _around() -> tuple[Any, ...]:
+    """What a chart is made from besides its arguments: the reader's language and the colours of the side they see."""
+    from yamlboard import theme
+
+    return language(), theme.series(), theme.line(), theme.ink(), theme.soft()
