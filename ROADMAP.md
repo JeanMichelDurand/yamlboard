@@ -24,7 +24,7 @@ It comes in three modes, from one code base ([design](docs/design/modes.md)):
   load. Always optional.
 
 What does not change on the way: the MIT licence with no paid edition, reports as reviewed files, queries that run in
-the database, and readers who can do only what a report allows.
+the database, and readers who can do only what a reviewed file allows: a report, or from 1.19 a source opened for exploring.
 
 ## Milestones
 
@@ -43,7 +43,8 @@ are merged.
 Then the target. 1.14 puts your brand on every page and file, writes numbers, dates and
 times your country's way, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
 assistant, and 1.16 brings changes made in the browser into the Git review, and
-deploys what is approved; what follows is planned from what those companies ask for.
+deploys what is approved. 1.17 and 1.18 are about speed and fresh data, 1.19 about exploring
+logs and events; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
@@ -278,7 +279,39 @@ report pack is built first, because it is part of the proof:
 | A finished chart is kept while its rows, settings, language and colours are the same | Most of the server's time on a dashboard went into building the same charts again | Must | S | Done |
 | A chart's settings and its table made once they are opened | Every reader's page carried those of every chart | Must | S | Done |
 | 100 readers at once, measured | The figures so far are of one reader | Should | S | Planned |
-| The charts on screen drawn first | Past ten charts, most of the time left is the browser's | Could | M | To design, on the figures above |
+
+## 1.18: fresh data, at once
+
+The target, from the click to the last chart on screen: under 200 ms for 95 openings in 100 when the data is ready, and never
+more than a second.
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| The cache follows the data: a small query per datasource says which version of the data is there, or the job that publishes it tells the board | A result is kept for a duration today. Data loaded every ten minutes is shown late, or asked again for nothing | Must | M | Planned |
+| Chosen reports and dashboards prepared as soon as new data is there | The first reader no longer waits for the others | Must | M | Planned |
+| The charts on screen drawn first | Past ten charts, most of the time left is the browser's | Must | M | Planned; design first |
+| How many readers one server holds within the target, measured and published | A promise of speed needs its conditions | Must | S | Planned |
+| A parameter and a filter whose values are searched as the reader types | A list of a million customers or devices cannot be loaded whole | Must | M | Planned |
+| A report that runs on request: not when the page opens, with a visible wait | A slow query on old data should not hold up a dashboard, nor count as a slow page | Must | S | Planned |
+| A legend of many series leaves room for the chart | With a hundred series it takes nearly all the height | Should | S | Planned |
+
+## 1.19: explore, for logs, support and debugging
+
+Someone who looks for the cause of a problem does not know the question in advance. An author opens a table or a view for
+exploring, in a file reviewed like a report, with its columns and who sees which rows. Inside it the reader goes where they want.
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| An explore page: any column of an opened source to filter, group, measure and plot, with no report written for that question | Support and debugging start without knowing what to look for | Must | L | Planned; design first |
+| Search for a text in the rows, over a chart of how many there are in time, where a period is picked with the mouse | The first two things anyone does with logs | Must | M | Planned |
+| On any value: keep only it, leave it out, or open it in another report | From an error to its customer, its server, its request | Must | M | Planned |
+| The rows just before and after one | What happened around the error | Must | S | Planned |
+| New rows shown as they arrive | Watching a problem while it happens | Should | M | Planned |
+| Measures of several sources on one time axis | Did the errors start with the load, or with the release? | Should | M | Planned |
+| What was found kept as a link, or as a draft of a report for the folder | The next person starts from the answer, and a good question becomes a reviewed report | Should | M | Planned |
+
+The same rules hold: the values a reader gives are bound, never written into the SQL, the rows are those of their own rights,
+and each query has a time limit and a limit of rows. A box where readers type SQL is not part of it.
 
 ## Later, on demand
 
