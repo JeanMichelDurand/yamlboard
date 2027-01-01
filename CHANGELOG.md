@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.17.0 (2027-01-02)
+
+### Changed
+- **A dashboard with many charts is drawn sooner.** A finished chart is kept in the server's memory and used again for up to an hour, 32 MB at most for
+  all of them, and sent again while its rows, its report, its settings, the reader's language and the theme's colours are the same. Its rows
+  are part of what it is found by: a reader with other rights, and so other rows, never gets it. Vega-Lite charts only, not yet Plotly's
+  nor the Gantt charts. What is behind *This chart's settings* and *Table* is made once it is opened. Measured on one machine, one reader,
+  in Chromium, from the click that changes dashboard to the last chart: 10 charts of 60 rows in 320 ms instead of 390, one chart in 94 ms instead of 107.
+
 ## 1.16.0 (2027-01-01)
 
 ### Added

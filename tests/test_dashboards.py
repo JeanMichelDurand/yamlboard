@@ -731,8 +731,65 @@ def test_back_to_the_dashboard_drops_the_chart_own_file_settings(board, tmp_path
     board.run()
     assert any("(week)" in c.value for c in board.caption)
     d = dashboards.load_dir(tmp_path / "r" / "dashboards")[0][0]
-    board.button(key=f"dash:{d.label}:{d.sig}:c0:clear").click().run()
+    k = f"dash:{d.label}:{d.sig}:c0:"
+    assert not [w for w in board.button if w.key == k + "clear"] and not [w for w in board.selectbox if w.key == k + "grain"], "closed"
+    board.session_state[f"dashboard:{d.label}:c0:tune"] = True
+    board.run()
+    assert board.selectbox(key=k + "grain").value == "week"
+    assert any(c.value == "Settings of its own: 2" for c in board.caption)
+    board.button(key=k + "clear").click().run()
     assert not board.exception and any("(month)" in c.value for c in board.caption)
+
+
+def test_the_editor_drops_a_period_and_a_step_the_chart_offers_no_more(editing_board, folder):
+    """The editor shows a chart's settings without their menu."""
+    at = editing_board
+    (folder / "dashboards" / "overview.json").write_text(doc(cells=[{"report": "sales", "view": {"row": "order_date"}}]))
+    at.run()
+    at.button(key="dashboard:edit").click().run()
+    d = dashboards.load_dir(folder / "dashboards")[0][0]
+    p = f"dash:{d.label}:{d.sig}:"
+    for name, value in (("c0:grain", "minute"), ("c0:period", "last_hour"), ("selected", 0)):
+        at.session_state[p + name] = value
+    at.run()
+    assert not at.exception
+    for name, label in (("c0:grain", "Minute"), ("c0:period", "Last hour")):
+        box = at.selectbox(key=p + name)
+        assert box.value == "\0unset" and label not in box.options
+
+
+def test_what_is_picked_for_a_chart_stays_once_its_settings_are_closed(board, tmp_path, monkeypatch):
+    shutil.copytree(EXAMPLES, tmp_path / "r")
+    (tmp_path / "r" / "dashboards" / "overview.json").write_text(doc(
+        settings={"grain": "month"}, cells=[{"report": "sales", "view": {"row": "order_date"}, "settings": {"chart": "line"}}]))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path / "r"))
+    board.run()
+    d = dashboards.load_dir(tmp_path / "r" / "dashboards")[0][0]
+    menu, k = f"dashboard:{d.label}:c0:tune", f"dash:{d.label}:{d.sig}:c0:"
+    board.session_state[menu] = True
+    board.run()
+    board.selectbox(key=k + "grain").set_value("week").run()
+    for shut in (False, False):
+        board.session_state[menu] = shut
+        board.run()
+        assert not [w for w in board.selectbox if w.key == k + "grain"]
+        assert not board.exception and any("(week)" in c.value for c in board.caption)
+    board.session_state[menu] = True
+    board.run()
+    assert board.selectbox(key=k + "grain").value == "week"
+
+
+def test_a_step_the_chart_offers_no_more_goes_back_to_the_dashboards_with_its_settings_closed(board, tmp_path, monkeypatch):
+    shutil.copytree(EXAMPLES, tmp_path / "r")
+    (tmp_path / "r" / "dashboards" / "overview.json").write_text(doc(cells=[{"report": "sales", "view": {"row": "order_date"}}]))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path / "r"))
+    board.run()
+    d = dashboards.load_dir(tmp_path / "r" / "dashboards")[0][0]
+    k = f"dash:{d.label}:{d.sig}:c0:"
+    board.session_state[k + "grain"], board.session_state[k + "period"] = "minute", "last_hour"
+    board.run()
+    assert not board.exception and board.session_state[k + "grain"] != "minute"
+    assert board.session_state[k + "period"] != "last_hour"
 
 
 # --- colours ---------------------------------------------------------------------
@@ -1089,7 +1146,7 @@ def test_the_table_of_a_cell_has_what_the_cell_was_given_to_draw(board, chains, 
     monkeypatch.setattr(q, "MAX_BARS", 3)
     monkeypatch.setattr(q, "MAX_EDGES", 2)
     given = {}
-    monkeypatch.setattr(chart_table, "button", lambda slot, df, name, key, fm: given.update({name: len(df)}))
+    monkeypatch.setattr(chart_table, "button", lambda slot, table, name, key, fm: given.update({name: len(table())}))
     (chains / "dashboards" / "most.json").write_text(doc(name="Most", cells=[
         {"report": "chain", "view": ON_GRAPH}, {"report": "planning", "view": {"views": {"basic": ["Gantt"]}}}]))
     board.run()

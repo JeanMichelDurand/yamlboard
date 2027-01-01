@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {fetch-depth: 0}      # the history, to find where the branch started
-      - uses: JeanMichelDurand/yamlboard@v1.16.0
+      - uses: JeanMichelDurand/yamlboard@v1.17.0
         with:
           reports: reports
           check: "false"

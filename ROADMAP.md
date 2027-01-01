@@ -24,7 +24,7 @@ It comes in three modes, from one code base ([design](docs/design/modes.md)):
   load. Always optional.
 
 What does not change on the way: the MIT licence with no paid edition, reports as reviewed files, queries that run in
-the database, and readers who can do only what a report allows.
+the database, and readers who can do only what a reviewed file allows: a report, or from 1.19 a source opened for exploring.
 
 ## Milestones
 
@@ -43,7 +43,8 @@ are merged.
 Then the target. 1.14 puts your brand on every page and file, writes numbers, dates and
 times your country's way, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
 assistant, and 1.16 brings changes made in the browser into the Git review, and
-deploys what is approved; what follows is planned from what those companies ask for.
+deploys what is approved. 1.17 and 1.18 are about speed and fresh data, 1.19 about exploring
+logs and events; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
@@ -271,6 +272,47 @@ report pack is built first, because it is part of the proof:
 - A pull request's comment has no figures before and after: the job that can write on the request must not hold the database's
   password, and everyone who can read the repository would read them.
 
+## 1.17: faster dashboards
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| A finished chart is kept while its rows, settings, language and colours are the same | Most of the server's time on a dashboard went into building the same charts again | P1 | S | Merged |
+| A chart's settings and its table made once they are opened | Every reader's page carried those of every chart | P1 | S | Merged |
+
+## 1.18: fresh data, at once
+
+The target, from the click to the last chart on screen: under 200 ms for 95 openings in 100 when the data is ready, and never
+more than a second.
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| The cache follows the data: a small query per datasource says which version of the data is there, or the job that publishes it tells the board | A result is kept for a duration today. Data loaded every ten minutes is shown late, or asked again for nothing | P1 | M | Planned |
+| Chosen reports and dashboards prepared as soon as new data is there | The first reader no longer waits for the others | P1 | M | Planned |
+| The charts on screen drawn first | Past ten charts, most of the time left is the browser's | P1 | M | Planned; design first |
+| How many readers one server holds within the target, measured and published | A promise of speed needs its conditions | P1 | S | Planned |
+| A first visit in a new browser within a second | Measured at 1.4 s and more, with a single chart: the page itself has to load | P1 | M | Planned; measured first |
+| A parameter and a filter whose values are searched as the reader types | A list of a million customers or devices cannot be loaded whole | P1 | M | Planned |
+| A report that runs on request: not when the page opens, with a visible wait | A slow query on old data should not hold up a dashboard, nor count as a slow page | P1 | S | Planned |
+| A legend of many series leaves room for the chart | With a hundred series it takes nearly all the height | P2 | S | Planned |
+
+## 1.19: explore, for logs, support and debugging
+
+Someone who looks for the cause of a problem does not know the question in advance. An author opens a table or a view for
+exploring, in a file reviewed like a report, with its columns and who sees which rows. Inside it the reader goes where they want.
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| An explore page: any column of an opened source to filter, group, measure and plot, with no report written for that question | Support and debugging start without knowing what to look for | P1 | L | Planned; design first |
+| Search for a text in the rows, over a chart of how many there are in time, where a period is picked with the mouse | The first two things anyone does with logs | P1 | M | Planned |
+| On any value: keep only it, leave it out, or open it in another report | From an error to its customer, its server, its request | P1 | M | Planned |
+| The rows just before and after one | What happened around the error | P1 | S | Planned |
+| New rows shown as they arrive | Watching a problem while it happens | P2 | M | Planned |
+| Measures of several sources on one time axis | Did the errors start with the load, or with the release? | P2 | M | Planned |
+| What was found kept as a link, or as a draft of a report for the folder | The next person starts from the answer, and a good question becomes a reviewed report | P2 | M | Planned |
+
+The same rules hold: the values a reader gives are bound, never written into the SQL, and the rows are those of their own
+rights. Each query of this page will also have a time limit and a limit of rows. A box where readers type SQL is not part of it.
+
 ## Later, on demand
 
 | Feature | Why | Priority | Size |
@@ -290,7 +332,6 @@ report pack is built first, because it is part of the proof:
 | Plugins for datasources and alert channels | Once outside contributors need it: a plugin interface has to be kept stable for years | P3 | L |
 | Sign-in from the headers of a reverse proxy | Only if a company cannot use OpenID Connect: a small mistake in the setup lets anyone pass for someone else | P3 | M |
 | Secrets from the main cloud vaults, without a mounted file | Mounted files already cover most of them | P3 | M |
-| Results computed ahead, on a schedule | Only if the load test shows the need | P3 | M |
 
 ## Not planned
 

@@ -869,7 +869,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if tools:
             df = tools(icons)
         if table is not None:
-            chart_table.button(icons, table, heading, f"{rid}:{name}:table", fm)
+            chart_table.button(icons, lambda: table, heading, f"{rid}:{name}:table", fm)
         offered = [f for f in export.formats(report.formats) if f != "HTML" or page is not None]
         with icons.popover(tr("Download"), icon=":material/download:", type="tertiary") if offered else contextlib.nullcontext():
             part = ""

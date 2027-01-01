@@ -55,6 +55,16 @@ def page():
 KEY = "sessionStorage.getItem('yamlboard:unsaved')"
 
 
+def test_a_chart_s_settings_stay_open_after_a_pick(board, page):
+    """Each pick changes how many settings the chart has of its own: said in the menu's name or help, it closed the menu."""
+    page.goto(f"{board}/dashboard")
+    page.get_by_role("button", name="This chart's settings").first.click()
+    menu = page.get_by_test_id("stPopoverBody")
+    for n in (1, 2):
+        menu.get_by_text(("Hide partial periods", "Trim empty periods")[n - 1]).click()
+        playwright.expect(menu.get_by_text(f"Settings of its own: {n}")).to_be_visible(timeout=15000)
+
+
 def test_a_dashboard_s_changes_come_back(board, page):
     page.goto(f"{board}/dashboard")
     page.get_by_role("button", name="Edit").first.click()

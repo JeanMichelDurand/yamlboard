@@ -742,29 +742,59 @@ def arrange() -> None:
     state[P + "selected"] = keys.get(changed.selected, changed.selected)
 
 
+def tune_menu(slot: Any, cell: Cell, report: Report, plan: Plan, **look: Any) -> None:
+    """The icon that opens the chart's own settings (``tune``). What it holds is made once it is open: the page of every
+    reader carried the settings of every chart. Those picked are kept while it is closed (``KEEP``). Its label and its help
+    never change: they are part of what Streamlit knows it by, and another one is a new menu, closed."""
+    drop_unoffered(cell, report, plan)
+    box = slot.popover(ui.icon("tune", tr("This chart's settings")), help=tr("This chart's settings"), on_change="rerun",
+                       key=f"dashboard:{dashboard.label}:c{cell.key}:tune", **look)
+    if box.open:
+        with box:
+            if mine := own(cell).to_dict(typed=True):
+                st.caption(tr("Settings of its own: {n}", n=len(mine)))
+            tune(cell, report, plan)
+
+
+def own_periods(report: Report, plan: Plan) -> list[str] | None:
+    """The periods a chart's own settings offer; None: it has no date to filter on."""
+    dated = None if report.ranges else dashboards.period_field(report, plan.row, plan.column)
+    if not report.ranges and not dated:
+        return None
+    return list(settings.periods(report, report.ranges[0]) if report.ranges else q.period_names(dated.type))
+
+
+def own_grains(report: Report, plan: Plan) -> list[Grain]:
+    """The date steps a chart's own settings offer."""
+    if plan.mode in ("Gantt", "Graph"):  # its bars run from day to day; links have no date
+        return []
+    return sorted({g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}, key=list(Grain).index)
+
+
+def drop_unoffered(cell: Cell, report: Report, plan: Plan) -> None:
+    """A period or a date step picked for the chart that it offers no more goes back to the dashboard's; the file's is said not
+    to apply, never dropped by looking at it."""
+    k = P + f"c{cell.key}:"
+    periods, grains = own_periods(report, plan), own_grains(report, plan)
+    if periods is not None and state.get(k + "period") not in (UNSET, CUSTOM, *periods, cell.settings.period):
+        state[k + "period"] = UNSET
+    if grains and state.get(k + "grain") not in (UNSET, *grains, cell.settings.grain):
+        state[k + "grain"] = UNSET
+
+
 def tune(cell: Cell, report: Report, plan: Plan) -> None:
     """The chart's own settings, over the dashboard's."""
     k = P + f"c{cell.key}:"
-    dated = None if report.ranges else dashboards.period_field(report, plan.row, plan.column)
-    if report.ranges or dated:
-        offered = settings.periods(report, report.ranges[0]) if report.ranges else q.period_names(dated.type)
-        if (now := state.get(k + "period")) not in (UNSET, CUSTOM, *offered):
-            if now == cell.settings.period:  # the file's: said not to apply, never dropped by looking at it
-                offered = [*offered, now]
-            else:
-                state[k + "period"] = UNSET
-        st.selectbox(tr("Period"), [UNSET, *offered, CUSTOM], key=k + "period", **KEEP,
+    if (periods := own_periods(report, plan)) is not None:
+        if (now := state.get(k + "period")) not in (UNSET, CUSTOM, *periods):
+            periods = [*periods, now]  # the file's (``drop_unoffered``)
+        st.selectbox(tr("Period"), [UNSET, *periods, CUSTOM], key=k + "period", **KEEP,
                      format_func=lambda n: period_name(n, tr("The dashboard's")))
         if state.get(k + "period") == CUSTOM:
             st.date_input(tr("From – to ({zone})", zone=times.place(board.zone())), key=k + "dates", **board.formats_of_board().date_box, **KEEP)
-    offered_grains = {g for f in (plan.row, plan.column) if f for g in report.field_map[f].grains}
-    grains = sorted(offered_grains, key=list(Grain).index)
-    if grains and plan.mode not in ("Gantt", "Graph"):  # its bars run from day to day; links have no date
+    if grains := own_grains(report, plan):
         if (now := state.get(k + "grain")) not in (UNSET, *grains):
-            if now == cell.settings.grain:
-                grains = [*grains, now]
-            else:
-                state[k + "grain"] = UNSET
+            grains = [*grains, now]
         st.selectbox(tr("Date step"), [UNSET, *grains], key=k + "grain", **KEEP,
                      format_func=lambda g: grain_name(g, tr("The dashboard's")))
     if plan.mode == "Chart" and not plan.kind.cards:  # a map, a schedule or a KPI card has no periods to trim
@@ -865,6 +895,7 @@ def chart_settings(cell: Cell) -> None:
             split = plan.keys.get(f"{report.id}:col", report.view.columns[0] if report.view.columns else None)
             if several and alone and split in report.field_map and split != plan.row:
                 st.caption(tr("Several measures: not split by {field}.", field=report.field_map[split].title))
+    drop_unoffered(cell, report, plan)
     with st.expander(tr("Period and date step")):
         tune(cell, report, plan)
 
@@ -1054,8 +1085,7 @@ def frame(cell: Cell) -> Pending | None:
         problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
         st.error("\n".join(f"- {without_links(plain(p))}" for p in problems), icon=":material/error:")
         if not draft:  # else beside the editor
-            with st.popover(ui.icon("tune", tr("This chart's settings")), help=tr("This chart's settings")):
-                tune(cell, report, plan)
+            tune_menu(st, cell, report, plan)
         return None
     plan = dashboards.with_grains(plan, report, params)
 
@@ -1077,11 +1107,8 @@ def frame(cell: Cell) -> Pending | None:
         icons.badge(tr("{n} not applied", n=len(others)), icon=":material/info:", color="gray",
                     help=tr("The dashboard's, not taken by this chart:") + "\n" + "\n".join(
                         f"- {kept_dashboards.as_text(s)}" for s in others))  # one can quote a value picked, or the address's
-    mine = own(cell).to_dict(typed=True)
     if not draft:
-        with icons.popover(ui.icon("tune", tr("This chart's settings")), type="tertiary",
-                           help=tr("This chart's settings ({n} of its own)", n=len(mine)) if mine else tr("This chart's settings")):
-            tune(cell, report, plan)
+        tune_menu(icons, cell, report, plan, type="tertiary")
     table = icons.container(width="content")
     if not FRAMED and icons.button(ui.icon("open_in_new", tr("Open on the Reports page")), key=f"dashboard:{cell.key}:open", type="tertiary",
                     help=tr("Open this view on the Reports page")):
@@ -1164,7 +1191,7 @@ def draw_map(p: Pending, cells: pd.DataFrame, info: dict) -> None:
     if not info["points"]:  # a point with no number is drawn grey
         cells = q.numbers(report, cells, [m], maps.MEASURED)
     measure = maps.map_measure(m.field, m.aggregation, label)
-    offer_table(p, chart_table.titled(cells, {c: known(t) for c, t in maps.TABLE.items()}), tr("{measure} by place", measure=label))
+    offer_table(p, len(cells), lambda: chart_table.titled(cells, {c: known(t) for c, t in maps.TABLE.items()}), tr("{measure} by place", measure=label))
     maps.map_chart(cells, report.map, measure, key=f"dashboard:{p.dashboard}:c{p.key}:map",
                    color=report.view.color or theme.series()[0], signature=info["signature"], height=p.height,
                    points=info["points"], value_label="" if m.field == "*" else report.field_map[m.field].title, fm=formats.of(report))
@@ -1178,7 +1205,7 @@ def draw_gantt(p: Pending, df: pd.DataFrame) -> None:
     bars = gantt.bars(df, p.report, times.now())
     roles = {f"yb_{r}": getattr(p.report.gantt, r) for r in type(p.report.gantt).model_fields}
     spans = {c: p.report.field_map[n] for c, n in roles.items() if n}
-    offer_table(p, chart_table.titled(report_view.by_clock(df, spans), {c: f.title for c, f in spans.items()}), dashboards.chart_title(p.plan, p.report))
+    offer_table(p, len(df), lambda: chart_table.titled(report_view.by_clock(df, spans), {c: f.title for c, f in spans.items()}), dashboards.chart_title(p.plan, p.report))
     if len(bars.rows):
         chart_engine.show_gantt(bars, p.report, p.plan.colors.get(p.report.gantt.color or charts.SERIES), p.width, p.height,
                                 key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:gantt"))
@@ -1204,7 +1231,7 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
                                    graphs.link_texts(edges.head(q.MAX_EDGES), weighted, number))
     kinds = graphs.report_kinds(shown, p.report, p.plan.colors)
     g, label = p.report.graph, measure_label(p.report, m)
-    offer_table(p, chart_table.titled(edges.head(q.MAX_EDGES), {"yb_source": p.report.field_map[g.source].title, "yb_target": p.report.field_map[g.target].title,
+    offer_table(p, len(edges), lambda: chart_table.titled(edges.head(q.MAX_EDGES), {"yb_source": p.report.field_map[g.source].title, "yb_target": p.report.field_map[g.target].title,
                                               "yb_m": label}), tr("{measure} by link", measure=label))
     st.graphviz_chart(graphs.dot(shown, graph, kinds, weighted, number), width="stretch", height=p.height - graphs.CAPTION)
     left = ("" if len(shown) == len(edges) else
@@ -1215,10 +1242,10 @@ def draw_graph(p: Pending, edges: pd.DataFrame) -> None:
         st.caption(said, unsafe_allow_html=True)
 
 
-def offer_table(p: Pending, df: pd.DataFrame, name: str) -> None:
-    """The chart's numbers behind the *Table* icon of its cell."""
-    if p.table is not None and len(df):
-        chart_table.button(p.table, df, name, f"dashboard:{p.dashboard}:c{p.key}:table", formats.of(p.report))
+def offer_table(p: Pending, rows: int, table: Callable[[], pd.DataFrame], name: str) -> None:
+    """The chart's numbers behind the *Table* icon of its cell: ``table``, asked for once it is open. ``rows``: of the chart."""
+    if p.table is not None and rows:
+        chart_table.button(p.table, table, name, f"dashboard:{p.dashboard}:c{p.key}:table", formats.of(p.report))
 
 
 def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
@@ -1308,7 +1335,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     hues = charts.palette(report, dim, values, mine)
     over = charts.over_palette(report, plan.shown[1:], hues.values(),
                                plan.colors.get(charts.MEASURE)) if plan.kept else {}
-    offer_table(p, chart_table.numbers(df, report, rows + columns, plan.shown, plan.kind, plan.fmt), dashboards.chart_title(plan, report))
+    offer_table(p, len(df), lambda: chart_table.numbers(df, report, rows + columns, plan.shown, plan.kind, plan.fmt), dashboards.chart_title(plan, report))
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                       color and color.grain, mine, fmt=plan.fmt, measure_colors=over,
                       legend_width=p.width, height=p.height,

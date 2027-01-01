@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from html import escape
 from typing import Any
 
@@ -141,8 +141,9 @@ def html(df: pd.DataFrame, name: str, fm: Formats = PLAIN) -> str:
             f"</caption><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
 
 
-def button(slot: Any, df: pd.DataFrame, name: str, key: str, fm: Formats = PLAIN) -> None:
-    """The *Table* icon, in ``slot``: ``df`` under the name of its chart, written into the page only once opened."""
+def button(slot: Any, table: Callable[[], pd.DataFrame], name: str, key: str, fm: Formats = PLAIN) -> None:
+    """The *Table* icon, in ``slot``: what ``table`` gives under the name of its chart, made and written into the page only
+    once opened."""
     import streamlit as st
 
     from yamlboard import ui
@@ -151,6 +152,7 @@ def button(slot: Any, df: pd.DataFrame, name: str, key: str, fm: Formats = PLAIN
                        on_change="rerun")
     if not box.open:
         return
+    df = table()
     with box:
         st.html(html(df, name, fm))
         if len(df) > ROWS:

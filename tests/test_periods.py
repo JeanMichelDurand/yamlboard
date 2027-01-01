@@ -446,6 +446,8 @@ def test_the_dashboard_page_filters_and_says_it(folder, page, monkeypatch):
     assert sum("Order date: Last 7 days" in c for c in captions) == 1
     assert 8 in [df["count"].sum() for df in ran if "count" in df]
     # the first chart's own settings win
+    page.session_state["dashboard:D:c0:tune"] = True
+    page.run()
     page.selectbox(key=prefix + "c0:period").set_value("last_day").run()
     assert not page.exception and any("Order date: Since yesterday" in c.value for c in page.caption)
 

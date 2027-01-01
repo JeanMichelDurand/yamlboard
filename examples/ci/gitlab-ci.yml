@@ -19,6 +19,6 @@ reports:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
     # Pin the version the board runs, and the extra of your database (postgres, snowflake, oracle, mariadb).
-    - python -m pip install "yamlboard[postgres]==1.16.0"
+    - python -m pip install "yamlboard[postgres]==1.17.0"
     - yamlboard validate reports
     - yamlboard check reports -p start=$(date -u -d '7 days ago' +%F) -p end=$(date -u +%F)
