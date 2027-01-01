@@ -245,7 +245,7 @@
 "the filter on {field}: more than {n} values": "le filtre sur {field} : plus de {n} valeurs"
 "the filter on {field}: its values are not of its type": "le filtre sur {field} : ses valeurs ne sont pas de son type"
 "This chart's settings": "Réglages de ce graphique"
-"This chart's settings ({n} of its own)": "Réglages de ce graphique ({n} qui lui sont propres)"
+"Settings of its own: {n}": "Réglages qui lui sont propres : {n}"
 "This dashboard cannot be edited: {why}": "Ce tableau de bord ne peut pas être modifié : {why}"
 "This dashboard does not open: {why}": "Ce tableau de bord ne s'ouvre pas : {why}"
 "This view has no row group: no chart.": "Cette vue n'a pas de regroupement en lignes : pas de graphique."

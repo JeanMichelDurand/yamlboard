@@ -736,8 +736,26 @@ def test_back_to_the_dashboard_drops_the_chart_own_file_settings(board, tmp_path
     board.session_state[f"dashboard:{d.label}:c0:tune"] = True
     board.run()
     assert board.selectbox(key=k + "grain").value == "week"
+    assert any(c.value == "Settings of its own: 2" for c in board.caption)
     board.button(key=k + "clear").click().run()
     assert not board.exception and any("(month)" in c.value for c in board.caption)
+
+
+def test_the_editor_drops_a_period_and_a_step_the_chart_offers_no_more(editing_board, folder):
+    """The editor shows a chart's settings without their menu."""
+    at = editing_board
+    (folder / "dashboards" / "overview.json").write_text(doc(cells=[{"report": "sales", "view": {"row": "order_date"}}]))
+    at.run()
+    at.button(key="dashboard:edit").click().run()
+    d = dashboards.load_dir(folder / "dashboards")[0][0]
+    p = f"dash:{d.label}:{d.sig}:"
+    for name, value in (("c0:grain", "minute"), ("c0:period", "last_hour"), ("selected", 0)):
+        at.session_state[p + name] = value
+    at.run()
+    assert not at.exception
+    for name, label in (("c0:grain", "Minute"), ("c0:period", "Last hour")):
+        box = at.selectbox(key=p + name)
+        assert box.value == "\0unset" and label not in box.options
 
 
 def test_what_is_picked_for_a_chart_stays_once_its_settings_are_closed(board, tmp_path, monkeypatch):

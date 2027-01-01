@@ -46,6 +46,8 @@ class Keep:
             return pickle.loads(found[1])
         made = make()  # without the lock: two readers at once may both make it
         data = pickle.dumps(made, protocol=5)
+        if len(data) > self._size:  # it would push out all the others, then itself
+            return made
         with self._lock:
             if old := self._kept.pop(name, None):
                 self._used -= len(old[1])

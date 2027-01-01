@@ -742,14 +742,17 @@ def arrange() -> None:
     state[P + "selected"] = keys.get(changed.selected, changed.selected)
 
 
-def tune_menu(slot: Any, cell: Cell, report: Report, plan: Plan, told: str, **look: Any) -> None:
-    """The icon that opens the chart's own settings (``tune``), ``told`` its help. What it holds is made once it is open:
-    the page of every reader carried the settings of every chart. Those picked are kept while it is closed (``KEEP``)."""
+def tune_menu(slot: Any, cell: Cell, report: Report, plan: Plan, **look: Any) -> None:
+    """The icon that opens the chart's own settings (``tune``). What it holds is made once it is open: the page of every
+    reader carried the settings of every chart. Those picked are kept while it is closed (``KEEP``). Its label and its help
+    never change: they are part of what Streamlit knows it by, and another one is a new menu, closed."""
     drop_unoffered(cell, report, plan)
-    box = slot.popover(ui.icon("tune", tr("This chart's settings")), help=told, on_change="rerun",
+    box = slot.popover(ui.icon("tune", tr("This chart's settings")), help=tr("This chart's settings"), on_change="rerun",
                        key=f"dashboard:{dashboard.label}:c{cell.key}:tune", **look)
     if box.open:
         with box:
+            if mine := own(cell).to_dict(typed=True):
+                st.caption(tr("Settings of its own: {n}", n=len(mine)))
             tune(cell, report, plan)
 
 
@@ -892,6 +895,7 @@ def chart_settings(cell: Cell) -> None:
             split = plan.keys.get(f"{report.id}:col", report.view.columns[0] if report.view.columns else None)
             if several and alone and split in report.field_map and split != plan.row:
                 st.caption(tr("Several measures: not split by {field}.", field=report.field_map[split].title))
+    drop_unoffered(cell, report, plan)
     with st.expander(tr("Period and date step")):
         tune(cell, report, plan)
 
@@ -1081,7 +1085,7 @@ def frame(cell: Cell) -> Pending | None:
         problems = e.problems if isinstance(e, q.InvalidParameters) else [str(e)]
         st.error("\n".join(f"- {without_links(plain(p))}" for p in problems), icon=":material/error:")
         if not draft:  # else beside the editor
-            tune_menu(st, cell, report, plan, tr("This chart's settings"))
+            tune_menu(st, cell, report, plan)
         return None
     plan = dashboards.with_grains(plan, report, params)
 
@@ -1103,10 +1107,8 @@ def frame(cell: Cell) -> Pending | None:
         icons.badge(tr("{n} not applied", n=len(others)), icon=":material/info:", color="gray",
                     help=tr("The dashboard's, not taken by this chart:") + "\n" + "\n".join(
                         f"- {kept_dashboards.as_text(s)}" for s in others))  # one can quote a value picked, or the address's
-    mine = own(cell).to_dict(typed=True)
     if not draft:
-        tune_menu(icons, cell, report, plan, tr("This chart's settings ({n} of its own)", n=len(mine)) if mine
-                  else tr("This chart's settings"), type="tertiary")
+        tune_menu(icons, cell, report, plan, type="tertiary")
     table = icons.container(width="content")
     if not FRAMED and icons.button(ui.icon("open_in_new", tr("Open on the Reports page")), key=f"dashboard:{cell.key}:open", type="tertiary",
                     help=tr("Open this view on the Reports page")):

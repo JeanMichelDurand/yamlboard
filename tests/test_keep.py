@@ -149,6 +149,13 @@ def test_the_least_used_goes_first_and_all_go_with_time():
     assert kept.get("a", lambda: 1) == 1 and set(kept._kept) == {"a"}
 
 
+def test_a_thing_larger_than_the_store_leaves_the_others():
+    kept = keep.Keep(size=2500, seconds=60)
+    kept.get("small", lambda: b"s")
+    assert kept.get("large", lambda: b"l" * 5000) == b"l" * 5000
+    assert kept.get("small", lambda: b"made again") == b"s"
+
+
 def test_what_cannot_be_written_down_is_made_each_time():
     assert keep.key(lambda: 1) is None
     kept = keep.Keep(size=100, seconds=60)

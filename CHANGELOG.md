@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Changed
-- **A dashboard with many charts is drawn sooner.** A finished chart is kept in the server's memory for up to an hour, 32 MB at most for
+- **A dashboard with many charts is drawn sooner.** A finished chart is kept in the server's memory and used again for up to an hour, 32 MB at most for
   all of them, and sent again while its rows, its report, its settings, the reader's language and the theme's colours are the same. Its rows
   are part of what it is found by: a reader with other rights, and so other rows, never gets it. Vega-Lite charts only, not yet Plotly's
   nor the Gantt charts. What is behind *This chart's settings* and *Table* is made once it is opened. Measured on one machine, one reader,
