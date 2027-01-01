@@ -116,7 +116,7 @@ def open_log():
     each record would print an error into the output of the test that runs."""
     for handler in logging.getLogger("yamlboard").handlers:
         if type(handler) is logging.StreamHandler and getattr(handler.stream, "closed", False):
-            handler.setStream(sys.__stderr__)
+            handler.stream = sys.__stderr__  # not setStream, which flushes the closed one
 
 
 @pytest.fixture(scope="session", autouse=True)
