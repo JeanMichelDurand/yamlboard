@@ -1,5 +1,7 @@
 import gc
+import logging
 import os
+import sys
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -106,6 +108,15 @@ def log_dir(tmp_path_factory):
     mp.setenv("YAMLBOARD_LOG_DIR", str(d))
     yield d
     mp.undo()
+
+
+@pytest.fixture(autouse=True)
+def open_log():
+    """The app's log is set up once a process, on the stderr of then: that of a test which captured it is closed by now, and
+    each record would print an error into the output of the test that runs."""
+    for handler in logging.getLogger("yamlboard").handlers:
+        if type(handler) is logging.StreamHandler and getattr(handler.stream, "closed", False):
+            handler.setStream(sys.__stderr__)
 
 
 @pytest.fixture(scope="session", autouse=True)
