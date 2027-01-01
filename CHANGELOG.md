@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.17.0 (2027-01-02)
 
 ### Changed
 - **A dashboard with many charts is drawn sooner.** A finished chart is kept in the server's memory and used again for up to an hour, 32 MB at most for
