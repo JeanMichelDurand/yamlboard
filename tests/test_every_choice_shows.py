@@ -243,15 +243,15 @@ def test_each_chart_has_marks_that_a_person_sees(engine):
                         if not seen(made):
                             blank.append((what, kind.value, split, "log" if fmt is LOG else "linear"))
         # Two measures, each with a chart and an axis of its own: what one shows without a log scale, it shows with it.
-        for kind, color, own, *sides in itertools.product(MIXED, ("team", None), (None, *SERIES_CHARTS), AxisSide, AxisSide):
+        for kind, color, first, own, *sides in itertools.product(MIXED, ("team", None), (None, ChartType.AREA), (None, *SERIES_CHARTS), AxisSide, AxisSide):
             rows = result(5, 90, 40) if color else result(5, 90, 40).groupby("cat", as_index=False).sum(numeric_only=True)
             marks = []
             for log in (False, True):
                 fmt = ChartFormat(axes={s: AxisDef(log=log) for s in AxisSide},
-                                  series={SUM.alias: Series(None, sides[0]), AVG.alias: Series(own, sides[1])})
+                                  series={SUM.alias: Series(first, sides[0]), AVG.alias: Series(own, sides[1])})
                 fmt = charts.instead(rows, kind, r, "cat", [SUM, AVG], color, fmt)[1]
                 marks.append(seen(build(rows, kind, r, "cat", [SUM, AVG], color, fmt=fmt)))
             if marks[0] != marks[1]:
-                blank.append((kind.value, color, own and own.value, *[s.value for s in sides], *marks))
+                blank.append((kind.value, color, first and first.value, own and own.value, *[s.value for s in sides], *marks))
         browser.close()
     assert blank == []

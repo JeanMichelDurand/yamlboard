@@ -220,7 +220,9 @@ def _piled(kind: ChartType, measures: Sequence[q.Measure], color: str | None, fm
         return set()
     if len(measures) == 1:
         return {AxisSide.PRIMARY} if kind in stacked else set()
-    sides = split_sides(kind if color is not None else ChartType.COLUMN, measures, fmt)  # without a split, a share has no axis of its own
+    # Split, the first measure's own chart is the one drawn; without a split, a share has no axis of its own.
+    drawn_as = q.split_kind(kind, fmt.chart_of(measures[0].alias)) if color is not None else ChartType.COLUMN
+    sides = split_sides(drawn_as, measures, fmt)
     if color is not None:
         first, *others = [m.alias for m in measures]
         shapes = {first: q.split_kind(kind, fmt.chart_of(first)), **{a: fmt.chart_of(a) for a in others}}
