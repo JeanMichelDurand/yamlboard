@@ -12,15 +12,15 @@
   `docs/design/first-paint.md`.
 - **A dashboard's charts cost the server less**: 110 ms of its CPU in place of 180 to open one of 10 charts, with the results in the cache. The rows of a chart with its
   empty cells filled are kept as finished charts are, in the same 32 MB of memory, and found by the same: their content, the report and the
-  settings; a period that is not over is filled again every quarter of an hour, or every minute in a chart by minute. What is not kept yet is filled in half the time. The figures are the same.
+  settings; a period that ends now is filled again every quarter of an hour, or every minute in a chart by minute. What is not kept yet is filled in half the time. The figures are the same.
   Same machine, medians of 15 openings.
 - **A chart split into more than eight values names the eight largest, and draws the others in grey.** With a hundred, the legend took nearly all the height, and each colour
   served a dozen values. Largest is by the sum of the absolute values shown. A value given a colour, by the report or by a reader, keeps it and goes first; the eight
   that a reader sees stay, each in its colour, while they are still shown. The figures do not change, and every name is in the tooltip and in the *Table*. With both
   chart engines, and in the HTML pages and the PDFs printed from them. To name another value, give it a colour.
 - **Plotly's charts are kept too**, as Vega-Lite's are since 1.17.0, in the same 32 MB. To open a dashboard of 10 charts the server takes 110 ms of its CPU in
-  place of 280, and 150 in place of 1,630 with 100 series a chart. The browser still has Plotly to run: with 100 series, the last chart on screen
-  comes after 2.9 s, where Vega-Lite takes 0.4. Medians of 8 openings, 4 before.
+  place of 280, and 150 in place of 1,630 with 100 series a chart. That is the server's time: a reader sees these charts no sooner, as the browser still has Plotly
+  to run. With 100 series, the last chart on screen comes after 2.9 s, where Vega-Lite takes 0.4. Medians of 8 openings, 4 before.
 - **A first visit in a new browser is faster**, on a local connection: 700 ms in place of 1,416 to the first chart of a dashboard of
   one, and 1,287 in place of 1,765 with ten. Streamlit's server held back the end of each small file, for 44 ms: `yamlboard run` and
   `yamlboard dev` now send it at once (`TCP_NODELAY`). They also turn off Streamlit's magic, which rewrote our pages for a use they do not
@@ -31,8 +31,8 @@
   takes 1.8 s in place of 2.9. `yamlboard run` and `yamlboard dev` compress each file once and keep it in memory; a proxy that compresses leaves them as they
   are (tried with nginx).
 - **The first reader after a start no longer waits for the board to load its libraries.** `yamlboard run` and `yamlboard dev` load them before they
-  answer: that first visit, which also finds no file compressed yet, takes 854 ms in place of 1,471, and the board answers, its health check too, after 1.2 s in place of 0.5. A board nobody
-  has opened yet takes 238 MiB in place of 70. Same machine, medians of 3 starts.
+  answer: that first visit, which also finds no file compressed yet, takes 0.9 s in place of 2.2, and the board answers, its health check too, after 1.2 s in place of 0.5. A board nobody
+  has opened yet takes about 240 to 260 MiB in place of 70: see to a memory limit set close to that. Same machine, medians of 3 starts.
 
 ## 1.17.0 (2027-01-02)
 

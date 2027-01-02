@@ -167,3 +167,27 @@ def test_no_page_shows_a_bare_expression():
         bare = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Expr) and id(n) not in docs
                 and not isinstance(n.value, ast.Call | ast.Await | ast.Yield | ast.YieldFrom)]
         assert not bare, f"{page}: lines {bare}"
+
+
+def test_a_library_that_stops_python_is_named(monkeypatch, capsys):
+    monkeypatch.setattr(listening.importlib, "import_module", lambda name: sys.exit(3))
+    with pytest.raises(SystemExit):
+        listening.load()
+    assert capsys.readouterr().err == "yamlboard: not starting: yamlboard.board, or a library it loads, asked to stop\n"
+
+
+def test_a_slow_load_says_so(monkeypatch, capfd):
+    monkeypatch.setattr(listening, "SLOW", 0.05)
+    monkeypatch.setattr(listening.importlib, "import_module", lambda name: time.sleep(0.5) if name == "yamlboard.board" else None)
+    listening.load()
+    assert capfd.readouterr().err == "yamlboard: still loading yamlboard.board; the board answers after that\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a signal sent as Ctrl+C does")
+def test_ctrl_c_while_it_loads_ends_it_without_a_word():
+    """It printed the traceback of an import."""
+    done = subprocess.run([sys.executable, "-c", """import importlib, os, signal, sys, time
+from yamlboard.cli import main
+importlib.import_module = lambda name: (os.kill(os.getpid(), signal.SIGINT), time.sleep(30))
+sys.exit(main(["streamlit", "run", "app.py"]))"""], capture_output=True, text=True, timeout=25, check=False, env={**os.environ, cli.SERVES: "1"})
+    assert (done.returncode, done.stdout, done.stderr) == (130, "", "")

@@ -8,20 +8,31 @@ import importlib
 import inspect
 import socket
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
 from yamlboard import compressed
 
 PAGES = ("yamlboard.board", "yamlboard.report_page", "yamlboard.dashboards")
+SLOW = 5  # seconds to load one of them before a line says so: it takes 0.7 (4 CPUs, 2027-01-02)
 
 
 def load() -> None:
     """Import what the pages need before the server answers, pandas and Altair above all: the first reader after a start
     waited 0.7 s for it, and the server now answers that much later (docs/reference/load.md)."""
     for name in PAGES:
-        with contextlib.suppress(Exception):  # the page will say why, where its reader sees it
-            importlib.import_module(name)
+        slow = threading.Timer(SLOW, print, [f"yamlboard: still loading {name}; the board answers after that"], {"file": sys.stderr, "flush": True})
+        slow.daemon = True
+        slow.start()
+        try:
+            with contextlib.suppress(Exception):  # the page will say why, where its reader sees it
+                importlib.import_module(name)
+        except SystemExit:
+            print(f"yamlboard: not starting: {name}, or a library it loads, asked to stop", file=sys.stderr)
+            raise
+        finally:
+            slow.cancel()
 
 
 def _files() -> frozenset[str]:

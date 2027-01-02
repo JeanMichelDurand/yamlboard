@@ -193,13 +193,16 @@ def _writer() -> Callable[[Any], dict[str, Any]] | None:
 def filled(fill: Callable[..., Any], frames: Sequence[Any], kind: Any, report: Any, x: str, measures: Sequence[Any], color: str | None,
            x_grain: Any, empty: Any, span: Any, trim: bool) -> Any:
     """``fill(*frames, kind, …)``, ``charts.fill`` or ``charts.fill_split``, made once while its rows and all it is made from are the
-    same. A period that is not over is filled up to now: the quarter of an hour, or the minute of a chart by minute, is part of
-    what it is made from, and no period begins inside one."""
+    same. A span counts by the quarters of an hour, or the minutes of a chart by minute, it begins and ends in, now at the latest: no
+    period begins inside one, and the end of "Last 7 days" moves with the clock."""
     from yamlboard.schema import Grain
 
     at = None
-    if x_grain is not None and span and not trim and report.field_map[x].type.temporal and (now := report.field_map[x].now()) < span[1]:
-        at = now.replace(minute=now.minute if x_grain is Grain.MINUTE else now.minute // 15 * 15, second=0, microsecond=0)
+    if x_grain is not None and span and not trim and report.field_map[x].type.temporal:
+        start, at = span[0], min(span[1], report.field_map[x].now())
+        if start <= at:  # else there is no period to fill, and there must not be one for both being in the same quarter
+            start, at = (t.replace(minute=t.minute if x_grain is Grain.MINUTE else t.minute // 15 * 15, second=0, microsecond=0) for t in (start, at))
+        span = (start, at)
     parts = (kind, report, x, measures, color, x_grain, empty, span, at, trim)
     return _DRAWN.get(keep.key("filled", fill.__name__, [_bare(df) for df in frames], parts), lambda: fill(*map(_bare, frames), *parts))
 

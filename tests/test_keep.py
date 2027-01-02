@@ -1,6 +1,7 @@
 """Charts made once (``keep``, ``chart_engine``): the same one again only for the same rows, settings, language and colours."""
 
-from datetime import datetime
+import random
+from datetime import datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -227,6 +228,42 @@ def test_a_period_that_is_not_over_is_filled_up_to_now(report, days, fills, monk
             rows, ChartType.COLUMN_STACKED, report, "day", [AMOUNT], "region", grain, Empty.GAPS, span))
     assert (len(fills) == 1) is same
     assert seen[0].equals(seen[1]) is same
+
+
+def test_the_last_days_are_filled_once_a_quarter_of_an_hour(report, days, fills, monkeypatch):
+    """On a timestamp, both ends of "Last 7 days" move with the clock."""
+    for minute in (16, 17, 29):
+        now = datetime(2026, 12, 7, 10, minute, 30)
+        monkeypatch.setattr("yamlboard.times.now", lambda *_, at=now: at)
+        filled(report, days, x_grain=Grain.DAY, span=(now - timedelta(days=7), now + timedelta(minutes=1)))
+    assert len(fills) == 1
+
+
+def test_an_empty_result_that_began_this_quarter_has_its_period(report, days, fills, monkeypatch):
+    now = datetime(2026, 12, 7, 16, 12)
+    monkeypatch.setattr("yamlboard.times.now", lambda *_: now)
+    span = (datetime(2026, 12, 7, 16, 2), datetime(2026, 12, 7, 16, 13))
+    asked = {"kind": ChartType.COLUMN, "color": None, "x_grain": Grain.HOUR, "span": span}
+    assert len(filled(report, days[["day", AMOUNT.alias]].head(0), **asked)) == 1
+
+
+def test_any_span_is_filled_as_without_keeping(report, days, fills, monkeypatch):
+    chance = random.Random(1)
+    start = datetime(2026, 12, 7, 15)
+
+    def moment():
+        return start + timedelta(seconds=chance.randint(0, 9000))
+
+    for _ in range(600):
+        now, span, grain = moment(), (moment(), moment()), chance.choice([Grain.MINUTE, Grain.HOUR, Grain.DAY])
+        monkeypatch.setattr("yamlboard.times.now", lambda *_, at=now: at)
+        step = {Grain.MINUTE: {"second": 0}, Grain.HOUR: {"minute": 0, "second": 0}, Grain.DAY: {"hour": 0, "minute": 0, "second": 0}}[grain]
+        rows = pd.DataFrame({"day": pd.to_datetime([moment().replace(**step)] * chance.randint(0, 1)), "region": "North", AMOUNT.alias: 1.5})
+        wanted = FILL(rows, ChartType.COLUMN_STACKED, report, "day", [AMOUNT], "region", grain, Empty.GAPS, span, now)
+        pd.testing.assert_frame_equal(filled(report, rows, x_grain=grain, span=span), wanted)
+        bare = rows[["day", AMOUNT.alias]]
+        wanted = FILL(bare, ChartType.COLUMN, report, "day", [AMOUNT], None, grain, Empty.GAPS, span, now)
+        pd.testing.assert_frame_equal(filled(report, bare, kind=ChartType.COLUMN, color=None, x_grain=grain, span=span), wanted)
 
 
 @pytest.fixture

@@ -7,6 +7,7 @@ toolbarMode = "viewer"
 
 [runner]
 postScriptGC = false
+magicEnabled = false
 
 [theme]
 base = "light"

@@ -509,7 +509,7 @@ def clicked(points: Sequence[Mapping[str, Any]], fields: Sequence[str], x: str,
 
 class _Kept(go.Figure):
     """A figure already made, as its ``to_dict`` was: Streamlit takes that as it is, where it would check a plain dictionary
-    again, trace by trace (29 ms for 100 series, 2027-01-02)."""
+    again, trace by trace (29 ms for 100 series, 2027-01-02). Only ``to_dict`` may be read: a copy, ``data`` or ``layout`` raise."""
 
     def __init__(self, made: dict[str, Any]) -> None:
         object.__setattr__(self, "_made", made)

@@ -139,7 +139,8 @@ One CPU for the server, 80 seconds, 10 charts of 5 series; 29 to 46 openings see
 
 **Corrected since: what patch 4 keeps is not what made the memory grow.** In the table above it compares servers that did not do the same work. At
 the same number of openings, 20 readers and 16 each, the trial took 451 MiB with patch 4 and 439 without. Both grew with each opening, which
-was the trial copy's own fault: 1.17.0, and the patch as it was built, level off. What is kept counts in the 32 MB that finished charts already had as
+was the trial copy's own fault: 1.17.0, and the patch as it was built, level off: after 8, 16, 24, 32 and 40
+openings by each of 20 readers, 300, 305, 288, 288 and 295 MiB on 1.17.0; 301, 333, 320, 309 and 326 with the patch. What is kept counts in the 32 MB that finished charts already had as
 a limit: 3 to 12 kB for the rows of a usual chart, 45 for 100 series over 13 months.
 
 ## Rejected

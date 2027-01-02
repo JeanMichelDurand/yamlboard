@@ -841,12 +841,15 @@ def _streamlit_cmd() -> list[str]:
 
 
 def _run_streamlit(argv: list[str]) -> int:
-    from streamlit.web import cli as stcli
+    try:
+        from streamlit.web import cli as stcli
 
-    from yamlboard import listening
+        from yamlboard import listening
 
-    listening.set_up_server()
-    listening.load()
+        listening.set_up_server()
+        listening.load()
+    except KeyboardInterrupt:  # before Streamlit, which stops cleanly on it
+        return 130
     return stcli.main(args=argv, prog_name="streamlit")
 
 
