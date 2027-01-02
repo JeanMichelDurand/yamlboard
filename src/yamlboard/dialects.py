@@ -245,6 +245,7 @@ class Dialect:
     # (``limit_connection``), or each transaction (``limit_transaction``), or, with ``interrupts``, a timer calls the
     # connection's ``interrupt()``.
     interrupts = False
+    stops = False  # whether ``canceller`` knows how to stop a statement
     # What the error of a statement so stopped holds: one of these codes. Empty: not known, the time it took tells.
     timeout_codes: tuple[str, ...] = ()
 
@@ -316,7 +317,7 @@ class DuckDB(Dialect):
     first_days = True
     zones = True
     has_functions = True  # an aggregate macro; names ignore case, quoted or not
-    interrupts = True
+    interrupts = stops = True
     reserved = frozenset(_DUCKDB_WORDS.split())
 
     def instants(self, driver_type: Any) -> bool | None:
@@ -334,6 +335,7 @@ class DuckDB(Dialect):
 
 class Postgres(Dialect):
     name = "postgresql"
+    stops = True
     first_days = True
     zones = True
     has_functions = True
@@ -826,7 +828,7 @@ class SQLite(Dialect):
     name = "sqlite"
     first_days = True
     zones = True
-    interrupts = True
+    interrupts = stops = True
     system_schemas = ()
 
     def other_errors(self) -> tuple[type[Exception], ...]:

@@ -136,7 +136,7 @@ def test_a_stop_never_comes_after_the_end():
         raise OSError("host=db.example.com")
 
     handle = running.Handle(broken)
-    handle._send()
+    handle.stop()
     assert handle.end(), "one that failed may have been received"
 
 
@@ -222,7 +222,7 @@ def test_a_stop_is_sent_again_until_the_end():
 
 @pytest.mark.parametrize("name", STOPPED)
 def test_a_cancel_before_the_database_begins_is_not_lost(name, tmp_path, monkeypatch):
-    engine, real = engine_for(url(name, tmp_path)), running.Handle._send
+    engine, real = engine_for(url(name, tmp_path)), running.Handle.stop
 
     def send(handle):  # the first one comes too early
         if not hasattr(handle, "early"):
@@ -230,7 +230,7 @@ def test_a_cancel_before_the_database_begins_is_not_lost(name, tmp_path, monkeyp
             return
         real(handle)
 
-    monkeypatch.setattr(running.Handle, "_send", send)
+    monkeypatch.setattr(running.Handle, "stop", send)
     with Threads() as threads:
         ana = threads.submit(asked, "ana", "k", lambda: run(engine, q.Statement(SLOW[name], {})))
         started("ana")

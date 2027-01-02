@@ -3,8 +3,8 @@
 ## Unreleased
 
 ### Added
-- A query that nobody waits for any more can be stopped on PostgreSQL, DuckDB and SQLite: the ground for a *Cancel* button, which no page has
-  yet. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
+- **A query that nobody waits for any more is stopped** on PostgreSQL, DuckDB and SQLite: about 2 seconds after its reader asks for something else, or closes the tab.
+  Until now it went on to its end. One that another reader waits for goes on. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
   on `outcome!="ok"` should leave it out**.
 - **A filter on a long list is searched as the reader types.** `choices` on a field: a few letters find its values among millions, by a name or
   by the start of an id, with other columns beside. The search runs in the database, with the reader's row rights. It starts on Enter on Streamlit

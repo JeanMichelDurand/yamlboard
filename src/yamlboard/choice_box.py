@@ -24,9 +24,9 @@ from yamlboard.schema import Report
 from yamlboard.source import Source
 
 LIVE = "live" in inspect.signature(st.text_input).parameters
-# Between the last key and the search. Streamlit ends one run of a fragment before the next, so a search sent too soon is waited for: 150 ms
-# once it can be cancelled (docs/design/search-and-request.md, patch 1b).
-PAUSE = "250ms"
+# Between the last key and the search. Streamlit ends one run of a fragment before the next, so a search sent too soon is waited for, unless
+# the board can stop it (``board.search``, ``Dialect.stops``).
+PAUSE, LONGER = "150ms", "250ms"
 TALL = 6  # choices shown without scrolling
 HEIGHT = 260
 NOT_LISTED = mark("not in the list")
@@ -56,6 +56,12 @@ class Box:
     columns: Mapping[str, str]
     params: Mapping[str, Any]
     filters: Sequence[q.Filter]
+
+    @property
+    def pause(self) -> str:
+        name = choices.datasource(self.report, self.item)
+        place = self.place if name in (None, self.report.datasource) or not self.source.listed else self.source.listed(name)
+        return PAUSE if self.source.search and place is not None and self.source.dialect(place).stops else LONGER
 
     def _where(self) -> tuple[q.Place, Mapping[str, str]]:
         """Where the list is read, and its columns there."""
@@ -166,7 +172,7 @@ def pick(box: Box, key: str, chosen: Sequence[Any]) -> list[Any]:
 
 def _search(box: Box, key: str, held: Sequence[Any], tick: Any) -> None:
     c = box.item.choices
-    hint = {"live": PAUSE} if LIVE else {}
+    hint = {"live": box.pause} if LIVE else {}
     text = st.text_input(tr("Search"), key=f"{key}:search", placeholder=tr("Any case") if LIVE else tr("Any case, then Enter"), width=360,
                          max_chars=q.LONGEST_SEARCH, autocomplete="off", **hint).strip()
     status = st.empty()

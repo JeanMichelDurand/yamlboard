@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
-from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+from streamlit.runtime.scriptrunner import StopException, add_script_run_ctx, get_script_run_ctx
 
 from yamlboard import (
     access,
@@ -1254,6 +1254,39 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
     return _query(place, sql, binds)  # `slot` only keys the cache: not `_slot`, which st.cache_data would not hash
 
 
+STAYS = 2.0  # seconds a statement goes on after its page is rerun, a choice: the new run may ask for the same rows, and then waits for them too
+
+
+def _left(ctx: Any, replaced: bool) -> float | None:
+    """For ``running.watched``: the seconds after which nobody waits for what this run of a page asks; None: its reader does. Streamlit asks a
+    run to stop when the page is rerun, and when the tab is closed. ``replaced``: as soon as the same fragment is to run again, which waits
+    for this run to end."""
+    requests = ctx.script_requests
+    state = getattr(getattr(requests, "_state", None), "name", "")
+    if state == "STOP":
+        return STAYS
+    if replaced and state == "RERUN" and set(ctx.fragment_ids_this_run or ()) & set(getattr(getattr(requests, "_rerun_data", None), "fragment_id_queue", ())):
+        return 0
+    return None
+
+
+@contextlib.contextmanager
+def waited(replaced: bool = False) -> Iterator[None]:
+    """What is asked of a database in the block is for this run of the page, and is stopped once nobody waits for it. The run then ends there:
+    its reader has another one, or none."""
+    ctx = get_script_run_ctx(suppress_warning=True)
+    if ctx is None or ctx.script_requests is None:
+        yield
+        return
+    try:
+        with running.watched(object(), lambda: _left(ctx, replaced)):
+            yield
+    except Cancelled:
+        if _ASKER.get() is None and _left(ctx, replaced) is not None:  # not in a dashboard's thread: its page has ended
+            raise StopException from None  # not `st.stop`, which would forget the run that is asked for
+        raise
+
+
 def _why(e: BaseException) -> str:
     """The audit trail's reason for a query that gave nothing."""
     return "cancelled" if isinstance(e, Cancelled) else "database"
@@ -1265,7 +1298,7 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
     here, dashboards included: the audit trail records it before it is returned."""
     slot = cache_key(own=ttl)
     place = _now(place, cache_ttl(own=ttl), slot)
-    with logged_reader(), logs.watch_runs() as fresh:
+    with waited(), logged_reader(), logs.watch_runs() as fresh:
         try:
             with running.asking(None if slot is None else ("rows", place, sql, binds, slot)):
                 df = (_query(place, sql, binds) if slot is None
@@ -1295,12 +1328,13 @@ def search(place: q.Place, sql: str, binds: dict[str, Any], about: str, ttl: int
     slot = cache_key(own=ttl)
     place = (LimitedUrl(place, min(SEARCH_SECONDS, getattr(place, "timeout", None) or SEARCH_SECONDS)) if isinstance(place, str)
              else _now(place, cache_ttl(own=ttl), slot))
-    with logged_reader(), logs.context(searched=about), metrics.source(datasource) if datasource else contextlib.nullcontext(), logs.watch_runs() as fresh:
+    with waited(replaced=True), logged_reader(), logs.context(searched=about), metrics.source(datasource) if datasource else contextlib.nullcontext(), logs.watch_runs() as fresh:
         try:
-            # Patch 1b: `with running.slot((session, about)):` around this one, so that a search leaves the one before.
             with running.asking(None if slot is None else ("search", place, sql, binds, slot)):
                 df = (_query(place, sql, binds) if slot is None
                       else cached(_searched, cache_ttl(own=ttl))(place, sql, binds, slot))
+        except Cancelled:  # by what was typed since
+            raise
         except DB_ERRORS as e:
             audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
@@ -1330,7 +1364,7 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) ->
     own = Report.model_validate_json(definition).cache
     slot = cache_key(own=own)
     place = _now(place, cache_ttl(own=own), slot)
-    with logged_reader():
+    with waited(), logged_reader():
         try:
             with running.asking(None if slot is None else ("columns", place, definition, params, slot)):
                 if slot is None:

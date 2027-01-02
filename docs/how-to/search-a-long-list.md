@@ -62,7 +62,8 @@ The [run log](run-log.md) has the length of what was typed, never its text. The 
 
 ## Keep it fast
 
-A search stops after 5 seconds, or after the datasource's [`timeout`](query-timeout.md) if that is shorter. One reader's searches run one after the other: a slow one delays the next.
+A search stops after 5 seconds, or after the datasource's [`timeout`](query-timeout.md) if that is shorter. On PostgreSQL, DuckDB and SQLite, a search is stopped when its reader types more. On the
+others, the next one waits for it.
 
 **PostgreSQL** needs one index for each column searched, made for the way it is searched:
 

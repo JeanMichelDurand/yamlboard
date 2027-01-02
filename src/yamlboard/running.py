@@ -7,15 +7,22 @@ stopped when the last one leaves. Who comes after that is a new question, and th
 A slot is one place on one reader's page, which shows one result at a time: asking there for another one, or ``cancel``, leaves
 the one before. What is asked outside a slot, a result prepared ahead or a command's, is never stopped by a click.
 
+A page that is rerun, or whose tab is closed, says nothing to the thread that waits in it. ``watched`` asks for it: one thread of this
+process looks at what is being waited for, and leaves the slots whose page is gone. It sends the stops too, again until they are heeded.
+
 Pure: the engine registers its statements here (``engine._cancellable``) and knows how each database stops one.
 """
 
 from __future__ import annotations
 
 import hashlib
+import heapq
+import itertools
 import logging
 import threading
+import time
 from collections.abc import Callable, Hashable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -23,6 +30,9 @@ from typing import Any
 log = logging.getLogger("yamlboard")
 
 AGAIN = (0.1, 0.2, 0.5, 1, 2, 5, 5, 5, 5)  # the seconds before a stop is sent again: about 24 in all, then the time limit remains
+EVERY = 0.1  # seconds between two looks at the pages, while a statement runs or a stop waits: no more than what a click waits without notice
+IDLE = 60  # seconds without anything to watch, after which the thread ends
+SENDERS = 4  # stops sent at once, whatever the number of statements: PostgreSQL's opens a connection, for 5 s at most
 _LOCK = threading.Lock()  # of all that is below, and of the questions' sets; never held while a database is called
 _OPEN: dict[bytes, _Question] = {}
 _SLOTS: dict[Hashable, _Asker] = {}
@@ -38,14 +48,6 @@ class Handle:
         self._stop, self._lock, self._ended, self.sent = stop, threading.Lock(), threading.Event(), False
 
     def stop(self) -> None:
-        """Until it ends: what is sent just before the database begins is lost (DuckDB 1.5: the query then goes on)."""
-        self._send()
-        for seconds in AGAIN:
-            if self._ended.wait(seconds):
-                return
-            self._send()
-
-    def _send(self) -> None:
         with self._lock:
             if self._ended.is_set():
                 return
@@ -54,6 +56,10 @@ class Handle:
                 self._stop()
             except Exception as e:  # noqa: BLE001 — a driver's own; its text can quote the address
                 log.info("a statement could not be cancelled: %s", type(e).__name__)
+
+    @property
+    def ended(self) -> bool:
+        return self._ended.is_set()
 
     def end(self) -> bool:
         """The statement has ended: whether it was sent a stop, after which its connection must not be used again."""
@@ -97,10 +103,103 @@ def _leave(asker: object, question: _Question) -> list[Handle]:
     return [*question.running, *(h for p in question.parts for h in _leave(question, p))]
 
 
+# --- the thread that looks, and sends ----------------------------------------------------------------------------------------
+
+_WAKE = threading.Condition()  # of what is below; never held while a database, a page or ``_LOCK`` is asked
+_WATCHED: dict[Hashable, _Watch] = {}
+_AGAIN: list[tuple[float, int, Handle, int]] = []  # a heap: when a stop is sent again, and how many times it was
+_COUNT = itertools.count()
+_senders: ThreadPoolExecutor | None = None
+_looking = False  # whether the thread is there
+
+
+class _Watch:
+    def __init__(self, left: Callable[[], float | None]) -> None:
+        self.left = left
+        self.since: float | None = None
+
+    def over(self, now: float) -> bool:
+        """Whether its page is gone, for the seconds that ``left`` says."""
+        try:
+            grace = self.left()
+        except Exception as e:  # noqa: BLE001 — a page that cannot be asked keeps its statement
+            log.info("a page could not be asked whether it waits: %s", type(e).__name__)
+            return False
+        if grace is None:
+            self.since = None
+            return False
+        self.since = now if self.since is None else self.since
+        return now - self.since >= grace
+
+
+def _send(handle: Handle) -> None:
+    global _senders
+    with _WAKE:
+        if _senders is None:
+            _senders = ThreadPoolExecutor(SENDERS, thread_name_prefix="yamlboard-cancel")
+    _senders.submit(handle.stop)
+
+
 def _stop(handles: list[Handle]) -> None:
-    """In a thread each: PostgreSQL's driver opens a connection to send it, and a page waits for nobody."""
+    """Not in this thread: a page waits for nobody. Sent again until each ends: what comes just before the database begins is lost (DuckDB
+    1.5: the query then goes on)."""
     for h in handles:
-        threading.Thread(target=h.stop, name="yamlboard-cancel", daemon=True).start()
+        _send(h)
+    if handles:
+        with _WAKE:
+            for h in handles:
+                heapq.heappush(_AGAIN, (time.monotonic() + AGAIN[0], next(_COUNT), h, 0))
+            _look()
+
+
+def _look() -> None:
+    """The thread is there, and awake. Under ``_WAKE``."""
+    global _looking
+    if not _looking:
+        _looking = True
+        threading.Thread(target=_keep_looking, name="yamlboard-watch", daemon=True).start()
+    _WAKE.notify()
+
+
+def _keep_looking() -> None:
+    global _looking
+    while True:
+        with _WAKE:
+            if not _WAKE.wait_for(lambda: _WATCHED or _AGAIN, IDLE):
+                _looking = False
+                return
+            now, due = time.monotonic(), []
+            while _AGAIN and _AGAIN[0][0] <= now:
+                due.append(heapq.heappop(_AGAIN))
+            due = [(h, n) for _, _, h, n in due if not h.ended]
+            for h, n in due:
+                if n + 1 < len(AGAIN):
+                    heapq.heappush(_AGAIN, (now + AGAIN[n + 1], next(_COUNT), h, n + 1))
+            watches = list(_WATCHED.items())
+        for h, _ in due:
+            _send(h)
+        for name, watch in watches:
+            if watch.over(now):
+                cancel(name)
+        time.sleep(EVERY)
+
+
+@contextmanager
+def watched(name: Hashable, left: Callable[[], float | None]) -> Iterator[None]:
+    """``slot(name)``, left once its page is gone: ``left`` gives the seconds to wait before, None while the page is there. It is called by
+    another thread, several times a second."""
+    with slot(name):
+        with _WAKE:
+            _WATCHED[name] = _Watch(left)
+            _look()
+        try:
+            yield
+        finally:
+            with _WAKE:
+                _WATCHED.pop(name, None)
+
+
+# --- who waits ------------------------------------------------------------------------------------------------------------
 
 
 def _digest(key: object) -> bytes:

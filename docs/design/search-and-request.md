@@ -1,6 +1,6 @@
 # Choices searched as the reader types, and a report that runs on request
 
-Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1c, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
+Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1b, 1c, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
 browser on the same machine, one reader: a real network adds its own time): Streamlit 1.61, 1.64 and 1.69 in Chromium, PostgreSQL 16, DuckDB 1.5.6, SQLite 3.55.
 
 Without the new keys, nothing changes: not the SQL, not the page. A `choices` that an older report already had, and that was ignored, still is, and `validate` says *not used*:
@@ -32,7 +32,7 @@ Tried with the search in a fragment inside a popover, as the filters are, on 2 m
 words, **285 ms with the default pause, 191 ms with a pause of 150**. What is ours is about 35 ms of it. The focus and the text stay in the box; Tab, then Enter, picks a choice.
 
 **On the board itself** (patch 5), timed in the page from the last key to the choices drawn, median of ten words, same rows, Streamlit 1.69: **339 and 356 ms in two runs with a pause
-of 250, 243 ms with 150**. So the 200 ms asked for are not reached with 150 either.
+of 250, 243 ms with 150**. So the 200 ms asked for are not reached with 150 either. With patch 1b, which has the pause of 150 where a search can be stopped: 269 ms.
 
 ### In a report
 
@@ -89,8 +89,8 @@ move as one is ticked. Under three letters, the box says how many are missing; `
 9. **Typing faster than the answers.** Streamlit shows only the last answer. Tried with answers of 1.5 s: *val*, *valve pu* and *valve pump* were all asked, and only the
    last one was shown. But the first two went on in the database: the board must cancel the search before (see [cancelling](#cancelling)).
    **In a fragment, as the box is, it is otherwise** (seen in the log of two readers on a list of 1.5 s, and in the code of Streamlit 1.69): a run of a fragment is never cut short by the next one, which waits for
-   its end. One reader has one search at a time in the database, and the last one typed is late by the one before. So the new search cannot be what cancels the old: patch 1b has to
-   stop the old one from where it waits.
+   its end. One reader has one search at a time in the database, and the last one typed is late by the one before. So the new search cannot be what cancels the old: patch 1b
+   stops the old one as soon as Streamlit has the next. On that list, the last choices came 3.3 s after the last key instead of 6.3.
 10. **Time limit**: 5 s, or the datasource's `timeout` if it is shorter. Past it: *The search took too long: type more letters.*
 11. **Cache**: a small one of its own, so that searches do not push the reports' results out; by SQL and values, the reader's among them. Two readers with other rights never share one.
 12. **No prepared statement**, for a search nor for any query of the board on PostgreSQL. psycopg prepares a statement after five runs, and PostgreSQL may then stop looking at its values. Tried:
@@ -100,7 +100,7 @@ move as one is ticked. Under three letters, the box says how many are missing; `
     An author's `prepare_threshold` in the address wins.
 13. **Logs.** The run log has each search with the length of what was typed, not its text, and marks it as a search: neither the usage pack nor the metrics count it as a
     reading. The audit trail has one `read` a tab for each box, not one per pause.
-14. **The pause** is 150 ms where the board can [cancel](#cancelling) the search before. Elsewhere it is 250 ms, or Enter: 250 everywhere until patch 1b.
+14. **The pause** is 150 ms where the board can [cancel](#cancelling) the search before. Elsewhere it is 250 ms, or Enter.
 
 ### Which index
 
@@ -170,7 +170,7 @@ Tried on PostgreSQL, with the page's own script waiting for the query:
 - *Cancel*, which calls the driver's `cancel()`: the page is back in 215 to 333 ms, and the query is gone from the server.
 - Another click with the same choices, while it runs, does not ask twice: Streamlit's cache makes the second wait for the first.
 
-So no thread and no polling for the reader: a spinner that counts, a button, and a register of who waits for what (`running.py`):
+So, for *Cancel*, no thread and no polling: a spinner that counts, a button, and a register of who waits for what (`running.py`):
 
 - **A slot** is one place on one reader's page that shows one result at a time: a session and a search box, a session and a dashboard's cell, a session and its report. A new
   request in a slot leaves the one before, and no other.
@@ -182,7 +182,12 @@ So no thread and no polling for the reader: a spinner that counts, a button, and
   connection that was sent a cancel is closed, never pooled, even if the statement ended first: PostgreSQL acts on a cancel a little after it is sent.
 - **A cancel is sent again** until the statement ends, for about 24 s: DuckDB forgets one that comes just before the statement begins, which then went on
   (2 runs of a test in 8).
-- **A closed tab** sends nothing. While a statement runs, the board looks every few seconds whether Streamlit still has the tab connected (patch 1b).
+- **A page that is rerun, and a closed tab** (patch 1b), say nothing to the thread that waits. But Streamlit asks the run of a page to stop in both cases, and the board reads that,
+  ten times a second while a query runs: one thread for all of them, which ends after a minute with nothing to watch. It costs 3 µs a result, cached or not. It is a private name of Streamlit, which a test reads on
+  each version; a version without it would leave the queries to go on, as before.
+- **Two seconds, not at once.** The new run often asks for the same rows: it then waits for the query of the old one. Tried in Chromium on PostgreSQL: another grouping leaves one query after 2.0 s, a closed tab
+  none after 2.1 s; of two readers on a dashboard, one leaves and the other's query goes on.
+- **What goes on all the same**: the query of a file being downloaded, and a detail's page when the next one is asked for, which waits for it.
 
 DuckDB and SQLite have `interrupt`, which the time limit uses already; PostgreSQL has its driver's `cancel`. The others need each driver's own way, some a second
 connection: until it is written and tried, the page says *The page stops waiting; the database may go on*, and the `timeout` remains. So does a request to an API: its source is

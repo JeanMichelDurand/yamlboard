@@ -1437,7 +1437,7 @@ for cells in dashboards.grid_rows(shown, columns):
                 pending.append(p)
 
 # A rerun stops this script at its next Streamlit call: the queries not started yet are dropped, not waited for,
-# those queued behind a DuckDB file's lock too (`gone`). One already running ends on its own.
+# those queued behind a DuckDB file's lock too (`gone`). One already running is stopped by `board.waited`.
 pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="yamlboard-cell")
 gone = threading.Event()
 try:
