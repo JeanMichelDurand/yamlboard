@@ -229,6 +229,7 @@ def test_a_report_on_request_waits_for_run(page, asked):
 
 
 def test_each_reader_has_their_own_rows_and_one_shut_out_reads_no_more(tmp_path, page, asked, monkeypatch, rerun_fragment):
+    pytest.importorskip("authlib")
     monkeypatch.setattr(board, "claims", lambda: ANA)
     monkeypatch.setattr(board, "_auth_secrets", lambda: {"google": {}}, raising=False)
     monkeypatch.setattr(board, "missing_providers", lambda names: [])
@@ -256,6 +257,7 @@ def test_in_french(page, monkeypatch):
 
 
 def test_with_plotly_too(page, monkeypatch):
+    pytest.importorskip("plotly")
     monkeypatch.setenv("YAMLBOARD_CHARTS", "plotly")
     at = page()
     assert len(at.get("plotly_chart")) == 1 and "rows in this period" in words(at)
