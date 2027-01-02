@@ -161,7 +161,8 @@ def pending(at):
 
 
 def address(at):
-    return dict(at.query_params).get("r:param:point")
+    found = dict(at.query_params).get("r:param:point")
+    return [found] if isinstance(found, str) else found  # AppTest gives the text on Streamlit 1.69, a list before
 
 
 def points(binds):
