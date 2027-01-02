@@ -6,7 +6,7 @@ chart with Plotly.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,8 @@ ENGINES = (VEGA, PLOTLY)
 VAR = "YAMLBOARD_CHARTS"
 # yamlboard lite has no environment to set: its build writes the engine into this file of the page.
 MARKER = "chart_engine.txt"
-# The Vega-Lite charts last drawn: one is 5 to 20 kB with the rows of a usual chart.
+# The Vega-Lite charts last drawn, and the rows they are drawn from once filled (``filled``): a chart is 5 to 20 kB with the rows of a
+# usual chart, its filled rows 3 to 12, and 45 of 100 series over 13 months.
 _DRAWN = keep.Keep(size=32 * 2**20, seconds=3600)
 PAGE_HEIGHT, PAGE_LIMIT = 300, 560  # pixels: a chart on the Reports page, at least; past the limit (a map's) it scrolls
 
@@ -161,6 +162,20 @@ def _writer() -> Callable[[Any], dict[str, Any]] | None:
     from streamlit.elements import vega_charts
 
     return getattr(vega_charts, "_convert_altair_to_vega_lite_spec", None)
+
+
+def filled(fill: Callable[..., Any], frames: Sequence[Any], kind: Any, report: Any, x: str, measures: Sequence[Any], color: str | None,
+           x_grain: Any, empty: Any, span: Any, trim: bool) -> Any:
+    """``fill(*frames, kind, …)``, ``charts.fill`` or ``charts.fill_split``, made once while its rows and all it is made from are the
+    same. A period that is not over is filled up to now: the quarter of an hour, or the minute of a chart by minute, is part of
+    what it is made from, and no period begins inside one."""
+    from yamlboard.schema import Grain
+
+    at = None
+    if x_grain is not None and span and not trim and report.field_map[x].type.temporal and (now := report.field_map[x].now()) < span[1]:
+        at = now.replace(minute=now.minute if x_grain is Grain.MINUTE else now.minute // 15 * 15, second=0, microsecond=0)
+    parts = (kind, report, x, measures, color, x_grain, empty, span, at, trim)
+    return _DRAWN.get(keep.key("filled", fill.__name__, [_bare(df) for df in frames], parts), lambda: fill(*map(_bare, frames), *parts))
 
 
 def _bare(df: Any) -> Any:

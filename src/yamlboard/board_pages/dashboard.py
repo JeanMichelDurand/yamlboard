@@ -1311,11 +1311,11 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     result = df  # without its empty cells
     if plan.kept:
         totals = q.numbers(report, totals, plan.shown[1:])
-        df, whole_cells = charts.fill_split(df, totals, plan.kind, report, x.field, plan.shown, color.field, x.grain,
-                                            plan.fmt.empty, span, trim=plan.fmt.trim_empty)
+        df, whole_cells = chart_engine.filled(charts.fill_split, (df, totals), plan.kind, report, x.field, plan.shown, color.field, x.grain,
+                                              plan.fmt.empty, span, plan.fmt.trim_empty)
     else:
-        filled = charts.fill(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain, plan.fmt.empty,
-                             span, trim=plan.fmt.trim_empty)
+        filled = chart_engine.filled(charts.fill, (df,), plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
+                                     plan.fmt.empty, span, plan.fmt.trim_empty)
         df, whole_cells = (df, False) if filled is None else (filled, True)
     if spans:  # the periods the result holds only part of, left out
         def whole(frame: pd.DataFrame) -> pd.Series:

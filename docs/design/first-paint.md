@@ -1,6 +1,6 @@
 # The charts on screen first, and a first visit within a second
 
-Status: measured and designed on 2027-01-02, for yamlboard 1.18. Patches 1, 2 and 3 are built; the figures of this page are those of the trials.
+Status: measured and designed on 2027-01-02, for yamlboard 1.18. Patches 1 to 4 are built; the figures of this page are those of the trials.
 
 The target, from the click to the last chart **on screen**: under 200 ms for 95 openings in 100 when the data is ready, never
 more than a second.
@@ -121,7 +121,10 @@ One CPU for the server, 80 seconds, 10 charts of 5 series; 29 to 46 openings see
 **No number of readers meets 0.2 s on one CPU, not even one.** Within 0.3 s, this server holds about 60 warm, in one run. To publish in
 [Load of one replica](../reference/load.md) once the patches are in, with three runs a line.
 
-**Patch 4 costs memory**: 480 MiB against 436 with 40 busier readers, where patch 3 costs none (418). The reason is not known; it should be before the patch is merged.
+**Corrected since: what patch 4 keeps is not what made the memory grow.** In the table above it compares servers that did not do the same work. At
+the same number of openings, 20 readers and 16 each, the trial took 451 MiB with patch 4 and 439 without. Both grew with each opening, which
+was the trial copy's own fault: 1.17.0, and the patch as it was built, level off. What is kept counts in the 32 MB that finished charts already had as
+a limit: 3 to 12 kB for the rows of a usual chart, 45 for 100 series over 13 months.
 
 ## Rejected
 

@@ -1,5 +1,7 @@
 """Charts made once (``keep``, ``chart_engine``): the same one again only for the same rows, settings, language and colours."""
 
+from datetime import datetime
+
 import pandas as pd
 import pytest
 
@@ -17,6 +19,7 @@ result_columns:
   - {name: amount, type: number, label: Amount, measures: [sum]}
 """
 AMOUNT = Measure("amount", Aggregation.SUM)
+FILL = charts.fill
 
 
 @pytest.fixture
@@ -160,3 +163,67 @@ def test_what_cannot_be_written_down_is_made_each_time():
     assert keep.key(lambda: 1) is None
     kept = keep.Keep(size=100, seconds=60)
     assert [kept.get(None, lambda n=n: n) for n in (1, 2)] == [1, 2] and not kept._kept
+
+
+def filled(report, rows, **given):
+    asked = {"kind": ChartType.COLUMN_STACKED, "report": report, "x": "day", "measures": [AMOUNT], "color": "region", "x_grain": Grain.MONTH,
+             "empty": Empty.GAPS, "span": None, "trim": False} | given
+    return chart_engine.filled(charts.fill, (rows,), **asked)
+
+
+@pytest.fixture
+def days():
+    return pd.DataFrame({"day": pd.to_datetime(["2026-10-01", "2026-12-01", "2026-12-01"]), "region": ["North", "South", None], AMOUNT.alias: [1.5, 2.0, 4.0]})
+
+
+@pytest.fixture
+def fills(monkeypatch):
+    """How many times rows were filled."""
+    chart_engine._DRAWN.clear()
+    count = []
+
+    def spy(*a):
+        count.append(1)
+        return FILL(*a)
+
+    monkeypatch.setattr(charts, "fill", spy)
+    yield count
+    chart_engine._DRAWN.clear()
+
+
+def test_rows_are_filled_once_and_as_they_were(report, days, fills):
+    days.attrs["run_id"] = "one"
+    first = filled(report, days)
+    days.attrs["run_id"] = "two"  # another run of the same rows
+    first.loc[:, AMOUNT.alias] = 0  # its own: the next reader's are as they were made
+    again = filled(report, days)
+    assert len(fills) == 1 and not again.attrs
+    pd.testing.assert_frame_equal(again, FILL(
+        days, ChartType.COLUMN_STACKED, report, "day", [AMOUNT], "region", Grain.MONTH))
+    filled(report, days.assign(region=["North", "South", "West"]))
+    filled(report, days, empty=Empty.ZERO)
+    filled(report, days, x_grain=Grain.QUARTER)
+    assert len(fills) == 4
+
+
+def test_too_many_cells_is_kept_too(report, fills, monkeypatch):
+    monkeypatch.setattr("yamlboard.query.MAX_GROUPS", 3)
+    rows = pd.DataFrame({"day": pd.to_datetime(["2026-10-01", "2026-12-01"]), "region": ["North", "South"], AMOUNT.alias: [1.5, 2.0]})
+    assert filled(report, rows) is None and filled(report, rows) is None and len(fills) == 1
+
+
+@pytest.mark.parametrize(("grain", "later", "same"), [
+    (Grain.MONTH, "2026-12-30 10:14:59", True), (Grain.MONTH, "2027-01-01 00:00", False), (Grain.DAY, "2026-12-31 00:00", False),
+    (Grain.MINUTE, "2026-12-30 10:00:59", True), (Grain.MINUTE, "2026-12-30 10:01", False)])
+def test_a_period_that_is_not_over_is_filled_up_to_now(report, days, fills, monkeypatch, grain, later, same):
+    """Kept for an hour, a chart would else miss the day that has begun."""
+    rows = days.assign(day=pd.to_datetime(["2026-12-30 09:58"] * 3) if grain is Grain.MINUTE else days["day"])
+    span = (datetime(2026, 12, 30, 9, 58) if grain is Grain.MINUTE else datetime(2026, 10, 1), datetime(2027, 2, 1))
+    seen = []
+    for now in ("2026-12-30 10:00", later):
+        monkeypatch.setattr("yamlboard.times.now", lambda *_, at=now: datetime.fromisoformat(at))
+        seen.append(filled(report, rows, x_grain=grain, span=span))
+        pd.testing.assert_frame_equal(seen[-1], FILL(
+            rows, ChartType.COLUMN_STACKED, report, "day", [AMOUNT], "region", grain, Empty.GAPS, span))
+    assert (len(fills) == 1) is same
+    assert seen[0].equals(seen[1]) is same

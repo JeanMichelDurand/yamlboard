@@ -9,6 +9,10 @@
   as a result has to be waited for, all the charts are started at once, as before. The page asks the browser for the height of its window, and
   keeps it for the session. Medians of 7 to 12 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. See
   `docs/design/first-paint.md`.
+- **A dashboard's charts cost the server less**: 110 ms of its CPU in place of 180 to open one of 10 charts, with the results in the cache. The rows of a chart with its
+  empty cells filled are kept as finished charts are, in the same 32 MB of memory, and found by the same: their content, the report and the
+  settings; a period that is not over is filled again every quarter of an hour, or every minute in a chart by minute. What is not kept yet is filled in half the time. The figures are the same.
+  Same machine, medians of 15 openings.
 - **A first visit in a new browser is faster**, on a local connection: 700 ms in place of 1,416 to the first chart of a dashboard of
   one, and 1,287 in place of 1,765 with ten. Streamlit's server held back the end of each small file, for 44 ms: `yamlboard run` and
   `yamlboard dev` now send it at once (`TCP_NODELAY`). They also turn off Streamlit's magic, which rewrote our pages for a use they do not
