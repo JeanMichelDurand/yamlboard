@@ -1389,37 +1389,45 @@ def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own
         return fn(place, *args) if slot is None else cached(by_time, cache_ttl(own=own))(place, *args, slot)
 
 
-def _on_request(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, found: dict[str, str], only: bool, *args: Any) -> T:
+def _on_request(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, ask: on_request.Ask, *args: Any) -> T:
     """``_reused`` for a report that runs on request, all in ``KEPT``, which can be asked without running. A version is in the name of its result:
-    new data does not take away what a reader has on screen. ``found``: the names of what they were shown, by what was asked, which stays theirs.
-    ``only``: ``NotRun`` when nothing is there. A refresh of another page does not count here."""
+    new data does not take away what a reader has on screen. A refresh of another page does not count here. ``NotRun`` when nothing is there and
+    ``ask`` does not run it, or when this request had it already: a slow query is sent twice for no one who did not press *Run* twice."""
     known = _versions(place, cache_ttl(own=own))
     if own is not None and not known and (getattr(place, "watched", ()) or getattr(place, "brief", False)):
         own = min(own, cache_ttl())  # as in ``_reused``
-    seconds = cache_ttl(own=own)
-    asked = results.key(by_time.__name__, str(place), *args)
-    key = _result_key(by_time, place, *args, sorted(k.number for k in known.values()) if known else None) if asked and seconds else None
-    if asked and key:
+    ttl, found = cache_ttl(own=own), ask.found
+    seconds = ttl or CACHE_TTL  # with no cache, the time that this request alone keeps what it ran
+    named = results.key(by_time.__name__, str(place), *args)
+    asked = named or repr((by_time.__name__, args))
+    key = _result_key(by_time, place, *args, sorted(k.number for k in known.values()) if known else None, None if ttl else ask.request) if named else None
+    if key:
         for name in dict.fromkeys((found.get(asked, key), key)):
             if (made := KEPT.held(name, seconds)) is not None:
                 found[asked] = name
                 return made
-    if only:
-        raise on_request.NotRun
+    if ask.only or asked in found:
+        raise on_request.NotRun(asked in found)
 
     def make() -> T:
-        made = fn(place if known else _now(place, seconds, cache_key(own=own)), *args)
+        made = fn(place if known else _now(place, ttl, cache_key(own=own)), *args)
         if known and isinstance(made, pd.DataFrame):
             made.attrs["versions"] = [k.number for k in known.values()]
         return made
 
     check_wanted("a query")
-    if asked and key:
-        made = KEPT.get(key, {}, seconds, 0, make, getattr(place, "timeout", None))
-        found[asked] = key
-    else:
-        with running.asking(None):
-            made = make()
+    try:
+        if key:
+            made = KEPT.get(key, {}, seconds, 0, make, getattr(place, "timeout", None), from_end=True)
+        else:
+            with running.asking(None):
+                made = make()
+    except Cancelled:  # it was not had
+        raise
+    except Exception:
+        found[asked] = ""
+        raise
+    found[asked] = key or ""
     _check_let_in()  # as in ``_reused``
     return made
 
@@ -1495,13 +1503,13 @@ def _why(e: BaseException) -> str:
     return "cancelled" if isinstance(e, Cancelled) else "database"
 
 
-def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None, found: dict[str, str] | None = None, only: bool = False) -> pd.DataFrame:
+def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None, ask: on_request.Ask | None = None) -> pd.DataFrame:
     """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
     is logged too. ``ttl``: the report's ``cache``, None to use the board's. Every result a reader sees comes through
-    here, dashboards included: the audit trail records it before it is returned. ``found`` and ``only``: ``_on_request``'s, for such a report."""
+    here, dashboards included: the audit trail records it before it is returned. ``ask``: of a report that runs on request."""
     with waited(), logged_reader(), logs.watch_runs() as fresh:
         try:
-            df = _reused(_query, _fetch, place, ttl, sql, binds) if found is None else _on_request(_query, _fetch, place, ttl, found, only, sql, binds)
+            df = _on_request(_query, _fetch, place, ttl, ask, sql, binds) if ask else _reused(_query, _fetch, place, ttl, sql, binds)
         except DB_ERRORS as e:
             audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
@@ -1562,14 +1570,16 @@ def _resolved_columns(place: q.Place, definition: str, params: dict[str, Any],
     return _columns(place, definition, params)
 
 
-def resolved_columns(place: q.Place, definition: str, params: dict[str, Any], found: dict[str, str] | None = None, only: bool = False) -> dict[str, str]:
+def resolved_columns(place: q.Place, definition: str, params: dict[str, Any], ask: on_request.Ask | None = None) -> dict[str, str]:
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
     own = Report.model_validate_json(definition).cache
     with waited(), logged_reader():
         try:
-            if found is not None:
-                return _on_request(_columns, _resolved_columns, place, own, found, only, definition, params)
+            if ask:  # once known, they stay as long as the request: gone before the figures, they would take these away
+                if (name := repr((definition, params))) not in ask.columns:
+                    ask.columns[name] = _on_request(_columns, _resolved_columns, place, own, ask, definition, params)
+                return dict(ask.columns[name])
             return _reused(_columns, _resolved_columns, place, own, definition, params)
         except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
             audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))

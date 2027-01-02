@@ -238,6 +238,7 @@ def visit(it, steps):
                             if f"slow:{name}:" in id_:
                                 ids[name] = id_
 
+            ask.ids = ids  # of the buttons as last drawn, for a test that waits for the next ones
             reading = asyncio.create_task(read())
             await steps(ask)
             reading.cancel()

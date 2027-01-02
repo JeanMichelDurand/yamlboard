@@ -449,7 +449,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     filters[:] = [f for f in filters if f.field in fields and fields[f.field].filterable]  # the YAML may have changed
 
     asking = on_request.Page(source, rid, report.cache, (given.own.model_dump_json(), asked_for, filters, [
-        (k, v) for k, v in params.items() if k.startswith(q.READER_PREFIX)])) if report.on_request else None
+        (k, v) for k, v in params.items() if k.startswith(q.READER_PREFIX)]), dialect.stops) if report.on_request else None
     if asking:
         fetch = asking.fetch
         shown_errors = lambda: _both(source.shown_errors(), asking.shown())

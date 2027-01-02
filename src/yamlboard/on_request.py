@@ -9,6 +9,7 @@ click another slow query.
 from __future__ import annotations
 
 import functools
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -25,7 +26,21 @@ from yamlboard.schema import Report
 
 
 class NotRun(Exception):
-    """What is asked for is not there, and its reader has not asked for the report to run."""
+    """What is asked for is not there, and its reader has not asked for the report to run. ``had``: this request had it already, and its result is gone."""
+
+    def __init__(self, had: bool = False) -> None:
+        super().__init__()
+        self.had = had
+
+
+@dataclass(frozen=True)
+class Ask:
+    """How a statement of such a report is asked (``board.fetch``): for which request, and what that one has."""
+
+    request: str  # its own name
+    found: dict[str, str]  # the results it was shown, by what was asked; "" when none was kept
+    columns: dict[str, dict[str, str]]  # the types of the report's columns
+    only: bool = False  # ``NotRun`` rather than a statement
 
 
 class Kept(NamedTuple):
@@ -42,7 +57,12 @@ class _Shown:
     at: datetime  # its clock
     asked: bool  # *Run* was pressed; else it is what others have run
     choices: str | None = None  # what it is for
-    found: dict[str, str] = field(default_factory=dict)  # the results it has (``board._on_request``)
+    found: dict[str, str] = field(default_factory=dict)  # as in ``Ask``
+    columns: dict[str, dict[str, str]] = field(default_factory=dict)
+    name: str = field(default_factory=lambda: uuid.uuid4().hex)
+
+    def ask(self, only: bool) -> Ask:
+        return Ask(self.name, self.found, self.columns, only)
 
 
 # --- on the report's page -----------------------------------------------------------------------------------------------------
@@ -66,9 +86,10 @@ def clock(report: Report, url: Any, source: Any) -> AbstractContextManager[None]
 class Page:
     """One run of the page of a report that runs on request."""
 
-    def __init__(self, source: Any, rid: str, ttl: int | None, choices: object) -> None:
-        """``choices``: all that a request is for. Once it is another one, the page starts again as not asked."""
-        self.source, self.rid, self.ttl, self.drawn, self.whole = source, rid, ttl, 0, True
+    def __init__(self, source: Any, rid: str, ttl: int | None, choices: object, stops: bool) -> None:
+        """``choices``: all that a request is for. Once it is another one, the page starts again as not asked. ``stops``: whether the database can be
+        told to stop a query."""
+        self.source, self.rid, self.ttl, self.drawn, self.whole, self.stops = source, rid, ttl, 0, True, stops
         self.state: _Shown = st.session_state[f"{rid}:asked"]
         if self.state.choices not in (None, repr(choices)):
             del st.session_state[f"{rid}:asked"]
@@ -96,9 +117,11 @@ class Page:
         if not self.source.kept:
             return self._run(read)
         try:
-            return read(found=self.state.found, only=True)
-        except NotRun:
-            return self._run(functools.partial(read, found=self.state.found))
+            return read(ask=self.state.ask(only=True))
+        except NotRun as e:
+            if e.had:
+                raise
+            return self._run(functools.partial(read, ask=self.state.ask(only=False)))
 
     def _run(self, read: Callable[[], Any]) -> Any:
         if not self.state.asked:
@@ -119,7 +142,8 @@ class Page:
         slot.empty()
 
     def _cancel(self) -> None:
-        st.session_state.pop(f"{self.rid}:asked", None)
+        if st.session_state.pop(f"{self.rid}:asked", None) and not self.stops:
+            st.session_state[f"{self.rid}:goes_on"] = True
         self.source.kept.cancel()
 
     def _run_button(self) -> None:
@@ -129,6 +153,8 @@ class Page:
     def prompt(self) -> None:
         """In place of what is not there."""
         with st.container(border=True):
+            if st.session_state.pop(f"{self.rid}:goes_on", False):
+                st.caption(tr("This database cannot be told to stop: the query before goes on to its end, or to its time limit."))
             st.markdown(tr("This report runs when you ask for it."))
             self._run_button()
 
@@ -153,6 +179,8 @@ def typed(of: Any, key: str, held: list[Any]) -> list[Any] | None:
         try:
             out.append(q.coerce(of.type, v) if isinstance(v, str) else v)
         except (TypeError, ValueError):
-            st.caption(tr("{value} is not a whole number.", value=as_text(v)))
+            v = as_text(v)
+            st.caption({"integer": tr("{value} is not a whole number.", value=v), "number": tr("{value} is not a number.", value=v),
+                        "date": tr("{value} is not a day, as 2026-12-31.", value=v)}.get(of.type.value, tr("{value} is not a time, as 2026-12-31T14:30:00Z.", value=v)))
             return None
     return out

@@ -94,11 +94,13 @@ class Results:
         self._used = 0
         self._lock = threading.Lock()
 
-    def get(self, key: str, numbers: Numbers, seconds: float, after: int, make: Callable[[], Any], wait: int | None = None) -> Any:
+    def get(self, key: str, numbers: Numbers, seconds: float, after: int, make: Callable[[], Any], wait: int | None = None,
+            from_end: bool = False) -> Any:
         """What ``make`` gives: kept, if it was asked under these ``numbers``, in the last ``seconds`` and since ``after`` (ns since
         the epoch, the reader's last refresh); else made now. Each caller gets a copy of their own, or an error of their own.
         ``numbers`` must have been read before this call: what is made now may be newer than they say, never older. ``wait``: the most
-        seconds for a result that another one is making, the datasource's ``timeout``; past it, ``TimeLimit``. None: until it is there."""
+        seconds for a result that another one is making, the datasource's ``timeout``; past it, ``TimeLimit``. None: until it is there.
+        ``from_end``: ``seconds`` count from when it is made, not asked, for a query that can last longer than they do."""
         name, interrupted = (key, tuple(numbers.values())), False
         while True:
             with self._lock:
@@ -115,7 +117,7 @@ class Results:
             # Who waits for this run, and not for the same result: one who refreshed waits for another, and this one stops without them.
             with running.asking((name, run.number)):
                 if mine:
-                    return self._made(name, run, numbers, make)
+                    return self._made(name, run, numbers, make, from_end)
                 # A second more: the query began before this wait, and its own time limit, which names its run, comes first.
                 if not run.done.wait(None if wait is None else wait + 1):
                     raise TimeLimit(wait)
@@ -129,7 +131,7 @@ class Results:
                     continue
                 raise error
 
-    def _made(self, name: tuple[str, tuple[int, ...]], run: _Run, numbers: Numbers, make: Callable[[], Any]) -> Any:
+    def _made(self, name: tuple[str, tuple[int, ...]], run: _Run, numbers: Numbers, make: Callable[[], Any], from_end: bool) -> Any:
         began = self._clock()
         try:
             with abandoned_when(threading.Event()):  # others may wait for it: ``running`` says when nobody does, not this page
@@ -143,7 +145,7 @@ class Results:
                 if self._runs.get(name) is run:
                     del self._runs[name]
                 if run.data is not None:
-                    self._keep(name[0], _Kept(run.data, dict(numbers), began, run.asked))
+                    self._keep(name[0], _Kept(run.data, dict(numbers), self._clock() if from_end else began, run.asked))
             run.done.set()
         return made
 

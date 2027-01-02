@@ -15,16 +15,19 @@ run: on_request        # default: on_open
 
 ## What the reader sees
 
-- The report opens with its parameters and its filters, and a **Run** button. No query is sent, with one exception: the names of the
-  values filtered on, when the field has a [list to search](search-a-long-list.md) of its own.
+- The report opens with its parameters and its filters, and a **Run** button. No query of the report is sent. Two others can be: the names of the
+  values filtered on, when the field has a [list to search](search-a-long-list.md) of its own, and the small one of the [`version`](cache.md).
 - After *Run*: the seconds that pass and **Cancel**, then the report. On PostgreSQL, DuckDB and SQLite, *Cancel* stops the query. On the other databases the page stops
-  waiting, and the query goes on to its end or to its [time limit](query-timeout.md).
+  waiting and says that the query goes on, to its end or to its [time limit](query-timeout.md).
 - *Run* is for the parameters, the period and the filters as they are. Once one of them changes, the figures go and the button is back. The
   grouping, the chart, the sort and the pages ask for nothing: each may still send its own query.
 - A period that ends now ends when *Run* was pressed, until the next *Run*.
 - A filter's values are typed, as a list of them would run the report, or searched if the field has a list of its own.
 - A result that is in the board's memory for exactly these choices, run by a reader with the same rights, is shown at once, with the time it was read. It stays there as long
-  as the [cache](cache.md) would keep it, within the memory of `YAMLBOARD_RESULTS_MB`.
+  as the [cache](cache.md) would keep it, 10 minutes by default, counted from when it was ready, within the memory of `YAMLBOARD_RESULTS_MB`.
+- **When that time ends, or the memory is needed, the next click finds the figures gone and the button back.** Only *Run* sends the same query twice: no click, and no lost
+  connection, does. So give such a report a long `cache`, as `cache: 12h`. With `cache: off`, its reader keeps what they ran for 10 minutes, and no other reader sees it.
+  A query that failed is not sent again either: its error is shown once, then the button.
 - With a [`version`](cache.md), new data does not run the report again. What is on the page stays, and says from when it is and that newer data is there. *Run* is offered
   beside it. A view that the reader opens then (another grouping) is read from the data as it is now, and its own line says so.
 

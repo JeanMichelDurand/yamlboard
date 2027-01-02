@@ -166,6 +166,8 @@ run: on_request      # default: on_open
 5. A result already there for exactly these choices is shown at once, with *as of* its time. `st.cache_data` cannot be asked whether it holds a result without making it, so the
    board keeps what was run on request with the [results kept under a version](fresh-data.md), whose store can be: by statement and values, the reader's among them, for the time
    `cache` says. Of a report with a `version`, the version is part of the name.
+   **Once it is gone**, with its time or for want of room, the button is back: only *Run* sends again a query that the request already had. A statement it had not, another
+   grouping, runs by itself.
    **New data** takes nothing off the page and runs nothing: what was shown stays, *as of* its time, with *newer data is there* and a *Run* button. The store therefore does
    not drop an old version's results of such a report at once: they go with their time, or when the room is needed.
    A list with its own `sql` can be searched before *Run*: it is a query of its own, of 20 rows, stopped after 5 s.

@@ -1,5 +1,6 @@
 """A report with ``run: on_request``: nothing is sent to its database before *Run*, and again after a change of what it was asked for."""
 
+import asyncio
 import json
 import logging
 import time
@@ -17,10 +18,11 @@ from tests.test_left import soon, visit
 from tests.test_sessions import Server
 from tests.test_timeout import SLOW
 from tests.test_who_waits_for_a_version import slow, waiting  # noqa: F401  a fixture
-from yamlboard import board, cli, logs, reader_alerts, running, settings, times
+from yamlboard import board, cli, logs, on_request, reader_alerts, running, settings, times
 from yamlboard import query as q
 from yamlboard.cli import main
-from yamlboard.engine import Workspace
+from yamlboard.dialects import for_name
+from yamlboard.engine import SourceError, Workspace
 from yamlboard.schema import RunWhen, parse_report
 
 SESSION = board.st.session_state
@@ -270,6 +272,108 @@ def test_a_result_ends_with_its_time(folder, opened, ran, monkeypatch):
     assert prompted(opened())
 
 
+@pytest.mark.parametrize("lost", ["time", "room"])
+def test_only_run_sends_a_query_twice(folder, opened, ran, monkeypatch, lost):
+    clock = [0.0]
+    monkeypatch.setattr(board.KEPT, "_clock", lambda: clock[0])
+    at = press(opened())
+    sent = len(ran)
+    if lost == "time":
+        clock[0] = board.cache_ttl() + 1
+    else:
+        board.KEPT._drop(next(reversed(board.KEPT._kept)))
+    for _ in range(2):
+        fine(at.run())
+        assert len(ran) == sent and prompted(at) and not charts(at)
+    press(at)
+    assert len(ran) > sent and charts(at)
+
+
+def test_the_figures_last_as_long_as_they_are_kept(opened, ran, monkeypatch):
+    """Not as long as the columns, read before them, nor from the time when they were asked: the query can last longer than that."""
+    clock, real = [0.0], board.run
+    monkeypatch.setattr(board.KEPT, "_clock", lambda: clock[0])
+
+    def slow_one(engine, stmt):
+        clock[0] += 2 * board.cache_ttl()
+        return real(engine, stmt)
+
+    monkeypatch.setattr(board, "run", slow_one)
+    at = press(opened())
+    sent = len(ran)
+    clock[0] += board.cache_ttl() - 1
+    assert charts(fine(at.run())) and len(ran) == sent
+
+
+def test_without_a_cache_a_reader_keeps_what_they_ran(opened, ran, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "0")
+    at = press(opened())
+    sent = len(ran)
+    for _ in range(2):
+        assert charts(fine(at.run())) and len(ran) == sent
+    other = opened()
+    assert prompted(other) and len(ran) == sent, "it is no other reader's"
+
+
+def test_run_asks_again_when_there_is_no_cache(folder, opened, ran, monkeypatch):
+    write(folder, cache="off")
+    at = press(opened())
+    sent = len(ran)
+    next(b for b in at.button if b.label == "Run" and ":run_it:" not in (b.key or "")).click().run()
+    assert charts(fine(at)) and len(ran) > sent
+
+
+def test_a_query_that_failed_is_not_sent_again(opened, monkeypatch):
+    at, real, sent = opened(), board.run, []
+
+    def broken(*asked):
+        sent.append(asked)
+        raise SourceError("no")
+
+    monkeypatch.setattr(board, "run", broken)
+    next(b for b in at.button if ":run_it:" in (b.key or "")).click().run()
+    assert at.error and len(sent) == 1
+    monkeypatch.setattr(board, "run", real)
+    fine(at.run())
+    assert prompted(at) and len(sent) == 1
+
+
+def test_two_cards_of_two_versions_each_say_so(sales, looks, ran):  # noqa: F811
+    at = press(board_page())
+    newer(sales, looks)
+    fine(at.segmented_control(key="sales:mode:basic").set_value(["Chart", "Detail"]).run())
+    said = [c.value for c in at.caption if " data " in c.value and "UTC" in c.value]
+    assert sum(", newer data is there" in s for s in said) == 1 and sum(", no newer data at " in s for s in said) == 1, said
+    sent = len(ran)
+    fine(at.run())
+    assert len(ran) == sent
+
+
+def test_a_database_that_cannot_be_stopped_says_so(opened, ran, monkeypatch):
+    """Not pressed here, where a page is never answered while it runs: what the click leaves."""
+    at = opened()
+    at.session_state["r:goes_on"] = True
+    fine(at.run())
+    said = "This database cannot be told to stop: the query before goes on to its end, or to its time limit."
+    assert [c.value for c in at.caption].count(said) == 1
+    assert said not in [c.value for c in fine(at.run()).caption]
+    assert [d.stops for d in map(for_name, ("duckdb", "sqlite", "postgresql", "mysql", "snowflake"))] == [True, True, True, False, False]
+
+
+@pytest.mark.parametrize("kind, wrong, said", [("integer", "x", "x is not a whole number."), ("number", "x", "x is not a number."), ("date", "x", "x is not a day, as 2026-12-31."),
+                                               ("timestamp", "x", "x is not a time, as 2026-12-31T14:30:00Z.")])
+def test_a_typed_value_of_another_type(kind, wrong, said):
+    def page(kind):
+        from types import SimpleNamespace
+
+        from yamlboard.on_request import typed
+        from yamlboard.schema import FieldType
+        typed(SimpleNamespace(type=FieldType(kind)), "k", ["x"])
+
+    at = AppTest.from_function(page, args=(kind,)).run()
+    assert not at.exception and [c.value for c in at.caption] == [said]
+
+
 def test_cancel_takes_nothing_from_another_reader(sales, looks, slow):  # noqa: F811
     """Two sessions wait for one result; one of them gives it up."""
     runs, stopped, go = slow
@@ -278,7 +382,7 @@ def test_cancel_takes_nothing_from_another_reader(sales, looks, slow):  # noqa: 
 
     def read(session):
         with running.watched((session, 0), lambda: None):
-            return int(board.fetch(place, "select sum(amount) as n from sales", {}, None, found={})["n"][0])
+            return int(board.fetch(place, "select sum(amount) as n from sales", {}, None, on_request.Ask("a", {}, {}))["n"][0])
 
     with Threads() as threads:
         for s in ("ana", "bob"):
@@ -350,6 +454,37 @@ def test_cancel_stops_the_query(tmp_path, monkeypatch):
     finally:
         it.close()
     assert log().count("GROUP BY") == 1
+
+
+def test_cancel_then_run_at_once_and_cancel_twice(tmp_path, monkeypatch):
+    """During its second query, after the columns'. Streamlit drops a click that another follows within milliseconds: *Run* then waits for the query that
+    goes on, else for another one. Whichever it is, none is left at the end."""
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "datasources.yml").write_text("default: 'duckdb:///:memory:'\n")
+    (reports / "slow.yml").write_text(json.dumps({"id": "slow", "title": "Slow", "datasource": "default", "run": "on_request", "sql": "select 'a' as kind, n from (" + SLOW["duckdb"] + ") t",
+                                                  "result_columns": [{"name": "kind", "groupable": True}, {"name": "n", "type": "integer"}], "view": {"rows": ["kind"]}}))
+    it = Server(["run", str(reports)], tmp_path, monkeypatch)
+    log = lambda: "".join(p.read_text("utf-8") for p in tmp_path.glob("*.log*"))
+
+    async def steps(ask):
+        await ask("start")
+        await ask("run_it")
+        await soon(lambda: log().count("GROUP BY") == 1)
+        await ask("cancel")
+        del ask.ids["cancel"]
+        await ask("run_it")
+        await soon(lambda: "cancel" in ask.ids and log().count("GROUP BY") == log().count("cancelled after") + 1)
+        await ask("cancel")
+        await ask("cancel")
+        await soon(lambda: log().count("cancelled after") == log().count("GROUP BY"), 15)
+        await asyncio.sleep(1)
+
+    try:
+        visit(it, steps)
+    finally:
+        it.close()
+    assert log().count("cancelled after") == log().count("GROUP BY") <= 2 and "Uncaught app" not in (tmp_path / "err.txt").read_text()
 
 
 def test_commands_run_it(folder, tmp_path, capsys):
