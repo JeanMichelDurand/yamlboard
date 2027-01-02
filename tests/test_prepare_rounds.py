@@ -37,7 +37,7 @@ class Board:
 
 
 def page(name, url="a"):
-    return Opening(name, SimpleNamespace(id=name, datasource=f"source {url}")), url
+    return Opening(name, SimpleNamespace(id=name, datasource=f"source {url}", sources={})), url
 
 
 @pytest.fixture

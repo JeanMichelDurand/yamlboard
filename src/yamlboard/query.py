@@ -435,6 +435,15 @@ class ApiQuery:
 
 
 @dataclass(frozen=True)
+class Under:
+    """What a joined report's rows are loaded and kept under, when the versions of its data are known (``sources.engine_at``)."""
+
+    numbers: tuple[tuple[Any, int], ...]  # of each version, by what tells it from another (``versions``)
+    seconds: int  # the most they are reused
+    after: int = 0  # the reader's last refresh, in ns since the epoch: rows read before are not for them
+
+
+@dataclass(frozen=True)
 class Joined:
     """The rows a joined report's statements read: every source's statement, with one reader's values.
 
@@ -445,6 +454,7 @@ class Joined:
     # When it was asked for: the cache's seconds, the number of the slot of that length, and the session's last refresh
     # in that slot, else 0 (``board.cache_key``). None: outside the board.
     slot: tuple[int, int, int] | None = None
+    under: Under | None = None  # in place of ``slot``
 
     @property
     def key(self) -> tuple[str, ...]:

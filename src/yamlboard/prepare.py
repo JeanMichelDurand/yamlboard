@@ -23,6 +23,7 @@ from yamlboard import choices, dashboards, kpi, logs, settings
 from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
 from yamlboard.dialects import Dialect, as_offered
+from yamlboard.engine import all_watched, watched_by
 from yamlboard.names import RESULTS_VAR
 from yamlboard.region import Prepare
 from yamlboard.results import ROOM
@@ -55,10 +56,11 @@ NO_VERSION = "it has no `version`, nor has its datasource, so the board cannot k
 def why_not(report: Report, url: Any, one: Opening | None = None) -> str | None:
     """Why the results of ``report``, which reads at ``url`` (``Workspace.url``), are not prepared as ``one`` asks for them, its own
     page by default; None: they are."""
-    if report.sources:
-        return "it joins several datasources, which is not prepared yet"
-    if not getattr(url, "watched", ()):
+    if not watched_by(url):
         return NO_VERSION
+    if not all_watched(url):
+        name = next(n for n, u in url.items() if not getattr(u, "watched", ()))
+        return f"its source {name!r} has no `version`, so the board cannot know when its data changes"
     if report.reader_values:
         return "it binds a reader's values, which is not prepared yet"
     if report.cache == 0:
@@ -317,6 +319,11 @@ class _Line:
     running: bool = False  # it has a thread
 
 
+def _on(report: Report) -> str:
+    """The names of what it reads, for the log and the metrics."""
+    return " + ".join(dict.fromkeys(s.datasource for s in report.sources.values())) or report.datasource
+
+
 class Rounds:
     """Reads the pages again each time their data changes (``wake``, or a look every ``TICK``). A round reads what changed, then once more
     what changed meanwhile, and ends: data that changes all the time neither keeps it running nor leaves the last pages out.
@@ -339,7 +346,7 @@ class Rounds:
                 new.setdefault(self._board.where(url), []).append((one, url))
             for where in dict.fromkeys([*self._lines, *new]):
                 found = new.get(where, [])
-                line = self._lines.setdefault(where, _Line(found[0][0].report.datasource if found else ""))
+                line = self._lines.setdefault(where, _Line(_on(found[0][0].report) if found else ""))
                 line.pages, line.done, line.lost, line.failed, line.holds = found, {}, {}, {}, None
                 if self._threads and found and not line.running:
                     line.running = True

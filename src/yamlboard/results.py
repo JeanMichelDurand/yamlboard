@@ -94,11 +94,13 @@ class Results:
         self._used = 0
         self._lock = threading.Lock()
 
-    def get(self, key: str, numbers: Numbers, seconds: float, after: int, make: Callable[[], Any], wait: int | None = None) -> Any:
+    def get(self, key: str, numbers: Numbers, seconds: float, after: int, make: Callable[[], Any], wait: int | None = None,
+            age: Callable[[Any], float] = lambda made: 0) -> Any:
         """What ``make`` gives: kept, if it was asked under these ``numbers``, in the last ``seconds`` and since ``after`` (ns since
         the epoch, the reader's last refresh); else made now. Each caller gets a copy of their own, or an error of their own.
         ``numbers`` must have been read before this call: what is made now may be newer than they say, never older. ``wait``: the most
-        seconds for a result that another one is making, the datasource's ``timeout``; past it, ``TimeLimit``. None: until it is there."""
+        seconds for a result that another one is making, the datasource's ``timeout``; past it, ``TimeLimit``. None: until it is there.
+        ``age``: how old, in seconds, what was just made is already, as it was made from rows that were kept."""
         name, interrupted = (key, tuple(numbers.values())), False
         while True:
             with self._lock:
@@ -115,7 +117,7 @@ class Results:
             # Who waits for this run, and not for the same result: one who refreshed waits for another, and this one stops without them.
             with running.asking((name, run.number)):
                 if mine:
-                    return self._made(name, run, numbers, make)
+                    return self._made(name, run, numbers, make, age)
                 # A second more: the query began before this wait, and its own time limit, which names its run, comes first.
                 if not run.done.wait(None if wait is None else wait + 1):
                     raise TimeLimit(wait)
@@ -129,11 +131,12 @@ class Results:
                     continue
                 raise error
 
-    def _made(self, name: tuple[str, tuple[int, ...]], run: _Run, numbers: Numbers, make: Callable[[], Any]) -> Any:
+    def _made(self, name: tuple[str, tuple[int, ...]], run: _Run, numbers: Numbers, make: Callable[[], Any], age: Callable[[Any], float]) -> Any:
         began = self._clock()
         try:
             with abandoned_when(threading.Event()):  # others may wait for it: ``running`` says when nobody does, not this page
                 made = make()
+            began = min(began, self._clock() - age(made))
             run.data = pickle.dumps(made, protocol=5)
         except BaseException as e:
             run.error = _own(e)  # not ``e``, which leads to this page's frames

@@ -146,11 +146,18 @@ def test_a_wrong_memory_is_the_default_when_no_command_checked_it(monkeypatch, s
     assert names.megabytes(" 128 ") == 128 and names.megabytes("") is None
 
 
-def test_a_joined_report_is_not_prepared_yet(folder, capsys):
-    folder.report("joined", sql="select * from s", sources={"s": {"datasource": "default", "sql": "select region, amount from sales"}})
+def test_a_joined_report_is_prepared_when_each_source_has_a_version(folder, capsys):
+    source = {"datasource": "default", "sql": "select region, amount from sales"}
+    folder.report("joined", sql="select * from s", cache="1d", sources={"s": source})
     board_yml(folder, prepare={"reports": ["joined"]})
     code, found = validate(folder, capsys)
-    assert code == 0 and "prepare: reports: 'joined': not prepared: it joins several datasources" in found
+    assert code == 0 and "prepare" not in found
+    folder.report("joined", sql="select s.* from s join t using (region)", cache="1d", sources={"s": source, "t": {**source, "version": "off"}})
+    code, found = validate(folder, capsys)
+    assert code == 0 and "prepare: reports: 'joined': not prepared: its source 't' has no `version`" in found, found
+    folder.report("joined", sql="select * from s", cache="1d", sources={"s": {**source, "version": "off"}})
+    code, found = validate(folder, capsys)
+    assert code == 1 and "prepare: reports: 'joined': it has no `version`" in found
 
 
 # --- ready means ready ----------------------------------------------------------------------------------------------------
@@ -267,6 +274,10 @@ REPORTS = {
                                                    "label": "name", "search": {"name": "anywhere"}}} if c["name"] == "team" else c for c in COLUMNS]},
     "small": {"datasource": "lite", "sql": "select 'T1' as team, 3 as n", "view": {"rows": ["team"]}, "result_columns": [
         {"name": "team", "groupable": True}, {"name": "n", "type": "integer"}], "translations": {"fr": {"title": "Petit"}}},
+    "joined": {"view": {"rows": ["team"], "filters": [{"field": "team", "op": "in", "values": ["T1"]}]}, "sql": "select e.team, e.n + s.n as n from e join s using (team)",
+               "result_columns": [{"name": "team", "groupable": True, "filterable": True}, {"name": "n", "type": "integer", "measures": ["sum"]}],
+               "parameters": RANGE["parameters"], "ranges": RANGE["ranges"], "sources": {
+                   "e": {"datasource": "default", "sql": RANGE["sql"]}, "s": {"datasource": "lite", "sql": "select 'T1' as team, 3 as n"}}},
     "words": {"view": {"rows": ["team"]}, "translations": {"fr": {"title": "Mots", "fields": {"team": {"label": "Equipe"}}}}}}
 BOARDS = {
     "D": {"cells": [{"report": r} for r in REPORTS if r not in ("links", "small")] + [

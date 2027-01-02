@@ -146,6 +146,9 @@ The loaded rows follow the report's [`cache`](cache.md), as a result does. Chang
 queries the loaded rows, not the databases. Changing a parameter that a source binds loads the sources again, and so does the
 refresh button, for the reader who presses it. Viewers on the same auto-refresh interval share one load.
 
+With a [version of the data](cache.md#read-again-when-the-data-changes) on every source, the rows are loaded again when one of them changes, and a longer `cache` can be
+written.
+
 Without a `cache` of its own, the report takes the shortest one of its datasources. Loaded rows always serve for
 10 seconds at least, so that a page loads them once: also with `cache: off`, and with `--cache-ttl 0`.
 

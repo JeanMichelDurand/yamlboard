@@ -1426,6 +1426,20 @@ class SourceDef(_Strict):
                                                     "a date SQLite keeps as text, a column that can be all empty")
     max_rows: int = F(SOURCE_ROWS, gt=0, strict=True,
                       description="The most rows it may return: past it, the report fails, it is never cut")
+    version: VersionDef | None = F(None, description=(
+        "A small query whose answer changes when the rows of this source do, on its datasource. Added to the datasource's `version`, never in "
+        "place of it; `off`: neither. Not with `request`"))
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def _version(cls, value: Any) -> Any:
+        if value is not None and version_of(value) is None:
+            raise ValueError("write `sql:` under it, the query that says the version, or `off`")
+        return version_of(value)
+
+    @field_serializer("version")
+    def _version_written(self, value: VersionDef | None) -> Any:
+        return False if value is NO_VERSION else value  # as it is read
 
     @field_validator("types", mode="before")
     @classmethod
@@ -1439,6 +1453,8 @@ class SourceDef(_Strict):
             raise ValueError("write `sql` for a database, or `request` for an API: one of them")
         if self.request is None:
             return self
+        if self.version not in (None, NO_VERSION):
+            raise ValueError("version: an API has none: its rows are reused for `cache`")
         if listed := sorted(b for b in self.request.in_path if b.startswith(READER_PREFIX)):
             raise ValueError(f"request.path: :{listed[0]} is a list, the signed-in reader's values: use it in `query`, "
                              "`body` or `variables`")
@@ -1563,7 +1579,7 @@ class Report(_Model):
     version: VersionDef | None = F(None, description=(
         "A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the "
         "answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. "
-        "Not with `sources`"))
+        "With `sources`, each source has its own, and only `off` is written here"))
     translations: dict[str, Translation] = F({}, description=(
         "The report's texts in other languages, by language (`fr`): who reads the board in that language sees them "
         "(`yamlboard run --language`)"))
@@ -1674,7 +1690,7 @@ class Report(_Model):
             problems.append(Said("aggregations: a report with `sources` is computed in an in-memory DuckDB, which has none of "
                                  "its databases' functions: call the function in a source's `sql`", ("aggregations",)))
         if self.version not in (None, NO_VERSION) and self.sources:
-            problems.append(Said("version: a report with `sources` has none of its own: its results are reused for `cache`", ("version",)))
+            problems.append(Said("version: a report with `sources` has none of its own: write it in each source", ("version",)))
         for i, name in enumerate(self.view.rows):
             if name not in fields or not fields[name].groupable_rows:
                 problems.append(Said(f"view.rows: {name!r} is not a field with groupable_rows", ("view", "rows", i),

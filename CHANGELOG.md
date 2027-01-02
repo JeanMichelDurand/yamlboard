@@ -5,14 +5,14 @@
 ### Added
 - **The cache follows the data.** `version` in `datasources.yml`, or in a report, is a small query whose answer changes when the data does. The board asks it every
   few seconds, and reads a report again when the answer changes, not when a time is over. The page says how old the data is. Lists that are searched follow it too. If the query fails, the
-  reports are kept by time, as before. Reports without a `version` do not change. Not yet for reports that join several datasources. Tried on
+  reports are kept by time, as before. Reports without a `version` do not change. In a report that joins several datasources, each source can have its own. Tried on
   DuckDB, PostgreSQL and MariaDB. **Update every board before you write it in `datasources.yml`**: older versions refuse the file. On a page whose
   report has a version, a period that ends now (*last hour*) ends at the same minute for 10 minutes, and the page shows which. See `docs/how-to/cache.md`.
 - **The job that loads the data can tell the board to look now.** `yamlboard run --hints 9465` opens a port of its own, off by default and on this machine only,
   where a call with a token makes the board ask for the version at once. It carries no data. See `docs/how-to/cache.md`.
 - **Chosen pages ready before anybody opens them.** `prepare` in `board.yml` lists dashboards and reports that the board reads when it starts and as soon as
-  new data is there. They then open with no query. The readers' queries go first. Not yet for reports that use a reader's values or join several
-  datasources. In the run log, `prepared=yes` marks these queries, and the usage pack does not count them as readings.
+  new data is there. They then open with no query. The readers' queries go first. Not yet for reports that use a reader's values, nor for a report that joins several
+  datasources when one of its sources has no version. In the run log, `prepared=yes` marks these queries, and the usage pack does not count them as readings.
   `YAMLBOARD_RESULTS_MB` sets the memory of the results kept under a version, 64 by default. See `docs/how-to/cache.md`.
 - **A query that nobody waits for any more is stopped** on PostgreSQL, DuckDB and SQLite: about 2 seconds after its reader asks for something else, or closes the tab.
   Until now it went on to its end. One that another reader waits for goes on. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
