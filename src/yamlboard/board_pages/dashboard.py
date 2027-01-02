@@ -109,7 +109,6 @@ WORKERS = 4  # the cells' queries running at once; a DuckDB file's still run one
 KEEP = {"persist_state": "session"}  # kept while the Reports page is shown
 CUSTOM = settings.CUSTOM
 HEIGHT_STEPS = (150, 200, 250, 320, 400, 500, 600, 800, 1000, 1200)  # within dashboards.HEIGHTS
-VALUES_LIMIT = 500  # the values a variable offers, from each report that has its field
 
 
 UNSET = "\0unset"  # a choice left to the next level down: a selectbox shows a None option as no choice at all
@@ -311,6 +310,11 @@ by_key = cells_now() if dashboard else {}
 def cell_report(c: Cell) -> Report | None:
     report = ws.reports.get(c.report or "")
     return report if report is not None and report.active and not c.error else None
+
+
+def clock(cell: Cell) -> Callable[[], datetime | None] | None:
+    """What stands for now in the periods of a cell's report, the same for its titles, its queries and its chart (``times.holding``)."""
+    return None if (report := cell_report(cell)) is None else lambda: stands_at(ws.url(report), report.cache)
 
 
 def title_of(c: Cell) -> str:
@@ -680,15 +684,16 @@ def values_of(name: str) -> list[Any]:
             continue
         seen.add(report.id)
         try:
-            p = dashboards.plan(c, report, shared())
-            params = q.coerce_parameters(report, p.raw_params, reader_values())
-            place = q.place(report, ws.url(report), params)
-            with logs.context(report=report.id, dashboard=dashboard.name, dashboard_id=stored and stored.entry.id):
-                stmt = q.distinct_values(report, dialect_at(place), params, name,
-                                         [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
-                                         limit=VALUES_LIMIT,
-                                         columns_map=resolved_columns(place, report.own.model_dump_json(), params))
-                values = fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist()
+            with times.holding(clock(c)):
+                p = dashboards.plan(c, report, shared())
+                params = q.coerce_parameters(report, p.raw_params, reader_values())
+                place = q.place(report, ws.url(report), params)
+                with logs.context(report=report.id, dashboard=dashboard.name, dashboard_id=stored and stored.entry.id):
+                    stmt = q.distinct_values(report, dialect_at(place), params, name,
+                                             [p.period_filter] if p.period_filter and p.period_filter.field != name else [],
+                                             limit=dashboards.VALUES_LIMIT,
+                                             columns_map=resolved_columns(place, report.own.model_dump_json(), params))
+                    values = fetch(place, stmt.sql, stmt.binds, report.cache)[name].tolist()
             found |= {v for v in values if not pd.isna(v)}
         except (q.InvalidParameters, q.NotAllowed, q.ColumnMismatch, *DB_ERRORS):
             continue
@@ -1066,11 +1071,6 @@ class Pending:
     said: str = ""
     dashboard_id: str | None = None  # of one the storage keeps
     now: Callable[[], datetime | None] | None = None  # what stands for now in its periods (``clock``)
-
-
-def clock(cell: Cell) -> Callable[[], datetime | None] | None:
-    """What stands for now in the periods of a cell's report, the same for its titles, its queries and its chart (``times.holding``)."""
-    return None if (report := cell_report(cell)) is None else lambda: stands_at(ws.url(report), report.cache)
 
 
 def frame(cell: Cell) -> Pending | None:

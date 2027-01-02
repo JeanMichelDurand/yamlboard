@@ -1,12 +1,25 @@
 """The pages read ahead of their readers: ``prepare`` in ``board.yml`` (docs/design/fresh-data.md)."""
 
 import json
+import shutil
+import sqlite3
+import threading
+import time
+from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 import yaml
+from streamlit.testing.v1 import AppTest
 
+import yamlboard
 from tests.test_fresh_data import Data
-from yamlboard import cli
+from yamlboard import board, cli, dashboards, dialects, logs, prepare, results, times, versions
+from yamlboard.engine import Workspace
+from yamlboard.region import Prepare
+from yamlboard.version_query import look_failure
+
+APP = Path(yamlboard.__file__).with_name("app.py")
 
 # --- the list -----------------------------------------------------------------------------------------------------------
 
@@ -94,3 +107,221 @@ def test_a_joined_report_is_not_prepared_yet(folder, capsys):
     board_yml(folder, prepare={"reports": ["joined"]})
     code, found = validate(folder, capsys)
     assert code == 0 and "prepare: reports: 'joined': not prepared: it joins several datasources" in found
+
+
+# --- ready means ready ----------------------------------------------------------------------------------------------------
+
+EXAMPLES = Path(__file__).parent.parent / "examples"
+PACKS = ("reports", "project-activity", "dbt-runs", "embedding/reports", "streamlit-cloud/reports")
+
+
+@pytest.fixture
+def looks(monkeypatch, midday):
+    """The board's versions, looked at by ``turn`` alone."""
+    made = versions.Versions(look_failure, threads=False)
+    monkeypatch.setattr(board, "VERSIONS", made)
+    monkeypatch.setattr(board, "KEPT", results.Results(10**9))
+    monkeypatch.delenv("YAMLBOARD_CACHE_TTL", raising=False)
+    board.st.cache_data.clear()
+    return made
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Each question that reaches a database."""
+    out, ran, columns = [], board.run, board.columns_for
+    monkeypatch.setattr(board, "run", lambda engine, stmt: out.append(stmt.sql) or ran(engine, stmt))
+    monkeypatch.setattr(board, "columns_for", lambda engine, report, params: out.append(f"columns of {report.id}") or columns(engine, report, params))
+    return out
+
+
+def prepared(root, looks, kind):
+    """The folder's reports, or its dashboards, read ahead: the names of those that can be."""
+    ws = Workspace.open(root)
+    found = dashboards.load_dir(root / "dashboards")[0]
+    can = [r.id for r in ws.reports.values() if r.active and prepare.why_not(r, ws.url(r)) is None]
+    whole = [d.label for d in found if all(c.report in can for c in d.cells)]
+    names = can if kind == "report" else whole
+    every, wrong = prepare.openings(Prepare(**{f"{kind}s": names}), ws.reports, found)
+    assert can and not wrong
+    for one in every:
+        board.versions_now(ws.url(one.report))
+    looks.turn()
+    for one in every:
+        place = ws.url(one.report)
+        board.read_ahead(one, place, board.versions_now(place))
+    return names
+
+
+def opened(asked, **query):
+    """A page opened by a new reader, and in ``asked`` what it asked."""
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    for k, v in query.items():
+        at.session_state[k] = v
+    asked.clear()
+    at.run()
+    if "dashboard" in query:
+        asked.clear()  # the Reports page came first, on another report
+        at.switch_page("board_pages/dashboard.py").run()
+    assert not at.exception, at.exception
+    return at
+
+
+def what_they_ask(kind, names, asked):
+    left = {}
+    for name in names:
+        at = opened(asked, **{kind: name})
+        assert not at.error, (name, [e.value for e in at.error])
+        if asked:
+            left[name] = list(asked)
+    return left
+
+
+KINDS = pytest.mark.parametrize("kind", ["report", "dashboard"])
+
+
+@pytest.mark.parametrize(("pack", "kind"), [(p, k) for p in PACKS for k in ("report", "dashboard") if (p, k) != ("embedding/reports", "dashboard")])
+def test_a_prepared_page_asks_nothing_when_it_opens(pack, kind, tmp_path, looks, asked, monkeypatch):
+    """What keeps the pages and what is read ahead of them from drifting apart."""
+    root = tmp_path / "reports"
+    shutil.copytree(EXAMPLES / pack, root)
+    (root / "access.yml").unlink(missing_ok=True)
+    (root / "datasources.yml").write_text(yaml.safe_dump({key: {"url": "duckdb:///:memory:", "version": {"sql": "select 1 as v"}} for key in yaml.safe_load((root / "datasources.yml").read_text())}))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(root))
+    monkeypatch.chdir(tmp_path)
+    names = prepared(root, looks, kind)
+    assert asked and names
+    assert not what_they_ask(kind, names, asked)
+
+
+EVENTS = ("select timestamp '{day}' - to_hours(i * 5) as seen, (timestamp '{day}' - to_hours(i * 5))::date as day, 'T' || i % 3 as team, "
+          "'K' || i % 7 as kind, i as n, i % 4 as weight from range(200) t(i)").format(day=f"{date.today()} 11:00")
+COLUMNS = [{"name": "seen", "type": "timestamp", "filterable": True, "groupable": True, "grains": ["hour", "day", "week", "month"]},
+           {"name": "day", "type": "date", "filterable": True, "groupable": True, "grains": ["day", "week", "month"]},
+           {"name": "team", "filterable": True, "groupable": True}, {"name": "kind", "filterable": True, "groupable": True},
+           {"name": "n", "type": "integer", "measures": ["sum", "max", "median"]}, {"name": "weight", "type": "integer"}]
+RANGE = {"sql": f"select * from ({EVENTS}) e where seen between :since and :until",
+         "parameters": [{"name": "since", "type": "timestamp"}, {"name": "until", "type": "timestamp"}],
+         "ranges": [{"start": "since", "end": "until"}]}
+TWO = [{"field": "n", "aggregation": "sum"}, {"field": "n", "aggregation": "max"}]
+REPORTS = {
+    "line": {**RANGE, "view": {"rows": ["seen"], "columns": ["team"], "chart": "line", "hide_partial": True}},
+    "split": {"view": {"rows": ["day"], "columns": ["team"], "chart": "column", "split_first": True, "measures": TWO}},
+    "both": {"view": {"rows": ["team"], "columns": ["kind"], "chart": "column", "measures": TWO}},
+    "pie": {"view": {"rows": ["team"], "columns": ["kind"], "chart": "pie", "measures": TWO}},
+    "cards": {**RANGE, "view": {"chart": "kpi", "measures": TWO}},
+    "hour": {"view": {"rows": ["kind"], "filters": [{"field": "seen", "op": "period", "values": ["last_hour"]}]}},
+    "total": {"view": {}},
+    "month": {"sql": f"select * from ({EVENTS}) e where day >= :since and n >= :least and (:all or team = :team)", "view": {"rows": ["day"]},
+              "parameters": [{"name": "since", "type": "date"}, {"name": "least", "type": "integer", "default": 3},
+                             {"name": "all", "type": "boolean", "default": True}, {"name": "team", "default": "T1"}]},
+    "links": {"graph": {"source": "team", "target": "kind"}},
+    "links_as_bars": {"graph": {"source": "team", "target": "kind"}, "view": {"rows": ["kind"], "chart": "bar"}},
+    "median": {"view": {"rows": ["team"], "measures": [{"field": "n", "aggregation": "median"}]}},
+    "small": {"datasource": "lite", "sql": "select 'T1' as team, 3 as n", "view": {"rows": ["team"]}, "result_columns": [
+        {"name": "team", "groupable": True}, {"name": "n", "type": "integer"}], "translations": {"fr": {"title": "Petit"}}},
+    "words": {"view": {"rows": ["team"]}, "translations": {"fr": {"title": "Mots", "fields": {"team": {"label": "Equipe"}}}}}}
+BOARDS = {
+    "D": {"cells": [{"report": r} for r in REPORTS if r not in ("links", "small")] + [
+        {"report": "links", "view": {"views": {"basic": ["Graph"]}}}, {"report": "small"}]},
+    "Filtered": {"settings": {"period": "last_day", "grain": "hour", "hide_partial": True},
+                 "variables": [{"field": "team", "values": ["T1"]}, {"field": "kind", "values": []}, {"field": "day", "values": []}],
+                 "cells": [{"report": "line"}, {"report": "hour", "settings": {"period": "last_hour", "chart": "donut"}},
+                           {"report": "both", "view": {"chart": "line", "row": "seen", "column": None, "grains": {"seen": "day"}}}, {"report": "cards"}]}}
+
+
+@pytest.fixture
+def every_kind(tmp_path, monkeypatch):
+    root = tmp_path / "reports"
+    (root / "dashboards").mkdir(parents=True)
+    version = {"sql": "select 1 as v"}
+    sqlite3.connect(tmp_path / "s.sqlite").close()
+    (root / "datasources.yml").write_text(yaml.safe_dump({
+        "default": {"url": "duckdb:///:memory:", "version": version}, "lite": {"url": f"sqlite:///{tmp_path / 's.sqlite'}", "version": version}}))
+    for rid, more in REPORTS.items():
+        (root / f"{rid}.yml").write_text(yaml.safe_dump({"id": rid, "title": rid, "result_columns": COLUMNS, **more,
+                                                         "sql": f"select * from ({more.get('sql', EVENTS)}) o where '{rid}' <> ''"}))  # no two alike
+    for name, doc in BOARDS.items():
+        (root / "dashboards" / f"{name}.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": name, **doc}))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(root))
+    return root
+
+
+@KINDS
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_so_does_each_kind_of_chart(every_kind, looks, asked, monkeypatch, language, kind):
+    """Opened two minutes after they were read, and on a database that has no median."""
+    monkeypatch.setenv("YAMLBOARD_LANGUAGE", language)
+    monkeypatch.setattr(dialects.for_name("sqlite"), "default_median", False, raising=False)
+    (every_kind / "board.yml").write_text("time_zone: America/New_York\nfirst_day: sunday\n")
+    later, now = [1], times.now
+    monkeypatch.setattr(times, "now", lambda zone=None: now(zone) + timedelta(minutes=later[0]))
+    names = prepared(every_kind, looks, kind)
+    assert set(names) == set(REPORTS if kind == "report" else BOARDS)
+    later[0] = 3
+    assert not what_they_ask(kind, names, asked)
+
+
+def test_a_page_that_was_not_prepared_asks(every_kind, looks, asked):
+    """The test above can fail."""
+    prepared(every_kind, looks, "dashboard")
+    board.KEPT.clear()
+    opened(asked, dashboard="Filtered")
+    assert len(asked) > 8
+
+
+def test_a_report_that_binds_a_reader_is_never_read_for_nobody(folder, looks, asked):
+    folder.report("own", sql="select region, amount from sales where region in (:reader_regions)")
+    ws = Workspace.open(folder.root)
+    one, place = prepare.Opening("own", ws.reports["own"]), ws.url(ws.reports["own"])
+    board.versions_now(place)
+    looks.turn()
+    with pytest.raises(board.q.NotAllowed):
+        board.read_ahead(one, place, board.versions_now(place))
+    assert asked == [] and not board.KEPT._kept
+
+
+def test_the_log_tells_what_was_prepared_from_what_was_read(folder, looks, asked, monkeypatch, caplog):
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder.root))
+    caplog.set_level("INFO", "yamlboard")
+    lines = []
+    monkeypatch.setattr(logs.logging.getLogger("yamlboard"), "handle", lambda r: lines.append((r.getMessage(), logs.current())))
+    prepared(folder.root, looks, "report")
+    runs = [c for m, c in lines if m.startswith("run ")]
+    assert runs and all(c == {"report": "sales", "view": "Chart", "prepared": "yes"} for c in runs)
+    lines.clear()
+    opened(asked, report="sales")
+    served = [c for m, c in lines if "served from the cache" in m]
+    assert served and not any("prepared" in c for c in served) and not asked
+
+
+def test_what_is_read_ahead_lets_the_readers_go_first(folder, looks, monkeypatch):
+    ws = Workspace.open(folder.root)
+    place, order, on, go = ws.url(ws.reports["sales"]), [], threading.Event(), threading.Event()
+    board.versions_now(place)
+    looks.turn()
+    known = board.versions_now(place)
+
+    def reader():
+        with board.READERS.asking(place):
+            on.set()
+            go.wait(5)
+            order.append("reader")
+
+    monkeypatch.setattr(board, "columns_for", lambda *a: order.append("ahead") or {"region": "region", "amount": "amount"})
+    threads = [threading.Thread(target=reader)]
+    threads[0].start()
+    on.wait(5)
+    threads.append(threading.Thread(target=lambda: board._Ahead(known, None).columns(place, "{}", {})))
+    monkeypatch.setattr(board.Report, "model_validate_json", lambda text: ws.reports["sales"])
+    threads[1].start()
+    time.sleep(0.2)
+    assert order == []
+    go.set()
+    for t in threads:
+        t.join(5)
+    assert order == ["reader", "ahead"]
+    with board.READERS.asking(place):  # a board that is always read
+        start = time.monotonic()
+        board.READERS.first(place, 0.2)
+        assert time.monotonic() - start >= 0.2

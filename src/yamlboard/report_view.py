@@ -703,8 +703,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                if (v != "Map" or report.map) and (v != "Graph" or report.graph) and (v != "Gantt" or report.gantt)]
     picked = top.segmented_control(  # one key per mode: the basic one has no pivot to keep
         tr("View"), offered, selection_mode="multi", format_func=known,
-        default=["Chart"] if view.chart.cards else ["Gantt"] if report.gantt and not view.rows else ["Graph"] if report.graph and not view.rows else ["Map"] if report.map and not view.rows
-        else ["Pivot"] if advanced and not view.rows else ["Chart"],
+        default=["Pivot"] if (first := settings.opens_on(report)) == "Chart" and advanced and not (view.rows or view.chart.cards) else [first],
         key=f"{rid}:mode:{'advanced' if advanced else 'basic'}", help=tr("Pick several to stack them, top to bottom."), **KEEP,
     )
     modes = [v for v in VIEWS if v in picked]

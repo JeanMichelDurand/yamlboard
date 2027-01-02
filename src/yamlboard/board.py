@@ -10,6 +10,7 @@ import os
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
@@ -40,9 +41,11 @@ from yamlboard import (
     logs,
     mailings,
     metrics,
+    prepare,
     reader_alerts,
     region,
     results,
+    settings,
     snippets,
     store,
     theme,
@@ -53,6 +56,7 @@ from yamlboard import (
     versions,
 )
 from yamlboard import query as q
+from yamlboard.dialects import Dialect
 from yamlboard.engine import (
     DB_ERRORS,
     Workspace,
@@ -1245,8 +1249,38 @@ def _now(place: q.Place, ttl: int, slot: tuple[int, int] | None) -> q.Place:
     return replace(place, slot=(ttl if slot else 0, number, refreshed))
 
 
+class _Readers:
+    """The queries that run for readers, by datasource: what is read ahead of them lets them go first."""
+
+    def __init__(self) -> None:
+        self._changed, self._running = threading.Condition(), Counter[Any]()
+
+    @contextlib.contextmanager
+    def asking(self, place: q.Place) -> Iterator[None]:
+        where = address_of(place) if isinstance(place, str) else None  # a joined report's sources count for themselves
+        with self._changed:
+            self._running[where] += 1
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._running[where] -= 1
+                self._changed.notify_all()
+
+    def first(self, place: str, most: float) -> None:
+        """Wait until none runs there, ``most`` seconds at most: a board that is always read must not stop the preparing."""
+        where = address_of(place)
+        with self._changed:
+            self._changed.wait_for(lambda: self._running[where] <= 0, most)
+
+
+READERS = _Readers()
+AFTER_READERS = 10.0  # seconds that one query read ahead waits for those of the readers
+
+
 def _query(place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
-    return run(engine_at(place), q.Statement(sql, binds))
+    with READERS.asking(place):
+        return run(engine_at(place), q.Statement(sql, binds))
 
 
 @functools.cache
@@ -1273,14 +1307,17 @@ KEPT = results.Results(RESULTS_BYTES)
 def _versions(place: q.Place, ttl: int) -> dict[Any, versions.Known] | None:
     """The versions of the data that the results on ``place`` depend on, read before any of their queries; None: it has none, or one
     is not known, and its results are kept by time. ``ttl`` 0: no cache, so nobody looks."""
-    if not (watched := getattr(place, "watched", ())) or not ttl:
-        return None
-    read, datasource, out = st.session_state.setdefault(LOOKED, {}), address_of(place), {}
-    for wait in (0, LIMIT):  # all are asked for, then waited for
+    return _looked(place, st.session_state.setdefault(LOOKED, {}), (0, LIMIT)) if getattr(place, "watched", ()) and ttl else None
+
+
+def _looked(place: q.Place, read: dict[Any, versions.Known | None], waits: tuple[float, ...]) -> dict[Any, versions.Known] | None:
+    """``read``: what was found already, which stays. ``waits``: the seconds for a look, each time they are asked for."""
+    watched, datasource, out = place.watched, address_of(place), {}
+    for wait in waits:  # all are asked for, then waited for
         for name, sql, every in watched:
             if (datasource, sql) not in read:
                 found = VERSIONS.now(datasource, name, sql, functools.partial(look, place, sql), every, wait)
-                if found or wait:
+                if found or wait == waits[-1]:
                     read.setdefault((datasource, sql), found)  # the charts are in threads: the first one's for all
     for _, sql, _ in watched:
         if (known := read[datasource, sql]) is None:
@@ -1302,16 +1339,25 @@ def stands_at(place: q.Place, own: int | None) -> datetime | None:
         return None
     read, key = st.session_state.setdefault(STANDS, {}), (address_of(place), watched)
     if key not in read:
-        at = VERSIONS.stands_at(known.values())
-        read.setdefault(key, at and max(at, times.day_start(times.today(place.zone), place.zone)))  # no later than the day it is
+        read.setdefault(key, _stands(place, known))
     return read[key]
+
+
+def _stands(place: q.Place, known: Mapping[Any, versions.Known]) -> datetime | None:
+    at = VERSIONS.stands_at(known.values())
+    return at and max(at, times.day_start(times.today(place.zone), place.zone))  # never of the day before
+
+
+def _result_key(by_time: Callable[..., Any], place: q.Place, *args: Any) -> str | None:
+    """What names a result in ``KEPT``, whoever asks for it: a reader, or the board ahead of them."""
+    return results.key(by_time.__name__, str(place), *args, times.today(place.zone), time.gmtime()[:3])  # SQL can read the day
 
 
 def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, *args: Any) -> T:
     """``fn(place, *args)``, kept for the report's ``cache`` (``own``): under the versions of the data when they are known, else by time,
     with ``by_time``, the same with the slot that keys it."""
     known = _versions(place, cache_ttl(own=own))
-    key = known and results.key(by_time.__name__, str(place), *args, times.today(place.zone), time.gmtime()[:3])  # SQL can read the day
+    key = known and _result_key(by_time, place, *args)
     if known:
         check_wanted("a query")
         made = fn(place, *args) if key is None else KEPT.get(
@@ -1357,7 +1403,8 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
 
 
 def _columns(place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
-    return columns_for(engine_at(place), Report.model_validate_json(definition), params)
+    with READERS.asking(place):
+        return columns_for(engine_at(place), Report.model_validate_json(definition), params)
 
 
 def _resolved_columns(place: q.Place, definition: str, params: dict[str, Any],
@@ -1375,6 +1422,44 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) ->
         except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
             audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
             raise
+
+
+class _Ahead:
+    """What ``prepare`` reads with, under the versions ``known``: for no reader and in no session. The results are kept where
+    ``_reused`` finds them. They are in the run log, as prepared; the audit trail has them when a reader gets them."""
+
+    errors = DB_ERRORS
+
+    def __init__(self, known: Mapping[Any, versions.Known], own: int | None) -> None:
+        self._numbers, self._own = {v: k.number for v, k in known.items()}, own
+
+    def _keep(self, by_time: Callable[..., T], place: q.Place, make: Callable[[], T], *args: Any) -> T:
+        READERS.first(place, AFTER_READERS)
+        if (key := _result_key(by_time, place, *args)) is None:
+            return make()
+        return KEPT.get(key, self._numbers, cache_ttl(own=self._own), 0, make, getattr(place, "timeout", None))
+
+    def dialect(self, place: q.Place) -> Dialect:
+        return dialect_at(place)
+
+    def fetch(self, place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+        return self._keep(_fetch, place, lambda: run(engine_at(place), q.Statement(sql, binds)), sql, binds)
+
+    def columns(self, place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
+        return self._keep(_resolved_columns, place, lambda: columns_for(engine_at(place), Report.model_validate_json(definition), params),
+                          definition, params)
+
+
+def versions_now(place: q.Place) -> dict[Any, versions.Known] | None:
+    """The versions that ``place`` depends on as they are now, for no page: nobody waits for a look. None: one is not known."""
+    return _looked(place, {}, (0,))
+
+
+def read_ahead(one: prepare.Opening, place: q.Place, known: Mapping[Any, versions.Known]) -> None:
+    """Read what a page asks when it opens, and keep it under the versions ``known``, read before."""
+    about = {"view": "Dashboard", "dashboard": one.dashboard.label} if one.dashboard else {"view": settings.opens_on(one.report)}
+    with logs.context(report=one.report.id, **about, prepared="yes"), times.holding(_stands(place, known)):
+        prepare.read(one, place, _Ahead(known, one.report.cache))
 
 
 def auto_refresh(key: str, every: float | None) -> None:
