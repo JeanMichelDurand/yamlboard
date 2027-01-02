@@ -43,7 +43,7 @@ are merged.
 Then the target. 1.14 puts your brand on every page and file, writes numbers, dates and
 times your country's way, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
 assistant, and 1.16 brings changes made in the browser into the Git review, and
-deploys what is approved. 1.17 and 1.18 are about speed and fresh data, 1.19 about exploring
+deploys what is approved. 1.17 and 1.18 are about speed and fresh data, 1.19 and 1.20 about exploring
 logs and events; what follows is planned from what those companies ask for.
 
 ## How to read the versions
@@ -307,11 +307,25 @@ exploring, in a file reviewed like a report, with its columns and who sees which
 | On any value: keep only it, leave it out, or open it in another report | From an error to its customer, its server, its request | P1 | M | Planned |
 | The rows just before and after one | What happened around the error | P1 | S | Planned |
 | New rows shown as they arrive | Watching a problem while it happens | P2 | M | Planned |
-| Measures of several sources on one time axis | Did the errors start with the load, or with the release? | P2 | M | Planned |
 | What was found kept as a link, or as a draft of a report for the folder | The next person starts from the answer, and a good question becomes a reviewed report | P2 | M | Planned |
 
 The same rules hold: the values a reader gives are bound, never written into the SQL, and the rows are those of their own
 rights. Each query of this page will also have a time limit and a limit of rows. A box where readers type SQL is not part of it.
+
+## 1.20: compare values over time
+
+The explore page of 1.19 counts rows and finds them. Someone who knows the subject asks something else: how did this value move,
+beside that one, and what was it exactly at that moment?
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| The values themselves as lines, several measures on one time axis | A cause often shows in another measure, a little earlier | P1 | M | Planned, after a real case from someone who does this work |
+| Over a long period, the minimum, average, maximum or sum of each interval | A count of rows says nothing about a value, and an average alone hides a peak. The author says which of them fits each measure: a temperature is never summed | P1 | M | Planned |
+| A period picked on the chart, down to the raw points | From the month to the minute, on the same page | P1 | M | Planned |
+| A gap shown as a gap, and a mark on a value that is estimated or doubtful | A line drawn over missing data shows a value that nobody measured | P1 | S | Planned |
+| The same values in an earlier period, aligned on the day of the week | The first comparison people make: last week, last year | P1 | M | Planned |
+| One measure against another, as points | Whether two values move together | P2 | M | Planned |
+| Measures of several sources on one time axis | Did the errors start with the load, or with the release? | P2 | M | Planned |
 
 ## Later, on demand
 
