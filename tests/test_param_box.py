@@ -248,3 +248,11 @@ def test_the_commands_take_several(folder, capsys):
     out = folder / "out.csv"
     assert main(["export", "r", "--reports", at, "-o", str(out), "--format", "csv", "-p", 'point=["P1","P2"]']) == 0, capsys.readouterr()
     assert {line.split(",")[0] for line in out.read_text(encoding="utf-8-sig").splitlines()[1:]} == {"P1", "P2"}
+
+
+@pytest.mark.parametrize("given", ["[1e999]", "[NaN]", "[1.5]", "[true]", [float("inf")], [1, True]])
+def test_a_list_of_whole_numbers_takes_nothing_else(given):
+    r = read(doc(type="integer"))
+    assert q.coerce_parameters(r, {"point": "[1, 2.0]"})["point"] == (1, 2)
+    with pytest.raises(q.InvalidParameters, match="not a valid"):
+        q.coerce_parameters(r, {"point": given})

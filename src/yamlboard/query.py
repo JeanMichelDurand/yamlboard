@@ -182,6 +182,8 @@ def _several(p: Parameter, value: Any) -> tuple[Any, ...] | None:
     given = value if isinstance(value, list | tuple) else (value,)
     if any(isinstance(v, list | tuple | Mapping) for v in given):
         raise TypeError("not a list of values")
+    if p.type is FieldType.INTEGER and any(isinstance(v, bool) or isinstance(v, float) and not v.is_integer() for v in given):
+        raise ValueError("not a whole number")  # JSON's true, 1.5, NaN and 1e999: int() rounds them, or fails
     return tuple(dict.fromkeys(v for v in (coerce(p.type, v) for v in given) if v is not None)) or None
 
 
