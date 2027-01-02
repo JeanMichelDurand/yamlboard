@@ -43,7 +43,7 @@ To record sign-ins, refusals and exports for a security team, see the [audit tra
 ## Read it back: `yamlboard log`
 
 `yamlboard log` reads the log, its rotated files included, and lists one line per run, oldest first: time, reader (the
-email, else the subject), tenant, report, view, dashboard, outcome (`ok`, `failed`, `dropped`, `cached`, `unfinished`),
+email, else the subject), tenant, report, view, dashboard, outcome (`ok`, `failed`, `cancelled`, `dropped`, `cached`, `unfinished`),
 rows, seconds and run id.
 
 ```bash

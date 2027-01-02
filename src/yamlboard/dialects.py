@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -248,6 +248,11 @@ class Dialect:
     # What the error of a statement so stopped holds: one of these codes. Empty: not known, the time it took tells.
     timeout_codes: tuple[str, ...] = ()
 
+    def canceller(self, connection: Any) -> Callable[[], Any] | None:
+        """What stops the statement that runs on a driver connection, called from another thread; None: not known for this
+        database or this driver, and the statement goes on."""
+        return connection.interrupt if self.interrupts else None
+
     def limit_connection(self, connection: Any, seconds: int) -> None:
         """Limit every statement of a new driver connection to ``seconds``."""
 
@@ -341,6 +346,12 @@ class Postgres(Dialect):
 
     def instants(self, driver_type: Any) -> bool | None:
         return {1184: True, 1114: False}.get(driver_type)  # timestamptz, timestamp
+
+    def canceller(self, connection: Any) -> Callable[[], Any] | None:
+        # It opens a connection of its own to send it. psycopg's `cancel_safe` (3.2 on) keeps the address' TLS and gives up in time.
+        if safe := getattr(connection, "cancel_safe", None):
+            return lambda: safe(timeout=5)
+        return getattr(connection, "cancel", None)
 
     def limit_transaction(self, seconds: int) -> str:
         # Not on the session: behind PgBouncer in transaction mode, it would limit other clients' statements.

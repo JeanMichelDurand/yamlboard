@@ -1,6 +1,6 @@
 # Choices searched as the reader types, and a report that runs on request
 
-Status: proposed, 2027-01-02, for yamlboard 1.18. Nothing is built. "Tried" means run that day in one Linux container (4 cores, server, database and
+Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patch 1 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
 browser on the same machine, one reader: a real network adds its own time): Streamlit 1.61, 1.64 and 1.69 in Chromium, PostgreSQL 16, DuckDB 1.5.6, SQLite 3.55.
 
 Without the new keys, nothing changes: not the SQL, not the page.
@@ -66,24 +66,31 @@ The reader sees the box, then up to 20 choices under it that scroll, the label f
 
 1. **The search runs in the database, with a limit**: `SELECT … FROM (<sql>) WHERE … LIMIT 51`. The text is bound. `%`, `_` and the escape character are
    escaped by the function that the *contains* filter uses, so they are ordinary characters. Case is ignored.
-2. **No sort in the database.** The 50 found are sorted on the page. Sorting all that match costs more as the word is common (table below). So
+2. **What is searched is shown**: `search` takes only the columns of `value`, `label` and `show`, else `validate` refuses the report. A hidden column could be learnt
+   letter by letter. The column of `narrowed_by` needs no showing: its value is the one the reader has chosen already.
+3. **No sort in the database.** The 50 found are sorted on the page. Sorting all that match costs more as the word is common (table below). So
    the best match could be missing: a value equal to what is typed is looked up first, by its key, and shown on top.
-3. **Rights.** The choices' SQL binds `:reader_…` as the report's does. If the report's `sql` binds a reader value that the choices' `sql` does not, the report does
-   not load. This proves that the value is used, not that it is used as well: a reviewer must still read that SQL. Without `sql`, the rows are the
+4. **Rights.** The choices' SQL binds `:reader_…` as the report's does. If the report binds a reader value, in its `sql` or in any of its `sources`, that the choices' `sql` does
+   not, the report does not load. This proves that the value is used, not that it is used as well: a reviewer must still read that SQL. Without `sql`, the rows are the
    report's own. `yamlboard changes` shows the choices' SQL, as it is a new thing that people can read.
-4. **A choice is a help, not a check.** A value from an address, a saved view or a default that is not in the list is bound and the report runs, with its own
+   `yamlboard test` as a reader runs the choices too.
+5. **The choices' SQL is held to the rules of the report's**: one statement (`one_statement`) in `validate`, `check`, `test` and `mcp`; rolled back; a time limit; an error is
+   one of the sentences of `engine._KINDS`. `mcp` returns no choice, no label and no count.
+6. **A choice is a help, not a check.** A value from an address, a saved view or a default that is not in the list is bound and the report runs, with its own
    row rights. The page looks up the label of what is chosen (`value IN (…)`). One not found is shown as it is, with *not in the list*:
    the same words whether it does not exist or the reader may not see it. Addresses and saved views hold values, never labels.
-5. **When the parent changes**, what was chosen stays, marked if it is no longer in the list. Nothing is removed in silence.
-6. **`multiple`** expands into one bind per value, as the reader values do, 1,000 at most. It is accepted only as `IN (:name)`, and only with
+7. **When the parent changes**, what was chosen stays, marked if it is no longer in the list. Nothing is removed in silence.
+8. **`multiple`** expands into one bind per value, as the reader values do, 1,000 at most. It is accepted only as `IN (:name)`, and only with
    `required: true`: with no value, `IN` keeps no row, which reads as an empty report. An optional list is a filter.
-7. **Typing faster than the answers.** Streamlit shows only the last answer. Tried with answers of 1.5 s: *val*, *valve pu* and *valve pump* were all asked, and only the
+9. **Typing faster than the answers.** Streamlit shows only the last answer. Tried with answers of 1.5 s: *val*, *valve pu* and *valve pump* were all asked, and only the
    last one was shown. But the first two went on in the database: the board must cancel the search before (see [cancelling](#cancelling)).
-8. **Time limit**: 5 s, or the datasource's `timeout` if it is shorter. Past it: *The search took too long: type more letters.*
-9. **Cache**: as any result, by SQL and values, the reader's among them. Two readers with other rights never share one.
-10. **No prepared statement for a search.** psycopg prepares a statement after five runs, and PostgreSQL may then stop looking at its values. Tried:
+10. **Time limit**: 5 s, or the datasource's `timeout` if it is shorter. Past it: *The search took too long: type more letters.*
+11. **Cache**: a small one of its own, so that searches do not push the reports' results out; by SQL and values, the reader's among them. Two readers with other rights never share one.
+12. **No prepared statement**, for a search nor for any query of the board on PostgreSQL. psycopg prepares a statement after five runs, and PostgreSQL may then stop looking at its values. Tried:
     the same search on two columns took 1 ms ten times, then 1.8 to 2.1 s from the eleventh on. With `prepare_threshold=None`, 1 ms each time.
-11. **Logs.** The run log has each search, with what was typed, as it has a filter's text. The audit trail has one `read` a tab for each box, not one per pause.
+13. **Logs.** The run log has each search with the length of what was typed, not its text, and marks it as a search: neither the usage pack nor the metrics count it as a
+    reading. The audit trail has one `read` a tab for each box, not one per pause.
+14. **The pause** is 150 ms where the board can [cancel](#cancelling) the search before. Elsewhere it is 250 ms, or Enter.
 
 ### Which index
 
@@ -114,7 +121,8 @@ runs one statement at a time: a search there waits for the report that is runnin
 ### What cannot search
 
 - An API (`request:`): no SQL to search with. `choices` is refused, with the reason. A report that joins `sources` may have choices, if they name a datasource that is a database.
-- A dashboard's variable searches the choices of each report that has the field, each distinct query once, and merges them, as today's list does.
+- A dashboard's variable searches the choices of each report that has the field and that this reader may open, each distinct query once, its reader values counted, and merges
+  them, as today's list does.
 
 ## B. A report that runs on request
 
@@ -124,14 +132,20 @@ run: on_request      # default: on_open
 
 ### What the reader sees
 
-1. The page opens with its title, parameters and filters, and *This report runs when you ask for it*, with a **Run** button. The database is not asked anything, not even
-   the names of the columns. A filter's values are typed, or searched if it has `choices` with a `sql`.
+1. The page opens with its title, parameters and filters, and *This report runs when you ask for it*, with a **Run** button. None of the report's
+   statements is sent, not even the one that reads the names of the columns, and none of its choices', with one exception: the label of a value that a link or a default
+   has chosen may be looked up, by its key and with the reader's values. A filter's values are typed, or searched if it has `choices` with a `sql`: today's list of 500 would run the report.
 2. After *Run*: the seconds that pass and **Cancel**, then the report.
 3. A request is for the parameters, the period and the filters as they are. Grouping, chart, sort and pages then run without asking again: the reader has accepted the wait,
    and can cancel.
 4. **When a parameter, the period or a filter changes**, the figures go and the *Run* button is back. Old figures under new filters would be read as the new ones.
-5. A result still in the cache for exactly these choices is shown at once, with *as of* its time: it costs the database nothing. Going back to the choices before shows it again.
+5. A result already there for exactly these choices is shown at once, with *as of* its time. `st.cache_data` cannot be asked whether it holds a result without making it, so the
+   board keeps what was run on request in a small store of its own that can be: by the same key as the cache (statement, values, the reader's among them), for the same time.
+   For a report with a `version`, the store of the fresh-data work takes its place.
 6. A link opens the report with its choices and does not run it: a link must not be able to start a slow query. *Auto-refresh* is not offered.
+7. The request is the session's. It is in no address, no saved view, no frame's address and not among what the editors keep over a reload. After a lost connection, the
+   button is back.
+8. *Download* of every row is not there before *Run*.
 
 ### Cancelling
 
@@ -143,16 +157,30 @@ Tried on PostgreSQL, with the page's own script waiting for the query:
 - *Cancel*, which calls the driver's `cancel()`: the page is back in 215 to 333 ms, and the query is gone from the server.
 - Another click with the same choices, while it runs, does not ask twice: Streamlit's cache makes the second wait for the first.
 
-So no thread and no polling: a spinner that counts, a button, and a register of what each session is running. A statement is cancelled by *Cancel*, or when its session asks
-for something else; never when another reader waits for the same result. DuckDB and SQLite have `interrupt`, which the time limit uses already. The others need
-each driver's own way, some a second connection: a class without one says *The page stops waiting; the database may go on*, and the `timeout` remains.
+So no thread and no polling for the reader: a spinner that counts, a button, and a register of who waits for what (`running.py`):
+
+- **A slot** is one place on one reader's page that shows one result at a time: a session and a search box, a session and a dashboard's cell, a session and its report. A new
+  request in a slot leaves the one before, and no other.
+- **A result has those who wait for it**, counted before the call that the cache shares. Its statement is stopped when the last one leaves: one reader's cancel never takes a
+  result from another. Who arrives while it is being stopped has it run again, and never sees *cancelled*. The rows of a joined report, which several
+  results wait for, are counted the same way.
+- **A result prepared ahead**, a command's or an alert's, is in no slot: nobody's click stops it.
+- **A cancel never reaches the next user of a connection.** The statement leaves the register, under the lock that a cancel takes, before its connection is given back. A
+  connection that was sent a cancel is closed, never pooled, even if the statement ended first: PostgreSQL acts on a cancel a little after it is sent.
+- **A closed tab** sends nothing. While a statement runs, the board looks every few seconds whether Streamlit still has the tab connected (patch 1b).
+
+DuckDB and SQLite have `interrupt`, which the time limit uses already; PostgreSQL has its driver's `cancel`. The others need each driver's own way, some a second
+connection: until it is written and tried, the page says *The page stops waiting; the database may go on*, and the `timeout` remains. So does a request to an API: its source is
+not followed by the next one, but it ends by itself. Behind PgBouncer, a cancel goes through it: not tried.
 
 ### Elsewhere
 
 | Where | What happens |
 |---|---|
-| A dashboard | The cell keeps its size, its title and its own *Run*. Above, *Run the 3 charts on request* when there are several. The other charts do not wait for it, and the page counts as drawn without it. They run apart from the four workers of the others. A filter that changes brings the button back |
-| `yamlboard export`, `check`, `test`; an alert, of a file or of a reader | Run as today: the command, or its schedule, is the request |
+| A dashboard | The cell keeps its size, its title and its own *Run*. Above, *Run the 3 charts on request* when there are several. The other charts do not wait for it, and the page counts as drawn without it. They run apart from the four workers of the others. A filter that changes brings the button back, and the dashboard's auto-refresh never runs them, even once run. Its variables leave out today's list of values for such a report, unless its `choices` have a `sql` |
+| `yamlboard export`, `check`, `test`; an alert of a file | Run as today: the command, or its schedule, is the request |
+| An alert that a reader sets | Refused, with the reason: it would run a slow query as often as the schedule says, and its author has not chosen that |
+| A report that is also prepared ahead (`prepare`) | `validate` warns: it is asked for and run anyway |
 | A dashboard sent by email | Runs it: there is no button in an email |
 | A dashboard's HTML page, from the board | A chart that was not run is there by its title, with *not run* |
 | A frame in another application | The same button |
@@ -169,22 +197,25 @@ each driver's own way, some a second connection: a class without one says *The p
 - **Pages** (AppTest): nothing is sent to the database before *Run*; a change brings the button back; a link does not run; a cell does not hold up the others.
 - **In Chromium**, as AppTest neither types nor waits: the search with the keyboard alone, answers slower than the typing, *Cancel*, on the oldest Streamlit and the newest. A screen reader is a
   check by hand: whether it says that the list has changed is not known.
-- **Speed**: the 2 million rows above, as a script in the repository. On PostgreSQL, the same search twenty times on one connection, for decision 10.
+- **Speed**: the 2 million rows above, as a script in the repository. On PostgreSQL, the same search twenty times on one connection, for decision 12.
+- **Cancelling**: a cancel sent as the statement ends, hundreds of times, with other readers on the same pool, who never fail; one who arrives as it is cancelled has the rows.
 - **Without the new keys**: the reports frozen for compatibility give the same SQL.
 
 ## Order of work
 
 | Patch | Holds | Size |
 |---|---|---|
-| 1 | Cancelling: the register, PostgreSQL, DuckDB and SQLite, `cancelled` in the log, the metrics and the audit trail | S |
-| 2 | `run: on_request` on a report's page | S |
-| 3 | The same on dashboards, in the HTML page, in frames | S |
+| 1 | Cancelling: the register, PostgreSQL, DuckDB and SQLite, `cancelled` in the log, the metrics and the audit trail. No page uses it | S |
+| 1b | The queries that any report leaves behind are cancelled: another choice, a closed tab | S |
+| 1c | No prepared statement on PostgreSQL, measured before and after on real reports | XS |
+| 2 | `run: on_request` on a report's page. A dashboard's cell and its HTML page say *not run* | S |
+| 3 | The cell's own *Run*, in frames too | S |
 | 4 | `choices` in the schema, its checks, its SQL for each database, `validate`, `check`, `changes`. No page | M |
 | 5 | The search box for a filter | M |
 | 6 | The same for a parameter, `multiple` | M |
-| 7 | Dashboard variables; the guide, with the index of each database that was tried | M |
+| 7 | Dashboard variables that search. 1.18 does not wait for it | M |
 
-Each is useful alone, and 1 to 3 do not need the rest.
+Each is reviewed alone, and 1 to 3 do not need the rest. The guide, with the index of each database that was tried, grows with 5 and 6.
 
 ## Rejected
 
@@ -196,14 +227,14 @@ Each is useful alone, and 1 to 3 do not need the rest.
 - **Running at once when the last run was quick**: the same report would behave in two ways.
 - **Keeping old figures, greyed, after a change**: a screenshot of them carries the wrong filters.
 
-## To decide
+## Decided
 
-| Question | Recommended |
+| Question | Answer |
 |---|---|
-| The pause before a search | 150 ms: 191 ms in all here, just under the 200 asked for. It asks the database more often than 250, hence patch 1 first |
+| The pause before a search | 150 ms: 191 ms in all here, just under the 200 asked for, where the board can cancel; 250 elsewhere |
 | Are values outside the list refused, if the author asks (`strict`)? | No, not now: it would look like an access rule, which the report's SQL is |
 | May an author say that a list is open to all, though the report has row rights? | No, not now: refuse, and see who asks |
 | Does a change of grouping or page need another *Run*? | No |
-| Is a cached result shown on opening? | Yes, with its time |
+| Is a cached result shown on opening? | Yes, with its time, from a store that can be asked without running |
 | The author's own matching in the choices' SQL (`:search`), for a full-text index | Later: each has operators of its own, so `%` or `"` would not be ordinary characters |
-| Cancelling the abandoned queries of every report, not only these | Yes, but in its own patch after 1, as it changes all pages |
+| Cancelling the abandoned queries of every report, not only these | Yes, in patch 1b, as it changes all pages |

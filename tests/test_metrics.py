@@ -59,7 +59,7 @@ def test_off_nothing_is_counted(on, monkeypatch):
     assert values() == {}
 
 
-def test_a_query_an_error_and_a_time_limit(on):
+def test_a_query_an_error_a_time_limit_and_a_cancelled_one(on):
     db = engine.engine_for(MEMORY)
     with logs.context(report="sales"):
         engine.run(db, q.Statement("SELECT 1 AS n", {}))
@@ -71,9 +71,15 @@ def test_a_query_an_error_and_a_time_limit(on):
 
         with pytest.raises(engine.TimeLimit):
             engine.execute(db, q.Statement("SELECT 1 AS n", {}), late)
+
+        def left(*_args):
+            raise engine.Cancelled
+
+        with pytest.raises(engine.Cancelled):
+            engine.execute(db, q.Statement("SELECT 1 AS n", {}), left)
     at = 'report="sales",datasource="shop"'
     assert values() == {f'yamlboard_queries_total{{{at},outcome="{o}"}}': 1 for o in metrics.OUTCOMES} | {
-        f"yamlboard_query_duration_seconds_count{{{at}}}": 3}
+        f"yamlboard_query_duration_seconds_count{{{at}}}": 4}
 
 
 def test_the_series_of_a_report_start_together_at_0(on):

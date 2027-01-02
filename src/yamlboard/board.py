@@ -41,6 +41,7 @@ from yamlboard import (
     metrics,
     reader_alerts,
     region,
+    running,
     snippets,
     store,
     theme,
@@ -49,7 +50,7 @@ from yamlboard import (
     url_state,
 )
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reader_text, run
+from yamlboard.engine import DB_ERRORS, Cancelled, Workspace, columns_for, every_row, reader_text, run
 from yamlboard.i18n import known, language, later, mark, tr, trn
 from yamlboard.names import RULED_VAR
 from yamlboard.plain_text import without_links
@@ -1243,6 +1244,11 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
     return _query(place, sql, binds)  # `slot` only keys the cache: not `_slot`, which st.cache_data would not hash
 
 
+def _why(e: BaseException) -> str:
+    """The audit trail's reason for a query that gave nothing."""
+    return "cancelled" if isinstance(e, Cancelled) else "database"
+
+
 def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
     """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
     is logged too. ``ttl``: the report's ``cache``, None to use the board's. Every result a reader sees comes through
@@ -1251,10 +1257,11 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
     place = _now(place, cache_ttl(own=ttl), slot)
     with logged_reader(), logs.watch_runs() as fresh:
         try:
-            df = (_query(place, sql, binds) if slot is None
-                  else cached(_fetch, cache_ttl(own=ttl))(place, sql, binds, slot))
+            with running.asking(None if slot is None else ("rows", place, sql, binds, slot)):
+                df = (_query(place, sql, binds) if slot is None
+                      else cached(_fetch, cache_ttl(own=ttl))(place, sql, binds, slot))
         except DB_ERRORS as e:
-            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
         run_id = df.attrs.get("run_id")
         from_cache = logs.served(run_id, fresh)
@@ -1281,11 +1288,12 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) ->
     place = _now(place, cache_ttl(own=own), slot)
     with logged_reader():
         try:
-            if slot is None:
-                return _columns(place, definition, params)
-            return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
+            with running.asking(None if slot is None else ("columns", place, definition, params, slot)):
+                if slot is None:
+                    return _columns(place, definition, params)
+                return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
         except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
-            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
 
 

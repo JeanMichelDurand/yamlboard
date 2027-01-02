@@ -26,7 +26,7 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import ArgumentError, InterfaceError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, metrics, refs, snippets, times, xlsx, yaml_text
+from yamlboard import logs, metrics, refs, running, snippets, times, xlsx, yaml_text
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
 from yamlboard.names import DRIVER_ALIASES, DRIVERS
@@ -76,6 +76,13 @@ class TimeLimit(SQLAlchemyError):
 
     def __reduce__(self) -> tuple[Any, ...]:
         return type(self), (self.seconds,), self.__dict__  # copied for the threads that share a load (sources._again)
+
+
+class Cancelled(SQLAlchemyError):
+    """A statement stopped, or not started, as nobody waits for its result any more (``running``)."""
+
+    def __init__(self) -> None:
+        super().__init__("cancelled: nobody waits for it any more")
 
 
 class LimitedUrl(str):
@@ -583,6 +590,8 @@ def error_text(e: BaseException) -> str:
 
 def reader_text(e: BaseException) -> str:
     """``error_text`` as the board shows it: a time limit without where it is set."""
+    if isinstance(e, Cancelled):
+        return tr("cancelled")
     if isinstance(e, TimeLimit):
         return tr("stopped after {seconds} s, the longest a query may take here: a shorter period or more filters may make it "
                   "faster", seconds=e.seconds)
@@ -692,6 +701,29 @@ def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Ite
             timer.join()  # one that is interrupting
         if stopped.is_set():
             con.invalidate()
+
+
+@contextmanager
+def _cancellable(con: Connection, dialect: Dialect) -> Iterator[None]:
+    """The statement of the block, stopped once nobody waits for it: ``Cancelled``. As one that reached its limit, a connection
+    that was sent a cancel is closed, not pooled, even when the statement ended first: PostgreSQL acts on it a little after."""
+    stop = dialect.canceller(con.connection.dbapi_connection) if running.wanted() else None
+    if stop is None:
+        yield
+        return
+    handle = running.Handle(stop)
+    with running.registered(handle) as alive:
+        if not alive:
+            raise Cancelled
+        try:
+            yield
+        except Exception:
+            if handle.end():
+                raise Cancelled from None
+            raise
+        finally:
+            if handle.end():
+                con.invalidate()
 
 
 def deadline(engine: Engine) -> Callable[[], None]:
@@ -862,6 +894,9 @@ def execute(engine: Engine, statement: Statement,
              statement.sql, shown)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):
         check_wanted(f"run {run_id}")
+        if running.unwanted():  # while it waited for the file's other statements
+            log.info("run %s dropped: nobody waits for it any more", run_id)
+            raise Cancelled
         start = time.perf_counter()
         logs.ran(run_id)
         sent: Mapping[str, Any] = {}
@@ -872,10 +907,16 @@ def execute(engine: Engine, statement: Statement,
                 sent, opened = statement.binds, True
                 try:
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
-                    with _limited(con, d, sent):
+                    with _cancellable(con, d), _limited(con, d, sent):
                         result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
+        except Cancelled as e:
+            seconds = time.perf_counter() - start
+            log.info("run %s cancelled after %.3f s", run_id, seconds)
+            metrics.ran(seconds, metrics.CANCELLED)
+            e.run_id = run_id  # type: ignore[attr-defined]
+            raise
         except Exception as e:
             failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
             failure.without_data = _without_data(e, engine, opened)  # type: ignore[attr-defined]
@@ -966,7 +1007,7 @@ def every_row(ask: Callable[[Statement], pd.DataFrame], rows: EveryRow, where: s
 def _lost(e: BaseException | None) -> bool:
     """Whether a statement failed for the time it took or for its connection, not for what it asks."""
     while e is not None:
-        if isinstance(e, TimeLimit | OperationalError | InterfaceError) or getattr(e, "connection_invalidated", False):
+        if isinstance(e, TimeLimit | Cancelled | OperationalError | InterfaceError) or getattr(e, "connection_invalidated", False):
             return True
         e = e.__cause__
     return False

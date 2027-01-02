@@ -35,9 +35,10 @@ from duckdb_engine import ConnectionWrapper
 from sqlalchemy import Connection, Engine, TextClause, create_engine
 from sqlalchemy.pool import QueuePool
 
-from yamlboard import metrics, rest
+from yamlboard import metrics, rest, running
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.engine import (
+    Cancelled,
     SourceError,
     SourceSetupError,
     _remember_secrets,
@@ -99,11 +100,14 @@ def engine_at(place: Place) -> Engine:
     key = (seconds, refreshed, *place.key, *(_address(s.url) for s in place.sources if isinstance(s, SourceQuery)))
     with _LOCK:
         load, now = _LOADS.pop(key, None), time.time()
-        stale = load is not None and ((load.engine is not None and load.until <= now)
+        # One that is being made has one more who waits for it, unless all had left: it is being stopped, and is made again.
+        left = load is not None and not load.done.is_set() and not running.wait_for(load.question)
+        stale = load is not None and (left or (load.engine is not None and load.until <= now)
                                       or (load.slot < slot and load.began < _refreshed))
         mine = load is None or stale
         if mine:
-            load = _Load(slot, now)
+            load = _Load(slot, now, question=running.part())
+            running.wait_for(load.question)
         load.asked = now
         _LOADS[key] = load  # the last asked for is the last evicted
         freed = _drop() or stale
@@ -116,7 +120,7 @@ def engine_at(place: Place) -> Engine:
         return load.engine
     try:
         # Not dropped half way when the page is gone: a rerun of the page asks for the same rows.
-        with abandoned_when(threading.Event()):
+        with abandoned_when(threading.Event()), running.making(load.question):
             engine, load.size = _load(place)
         read_at(engine, load.began)
         load.asked = time.time()
@@ -187,6 +191,7 @@ class _Load:
     error: Exception | None = None
     size: int = 0  # bytes, as Arrow counts them
     until: float = 0.0
+    question: Any = None  # who waits for it while it is made (``running.part``)
 
 
 _LOADS: dict[tuple[Any, ...], _Load] = {}  # by exact value, never by hash alone; the oldest asked for first
@@ -240,6 +245,8 @@ def _load(place: Joined) -> tuple[Engine, int]:
     root = duckdb.connect(":memory:")
     size, runs, notes = 0, [], []
     for s in place.sources:
+        if running.unwanted():
+            raise Cancelled
         table, run_id = _load_source(s, notes)
         size += table.nbytes
         if size > REPORT_BYTES:
@@ -321,6 +328,8 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         limit = dialect_of(engine).limit(s.max_rows + 1)
         with metrics.source(s.datasource):
             return execute(engine, Statement(f"SELECT * FROM (\n{s.sql}\n) yb_src {limit}", dict(s.binds)), read)
+    except Cancelled:
+        raise
     except Exception as e:  # noqa: BLE001 — a driver raises its own: all reach the reader as this source's error
         text = str(e) if isinstance(e, BadRows) else error_text(e)
         raise fail(text, e) from None

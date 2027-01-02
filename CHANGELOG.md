@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- A query that nobody waits for any more can be stopped on PostgreSQL, DuckDB and SQLite: the ground for a *Cancel* button, which no page has
+  yet. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
+  on `outcome!="ok"` should leave it out**.
+
 ## 1.17.0 (2027-01-02)
 
 ### Changed

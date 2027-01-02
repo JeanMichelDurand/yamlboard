@@ -499,6 +499,7 @@
 # engine.py
 "Earlier tests are still waiting for an answer. Try again in a moment.": "Des tests précédents attendent encore une réponse. Réessayez dans un instant."
 "No answer in {seconds} s: check the host, the port, and that this machine may reach them.": "Pas de réponse en {seconds} s : vérifiez l'hôte, le port, et que cette machine peut les joindre."
+"cancelled": "annulée"
 "stopped after {seconds} s, the longest a query may take here: a shorter period or more filters may make it faster": "arrêté après {seconds} s, la durée maximale d'une requête ici : une période plus courte ou plus de filtres peuvent l'accélérer"
 
 # export.py, html_file.py, html_report.py, html_dashboard.py
