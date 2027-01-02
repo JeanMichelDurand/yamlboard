@@ -227,3 +227,63 @@ def test_a_period_that_is_not_over_is_filled_up_to_now(report, days, fills, monk
             rows, ChartType.COLUMN_STACKED, report, "day", [AMOUNT], "region", grain, Empty.GAPS, span))
     assert (len(fills) == 1) is same
     assert seen[0].equals(seen[1]) is same
+
+
+@pytest.fixture
+def figures(monkeypatch):
+    """Plotly's charts: how many were made, and what the page sends the browser for each."""
+    pytest.importorskip("plotly")
+    from streamlit.delta_generator import DeltaGenerator
+
+    from yamlboard import charts_plotly
+
+    chart_engine._DRAWN.clear()
+    monkeypatch.setenv(chart_engine.VAR, "plotly")
+    made, sent, build, enqueue = [], [], charts_plotly.build, DeltaGenerator._enqueue
+    monkeypatch.setattr(charts_plotly, "build", lambda *a, **k: made.append(1) or build(*a, **k))
+
+    def spy(self, kind, proto, *a, **k):
+        if "plotly" in kind:
+            sent.append(proto.spec)
+        return enqueue(self, kind, proto, *a, **k)
+
+    monkeypatch.setattr(DeltaGenerator, "_enqueue", spy)
+    yield made, sent
+    chart_engine._DRAWN.clear()
+
+
+def test_a_plotly_chart_is_made_once_and_sent_as_streamlit_sends_a_new_one(report, rows, figures):
+    import plotly.io
+
+    from yamlboard import charts_plotly
+
+    made, sent = figures
+    asked = (rows, ChartType.COLUMN, report, "region", AMOUNT)
+    for _ in range(3):
+        chart_engine.show(*asked)
+    assert len(made) == 1 and len(set(sent)) == 1
+    fresh = charts_plotly.build(*asked)
+    ink = {"tickfont_color": theme.soft(), "title_font_color": theme.soft()}
+    fresh.update_xaxes(**ink)
+    fresh.update_yaxes(**ink)
+    assert sent[0] == plotly.io.to_json(fresh, validate=False)
+
+
+def test_a_plotly_chart_of_other_rows_or_colours_is_another(report, rows, figures, monkeypatch):
+    made, sent = figures
+    chart_engine.show(rows, ChartType.COLUMN, report, "region", AMOUNT)
+    chart_engine.show(rows.head(2), ChartType.COLUMN, report, "region", AMOUNT)  # a reader with other rights
+    chart_engine.show(rows, ChartType.LINE, report, "region", AMOUNT)
+    monkeypatch.setattr(theme, "soft", lambda: "#123456")
+    chart_engine.show(rows, ChartType.COLUMN, report, "region", AMOUNT)
+    assert len(made) == len(set(sent)) == 4 and "#123456" in sent[-1]
+
+
+def test_an_engine_never_gets_what_the_other_made(report, rows, figures, monkeypatch):
+    made, sent = figures
+    chart_engine.show(rows, ChartType.COLUMN, report, "region", AMOUNT)
+    monkeypatch.setenv(chart_engine.VAR, "vega")
+    chart_engine.show(rows, ChartType.COLUMN, report, "region", AMOUNT)
+    monkeypatch.setenv(chart_engine.VAR, "plotly")
+    chart_engine.show(rows, ChartType.COLUMN, report, "region", AMOUNT)
+    assert len(made) == 1 and len(sent) == 2

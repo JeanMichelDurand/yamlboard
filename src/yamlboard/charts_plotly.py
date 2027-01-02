@@ -489,20 +489,36 @@ def clicked(points: Sequence[Mapping[str, Any]], fields: Sequence[str], x: str,
     return {charts.CLICK: out}
 
 
+class _Kept(go.Figure):
+    """A figure already made, as its ``to_dict`` was: Streamlit takes that as it is, where it would check a plain dictionary
+    again, trace by trace (29 ms for 100 series, 2027-01-02)."""
+
+    def __init__(self, made: dict[str, Any]) -> None:
+        object.__setattr__(self, "_made", made)
+
+    def to_dict(self) -> dict[str, Any]:
+        return self._made
+
+
 def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
          color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
          colors: Mapping[str, str] | None = None, fmt: ChartFormat | None = None, *, key: str | None = None,
          on_pick: Callable[[Any], None] | None = None, height: int | str = "content", every_label: bool = False,
-         measure_colors: Mapping[str, str] | None = None) -> None:
-    """Draw it on the page; ``on_pick`` on a click (see ``chart_engine.show``)."""
+         measure_colors: Mapping[str, str] | None = None,
+         kept: Callable[[Callable[[], dict[str, Any]]], dict[str, Any]] = lambda make: make()) -> None:
+    """Draw it on the page; ``on_pick`` on a click (see ``chart_engine.show``). ``kept``: gives the figure made before for the same
+    chart, else what it is called with makes."""
     import streamlit as st
 
-    figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt, measure_colors)
-    ink = theme.soft()  # Streamlit's light grey has a contrast of 3.7 on white (1.64.0)
-    figure.update_xaxes(tickfont_color=ink, title_font_color=ink)
-    figure.update_yaxes(tickfont_color=ink, title_font_color=ink)
-    if every_label:  # Plotly leaves some out from about 10 px a bar
-        figure.update_yaxes(tickmode="linear", dtick=1)
+    def make() -> dict[str, Any]:
+        figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt, measure_colors)
+        ink = theme.soft()  # Streamlit's light grey has a contrast of 3.7 on white (1.64.0)
+        figure.update_xaxes(tickfont_color=ink, title_font_color=ink)
+        figure.update_yaxes(tickfont_color=ink, title_font_color=ink)
+        if every_label:  # Plotly leaves some out from about 10 px a bar
+            figure.update_yaxes(tickmode="linear", dtick=1)
+        return figure.to_dict()
+
     options: dict[str, Any] = {"height": height}
     if key:
         options["key"] = key
@@ -515,4 +531,4 @@ def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
             on_pick(clicked(st.session_state[key].selection["points"], fields, x, split, bool(drawn and split)))
 
         options |= {"on_select": pick, "selection_mode": "points"}
-    st.plotly_chart(figure, **options)
+    st.plotly_chart(_Kept(kept(make)), **options)

@@ -18,8 +18,8 @@ ENGINES = (VEGA, PLOTLY)
 VAR = "YAMLBOARD_CHARTS"
 # yamlboard lite has no environment to set: its build writes the engine into this file of the page.
 MARKER = "chart_engine.txt"
-# The Vega-Lite charts last drawn, and the rows they are drawn from once filled (``filled``): a chart is 5 to 20 kB with the rows of a
-# usual chart, its filled rows 3 to 12, and 45 of 100 series over 13 months.
+# The charts last drawn, and the rows they are drawn from once filled (``filled``): a chart is 5 to 20 kB with the rows of a
+# usual chart, its filled rows 3 to 12, and 45 of 100 series over 13 months. Plotly's chart of those is 112.
 _DRAWN = keep.Keep(size=32 * 2**20, seconds=3600)
 PAGE_HEIGHT, PAGE_LIMIT = 300, 560  # pixels: a chart on the Reports page, at least; past the limit (a map's) it scrolls
 
@@ -131,7 +131,9 @@ def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None]
     if engine() == PLOTLY:
         from yamlboard import charts_plotly
 
-        charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, every_label=every_label, **kwargs)
+        name = keep.key("plotly", _bare(args[0]), args[1:], kwargs, every_label, _around())
+        charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, every_label=every_label,
+                           kept=lambda make: _DRAWN.get(name, make), **kwargs)
         return
     own_height = key is None and height != "content"  # a chart alone, or a dashboard's cell: its height is part of the chart
 
