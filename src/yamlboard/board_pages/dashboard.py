@@ -20,7 +20,7 @@ import contextlib
 import threading
 import uuid
 from collections.abc import Callable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -43,6 +43,7 @@ from yamlboard import (
     drafts,
     editing,
     embedding,
+    first_screen,
     formats,
     gantt,
     graphs,
@@ -1428,13 +1429,22 @@ pending: list[Pending] = []
 hues = palette()
 shown = layout()
 columns = state[P + "columns"]
-for cells in dashboards.grid_rows(shown, columns):
-    used = sum(c.width for c in cells)
-    slots = st.columns([c.width for c in cells] + ([columns - used] if used < columns else []))
-    for j, cell in enumerate(cells):
-        with slots[j].container(border=True), shown_errors():
-            if (p := frame(cell)) is not None:
-                pending.append(p)
+
+
+def ask(rows: list[list[Cell]]) -> dict[Future, Pending]:
+    """The frames of these rows of charts, and their queries."""
+    asked = []
+    for cells in rows:
+        used = sum(c.width for c in cells)
+        slots = st.columns([c.width for c in cells] + ([columns - used] if used < columns else []))
+        for j, cell in enumerate(cells):
+            with slots[j].container(border=True), shown_errors():
+                if (p := frame(cell)) is not None:
+                    asked.append(p)
+    pending.extend(asked)
+    return {pool.submit(result, p, ctx, gone, asker): p for p in asked}
+
+
 
 # A rerun stops this script at its next Streamlit call: the queries not started yet are dropped, not waited for,
 # those queued behind a DuckDB file's lock too (`gone`). One already running ends on its own.
@@ -1443,11 +1453,10 @@ gone = threading.Event()
 try:
     ctx = get_script_run_ctx()
     asker = for_cells()
-    futures = {pool.submit(result, p, ctx, gone, asker): p for p in pending}
     legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
     results: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]] = {}  # of the charts that were read, for the page to download
-    for future in as_completed(futures):
-        p = futures[future]
+    grid = first_screen.screens(dashboards.grid_rows(shown, columns), lambda cells: max(c.height for c in cells), first_screen.height())
+    for future, p in first_screen.in_order(grid, ask):
         if future.exception() is None:
             results[p.key] = (p, future.result())
         with p.slot.container(), shown_errors():
@@ -1465,3 +1474,6 @@ if draft:  # filled last: it offers the values the charts show
         colour_picker(seen, titles)
 if page_slot is not None:
     as_page(results)
+if shown:
+    with contextlib.nullcontext() if FRAMED else st.sidebar:  # out of the page's own flow; a frame has no sidebar
+        first_screen.follow()

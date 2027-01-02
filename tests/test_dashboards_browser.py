@@ -1,5 +1,6 @@
 """What only a browser shows of the board's two pages: the address of a dashboard, and the buttons that Streamlit puts on a chart."""
 
+import json
 import os
 import re
 import shutil
@@ -171,3 +172,47 @@ def test_the_filters_opened_with_the_keyboard_take_the_focus(board, page):
     page.locator("[data-testid=stPopoverBody]").wait_for(timeout=10_000)
     page.wait_for_timeout(500)
     assert not page.evaluate(inside)
+
+
+@pytest.fixture
+def long(folder):
+    """Two dashboards of ten charts, which take more than one screen; removed after: the board opens on the first of its list."""
+    files = []
+    for name in ("First long", "Second long"):
+        cells = [{"report": "sales", "title": f"{name} {i}", "view": {"chart": "column", "row": "region", "measures": ["sum_amount"]}} for i in range(10)]
+        files.append(folder / "dashboards" / f"{name}.json")
+        files[-1].write_text(json.dumps({"yamlboard_dashboard": 1, "name": name, "grid": {"columns": 2, "height": 300}, "cells": cells}), encoding="utf-8")
+    yield
+    for file in files:
+        file.unlink()
+
+
+def test_every_chart_comes_in_its_place_whatever_the_window(long, board, page):
+    """The charts on screen are drawn first: none is lost below, nor out of order, also for a reader who leaves while they come."""
+    titles = """() => [...document.querySelectorAll('[data-testid=stColumn]')].filter(c => c.querySelector('.marks, .main-svg'))
+      .map(c => c.querySelector('strong').textContent)"""
+
+    def shows(name):
+        wanted = [f"{name} {i}" for i in range(10)]
+        page.wait_for_function(f"wanted => JSON.stringify(({titles})()) === JSON.stringify(wanted)", arg=wanted, timeout=30_000)
+        assert not page.get_by_test_id("stException").count()
+
+    def choose(name):
+        page.get_by_test_id("stSidebar").get_by_role("combobox").first.click()
+        page.get_by_role("option", name=name, exact=True).click()
+
+    page.goto(f"{board}/dashboard?dashboard=First+long")
+    shows("First long")
+    page.evaluate("() => { window.same = true }")
+    for height in (1600, 500):  # the page is told, and does not run again for it
+        page.set_viewport_size({"width": 1400, "height": height})
+        page.wait_for_timeout(900)
+        shows("First long")
+        choose("Second long")
+        page.wait_for_timeout(60)  # while the charts come
+        choose("First long")
+        shows("First long")
+        choose("Second long")
+        shows("Second long")
+        choose("First long")
+    assert page.evaluate("() => window.same")

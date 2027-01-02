@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Changed
+- **On a dashboard, the charts on screen are drawn first.** With the results in the cache, the page sends the charts of one screen, leaves the browser
+  80 ms to draw them, and goes on with those below. From the click that changes dashboard to the last chart **on screen**: 189 ms in place of 353 with
+  10 charts of 5 series, 192 in place of 577 with 20, 447 in place of 823 with 10 charts of 100 series; the last one below comes up to 0.14 s later than before. As soon
+  as a result has to be waited for, all the charts are started at once, as before. The page asks the browser for the height of its window, and
+  keeps it for the session. Medians of 7 to 12 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. See
+  `docs/design/first-paint.md`.
 - **A first visit in a new browser is faster**, on a local connection: 700 ms in place of 1,416 to the first chart of a dashboard of
   one, and 1,287 in place of 1,765 with ten. Streamlit's server held back the end of each small file, for 44 ms: `yamlboard run` and
   `yamlboard dev` now send it at once (`TCP_NODELAY`). They also turn off Streamlit's magic, which rewrote our pages for a use they do not

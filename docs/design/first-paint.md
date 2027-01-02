@@ -1,6 +1,6 @@
 # The charts on screen first, and a first visit within a second
 
-Status: measured and designed on 2027-01-02, for yamlboard 1.18. Nothing is built.
+Status: measured and designed on 2027-01-02, for yamlboard 1.18. Patches 1, 2 and 3 are built; the figures of this page are those of the trials.
 
 The target, from the click to the last chart **on screen**: under 200 ms for 95 openings in 100 when the data is ready, never
 more than a second.
