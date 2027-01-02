@@ -125,7 +125,7 @@ dev = [
     "jsonschema>=4",    # tests/test_report_schema.py imports it: streamlit and altair bring it, a lean install must not rely on that
 ]
 browser = [
-    "playwright==1.63.0",  # drives the dashboard editor in a browser; pinned: each version has its own browser builds
+    "playwright==1.66.1",  # drives the dashboard editor in a browser; pinned: each version has its own browser builds
 ]
 docs = [
     "mkdocs-material>=9.5",
