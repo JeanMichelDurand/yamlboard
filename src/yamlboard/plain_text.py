@@ -5,7 +5,7 @@ _MARKDOWN = re.compile(r"([\\`*_{}\[\]()<>#+\-.!|~:$&])")
 # Streamlit replaces these in the text once read, whatever is escaped in them (1.61 to 1.69): a bare web address becomes a link, and `->`, `--` or
 # `>=` between spaces another sign. A word joiner, which does not show, breaks them. It goes with a text that is copied, so it is put nowhere else.
 _JOINER = "\u2060"
-_REPLACED = re.compile(r"(https?://|www(?=\.)|(?:(?<=\s)|^)[<>~\-](?=(?:-|=|->|>)(?:\s|$)))", re.IGNORECASE)
+_REPLACED = re.compile(r"(https?://|www(?=\.)|:streamlit(?=:streamlit:)|(?:(?<=\s)|^)[<>~\-](?=(?:-|=|->|>)(?:\s|$)))", re.IGNORECASE)
 # The name of a picture, as in `:smile:`: a backslash before its second colon is enough, and for `:material/delete:` one before its slash. The
 # minutes of 10:30:15 too: left alone, a picture's name further on is replaced in spite of its backslash.
 _NAMED = re.compile(r":(?=[\w+\-]+(:))|:material(/)")
@@ -32,10 +32,10 @@ def _escaped(special: re.Pattern[str], text: str) -> str:
     return "".join(f"\\{c}" if i in at else c for i, c in enumerate(text))
 
 
-# What formats the label of a widget, and no more: a screen reader is given the label as it is written, backslashes too. A colon only before the
-# names that Streamlit gives a colour or a size to.
+# What formats the label of a widget, and no more: a screen reader is given the label as it is written, backslashes too. A colon only in a web
+# address, which is a link otherwise, and before the names that Streamlit gives a colour or a size to.
 _STYLES = r"(?:red|orange|yellow|green|blue|violet|gray|grey|rainbow|primary|small)(?:-background|-badge)?(?![\w-])"
-_LABEL = re.compile(r"([\\`*\[\]<>&$~|]|(?<![^\W_])_|_(?![^\W_])|^[#+\-](?=\s|#|$)|(?<=^\d)[.)](?=\s|$)|(?<=^\d\d)[.)](?=\s|$)|:(?=" + _STYLES + "))")
+_LABEL = re.compile(r"([\\`*\[\]<>&$~|]|(?<![^\W_])_|_(?![^\W_])|^[#+\-](?=\s|#|$)|(?<=^\d)[.)](?=\s|$)|(?<=^\d\d)[.)](?=\s|$)|(?:(?<=http)|(?<=https)):(?=//)|:(?=" + _STYLES + "))", re.IGNORECASE)
 
 
 def as_label(text: str) -> str:

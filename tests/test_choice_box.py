@@ -214,6 +214,7 @@ def test_a_label_is_read_as_it_is(board_for):
     at = typed(opened(board_for()), "[9]")
     assert listed(at) == [r"\*Pump\* \[9\] · P9 · bar"]
     assert as_label("SITE05/A_1.7 :red[x]") == r"SITE05/A_1.7 \:red\[x\]"
+    assert as_label("see HTTP://e.example") == "see HTTP\\://\u2060e.example"  # no link
 
 
 def test_the_log_and_the_audit_trail_never_hold_what_is_typed(folder, board_for, caplog, tmp_path, monkeypatch):

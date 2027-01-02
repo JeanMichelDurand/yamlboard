@@ -27,10 +27,12 @@ VALUES = [
     '<a href="http://e.example/x">x</a>', '<img src="http://e.example/p.png">', ":link[http://e.example/x]", ":image[http://e.example/p.png]",
     r"$\href{http://e.example/x}{x}$", "~~[x](http://e.example/x)~~", ":red[[x](http://e.example/x)]", "`a` [x](http://e.example/x)",
     "` [x](http://e.example/x)", "`a ``b` [x](http://e.example/x) `", r"\` [x](http://e.example/x) \`", r"\`[x](http://e.example/x)`",
+    "see https://e.example/x now", "![x](https://e.example/x)", "[x](https://e.example/x)", "<https://e.example/x>", "(HTTPS://e.example/x)",
     "``a` [x](http://e.example/x) `b", "`` ` [x](http://e.example/x) ` ``", "`a\n\n[x](http://e.example/x)\n\n`"]
 PAGE = """import streamlit as st
-from yamlboard.plain_text import as_text, without_links
+from yamlboard.plain_text import as_label, as_text, without_links
 for v in {values!r}:
+    st.checkbox(as_label(v), key=v)
     for clean in (as_text, without_links):
         text = clean(v)
         st.error(text)
@@ -96,12 +98,14 @@ def test_no_value_makes_a_link_or_an_image(tmp_path):
     with _served(["streamlit", "run", str(tmp_path / "page.py")], tmp_path / "log") as url, _page() as (page, asked):
         page.goto(url)
         page.get_by_text("the end").wait_for(timeout=60_000)
+        page.get_by_test_id("stCheckbox").nth(len(VALUES) - 1).wait_for(timeout=30_000)
         page.wait_for_timeout(1000)
+        assert not page.locator("[data-testid=stCheckbox] a").count()
         assert page.get_by_text("Sign in again").count() and page.locator("code", has_text="code").count() > 20
         assert _outside(page) == [] and not [u for u in asked if "e.example" in u]
 
 
-AS_WRITTEN = ["write to ana.b@mail.example now", ":material/delete: x", ":red[red] x", ":streamlit: x", ":smile: x", "at 10:30:15 :100: :+1:", "a:red b", ":blue-badge[x]", ":small[x]", ":violet-background[x]", "x:smile:y", "a -> b <- c >= d <= e <-> f -- g",
+AS_WRITTEN = ["write to ana.b@mail.example now", ":material/delete: x", ":red[red] x", ":streamlit: x", ":streamlit:streamlit: x", ":streamlit:streamlit:streamlit:", ":smile: x", "at 10:30:15 :100: :+1:", "a:red b", ":blue-badge[x]", ":small[x]", ":violet-background[x]", "x:smile:y", "a -> b <- c >= d <= e <-> f -- g",
               "-> x", "**b** _i_ a_b `c` $x$ ~~s~~", "1. a", "- a", "# a", "[9]", "<b>h</b> &amp; &lt;"]
 
 COPIED = ["ana.b@mail.example", "env:prod", "ERR:timeout", "S1:B2", "10:30", "10:30:15", "aa:bb:cc:us:dd", "2001:db8:0:1", "/var/log/app_1.log", r"C:\temp\x.csv",

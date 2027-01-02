@@ -46,7 +46,7 @@ class Handle:
     on PostgreSQL."""
 
     def __init__(self, stop: Callable[[], Any], where: Hashable = None) -> None:
-        """``where``: the datasource, whose stops wait for one another."""
+        """``where``: the datasource and its account, whose stops wait for one another."""
         self._stop, self._lock, self._ended, self.sent = stop, threading.Lock(), threading.Event(), False
         self.where = where
         self.queued = False  # a stop waits to be sent, or is on its way
@@ -112,7 +112,7 @@ def _leave(asker: object, question: _Question) -> list[Handle]:
 
 _WAKE = threading.Condition()  # of what is below; never held while a database, a page or ``_LOCK`` is asked
 _WATCHED: dict[Hashable, _Watch] = {}
-_AGAIN: list[tuple[float, int, Handle]] = []  # a heap: when a stop is sent again. One line a statement at most
+_AGAIN: list[tuple[float, int, Handle]] = []  # a heap: when a stop is sent again. A statement has a line for each time it was asked to stop, ``len(AGAIN)`` at most
 _COUNT = itertools.count()
 _LANES: dict[Hashable, _Lane] = {}  # of each datasource that has stops to send
 _looking = False  # whether the thread is there

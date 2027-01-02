@@ -793,7 +793,7 @@ def _cancellable(con: Connection, dialect: Dialect) -> Iterator[None]:
         yield
         return
     u = con.engine.url
-    handle = running.Handle(stop, (u.drivername, u.host, u.port, u.database))  # the same whatever its time limit
+    handle = running.Handle(stop, (u.drivername, u.username, u.host, u.port, u.database))  # the same whatever its time limit
     with running.registered(handle) as alive:
         if not alive:
             raise Cancelled
