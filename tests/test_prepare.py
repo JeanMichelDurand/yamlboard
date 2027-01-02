@@ -129,7 +129,7 @@ def test_a_chart_that_gives_the_parameters_itself_is_prepared(folder, capsys, mo
     dashboard(folder, "D", {"report": "old", "settings": dates}, variables=[{"field": "region", "values": []}])
     folder.report("old", **{**old, "result_columns": [{"name": "region", "filterable": True, "groupable": True}, {"name": "amount", "type": "integer"}]})
     found = validate(folder, capsys)[1]
-    assert "the values of its filter on 'region' are not prepared, from report 'old'" in found and "report 'old' is not prepared" not in found, found
+    assert "its filter on 'region': the values that come from report 'old' are not prepared: " in found and "report 'old' is not prepared" not in found, found
 
 
 @pytest.mark.parametrize("size", ["0", "-5", "abc", "1.5", "64MB", "9999999", "²"])

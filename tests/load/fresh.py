@@ -1,6 +1,6 @@
 """How long a dashboard takes to open after new data: with no version, with one, and prepared. docs/reference/load.md has the numbers.
 
-    YAMLBOARD_TEST_PG_URL=postgresql+psycopg://… uv run --group browser python tests/load/fresh.py
+    YAMLBOARD_TEST_PG_URL=postgresql+psycopg://… uv run --extra postgres --group browser python tests/load/fresh.py
 
 On a PostgreSQL it fills a table, serves six charts that read it, and opens them in Chromium: from the address to the last chart drawn.
 The new data is one more line in the table of loads, and a call to ``--hints``. Then the memory that the store of results takes.

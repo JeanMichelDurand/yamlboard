@@ -232,20 +232,37 @@ def test_a_page_that_fails_does_not_make_the_others_read_a_new_day_at_once(world
 
 
 def test_a_version_lost_while_a_day_waits(world):
-    """The database is stopped around midnight: what the day was to wait for is over, and it waits anew when the version is back."""
+    """The database is stopped around midnight, and back on another day: that one has a wait of its own."""
     world.rounds.show([page("one")])
     world.rounds.turn()
-    [line] = world.rounds._lines.values()
     world.later()
     world.board.took()
     world.board.day = 2
-    assert world.rounds.turn() == 0 and line.holds == 60 + 25
+    assert world.rounds.turn() == 0
     world.board.version["a"] = None
-    world.later(30)
-    assert world.rounds.turn() == 0 and line.holds is None
     world.later(86400)
+    assert world.rounds.turn() == 0
     world.board.version["a"], world.board.day = 1, 3
-    assert world.rounds.turn() == 0 and line.holds == world.clock[0] + 25 and world.board.took() == []
+    assert world.rounds.turn() == 0
+    world.later(24)
+    assert world.rounds.turn() == 0 and world.board.took() == []
+    world.later(1)
+    assert world.rounds.turn() == 1 and world.board.took() == [("one", 1)]
+
+
+def test_a_version_that_comes_and_goes_does_not_put_a_new_day_off(world):
+    """Every second look fails: the wait is drawn once for the day, and the first look that answers after it reads."""
+    world.rounds.show([page("one")])
+    world.rounds.turn()
+    world.later()
+    world.board.took()
+    world.board.day = 2
+    for i in range(10):
+        world.board.version["a"] = None if i % 2 else 1
+        if world.rounds.turn():
+            break
+        world.later(5 if i % 2 else 25)
+    assert i == 2 and world.board.took() == [("one", 1)], "30 seconds later, not never"
 
 
 @pytest.mark.parametrize("trouble", ["unknown", "the look fails", "the read fails", "waits", "none"])

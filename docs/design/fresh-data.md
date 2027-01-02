@@ -1,6 +1,6 @@
 # Fresh data: the cache follows the data, and chosen pages are ready
 
-Status: accepted after a review, 2027-01-02, for yamlboard 1.18, and being built. What was checked in 1.17.0 says so; no speed was measured for this page.
+Status: accepted after a review, 2027-01-02, for yamlboard 1.18, and built, but for the pages with row rights. What was checked in 1.17.0 says so.
 
 Today a result is kept for a time, 10 minutes by default ([Cache](../how-to/cache.md)). Data loaded every hour is read again for nothing,
 and data loaded a minute ago is shown late. Here an author writes a small query whose answer changes when the data does. The board
@@ -182,19 +182,12 @@ asks when it opens with its default parameters and filters. What is already ther
 - **Readers first.** One statement at a time per datasource, after those of the readers that run there, 10 seconds at most. Each datasource has its own rounds: one that hangs does not stop the others.
 - A page that fails is read again a minute later, then after twice as long each time, half an hour at most: one error at night must not leave a page unprepared all day,
   nor a broken one load the database.
-- A new day alone waits up to a minute, by chance, so that the replicas do not all ask at midnight. A page that fails does not change that for the others.
+- A new day alone waits up to a minute, by chance, so that the replicas do not all ask at midnight. The wait is drawn once a day: a version that comes and goes meanwhile does not put the pages off. A page that fails does not change that for the others.
 - Ready means that the results are in the store when the round ends. If some had no room there, the log says so once.
 - **It ends.** New data during a round does not start the list again: it goes on under the new version, then does **one** more pass, for the pages
   done under the old one. Whatever comes after waits for the next round, which starts a minute after the last one ended at the soonest. So data that changes all the
   time makes the board neither read without a stop, nor always leave out the last pages. The metrics count the rounds and those that ended with a page not ready.
-- **Row rights.** The board cannot list its readers: `access.yml` holds domains and groups, not people. It remembers, in memory, the sets of values
-  of the readers who opened a listed page in the last 24 hours, and prepares once for each set, 20 a page at most, the most recent first. Two
-  readers with the same values share one. After a restart, the first reader of each set waits, as today.
-- **A prepared result never reaches another reader.** The values are in the statement and in the key, as today; no result is looked up by
-  page, report or group. The sets are dropped when `access.yml` changes.
-- **The sets stay in memory.** They are in no file, no log and no metric's label.
-- **A joined report that binds a reader value is not prepared in 1.18**: each set would be a DuckDB of its own, outside the store's limit in bytes.
-- A report that binds `:reader_email` is not prepared: there would be a set for each person. `validate` says so.
+- **A report that binds a reader's value is not prepared in 1.18**, as the board does not know its readers' values ahead: see [Later](#later-pages-ready-with-row-rights).
 - **Not ready:** a page opened from a link with filters, a saved view, or the settings a reader left. They wait for their query, as today.
 - **The run log** marks these runs as prepared, and the [usage pack](../how-to/usage.md) must not count them as readings. The audit trail has nothing until
   a reader gets the rows; then it says so, as for any result of the cache.
@@ -239,6 +232,29 @@ There is no "start page" setting today: a board opens on the reader's last repor
     the others. Once it has its turn and one of them hangs, it does hold the others, until that one's time limit.
 - **DuckDB files** run one statement at a time: a look waits behind a long query, and that wait is not counted in its 5 seconds.
 
+## Later: pages ready with row rights
+
+Designed, reviewed on 2027-01-02, and left out of 1.18 until a board has measured the need. `access.yml` holds domains and groups, not people, so the board would remember the
+sets of values used on a prepared page, and read the page ahead once for each set.
+
+**The one rule.** Preparing only fills the store. A reader gets a result only by asking, from their own session, the same statement with the same values. Nothing is looked up by
+page, person, group or set. So a mistake in the sets can cost queries or memory, and cannot show rows to the wrong reader.
+
+- **Off, unless a page of `prepare` asks for it.**
+- **Which values.** Those that the report binds, and no others. Never `:reader_email`, which would be a set for each person, nor an empty set, which gives no rows. Not in a joined
+  report: each set would be a DuckDB of its own, outside the store's limit in bytes.
+- **Where they come from.** A set is added once the query of a signed-in or framed session came back. Never from an email, an alert, `export`, `check`, the board's own reading, an address, a saved
+  view or a file. Not from a frame whose application can itself put the values in the token.
+- **The statement is the reader's byte for byte**, its values in the same order, with the same types and the same repeats. Tested by counting the statements that reach the database.
+- **When a right is removed.** Every set is dropped at any reload of the folder, not only when `access.yml` changes, and nothing is prepared while the rules do not load. A
+  round checks it before each report.
+- **When a person leaves.** Nothing names them. A set goes 72 hours after a reader last used it, so that Friday's reader is ready on Monday. Reading ahead is not a use.
+- **Memory of the process only**: no file, no storage. The log says how many sets, and how many were left out, never which. The metrics get no new label. The audit trail has a line when a reader gets the rows, as today.
+- **Limits**: 20 sets a page, the last used first, 100 in all, and a limit on the size of one, to be measured. Pages for everybody come first. The real limit is the time: a round must end before the
+  next version, and the log says what was left out.
+- **The guide must say** that a page that opens fast tells its reader that somebody with the same values used it in the last 72 hours; that the database gets queries for a person who left, for as long;
+  and that a set is ready only on the replica that saw it.
+
 ## Tests
 
 1. **Never old as new.** A made-up database, a clock and a random order of loads, corrections, looks, queries, failures and calls, many
@@ -252,7 +268,7 @@ There is no "start page" setting today: a board opens on the reader's last repor
 6. Each row of the table of failures; the call with no token, a wrong one, a long or slow request and a flood; a first reader who leaves while others wait; the usage pack on a log with prepared runs.
 7. On PostgreSQL, MariaDB and Oracle in CI. Two replicas: each sees the change by itself. Snowflake, BigQuery and Databricks will not have been tried,
    nor what a look costs there: the guide must say it.
-8. Measured before and after, with the script of `tests/load`: a listed page after new data, and the memory of the new store. Its limit in bytes comes from there.
+8. Measured before and after, with `tests/load/fresh.py`: a listed page after new data, and the memory of the new store ([numbers](../reference/load.md#a-dashboard-after-new-data)).
 
 ## Patches
 
@@ -263,7 +279,7 @@ There is no "start page" setting today: a board opens on the reader's last repor
 | 3 | `--hints` | The call |
 | 4 | `prepare`, without row rights, with "now" held | Pages ready for everybody |
 | 5 | Joined reports and shared sources | Several versions in one report |
-| 6 | The sets of reader values, with a review of its own for rights. 1.18 does not wait for it | Pages ready with row rights |
+| 6 | The sets of reader values | [Later](#later-pages-ready-with-row-rights), not in 1.18 |
 
 ## Rejected
 
