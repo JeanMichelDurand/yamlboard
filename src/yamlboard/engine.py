@@ -348,6 +348,11 @@ def _secret_names(url: str) -> set[str]:
     return {ref[2:-1] for token, ref in back.items() if token in parts}
 
 
+def remember_secret(value: str, name: str) -> None:
+    """Take ``value`` out of every message from now on (``redact``): a secret that no datasource holds."""
+    _SECRETS[value] = name
+
+
 def _remember_secrets(url: str | ApiSource, values: Mapping[str, str] | None = None) -> None:
     """Each secret's value, as written and in the forms a driver may quote it: URL-decoded, and re-encoded. One that is
     a whole URL: its password too. ``values``: what the URL was expanded with; none, they are read."""

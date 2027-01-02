@@ -151,7 +151,7 @@ curl -X POST -H "Authorization: Bearer $YAMLBOARD_HINT_TOKEN" http://board:9465/
   the new one. Compared in constant time.
 - **What it does:** every version in use is looked at now, **then about 5 and 30 seconds later**: a job can call just before the others see what it committed.
 - **The answer:** `204`, or `401` for a wrong token. It names no datasource and does not wait for the look. Another path is a `404`, another method a `405`.
-- **What is read:** the headers, 8 KB at most, within 5 seconds. Never a body.
+- **What is read:** the headers, 8 KB at most, within 5 seconds, 16 requests at once at most. A body is thrown away.
 - **Too many calls** are one look a second at most, and never sooner than 10 times what the last look took (3 minutes at most). A refused call costs no look.
 - An accepted call is in the log with its caller's address. Refused ones are counted in the metrics.
 - It is plain HTTP, for a private network. Further away, it goes behind a proxy with HTTPS. In Docker, it must listen on `0.0.0.0` inside the container, its

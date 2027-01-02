@@ -147,6 +147,9 @@ def render(sessions: Callable[[], int | None] = _sessions) -> str:
     metric("yamlboard_query_duration_seconds", "histogram", "Time a query took on its datasource, failed ones included.",
            durations)
     metric("yamlboard_cache_hits_total", "counter", "Results served from the cache, without a query.", hits)
+    if (called := getattr(sys.modules.get("yamlboard.hints"), "counts", lambda: None)()) is not None:
+        metric("yamlboard_hints_total", "counter", "Calls to `--hints`: accepted, refused for their token, or not a call to it.",
+               [f"yamlboard_hints_total{_labels(outcome=o)} {n}" for o, n in called.items()])
     if (looked := getattr(sys.modules.get("yamlboard.versions"), "known", lambda: None)()) is not None and (found := sorted(looked.figures().items())):
         metric("yamlboard_version_looks_total", "counter", "Looks at a version of the data, by how they ended.",
                [f"yamlboard_version_looks_total{_labels(version=name, outcome=o)} {n}" for name, (looks, failed, _) in found
@@ -170,8 +173,8 @@ def address(text: str) -> tuple[str, int]:
     return (m["host"] or HERE).strip("[]"), int(m["port"])
 
 
-def url(host: str, port: int) -> str:
-    return f"http://{f'[{host}]' if ':' in host else host}:{port}{PATH}"
+def url(host: str, port: int, path: str = PATH) -> str:
+    return f"http://{f'[{host}]' if ':' in host else host}:{port}{path}"
 
 
 def serve(host: str, port: int) -> Callable[[], None]:

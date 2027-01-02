@@ -106,11 +106,44 @@ In each of these cases, `cache` is what ends the mistake.
 If the query fails, is too slow, or gives no row, several rows or only empty values, its reports are kept by time, as without a version: for the board's `--cache-ttl`, or for their
 `cache` if it is shorter. The log says why, once. So a broken version query never shows old data for longer than a board without one.
 
+### Let the job that loads the data call
+
+With `every: 1h`, new data can wait an hour. The job can tell the board to look now:
+
+```bash
+export YAMLBOARD_HINT_TOKEN="$(openssl rand -hex 32)"     # the same one for the board and for the job
+yamlboard run reports --hints 9465
+
+# at the end of the job, once the data and its version are written
+curl --fail -X POST -H "Authorization: Bearer $YAMLBOARD_HINT_TOKEN" http://127.0.0.1:9465/look
+```
+
+- **The call only says "look now".** It carries no version and no data, so it can make the board show nothing wrong. A lost call costs the wait for the next
+  look: do not let your job fail on it.
+- The board looks at once, then 5 and 30 seconds later, as the database may show the new data a little after the job wrote it. However many calls come, it looks
+  at a version once a second at most, and less often if its query is slow.
+- It looks only at the versions that somebody used in the last 10 minutes. The others are looked at when a reader comes back.
+- The answer is `204`, or `401` for a wrong token. It does not wait for the look.
+
+**The token** has 32 characters at least. `YAMLBOARD_HINT_TOKEN='${file:/run/secrets/hint}'` reads it from a file, at each call. To change it with no lost
+call, write the new one and the old one with a comma between them, give the new one to the job, then take the old one out.
+
+**The port** is not the board's, and listens on this machine only (`127.0.0.1`), as for the [metrics](metrics.md#who-can-read-it). For a job on another machine,
+write `--hints 0.0.0.0:9465`:
+
+- It is plain HTTP: keep it on a private network, or put a proxy with HTTPS before it.
+- In Docker, `YAMLBOARD_HINTS=0.0.0.0:9465`, and publish the port for the job's network only: `-p 10.0.0.5:9465:9465`, not `-p 9465:9465`.
+- On Kubernetes, add the port to the container and to a Service of its own, never to the Ingress or the load balancer that the readers use.
+- With several replicas, a call reaches one. The others see the change at their next look: call each of them, or keep `every` short.
+
+An accepted call is in the log, with the address it came from. The [metrics](metrics.md) count the accepted and the refused ones.
+
 ### What it costs
 
 - Each replica looks for itself. At `every: 10s`, that is at most 8,640 small queries a day, and none once nobody has read one of the reports
   for 10 minutes.
-- **A warehouse that bills its running time** can be kept awake by a look every few seconds: write `every: 1h` there. What a look costs on Snowflake,
+- **A warehouse that bills its running time** can be kept awake by a look every few seconds: write `every: 1h` there, and
+  [let the job call](#let-the-job-that-loads-the-data-call). What a look costs on Snowflake,
   BigQuery or Databricks was not tried.
 - The looks are not in the run log. They are in the [metrics](metrics.md).
 
