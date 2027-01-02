@@ -43,8 +43,8 @@ are merged.
 Then the target. 1.14 puts your brand on every page and file, writes numbers, dates and
 times your country's way, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
 assistant, and 1.16 brings changes made in the browser into the Git review, and
-deploys what is approved. 1.17 and 1.18 are about speed and fresh data, 1.19 and 1.20 about exploring
-logs and events; what follows is planned from what those companies ask for.
+deploys what is approved. 1.17 and 1.18 are about speed and fresh data, 1.19 about exploring
+logs and events, 1.20 about comparing values over time; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 

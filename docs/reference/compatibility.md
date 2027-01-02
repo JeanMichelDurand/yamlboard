@@ -76,9 +76,10 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.16.0 | A query whose snippets make over 10,000 calls, 10,000,000 characters or 50 levels is refused. Such a report could stop the board. | Write a part of it in the query, or make a view in the database |
 | 1.16.0 | An address (`https://…`) given where a command expects a folder or a file is an error, with exit code 2. `run` warned, and started an empty board. | Give the path of the folder. `run`, `alert`, `send` and `export` read the address of [a deployed copy](../how-to/deploy.md), and `deploy` writes to it |
 | 1.16.0 | `validate --format json`: a report that uses a value of the reader that `access.yml` does not define, or in a folder without `access.yml`, is no longer in `passed`. It was there and in the errors. The exit code is the same. | |
-| 1.18.0 | `version` and `run` became keys of a report, `choices` a key of a field and of a parameter, `multiple` a key of a parameter. An older report that holds something else under one of them still loads: it is ignored as before, and `validate` says so. | Rename your key, or make it a comment |
+| 1.18.0 | `version` and `run` became keys of a report, `choices` a key of a field and of a parameter, `multiple` a key of a parameter. An older report that holds something else under one of them still loads: it is ignored as before, and `validate` says so. One that looks like the new key and does not fit, such as `choices: {value: 1}`, is refused. | Rename your key, or make it a comment |
 | 1.18.0 | A chart split into more than eight values names the eight largest and draws the others in grey. It named them all. | Give a colour to each value that must be named, with `colors` |
 | 1.18.0 | A query that no reader waits for any more is stopped on PostgreSQL, DuckDB and SQLite. It is `cancelled` in the run log and in the metrics. | An alert on `outcome!="ok"` leaves it out |
+| 1.18.0 | The board loads its libraries before it answers. At rest it holds 240 to 260 MiB in place of 70, and its health check answers 1.2 s after the command in place of 0.5. Once a page is open, older versions held them too. | Look at a container's memory limit, and at a probe that waits less |
 
 ## Before an upgrade
 

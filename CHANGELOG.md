@@ -64,6 +64,8 @@
   has opened yet takes about 240 to 260 MiB in place of 70: see to a memory limit set close to that. Same machine, medians of 3 starts.
 
 ### Fixed
+- A number of hundreds of digits in an address or a filter is refused like any wrong value. It gave an error page.
+- `validate` says when the `cache` of a report that joins several datasources has no effect.
 - A value or a name of the data is shown as it is written where it was replaced: `:material/delete:`, `:smile:`,
   `->` or `--` made a picture or another sign. A copied `->`, `--` or `>=` that stands between spaces holds a character that does not show, as a web address did already.
 - PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now.

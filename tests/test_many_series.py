@@ -10,7 +10,8 @@ from yamlboard.query import Measure
 from yamlboard.schema import Aggregation, ChartType, Grain, parse_report
 
 pytest.importorskip("plotly")
-charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
+from yamlboard import charts_plotly
+
 AMOUNT, COUNT = Measure("amount", Aggregation.SUM), Measure("amount", Aggregation.COUNT)
 REPORT = """
 id: many
