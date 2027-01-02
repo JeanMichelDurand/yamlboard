@@ -193,47 +193,40 @@ def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Me
               label=label)
 
 
-# What a chart that adds up its parts is drawn as when they do not add up. A pie: columns by date, else bars.
-UNSTACKED = {ChartType.COLUMN_STACKED: ChartType.COLUMN, ChartType.COLUMN_PERCENT: ChartType.COLUMN,
-             ChartType.BAR_STACKED: ChartType.BAR, ChartType.BAR_PERCENT: ChartType.BAR, ChartType.AREA: ChartType.LINE}
-
-
 def instead(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure], color: str | None,
             fmt: ChartFormat, x_grain: Grain | None = None,
             color_grain: Grain | None = None) -> tuple[ChartType, ChartFormat, str | None]:
-    """The chart and the format that draw ``df``, the rows before ``fill``, without a false total, and what the page says
-    of it; as they are, and None, when what is added up does add up. A stack of one part a bar has no total: it stays. A
-    chart that ``adds_up`` refuses is left to its message."""
+    """The chart and the format that draw ``df``, the rows before ``fill``, and what the page says where the parts it adds up
+    do not add up. The chart picked is the chart drawn: only, among several measures that do add up, one that does not leaves
+    their stack for a line. None: nothing to say, as of a stack of one part a bar, or of a chart that ``adds_up`` refuses."""
     known = q.vouched(report, kind, measures, x, color, x_grain, color_grain)
     parts = q.added(kind, measures, color is not None, fmt)
     wrong = [m for m in parts if not q.summed(report, m) and m not in known]
     if not wrong or q.adds_up(report, kind, measures, color is not None, fmt, known):
         return kind, fmt, None
-    labels = [measure_label(report, m) for m in wrong]
-
-    def why(how: str) -> str:
-        return (tr("{measure} does not add up: drawn {how}.", measure=labels[0], how=how) if len(labels) == 1 else
-                tr("{measures} do not add up: drawn {how}.", measures=_and(labels), how=how))
-
-    if kind.one_dimension:
-        dated = report.field_map[x].type.temporal
-        pie = kind is ChartType.PIE
-        return (ChartType.COLUMN if dated else ChartType.BAR), fmt, why(
-            (tr("as columns, not as a pie") if pie else tr("as columns, not as a donut")) if dated else
-            tr("as bars, not as a pie") if pie else tr("as bars, not as a donut"))
-    if color is None and len(parts) - len(wrong) > 1 and kind in COMBO:  # the others stay stacked
+    labels, one = [measure_label(report, m) for m in wrong], len(wrong) == 1
+    if color is None and not kind.one_dimension and len(parts) - len(wrong) > 1 and kind in COMBO:  # the others stay stacked
         series = {m.alias: Series(ChartType.LINE, AxisSide.SECONDARY if kind in PERCENT else fmt.axis_of(m.alias)) for m in wrong}
-        return kind, replace(fmt, series={**fmt.series, **series}), why(
-            tr("as a line, not in the stack") if len(wrong) == 1 else tr("as lines, not in the stack"))
+        return kind, replace(fmt, series={**fmt.series, **series}), (
+            tr("{measure} does not add up: drawn as a line, not in the stack.", measure=labels[0]) if one else
+            tr("{measures} do not add up: drawn as lines, not in the stack.", measures=_and(labels)))
     first = measures[0].alias
     shape = q.split_kind(kind, fmt.chart_of(first)) if keeps_split(kind, measures, color) else kind
-    if color is not None and shape not in PERCENT and _one_part(df, x, color, first, shape):
+    if color is not None and shape not in PERCENT and not kind.one_dimension and _one_part(df, x, color, first, shape):
         return kind, fmt, None
-    if shape is ChartType.AREA and fmt.chart_of(first) is ChartType.AREA:
-        fmt = replace(fmt, series={**fmt.series, first: replace(fmt.series[first], chart=ChartType.LINE)})
-    return UNSTACKED.get(kind, kind), fmt, why(
-        tr("as lines, not as areas") if shape is ChartType.AREA else tr("as numbers, not as shares") if shape in PERCENT
-        else tr("side by side, not stacked"))
+    if kind.one_dimension or shape in PERCENT:
+        return kind, fmt, (
+            tr("{measure} does not add up: each share is of the sum of the parts shown, not of a real total.", measure=labels[0]) if one else
+            tr("{measures} do not add up: each share is of the sum of the parts shown, not of a real total.", measures=_and(labels)))
+    return kind, fmt, (tr("{measure} does not add up: compare the parts, their sum is not a real total.", measure=labels[0]) if one else
+                       tr("{measures} do not add up: compare the parts, their sum is not a real total.", measures=_and(labels)))
+
+
+def unsplit_stack(kind: ChartType, measures: Sequence[q.Measure], color: str | None) -> str | None:
+    """Why a stack looks like plain columns or bars: it has one part a bar. None: it has more, or is no stack."""
+    if color is not None or len(measures) > 1 or not (kind.stacked or kind in PERCENT):
+        return None
+    return tr("Nothing to stack yet: pick a field in “Split by”.")
 
 
 def _one_part(df: pd.DataFrame, x: str, color: str, alias: str, shape: ChartType) -> bool:
@@ -566,6 +559,7 @@ def palette(report: Report, field: str | None, values: list[str],
     return {v: chosen.get(v, hues[i % len(hues)]) for i, v in enumerate(values)}
 
 
+PLACE = "__place"  # a split value's place in its stack
 NAMED = 8  # the split values a legend names by itself, and the colours it has for them: past that, colours were used twice
 
 
@@ -941,13 +935,13 @@ def can_sort(report: Report, kind: ChartType, x: str | None) -> bool:
 def by_value(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure,
              fmt: ChartFormat, color: str | None = None, color_grain: Grain | None = None) -> list[str] | None:
     """The row groups, as text, from the highest ``measure`` to the lowest; None: the chart keeps the field's order.
-    With a split, a row group's value is its parts' sum, or the highest of them for a measure that does not add up (an
-    average, a distinct count). Equal ones stay in the field's order, those with no value go last."""
+    With a split, a row group's value is its parts' sum, as a stack shows it, or the highest of them where they stand side by
+    side and do not add up (an average, a distinct count). Equal ones stay in the field's order, those with no value go last."""
     if not fmt.sort_by_value or not can_sort(report, kind, x):
         return None
     y = pd.to_numeric(df[measure.alias]).astype(float)
     groups = y.groupby(df[x], dropna=False, sort=True)  # the field's order, the empty group last
-    summed = q.summed(report, measure) or measure in q.vouched(report, kind, [measure], x, color, None, color_grain)
+    summed = kind.stacked or q.summed(report, measure) or measure in q.vouched(report, kind, [measure], x, color, None, color_grain)
     whole = groups.sum(min_count=1) if summed else groups.max()
     whole = whole.sort_values(ascending=False, kind="stable", na_position="last")
     return _text(whole.index.to_series(), False, None).drop_duplicates().tolist()
@@ -1111,6 +1105,7 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     chart = _chart(df, kind, report, x, measure, color, x_grain, color_grain, colors, *args, **kwargs)
     if named and color:
         _name_few(chart, color, list(named), len(values), kwargs.get("legend_width", LEGEND_WIDTH))
+        _others_last(chart, color, values, named)
     return _written(chart, report, dates, measures)
 
 
@@ -1133,6 +1128,18 @@ def _name_few(chart: Any, color: str, named: list[str], total: int, width: int) 
         mark = unit.mark if isinstance(unit.mark, str) else unit.mark.type
         if mark == "line":
             unit.encoding.strokeWidth = alt.condition(alt.FieldOneOfPredicate(field=color, oneOf=named), alt.value(2), alt.value(1))
+
+
+def _others_last(chart: Any, color: str, values: list[str], named: Collection[str]) -> None:
+    """The values a stack does not name, in grey, together at its end, not between those it names."""
+    from_axis = [v for v in reversed(values) if v in named] + [v for v in reversed(values) if v not in named]
+    for unit in _units(chart):
+        shade = unit.encoding.color
+        value = [e for e in (unit.encoding.x, unit.encoding.y) if e is not alt.Undefined and e._get("stack") not in (None, alt.Undefined)]
+        if value and shade is not alt.Undefined and shade._get("shorthand") == f"{color}:N":
+            unit.transform = [*(unit.transform if unit.transform is not alt.Undefined else ()), alt.CalculateTransform(
+                calculate=f"indexof({json.dumps(from_axis)}, datum[{json.dumps(color)}])", **{"as": PLACE})]
+            unit.encoding.order = alt.Order(f"{PLACE}:Q")
 
 
 def _chart(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],

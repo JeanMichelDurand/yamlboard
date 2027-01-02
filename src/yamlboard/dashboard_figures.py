@@ -184,7 +184,7 @@ def _drawn(title: str, about: str, report: Report, plan: Plan, params: dict[str,
         df = df.merge(totals[[rows[0].field, *(m.alias for m in plan.shown[1:])]], on=rows[0].field, how="left")
         df = q.numbers(report, df, plan.shown)
     said = None
-    if rows:  # as the board: no chart whose total would be false, and why (``charts.instead``)
+    if rows:  # as the board: the chart picked, and what its total is not (``charts.instead``)
         (x,), split = rows, columns[0] if columns else None
         kind, fmt, said = charts.instead(df, plan.kind, report, x.field, plan.shown, split and split.field, plan.fmt, x.grain,
                                          split and split.grain)

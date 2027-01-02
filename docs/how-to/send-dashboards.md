@@ -61,8 +61,8 @@ the clock jumps, and one whose hour comes twice leaves once, at the first.
 - A table has 20 lines at most: the last ones for dates, the highest for the rest. A map, a schedule or a graph is only named.
 - With `split_first`, the first measure has a column for each value of the split, and the others one each, for all of them together, as on
   the chart.
-- Where the board draws another chart than the one asked, as [its parts do not add up](aggregations.md#say-whether-its-results-add-up),
-  the same sentence is under the table.
+- Where the board warns that [the parts of a chart do not add up](aggregations.md#say-whether-its-results-add-up), the same
+  sentence is under the table.
 - A person sends 20 dashboards at most, each to 50 people.
 
 ## To Slack or Teams

@@ -1334,7 +1334,6 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
                                     x.grain, color and color.grain)
     plan = replace(plan, kind=kind, fmt=fmt, measures=plan.shown)
     df, said = charts.add_share(df, plan.kind, report, x.field, plan.shown, color and color.field, plan.fmt, truncated)
-    said = [note, *said] if note else said
     spans = dict(spans)
     totals = spans.pop("totals", None)
     result = df  # without its empty cells
@@ -1369,6 +1368,8 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     over = charts.over_palette(report, plan.shown[1:], hues.values(),
                                plan.colors.get(charts.MEASURE)) if plan.kept else {}
     offer_table(p, len(df), lambda: chart_table.numbers(df, report, rows + columns, plan.shown, plan.kind, plan.fmt), dashboards.chart_title(plan, report))
+    if note:
+        st.caption(ui.warned(note))
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                       color and color.grain, mine, fmt=plan.fmt, measure_colors=over, named=named,
                       legend_width=p.width, height=p.height,

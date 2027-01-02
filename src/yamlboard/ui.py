@@ -8,7 +8,7 @@ from typing import Any, NamedTuple
 
 import streamlit as st
 
-from yamlboard import theme
+from yamlboard import plain_text, theme
 from yamlboard.i18n import ENGLISH, language
 
 # st.logo's "large" is 2rem high, too small for an icon that is the brand: a third more, in the sidebar and in
@@ -50,6 +50,11 @@ def icon(name: str, label: str, count: int = 0) -> str:
     """The label of a button that shows the Material icon ``name`` and, when there is one, a ``count``: ``label`` is
     what a screen reader calls it."""
     return f":material/{name}:{f' {count}' if count else ''} *{label}*"
+
+
+def warned(text: str) -> str:
+    """A caption that must be seen: above what it is about, with a sign."""
+    return f":material/warning: **{plain_text.as_text(text)}**"
 
 
 FILES = "yb:files"  # in the session: a page's report or dashboard, and what builds each of its downloads (``_File``), last run first

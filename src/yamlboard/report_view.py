@@ -1134,12 +1134,13 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         # The chart's rows: the result and its empty cells (a day with no rows, a region with no Gizmo).
         chart_df, unfilled = df, False
         said: list[str] = []
-        as_kind = kind  # the chart drawn: another than the one picked where that would show a false total
+        warned: list[str] = []  # above the chart: what its shape could make one believe
+        as_kind = kind  # the chart drawn
         if charted:
             as_kind, fmt, note = charts.instead(df, kind, report, x.field, shown, color and color.field, fmt,
                                                 x.grain, color and color.grain)
             chart_df, said = charts.add_share(df, as_kind, report, x.field, shown, color and color.field, fmt, truncated)
-            said = [note, *said] if note else said
+            warned = [x for x in (note, charts.unsplit_stack(kind, shown, color and color.field) if kind is not view.chart else None) if x]
             span = q.timeframe(report, x.field, params, filters) if x.grain and fields[x.field].type.temporal else None
             if kept and not as_kind.one_dimension:
                 chart_df, whole_cells = charts.fill_split(chart_df, totals, as_kind, report, x.field, shown, color.field, x.grain,
@@ -1206,7 +1207,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             return later(times.still(functools.partial(
                 source.html, report, dict(params), list(filters), drawn_as, df, rows, columns, chosen, fmt,
                 chart_df=chart_df if charted else None, totals=totals, was=was if kind and kind.cards else None,
-                colors=picked.get(dim or charts.SERIES), measure_colors=picked.get(charts.MEASURE), notes=said,
+                colors=picked.get(dim or charts.SERIES), measure_colors=picked.get(charts.MEASURE), notes=[*warned, *said],
                 truncated=truncated, drawn=charted, hidden=hidden, unfilled=unfilled, named=named)))
 
         with st.container(border=True):
@@ -1257,6 +1258,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                  for f in fs]  # none on a line with one series
                     selectable = (chart_engine.reports_clicks(as_kind) and bool(clickable)
                                   and all(fields[f].filterable for f in clickable))
+                    for note in warned:
+                        st.caption(ui.warned(note))
                     chart_engine.show(chart_df, as_kind, report, x.field, shown, split and split.field, x.grain,
                                       color and color.grain, mine, fmt=fmt, key=chart_key, measure_colors=over_hues, named=named,
                                       on_pick=pick if selectable else None,
