@@ -74,7 +74,8 @@ def test_any_other_answer_is_left_as_it_is(files):
     app = Compressed(files, PATHS)
     for _ in range(2):
         status, headers, body = get(app)
-        assert (status, body, headers) == (files.status, files.body, dict(files.headers))
+        assert (status, body, headers) == (files.status, files.body, {**dict(files.headers), b"vary": b"Accept-Encoding"})
+    assert len(files.asked) == (3 if files.status == 200 else 4)  # asked for once to see, and no more where it will stay so
     assert not app._kept and files.asked[-1]["headers"] == [(b"accept-encoding", b"gzip, deflate, br")]  # the reader's own request
 
 
@@ -205,30 +206,46 @@ def test_who_takes_gzip(header, taken):
     assert compressed.accepts(header.encode()) is taken
 
 
-def test_an_app_that_listens_for_who_leaves():
-    """As Starlette's answers do: with a message always there, it had turned without end, and the server answered nobody."""
-    class Listens(Files):
+class Listens(Files):
+    """Hears who leaves while it answers, as Starlette's do; or answers, then waits for it."""
+
+    def __init__(self, after):
+        super().__init__()
+        self.after = after
+
+    async def __call__(self, scope, receive, send):
+        async def left():
+            while (await receive())["type"] != "http.disconnect":
+                pass
+
+        listening = asyncio.create_task(left())
+        await asyncio.sleep(0)
+        assert not listening.done()
+        await super().__call__(scope, receive, send)
+        if self.after:
+            await listening
+        listening.cancel()
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_an_app_that_listens_for_who_leaves(after):
+    """With a message always there, it had turned without end; with none ever, it never returned: nobody had the file."""
+    got = ask_together(Listens(after), (), 3)[0]
+    assert all(gzip.decompress(messages[1]["body"]) == SCRIPT for messages in got)
+
+
+def test_an_app_that_never_ends_keeps_nobody(monkeypatch):
+    """Each then has the file as the server gives it to them."""
+    class Hangs(Files):
         async def __call__(self, scope, receive, send):
-            async def left():
-                while (await receive())["type"] != "http.disconnect":
-                    pass
-
-            listening = asyncio.create_task(left())
-            await asyncio.sleep(0)
             await super().__call__(scope, receive, send)
-            listening.cancel()
+            if b"cookie" not in dict(scope["headers"]):  # ours
+                await asyncio.Event().wait()
 
-    async def run():
-        sent = []
-
-        async def send(message):
-            sent.append(message)
-
-        scope = {"type": "http", "method": "GET", "path": "/static/js/a.js", "headers": [(b"accept-encoding", b"gzip")]}
-        await asyncio.wait_for(Compressed(Listens(), PATHS)(scope, None, send), 10)
-        return sent
-
-    assert gzip.decompress(asyncio.run(run())[1]["body"]) == SCRIPT
+    monkeypatch.setattr(compressed, "LONGEST", 0.05)
+    files = Hangs()
+    got, _ = ask_together(files, (), 3)
+    assert all(b"".join(m.get("body", b"") for m in messages[1:]) == SCRIPT for messages in got) and len(files.asked) == 4
 
 
 def test_two_headers_are_read_as_one():
